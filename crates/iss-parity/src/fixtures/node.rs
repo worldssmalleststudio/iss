@@ -4,21 +4,13 @@
 //!
 //! Each fixture is expressed once via [`ParityNode`] using canonical Tailwind CSS v4 utility
 //! classes and renders identically into BOTH:
-//! - an Iced widget tree (`iss::box_tw`, `iss::row_tw`, `iss::col_tw`, `iss::flex_tw`, `iss::grid_tw`, `iss::columns_tw`, `iss::inline_box_tw`, `iss::stack_tw`, `iss::text_tw`, `iss::button_tw`)
-//! - an HTML document using `iss_core::parse_classes(classes).unwrap().resolve(width, is_dark).to_inline_css()`
+//! - an Iced widget tree (`iced_tiny_skia::Renderer` and headless `iced_wgpu::Renderer`)
+//! - an HTML document styled by real compiled Tailwind CSS v4 (`tailwindcss@4.x`)
 
-use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
-thread_local! {
-    pub(super) static EXTRA_KEYFRAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    pub(super) static EXTRA_CSS_RULES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    pub(super) static NODE_CLASS_SEQ: Cell<usize> = const { Cell::new(0) };
-    pub(super) static ACTIVE_THEME_MODE: Cell<iss::IssThemeMode> = const { Cell::new(iss::IssThemeMode::System) };
-}
-
 use iced::widget::{button, checkbox, container, image as iced_image, text, text_input, Space};
-use iced::{Element, Theme};
+use iced::{Element, Font, Theme};
 use iss::{
     box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, dark_scope, dir_ltr,
     dir_rtl, flex_tw, flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, interpolate_styles,
@@ -29,6 +21,7 @@ use iss::{
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
+pub type ParityWgpuElement = Element<'static, (), Theme, iss::__testing::WgpuRenderer>;
 
 /// Default viewport dimensions shared by headless Chromium and `iced_tiny_skia`.
 pub const VIEWPORT_WIDTH: u32 = 480;
@@ -501,8 +494,27 @@ impl ParityNode {
         self.to_iced_vp(&IssViewport::with_theme(viewport_width, is_dark))
     }
 
-    /// Converts this fixture node into an Iced widget tree using a full [`IssViewport`].
+    /// Converts this fixture node into a `tiny-skia` Iced widget tree using a full [`IssViewport`].
     pub fn to_iced_vp(&self, vp: &IssViewport) -> ParityElement {
+        self.to_iced_vp_renderer::<iced_tiny_skia::Renderer>(vp)
+    }
+
+    /// Converts this fixture node into a `wgpu` Iced widget tree resolving breakpoints & `dark:`.
+    pub fn to_iced_wgpu_with(&self, viewport_width: f32, is_dark: bool) -> ParityWgpuElement {
+        self.to_iced_vp_renderer::<iss::__testing::WgpuRenderer>(&IssViewport::with_theme(
+            viewport_width,
+            is_dark,
+        ))
+    }
+
+    /// Converts this fixture node into an Iced widget tree for any renderer `R` (`iced_tiny_skia` or `iced_wgpu`).
+    pub fn to_iced_vp_renderer<R>(&self, vp: &IssViewport) -> Element<'static, (), Theme, R>
+    where
+        R: iced::advanced::text::Renderer<Font = Font>
+            + iced::advanced::image::Renderer<Handle = iced_image::Handle>
+            + iced::advanced::svg::Renderer
+            + 'static,
+    {
         let use_media_vp = vp.height > 0.0
             || vp.theme_mode != IssThemeMode::System
             || vp.direction.is_rtl()
@@ -523,8 +535,8 @@ impl ParityNode {
             Self::Box { classes, child } => {
                 let style = resolve(classes);
                 let is_empty = child.is_none();
-                let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_vp(vp),
+                let inner: Element<'static, (), Theme, R> = match child {
+                    Some(c) => c.to_iced_vp_renderer(vp),
                     None => Space::new().into(),
                 };
                 if is_empty && style.has_selector_features() {
@@ -535,27 +547,42 @@ impl ParityNode {
             }
             Self::Row { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 row_tw(elems, style)
             }
             Self::Col { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 col_tw(elems, style)
             }
             Self::Flex { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 flex_tw(elems, style)
             }
             Self::Grid { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 grid_tw(elems, style)
             }
             Self::Columns { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 columns_tw(elems, style)
             }
             Self::InlineBox { content, classes } => {
@@ -564,12 +591,18 @@ impl ParityNode {
             }
             Self::Stack { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 stack_tw(elems, style)
             }
             Self::Flow { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 flow_tw(elems, style)
             }
             Self::TestImage { classes } => {
@@ -582,11 +615,16 @@ impl ParityNode {
             }
             Self::Button { classes, child } => {
                 let style = resolve(classes);
-                button_tw(child.to_iced_vp(vp), style).on_press(()).into()
+                button_tw(child.to_iced_vp_renderer(vp), style)
+                    .on_press(())
+                    .into()
             }
             Self::List { classes, children } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 list_tw(elems, style)
             }
             Self::ListItem { content, classes } => {
@@ -596,7 +634,7 @@ impl ParityNode {
             Self::ThemeScope { is_dark: d, child } => {
                 let mut sub = vp.clone();
                 sub.is_dark = *d;
-                child.to_iced_vp(&sub)
+                child.to_iced_vp_renderer(&sub)
             }
             Self::ScopedTheme {
                 mode,
@@ -605,7 +643,7 @@ impl ParityNode {
             } => {
                 let mut sub = vp.clone();
                 sub.theme_mode = *mode;
-                let inner = child.to_iced_vp(&sub);
+                let inner = child.to_iced_vp_renderer(&sub);
                 match scope_dark {
                     Some(true) => dark_scope(inner),
                     Some(false) => light_scope(inner),
@@ -622,7 +660,7 @@ impl ParityNode {
                     let rstyle = resolve(r.classes);
                     let cells = r.cells.iter().map(|c| {
                         let cstyle = resolve(c.classes);
-                        let elem = c.child.to_iced_vp(vp);
+                        let elem = c.child.to_iced_vp_renderer(vp);
                         if c.is_header {
                             table_header_cell_tw(elem, cstyle)
                         } else {
@@ -633,7 +671,7 @@ impl ParityNode {
                 });
                 if let Some((cap_cls, cap_node)) = caption {
                     let cap_style = resolve(cap_cls);
-                    let cap = table_caption_tw(cap_node.to_iced_vp(vp), cap_style);
+                    let cap = table_caption_tw(cap_node.to_iced_vp_renderer(vp), cap_style);
                     table_with_caption_tw(cap, iced_rows, style)
                 } else {
                     table_tw(iced_rows, style)
@@ -646,8 +684,8 @@ impl ParityNode {
             } => {
                 let ctx = IssContext::from_viewport(vp.clone()).with_animation_time(*time_secs);
                 let style = ctx.resolve(*classes);
-                let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_vp(vp),
+                let inner: Element<'static, (), Theme, R> = match child {
+                    Some(c) => c.to_iced_vp_renderer(vp),
                     None => Space::new().into(),
                 };
                 box_tw(inner, style)
@@ -661,8 +699,8 @@ impl ParityNode {
                 let from_s = resolve(from_classes);
                 let to_s = resolve(to_classes);
                 let style = interpolate_styles(from_s, to_s, *elapsed_ms);
-                let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_vp(vp),
+                let inner: Element<'static, (), Theme, R> = match child {
+                    Some(c) => c.to_iced_vp_renderer(vp),
                     None => Space::new().into(),
                 };
                 box_tw(inner, style)
@@ -674,7 +712,7 @@ impl ParityNode {
             Self::ViewportScope { width, child } => {
                 let mut sub = vp.clone();
                 sub.width = *width;
-                child.to_iced_vp(&sub)
+                child.to_iced_vp_renderer(&sub)
             }
             Self::StatefulBox {
                 classes,
@@ -687,8 +725,8 @@ impl ParityNode {
                 } else {
                     state.clone()
                 };
-                let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_vp(vp),
+                let inner: Element<'static, (), Theme, R> = match child {
+                    Some(c) => c.to_iced_vp_renderer(vp),
                     None => Space::new().into(),
                 };
                 box_tw_state(inner, style, eff_state)
@@ -699,7 +737,10 @@ impl ParityNode {
                 children,
             } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 row_tw_state(elems, style, state.clone())
             }
             Self::StatefulCol {
@@ -708,7 +749,10 @@ impl ParityNode {
                 children,
             } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 col_tw_state(elems, style, state.clone())
             }
             Self::StatefulGrid {
@@ -717,12 +761,15 @@ impl ParityNode {
                 children,
             } => {
                 let style = resolve(classes);
-                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
                 grid_tw_state(elems, style, state.clone())
             }
             Self::NativeButton { classes, child } => {
                 let style = resolve(classes);
-                button(child.to_iced_vp(vp)).on_press(()).tw(style)
+                button(child.to_iced_vp_renderer(vp)).on_press(()).tw(style)
             }
             Self::NativeText { content, classes } => {
                 let style = resolve(classes);
@@ -730,7 +777,7 @@ impl ParityNode {
             }
             Self::NativeContainer { classes, child } => {
                 let style = resolve(classes);
-                container(child.to_iced_vp(vp)).tw(style)
+                container(child.to_iced_vp_renderer(vp)).tw(style)
             }
             Self::NativeCheckbox {
                 label,
@@ -746,7 +793,11 @@ impl ParityNode {
                 classes,
             } => {
                 let style = resolve(classes);
-                if value.is_empty() && style.as_style_ref().has_pseudo_element(iss::PseudoElement::Placeholder) {
+                if value.is_empty()
+                    && style
+                        .as_style_ref()
+                        .has_pseudo_element(iss::PseudoElement::Placeholder)
+                {
                     text_input(placeholder, value)
                         .on_input(|_| ())
                         .tw_state(style, IssNodeState::new().placeholder_shown())
@@ -755,7 +806,7 @@ impl ParityNode {
                 }
             }
             Self::DirScope { dir, child } => {
-                let inner = child.to_iced_vp(vp);
+                let inner = child.to_iced_vp_renderer(vp);
                 if dir.is_rtl() {
                     dir_rtl(inner)
                 } else {
@@ -775,10 +826,10 @@ impl ParityNode {
                     .with_reduced_motion(*reduced_motion)
                     .with_contrast(*contrast)
                     .with_forced_colors(*forced_colors);
-                child.to_iced_vp(&sub)
+                child.to_iced_vp_renderer(&sub)
             }
             Self::ThemeTokens { theme, child } => {
-                theme_provider(std::sync::Arc::clone(theme), child.to_iced_vp(vp))
+                theme_provider(std::sync::Arc::clone(theme), child.to_iced_vp_renderer(vp))
             }
         }
     }

@@ -1183,4 +1183,155 @@ impl ColdEffects {
             && self.text_shadow_custom.blur_q == 0
             && self.text_shadow_custom.color.a == 0
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if let Some(v) = src.inset_shadow() {
+            self.set_inset_shadow(Some(v));
+            if v == InsetShadowPreset::Custom {
+                self.inset_shadow_custom = src.inset_shadow_custom;
+            }
+        }
+        if let Some(v) = src.text_shadow() {
+            self.set_text_shadow(Some(v));
+            if v == TextShadowPreset::Custom {
+                self.text_shadow_custom = src.text_shadow_custom;
+            }
+        }
+        if src.outer_shadow_custom != CompactShadow::ZERO {
+            self.outer_shadow_custom = src.outer_shadow_custom;
+        }
+        if let Some(v) = src.mix_blend_mode() {
+            self.set_mix_blend_mode(Some(v));
+        }
+        if let Some(v) = src.bg_blend_mode() {
+            self.set_bg_blend_mode(Some(v));
+        }
+        if let Some(v) = src.mask_clip() {
+            self.set_mask_clip(Some(v));
+        }
+        if let Some(v) = src.mask_composite() {
+            self.set_mask_composite(Some(v));
+        }
+        if let Some(v) = src.mask_mode() {
+            self.set_mask_mode(Some(v));
+        }
+        if let Some(v) = src.mask_origin() {
+            self.set_mask_origin(Some(v));
+        }
+        if let Some(v) = src.mask_repeat() {
+            self.set_mask_repeat(Some(v));
+        }
+        if let Some(v) = src.mask_type() {
+            self.set_mask_type(Some(v));
+        }
+        if src.inset_ring_width_q != Self::WIDTH_UNSET {
+            self.inset_ring_width_q = src.inset_ring_width_q;
+        }
+        if let Some(v) = src.shadow_color() {
+            self.set_shadow_color(Some(v));
+        }
+        if let Some(v) = src.inset_shadow_color() {
+            self.set_inset_shadow_color(Some(v));
+        }
+        if let Some(v) = src.inset_ring_color() {
+            self.set_inset_ring_color(Some(v));
+        }
+        if src.ring_inset() {
+            self.set_ring_inset(true);
+        }
+        if let Some(v) = src.ring_color_keyword() {
+            self.set_ring_color_keyword(Some(v));
+        }
+        if let Some(v) = src.text_shadow_color() {
+            self.set_text_shadow_color(Some(v));
+        }
+        if src.shadow_alpha_q != Self::ALPHA_UNSET {
+            self.shadow_alpha_q = src.shadow_alpha_q;
+        }
+        if src.inset_shadow_alpha_q != Self::ALPHA_UNSET {
+            self.inset_shadow_alpha_q = src.inset_shadow_alpha_q;
+        }
+        if src.text_shadow_alpha_q != Self::ALPHA_UNSET {
+            self.text_shadow_alpha_q = src.text_shadow_alpha_q;
+        }
+        // Mask image/gradient fields
+        if (src.mask_flags & Self::MASK_NONE) != 0 {
+            self.mask_flags = Self::MASK_NONE;
+            self.mask_stop_pos = Self::EMPTY_STOP_POS;
+            self.mask_stop_units = 0;
+            self.mask_stop_color_set = 0;
+            self.mask_linear_angle_q = Self::ANGLE_UNSET;
+            self.mask_conic_angle_q = Self::ANGLE_UNSET;
+            self.set_mask_radial_shape(None);
+            self.set_mask_radial_extent(None);
+            self.set_mask_radial_at_x(None);
+            self.set_mask_radial_at_y(None);
+        } else if (src.mask_flags & Self::MASK_ARBITRARY) != 0 {
+            self.mask_flags = Self::MASK_ARBITRARY;
+        } else if (src.mask_flags & Self::MASK_GRADIENT_BITS) != 0 {
+            self.mask_flags =
+                (self.mask_flags & !(Self::MASK_NONE | Self::MASK_ARBITRARY))
+                    | (src.mask_flags & Self::MASK_GRADIENT_BITS);
+            for i in 0..7 {
+                let bit = 1u16 << i;
+                if (src.mask_flags & bit) != 0 {
+                    if src.mask_stop_pos[i][0] != MaskStops::UNSET_POS {
+                        self.mask_stop_pos[i][0] = src.mask_stop_pos[i][0];
+                        let ubit = 1u16 << (i * 2);
+                        self.mask_stop_units =
+                            (self.mask_stop_units & !ubit) | (src.mask_stop_units & ubit);
+                    }
+                    if src.mask_stop_pos[i][1] != MaskStops::UNSET_POS {
+                        self.mask_stop_pos[i][1] = src.mask_stop_pos[i][1];
+                        let ubit = 1u16 << (i * 2 + 1);
+                        self.mask_stop_units =
+                            (self.mask_stop_units & !ubit) | (src.mask_stop_units & ubit);
+                    }
+                    let cf = 1u16 << (i * 2);
+                    if (src.mask_stop_color_set & cf) != 0 {
+                        self.mask_stop_color_set |= cf;
+                        self.mask_from_color = src.mask_from_color;
+                    }
+                    let ct = 1u16 << (i * 2 + 1);
+                    if (src.mask_stop_color_set & ct) != 0 {
+                        self.mask_stop_color_set |= ct;
+                        self.mask_to_color = src.mask_to_color;
+                    }
+                }
+            }
+        }
+        if src.mask_linear_angle_q != Self::ANGLE_UNSET {
+            self.mask_linear_angle_q = src.mask_linear_angle_q;
+        }
+        if src.mask_conic_angle_q != Self::ANGLE_UNSET {
+            self.mask_conic_angle_q = src.mask_conic_angle_q;
+        }
+        if (src.mask_size_meta() & 0x7) != 0 {
+            self.set_mask_size_meta(src.mask_size_meta());
+            self.mask_size_x_q = src.mask_size_x_q;
+            self.mask_size_y_q = src.mask_size_y_q;
+        }
+        if let Some(v) = src.mask_radial_shape() {
+            self.set_mask_radial_shape(Some(v));
+        }
+        if let Some(v) = src.mask_radial_extent() {
+            self.set_mask_radial_extent(Some(v));
+        }
+        if let Some(v) = src.mask_position_x() {
+            self.set_mask_position_x(Some(v));
+        }
+        if let Some(v) = src.mask_position_y() {
+            self.set_mask_position_y(Some(v));
+        }
+        if let Some(v) = src.mask_radial_at_x() {
+            self.set_mask_radial_at_x(Some(v));
+        }
+        if let Some(v) = src.mask_radial_at_y() {
+            self.set_mask_radial_at_y(Some(v));
+        }
+    }
 }

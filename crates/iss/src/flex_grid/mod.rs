@@ -4,8 +4,9 @@ mod flex;
 mod grid;
 
 pub use flex::IssFlex;
+pub(crate) use flex::{IssBlockFlexTag, IssFlexDivider};
 #[cfg(feature = "wgpu")]
-pub(crate) use flex::is_flex_grid_tree;
+pub(crate) use flex::{flex_grid_divider_hash, flex_grid_surface_hash, is_flex_grid_tree};
 pub use grid::IssGrid;
 
 use iced::advanced::widget::tree::Tree;
@@ -54,6 +55,14 @@ where
         if meta.has_flex_grid {
             return meta.flex_grid;
         }
+        let hint = child.as_widget().size();
+        return FlexGridItemMeta {
+            has_explicit_width: meta.flex_grid.has_explicit_width
+                || !matches!(hint.width, Length::Shrink),
+            has_explicit_height: meta.flex_grid.has_explicit_height
+                || !matches!(hint.height, Length::Shrink),
+            ..Default::default()
+        };
     }
     let hint = child.as_widget().size();
     FlexGridItemMeta {
@@ -81,8 +90,10 @@ where
         }
         let hint = child.as_widget().size();
         return FlexGridItemMeta {
-            has_explicit_width: !matches!(hint.width, Length::Shrink),
-            has_explicit_height: !matches!(hint.height, Length::Shrink),
+            has_explicit_width: meta.flex_grid.has_explicit_width
+                || !matches!(hint.width, Length::Shrink),
+            has_explicit_height: meta.flex_grid.has_explicit_height
+                || !matches!(hint.height, Length::Shrink),
             ..Default::default()
         };
     }
@@ -119,6 +130,9 @@ pub(super) fn resolve_iss_length(len: Option<IssLength>, container_axis: f32) ->
         }
         IssLength::Percent(p) if container_axis.is_finite() => Some(container_axis * (p / 100.0)),
         IssLength::Percent(0.0) => Some(0.0),
+        IssLength::CalcLinear(p, x) if container_axis.is_finite() => {
+            Some(IssLength::eval_calc_linear(p, x, container_axis))
+        }
         IssLength::Fraction(n, d) if container_axis.is_finite() && d > 0 => {
             Some(container_axis * (f32::from(n) / f32::from(d)))
         }

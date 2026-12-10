@@ -381,6 +381,9 @@ fn parse_css_oklch(inner: &str) -> Option<IssColor> {
 /// Parses `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA`.
 pub fn parse_arbitrary_hex(s: &str) -> Option<IssColor> {
     let hex = s.strip_prefix('#')?;
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         3 => {
             let r = u8::from_str_radix(&hex[0..1], 16).ok()?;

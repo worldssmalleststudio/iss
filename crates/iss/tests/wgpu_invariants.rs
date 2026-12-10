@@ -31,6 +31,90 @@ use iss::*;
 
 static MOCK_PARAGRAPH_BUILDS: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(feature = "wgpu")]
+fn require_gpu_env() -> bool {
+    std::env::var_os("ISS_REQUIRE_GPU").is_some()
+}
+
+#[cfg(feature = "wgpu")]
+fn new_headless_wgpu_renderer() -> Option<iced_wgpu::Renderer> {
+    let renderer = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    );
+    if renderer.is_none() && require_gpu_env() {
+        panic!(
+            "ISS_REQUIRE_GPU is set, but headless iced_wgpu::Renderer::new returned None \
+             (no usable wgpu adapter available)"
+        );
+    }
+    renderer
+}
+
+#[cfg(feature = "wgpu")]
+fn request_headless_wgpu_device(
+    label: &'static str,
+    required_limits: iced_wgpu::wgpu::Limits,
+) -> Option<(
+    iced_wgpu::wgpu::Adapter,
+    iced_wgpu::wgpu::Device,
+    iced_wgpu::wgpu::Queue,
+)> {
+    use iced_wgpu::wgpu;
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    });
+    let Some(adapter) = adapter else {
+        if require_gpu_env() {
+            panic!(
+                "ISS_REQUIRE_GPU is set, but wgpu::Instance::request_adapter returned no adapter ({label})"
+            );
+        }
+        return None;
+    };
+    match iced::futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some(label),
+        required_features: wgpu::Features::empty(),
+        required_limits,
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        trace: wgpu::Trace::Off,
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+    })) {
+        Ok((device, queue)) => Some((adapter, device, queue)),
+        Err(err) => {
+            if require_gpu_env() {
+                panic!(
+                    "ISS_REQUIRE_GPU is set, but wgpu::Adapter::request_device failed ({label}): {err}"
+                );
+            }
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct MockParagraph {
     content: String,
@@ -1233,7 +1317,7 @@ fn wgpu_invariant_09_tw_merge_cn_explicit_resets_bare_rounded_and_subpixel_pos()
     ];
     let light = merged.as_style_ref().resolve_dark(false);
     assert_eq!(light.resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
-    assert_eq!(light.resolved_border_radius(), [4.0, 4.0, 12.0, 12.0]);
+    assert_eq!(light.authored_border_radius().as_authored_raw(), [4.0, 4.0, 12.0, 12.0]);
     assert_eq!(light.bg(), Some(IssColor::TRANSPARENT));
     assert_eq!(light.shadow(), Some(ShadowPreset::None));
 
@@ -1241,7 +1325,7 @@ fn wgpu_invariant_09_tw_merge_cn_explicit_resets_bare_rounded_and_subpixel_pos()
     assert_eq!(dark.bg(), Some(IssColor::hex(0x27272A)));
 
     // Bare `rounded` == 4.0px (`0.25rem`).
-    assert_eq!(tw!("rounded").as_style_ref().resolved_border_radius(), [4.0; 4]);
+    assert_eq!(tw!("rounded").as_style_ref().authored_border_radius().as_authored_raw(), [4.0; 4]);
 
     // Subpixel `PosMode::Absolute` & `PosMode::Relative` (`top-1/2 left-1/2` of 5x3 == (2.5, 1.5)).
     let rec = MockWgpuRenderer::default();
@@ -1767,7 +1851,7 @@ fn wgpu_invariant_11_selectors_focus_scroll_controls_and_headless_surface() {
 #[cfg(feature = "wgpu")]
 #[test]
 fn wgpu_invariant_12_g2_uniform_packing_pool_bucketing_lru_and_wgsl_integrity() {
-    use iss::gpu::{
+    use iss::__testing::gpu::{
         bucket_dim, bytes_per_pixel, downcast_wgpu_mut, is_wgpu_renderer, physical_size, wgpu,
         BlitMode, BlitUniforms, PoolAccounting, TransformUniforms, BLIT_SDF_WGSL,
         DEFAULT_MAX_VRAM_BYTES, TEXTURE_BUCKET_QUANTUM,
@@ -1897,38 +1981,19 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
     use iced::advanced::renderer::Headless as _;
     use iced_graphics::Viewport;
     use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
-    use iss::gpu::{
+    use iss::__testing::gpu::{
         downcast_wgpu_mut, draw_gpu_blit_rgba, draw_gpu_solid_sdf, is_wgpu_renderer, wgpu,
         IssGpuPipeline, IssGpuPrimitive, DEFAULT_MAX_IDLE_FRAMES,
     };
 
     // 1. Try creating a real `wgpu::Device` using Iced's exact `max_bind_groups: 2` limit.
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    let Some((adapter, device, queue)) = request_headless_wgpu_device(
+        "iss::g2 headless verification device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    });
-
-    let Some(adapter) = adapter_opt else {
-        // Bare CI host with no Vulkan/Metal/DX12/llvmpipe adapter: skip live GPU execution cleanly.
+    ) else {
         return;
     };
     let adapter_info = adapter.get_info();
@@ -1936,22 +2001,6 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
         !adapter_info.name.is_empty(),
         "live wgpu adapter must report a name"
     );
-
-    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("iss::g2 headless verification device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits {
-                max_bind_groups: 2,
-                ..wgpu::Limits::default()
-            },
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        },
-    )) else {
-        return;
-    };
 
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut pipeline = IssGpuPipeline::new(&device, &queue, format);
@@ -2041,7 +2090,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
     };
 
     // Pass 1: SolidSdf rounded rect (r = 16px, color = [0, 1, 0, 1] green)
-    let sdf_prim = IssGpuPrimitive::solid_sdf([0.0, 1.0, 0.0, 1.0], [16.0; 4], 1.0);
+    let sdf_prim = IssGpuPrimitive::solid_sdf([0.0, 1.0, 0.0, 1.0], iss::ResolvedCorners::uniform(16.0), 1.0);
     let sdf_px = run_and_readback(&mut pipeline, &sdf_prim);
     let px_at = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
         let i = ((y * 64 + x) as usize) * 4;
@@ -2065,7 +2114,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
         chunk.copy_from_slice(&[0, 128, 255, 255]);
     }
     let blit_prim1 =
-        IssGpuPrimitive::blit_rgba(Arc::from(blue_rgba.as_slice()), 32, 32, [0.0; 4], 1.0, false, false);
+        IssGpuPrimitive::blit_rgba(Arc::from(blue_rgba.as_slice()), 32, 32, iss::ResolvedCorners::ZERO, 1.0, false, false);
     let blit_px = run_and_readback(&mut pipeline, &blit_prim1);
     let b_center = px_at(&blit_px, 32, 32);
     assert!(
@@ -2076,7 +2125,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
     assert_eq!(pipeline.pool_stats().hits, 0);
 
     let blit_prim2 =
-        IssGpuPrimitive::blit_rgba(Arc::from(blue_rgba.as_slice()), 32, 32, [8.0; 4], 0.5, false, true);
+        IssGpuPrimitive::blit_rgba(Arc::from(blue_rgba.as_slice()), 32, 32, iss::ResolvedCorners::uniform(8.0), 0.5, false, true);
     let blit_px2 = run_and_readback(&mut pipeline, &blit_prim2);
     let b2_center = px_at(&blit_px2, 32, 32);
     assert!(
@@ -2099,13 +2148,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
     assert_eq!(pipeline.pool_stats().evictions, 1);
 
     // 2. Verify live `iced_wgpu::Renderer` downcast & end-to-end `draw_gpu_*` + `screenshot()`!
-    if let Some(mut wgpu_renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) {
+    if let Some(mut wgpu_renderer) = new_headless_wgpu_renderer() {
         assert!(is_wgpu_renderer(&mut wgpu_renderer));
         assert!(downcast_wgpu_mut(&mut wgpu_renderer).is_some());
 
@@ -2121,7 +2164,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
                 Arc::from(blue_rgba.as_slice()),
                 32,
                 32,
-                [4.0; 4],
+                iss::ResolvedCorners::uniform(4.0),
                 1.0,
                 false,
                 false,
@@ -2130,7 +2173,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
                 &mut combined,
                 Rectangle::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0)),
                 Color::from_rgb8(255, 0, 0),
-                [4.0; 4],
+                iss::ResolvedCorners::uniform(4.0),
                 1.0,
             ));
             let shot = combined.screenshot(Size::new(40, 40), 1.0, Color::BLACK);
@@ -2158,7 +2201,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
                 Arc::from(blue_rgba.as_slice()),
                 32,
                 32,
-                [4.0; 4],
+                iss::ResolvedCorners::uniform(4.0),
                 1.0,
                 false,
                 false,
@@ -2167,7 +2210,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
                 &mut wgpu_renderer,
                 Rectangle::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0)),
                 Color::from_rgb8(255, 0, 0),
-                [4.0; 4],
+                iss::ResolvedCorners::uniform(4.0),
                 1.0,
             ));
             let shot = wgpu_renderer.screenshot(
@@ -2195,7 +2238,7 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
 fn wgpu_invariant_14_g3_gpu_transforms_rotate_scale_skew_and_3d_perspective() {
     use iced_graphics::Viewport;
     use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
-    use iss::gpu::{wgpu, IssGpuPipeline, IssGpuPrimitive, TransformWarpUniforms, TRANSFORM_WARP_WGSL};
+    use iss::__testing::gpu::{wgpu, IssGpuPipeline, IssGpuPrimitive, TransformWarpUniforms, TRANSFORM_WARP_WGSL};
 
     // 1. Static WGSL & uniform invariants
     assert_eq!(TransformWarpUniforms::BYTE_SIZE, 80);
@@ -2214,13 +2257,7 @@ fn wgpu_invariant_14_g3_gpu_transforms_rotate_scale_skew_and_3d_perspective() {
     assert!(!TRANSFORM_WARP_WGSL.contains("@group(3)"));
 
     // 2. Real headless `iced_wgpu::Renderer` widget rendering + pixel readback
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -2418,43 +2455,14 @@ fn wgpu_invariant_14_g3_gpu_transforms_rotate_scale_skew_and_3d_perspective() {
     );
 
     // Case F: Direct `IssGpuPrimitive::transform_warp` pipeline verification (0 recompiles + pool hit)
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    if let Some((_adapter, device, queue)) = request_headless_wgpu_device(
+        "iss::g3 warp pipeline test",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    });
-    if let Some(adapter) = adapter_opt {
-        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("iss::g3 warp pipeline test"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits {
-                    max_bind_groups: 2,
-                    ..wgpu::Limits::default()
-                },
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            },
-        )) {
+    ) {
+        {
             let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
             let src: Arc<[u8]> = Arc::from(vec![255u8; 32 * 32 * 4]);
             let vp = Viewport::with_physical_size(Size::new(64, 64), 1.0);
@@ -2665,13 +2673,7 @@ fn wgpu_invariant_15_g3_gpu_zoom_and_inverse_transform_hit_testing() {
     #[cfg(feature = "wgpu")]
     {
         use iced_graphics::Viewport;
-        if let Some(mut renderer) = iced::futures::executor::block_on(
-            <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-                Font::DEFAULT,
-                Pixels(16.0),
-                Some("wgpu"),
-            ),
-        ) {
+        if let Some(mut renderer) = new_headless_wgpu_renderer() {
             let mut zoom_box: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
                 Space::new().width(40).height(20),
                 tw!("w-[40px] h-[20px] zoom-150 bg-[#A855F7]"),
@@ -2725,7 +2727,7 @@ fn wgpu_invariant_15_g3_gpu_zoom_and_inverse_transform_hit_testing() {
 fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
     use iced_graphics::Viewport;
     use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
-    use iss::gpu::{
+    use iss::__testing::gpu::{
         wgpu, GaussianBlurUniforms, IssGpuPipeline, IssGpuPrimitive, MaskCompositeUniforms,
         MixBlendUniforms, GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL,
     };
@@ -2745,13 +2747,7 @@ fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
         assert!(!src.contains("@group(3)"), "{name} must obey max_bind_groups <= 2");
     }
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -2949,43 +2945,14 @@ fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
     );
 
     // 8. Direct `IssGpuPipeline` check: 0 pipeline recompiles + pool hit for Mask/Blend/Blur
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    if let Some((_adapter, device, queue)) = request_headless_wgpu_device(
+        "iss::g4 pipeline verification device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    });
-    if let Some(adapter) = adapter_opt {
-        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("iss::g4 pipeline verification device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits {
-                    max_bind_groups: 2,
-                    ..wgpu::Limits::default()
-                },
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            },
-        )) {
+    ) {
+        {
             let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
             let src: Arc<[u8]> = Arc::from(vec![255u8; 32 * 32 * 4]);
             let mask: Arc<[u8]> = Arc::from(vec![128u8; 32 * 32]);
@@ -3016,13 +2983,7 @@ fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
 fn wgpu_invariant_17_g4_gpu_mix_blend_and_text_shadow() {
     use iced_graphics::Viewport;
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -3212,7 +3173,7 @@ fn wgpu_invariant_17_g4_gpu_mix_blend_and_text_shadow() {
 fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
     use iced_graphics::Viewport;
     use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
-    use iss::gpu::{
+    use iss::__testing::gpu::{
         wgpu, ColorFilterUniforms, IssGpuPipeline, IssGpuPrimitive, COLOR_FILTER_WGSL,
     };
 
@@ -3237,13 +3198,7 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
     assert!(!COLOR_FILTER_WGSL.contains("@group(2)"));
     assert!(!COLOR_FILTER_WGSL.contains("@group(3)"));
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -3465,43 +3420,14 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
     );
 
     // Direct `IssGpuPipeline` check: FilterChain compiles 0 new pipelines and hits texture pool
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    if let Some((_adapter, device, queue)) = request_headless_wgpu_device(
+        "iss::g5 filter chain pipeline check",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    });
-    if let Some(adapter) = adapter_opt {
-        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("iss::g5 filter chain pipeline check"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits {
-                    max_bind_groups: 2,
-                    ..wgpu::Limits::default()
-                },
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            },
-        )) {
+    ) {
+        {
             let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
             let src: Arc<[u8]> = Arc::from(vec![200u8; 32 * 32 * 4]);
             let vp = Viewport::with_physical_size(Size::new(32, 32), 1.0);
@@ -3518,7 +3444,7 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
                 ColorFilterUniforms::IDENTITY_MATRIX,
                 1.0,
                 1.0,
-                [8.0; 4],
+                iss::ResolvedCorners::uniform(8.0),
                 None,
             );
             f1.prepare(&mut pipe, &device, &queue, &bounds, &vp);
@@ -3535,7 +3461,7 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
                 ColorFilterUniforms::IDENTITY_MATRIX,
                 1.0,
                 1.0,
-                [8.0; 4],
+                iss::ResolvedCorners::uniform(8.0),
                 None,
             );
             f2.prepare(&mut pipe, &device, &queue, &bounds, &vp);
@@ -3555,13 +3481,7 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
 fn wgpu_invariant_19_g5_gpu_backdrop_blur_and_overlay_gap8() {
     use iced_graphics::Viewport;
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -3838,13 +3758,7 @@ fn wgpu_invariant_20_g6_gpu_vector_svg_fill_and_stroke() {
     use iced_graphics::Viewport;
     use iss::{_svg_wgpu_cache_stats, dark_scope, svg_tw, SvgLineCap, SvgLineJoin, SvgScene};
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -4036,13 +3950,7 @@ fn wgpu_invariant_21_g6_auto_clock_keyframe_animations_and_idle_cpu() {
     use iss::{with_media_prefs, IssContext, IssViewport};
     use std::time::{Duration, Instant};
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -4335,13 +4243,7 @@ fn wgpu_invariant_22_g7_scroll_snap_resize_select_columns_sticky() {
     };
     use std::time::{Duration, Instant};
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -4457,10 +4359,17 @@ fn wgpu_invariant_22_g7_scroll_snap_resize_select_columns_sticky() {
         mouse::Cursor::Available(Point::new(50.0, 50.0)),
     );
     assert_eq!(r_wheel, RedrawRequest::NextFrame, "wheel scroll on snap container must schedule settle");
-    // Anchor debounce at t0, trigger settle at t0 + 130ms, ease mid-frame at +220ms, finish at +400ms.
-    assert_eq!(
-        dispatch_snap(&mut snap_box, &mut snap_tree, Event::Window(WindowEvent::RedrawRequested(t0)), mouse::Cursor::Unavailable),
-        RedrawRequest::NextFrame
+    // Anchor debounce at t0 (schedules RedrawRequest::At for 0% idle CPU during debounce),
+    // trigger settle at t0 + 130ms, ease mid-frame at +220ms, finish at +400ms.
+    let r_anchor = dispatch_snap(
+        &mut snap_box,
+        &mut snap_tree,
+        Event::Window(WindowEvent::RedrawRequested(t0)),
+        mouse::Cursor::Unavailable,
+    );
+    assert!(
+        matches!(r_anchor, RedrawRequest::At(_)),
+        "debounce anchor frame should schedule timed RedrawRequest::At wakeup, got {r_anchor:?}"
     );
     assert_eq!(
         dispatch_snap(
@@ -4796,13 +4705,7 @@ fn wgpu_invariant_23_g7_mask_type_bg_url_accent_and_field_sizing() {
     use iced_graphics::Viewport;
     use iss::{_bg_url_decode_count, input_tw, IntoIss, StyleRef, TwExt};
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -5019,7 +4922,7 @@ fn wgpu_invariant_24_g8_dual_backend_cache_vram_and_idle_cpu_budgets() {
     use iced_wgpu::primitive::Pipeline as _;
     use iced_wgpu::primitive::Primitive as _;
     use iced_wgpu::wgpu;
-    use iss::gpu::{
+    use iss::__testing::gpu::{
         IssGpuPipeline, IssGpuPrimitive, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
         DEFAULT_MAX_VRAM_BYTES,
     };
@@ -5063,53 +4966,18 @@ fn wgpu_invariant_24_g8_dual_backend_cache_vram_and_idle_cpu_budgets() {
     );
 
     // 2. Real headless `wgpu` renderer + `IssGpuPipeline` 0-recompile & frame-2 cache reuse check.
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    if let Some((_adapter, device, queue)) = request_headless_wgpu_device(
+        "iss::g8 pipeline verification device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    });
-    if let Some(adapter) = adapter_opt {
-        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("iss::g8 pipeline verification device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits {
-                    max_bind_groups: 2,
-                    ..wgpu::Limits::default()
-                },
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            },
-        )) {
+    ) {
+        {
             let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
             let src: Arc<[u8]> = Arc::from(vec![200u8; 32 * 32 * 4]);
             let mask: Arc<[u8]> = Arc::from(vec![192u8; 32 * 32]);
@@ -5117,7 +4985,7 @@ fn wgpu_invariant_24_g8_dual_backend_cache_vram_and_idle_cpu_budgets() {
             let bounds = Rectangle::with_size(Size::new(32.0, 32.0));
 
             let ops = [
-                IssGpuPrimitive::blit_rgba(src.clone(), 32, 32, [4.0; 4], 1.0, false, false),
+                IssGpuPrimitive::blit_rgba(src.clone(), 32, 32, iss::ResolvedCorners::uniform(4.0), 1.0, false, false),
                 IssGpuPrimitive::mask_composite(src.clone(), mask.clone(), 32, 32, false, true, 1.0),
                 IssGpuPrimitive::mix_blend(src.clone(), src.clone(), 32, 32, false, false, 2),
                 IssGpuPrimitive::gaussian_blur(src.clone(), 32, 32, false, 2.0, None, false),
@@ -5136,7 +5004,7 @@ fn wgpu_invariant_24_g8_dual_backend_cache_vram_and_idle_cpu_budgets() {
                     ],
                     1.0,
                     1.0,
-                    [4.0; 4],
+                    iss::ResolvedCorners::uniform(4.0),
                     None,
                 ),
             ];
@@ -5357,18 +5225,12 @@ fn wgpu_invariant_25_g9_list_image_bg_attachment_touch_action_and_will_change() 
     use iced::touch;
     use iced_graphics::Viewport;
     use iced_wgpu::wgpu;
-    use iss::gpu::{
+    use iss::__testing::gpu::{
         IssGpuPipeline, IssGpuPrimitive, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
         DEFAULT_MAX_VRAM_BYTES,
     };
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -5798,17 +5660,10 @@ fn wgpu_invariant_25_g9_list_image_bg_attachment_touch_action_and_will_change() 
     }
 
     // Real headless `wgpu` pipeline test: `IssGpuPrimitive::with_pin_key` pins live GPU slot.
-    let instance = wgpu::Instance::default();
-    if let Ok(adapter) = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        },
-    )) {
-        if let Ok((device, queue)) = iced::futures::executor::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor::default()),
-        ) {
+    if let Some((_adapter, device, queue)) =
+        request_headless_wgpu_device("iss::pin_key pipeline test", wgpu::Limits::default())
+    {
+        {
             use iced_wgpu::primitive::{Pipeline, Primitive};
             let format = wgpu::TextureFormat::Rgba8UnormSrgb;
             let mut pipeline = IssGpuPipeline::new(&device, &queue, format);
@@ -5816,9 +5671,9 @@ fn wgpu_invariant_25_g9_list_image_bg_attachment_touch_action_and_will_change() 
             let bounds = Rectangle::new(Point::ORIGIN, Size::new(64.0, 64.0));
             let px: Arc<[u8]> = Arc::from(vec![255u8; 64 * 64 * 4]);
             let pinned_prim =
-                IssGpuPrimitive::blit_rgba(px.clone(), 64, 64, [0.0; 4], 1.0, false, false)
+                IssGpuPrimitive::blit_rgba(px.clone(), 64, 64, iss::ResolvedCorners::ZERO, 1.0, false, false)
                     .with_pin_key(Some(0x180));
-            let auto_prim = IssGpuPrimitive::blit_rgba(px, 64, 64, [0.0; 4], 1.0, false, false);
+            let auto_prim = IssGpuPrimitive::blit_rgba(px, 64, 64, iss::ResolvedCorners::ZERO, 1.0, false, false);
             pinned_prim.prepare(&mut pipeline, &device, &queue, &bounds, &vp);
             auto_prim.prepare(&mut pipeline, &device, &queue, &bounds, &vp);
             assert_eq!(pipeline.pinned_slots(), 1);
@@ -5846,13 +5701,7 @@ fn wgpu_invariant_25_g9_list_image_bg_attachment_touch_action_and_will_change() 
 fn wgpu_invariant_26_g9_forced_colors_font_smoothing_and_font_features() {
     use iced_graphics::Viewport;
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -6128,13 +5977,7 @@ fn wgpu_invariant_27_g10_snap_field_sizing_and_subtree_cache() {
     use iced::window::Event as WindowEvent;
     use iced_graphics::Viewport;
 
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
 
@@ -6249,29 +6092,46 @@ fn wgpu_invariant_27_g10_snap_field_sizing_and_subtree_cache() {
     );
 
     let mut now = Instant::now();
-    // Scroll down 2 wheel ticks (~120px) -> settles on Card 2 (128px)
-    for _ in 0..2 {
-        send(
-            &mut snap_el,
-            &mut tree,
-            &node,
-            &renderer,
-            Event::Mouse(mouse::Event::WheelScrolled {
-                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
-            }),
-        );
-        now += Duration::from_millis(16);
-        send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
-    }
-    for step in [140, 100, 150, 150] {
+    // 1 wheel tick down -> settles smoothly on Card 2 (128px)
+    send(
+        &mut snap_el,
+        &mut tree,
+        &node,
+        &renderer,
+        Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+        }),
+    );
+    for step in [16, 100, 150, 150] {
         now += Duration::from_millis(step);
         send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
     }
     let card2 = read_scroll(&mut snap_el, &mut tree, &node, &renderer);
     assert!(
         (card2.offset.y - 128.0).abs() < 2.0,
-        "2 wheel ticks must snap to Card 2 (128px), got {}",
+        "1 wheel tick must snap to Card 2 (128px), got {}",
         card2.offset.y
+    );
+
+    // 1 more wheel tick down -> settles smoothly on Card 3 (248px)
+    send(
+        &mut snap_el,
+        &mut tree,
+        &node,
+        &renderer,
+        Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+        }),
+    );
+    for step in [16, 100, 150, 150] {
+        now += Duration::from_millis(step);
+        send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
+    }
+    let card3 = read_scroll(&mut snap_el, &mut tree, &node, &renderer);
+    assert!(
+        (card3.offset.y - 248.0).abs() < 2.0,
+        "2nd wheel tick must snap to Card 3 (248px), got {}",
+        card3.offset.y
     );
 
     // Scroll down 4 more wheel ticks to bottom -> must stay locked on Card 4 (350px), NEVER jump back to Card 1!
@@ -6473,45 +6333,14 @@ fn wgpu_invariant_28_tab2_transforms_click_and_flip_stability() {
 
     // 1. Construct a REAL desktop-like `Bgra8UnormSrgb` `iced_wgpu::Renderer` with
     //    `wgpu::InstanceFlags::VALIDATION` + `renderer.present()` (matching `iced_winit` on Linux!).
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    let Some((adapter, device, queue)) = request_headless_wgpu_device(
+        "v03_eye_test desktop-fidelity repro device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            max_non_sampler_bindings: 2048,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    }) else {
-        return;
-    };
-    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("v03_eye_test desktop-fidelity repro device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits {
-                max_bind_groups: 2,
-                max_non_sampler_bindings: 2048,
-                ..wgpu::Limits::default()
-            },
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        },
-    )) else {
+    ) else {
         return;
     };
     let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -7063,18 +6892,18 @@ fn wgpu_invariant_28_tab2_transforms_click_and_flip_stability() {
 
     // Verify defensive bounds guards: NaN/Inf/zero-area GPU primitives and out-of-range textures never panic.
     let nan_rect = Rectangle::new(Point::new(f32::NAN, 0.0), Size::new(100.0, 100.0));
-    let _ = iss::gpu::draw_gpu_blit_rgba(
+    let _ = iss::__testing::gpu::draw_gpu_blit_rgba(
         &mut renderer,
         nan_rect,
         Arc::from(vec![255u8; 4]),
         1,
         1,
-        [0.0; 4],
+        iss::ResolvedCorners::ZERO,
         1.0,
         true,
         false,
     );
-    let _ = iss::gpu::draw_gpu_transform_warp(
+    let _ = iss::__testing::gpu::draw_gpu_transform_warp(
         &mut renderer,
         Rectangle::new(Point::ORIGIN, Size::new(0.0, 0.0)),
         Arc::from(vec![255u8; 4]),
@@ -7155,45 +6984,14 @@ fn wgpu_invariant_29_p0_zero_readback_and_perf_budgets() {
     use iced_graphics::{Shell as GShell, Viewport};
     use iced_wgpu::wgpu;
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    let Some((adapter, device, queue)) = request_headless_wgpu_device(
+        "wgpu_invariant_29 p0 perf device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            max_non_sampler_bindings: 2048,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    }) else {
-        return;
-    };
-    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("wgpu_invariant_29 p0 perf device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits {
-                max_bind_groups: 2,
-                max_non_sampler_bindings: 2048,
-                ..wgpu::Limits::default()
-            },
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        },
-    )) else {
+    ) else {
         return;
     };
 
@@ -7462,21 +7260,21 @@ fn wgpu_invariant_29_p0_zero_readback_and_perf_budgets() {
     };
 
     let mut tree: Option<Tree> = None;
-    let mut run_frame = |tab: u8, modal_open: bool, count: u32, blend_alt: bool|
-        -> (f64, f64, f64, f64, iss::gpu::GpuPerfStats, u64) {
-        iss::gpu::reset_gpu_perf_stats();
+    let mut cached_ui: Option<Element<'static, (), Theme, iced_wgpu::Renderer>> = None;
+    let mut run_frame = |tab: u8, modal_open: bool, count: u32, blend_alt: bool, rebuild_diff: bool|
+        -> (f64, f64, f64, f64, iss::__testing::gpu::GpuPerfStats, u64) {
+        iss::__testing::gpu::reset_gpu_perf_stats();
         iss::_reset_raw_text_shape_stats();
-        let mut ui = build_scene(tab, modal_open, count, blend_alt);
-        let tr = match tree.as_mut() {
-            Some(t) => {
-                t.diff(&ui);
-                t
+        if rebuild_diff || cached_ui.is_none() {
+            let ui = build_scene(tab, modal_open, count, blend_alt);
+            match tree.as_mut() {
+                Some(t) => t.diff(&ui),
+                None => tree = Some(Tree::new(&ui)),
             }
-            None => {
-                tree = Some(Tree::new(&ui));
-                tree.as_mut().unwrap()
-            }
-        };
+            cached_ui = Some(ui);
+        }
+        let ui = cached_ui.as_mut().unwrap();
+        let tr = tree.as_mut().unwrap();
         let t_lay = Instant::now();
         let node = ui.as_widget_mut().layout(
             tr,
@@ -7521,58 +7319,66 @@ fn wgpu_invariant_29_p0_zero_readback_and_perf_budgets() {
         let _sub = renderer.present(Some(Color::BLACK), surface_format, &target_view, &gvp);
         let pres_ms = t_pres.elapsed().as_secs_f64() * 1e3;
 
-        let stats = iss::gpu::gpu_perf_stats();
+        let stats = iss::__testing::gpu::gpu_perf_stats();
         let (rtxt_calls, _) = iss::_raw_text_shape_stats();
         (lay_ms, draw_ms, ov_ms, pres_ms, stats, rtxt_calls)
     };
 
     // Frame 0: Cold handshake registers live `wgpu::Device` with 0 screenshot() readbacks!
-    let (_, _, _, _, st0, _) = run_frame(0, false, 0, false);
+    let (_, _, _, _, st0, _) = run_frame(0, false, 0, false, true);
     assert_eq!(st0.screenshot_calls, 0, "Frame 0 handshake must have 0 screenshot() calls");
     // Frame 1: First live GPU-to-GPU pass populates the shared Tab 1 pre-glass backdrop cache.
-    let (_, _, _, _, st1, _) = run_frame(0, false, 0, false);
+    let (_, _, _, _, st1, _) = run_frame(0, false, 0, false, true);
     assert_eq!(st1.screenshot_calls, 0, "Frame 1 must have 0 screenshot() calls");
 
     // 1. Tab 1 warm + Frosted Modal warm: ZERO screenshot() readbacks, ZERO warm gpu presents!
-    let (lay, draw, _, _, st, _) = run_frame(0, false, 0, false);
+    let (lay, draw, _, _, st, _) = run_frame(0, false, 0, false, true);
     assert_eq!(st.screenshot_calls, 0, "Tab 1 warm must have 0 screenshot() calls");
     assert_eq!(st.gpu_present_calls, 0, "Tab 1 warm must hit shared backdrop cache (0 gpu presents)");
     assert!(lay < 25.0 && draw < 25.0, "Tab 1 warm budget exceeded: lay={lay:.2}ms draw={draw:.2}ms");
 
-    let (_, _, _, _, st_m0, _) = run_frame(0, true, 0, false); // first modal open captures backdrop on GPU
+    let (_, _, _, _, st_m0, _) = run_frame(0, true, 0, false, true); // first modal open captures backdrop on GPU
     assert_eq!(st_m0.screenshot_calls, 0, "Frosted Modal open must use GPU-to-GPU present (0 screenshot())");
     assert!(st_m0.gpu_present_calls >= 1, "Frosted Modal open must capture backdrop on GPU");
-    let (lay, _, ov, _, st, _) = run_frame(0, true, 0, false); // warm modal reuses cached backdrop!
+    // Warm modal redraw (no view rebuild / tree.diff): hits OVERLAY_GPU_BACKDROP_CACHE.
+    let (lay, _, ov, _, st, _) = run_frame(0, true, 0, false, false);
     assert_eq!(st.screenshot_calls, 0, "Frosted Modal warm must have 0 screenshot() calls");
-    assert_eq!(st.gpu_present_calls, 0, "Frosted Modal warm must reuse cached GPU backdrop (0 gpu presents)");
+    assert_eq!(st.gpu_present_calls, 0, "Frosted Modal warm redraw must reuse cached GPU backdrop (0 gpu presents)");
     assert!(lay < 25.0 && ov < 25.0, "Frosted Modal warm budget exceeded: lay={lay:.2}ms ov={ov:.2}ms");
+    // Rebuilt modal frame (tree.diff): IssBackdropHost::diff bumps base_event_epoch and invalidates cache.
+    let (_, _, _, _, st_diff, _) = run_frame(0, true, 0, false, true);
+    assert_eq!(st_diff.screenshot_calls, 0, "Frosted Modal diff invalidation must have 0 screenshot() calls");
+    assert!(
+        st_diff.gpu_present_calls >= 1,
+        "Frosted Modal tree.diff must invalidate OVERLAY_GPU_BACKDROP_CACHE and re-capture on GPU"
+    );
 
     // 2. Tab 2 Transforms + button click: ZERO screenshot() readbacks, ZERO CPU uploads.
-    let _ = run_frame(1, false, 0, false); // cold tab 2
-    let (lay, draw, _, _, st, _) = run_frame(1, false, 1, false);
+    let _ = run_frame(1, false, 0, false, true); // cold tab 2
+    let (lay, draw, _, _, st, _) = run_frame(1, false, 1, false, true);
     assert_eq!(st.screenshot_calls, 0, "Tab 2 click must have 0 screenshot() calls");
     assert_eq!(st.gpu_upload_bytes, 0, "Tab 2 click must have 0 CPU->GPU texture uploads");
     assert!(lay < 25.0 && draw < 30.0, "Tab 2 click budget exceeded: lay={lay:.2}ms draw={draw:.2}ms");
 
     // 3. Tab 3 Mix-Blend + Isolate + Overflow-Hidden + Gradient + Filter: zero crash, 0 screenshot().
-    let _ = run_frame(2, false, 1, false);
-    let (lay, draw, _, _, st, _) = run_frame(2, false, 1, true);
+    let _ = run_frame(2, false, 1, false, true);
+    let (lay, draw, _, _, st, _) = run_frame(2, false, 1, true, true);
     assert_eq!(st.screenshot_calls, 0, "Tab 3 blend switch must have 0 screenshot() calls");
     assert!(lay < 25.0 && draw < 30.0, "Tab 3 blend switch budget exceeded: lay={lay:.2}ms draw={draw:.2}ms");
 
     // 4. Tab 5 Typography & G9: zero layout explosion, 0 raw-text re-shaping on warm & revisit.
-    let _ = run_frame(3, false, 1, true);
-    let (lay, _, _, _, st, rtxt) = run_frame(3, false, 1, true);
+    let _ = run_frame(3, false, 1, true, true);
+    let (lay, _, _, _, st, rtxt) = run_frame(3, false, 1, true, true);
     assert_eq!(st.screenshot_calls, 0, "Tab 5 warm must have 0 screenshot() calls");
     assert_eq!(rtxt, 0, "Tab 5 warm must have 0 raw-text re-shaping calls");
     assert!(lay < 25.0, "Tab 5 warm layout budget exceeded (no O(3^D) regression): lay={lay:.2}ms");
 
     // Revisit Tab 1 -> Tab 5: raw-text LRU cache must still hit with 0 re-shapes and 0 screenshot().
-    let (_, draw_rev1, _, _, st_rev1, _) = run_frame(0, false, 1, true);
+    let (_, draw_rev1, _, _, st_rev1, _) = run_frame(0, false, 1, true, true);
     assert_eq!(st_rev1.screenshot_calls, 0, "Tab 1 revisit must have 0 screenshot() calls");
     assert!(draw_rev1 < 25.0, "Tab 1 revisit draw budget exceeded: {draw_rev1:.2}ms");
 
-    let (lay_rev5, _, _, _, st_rev5, rtxt_rev5) = run_frame(3, false, 1, true);
+    let (lay_rev5, _, _, _, st_rev5, rtxt_rev5) = run_frame(3, false, 1, true, true);
     assert_eq!(st_rev5.screenshot_calls, 0, "Tab 5 revisit must have 0 screenshot() calls");
     assert_eq!(rtxt_rev5, 0, "Tab 5 revisit must hit RawTextBuffer LRU cache (0 re-shapes)");
     assert!(lay_rev5 < 120.0, "Tab 5 revisit layout budget exceeded: {lay_rev5:.2}ms");
@@ -7592,45 +7398,14 @@ fn wgpu_invariant_30_field_sizing_exact_width_and_live_resize_drag() {
     use iced_graphics::Shell as GShell;
     use iced_wgpu::wgpu;
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    let Some((adapter, device, queue)) = request_headless_wgpu_device(
+        "wgpu_invariant_30 tab4 regression device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            max_non_sampler_bindings: 2048,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    }) else {
-        return;
-    };
-    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("wgpu_invariant_30 tab4 regression device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits {
-                max_bind_groups: 2,
-                max_non_sampler_bindings: 2048,
-                ..wgpu::Limits::default()
-            },
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        },
-    )) else {
+    ) else {
         return;
     };
 
@@ -7691,8 +7466,8 @@ fn wgpu_invariant_30_field_sizing_exact_width_and_live_resize_drag() {
     let chrome_h = 26.0_f32; // px-3 (12 left + 12 right) + border (1 left + 1 right)
     let slack = w_sentence - (exact_glyph_w + chrome_h);
     assert!(
-        (5.0..=6.0).contains(&slack),
-        "field-sizing-content trailing slack must be tight (5..=6px caret room beyond text+px-3+border), got slack={slack:.2}px \
+        (1.0..=2.0).contains(&slack),
+        "field-sizing-content trailing slack must be tight (1..=2px caret room beyond text+px-3+border), got slack={slack:.2}px \
          (input_w={w_sentence:.2}, exact_glyph_w={exact_glyph_w:.2}, chrome_h={chrome_h})"
     );
     assert!(
@@ -7918,45 +7693,14 @@ fn wgpu_invariant_31_bg_local_no_seam_cold_tab4_and_deep_perf_locks() {
     use iced_graphics::{Shell as GShell, Viewport};
     use iced_wgpu::wgpu;
 
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-        flags: wgpu::InstanceFlags::empty(),
-        ..Default::default()
-    });
-    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
-        &wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
+    let Some((adapter, device, queue)) = request_headless_wgpu_device(
+        "wgpu_invariant_31 deep perf device",
+        wgpu::Limits {
+            max_bind_groups: 2,
+            max_non_sampler_bindings: 2048,
+            ..wgpu::Limits::default()
         },
-    ))
-    .ok()
-    .or_else(|| {
-        iced::futures::executor::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            },
-        ))
-        .ok()
-    }) else {
-        return;
-    };
-    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("wgpu_invariant_31 deep perf device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits {
-                max_bind_groups: 2,
-                max_non_sampler_bindings: 2048,
-                ..wgpu::Limits::default()
-            },
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        },
-    )) else {
+    ) else {
         return;
     };
 
@@ -8180,8 +7924,8 @@ fn wgpu_invariant_31_bg_local_no_seam_cold_tab4_and_deep_perf_locks() {
     };
 
     let mut tree_opt: Option<Tree> = None;
-    let mut run = |mode: u8, dark: bool, card0_hits: u32| -> (f64, iss::gpu::GpuPerfStats) {
-        iss::gpu::reset_gpu_perf_stats();
+    let mut run = |mode: u8, dark: bool, card0_hits: u32| -> (f64, iss::__testing::gpu::GpuPerfStats) {
+        iss::__testing::gpu::reset_gpu_perf_stats();
         let t0 = Instant::now();
         let mut ui = make_scene(mode, dark, card0_hits);
         let tr = match tree_opt.as_mut() {
@@ -8212,7 +7956,7 @@ fn wgpu_invariant_31_bg_local_no_seam_cold_tab4_and_deep_perf_locks() {
             &lvp,
         );
         let _sub = renderer.present(Some(Color::BLACK), surface_format, &target_view, &gvp);
-        (t0.elapsed().as_secs_f64() * 1e3, iss::gpu::gpu_perf_stats())
+        (t0.elapsed().as_secs_f64() * 1e3, iss::__testing::gpu::gpu_perf_stats())
     };
 
     // Frame 0: ZERO screenshot() readbacks even on cold Frame 0!
@@ -8258,5 +8002,2505 @@ fn wgpu_invariant_31_bg_local_no_seam_cold_tab4_and_deep_perf_locks() {
         st_t4_warm.gpu_present_calls, 0,
         "Tab 4 warm frame must hit rounded-clip & transform-opacity cache (gp# == 0), got {}",
         st_t4_warm.gpu_present_calls
+    );
+}
+
+/// WGPU Invariant 30 (Item #319 Orthogonal Box-Model & Alignment Contract):
+/// Verifies exact computed child X/Y centers on pure `wgpu` for `box_tw(col_tw(...))` (all 6
+/// Tab 2 transform cards including `rotate-12` and `zoom-[1.15]`), direct `col_tw`, `box_tw`
+/// `flex-col` vs `flex-row` axis swap, sibling `col_tw` shrink inside `row_tw`, `grid_tw` 3-col
+/// centering, and `flex_tw` default `flex-row`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_30_orthogonal_box_model_alignment_and_block_col_sizing() {
+    use iced::widget::{button, text};
+
+    fn collect_leaves(layout: Layout<'_>, out: &mut Vec<Rectangle>) {
+        let mut children = layout.children().peekable();
+        if children.peek().is_none() {
+            out.push(layout.bounds());
+        } else {
+            for c in children {
+                collect_leaves(c, out);
+            }
+        }
+    }
+
+    let Some(renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let limits = layout::Limits::new(Size::ZERO, Size::new(800.0, 600.0));
+    let layout_leaves = |el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>| -> (Rectangle, Vec<Rectangle>) {
+        let mut tree = Tree::new(&*el);
+        let node = el.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let l = Layout::new(&node);
+        let mut leaves = Vec::new();
+        collect_leaves(l, &mut leaves);
+        (l.bounds(), leaves)
+    };
+
+    // 1. Exact Tab 2 card pattern (`box_tw(col_tw([tag, hits, btn], "gap-2.5 items-center"), "w-[210px] p-4 rotate-12 ...")`)
+    for extra in ["rotate-12", "rotate-12 items-center", "-rotate-6 items-center", "scale-110 items-center", "skew-x-6 items-center"] {
+        let mut card: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            col_tw(
+                [
+                    text_tw("rotate-12", tw!("text-[11px] font-mono")).into(),
+                    text_tw("Hits: 0", tw!("text-xl font-semibold")).into(),
+                    button(text("Click target").tw(tw!("text-xs")))
+                        .on_press(())
+                        .tw(tw!("px-3 py-1.5 rounded-lg bg-[#09090B]")),
+                ],
+                tw!("gap-2.5 items-center"),
+            ),
+            iss::parse_classes(&format!("w-[210px] p-4 rounded-xl border border-[#3F3F46] shadow-md {extra}")).expect("classes"),
+        );
+        let (ob, leaves) = layout_leaves(&mut card);
+        assert!((ob.width - 210.0).abs() <= 0.5);
+        assert_eq!(leaves.len(), 3);
+        for (i, lb) in leaves.iter().enumerate() {
+            let cx = lb.x + lb.width * 0.5;
+            assert!(
+                (cx - 105.0).abs() <= 1.5,
+                "wgpu `{extra}` leaf[{i}] must center at x≈105px, got cx={cx} bounds={lb:?}"
+            );
+        }
+    }
+
+    // 2. Direct `col_tw` with `w-[210px] p-4 rotate-12 gap-2.5 items-center`
+    {
+        let mut direct: Element<'_, (), Theme, iced_wgpu::Renderer> = col_tw(
+            [
+                text_tw("rotate-12", tw!("text-[11px] font-mono")).into(),
+                button(text("Click target").tw(tw!("text-xs")))
+                    .on_press(())
+                    .tw(tw!("px-3 py-1.5 rounded-lg bg-[#09090B]")),
+            ],
+            tw!("w-[210px] p-4 rotate-12 gap-2.5 items-center"),
+        );
+        let (_, leaves) = layout_leaves(&mut direct);
+        for (i, lb) in leaves.iter().enumerate() {
+            let cx = lb.x + lb.width * 0.5;
+            assert!(
+                (cx - 105.0).abs() <= 1.5,
+                "wgpu direct col_tw leaf[{i}] must center at x≈105px, got cx={cx}"
+            );
+        }
+    }
+
+    // 3. `box_tw` `flex flex-col items-center justify-end` vs `flex flex-row items-end justify-center`
+    for cls in [
+        "w-[210px] h-[100px] flex flex-col items-center justify-end",
+        "w-[210px] h-[100px] flex flex-row items-end justify-center",
+    ] {
+        let mut b: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            Space::new().width(20).height(10),
+            iss::parse_classes(cls).expect("classes"),
+        );
+        let (_, leaves) = layout_leaves(&mut b);
+        let cb = leaves[0];
+        assert!(((cb.x + cb.width * 0.5) - 105.0).abs() <= 0.5, "`{cls}` cx mismatch: {cb:?}");
+        assert!(((cb.y + cb.height) - 100.0).abs() <= 0.5, "`{cls}` bottom mismatch: {cb:?}");
+    }
+
+    // 4. Sibling `col_tw` inside `row_tw(..., "w-[400px] justify-between")` still shrinks cleanly
+    {
+        let mut row: Element<'_, (), Theme, iced_wgpu::Renderer> = row_tw(
+            [
+                col_tw([Space::new().width(30).height(16).into()], tw!("items-center")),
+                col_tw([Space::new().width(40).height(16).into()], tw!("items-center")),
+            ],
+            tw!("w-[400px] justify-between"),
+        );
+        let (_, leaves) = layout_leaves(&mut row);
+        assert!(leaves[0].x.abs() <= 0.5 && (leaves[0].width - 30.0).abs() <= 0.5);
+        assert!((leaves[1].x - 360.0).abs() <= 0.5 && (leaves[1].width - 40.0).abs() <= 0.5);
+    }
+
+    // 5. `grid_tw` 3-col centering + `flex_tw` default `flex-row`
+    {
+        let mut g: Element<'_, (), Theme, iced_wgpu::Renderer> = grid_tw(
+            [
+                box_tw(
+                    col_tw([Space::new().width(30).height(14).into()], tw!("gap-2 items-center")),
+                    tw!("items-center"),
+                ),
+                col_tw([Space::new().width(30).height(14).into()], tw!("p-4 items-center")),
+                box_tw(Space::new().width(30).height(14), tw!("flex-col items-center")),
+            ],
+            tw!("w-[600px] grid-cols-3 gap-4"),
+        );
+        let (_, leaves) = layout_leaves(&mut g);
+        for (idx, (&exp, lb)) in [94.67_f32, 300.0, 505.33].iter().zip(leaves.iter()).enumerate() {
+            let cx = lb.x + lb.width * 0.5;
+            assert!(
+                (cx - exp).abs() <= 2.0,
+                "wgpu grid cell[{idx}] must center near {exp:.1}, got cx={cx:.1}"
+            );
+        }
+
+        let mut f: Element<'_, (), Theme, iced_wgpu::Renderer> = flex_tw(
+            [
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+            ],
+            tw!("w-[300px] flex-wrap gap-2"),
+        );
+        let (_, fleaves) = layout_leaves(&mut f);
+        assert!((fleaves[0].y - fleaves[1].y).abs() <= 0.5 && fleaves[1].x > fleaves[0].x);
+    }
+}
+
+/// WGPU Invariant 33: Live Tab 4 & Forced Colors regressions pixel + behavior verification:
+/// 1. 1-tick wheel scroll-snap: single `ScrollDelta::Lines { y: -1.0 }` (and small pixel delta)
+///    advances Card 01 -> Card 02 -> Card 03 -> Card 04 without locking on Card 01, Card 04
+///    never snaps back, and upward single ticks step back cleanly Card 04 -> 03 -> 02 -> 01.
+/// 2. `animate-spin` 46x46 `rounded-xl` tile with `border border-t-2 border-t-[#F59E0B] dark:border-t-[#F59E0B]`
+///    rotated 45 degrees renders intact amber top border + neutral 3 sides + all 4 rotated
+///    rounded corners outside the unrotated 46x46 box (and intact white corners under Forced Colors).
+/// 3. sRGB alpha compositing parity (`web-colors`): Card 01 `bg-[#F59E0B]/15` over `#09090B`
+///    renders CSS sRGB `#2C1F0B` (not linear-blown-out `#68420B`), `fill-[#FB7185]/25` SVG
+///    circle renders CSS sRGB `#45232A` (not `#873B46`), and `animate-pulse` modulates smoothly
+///    between peak (`1.0`) and trough (`0.5`).
+/// 4. Forced Colors active white-bg dark-text button renders crisp high-contrast white-on-black
+///    (never white-on-white!), while `forced-color-adjust-none` opts out cleanly.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_33_tab4_snap_spin_pulse_and_forced_colors() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::renderer::Renderer as _;
+    use iced::advanced::widget::operation;
+    use iced::advanced::widget::Id;
+    use iced::widget::{button, text};
+    use iced::window::Event as WindowEvent;
+    use iced_graphics::Viewport;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    // 1. Live 1-tick Scroll-Snap Deck (exact v03_eye_test Tab 4 widget structure)
+    {
+        struct ReadScroll {
+            offset: Vector,
+        }
+        impl Operation for ReadScroll {
+            fn container(&mut self, _id: Option<&Id>, _bounds: Rectangle) {}
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn scrollable(
+                &mut self,
+                _id: Option<&Id>,
+                _bounds: Rectangle,
+                _content_bounds: Rectangle,
+                translation: Vector,
+                _state: &mut dyn operation::Scrollable,
+            ) {
+                self.offset = translation;
+            }
+        }
+
+        let snap_items: Vec<Element<'_, (), Theme, iced_wgpu::Renderer>> = [
+            ("Card 01", "sub 1", tw!("bg-[#F59E0B]/15 border-[#F59E0B]/40")),
+            ("Card 02", "sub 2", tw!("bg-[#38BDF8]/15 border-[#38BDF8]/40")),
+            ("Card 03", "sub 3", tw!("bg-[#FB7185]/15 border-[#FB7185]/40")),
+            ("Card 04", "sub 4", tw!("bg-[#71717A]/20 border-[#71717A]/40")),
+        ]
+        .into_iter()
+        .map(|(title, sub, tint)| {
+            box_tw(
+                col_tw(
+                    [
+                        text_tw(title, tw!("text-sm font-semibold text-[#FAFAFA]")).into(),
+                        text_tw(sub, tw!("text-xs text-[#A1A1AA]")).into(),
+                    ],
+                    tw!("gap-1"),
+                ),
+                tint.merge(tw!("w-full h-[112px] p-4 rounded-xl border justify-center snap-start")),
+            )
+        })
+        .collect();
+
+        let mut snap_el: Element<'_, (), Theme, iced_wgpu::Renderer> = dark_scope(scroll_box_tw(
+            col_tw(snap_items, tw!("w-full gap-2")),
+            tw!(
+                "w-[500px] h-[140px] p-2 rounded-xl overflow-y-auto \
+                 snap-y snap-mandatory scroll-smooth \
+                 bg-[#F4F4F5]/70 dark:bg-[#09090B]/60 \
+                 border border-[#E4E4E7] dark:border-[#27272A]"
+            ),
+        ));
+        let vp_snap = Rectangle::with_size(Size::new(500.0, 140.0));
+        let mut tree = Tree::new(&snap_el);
+        let node = snap_el.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_snap.size()),
+        );
+        let read_y = |el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                      t: &mut Tree,
+                      n: &layout::Node,
+                      r: &iced_wgpu::Renderer|
+         -> f32 {
+            let mut op = ReadScroll { offset: Vector::ZERO };
+            el.as_widget_mut().operate(t, Layout::new(n), r, &mut op);
+            op.offset.y
+        };
+        let send = |el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                    t: &mut Tree,
+                    n: &layout::Node,
+                    r: &iced_wgpu::Renderer,
+                    ev: Event| {
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            let mut cb = NullClipboard;
+            el.as_widget_mut().update(
+                t,
+                &ev,
+                Layout::new(n),
+                mouse::Cursor::Available(Point::new(100.0, 70.0)),
+                r,
+                &mut cb,
+                &mut shell,
+                &vp_snap,
+            );
+        };
+        let mut now = Instant::now();
+        let mut tick_and_settle = |delta: mouse::ScrollDelta| -> f32 {
+            send(
+                &mut snap_el,
+                &mut tree,
+                &node,
+                &renderer,
+                Event::Mouse(mouse::Event::WheelScrolled { delta }),
+            );
+            for step in [16u64, 140, 100, 150, 150] {
+                now += Duration::from_millis(step);
+                send(
+                    &mut snap_el,
+                    &mut tree,
+                    &node,
+                    &renderer,
+                    Event::Window(WindowEvent::RedrawRequested(now)),
+                );
+            }
+            read_y(&mut snap_el, &mut tree, &node, &renderer)
+        };
+
+        // Single 1-line wheel ticks advance Card 01 -> Card 02 -> Card 03 -> Card 04
+        let y2 = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 });
+        assert!((y2 - 128.0).abs() < 2.0, "1 wheel tick from Card 01 must settle on Card 02 (128px), got {y2}");
+        let y3 = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 });
+        assert!((y3 - 248.0).abs() < 2.0, "1 wheel tick from Card 02 must settle on Card 03 (248px), got {y3}");
+        let y4 = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 });
+        assert!((y4 - 350.0).abs() < 2.0, "1 wheel tick from Card 03 must settle on Card 04 (350px), got {y4}");
+        // Another down tick on Card 04 stays clamped on Card 04 (no snap-back)
+        let y4_stay = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 });
+        assert!((y4_stay - 350.0).abs() < 2.0, "extra down tick on Card 04 must stay at 350px, got {y4_stay}");
+
+        // Single upward 1-line ticks step cleanly back Card 04 -> Card 03 -> Card 02 -> Card 01
+        let back3 = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
+        assert!((back3 - 248.0).abs() < 2.0, "1 up tick from Card 04 must settle on Card 03 (248px), got {back3}");
+        let back2 = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
+        assert!((back2 - 128.0).abs() < 2.0, "1 up tick from Card 03 must settle on Card 02 (128px), got {back2}");
+        let back1 = tick_and_settle(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
+        assert!((back1 - 8.0).abs() < 2.0, "1 up tick from Card 02 must settle on Card 01 (8px), got {back1}");
+
+        // Small pixel wheel delta (-12px) also advances Card 01 -> Card 02
+        let pix2 = tick_and_settle(mouse::ScrollDelta::Pixels { x: 0.0, y: -12.0 });
+        assert!((pix2 - 128.0).abs() < 2.0, "small -12px wheel scroll must advance Card 01 -> Card 02 (128px), got {pix2}");
+    }
+
+    let render_wgpu = |r: &mut iced_wgpu::Renderer,
+                       el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let mut tree = Tree::new(&*el);
+        let node = el.as_widget_mut().layout(
+            &mut tree,
+            r,
+            &layout::Limits::new(Size::ZERO, Size::new(w as f32, h as f32)),
+        );
+        let vp_rect = Rectangle::with_size(Size::new(w as f32, h as f32));
+        let vp = Viewport::with_physical_size(Size::new(w, h), 1.0);
+        r.reset(vp_rect);
+        el.as_widget().draw(
+            &tree,
+            r,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp_rect,
+        );
+        let rgba = r.screenshot(&vp, Color::from_rgb8(0x09, 0x09, 0x0B));
+        r.reset(Rectangle::with_size(Size::ZERO));
+        rgba
+    };
+
+    // 2. `animate-spin` 46x46 rounded-xl box with `border-t-2 border-t-[#F59E0B] dark:border-t-[#F59E0B]`
+    //    rotated 45 degrees: intact amber top border + intact rounded corners in both Dark & Forced Colors!
+    {
+        let mut spin_stage: Element<'_, (), Theme, iced_wgpu::Renderer> = dark_scope(box_tw(
+            box_tw(
+                Space::new().width(36).height(36),
+                tw!(
+                    "w-[46px] h-[46px] rounded-xl items-center justify-center \
+                     bg-[#FFFFFF] dark:bg-[#18181B] \
+                     border border-[#E4E4E7] dark:border-[#27272A] \
+                     border-t-2 border-t-[#F59E0B] dark:border-t-[#F59E0B] rotate-45"
+                ),
+            ),
+            tw!("w-[120px] h-[120px] bg-[#09090B] items-center justify-center"),
+        ));
+        let rgba_dark = render_wgpu(&mut renderer, &mut spin_stage, 120, 120);
+
+        // Center is (60, 60). Unrotated 46x46 spans [37..83, 37..83].
+        // Rotated 45 deg clockwise: top border moves to upper-right diagonal (x > 60, y < 60),
+        // and the 4 rounded corners extend out to ~27px from center (outside [37..83]!).
+        let mut amber_top_px = 0usize;
+        let mut amber_outside_unrotated = 0usize;
+        for y in 26..94u32 {
+            for x in 26..94u32 {
+                let idx = ((y * 120 + x) as usize) * 4;
+                let (r, g, b) = (rgba_dark[idx], rgba_dark[idx + 1], rgba_dark[idx + 2]);
+                if r > 170 && g > 95 && b < 55 {
+                    amber_top_px += 1;
+                    if !(37..83).contains(&x) || !(37..83).contains(&y) {
+                        amber_outside_unrotated += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            amber_top_px >= 40,
+            "wgpu dark mode rotated spin-tile must draw crisp amber border-t-2 border-t-[#F59E0B], amber_px={amber_top_px}"
+        );
+        assert!(
+            amber_outside_unrotated >= 6,
+            "rotated 46x46 spin-tile corners must NOT be clipped to unrotated 46x46 bounds, outside_px={amber_outside_unrotated}"
+        );
+
+        // Forced Colors Mode: all 4 rotated rounded corners (top/bottom/left/right diamond tips at ~27px
+        // from center (60,60), strictly outside [37..83]!) must contain bright white border pixels!
+        let vp_fc = IssViewport::with_theme(120.0, true).with_forced_colors(true);
+        let rgba_fc = with_media_prefs(&vp_fc, || {
+            render_wgpu(&mut renderer, &mut spin_stage, 120, 120)
+        });
+        for (tip, rx, ry) in [
+            ("top diamond tip", 56..=64u32, 31..=36u32),
+            ("bottom diamond tip", 56..=64u32, 84..=89u32),
+            ("left diamond tip", 31..=36u32, 56..=64u32),
+            ("right diamond tip", 84..=89u32, 56..=64u32),
+        ] {
+            let mut max_white = 0u8;
+            for y in ry {
+                for x in rx.clone() {
+                    let idx = ((y * 120 + x) as usize) * 4;
+                    let (r, g, b) = (rgba_fc[idx], rgba_fc[idx + 1], rgba_fc[idx + 2]);
+                    max_white = max_white.max(r.min(g).min(b));
+                }
+            }
+            assert!(
+                max_white >= 130,
+                "wgpu Forced Colors rotated 46x46 box must keep {tip} intact (zero missing corners / zero 46x46 clip!), max_white={max_white}"
+            );
+        }
+    }
+
+    // 3. Color-space compositing parity: sRGB (`web-colors`) vs linear-space (default Iced)
+    //    for Card 01 amber tint & `animate-pulse` SVG.
+    {
+        assert_eq!(
+            iced_graphics::color::GAMMA_CORRECTION,
+            cfg!(not(feature = "web-colors")),
+            "iss must only disable GAMMA_CORRECTION when the optional `web-colors` feature is enabled"
+        );
+
+        // 3a. Card 01 (`bg-[#F59E0B]/15` over `#09090B`):
+        //     - `web-colors`: CSS sRGB ~#2C1F0B (R≈44, G≈31, B≈11)
+        //     - linear-space: ~#68420B (R≈104, G≈66, B≈11)
+        let mut card1: Element<'_, (), Theme, iced_wgpu::Renderer> = dark_scope(box_tw(
+            box_tw(Space::new().width(80).height(40), tw!("w-[80px] h-[40px] bg-[#F59E0B]/15")),
+            tw!("w-[100px] h-[60px] bg-[#09090B] items-center justify-center"),
+        ));
+        let rgba_c1 = render_wgpu(&mut renderer, &mut card1, 100, 60);
+        let idx = ((30 * 100 + 50) as usize) * 4;
+        let (cr, cg, cb) = (rgba_c1[idx], rgba_c1[idx + 1], rgba_c1[idx + 2]);
+        #[cfg(feature = "web-colors")]
+        assert!(
+            (36..=56).contains(&cr) && (22..=42).contains(&cg) && cb <= 22,
+            "Card 01 bg-[#F59E0B]/15 over #09090B under `web-colors` must match CSS sRGB ~#2C1F0B, got ({cr}, {cg}, {cb})"
+        );
+        #[cfg(not(feature = "web-colors"))]
+        assert!(
+            (92..=118).contains(&cr) && (54..=78).contains(&cg) && cb <= 22,
+            "Card 01 bg-[#F59E0B]/15 over #09090B in linear space must match ~#68420B, got ({cr}, {cg}, {cb})"
+        );
+
+        // 3b. `animate-pulse` rose compass SVG (`fill-[#FB7185]/25 stroke-[#FB7185] stroke-2`):
+        //     - `web-colors`: Peak ~#45232A (R≈69), Trough ~#27161B (R≈39).
+        //     - linear-space: Peak ~#873B46 (R≈135), Trough dims cleanly below Peak.
+        let make_pulse = |t_secs: f32| -> Element<'_, (), Theme, iced_wgpu::Renderer> {
+            let ctx = IssContext::with_theme(100.0, true).with_animation_time(t_secs);
+            let compass = SvgScene::new(24.0, 24.0)
+                .line_cap(SvgLineCap::Round)
+                .line_join(SvgLineJoin::Round)
+                .circle(12.0, 12.0, 9.0)
+                .path("M 16.2 7.8 L 14.1 14.1 L 7.8 16.2 L 9.9 9.9 Z");
+            dark_scope(box_tw(
+                box_tw(
+                    svg_tw(
+                        compass,
+                        tw!("w-[36px] h-[36px] fill-[#FB7185]/25 stroke-[#FB7185] stroke-2"),
+                    ),
+                    ctx.tw(tw!("w-[40px] h-[40px] items-center justify-center animate-pulse")),
+                ),
+                tw!("w-[100px] h-[100px] bg-[#09090B] items-center justify-center"),
+            ))
+        };
+        let mut pulse_peak = make_pulse(0.0);
+        let mut pulse_trough = make_pulse(1.0);
+        let rgba_peak = render_wgpu(&mut renderer, &mut pulse_peak, 100, 100);
+        let rgba_trough = render_wgpu(&mut renderer, &mut pulse_trough, 100, 100);
+        // SVG sits centered at (32, 32)..(68, 68); circle center (50, 50), radius 13.5px.
+        // Sample (42, 42): strictly inside circle fill, strictly outside inner diamond and outer stroke!
+        let s_idx = ((42 * 100 + 42) as usize) * 4;
+        let (pr, pg, pb) = (rgba_peak[s_idx], rgba_peak[s_idx + 1], rgba_peak[s_idx + 2]);
+        let (tr, tg, tb) = (rgba_trough[s_idx], rgba_trough[s_idx + 1], rgba_trough[s_idx + 2]);
+        #[cfg(feature = "web-colors")]
+        {
+            assert!(
+                (55..=86).contains(&pr) && (22..=48).contains(&pg) && (26..=56).contains(&pb),
+                "animate-pulse peak fill-[#FB7185]/25 under `web-colors` must match CSS sRGB ~#45232A, got ({pr}, {pg}, {pb})"
+            );
+            assert!(
+                tr + 15 < pr && (26..=56).contains(&tr),
+                "animate-pulse trough (t=1.0s, opacity=0.5) under `web-colors` must dim smoothly vs peak: peak=({pr},{pg},{pb}) trough=({tr},{tg},{tb})"
+            );
+        }
+        #[cfg(not(feature = "web-colors"))]
+        {
+            assert!(
+                (118..=152).contains(&pr) && (46..=74).contains(&pg) && (56..=86).contains(&pb),
+                "animate-pulse peak fill-[#FB7185]/25 in linear space must match ~#873B46, got ({pr}, {pg}, {pb})"
+            );
+            assert!(
+                tr + 15 < pr && (78..=120).contains(&tr),
+                "animate-pulse trough (t=1.0s, opacity=0.5) in linear space must dim smoothly vs peak: peak=({pr},{pg},{pb}) trough=({tr},{tg},{tb})"
+            );
+        }
+    }
+
+    // 4. Forced Colors active white-bg dark-text button pixel verification on wgpu
+    {
+        let active_btn: Element<'_, (), Theme, iced_wgpu::Renderer> = button(
+            text("Dark").tw(tw!("text-xs font-medium text-[#FAFAFA] dark:text-[#09090B]")),
+        )
+        .on_press(())
+        .tw(tw!(
+            "px-3 py-1.5 rounded-lg text-xs font-medium \
+             bg-[#09090B] dark:bg-[#FAFAFA] text-[#FAFAFA] dark:text-[#09090B] \
+             border border-[#09090B] dark:border-[#FAFAFA]"
+        ));
+        let mut stage: Element<'_, (), Theme, iced_wgpu::Renderer> = dark_scope(box_tw(
+            active_btn,
+            tw!("w-[140px] h-[60px] bg-[#09090B] items-center justify-center"),
+        ));
+        let vp_fc = IssViewport::with_theme(140.0, true).with_forced_colors(true);
+        let rgba_fc = with_media_prefs(&vp_fc, || {
+            render_wgpu(&mut renderer, &mut stage, 140, 60)
+        });
+        let mut dark_bg = 0usize;
+        let mut bright_fg = 0usize;
+        let mut total = 0usize;
+        for y in 16..44u32 {
+            for x in 40..100u32 {
+                let idx = ((y * 140 + x) as usize) * 4;
+                let (r, g, b) = (rgba_fc[idx], rgba_fc[idx + 1], rgba_fc[idx + 2]);
+                total += 1;
+                if r <= 20 && g <= 20 && b <= 20 {
+                    dark_bg += 1;
+                } else if r >= 180 && g >= 180 && b >= 180 {
+                    bright_fg += 1;
+                }
+            }
+        }
+        assert!(
+            dark_bg > total / 2 && bright_fg > 16,
+            "wgpu Forced Colors active white-bg button must render crisp white-on-black (never white-on-white!), dark_bg={dark_bg}/{total} bright_fg={bright_fg}"
+        );
+    }
+}
+
+/// Wave 1 Tailwind CSS v4 Parity Invariant on real headless `iced_wgpu::Renderer`:
+/// verifies v4 OKLCH palette pixels, `currentColor` inheritance (`border`, `ring`, `bg-current`,
+/// `from-current`, `hover:bg-current`, `hover:border-current`), and `rounded-[50%]` corner clipping.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_wave1_v4_palette_current_color_and_percent_radius() {
+    use iced::advanced::renderer::Renderer as _;
+    use iced_graphics::Viewport;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_with_cursor = |renderer: &mut iced_wgpu::Renderer,
+                              elem: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                              w: u32,
+                              h: u32,
+                              cursor: mouse::Cursor|
+     -> Vec<u8> {
+        let mut tree = Tree::new(&*elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(w as f32, h as f32)),
+        );
+        let vp_rect = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp_rect);
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            cursor,
+            &vp_rect,
+        );
+        let vp = Viewport::with_physical_size(Size::new(w, h), 1.0);
+        renderer.screenshot(&vp, Color::BLACK)
+    };
+
+    let px = |rgba: &[u8], w: u32, x: u32, y: u32| -> (u8, u8, u8) {
+        let i = ((y * w + x) as usize) * 4;
+        (rgba[i], rgba[i + 1], rgba[i + 2])
+    };
+    let assert_near = |got: (u8, u8, u8), exp: (u8, u8, u8), tol: u8, msg: &str| {
+        assert!(
+            got.0.abs_diff(exp.0) <= tol
+                && got.1.abs_diff(exp.1) <= tol
+                && got.2.abs_diff(exp.2) <= tol,
+            "{msg}: expected {exp:?} (+/-{tol}), got {got:?}"
+        );
+    };
+
+    let red_v4 = (0xfb, 0x2c, 0x36);
+    let blue_v4 = (0x2b, 0x7f, 0xff);
+    let green_v4 = (0x00, 0xc9, 0x51);
+
+    // 1. Official Tailwind CSS v4 palette spot-check pixels on wgpu
+    {
+        let mut swatches: Element<'_, (), Theme, iced_wgpu::Renderer> = row_tw(
+            vec![
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-red-500")),
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-blue-500")),
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-green-500")),
+            ],
+            tw!("w-[60px] h-[20px]"),
+        );
+        let rgba = render_with_cursor(&mut renderer, &mut swatches, 60, 20, mouse::Cursor::Unavailable);
+        assert_near(px(&rgba, 60, 10, 10), red_v4, 4, "wgpu bg-red-500");
+        assert_near(px(&rgba, 60, 30, 10), blue_v4, 4, "wgpu bg-blue-500");
+        assert_near(px(&rgba, 60, 50, 10), green_v4, 4, "wgpu bg-green-500");
+    }
+
+    // 2. `currentColor` inheritance on wgpu: bare `border-4`, bare `ring-4`, `bg-current`,
+    //    `bg-linear-to-r from-current to-blue-500`, and `hover:bg-current hover:border-current`
+    {
+        let mut border_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px] border-4")),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let rgba = render_with_cursor(&mut renderer, &mut border_el, 60, 60, mouse::Cursor::Unavailable);
+        assert_near(px(&rgba, 60, 12, 12), red_v4, 4, "wgpu bare border-4 inherits text-red-500");
+
+        let mut ring_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(Space::new().width(32).height(32), tw!("w-[32px] h-[32px] bg-black ring-4")),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let rgba = render_with_cursor(&mut renderer, &mut ring_el, 60, 60, mouse::Cursor::Unavailable);
+        assert_near(px(&rgba, 60, 12, 30), red_v4, 4, "wgpu bare ring-4 inherits text-red-500");
+
+        let mut bgc_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px] bg-current")),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let rgba = render_with_cursor(&mut renderer, &mut bgc_el, 60, 60, mouse::Cursor::Unavailable);
+        assert_near(px(&rgba, 60, 30, 30), red_v4, 4, "wgpu bg-current inherits text-red-500");
+
+        let mut grad_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(
+                Space::new().width(50).height(30),
+                tw!("w-[50px] h-[30px] bg-linear-to-r from-current to-blue-500"),
+            ),
+            tw!("w-[60px] h-[40px] bg-black text-red-500 items-center justify-center"),
+        );
+        let rgba = render_with_cursor(&mut renderer, &mut grad_el, 60, 40, mouse::Cursor::Unavailable);
+        assert_near(px(&rgba, 60, 5, 20), red_v4, 12, "wgpu from-current left edge");
+        assert_near(px(&rgba, 60, 54, 20), blue_v4, 12, "wgpu to-blue-500 right edge");
+
+        let mut hov_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-black border-4 border-blue-500 hover:bg-current hover:border-current"),
+            ),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let rgba = render_with_cursor(
+            &mut renderer,
+            &mut hov_el,
+            60,
+            60,
+            mouse::Cursor::Available(Point::new(30.0, 30.0)),
+        );
+        assert_near(px(&rgba, 60, 30, 30), red_v4, 4, "wgpu hover:bg-current");
+        assert_near(px(&rgba, 60, 12, 12), red_v4, 4, "wgpu hover:border-current");
+    }
+
+    // 3. `rounded-[50%]` percentage radius clips corners against `min(w, h) * 0.5` on wgpu
+    {
+        let mut pct_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            Space::new().width(80).height(40),
+            tw!("w-[80px] h-[40px] bg-red-500 rounded-[50%]"),
+        );
+        let rgba = render_with_cursor(&mut renderer, &mut pct_el, 80, 40, mouse::Cursor::Unavailable);
+        assert_near(px(&rgba, 80, 1, 1), (0, 0, 0), 4, "wgpu rounded-[50%] corner clipped");
+        assert_near(px(&rgba, 80, 40, 20), red_v4, 4, "wgpu rounded-[50%] center filled");
+    }
+}
+
+/// WGPU Wave 2 Parity Invariants (runs in BOTH default and `--no-default-features --features wgpu`):
+/// 1. Single-applied `opacity-50` on `image_tw`, `svg_tw`, `ProgressBar::tw`, `Slider::tw` (NOT 0.25!).
+/// 2. `drop-shadow-lg` composited AFTER `blur-sm` and BEFORE `mask-*` and `opacity-50` (zero
+///    shadow bleed-through under opaque foreground, zero unmasked shadow escaping mask).
+/// 3. Multi-stage color filter clamping (`brightness-200 contrast-50`, `saturate-200 invert`)
+///    matching W3C Filter Effects Level 1 and `tiny-skia` within <= 2/255.
+/// 4. Dynamic transform capture padding keeps `rotate-6 shadow-2xl` and `scale-105 ring-8`
+///    unclipped well beyond 4px on `wgpu`.
+/// 5. `bg-blend-multiply` on `bg-[url(data:image/png;base64,...)]` on `wgpu`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_v4_wave2_opacity_filters_drop_shadow_transforms_blend() {
+    use iced::widget::{image as iced_image, progress_bar, slider};
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_wgpu = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        use iced::advanced::Renderer as _;
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(w as f32, h as f32)),
+        );
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(w, h),
+            1.0,
+            Color::BLACK,
+        )
+    };
+    let px = |buf: &[u8], w: u32, x: u32, y: u32| -> (u8, u8, u8) {
+        let i = ((y * w + x) as usize) * 4;
+        (buf[i], buf[i + 1], buf[i + 2])
+    };
+    let assert_near = |actual: (u8, u8, u8), expected: (u8, u8, u8), tol: i32, msg: &str| {
+        assert!(
+            (actual.0 as i32 - expected.0 as i32).abs() <= tol
+                && (actual.1 as i32 - expected.1 as i32).abs() <= tol
+                && (actual.2 as i32 - expected.2 as i32).abs() <= tol,
+            "{msg}: actual={actual:?} expected={expected:?} (tol={tol})"
+        );
+    };
+
+    // 1. Single-applied opacity-50 on wgpu (in linear sRGB blend of white@0.5 over black:
+    //    linear 0.5 -> sRGB ~188; squared 0.25 -> linear 0.25 -> sRGB ~137! Or sRGB 0.5 = 128 vs 64.
+    //    Compare directly against a reference plain `box_tw(w-40 h-40 bg-white opacity-50)`!)
+    {
+        let ref_buf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px] bg-white opacity-50")),
+                tw!("w-[40px] h-[40px] bg-black"),
+            ),
+            40,
+            40,
+        );
+        let ref_px = px(&ref_buf, 40, 20, 20);
+        assert!(ref_px.0 >= 120, "reference opacity-50 box sanity: {ref_px:?}");
+
+        let white_img = iced_image::Handle::from_rgba(4, 4, vec![255u8; 4 * 4 * 4]);
+        let ibuf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                image_tw(white_img, tw!("w-[40px] h-[40px] opacity-50")),
+                tw!("w-[40px] h-[40px] bg-black"),
+            ),
+            40,
+            40,
+        );
+        assert_near(
+            px(&ibuf, 40, 20, 20),
+            ref_px,
+            4,
+            "wgpu image_tw opacity-50 must match single opacity-50 (NOT squared 0.25!)",
+        );
+
+        let rect_svg = SvgScene::new(24.0, 24.0).rect(0.0, 0.0, 24.0, 24.0);
+        let sbuf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                svg_tw(rect_svg, tw!("w-[40px] h-[40px] text-white fill-current opacity-50")),
+                tw!("w-[40px] h-[40px] bg-black"),
+            ),
+            40,
+            40,
+        );
+        assert_near(
+            px(&sbuf, 40, 20, 20),
+            ref_px,
+            4,
+            "wgpu svg_tw opacity-50 must match single opacity-50 (NOT squared 0.25!)",
+        );
+
+        let pbuf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                progress_bar(0.0..=100.0, 0.0)
+                    .tw(tw!("w-[60px] h-[20px] bg-white opacity-50 rounded-none")),
+                tw!("w-[60px] h-[20px] bg-black"),
+            ),
+            60,
+            20,
+        );
+        assert_near(
+            px(&pbuf, 60, 30, 10),
+            ref_px,
+            6,
+            "wgpu ProgressBar::tw opacity-50 must match single opacity-50",
+        );
+
+        let slbuf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                slider(0.0..=100.0, 0.0, |_| ()).tw(tw!("w-[80px] h-[24px] bg-white opacity-50")),
+                tw!("w-[80px] h-[24px] bg-black items-center"),
+            ),
+            80,
+            24,
+        );
+        assert_near(
+            px(&slbuf, 80, 60, 12),
+            ref_px,
+            6,
+            "wgpu Slider::tw opacity-50 track must match single opacity-50",
+        );
+    }
+
+    // 2. wgpu `drop-shadow-*` compositing AFTER `blur-*` and BEFORE `mask-*` + `opacity-*`
+    {
+        // 2a. `drop-shadow-[0_0_0_rgba(0,0,0,1)] opacity-50` over white canvas with a pure-blue
+        //     foreground: if shadow bled through behind the translucent fg, blue would darken!
+        //     Composited properly (fg SourceOver shadow, THEN opacity-50), fg center must match
+        //     plain `bg-blue-500 opacity-50` with zero shadow darkening!
+        let plain_op = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-[#00ff00] opacity-50"),
+                ),
+                tw!("w-[100px] h-[100px] bg-white items-center justify-center"),
+            ),
+            100,
+            100,
+        );
+        let ds_op = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-[#00ff00] drop-shadow-[0px_4px_6px_rgba(0,0,0,1)] opacity-50"),
+                ),
+                tw!("w-[100px] h-[100px] bg-white items-center justify-center"),
+            ),
+            100,
+            100,
+        );
+        assert_near(
+            px(&ds_op, 100, 50, 50),
+            px(&plain_op, 100, 50, 50),
+            3,
+            "wgpu drop-shadow + opacity-50 must NOT bleed shadow through opaque foreground",
+        );
+        // Outside below the box (y=75), shadow must still be visible (darker than pure white 255)!
+        let sh_out = px(&ds_op, 100, 50, 75);
+        assert!(
+            sh_out.0 < 235,
+            "wgpu drop-shadow + opacity-50 must still paint visible shadow below box: {sh_out:?}"
+        );
+
+        // 2b. `drop-shadow` + `mask-b-from-0% mask-b-to-40%`: bottom half of the element AND its
+        //     downward drop-shadow must be masked out to the white canvas (no unmasked shadow escaping!).
+        let ds_mask = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-[#0000ff] drop-shadow-[0px_14px_0px_rgba(255,0,0,1)] mask-b-from-0% mask-b-to-40%"),
+                ),
+                tw!("w-[100px] h-[120px] bg-white items-center justify-center"),
+            ),
+            100,
+            120,
+        );
+        // Box is at y=40..80. With mask-b-from-0% mask-b-to-40%, everything at y >= 56 has mask=0!
+        // The downward red drop-shadow at y=86 (below box) MUST be masked out -> pure white canvas!
+        assert_near(
+            px(&ds_mask, 100, 50, 86),
+            (255, 255, 255),
+            3,
+            "wgpu drop-shadow must be clipped by mask-b-* (zero unmasked shadow escaping!)",
+        );
+
+        // 2c. `blur-sm drop-shadow`: renders cleanly with blurred foreground and offset shadow!
+        let blur_ds = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-[#00ff00] blur-sm drop-shadow-[0px_12px_2px_rgba(255,0,0,1)]"),
+                ),
+                tw!("w-[120px] h-[120px] bg-black items-center justify-center"),
+            ),
+            120,
+            120,
+        );
+        // Below the green box (y=88), offset red shadow must be visible!
+        let bds_sh = px(&blur_ds, 120, 60, 88);
+        assert!(
+            bds_sh.0 >= 100,
+            "wgpu blur-sm drop-shadow must emit blurred silhouette shadow: {bds_sh:?}"
+        );
+    }
+
+    // 3. Multi-stage color filter clamping on wgpu (`brightness-200 contrast-50`, `saturate-200 invert`)
+    //    Within <= 2/255 of exact W3C Filter Effects Level 1 AND `tiny-skia`!
+    {
+        // Input: rgb(180, 100, 50) = (0.7059, 0.3922, 0.1961)
+        // Stage 1 (brightness 2.0, clamped to [0,1]): (1.0, 0.7843, 0.3922)
+        // Stage 2 (contrast 0.5 -> c*0.5 + 0.25): (0.75, 0.6422, 0.4461) -> (191, 164, 114)!
+        // (Old unclamped matrix folding gave R = 0.7059*2*0.5 + 0.25 = 0.9559 -> 244, off by +53!)
+        let bc_wgpu = render_wgpu(
+            &mut renderer,
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#b46432] brightness-200 contrast-50"),
+            ),
+            40,
+            40,
+        );
+        let bc_px = px(&bc_wgpu, 40, 20, 20);
+        assert_near(
+            bc_px,
+            (191, 164, 114),
+            2,
+            "wgpu brightness-200 contrast-50 must clamp intermediate channels to [0,1] (<= 2/255)",
+        );
+
+        // Stage 5 (`invert`) runs before Stage 6 (`saturate`) in Tailwind v4 / W3C filter order;
+        // verify both `saturate-200 invert` and `saturate-200 sepia` (where Stage 6 `saturate-200`
+        // overflows R=1.298 -> clamped 1.0 and underflows B=-0.105 -> clamped 0.0 before Stage 7
+        // `sepia`, producing R=141 instead of unclamped R=166!).
+        let si_wgpu = render_wgpu(
+            &mut renderer,
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#dc5028] saturate-200 invert"),
+            ),
+            40,
+            40,
+        );
+        let si_px = px(&si_wgpu, 40, 20, 20);
+        assert_near(
+            si_px,
+            (0, 202, 255),
+            2,
+            "wgpu saturate-200 invert matches W3C filter pipeline (<= 2/255)",
+        );
+
+        let ss_wgpu = render_wgpu(
+            &mut renderer,
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#dc5028] saturate-200 sepia"),
+            ),
+            40,
+            40,
+        );
+        let ss_px = px(&ss_wgpu, 40, 20, 20);
+        assert_near(
+            ss_px,
+            (141, 125, 98),
+            2,
+            "wgpu saturate-200 sepia must clamp intermediate saturate stage to [0,1] (<= 2/255)",
+        );
+
+        #[cfg(feature = "tiny-skia")]
+        {
+            use iced::advanced::Renderer as _;
+            let mut skia_renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+            let mut render_skia_one =
+                |mut el: Element<'_, (), Theme, iced_tiny_skia::Renderer>| -> (u8, u8, u8) {
+                    let vp = Rectangle::with_size(Size::new(40.0, 40.0));
+                    skia_renderer.reset(vp);
+                    let mut tree = Tree::new(&el);
+                    let node = el.as_widget_mut().layout(
+                        &mut tree,
+                        &skia_renderer,
+                        &layout::Limits::new(Size::ZERO, Size::new(40.0, 40.0)),
+                    );
+                    el.as_widget().draw(
+                        &tree,
+                        &mut skia_renderer,
+                        &Theme::Dark,
+                        &renderer::Style {
+                            text_color: Color::WHITE,
+                        },
+                        Layout::new(&node),
+                        mouse::Cursor::Unavailable,
+                        &vp,
+                    );
+                    let d = iced::advanced::renderer::Headless::screenshot(
+                        &mut skia_renderer,
+                        Size::new(40, 40),
+                        1.0,
+                        Color::BLACK,
+                    );
+                    let i = (20 * 40 + 20) * 4;
+                    (d[i], d[i + 1], d[i + 2])
+                };
+            let bc_skia = render_skia_one(box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#b46432] brightness-200 contrast-50"),
+            ));
+            let si_skia = render_skia_one(box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#dc5028] saturate-200 invert"),
+            ));
+            let ss_skia = render_skia_one(box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#dc5028] saturate-200 sepia"),
+            ));
+            assert_near(bc_px, bc_skia, 2, "wgpu vs tiny-skia brightness-200 contrast-50 parity <= 2/255");
+            assert_near(si_px, si_skia, 2, "wgpu vs tiny-skia saturate-200 invert parity <= 2/255");
+            assert_near(ss_px, ss_skia, 2, "wgpu vs tiny-skia saturate-200 sepia parity <= 2/255");
+        }
+    }
+
+    // 4. Transformed outer shadow (`rotate-6 shadow-2xl`) and outer ring (`scale-105 ring-8`)
+    //    unclipped beyond 4px on wgpu
+    {
+        let sh_buf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(
+                    Space::new().width(60).height(40),
+                    tw!("w-[60px] h-[40px] bg-white rotate-6 shadow-2xl shadow-red-500"),
+                ),
+                tw!("w-[180px] h-[160px] bg-black items-center justify-center"),
+            ),
+            180,
+            160,
+        );
+        let sh_px = px(&sh_buf, 180, 90, 118);
+        assert!(
+            sh_px.0 >= 25,
+            "wgpu rotate-6 shadow-2xl must not clip shadow beyond 4px: {sh_px:?}"
+        );
+
+        let rg_buf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-white scale-105 ring-8 ring-red-500"),
+                ),
+                tw!("w-[100px] h-[100px] bg-black items-center justify-center"),
+            ),
+            100,
+            100,
+        );
+        let rg_px = px(&rg_buf, 100, 23, 50);
+        assert!(
+            rg_px.0 >= 200 && rg_px.1 <= 80,
+            "wgpu scale-105 ring-8 must not clip ring beyond 4px: {rg_px:?}"
+        );
+    }
+
+    // 5. `bg-blend-multiply` on `bg-[url(data:image/png;base64,...)]` on wgpu
+    {
+        let blend_buf = render_wgpu(
+            &mut renderer,
+            box_tw(
+                Space::new().width(80).height(40),
+                tw!("w-[80px] h-[40px] bg-[#00ffff] bg-blend-multiply bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=')] bg-cover bg-no-repeat"),
+            ),
+            80,
+            40,
+        );
+        let bl = px(&blend_buf, 80, 10, 20);
+        let br = px(&blend_buf, 80, 70, 20);
+        assert!(
+            bl.0 <= 25 && bl.1 <= 25 && bl.2 <= 25,
+            "wgpu bg-blend-multiply red*cyan must be black: {bl:?}"
+        );
+        assert!(
+            br.2 >= 200 && br.0 <= 25,
+            "wgpu bg-blend-multiply blue*cyan must stay blue: {br:?}"
+        );
+    }
+}
+
+/// P1-2 Invariant: two independent `iced_wgpu::Renderer` / `Engine` instances running
+/// concurrently on two threads must render `opacity-50` and `blur-sm` `IssBox` widgets
+/// cleanly without cross-device `wgpu` validation panics or `LIVE_GPU_CTXS` eviction races.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_concurrent_multi_engine_opacity_and_blur() {
+    use std::sync::Barrier;
+
+    // Probe once so headless machines without any wgpu adapter skip cleanly like other wgpu tests.
+    let probe = new_headless_wgpu_renderer();
+    if probe.is_none() {
+        return;
+    }
+    drop(probe);
+
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for tid in 0..2usize {
+        let b = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            use iced::advanced::Renderer as _;
+
+            let mut renderer = new_headless_wgpu_renderer()
+            .expect("concurrent headless wgpu renderer");
+
+            b.wait();
+            for frame in 0..6usize {
+                let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = match (frame + tid) % 3
+                {
+                    0 => box_tw(
+                        box_tw(
+                            Space::new().width(64).height(64),
+                            tw!("w-16 h-16 bg-sky-500 opacity-50 rounded-xl"),
+                        ),
+                        tw!("w-[96px] h-[96px] bg-black items-center justify-center"),
+                    ),
+                    1 => box_tw(
+                        box_tw(
+                            Space::new().width(64).height(64),
+                            tw!("w-16 h-16 bg-amber-500 blur-sm rounded-xl"),
+                        ),
+                        tw!("w-[96px] h-[96px] bg-black items-center justify-center"),
+                    ),
+                    _ => box_tw(
+                        stack_tw(
+                            [
+                                box_tw(
+                                    Space::new().width(96).height(96),
+                                    tw!("w-[96px] h-[96px] bg-emerald-500"),
+                                ),
+                                box_tw(
+                                    Space::new().width(64).height(64),
+                                    tw!("w-16 h-16 bg-white/20 backdrop-blur-md rounded-xl"),
+                                ),
+                            ],
+                            tw!("w-[96px] h-[96px] overflow-hidden rounded-xl items-center justify-center"),
+                        ),
+                        tw!("w-[96px] h-[96px] bg-black"),
+                    ),
+                };
+                let vp = Rectangle::with_size(Size::new(96.0, 96.0));
+                renderer.reset(vp);
+                let mut tree = Tree::new(&elem);
+                let node = elem.as_widget_mut().layout(
+                    &mut tree,
+                    &renderer,
+                    &layout::Limits::new(Size::ZERO, vp.size()),
+                );
+                elem.as_widget().draw(
+                    &tree,
+                    &mut renderer,
+                    &Theme::Dark,
+                    &renderer::Style {
+                        text_color: Color::WHITE,
+                    },
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &vp,
+                );
+                let rgba = iced::advanced::renderer::Headless::screenshot(
+                    &mut renderer,
+                    Size::new(96, 96),
+                    1.0,
+                    Color::BLACK,
+                );
+                assert_eq!(rgba.len(), 96 * 96 * 4);
+                let idx = (48 * 96 + 48) * 4;
+                let max_ch = rgba[idx].max(rgba[idx + 1]).max(rgba[idx + 2]);
+                assert!(
+                    max_ch > 40,
+                    "thread {tid} frame {frame} center pixel must be painted, got {:?}",
+                    &rgba[idx..idx + 4]
+                );
+                if frame == 1 || frame == 3 {
+                    b.wait();
+                }
+            }
+        }));
+    }
+
+    for h in handles {
+        h.join().expect("concurrent wgpu worker thread must not panic");
+    }
+}
+
+/// P1-3 Invariant: rendering an offscreen `backdrop-blur-md` element positioned past the
+/// right/bottom edge of the viewport on `tiny-skia` must never panic in `clear_active_backdrop_rounded`.
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn tiny_skia_offscreen_backdrop_blur_past_viewport_does_not_panic() {
+    use iced::advanced::Renderer as _;
+
+    let mut skia_renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let vp_w = 120u32;
+    let vp_h = 80u32;
+    let vp = Rectangle::with_size(Size::new(vp_w as f32, vp_h as f32));
+
+    // Case 1: Backdrop container itself begins strictly past the right/bottom edge of viewport.
+    let mut offscreen_group: Element<'_, (), Theme, iced_tiny_skia::Renderer> = box_tw(
+        box_tw(
+            box_tw(
+                Space::new().width(60).height(40),
+                tw!("w-[60px] h-[40px] backdrop-blur-md bg-white/30 rounded-xl"),
+            ),
+            tw!("w-[80px] h-[60px] bg-sky-500 ml-[160px] mt-[120px]"),
+        ),
+        tw!("w-[300px] h-[240px] bg-black"),
+    );
+
+    skia_renderer.reset(vp);
+    let mut tree = Tree::new(&offscreen_group);
+    let node = offscreen_group.as_widget_mut().layout(
+        &mut tree,
+        &skia_renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(300.0, 240.0)),
+    );
+    offscreen_group.as_widget().draw(
+        &tree,
+        &mut skia_renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let rgba = iced::advanced::renderer::Headless::screenshot(
+        &mut skia_renderer,
+        Size::new(vp_w, vp_h),
+        1.0,
+        Color::BLACK,
+    );
+    assert_eq!(rgba.len(), (vp_w * vp_h * 4) as usize);
+
+    // Case 2: Onscreen backdrop container with child `backdrop-blur-md` positioned past right/bottom edge.
+    let mut offscreen_child: Element<'_, (), Theme, iced_tiny_skia::Renderer> = box_tw(
+        box_tw(
+            Space::new().width(60).height(40),
+            tw!("w-[60px] h-[40px] ml-[160px] mt-[120px] backdrop-blur-md bg-white/30 rounded-xl"),
+        ),
+        tw!("w-[260px] h-[200px] bg-sky-500"),
+    );
+    skia_renderer.reset(vp);
+    let mut tree2 = Tree::new(&offscreen_child);
+    let node2 = offscreen_child.as_widget_mut().layout(
+        &mut tree2,
+        &skia_renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(260.0, 200.0)),
+    );
+    offscreen_child.as_widget().draw(
+        &tree2,
+        &mut skia_renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node2),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let rgba2 = iced::advanced::renderer::Headless::screenshot(
+        &mut skia_renderer,
+        Size::new(vp_w, vp_h),
+        1.0,
+        Color::BLACK,
+    );
+    assert_eq!(rgba2.len(), (vp_w * vp_h * 4) as usize);
+
+    // Case 3: Extreme offscreen compositor + filter + mask + mix-blend + raster transform
+    // (positioned far past viewport and negative coordinates) must never panic on tiny-skia.
+    let mut offscreen_fx: Element<'_, (), Theme, iced_tiny_skia::Renderer> = box_tw(
+        stack_tw(
+            [
+                box_tw(
+                    Space::new().width(60).height(40),
+                    tw!("w-[60px] h-[40px] ml-[900px] mt-[800px] bg-sky-500 opacity-50 blur-sm mask-b-from-50% rotate-45"),
+                ),
+                box_tw(
+                    Space::new().width(60).height(40),
+                    tw!("w-[60px] h-[40px] -ml-[400px] -mt-[300px] bg-amber-500 mix-blend-multiply backdrop-blur-md rounded-[50%]"),
+                ),
+            ],
+            tw!("w-[1200px] h-[1000px] bg-black"),
+        ),
+        tw!("w-[1200px] h-[1000px] bg-black"),
+    );
+    skia_renderer.reset(vp);
+    let mut tree3 = Tree::new(&offscreen_fx);
+    let node3 = offscreen_fx.as_widget_mut().layout(
+        &mut tree3,
+        &skia_renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(1200.0, 1000.0)),
+    );
+    offscreen_fx.as_widget().draw(
+        &tree3,
+        &mut skia_renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node3),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let rgba3 = iced::advanced::renderer::Headless::screenshot(
+        &mut skia_renderer,
+        Size::new(vp_w, vp_h),
+        1.0,
+        Color::BLACK,
+    );
+    assert_eq!(rgba3.len(), (vp_w * vp_h * 4) as usize);
+}
+
+/// P1-5 Invariant: negative percentage border radii (`rounded-[50%]`) resolve properly in
+/// `opacity-50` subtree effects on BOTH `wgpu` and `tiny-skia` (rounded circle, never square 0px)
+/// and are preserved across `interpolate_styles`.
+#[test]
+fn percent_border_radius_opacity_and_interpolate_styles() {
+    // 1. `interpolate_styles` must preserve negative percentage border radii without clamping to 0.0.
+    let s50 = tw!("rounded-[50%] transition-all duration-100 ease-linear");
+    let s20 = tw!("rounded-[20%] transition-all duration-100 ease-linear");
+    let s0 = tw!("rounded-none transition-all duration-100 ease-linear");
+
+    let mid_same = interpolate_styles(s50, s50, 50.0);
+    assert!(mid_same.as_style_ref().has_percent_border_radius());
+    assert_eq!(mid_same.as_style_ref().authored_border_radius().as_authored_raw(), [-50.0; 4]);
+
+    let mid_pct = interpolate_styles(s20, s50, 50.0);
+    assert_eq!(mid_pct.as_style_ref().authored_border_radius().as_authored_raw(), [-35.0; 4]);
+
+    let mid_zero_to_pct = interpolate_styles(s0, s50, 50.0);
+    assert_eq!(
+        mid_zero_to_pct.as_style_ref().authored_border_radius().as_authored_raw(),
+        [-25.0; 4]
+    );
+
+    // 2. `wgpu`: `w-20 h-20 bg-sky-500 rounded-[50%] opacity-50` must render a circle (black corners).
+    #[cfg(feature = "wgpu")]
+    if let Some(mut renderer) = new_headless_wgpu_renderer() {
+        use iced::advanced::Renderer as _;
+
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(
+                Space::new().width(80).height(80),
+                tw!("w-20 h-20 bg-sky-500 rounded-[50%] opacity-50"),
+            ),
+            tw!("w-20 h-20 bg-black"),
+        );
+        let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(80, 80),
+            1.0,
+            Color::BLACK,
+        );
+        let corner = (2 * 80 + 2) * 4;
+        let center = (40 * 80 + 40) * 4;
+        assert!(
+            rgba[corner] <= 4 && rgba[corner + 1] <= 4 && rgba[corner + 2] <= 4,
+            "wgpu rounded-[50%] opacity-50 corner (2,2) must be clipped black (not square!), got {:?}",
+            &rgba[corner..corner + 4]
+        );
+        assert!(
+            rgba[center + 2] >= 80,
+            "wgpu rounded-[50%] opacity-50 center (40,40) must be sky-blue, got {:?}",
+            &rgba[center..center + 4]
+        );
+    }
+
+    // 3. `tiny-skia`: `w-20 h-20 bg-sky-500 rounded-[50%] opacity-50` must render a circle (black corners).
+    #[cfg(feature = "tiny-skia")]
+    {
+        use iced::advanced::Renderer as _;
+
+        let mut skia = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        let mut elem: Element<'_, (), Theme, iced_tiny_skia::Renderer> = box_tw(
+            box_tw(
+                Space::new().width(80).height(80),
+                tw!("w-20 h-20 bg-sky-500 rounded-[50%] opacity-50"),
+            ),
+            tw!("w-20 h-20 bg-black"),
+        );
+        let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+        skia.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &skia,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut skia,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut skia,
+            Size::new(80, 80),
+            1.0,
+            Color::BLACK,
+        );
+        let corner = (2 * 80 + 2) * 4;
+        let center = (40 * 80 + 40) * 4;
+        assert!(
+            rgba[corner] <= 4 && rgba[corner + 1] <= 4 && rgba[corner + 2] <= 4,
+            "tiny-skia rounded-[50%] opacity-50 corner (2,2) must be clipped black (not square!), got {:?}",
+            &rgba[corner..corner + 4]
+        );
+        assert!(
+            rgba[center + 2] >= 80,
+            "tiny-skia rounded-[50%] opacity-50 center (40,40) must be sky-blue, got {:?}",
+            &rgba[center..center + 4]
+        );
+    }
+
+    // 4. Dual-backend mixed `rounded-tl-[25%] rounded-br-lg`: TL corner is rounded (20px on 80x80),
+    // TR and BL corners stay sharp sky-blue, BR corner is rounded (8px), identical on wgpu + tiny-skia.
+    let mixed_style = tw!("w-20 h-20 bg-sky-500 rounded-tl-[25%] rounded-br-lg opacity-50");
+    assert_eq!(
+        mixed_style.as_style_ref().resolve_border_radius(80.0, 80.0).to_array(),
+        [20.0, 0.0, 8.0, 0.0]
+    );
+    #[cfg(feature = "wgpu")]
+    if let Some(mut renderer) = new_headless_wgpu_renderer() {
+        use iced::advanced::Renderer as _;
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(Space::new().width(80).height(80), mixed_style),
+            tw!("w-20 h-20 bg-black"),
+        );
+        let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, vp.size()));
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style { text_color: Color::WHITE },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(80, 80),
+            1.0,
+            Color::BLACK,
+        );
+        let tl = (2 * 80 + 2) * 4;
+        let tr = (2 * 80 + 77) * 4;
+        let bl = (77 * 80 + 2) * 4;
+        let br = (78 * 80 + 78) * 4;
+        assert!(rgba[tl + 2] <= 4, "wgpu TL corner must be clipped black, got {:?}", &rgba[tl..tl + 4]);
+        assert!(rgba[tr + 2] >= 80, "wgpu TR corner must stay sharp sky-blue, got {:?}", &rgba[tr..tr + 4]);
+        assert!(rgba[bl + 2] >= 80, "wgpu BL corner must stay sharp sky-blue, got {:?}", &rgba[bl..bl + 4]);
+        assert!(rgba[br + 2] <= 4, "wgpu BR corner must be clipped black, got {:?}", &rgba[br..br + 4]);
+    }
+    #[cfg(feature = "tiny-skia")]
+    {
+        use iced::advanced::Renderer as _;
+        let mut skia = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        let mut elem: Element<'_, (), Theme, iced_tiny_skia::Renderer> = box_tw(
+            box_tw(Space::new().width(80).height(80), mixed_style),
+            tw!("w-20 h-20 bg-black"),
+        );
+        let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+        skia.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem
+            .as_widget_mut()
+            .layout(&mut tree, &skia, &layout::Limits::new(Size::ZERO, vp.size()));
+        elem.as_widget().draw(
+            &tree,
+            &mut skia,
+            &Theme::Dark,
+            &renderer::Style { text_color: Color::WHITE },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut skia,
+            Size::new(80, 80),
+            1.0,
+            Color::BLACK,
+        );
+        let tl = (2 * 80 + 2) * 4;
+        let tr = (2 * 80 + 77) * 4;
+        let bl = (77 * 80 + 2) * 4;
+        let br = (78 * 80 + 78) * 4;
+        assert!(rgba[tl + 2] <= 4, "tiny-skia TL corner must be clipped black, got {:?}", &rgba[tl..tl + 4]);
+        assert!(rgba[tr + 2] >= 80, "tiny-skia TR corner must stay sharp sky-blue, got {:?}", &rgba[tr..tr + 4]);
+        assert!(rgba[bl + 2] >= 80, "tiny-skia BL corner must stay sharp sky-blue, got {:?}", &rgba[bl..bl + 4]);
+        assert!(rgba[br + 2] <= 4, "tiny-skia BR corner must be clipped black, got {:?}", &rgba[br..br + 4]);
+    }
+}
+
+/// Pre-Wave 0 P0-1 regression: nested GPU backdrop groups (`isolate` + `mix-blend-*` inside an
+/// outer `backdrop-blur-*` group) must pop `GPU_BACKDROP_STACK` exactly once per group (no
+/// double-pop in `BackdropGuard::finish()` + `Drop::drop()`).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_prewave_p0_1_nested_gpu_backdrop_group_no_double_pop() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let vp = Rectangle::with_size(Size::new(160.0, 120.0));
+    let mut last_rgba = Vec::new();
+    for _ in 0..2 {
+        let inner_isolate = stack_tw(
+            [
+                box_tw(
+                    Space::new().width(60).height(60),
+                    tw!("w-[60px] h-[60px] bg-[#38BDF8]"),
+                ),
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("absolute top-[10px] left-[10px] w-[40px] h-[40px] bg-[#FB7185] mix-blend-multiply"),
+                ),
+            ],
+            tw!("absolute top-[10px] left-[10px] w-[60px] h-[60px] isolate"),
+        );
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+            [
+                box_tw(
+                    Space::new().width(160).height(120),
+                    tw!("w-[160px] h-[120px] bg-[#F59E0B]"),
+                ),
+                inner_isolate,
+                box_tw(
+                    Space::new().width(70).height(70),
+                    tw!("absolute top-[25px] left-[75px] w-[70px] h-[70px] rounded-lg backdrop-blur-md bg-[#FFFFFF]/25"),
+                ),
+            ],
+            tw!("relative w-[160px] h-[120px] overflow-hidden bg-[#F59E0B]"),
+        );
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        assert!(
+            !iss::__testing::gpu::has_active_gpu_backdrop(),
+            "GPU_BACKDROP_STACK must be empty after nested backdrop groups finish"
+        );
+        last_rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(160, 120),
+            1.0,
+            Color::BLACK,
+        );
+    }
+
+    let lit_pixels = last_rgba
+        .chunks_exact(4)
+        .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+        .count();
+    assert!(
+        lit_pixels > 5_000,
+        "nested GPU backdrop group must render visible scene pixels, got {lit_pixels}"
+    );
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let i = (y * 160 + x) * 4;
+        [last_rgba[i], last_rgba[i + 1], last_rgba[i + 2], last_rgba[i + 3]]
+    };
+    let bg_px = px(5, 5);
+    assert!(
+        bg_px[0] > 210 && bg_px[1] > 130 && bg_px[2] < 35,
+        "plain amber background at (5,5) must stay #F59E0B, got RGBA={bg_px:?}"
+    );
+    let sky_px = px(15, 15);
+    assert!(
+        sky_px[2] > 200 && sky_px[2] > sky_px[0].saturating_add(100),
+        "inner_isolate sky corner at (15,15) must render #38BDF8, got RGBA={sky_px:?}"
+    );
+    let mult_px = px(40, 40);
+    assert!(
+        mult_px[0] < 140 && mult_px[2] > 80 && mult_px[2] < sky_px[2].saturating_sub(40),
+        "inner_isolate mix-blend-multiply center at (40,40) must differ from both amber ({bg_px:?}) and sky ({sky_px:?}), got RGBA={mult_px:?}"
+    );
+    let glass_px = px(110, 60);
+    assert!(
+        glass_px[2] > bg_px[2].saturating_add(20),
+        "backdrop-blur-md bg-[#FFFFFF]/25 card at (110,60) must differ from plain amber ({bg_px:?}), got RGBA={glass_px:?}"
+    );
+}
+
+/// Pre-Wave 0 P0-2 regression: dropping an `iced_wgpu::Renderer` after drawing nested GPU
+/// primitives inside an offscreen capture (`opacity-50` over `blur-sm`) must release its
+/// `GpuDeviceContext` completely (`Arc::strong_count == 0`, zero permanent reference cycle).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_prewave_p0_2_gpu_device_context_no_arc_cycle_on_drop() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let vp = Rectangle::with_size(Size::new(64.0, 64.0));
+    for _ in 0..2 {
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-10 h-10 bg-sky-500 blur-sm"),
+            ),
+            tw!("w-10 h-10 opacity-50"),
+        );
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let _rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(64, 64),
+            1.0,
+            Color::BLACK,
+        );
+    }
+
+    let ctx = iss::__testing::gpu::current_active_gpu_context()
+        .expect("live GpuDeviceContext must be active after presenting");
+    let weak = Arc::downgrade(&ctx);
+    drop(ctx);
+    drop(renderer);
+
+    assert_eq!(
+        weak.strong_count(),
+        0,
+        "dropping iced_wgpu::Renderer must not leak GpuDeviceContext via Arc cycle"
+    );
+    assert!(
+        weak.upgrade().is_none(),
+        "Weak<GpuDeviceContext> must not upgrade after renderer drop"
+    );
+    assert!(
+        iss::__testing::gpu::current_active_gpu_context().is_none(),
+        "thread active GPU context must be cleared after renderer drop"
+    );
+}
+
+/// Pre-Wave 0 P0-3 & P1-5 regression:
+/// 1. Stacked/overlapping `backdrop-blur-*` siblings separated by an opaque badge must re-capture
+///    the intervening badge on `wgpu`, matching `tiny-skia` 1:1 (P1-5).
+/// 2. `backdrop-blur-*` wrapped inside `Container::clip(true)` must not corrupt layer stacks, and
+///    a dynamic `dark:mix-blend-multiply` sibling after `backdrop-blur-sm` must never reset or
+///    wipe `main_renderer` content outside the backdrop group (P0-3).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_prewave_p0_3_and_p1_5_stacked_backdrop_blur_and_clipped_dynamic_blend() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    // 1. Stacked `backdrop-blur-*` siblings with an intervening opaque red badge (P1-5).
+    let vp_stack = Rectangle::with_size(Size::new(120.0, 120.0));
+    let mut wgpu_stacked = Vec::new();
+    for _ in 0..2 {
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+            [
+                box_tw(
+                    Space::new().width(120).height(120),
+                    tw!("w-[120px] h-[120px] bg-[#000000]"),
+                ),
+                box_tw(
+                    Space::new().width(120).height(120),
+                    tw!("absolute top-0 left-0 w-[120px] h-[120px] backdrop-blur-sm"),
+                ),
+                box_tw(
+                    Space::new().width(60).height(60),
+                    tw!("absolute top-[30px] left-[30px] w-[60px] h-[60px] bg-[#FF0000]"),
+                ),
+                box_tw(
+                    Space::new().width(80).height(80),
+                    tw!("absolute top-[20px] left-[20px] w-[80px] h-[80px] backdrop-blur-md bg-[#FFFFFF]/10"),
+                ),
+            ],
+            tw!("relative w-[120px] h-[120px] overflow-hidden bg-[#000000]"),
+        );
+        renderer.reset(vp_stack);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_stack.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp_stack,
+        );
+        wgpu_stacked = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(120, 120),
+            1.0,
+            Color::BLACK,
+        );
+    }
+    let center_idx = (60 * 120 + 60) * 4;
+    let wgpu_center = &wgpu_stacked[center_idx..center_idx + 4];
+    assert!(
+        wgpu_center[0] > 140 && wgpu_center[0] > wgpu_center[2].saturating_add(80),
+        "wgpu stacked backdrop-blur-md must sample intervening red badge, got RGBA={wgpu_center:?}"
+    );
+
+    #[cfg(feature = "tiny-skia")]
+    {
+        let mut skia = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        let mut elem: Element<'_, (), Theme, iced_tiny_skia::Renderer> = stack_tw(
+            [
+                box_tw(
+                    Space::new().width(120).height(120),
+                    tw!("w-[120px] h-[120px] bg-[#000000]"),
+                ),
+                box_tw(
+                    Space::new().width(120).height(120),
+                    tw!("absolute top-0 left-0 w-[120px] h-[120px] backdrop-blur-sm"),
+                ),
+                box_tw(
+                    Space::new().width(60).height(60),
+                    tw!("absolute top-[30px] left-[30px] w-[60px] h-[60px] bg-[#FF0000]"),
+                ),
+                box_tw(
+                    Space::new().width(80).height(80),
+                    tw!("absolute top-[20px] left-[20px] w-[80px] h-[80px] backdrop-blur-md bg-[#FFFFFF]/10"),
+                ),
+            ],
+            tw!("relative w-[120px] h-[120px] overflow-hidden bg-[#000000]"),
+        );
+        skia.reset(vp_stack);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &skia,
+            &layout::Limits::new(Size::ZERO, vp_stack.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut skia,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp_stack,
+        );
+        let skia_stacked = iced::advanced::renderer::Headless::screenshot(
+            &mut skia,
+            Size::new(120, 120),
+            1.0,
+            Color::BLACK,
+        );
+        let skia_center = &skia_stacked[center_idx..center_idx + 4];
+        assert!(
+            skia_center[0] > 140 && skia_center[0] > skia_center[2].saturating_add(80),
+            "tiny-skia stacked backdrop-blur-md must sample intervening red badge, got RGBA={skia_center:?}"
+        );
+        assert!(
+            wgpu_center[0].abs_diff(skia_center[0]) <= 35,
+            "wgpu ({wgpu_center:?}) and tiny-skia ({skia_center:?}) must match on stacked backdrop-blur"
+        );
+    }
+
+    // 2. `backdrop-blur-md` inside native `Container::clip(true)` (unregistered `with_layer`) (P0-3a).
+    let vp_clip = Rectangle::with_size(Size::new(100.0, 100.0));
+    let mut clip_rgba = Vec::new();
+    for _ in 0..2 {
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            iced::widget::container(stack_tw(
+                [
+                    box_tw(
+                        Space::new().width(100).height(100),
+                        tw!("w-[100px] h-[100px] bg-[#F59E0B]"),
+                    ),
+                    box_tw(
+                        Space::new().width(60).height(60),
+                        tw!("absolute top-[20px] left-[20px] w-[60px] h-[60px] backdrop-blur-md bg-[#FFFFFF]/20"),
+                    ),
+                ],
+                tw!("relative w-[100px] h-[100px]"),
+            ))
+            .width(Length::Fixed(100.0))
+            .height(Length::Fixed(100.0))
+            .clip(true),
+            tw!("w-[100px] h-[100px] bg-[#0F172A]"),
+        );
+        renderer.reset(vp_clip);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_clip.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp_clip,
+        );
+        clip_rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(100, 100),
+            1.0,
+            Color::BLACK,
+        );
+    }
+    let clip_outer_idx = (5 * 100 + 5) * 4;
+    let clip_outer = &clip_rgba[clip_outer_idx..clip_outer_idx + 4];
+    let clip_center_idx = (50 * 100 + 50) * 4;
+    let clip_center = &clip_rgba[clip_center_idx..clip_center_idx + 4];
+    assert!(
+        clip_outer[0] > 210 && clip_outer[1] > 130 && clip_outer[2] < 35,
+        "clipped Container::clip(true) outer amber at (5,5) must render #F59E0B, got RGBA={clip_outer:?}"
+    );
+    assert!(
+        clip_center[0] > 210 && clip_center[2] > clip_outer[2].saturating_add(15),
+        "clipped backdrop-blur-md bg-[#FFFFFF]/20 center at (50,50) must render frosted amber over outer ({clip_outer:?}), got RGBA={clip_center:?}"
+    );
+
+    // 3. Dynamic `dark:mix-blend-multiply` sibling after `backdrop-blur-sm` must never wipe
+    //    previously drawn content on `main_renderer` (the green sidebar at x=20, y=50) (P0-3b).
+    let vp_dyn = Rectangle::with_size(Size::new(140.0, 100.0));
+    let mut dyn_rgba = Vec::new();
+    for _ in 0..2 {
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = dark_scope(row_tw(
+            [
+                box_tw(
+                    Space::new().width(40).height(100),
+                    tw!("w-[40px] h-[100px] bg-[#22C55E]"),
+                ),
+                stack_tw(
+                    [
+                        box_tw(
+                            Space::new().width(100).height(100),
+                            tw!("w-[100px] h-[100px] bg-[#EF4444]"),
+                        ),
+                        box_tw(
+                            Space::new().width(40).height(40),
+                            tw!("absolute top-[10px] left-[10px] w-[40px] h-[40px] backdrop-blur-sm bg-[#FFFFFF]/20"),
+                        ),
+                        box_tw(
+                            Space::new().width(40).height(40),
+                            tw!("absolute top-[50px] left-[50px] w-[40px] h-[40px] bg-[#38BDF8] dark:mix-blend-multiply"),
+                        ),
+                    ],
+                    tw!("relative w-[100px] h-[100px] overflow-hidden bg-[#EF4444]"),
+                ),
+            ],
+            tw!("w-[140px] h-[100px] bg-[#000000]"),
+        ));
+        renderer.reset(vp_dyn);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_dyn.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp_dyn,
+        );
+        assert!(
+            !iss::__testing::gpu::has_active_gpu_backdrop(),
+            "GPU_BACKDROP_STACK must be empty after dynamic mix-blend backdrop group"
+        );
+        dyn_rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(140, 100),
+            1.0,
+            Color::BLACK,
+        );
+    }
+    let sidebar_idx = (50 * 140 + 20) * 4;
+    let sidebar_px = &dyn_rgba[sidebar_idx..sidebar_idx + 4];
+    assert!(
+        sidebar_px[1] > 150 && sidebar_px[1] > sidebar_px[0].saturating_add(80),
+        "main_renderer green sidebar outside backdrop group must remain intact, got RGBA={sidebar_px:?}"
+    );
+}
+
+/// Pre-Wave 0 P1-4 regression: a panic inside `tiny-skia` `run_backdrop_group_clipped` caught
+/// via `catch_unwind` must swap `renderer` back cleanly and pop `BACKDROP_STACK` once so
+/// subsequent draws on the same thread and renderer succeed normally.
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn tiny_skia_prewave_p1_4_backdrop_group_unwind_safety() {
+    use iced::advanced::Renderer as _;
+
+    struct PanickingWidget;
+    impl<M, T, R: iced::advanced::Renderer> Widget<M, T, R> for PanickingWidget {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fixed(40.0), Length::Fixed(40.0))
+        }
+        fn layout(
+            &mut self,
+            _tree: &mut Tree,
+            _renderer: &R,
+            limits: &layout::Limits,
+        ) -> layout::Node {
+            layout::Node::new(limits.resolve(Length::Fixed(40.0), Length::Fixed(40.0), Size::ZERO))
+        }
+        fn draw(
+            &self,
+            _tree: &Tree,
+            _renderer: &mut R,
+            _theme: &T,
+            _style: &renderer::Style,
+            _layout: Layout<'_>,
+            _cursor: mouse::Cursor,
+            _viewport: &Rectangle,
+        ) {
+            panic!("simulated widget draw panic inside tiny-skia backdrop group");
+        }
+    }
+
+    let mut skia = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+
+    let mut panicking_scene: Element<'_, (), Theme, iced_tiny_skia::Renderer> = stack_tw(
+        [
+            Element::new(PanickingWidget),
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("absolute top-0 left-0 w-10 h-10 backdrop-blur-md"),
+            ),
+        ],
+        tw!("relative w-[80px] h-[80px] bg-[#0F172A]"),
+    );
+    let mut panic_tree = Tree::new(&panicking_scene);
+    let panic_node = panicking_scene.as_widget_mut().layout(
+        &mut panic_tree,
+        &skia,
+        &layout::Limits::new(Size::ZERO, vp.size()),
+    );
+    skia.reset(vp);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        panicking_scene.as_widget().draw(
+            &panic_tree,
+            &mut skia,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&panic_node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+    }));
+    assert!(
+        caught.is_err(),
+        "PanickingWidget must panic inside tiny-skia run_backdrop_group_clipped"
+    );
+
+    // Subsequent draw on the exact same renderer & thread must succeed with balanced BACKDROP_STACK.
+    let mut follow_up: Element<'_, (), Theme, iced_tiny_skia::Renderer> = stack_tw(
+        [
+            box_tw(
+                Space::new().width(80).height(80),
+                tw!("w-[80px] h-[80px] bg-[#22C55E]"),
+            ),
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("absolute top-[20px] left-[20px] w-10 h-10 backdrop-blur-sm"),
+            ),
+        ],
+        tw!("relative w-[80px] h-[80px] bg-[#22C55E]"),
+    );
+    let mut ok_tree = Tree::new(&follow_up);
+    let ok_node = follow_up.as_widget_mut().layout(
+        &mut ok_tree,
+        &skia,
+        &layout::Limits::new(Size::ZERO, vp.size()),
+    );
+    skia.reset(vp);
+    follow_up.as_widget().draw(
+        &ok_tree,
+        &mut skia,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&ok_node),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let rgba = iced::advanced::renderer::Headless::screenshot(
+        &mut skia,
+        Size::new(80, 80),
+        1.0,
+        Color::BLACK,
+    );
+    let center = (40 * 80 + 40) * 4;
+    assert!(
+        rgba[center + 1] > 150 && rgba[center + 1] > rgba[center].saturating_add(60),
+        "post-panic tiny-skia renderer must remain intact and render green, got RGBA={:?}",
+        &rgba[center..center + 4]
+    );
+}
+
+/// Pre-Wave 0 P1-3, P1-7 & P2-1 regression:
+/// 1. `GpuPixelSource::CpuRgba` must allocate unique monotonic ABA-free `cache_identity()` keys
+///    even across sequentially allocated & dropped buffers of identical byte length (P1-3).
+/// 2. `draw_gpu_filter_chain_region` with overflowing `src_region` (`[10, 10, u32::MAX, u32::MAX]`)
+///    and a mask (`COLOR_FILTER_WGSL` uniform `textureSampleLevel`) must clamp cleanly without
+///    overflow panics or shader validation errors (P1-7, P2-1).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_prewave_p1_3_cpu_rgba_unique_cache_identity_and_p2_1_src_region_clamp() {
+    use std::collections::HashSet;
+
+    use iced::advanced::Renderer as _;
+
+    // 1. P1-3: ABA-free monotonic cache identity across recycled allocations of identical length.
+    let mut seen_ids = HashSet::with_capacity(128);
+    for i in 0..128u8 {
+        let src = iss::__testing::gpu::GpuPixelSource::from(Arc::<[u8]>::from(vec![i; 256]));
+        let id = src
+            .cache_identity()
+            .expect("CpuRgba must return a monotonic cache_identity");
+        let cloned_id = src.clone().cache_identity().expect("cloned CpuRgba id");
+        assert_eq!(
+            id, cloned_id,
+            "cloning a GpuPixelSource::CpuRgba must preserve its cache_identity"
+        );
+        assert!(
+            seen_ids.insert(id),
+            "fresh CpuRgba allocation #{i} collided on cache_identity {id:#x} (ABA hazard)"
+        );
+    }
+
+    // 2. P1-7 + P2-1: `saturating_add` src_region clamping + masked `COLOR_FILTER_WGSL` uniformity.
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    let vp = Rectangle::with_size(Size::new(32.0, 32.0));
+    renderer.reset(vp);
+    let src_bytes: Arc<[u8]> = Arc::from(vec![200u8; 32 * 32 * 4]);
+    let mask_bytes: Arc<[u8]> = Arc::from(vec![255u8; 32 * 32]);
+    let drew = iss::__testing::gpu::draw_gpu_filter_chain_region(
+        &mut renderer,
+        vp,
+        src_bytes,
+        32,
+        32,
+        true,
+        Some([10, 10, u32::MAX, u32::MAX]),
+        [0.0, 0.0, 1.0, 1.0],
+        2.0,
+        1,
+        iss::__testing::gpu::ColorFilterUniforms::IDENTITY_MATRIX,
+        1.0,
+        1.0,
+        iss::ResolvedCorners::ZERO,
+        Some(mask_bytes),
+    );
+    assert!(drew, "draw_gpu_filter_chain_region must succeed on wgpu renderer");
+    let rgba = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer,
+        Size::new(32, 32),
+        1.0,
+        Color::BLACK,
+    );
+    let center = (16 * 32 + 16) * 4;
+    assert!(
+        rgba[center] > 100 && rgba[center + 3] > 200,
+        "clamped masked filter_chain_region must render visible pixels, got RGBA={:?}",
+        &rgba[center..center + 4]
+    );
+}
+
+/// Wave 5B regression: `wgpu` 4-tap box-downsample Gaussian blur (`blur-md` `ds=2` and
+/// `blur-2xl` `ds=4`) must preserve 1px white horizontal and vertical hairlines at both
+/// odd (`31`) and even (`32`) coordinates instead of aliasing them away.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_box_downsample_blur_preserves_1px_hairlines() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    let vp = Rectangle::with_size(Size::new(64.0, 64.0));
+
+    // `compute_blur_downscale`: `ds=2` for `4 <= sigma < 8` (`blur-[6px]`), `ds=4` for
+    // `sigma >= 8` (`blur-md` = 12px and `blur-2xl` = 40px). In sRGB (`web-colors`), a 1px
+    // white line blurred at `sigma = 40px` (`blur-2xl`) has analytical peak `255 / (sqrt(2*pi)*40)
+    // ~= 2.5` (total ~= 4096 over 64x64), whereas point-sampling aliasing would drop it to 0.
+    let cases: &[(&str, TwStyle, TwStyle, usize, usize, u8, u64)] = &[
+        (
+            "blur-[6px] (ds=2) horiz y=31 (odd)",
+            tw!("w-[64px] h-[64px] bg-black blur-[6px]"),
+            tw!("absolute top-[31px] left-0 w-[64px] h-[1px] bg-white"),
+            32,
+            31,
+            10,
+            10_000,
+        ),
+        (
+            "blur-[6px] (ds=2) horiz y=32 (even)",
+            tw!("w-[64px] h-[64px] bg-black blur-[6px]"),
+            tw!("absolute top-[32px] left-0 w-[64px] h-[1px] bg-white"),
+            32,
+            32,
+            10,
+            10_000,
+        ),
+        (
+            "blur-md (ds=4) horiz y=31 (odd)",
+            tw!("w-[64px] h-[64px] bg-black blur-md"),
+            tw!("absolute top-[31px] left-0 w-[64px] h-[1px] bg-white"),
+            32,
+            31,
+            4,
+            8_000,
+        ),
+        (
+            "blur-md (ds=4) horiz y=32 (even)",
+            tw!("w-[64px] h-[64px] bg-black blur-md"),
+            tw!("absolute top-[32px] left-0 w-[64px] h-[1px] bg-white"),
+            32,
+            32,
+            4,
+            8_000,
+        ),
+        (
+            "blur-md (ds=4) vert x=31 (odd)",
+            tw!("w-[64px] h-[64px] bg-black blur-md"),
+            tw!("absolute top-0 left-[31px] w-[1px] h-[64px] bg-white"),
+            31,
+            32,
+            4,
+            8_000,
+        ),
+        (
+            "blur-2xl (ds=4) horiz y=31 (odd)",
+            tw!("w-[64px] h-[64px] bg-black blur-2xl"),
+            tw!("absolute top-[31px] left-0 w-[64px] h-[1px] bg-white"),
+            32,
+            31,
+            1,
+            3_500,
+        ),
+        (
+            "blur-2xl (ds=4) horiz y=32 (even)",
+            tw!("w-[64px] h-[64px] bg-black blur-2xl"),
+            tw!("absolute top-[32px] left-0 w-[64px] h-[1px] bg-white"),
+            32,
+            32,
+            1,
+            3_500,
+        ),
+        (
+            "blur-2xl (ds=4) vert x=31 (odd)",
+            tw!("w-[64px] h-[64px] bg-black blur-2xl"),
+            tw!("absolute top-0 left-[31px] w-[1px] h-[64px] bg-white"),
+            31,
+            32,
+            1,
+            3_500,
+        ),
+    ];
+
+    for &(label, blur_style, line_style, cx, cy, min_center, min_total) in cases {
+        let mut rgba = Vec::new();
+        for _ in 0..2 {
+            let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+                stack_tw(
+                    [
+                        box_tw(
+                            Space::new().width(64).height(64),
+                            tw!("w-[64px] h-[64px] bg-black"),
+                        ),
+                        box_tw(Space::new().width(1).height(1), line_style),
+                    ],
+                    tw!("relative w-[64px] h-[64px]"),
+                ),
+                blur_style,
+            );
+            renderer.reset(vp);
+            let mut tree = Tree::new(&elem);
+            let node = elem.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, vp.size()),
+            );
+            elem.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &vp,
+            );
+            rgba = iced::advanced::renderer::Headless::screenshot(
+                &mut renderer,
+                Size::new(64, 64),
+                1.0,
+                Color::BLACK,
+            );
+        }
+        let center_idx = (cy * 64 + cx) * 4;
+        let center_luma = rgba[center_idx];
+        let total_luma: u64 = rgba.chunks_exact(4).map(|p| u64::from(p[0])).sum();
+        assert!(
+            center_luma >= min_center,
+            "{label}: 1px hairline center ({cx},{cy}) vanished under box-downsample blur (luma={center_luma}, min={min_center}, total={total_luma})"
+        );
+        assert!(
+            total_luma >= min_total,
+            "{label}: 1px hairline luminance not conserved under box-downsample blur (center={center_luma}, total={total_luma}, min={min_total})"
+        );
+    }
+}
+
+/// Wave 5A P0-1 regression: `compute_subtree_cache_key_impl` must NOT treat `Tag::stateless()`
+/// (`row_tw`/`col_tw` container delegates, Iced controls) as visually inert, preventing both
+/// cross-card GPU texture aliasing on Frame 1 and stale-render freezes across state updates.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_wave5a_p0_1_stateless_row_tw_cache_key_isolation_and_refresh() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    // 1. Two sibling `opacity-90` cards wrapping stateless `row_tw` delegates with identical layout
+    //    bounds and text but different backgrounds must NOT alias each other's cached GPU texture.
+    let vp = Rectangle::with_size(Size::new(160.0, 60.0));
+    let mut sibling_rgba = Vec::new();
+    for _ in 0..2 {
+        let card_a = box_tw(
+            row_tw(
+                [text_tw("OK", tw!("text-white")).into()],
+                tw!("w-[80px] h-[60px] bg-emerald-600 items-center justify-center"),
+            ),
+            tw!("w-[80px] h-[60px] opacity-90"),
+        );
+        let card_b = box_tw(
+            row_tw(
+                [text_tw("OK", tw!("text-white")).into()],
+                tw!("w-[80px] h-[60px] bg-rose-600 items-center justify-center"),
+            ),
+            tw!("w-[80px] h-[60px] opacity-90"),
+        );
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> =
+            row_tw([card_a, card_b], tw!("w-[160px] h-[60px] bg-black"));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        sibling_rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(160, 60),
+            1.0,
+            Color::BLACK,
+        );
+    }
+    let left_idx = (10 * 160 + 10) * 4;
+    let right_idx = (10 * 160 + 90) * 4;
+    let left_px = &sibling_rgba[left_idx..left_idx + 4];
+    let right_px = &sibling_rgba[right_idx..right_idx + 4];
+    assert!(
+        left_px[1] > left_px[0].saturating_add(40),
+        "left emerald card must stay green, got RGBA={left_px:?}"
+    );
+    assert!(
+        right_px[0] > right_px[1].saturating_add(60),
+        "right rose card must NOT alias left emerald card texture, got RGBA={right_px:?}"
+    );
+
+    // 2. Single persistent tree updating its stateless `row_tw` delegate from emerald to rose on
+    //    Frame 2 via `tree.diff` must invalidate the GPU subtree cache and repaint rose.
+    let vp_single = Rectangle::with_size(Size::new(80.0, 60.0));
+    let mut elem_f1: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        row_tw(
+            [text_tw("OK", tw!("text-white")).into()],
+            tw!("w-[80px] h-[60px] bg-emerald-600 items-center justify-center"),
+        ),
+        tw!("w-[80px] h-[60px] opacity-90"),
+    );
+    let mut tree = Tree::new(&elem_f1);
+    for _ in 0..2 {
+        renderer.reset(vp_single);
+        let node = elem_f1.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_single.size()),
+        );
+        elem_f1.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp_single,
+        );
+        let _ = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(80, 60),
+            1.0,
+            Color::BLACK,
+        );
+    }
+    let mut elem_f2: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        row_tw(
+            [text_tw("OK", tw!("text-white")).into()],
+            tw!("w-[80px] h-[60px] bg-rose-600 items-center justify-center"),
+        ),
+        tw!("w-[80px] h-[60px] opacity-90"),
+    );
+    tree.diff(&elem_f2);
+    renderer.reset(vp_single);
+    let node2 = elem_f2.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_single.size()),
+    );
+    elem_f2.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node2),
+        mouse::Cursor::Unavailable,
+        &vp_single,
+    );
+    let f2_rgba = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer,
+        Size::new(80, 60),
+        1.0,
+        Color::BLACK,
+    );
+    let f2_idx = (10 * 80 + 10) * 4;
+    let f2_px = &f2_rgba[f2_idx..f2_idx + 4];
+    assert!(
+        f2_px[0] > f2_px[1].saturating_add(60),
+        "updated rose card on Frame 2 must NOT stay frozen on emerald cache, got RGBA={f2_px:?}"
+    );
+
+    // 3. Truly stateless native Iced widget (`progress_bar`, `Tag::stateless()`): sibling 10% vs
+    //    90% bars inside `opacity-90` must NOT alias, and updating 10% -> 90% must refresh.
+    let vp_pb = Rectangle::with_size(Size::new(160.0, 24.0));
+    let mut pb_rgba = Vec::new();
+    for _ in 0..2 {
+        let bar_a = box_tw(
+            iced::widget::progress_bar(0.0..=100.0, 10.0)
+                .length(Length::Fixed(80.0))
+                .girth(Length::Fixed(24.0)),
+            tw!("w-[80px] h-[24px] opacity-90"),
+        );
+        let bar_b = box_tw(
+            iced::widget::progress_bar(0.0..=100.0, 90.0)
+                .length(Length::Fixed(80.0))
+                .girth(Length::Fixed(24.0)),
+            tw!("w-[80px] h-[24px] opacity-90"),
+        );
+        let mut pb_elem: Element<'_, (), Theme, iced_wgpu::Renderer> =
+            row_tw([bar_a, bar_b], tw!("w-[160px] h-[24px] bg-black"));
+        renderer.reset(vp_pb);
+        let mut pb_tree = Tree::new(&pb_elem);
+        let pb_node = pb_elem.as_widget_mut().layout(
+            &mut pb_tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_pb.size()),
+        );
+        pb_elem.as_widget().draw(
+            &pb_tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&pb_node),
+            mouse::Cursor::Unavailable,
+            &vp_pb,
+        );
+        pb_rgba = iced::advanced::renderer::Headless::screenshot(
+            &mut renderer,
+            Size::new(160, 24),
+            1.0,
+            Color::BLACK,
+        );
+    }
+    // Sample midpoint (50% across each 80px bar): bar_a (10%) is unfilled, bar_b (90%) is filled.
+    let bar_a_mid = (12 * 160 + 40) * 4;
+    let bar_b_mid = (12 * 160 + 120) * 4;
+    assert_ne!(
+        &pb_rgba[bar_a_mid..bar_a_mid + 3],
+        &pb_rgba[bar_b_mid..bar_b_mid + 3],
+        "stateless Iced progress_bar(10%) and progress_bar(90%) inside opacity-90 must NOT alias: a={:?} b={:?}",
+        &pb_rgba[bar_a_mid..bar_a_mid + 4],
+        &pb_rgba[bar_b_mid..bar_b_mid + 4]
     );
 }

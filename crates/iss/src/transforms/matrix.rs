@@ -164,7 +164,7 @@ impl Mat4 {
 pub(crate) struct Mat3(pub [f32; 9]);
 
 impl Mat3 {
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia", test))]
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     #[inline]
     pub fn mul(self, rhs: Self) -> Self {
         let a = self.0;

@@ -982,4 +982,151 @@ impl ColdTransforms {
             || matches!(self.transform_style(), Some(TransformStyle::Preserve3d))
             || matches!(self.backface_visibility(), Some(BackfaceVisibility::Hidden))
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if let Some(v) = src.border_collapse() {
+            self.set_border_collapse(Some(v));
+        }
+        if let Some(v) = src.table_layout() {
+            self.set_table_layout(Some(v));
+        }
+        if let Some(v) = src.caption_side() {
+            self.set_caption_side(Some(v));
+        }
+        if (src.flags & Self::HAS_BORDER_SPACING_X) != 0 {
+            self.flags |= Self::HAS_BORDER_SPACING_X;
+            self.border_spacing_x_q = src.border_spacing_x_q;
+        }
+        if (src.flags & Self::HAS_BORDER_SPACING_Y) != 0 {
+            self.flags |= Self::HAS_BORDER_SPACING_Y;
+            self.border_spacing_y_q = src.border_spacing_y_q;
+        }
+        if let Some(v) = src.backface_visibility() {
+            self.set_backface_visibility(Some(v));
+        }
+        if let Some(v) = src.transform_style() {
+            self.set_transform_style(Some(v));
+        }
+        if (src.flags & Self::PERSPECTIVE_NONE) != 0 {
+            self.set_perspective_none();
+        } else if (src.flags & Self::HAS_PERSPECTIVE) != 0 {
+            self.flags = (self.flags & !Self::PERSPECTIVE_NONE) | Self::HAS_PERSPECTIVE;
+            self.perspective_q = src.perspective_q;
+        }
+        if let Some(v) = src.perspective_origin_x() {
+            self.set_perspective_origin_x(v);
+        }
+        if let Some(v) = src.perspective_origin_y() {
+            self.set_perspective_origin_y(v);
+        }
+        if (src.flags & Self::ROTATE_NONE) != 0 {
+            self.set_rotate_none();
+        } else if (src.flags & Self::HAS_ROTATE) != 0 {
+            self.flags = (self.flags & !Self::ROTATE_NONE) | Self::HAS_ROTATE;
+            self.rotate_q = src.rotate_q;
+        }
+        if (src.flags & Self::SCALE_NONE) != 0 {
+            self.set_scale_none();
+        } else {
+            if (src.flags & Self::HAS_SCALE_X) != 0 {
+                self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_X;
+                self.scale_x_q = src.scale_x_q;
+            }
+            if (src.flags & Self::HAS_SCALE_Y) != 0 {
+                self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_Y;
+                self.scale_y_q = src.scale_y_q;
+            }
+            if (src.flags & Self::HAS_SCALE_Z) != 0 {
+                self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_Z;
+                self.scale_z_q = src.scale_z_q;
+            }
+            if (src.flags & Self::SCALE_3D) != 0 {
+                self.flags = (self.flags & !Self::SCALE_NONE) | Self::SCALE_3D;
+            }
+        }
+        if (src.flags2 & Self::TRANSLATE_NONE) != 0 {
+            self.set_translate_none();
+        } else {
+            if (src.flags2 & Self::HAS_TRANSLATE_X) != 0 {
+                self.flags2 = (self.flags2 & !(Self::TRANSLATE_NONE | Self::TRANSLATE_X_IS_PCT))
+                    | Self::HAS_TRANSLATE_X
+                    | (src.flags2 & Self::TRANSLATE_X_IS_PCT);
+                self.translate_x = src.translate_x;
+            }
+            if (src.flags2 & Self::HAS_TRANSLATE_Y) != 0 {
+                self.flags2 = (self.flags2 & !(Self::TRANSLATE_NONE | Self::TRANSLATE_Y_IS_PCT))
+                    | Self::HAS_TRANSLATE_Y
+                    | (src.flags2 & Self::TRANSLATE_Y_IS_PCT);
+                self.translate_y = src.translate_y;
+            }
+            if (src.flags2 & Self::HAS_TRANSLATE_Z) != 0 {
+                self.flags2 = (self.flags2 & !Self::TRANSLATE_NONE) | Self::HAS_TRANSLATE_Z;
+                self.translate_z = src.translate_z;
+            }
+            if (src.flags2 & Self::TRANSLATE_3D) != 0 {
+                self.flags2 = (self.flags2 & !Self::TRANSLATE_NONE) | Self::TRANSLATE_3D;
+            }
+        }
+        if (src.flags & Self::TRANSFORM_NONE) != 0 {
+            self.set_transform_none();
+        } else {
+            if (src.flags2 & Self::HAS_ARBITRARY_TRANSFORM) != 0 {
+                self.flags &= !Self::TRANSFORM_NONE;
+                self.flags2 |= Self::HAS_ARBITRARY_TRANSFORM;
+            }
+            if (src.flags & Self::HAS_ROTATE_X) != 0 {
+                self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_ROTATE_X;
+                self.rotate_x_q = src.rotate_x_q;
+            }
+            if (src.flags & Self::HAS_ROTATE_Y) != 0 {
+                self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_ROTATE_Y;
+                self.rotate_y_q = src.rotate_y_q;
+            }
+            if (src.flags & Self::HAS_ROTATE_Z) != 0 {
+                self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_ROTATE_Z;
+                self.rotate_z_q = src.rotate_z_q;
+            }
+            if (src.flags & Self::HAS_SKEW_X) != 0 {
+                self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_SKEW_X;
+                self.skew_x_q = src.skew_x_q;
+            }
+            if (src.flags & Self::HAS_SKEW_Y) != 0 {
+                self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_SKEW_Y;
+                self.skew_y_q = src.skew_y_q;
+            }
+            if (src.flags & Self::TRANSFORM_GPU) != 0 {
+                self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::TRANSFORM_GPU;
+                self.flags2 &= !Self::TRANSFORM_CPU;
+            } else if (src.flags2 & Self::TRANSFORM_CPU) != 0 {
+                self.flags &= !(Self::TRANSFORM_NONE | Self::TRANSFORM_GPU);
+                self.flags2 |= Self::TRANSFORM_CPU;
+            }
+        }
+        if (src.flags2 & Self::HAS_ORIGIN_X) != 0 {
+            self.flags2 = (self.flags2 & !Self::ORIGIN_X_IS_PX)
+                | Self::HAS_ORIGIN_X
+                | (src.flags2 & Self::ORIGIN_X_IS_PX);
+            self.origin_x = src.origin_x;
+        }
+        if (src.flags2 & Self::HAS_ORIGIN_Y) != 0 {
+            self.flags2 = (self.flags2 & !Self::ORIGIN_Y_IS_PX)
+                | Self::HAS_ORIGIN_Y
+                | (src.flags2 & Self::ORIGIN_Y_IS_PX);
+            self.origin_y = src.origin_y;
+        }
+        if (src.flags2 & Self::HAS_ORIGIN_Z) != 0 {
+            self.flags2 |= Self::HAS_ORIGIN_Z;
+            self.origin_z_q = src.origin_z_q;
+        }
+        if (src.flags2 & Self::ZOOM_NORMAL) != 0 {
+            self.set_zoom_normal();
+        } else if (src.flags2 & Self::HAS_ZOOM) != 0 {
+            self.flags2 = (self.flags2 & !Self::ZOOM_NORMAL) | Self::HAS_ZOOM;
+            self.zoom_q = src.zoom_q;
+        }
+    }
 }

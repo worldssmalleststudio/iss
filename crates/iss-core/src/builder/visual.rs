@@ -193,12 +193,12 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn basis_frac(mut self, n: u16, d: u16) -> Self { self.push_op(StyleOp::FlexBasis(IssLength::Fraction(n, d))); self }
             #[inline] pub fn basis_percent(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::FlexBasis(IssLength::Percent(pct.to_px_raw()))); self }
 
-            #[inline] pub fn flex_1(mut self) -> Self { self.push_op(StyleOp::FlexGrow(1.0)); self.push_op(StyleOp::FlexShrink(1.0)); self.push_op(StyleOp::FlexBasis(IssLength::Percent(0.0))); self }
-            #[inline] pub fn flex_auto(mut self) -> Self { self.push_op(StyleOp::FlexGrow(1.0)); self.push_op(StyleOp::FlexShrink(1.0)); self.push_op(StyleOp::FlexBasis(IssLength::Auto)); self }
-            #[inline] pub fn flex_initial(mut self) -> Self { self.push_op(StyleOp::FlexGrow(0.0)); self.push_op(StyleOp::FlexShrink(1.0)); self.push_op(StyleOp::FlexBasis(IssLength::Auto)); self }
-            #[inline] pub fn flex_none(mut self) -> Self { self.push_op(StyleOp::FlexGrow(0.0)); self.push_op(StyleOp::FlexShrink(0.0)); self.push_op(StyleOp::FlexBasis(IssLength::Auto)); self }
-            #[inline] pub fn flex_num(mut self, n: impl Px) -> Self { self.push_op(StyleOp::FlexGrow(n.to_px_raw())); self.push_op(StyleOp::FlexShrink(1.0)); self.push_op(StyleOp::FlexBasis(IssLength::Percent(0.0))); self }
-            #[inline] pub fn flex_shorthand(mut self, g: impl Px, s: impl Px, b: IssLength) -> Self { self.push_op(StyleOp::FlexGrow(g.to_px_raw())); self.push_op(StyleOp::FlexShrink(s.to_px_raw())); self.push_op(StyleOp::FlexBasis(b)); self }
+            #[inline] pub fn flex_1(mut self) -> Self { self.push_op_with_order(StyleOp::FlexGrow(1.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexShrink(1.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexBasis(IssLength::Percent(0.0)), PropertyOrder::FLEX_SHORTHAND); self }
+            #[inline] pub fn flex_auto(mut self) -> Self { self.push_op_with_order(StyleOp::FlexGrow(1.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexShrink(1.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexBasis(IssLength::Auto), PropertyOrder::FLEX_SHORTHAND); self }
+            #[inline] pub fn flex_initial(mut self) -> Self { self.push_op_with_order(StyleOp::FlexGrow(0.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexShrink(1.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexBasis(IssLength::Auto), PropertyOrder::FLEX_SHORTHAND); self }
+            #[inline] pub fn flex_none(mut self) -> Self { self.push_op_with_order(StyleOp::FlexGrow(0.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexShrink(0.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexBasis(IssLength::Auto), PropertyOrder::FLEX_SHORTHAND); self }
+            #[inline] pub fn flex_num(mut self, n: impl Px) -> Self { self.push_op_with_order(StyleOp::FlexGrow(n.to_px_raw()), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexShrink(1.0), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexBasis(IssLength::Percent(0.0)), PropertyOrder::FLEX_SHORTHAND); self }
+            #[inline] pub fn flex_shorthand(mut self, g: impl Px, s: impl Px, b: IssLength) -> Self { self.push_op_with_order(StyleOp::FlexGrow(g.to_px_raw()), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexShrink(s.to_px_raw()), PropertyOrder::FLEX_SHORTHAND); self.push_op_with_order(StyleOp::FlexBasis(b), PropertyOrder::FLEX_SHORTHAND); self }
             #[inline] pub fn grow_n(mut self, n: impl Px) -> Self { self.push_op(StyleOp::FlexGrow(n.to_px_raw())); self }
             #[inline] pub fn shrink_n(mut self, n: impl Px) -> Self { self.push_op(StyleOp::FlexShrink(n.to_px_raw())); self }
             #[inline] pub fn order(mut self, n: i32) -> Self { self.push_op(StyleOp::Order(n)); self }
@@ -247,30 +247,30 @@ macro_rules! impl_visual_builders {
                 }
                 self
             }
-            #[inline] pub fn col_span(mut self, n: u16) -> Self { let s = n.max(1); self.push_op(StyleOp::GridColStart(GridLine::Span(s))); self.push_op(StyleOp::GridColEnd(GridLine::Span(s))); self }
+            #[inline] pub fn col_span(mut self, n: u16) -> Self { let s = n.max(1); self.push_op_with_order(StyleOp::GridColStart(GridLine::Span(s)), PropertyOrder::GRID_COL_SHORTHAND); self.push_op_with_order(StyleOp::GridColEnd(GridLine::Span(s)), PropertyOrder::GRID_COL_SHORTHAND); self }
             #[inline] pub fn col_start(mut self, line: i16) -> Self { self.push_op(StyleOp::GridColStart(GridLine::Line(line))); self }
             #[inline] pub fn col_end(mut self, line: i16) -> Self { self.push_op(StyleOp::GridColEnd(GridLine::Line(line))); self }
-            #[inline] pub fn col_lines(mut self, s: GridLine, e: GridLine) -> Self { self.push_op(StyleOp::GridColStart(s)); self.push_op(StyleOp::GridColEnd(e)); self }
-            #[inline] pub fn row_span(mut self, n: u16) -> Self { let s = n.max(1); self.push_op(StyleOp::GridRowStart(GridLine::Span(s))); self.push_op(StyleOp::GridRowEnd(GridLine::Span(s))); self }
+            #[inline] pub fn col_lines(mut self, s: GridLine, e: GridLine) -> Self { self.push_op_with_order(StyleOp::GridColStart(s), PropertyOrder::GRID_COL_SHORTHAND); self.push_op_with_order(StyleOp::GridColEnd(e), PropertyOrder::GRID_COL_SHORTHAND); self }
+            #[inline] pub fn row_span(mut self, n: u16) -> Self { let s = n.max(1); self.push_op_with_order(StyleOp::GridRowStart(GridLine::Span(s)), PropertyOrder::GRID_ROW_SHORTHAND); self.push_op_with_order(StyleOp::GridRowEnd(GridLine::Span(s)), PropertyOrder::GRID_ROW_SHORTHAND); self }
             #[inline] pub fn row_start(mut self, line: i16) -> Self { self.push_op(StyleOp::GridRowStart(GridLine::Line(line))); self }
             #[inline] pub fn row_end(mut self, line: i16) -> Self { self.push_op(StyleOp::GridRowEnd(GridLine::Line(line))); self }
-            #[inline] pub fn row_lines(mut self, s: GridLine, e: GridLine) -> Self { self.push_op(StyleOp::GridRowStart(s)); self.push_op(StyleOp::GridRowEnd(e)); self }
+            #[inline] pub fn row_lines(mut self, s: GridLine, e: GridLine) -> Self { self.push_op_with_order(StyleOp::GridRowStart(s), PropertyOrder::GRID_ROW_SHORTHAND); self.push_op_with_order(StyleOp::GridRowEnd(e), PropertyOrder::GRID_ROW_SHORTHAND); self }
             #[inline] pub fn auto_cols(mut self, track: GridTrack) -> Self { self.push_op(StyleOp::GridAutoColumns(CompactGridTrack::from_track(track))); self }
             #[inline] pub fn auto_cols_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::GridAutoColumns(CompactGridTrack::from_track(GridTrack::Px(px.to_px_raw())))); self }
             #[inline] pub fn auto_rows(mut self, track: GridTrack) -> Self { self.push_op(StyleOp::GridAutoRows(CompactGridTrack::from_track(track))); self }
             #[inline] pub fn auto_rows_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::GridAutoRows(CompactGridTrack::from_track(GridTrack::Px(px.to_px_raw())))); self }
 
             // Inset & offsets
-            #[inline] pub fn inset_0(mut self) -> Self { let o = IssOffset::Px(0.0); self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosRight(o)); self.push_op(StyleOp::PosBottom(o)); self.push_op(StyleOp::PosLeft(o)); self }
-            #[inline] pub fn inset_auto(mut self) -> Self { let o = IssOffset::Auto; self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosRight(o)); self.push_op(StyleOp::PosBottom(o)); self.push_op(StyleOp::PosLeft(o)); self }
-            #[inline] pub fn inset(mut self, u: impl TwUnit) -> Self { let o = IssOffset::Px(u.to_px()); self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosRight(o)); self.push_op(StyleOp::PosBottom(o)); self.push_op(StyleOp::PosLeft(o)); self }
-            #[inline] pub fn inset_px(mut self, px: impl Px) -> Self { let o = IssOffset::Px(px.to_px_raw()); self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosRight(o)); self.push_op(StyleOp::PosBottom(o)); self.push_op(StyleOp::PosLeft(o)); self }
-            #[inline] pub fn inset_frac(mut self, n: i16, d: u16) -> Self { let o = IssOffset::Fraction(n, d); self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosRight(o)); self.push_op(StyleOp::PosBottom(o)); self.push_op(StyleOp::PosLeft(o)); self }
+            #[inline] pub fn inset_0(mut self) -> Self { let o = IssOffset::Px(0.0); self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_ALL); self }
+            #[inline] pub fn inset_auto(mut self) -> Self { let o = IssOffset::Auto; self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_ALL); self }
+            #[inline] pub fn inset(mut self, u: impl TwUnit) -> Self { let o = IssOffset::Px(u.to_px()); self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_ALL); self }
+            #[inline] pub fn inset_px(mut self, px: impl Px) -> Self { let o = IssOffset::Px(px.to_px_raw()); self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_ALL); self }
+            #[inline] pub fn inset_frac(mut self, n: i16, d: u16) -> Self { let o = IssOffset::Fraction(n, d); self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_ALL); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_ALL); self }
             #[inline] pub fn inset_half(self) -> Self { self.inset_frac(1, 2) }
-            #[inline] pub fn inset_x(mut self, u: impl TwUnit) -> Self { let o = IssOffset::Px(u.to_px()); self.push_op(StyleOp::PosLeft(o)); self.push_op(StyleOp::PosRight(o)); self }
-            #[inline] pub fn inset_x_frac(mut self, n: i16, d: u16) -> Self { let o = IssOffset::Fraction(n, d); self.push_op(StyleOp::PosLeft(o)); self.push_op(StyleOp::PosRight(o)); self }
-            #[inline] pub fn inset_y(mut self, u: impl TwUnit) -> Self { let o = IssOffset::Px(u.to_px()); self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosBottom(o)); self }
-            #[inline] pub fn inset_y_frac(mut self, n: i16, d: u16) -> Self { let o = IssOffset::Fraction(n, d); self.push_op(StyleOp::PosTop(o)); self.push_op(StyleOp::PosBottom(o)); self }
+            #[inline] pub fn inset_x(mut self, u: impl TwUnit) -> Self { let o = IssOffset::Px(u.to_px()); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_AXIS); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_AXIS); self }
+            #[inline] pub fn inset_x_frac(mut self, n: i16, d: u16) -> Self { let o = IssOffset::Fraction(n, d); self.push_op_with_order(StyleOp::PosLeft(o), PropertyOrder::INSET_AXIS); self.push_op_with_order(StyleOp::PosRight(o), PropertyOrder::INSET_AXIS); self }
+            #[inline] pub fn inset_y(mut self, u: impl TwUnit) -> Self { let o = IssOffset::Px(u.to_px()); self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_AXIS); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_AXIS); self }
+            #[inline] pub fn inset_y_frac(mut self, n: i16, d: u16) -> Self { let o = IssOffset::Fraction(n, d); self.push_op_with_order(StyleOp::PosTop(o), PropertyOrder::INSET_AXIS); self.push_op_with_order(StyleOp::PosBottom(o), PropertyOrder::INSET_AXIS); self }
             #[inline] pub fn top(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::PosTop(IssOffset::Px(u.to_px()))); self }
             #[inline] pub fn top_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::PosTop(IssOffset::Px(px.to_px_raw()))); self }
             #[inline] pub fn top_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::PosTop(IssOffset::Fraction(n, d))); self }
@@ -394,10 +394,10 @@ macro_rules! impl_visual_builders {
                 border_x_current => StyleOp::BorderSideColorKeyword { mask: 0b1010, kw: BorderColorKeyword::Current };
                 border_y_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0101, kw: BorderColorKeyword::Inherit };
                 border_y_current => StyleOp::BorderSideColorKeyword { mask: 0b0101, kw: BorderColorKeyword::Current };
-                border_s_inherit => StyleOp::BorderSideColorKeyword { mask: 0b1000, kw: BorderColorKeyword::Inherit };
-                border_s_current => StyleOp::BorderSideColorKeyword { mask: 0b1000, kw: BorderColorKeyword::Current };
-                border_e_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0010, kw: BorderColorKeyword::Inherit };
-                border_e_current => StyleOp::BorderSideColorKeyword { mask: 0b0010, kw: BorderColorKeyword::Current };
+                border_s_inherit => StyleOp::BorderSideColorKeywordLogical { mask: 0b01, kw: BorderColorKeyword::Inherit };
+                border_s_current => StyleOp::BorderSideColorKeywordLogical { mask: 0b01, kw: BorderColorKeyword::Current };
+                border_e_inherit => StyleOp::BorderSideColorKeywordLogical { mask: 0b10, kw: BorderColorKeyword::Inherit };
+                border_e_current => StyleOp::BorderSideColorKeywordLogical { mask: 0b10, kw: BorderColorKeyword::Current };
                 divide_solid => StyleOp::DivideStyle(BorderStyle::Solid);
                 divide_dashed => StyleOp::DivideStyle(BorderStyle::Dashed);
                 divide_dotted => StyleOp::DivideStyle(BorderStyle::Dotted);

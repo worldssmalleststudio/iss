@@ -13,8 +13,9 @@
 //!   without ever panicking.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::thread::ThreadId;
 use std::time::Instant;
 
 use iced::advanced::renderer::Renderer as _;
@@ -23,14 +24,15 @@ use iced::{Color, Font, Pixels, Point, Rectangle, Size, Transformation, Vector};
 use iced_graphics::{Shell, Viewport};
 use iced_wgpu::wgpu;
 
-use iss_core::MixBlendMode;
+use iss_core::{MixBlendMode, ResolvedCorners};
 
-use super::pool::{bucket_dim, DEFAULT_MAX_VRAM_BYTES, MAX_TEXTURE_DIM};
+use super::pool::{bucket_dim, DEFAULT_MAX_IDLE_FRAMES, DEFAULT_MAX_VRAM_BYTES, MAX_TEXTURE_DIM};
 use super::{downcast_wgpu_mut, draw_gpu_blit_captured, draw_gpu_mix_blend};
 
 const MAX_POOLED_SUB_RENDERERS: usize = 4;
 const MAX_CACHED_SUBTREES: usize = 96;
-const MAX_CACHE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SINGLE_CACHE_ENTRY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OFFSCREEN_POOL_BYTES: usize = DEFAULT_MAX_VRAM_BYTES;
 
 /// Live performance telemetry snapshot for GPU offscreen captures, readbacks, and uploads.
@@ -155,31 +157,102 @@ fn cached_adapter() -> Option<&'static wgpu::Adapter> {
 
 /// Pooled offscreen GPU texture slot recycled safely whenever `Arc::strong_count == 1`.
 #[derive(Debug)]
-pub struct GpuTextureSlot {
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub bind_group: wgpu::BindGroup,
-    pub format: wgpu::TextureFormat,
-    pub bucket_w: u32,
-    pub bucket_h: u32,
-    pub byte_size: usize,
+pub(crate) struct GpuTextureSlot {
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) bucket_w: u32,
+    pub(crate) bucket_h: u32,
+    pub(crate) byte_size: usize,
 }
 
 static NEXT_TEX_GEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_CPU_RGBA_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Reference-counted CPU RGBA8 pixel buffer paired with a monotonic ABA-free generation ID.
+#[derive(Debug, Clone)]
+pub struct GpuCpuRgba {
+    id: u64,
+    bytes: Arc<[u8]>,
+}
+
+impl GpuCpuRgba {
+    #[inline]
+    pub fn new(bytes: Arc<[u8]>) -> Self {
+        Self {
+            id: NEXT_CPU_RGBA_GEN.fetch_add(1, Ordering::Relaxed),
+            bytes,
+        }
+    }
+
+    #[inline]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    #[inline]
+    pub fn as_arc(&self) -> &Arc<[u8]> {
+        &self.bytes
+    }
+}
+
+impl std::ops::Deref for GpuCpuRgba {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl AsRef<[u8]> for GpuCpuRgba {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl From<Arc<[u8]>> for GpuCpuRgba {
+    #[inline]
+    fn from(bytes: Arc<[u8]>) -> Self {
+        Self::new(bytes)
+    }
+}
 
 /// Zero-readback GPU-resident offscreen capture handle rendered directly via `Renderer::present`.
 #[derive(Debug, Clone)]
 pub struct GpuCapturedTexture {
-    pub device_epoch: u64,
-    pub tex_gen: u64,
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-    pub slot: Arc<GpuTextureSlot>,
-    pub phys_w: u32,
-    pub phys_h: u32,
+    pub(crate) device_epoch: u64,
+    pub(crate) tex_gen: u64,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) slot: Arc<GpuTextureSlot>,
+    pub(crate) phys_w: u32,
+    pub(crate) phys_h: u32,
 }
 
 impl GpuCapturedTexture {
+    #[inline]
+    pub fn device_epoch(&self) -> u64 {
+        self.device_epoch
+    }
+
+    #[inline]
+    pub fn tex_gen(&self) -> u64 {
+        self.tex_gen
+    }
+
+    #[inline]
+    pub fn phys_w(&self) -> u32 {
+        self.phys_w
+    }
+
+    #[inline]
+    pub fn phys_h(&self) -> u32 {
+        self.phys_h
+    }
+
     #[inline]
     pub fn bucket_w(&self) -> u32 {
         self.slot.bucket_w
@@ -197,9 +270,7 @@ impl GpuCapturedTexture {
 
     #[inline]
     pub fn byte_size(&self) -> usize {
-        (self.phys_w as usize)
-            .saturating_mul(self.phys_h as usize)
-            .saturating_mul(4)
+        self.slot.byte_size
     }
 }
 
@@ -207,10 +278,15 @@ impl GpuCapturedTexture {
 #[derive(Debug, Clone)]
 pub enum GpuPixelSource {
     GpuTexture(GpuCapturedTexture),
-    CpuRgba(Arc<[u8]>),
+    CpuRgba(GpuCpuRgba),
 }
 
 impl GpuPixelSource {
+    #[inline]
+    pub fn cpu_rgba(bytes: Arc<[u8]>) -> Self {
+        Self::CpuRgba(GpuCpuRgba::new(bytes))
+    }
+
     #[inline]
     pub fn is_gpu(&self) -> bool {
         matches!(self, Self::GpuTexture(_))
@@ -238,14 +314,10 @@ impl GpuPixelSource {
     pub fn cache_identity(&self) -> Option<u64> {
         match self {
             Self::GpuTexture(tex) if tex.tex_gen != 0 => Some(
-                tex.tex_gen
-                    ^ tex.device_epoch.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                (tex.tex_gen ^ tex.device_epoch.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    & 0x7FFF_FFFF_FFFF_FFFF,
             ),
-            Self::CpuRgba(bytes) => {
-                let ptr = Arc::as_ptr(bytes) as *const u8 as usize as u64;
-                let len = bytes.len() as u64;
-                Some(ptr ^ len.wrapping_mul(0x517C_C1B7_2722_0A95) ^ 0xC000_0000_0000_0001)
-            }
+            Self::CpuRgba(buf) => Some(buf.id() | 0x8000_0000_0000_0000),
             _ => None,
         }
     }
@@ -254,7 +326,7 @@ impl GpuPixelSource {
 impl From<Arc<[u8]>> for GpuPixelSource {
     #[inline]
     fn from(rgba: Arc<[u8]>) -> Self {
-        Self::CpuRgba(rgba)
+        Self::cpu_rgba(rgba)
     }
 }
 
@@ -268,12 +340,32 @@ impl From<GpuCapturedTexture> for GpuPixelSource {
 /// Emergency cross-device readback fallback (only used if a unit test swaps to a brand-new
 /// `wgpu::Device` on the same thread on Frame 0 before `IssGpuPipeline::new` registers it).
 pub(super) fn readback_gpu_texture_rgba(tex: &GpuCapturedTexture) -> Vec<u8> {
-    let w = tex.phys_w.max(1);
-    let h = tex.phys_h.max(1);
-    let unpadded_bpr = (w as usize) * 4;
+    let is_bgra = match tex.slot.format {
+        wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => false,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => true,
+        _ => return Vec::new(),
+    };
+    let w = tex.phys_w.max(1).min(tex.slot.bucket_w.max(1));
+    let h = tex.phys_h.max(1).min(tex.slot.bucket_h.max(1));
+    let bpp = super::pool::bytes_per_pixel(tex.slot.format);
+    if bpp != 4 {
+        return Vec::new();
+    }
+    let Some(unpadded_bpr) = (w as usize).checked_mul(bpp) else {
+        return Vec::new();
+    };
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
-    let padded_bpr = unpadded_bpr.div_ceil(align) * align;
-    let buf_size = (padded_bpr * h as usize) as u64;
+    let padded_bpr = unpadded_bpr.div_ceil(align).saturating_mul(align);
+    let Some(total_buf_bytes) = padded_bpr.checked_mul(h as usize) else {
+        return Vec::new();
+    };
+    let Ok(padded_bpr_u32) = u32::try_from(padded_bpr) else {
+        return Vec::new();
+    };
+    let Some(out_bytes) = unpadded_bpr.checked_mul(h as usize) else {
+        return Vec::new();
+    };
+    let buf_size = total_buf_bytes as u64;
 
     let readback_buf = tex.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("iss::gpu cross-device fallback readback buffer"),
@@ -297,7 +389,7 @@ pub(super) fn readback_gpu_texture_rgba(tex: &GpuCapturedTexture) -> Vec<u8> {
             buffer: &readback_buf,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(padded_bpr as u32),
+                bytes_per_row: Some(padded_bpr_u32),
                 rows_per_image: Some(h),
             },
         },
@@ -309,18 +401,32 @@ pub(super) fn readback_gpu_texture_rgba(tex: &GpuCapturedTexture) -> Vec<u8> {
     );
     let idx = tex.queue.submit([encoder.finish()]);
     let slice = readback_buf.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    let _ = tex.device.poll(wgpu::PollType::Wait {
-        submission_index: Some(idx),
-        timeout: None,
+    let mapped_ok = Arc::new(AtomicBool::new(false));
+    let mapped_ok_cb = Arc::clone(&mapped_ok);
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        if res.is_ok() {
+            mapped_ok_cb.store(true, Ordering::Release);
+        }
     });
+    if tex
+        .device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(idx),
+            timeout: None,
+        })
+        .is_err()
+    {
+        return Vec::new();
+    }
+    if !mapped_ok.load(Ordering::Acquire) {
+        return Vec::new();
+    }
     let mapped = slice.get_mapped_range();
-    let is_bgra = matches!(
-        tex.slot.format,
-        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-    );
-    let mut out = Vec::with_capacity(unpadded_bpr * h as usize);
+    let mut out = Vec::with_capacity(out_bytes);
     for row in mapped.chunks(padded_bpr).take(h as usize) {
+        if row.len() < unpadded_bpr {
+            break;
+        }
         if is_bgra {
             for px in row[..unpadded_bpr].chunks_exact(4) {
                 out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
@@ -329,75 +435,325 @@ pub(super) fn readback_gpu_texture_rgba(tex: &GpuCapturedTexture) -> Vec<u8> {
             out.extend_from_slice(&row[..unpadded_bpr]);
         }
     }
+    drop(mapped);
+    readback_buf.unmap();
     out
 }
 
-struct LiveGpuOffscreenCtx {
-    device_epoch: u64,
+/// Cache key for GPU-blurred `FilterChain` outputs owned by an `IssGpuPipeline`.
+pub(super) type BlurCacheKey = (u64, u32, u32, u32, u32, u32, u8, u32, u32);
+
+/// Deferred GPU Gaussian blur job enqueued during `Widget::draw` and batched inside one
+/// `wgpu::CommandEncoder` + `queue.submit()` by the owning main `IssGpuPipeline::prepare`.
+#[derive(Clone)]
+pub(super) struct PendingBlurJob {
+    pub(super) key: BlurCacheKey,
+    pub(super) src_rgba: GpuPixelSource,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) is_srgb: bool,
+    pub(super) rx: u32,
+    pub(super) ry: u32,
+    pub(super) rw: u32,
+    pub(super) rh: u32,
+    pub(super) blur_sigma: f32,
+    pub(super) blur_edge_mode: u8,
+    pub(super) out_w: u32,
+    pub(super) out_h: u32,
+    pub(super) ds: u32,
+}
+
+struct PooledOffscreenSlot {
+    slot: Arc<GpuTextureSlot>,
+    last_used_frame: u64,
+}
+
+struct OffscreenTexPool {
+    slots: Vec<PooledOffscreenSlot>,
+    total_bytes: usize,
+    frame_index: u64,
+}
+
+impl OffscreenTexPool {
+    const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            total_bytes: 0,
+            frame_index: 0,
+        }
+    }
+}
+
+/// Owned per-engine GPU device context managed via `Arc<GpuDeviceContext>`.
+///
+/// Every device-bound GPU resource (sub-renderers, offscreen texture pool, batched blur jobs,
+/// subtree capture cache, pre-glass backdrop cache, text-shadow glyph cache, and overlay backdrop
+/// snapshot cache) is isolated per `wgpu::Device` engine so concurrent engines and nested
+/// sub-pipelines can never alias, mix devices, or steal each other's blur jobs.
+pub struct GpuDeviceContext {
+    epoch: u64,
+    owner_thread: ThreadId,
+    is_srgb: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     texture_layout: wgpu::BindGroupLayout,
-    sub_engine: iced_wgpu::Engine,
-    renderers: Vec<(Font, Pixels, iced_wgpu::Renderer)>,
-    tex_pool: Vec<Arc<GpuTextureSlot>>,
-    tex_pool_bytes: usize,
+    sub_engine: Mutex<Option<iced_wgpu::Engine>>,
+    alive: AtomicBool,
+    sub_renderers: Mutex<Vec<(Font, Pixels, iced_wgpu::Renderer)>>,
+    tex_pool: Mutex<OffscreenTexPool>,
+    pending_blur_jobs: Mutex<Vec<PendingBlurJob>>,
+    subtree_cache: Mutex<SubtreeCaptureCache>,
+    pre_glass_cache: Mutex<SubtreeCaptureCache>,
+    text_shadow_cache: Mutex<SubtreeCaptureCache>,
+    overlay_backdrop_cache: Mutex<Option<(u64, GpuBackdropSnapshot)>>,
 }
 
-impl LiveGpuOffscreenCtx {
-    fn acquire_renderer(&mut self, font: Font, size: Pixels) -> iced_wgpu::Renderer {
-        if let Some(pos) = self
-            .renderers
-            .iter()
-            .position(|(f, s, _)| *f == font && (s.0 - size.0).abs() < 1e-3)
+impl GpuDeviceContext {
+    #[inline]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    #[inline]
+    pub fn is_srgb(&self) -> bool {
+        self.is_srgb
+    }
+
+    #[inline]
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
+    /// Looks up a live [`GpuDeviceContext`] by its monotonic `epoch` (`0` returns `None`).
+    #[inline]
+    pub(crate) fn lookup_by_epoch(epoch: u64) -> Option<Arc<Self>> {
+        lookup_gpu_device_context_by_epoch(epoch)
+    }
+
+    /// Clears the transient overlay backdrop snapshot for `epoch` (falling back to the active
+    /// context and fallback cache only when `epoch == 0`).
+    #[inline]
+    pub(crate) fn clear_overlay_backdrop_cache_for_epoch(epoch: u64) {
+        clear_overlay_gpu_backdrop_cache_for_epoch(epoch);
+    }
+
+    fn acquire_renderer(&self, font: Font, size: Pixels) -> Option<iced_wgpu::Renderer> {
+        if !self.is_alive() {
+            return None;
+        }
         {
-            return self.renderers.swap_remove(pos).2;
+            let mut pool = self
+                .sub_renderers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = pool
+                .iter()
+                .position(|(f, s, _)| *f == font && (s.0 - size.0).abs() < 1e-3)
+            {
+                return Some(pool.swap_remove(pos).2);
+            }
         }
-        iced_wgpu::Renderer::new(self.sub_engine.clone(), font, size)
+        let engine = self
+            .sub_engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        Some(iced_wgpu::Renderer::new(engine, font, size))
     }
 
-    fn release_renderer(&mut self, font: Font, size: Pixels, mut renderer: iced_wgpu::Renderer) {
+    fn release_renderer(&self, font: Font, size: Pixels, mut renderer: iced_wgpu::Renderer) {
+        if !self.is_alive() {
+            drop(renderer);
+            return;
+        }
         renderer.reset(Rectangle::with_size(Size::ZERO));
-        if self.renderers.len() < MAX_POOLED_SUB_RENDERERS {
-            self.renderers.push((font, size, renderer));
-        }
+        let overflow = {
+            let mut pool = self
+                .sub_renderers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if self.is_alive() && pool.len() < MAX_POOLED_SUB_RENDERERS {
+                pool.push((font, size, renderer));
+                None
+            } else {
+                Some(renderer)
+            }
+        };
+        drop(overflow);
     }
 
-    fn acquire_texture(&mut self, phys_w: u32, phys_h: u32) -> GpuCapturedTexture {
+    /// Evicts one oldest entry across `subtree_cache`, `pre_glass_cache`, and `text_shadow_cache`
+    /// (picking whichever holds the most bytes) so pinned `Arc<GpuTextureSlot>`s drop back to
+    /// `strong_count == 1` when `OffscreenTexPool` exceeds its VRAM budget.
+    fn evict_one_cached_entry(&self) -> bool {
+        let sub_bytes = self
+            .subtree_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_bytes;
+        let pre_bytes = self
+            .pre_glass_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_bytes;
+        let ts_bytes = self
+            .text_shadow_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_bytes;
+        let evicted = if sub_bytes == 0 && pre_bytes == 0 && ts_bytes == 0 {
+            None
+        } else if sub_bytes >= pre_bytes && sub_bytes >= ts_bytes {
+            self.subtree_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .evict_oldest()
+        } else if pre_bytes >= ts_bytes {
+            self.pre_glass_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .evict_oldest()
+        } else {
+            self.text_shadow_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .evict_oldest()
+        };
+        let did_evict = evicted.is_some();
+        drop(evicted);
+        did_evict
+    }
+
+    /// Advances the offscreen pool's frame counter once per frame and evicts unpinned slots that
+    /// have been idle for more than `DEFAULT_MAX_IDLE_FRAMES` frames.
+    pub(super) fn end_frame_evict_idle_textures(&self) {
+        let evicted_slots = {
+            let mut pool = self.tex_pool.lock().unwrap_or_else(|e| e.into_inner());
+            pool.frame_index = pool.frame_index.wrapping_add(1);
+            let cur = pool.frame_index;
+            let mut evicted = Vec::new();
+            let mut i = pool.slots.len();
+            while i > 0 {
+                i -= 1;
+                let idle = cur.saturating_sub(pool.slots[i].last_used_frame);
+                if Arc::strong_count(&pool.slots[i].slot) == 1 && idle > DEFAULT_MAX_IDLE_FRAMES {
+                    let removed = pool.slots.remove(i);
+                    pool.total_bytes = pool.total_bytes.saturating_sub(removed.slot.byte_size);
+                    evicted.push(removed.slot);
+                }
+            }
+            evicted
+        };
+        drop(evicted_slots);
+    }
+
+    fn acquire_texture(&self, phys_w: u32, phys_h: u32) -> Option<GpuCapturedTexture> {
+        if !self.is_alive() {
+            return None;
+        }
         let bw = bucket_dim(phys_w);
         let bh = bucket_dim(phys_h);
-        if let Some(pos) = self.tex_pool.iter().position(|slot| {
-            Arc::strong_count(slot) == 1
-                && slot.bucket_w == bw
-                && slot.bucket_h == bh
-                && slot.format == self.format
+        let byte_size = (bw as usize)
+            .saturating_mul(bh as usize)
+            .saturating_mul(super::pool::bytes_per_pixel(self.format));
+        let mut evicted_slots = Vec::new();
+
+        // Try reuse + eviction, releasing `tex_pool` lock if we must evict oldest entries from
+        // `subtree_cache` / `pre_glass_cache` / `text_shadow_cache` to stay within VRAM budget.
+        for _attempt in 0..16 {
+            let need_cache_eviction = {
+                let mut pool = self.tex_pool.lock().unwrap_or_else(|e| e.into_inner());
+                if !self.is_alive() {
+                    drop(pool);
+                    drop(evicted_slots);
+                    return None;
+                }
+                let cur_frame = pool.frame_index;
+                if let Some(pos) = pool.slots.iter().position(|entry| {
+                    Arc::strong_count(&entry.slot) == 1
+                        && entry.slot.bucket_w == bw
+                        && entry.slot.bucket_h == bh
+                        && entry.slot.format == self.format
+                }) {
+                    let mut entry = pool.slots.remove(pos);
+                    entry.last_used_frame = cur_frame;
+                    let out = Arc::clone(&entry.slot);
+                    pool.slots.push(entry);
+                    drop(pool);
+                    drop(evicted_slots);
+                    return Some(GpuCapturedTexture {
+                        device_epoch: self.epoch,
+                        tex_gen: NEXT_TEX_GEN.fetch_add(1, Ordering::Relaxed),
+                        device: self.device.clone(),
+                        queue: self.queue.clone(),
+                        slot: out,
+                        phys_w,
+                        phys_h,
+                    });
+                }
+
+                while pool.total_bytes.saturating_add(byte_size) > MAX_OFFSCREEN_POOL_BYTES {
+                    let Some(evict_pos) = pool
+                        .slots
+                        .iter()
+                        .position(|entry| Arc::strong_count(&entry.slot) == 1)
+                    else {
+                        break;
+                    };
+                    let removed = pool.slots.remove(evict_pos);
+                    pool.total_bytes = pool.total_bytes.saturating_sub(removed.slot.byte_size);
+                    evicted_slots.push(removed.slot);
+                }
+
+                pool.total_bytes.saturating_add(byte_size) > MAX_OFFSCREEN_POOL_BYTES
+            };
+
+            if !need_cache_eviction || !self.evict_one_cached_entry() {
+                break;
+            }
+        }
+
+        let mut pool = self.tex_pool.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.is_alive() {
+            drop(pool);
+            drop(evicted_slots);
+            return None;
+        }
+        let cur_frame = pool.frame_index;
+        if let Some(pos) = pool.slots.iter().position(|entry| {
+            Arc::strong_count(&entry.slot) == 1
+                && entry.slot.bucket_w == bw
+                && entry.slot.bucket_h == bh
+                && entry.slot.format == self.format
         }) {
-            let slot = self.tex_pool.remove(pos);
-            let out = Arc::clone(&slot);
-            self.tex_pool.push(slot);
-            return GpuCapturedTexture {
-                device_epoch: self.device_epoch,
+            let mut entry = pool.slots.remove(pos);
+            entry.last_used_frame = cur_frame;
+            let out = Arc::clone(&entry.slot);
+            pool.slots.push(entry);
+            drop(pool);
+            drop(evicted_slots);
+            return Some(GpuCapturedTexture {
+                device_epoch: self.epoch,
                 tex_gen: NEXT_TEX_GEN.fetch_add(1, Ordering::Relaxed),
                 device: self.device.clone(),
                 queue: self.queue.clone(),
                 slot: out,
                 phys_w,
                 phys_h,
-            };
+            });
         }
-
-        let byte_size = (bw as usize).saturating_mul(bh as usize).saturating_mul(4);
-        // Evict oldest unreferenced slots if adding this texture would exceed the VRAM cap.
-        while self.tex_pool_bytes.saturating_add(byte_size) > MAX_OFFSCREEN_POOL_BYTES {
-            let Some(evict_pos) = self
-                .tex_pool
+        while pool.total_bytes.saturating_add(byte_size) > MAX_OFFSCREEN_POOL_BYTES {
+            let Some(evict_pos) = pool
+                .slots
                 .iter()
-                .position(|slot| Arc::strong_count(slot) == 1)
+                .position(|entry| Arc::strong_count(&entry.slot) == 1)
             else {
                 break;
             };
-            let removed = self.tex_pool.remove(evict_pos);
-            self.tex_pool_bytes = self.tex_pool_bytes.saturating_sub(removed.byte_size);
+            let removed = pool.slots.remove(evict_pos);
+            pool.total_bytes = pool.total_bytes.saturating_sub(removed.slot.byte_size);
+            evicted_slots.push(removed.slot);
         }
 
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -413,7 +769,8 @@ impl LiveGpuOffscreenCtx {
             format: self.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -435,23 +792,268 @@ impl LiveGpuOffscreenCtx {
             byte_size,
         });
         let out = Arc::clone(&slot);
-        self.tex_pool_bytes = self.tex_pool_bytes.saturating_add(byte_size);
-        self.tex_pool.push(slot);
+        pool.total_bytes = pool.total_bytes.saturating_add(byte_size);
+        pool.slots.push(PooledOffscreenSlot {
+            slot,
+            last_used_frame: cur_frame,
+        });
+        drop(pool);
+        drop(evicted_slots);
 
-        GpuCapturedTexture {
-            device_epoch: self.device_epoch,
+        Some(GpuCapturedTexture {
+            device_epoch: self.epoch,
             tex_gen: NEXT_TEX_GEN.fetch_add(1, Ordering::Relaxed),
             device: self.device.clone(),
             queue: self.queue.clone(),
             slot: out,
             phys_w,
             phys_h,
+        })
+    }
+
+    /// Renders `sub_renderer` directly into a pooled GPU texture owned by THIS exact
+    /// `GpuDeviceContext` (ZERO cross-device risk, ZERO TOCTOU window, ZERO `screenshot()`).
+    fn present_offscreen(
+        self: &Arc<Self>,
+        sub_renderer: &mut iced_wgpu::Renderer,
+        phys_w: u32,
+        phys_h: u32,
+        scale: f32,
+    ) -> Option<GpuCapturedTexture> {
+        let gpu_tex = self.acquire_texture(phys_w, phys_h)?;
+        let vp = Viewport::with_physical_size(
+            Size::new(gpu_tex.bucket_w(), gpu_tex.bucket_h()),
+            scale,
+        );
+        let _scope = ActiveGpuScopeGuard::enter_offscreen_present(Arc::clone(self));
+        let t0 = Instant::now();
+        let _sub = sub_renderer.present(
+            Some(Color::TRANSPARENT),
+            gpu_tex.slot.format,
+            &gpu_tex.slot.view,
+            &vp,
+        );
+        record_gpu_present(t0.elapsed().as_micros() as u64);
+        Some(gpu_tex)
+    }
+
+    pub(super) fn enqueue_pending_blur_job(&self, job: PendingBlurJob) {
+        if !self.is_alive() {
+            return;
         }
+        let mut jobs = self
+            .pending_blur_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if jobs.len() < 128 && !jobs.iter().any(|j| j.key == job.key) {
+            jobs.push(job);
+        }
+    }
+
+    pub(super) fn drain_pending_blur_jobs(&self) -> Vec<PendingBlurJob> {
+        let mut jobs = self
+            .pending_blur_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *jobs)
+    }
+
+    pub(super) fn clear_pending_blur_jobs(&self) {
+        let dropped = {
+            let mut jobs = self
+                .pending_blur_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *jobs)
+        };
+        drop(dropped);
+    }
+
+    fn get_subtree_cache(&self, key: u64) -> Option<CapturedSubtree> {
+        if !self.is_alive() {
+            return None;
+        }
+        self.subtree_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key, self.epoch)
+    }
+
+    fn insert_subtree_cache(&self, key: u64, val: CapturedSubtree) {
+        if !self.is_alive() {
+            return;
+        }
+        let evicted = self
+            .subtree_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, val);
+        drop(evicted);
+    }
+
+    fn get_pre_glass_cache(&self, key: u64) -> Option<CapturedSubtree> {
+        if !self.is_alive() {
+            return None;
+        }
+        self.pre_glass_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key, self.epoch)
+    }
+
+    fn insert_pre_glass_cache(&self, key: u64, val: CapturedSubtree) {
+        if !self.is_alive() {
+            return;
+        }
+        let evicted = self
+            .pre_glass_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, val);
+        drop(evicted);
+    }
+
+    fn get_text_shadow_cache(&self, key: u64) -> Option<CapturedSubtree> {
+        if !self.is_alive() {
+            return None;
+        }
+        self.text_shadow_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key, self.epoch)
+    }
+
+    fn insert_text_shadow_cache(&self, key: u64, val: CapturedSubtree) {
+        if !self.is_alive() {
+            return;
+        }
+        let evicted = self
+            .text_shadow_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, val);
+        drop(evicted);
+    }
+
+    fn get_overlay_backdrop(
+        &self,
+        base_sig: u64,
+        union: Rectangle,
+    ) -> Option<GpuBackdropSnapshot> {
+        if !self.is_alive() {
+            return None;
+        }
+        let guard = self
+            .overlay_backdrop_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().and_then(|(cached_sig, snap)| {
+            if *cached_sig == base_sig
+                && snap.origin_x <= union.x + 0.5
+                && snap.origin_y <= union.y + 0.5
+                && (snap.origin_x + snap.log_w) + 0.5 >= (union.x + union.width)
+                && (snap.origin_y + snap.log_h) + 0.5 >= (union.y + union.height)
+                && snap.pixels.matches_device_epoch(self.epoch)
+            {
+                Some(snap.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    fn set_overlay_backdrop(&self, base_sig: u64, snap: GpuBackdropSnapshot) {
+        if !self.is_alive() {
+            return;
+        }
+        let prev = {
+            let mut guard = self
+                .overlay_backdrop_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.replace((base_sig, snap))
+        };
+        drop(prev);
+    }
+
+    fn clear_overlay_backdrop(&self) {
+        let prev = self
+            .overlay_backdrop_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        drop(prev);
+    }
+
+    /// Invalidates this context and releases all held GPU resources outside mutex locks.
+    fn invalidate(&self) {
+        self.alive.store(false, Ordering::Release);
+        let dropped_renderers = {
+            let mut g = self
+                .sub_renderers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+        };
+        let dropped_engine = self
+            .sub_engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let dropped_tex = {
+            let mut g = self.tex_pool.lock().unwrap_or_else(|e| e.into_inner());
+            g.total_bytes = 0;
+            std::mem::take(&mut g.slots)
+        };
+        let dropped_jobs = {
+            let mut g = self
+                .pending_blur_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+        };
+        let dropped_sub = {
+            let mut g = self
+                .subtree_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.total_bytes = 0;
+            std::mem::take(&mut g.entries)
+        };
+        let dropped_pre = {
+            let mut g = self
+                .pre_glass_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.total_bytes = 0;
+            std::mem::take(&mut g.entries)
+        };
+        let dropped_ts = {
+            let mut g = self
+                .text_shadow_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.total_bytes = 0;
+            std::mem::take(&mut g.entries)
+        };
+        let dropped_ov = self
+            .overlay_backdrop_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        drop(dropped_renderers);
+        drop(dropped_engine);
+        drop(dropped_tex);
+        drop(dropped_jobs);
+        drop(dropped_sub);
+        drop(dropped_pre);
+        drop(dropped_ts);
+        drop(dropped_ov);
     }
 }
 
 /// Scoped guard marking a fallback headless offscreen `screenshot()` capture so the fallback
-/// device never registers itself as the live window's `LIVE_GPU_CTX`.
+/// device never registers itself in the live `GpuDeviceContext` registry.
 struct FallbackCaptureScope(bool);
 impl FallbackCaptureScope {
     fn enter() -> Self {
@@ -465,167 +1067,374 @@ impl Drop for FallbackCaptureScope {
     }
 }
 
-/// Scoped guard marking a live same-device `sub_renderer.present(...)` call so nested
-/// `IssGpuPipeline::new` shares the exact same `device_epoch` and `BindGroupLayout`.
-struct LiveOffscreenPresentScope(bool);
-impl LiveOffscreenPresentScope {
-    fn enter() -> Self {
-        let prev = IN_LIVE_OFFSCREEN_PRESENT.with(|c| c.replace(true));
-        Self(prev)
+#[derive(Clone, Default)]
+struct ActiveGpuScope {
+    ctx: Option<Weak<GpuDeviceContext>>,
+    explicit_scope: bool,
+    in_offscreen_present: bool,
+}
+
+/// RAII guard binding an active `Option<Arc<GpuDeviceContext>>` (and optional offscreen-present
+/// flag) for the current thread's synchronous draw or present scope, restoring the previous scope
+/// cleanly on `Drop` (normal exit or panic unwind).
+pub struct ActiveGpuScopeGuard {
+    prev: ActiveGpuScope,
+}
+
+impl ActiveGpuScopeGuard {
+    /// Binds `ctx` as the current thread's active GPU context for the lifetime of this guard.
+    #[inline]
+    pub fn enter(ctx: Option<Arc<GpuDeviceContext>>) -> Self {
+        let weak = ctx.as_ref().map(Arc::downgrade);
+        let prev = ACTIVE_GPU_SCOPE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            std::mem::replace(
+                &mut *slot,
+                ActiveGpuScope {
+                    ctx: weak,
+                    explicit_scope: true,
+                    in_offscreen_present: false,
+                },
+            )
+        });
+        Self { prev }
+    }
+
+    /// Pins the currently active `GpuDeviceContext` for the duration of a synchronous draw scope.
+    #[inline]
+    pub fn enter_current() -> Self {
+        Self::enter(current_active_gpu_context())
+    }
+
+    /// Enters a nested live same-device `sub_renderer.present(...)` scope so nested
+    /// `IssGpuPipeline::new` reuses `ctx` directly without creating a duplicate engine context.
+    #[inline]
+    fn enter_offscreen_present(ctx: Arc<GpuDeviceContext>) -> Self {
+        let weak = Arc::downgrade(&ctx);
+        let prev = ACTIVE_GPU_SCOPE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            std::mem::replace(
+                &mut *slot,
+                ActiveGpuScope {
+                    ctx: Some(weak),
+                    explicit_scope: true,
+                    in_offscreen_present: true,
+                },
+            )
+        });
+        Self { prev }
     }
 }
-impl Drop for LiveOffscreenPresentScope {
+
+impl Drop for ActiveGpuScopeGuard {
+    #[inline]
     fn drop(&mut self) {
-        IN_LIVE_OFFSCREEN_PRESENT.with(|c| c.set(self.0));
+        let prev = std::mem::take(&mut self.prev);
+        let replaced = ACTIVE_GPU_SCOPE
+            .try_with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
+            .ok();
+        drop(replaced);
     }
 }
 
-/// Registers the live `wgpu::Device` inside `IssGpuPipeline::new` and returns
-/// `(device_epoch, is_main_pipeline, texture_layout)`:
-/// - Fallback headless device (`IN_FALLBACK_CAPTURE`): returns `(0, false, fresh_layout)` without touching `LIVE_GPU_CTX`.
-/// - Nested `sub_engine` (`IN_LIVE_OFFSCREEN_PRESENT`): reuses `LIVE_GPU_CTX`'s exact `device_epoch` and `texture_layout`.
-/// - Live main window / test `Engine`: allocates a brand-new monotonic `device_epoch` and registers `LIVE_GPU_CTX`.
-pub(super) fn get_or_register_live_gpu_device(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    format: wgpu::TextureFormat,
-    make_layout: impl FnOnce() -> wgpu::BindGroupLayout,
-) -> (u64, bool, wgpu::BindGroupLayout) {
-    if IN_FALLBACK_CAPTURE.with(Cell::get) {
-        return (0, false, make_layout());
-    }
-    if IN_LIVE_OFFSCREEN_PRESENT.with(Cell::get) {
-        let reused = LIVE_GPU_CTX.with(|cell| {
-            cell.borrow()
-                .as_ref()
-                .map(|ctx| (ctx.device_epoch, false, ctx.texture_layout.clone()))
-        });
-        if let Some(triple) = reused {
-            return triple;
-        }
-    }
-    let old_ctx = LIVE_GPU_CTX.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        let layout = make_layout();
-        let Some(adapter) = cached_adapter() else {
-            return (0, false, layout, None);
-        };
-        let sub_engine = iced_wgpu::Engine::new(
-            adapter,
-            device.clone(),
-            queue.clone(),
-            format,
-            None,
-            Shell::headless(),
-        );
-        let epoch = NEXT_DEVICE_EPOCH.fetch_add(1, Ordering::Relaxed);
-        let prev = guard.replace(LiveGpuOffscreenCtx {
-            device_epoch: epoch,
-            device: device.clone(),
-            queue: queue.clone(),
-            format,
-            texture_layout: layout.clone(),
-            sub_engine,
-            renderers: Vec::new(),
-            tex_pool: Vec::new(),
-            tex_pool_bytes: 0,
-        });
-        SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().evict_mismatched_epoch(epoch));
-        BACKDROP_PRE_GLASS_CACHE.with(|c| c.borrow_mut().evict_mismatched_epoch(epoch));
-        (epoch, true, layout, prev)
-    });
-    // Drop any previous context OUTSIDE the `LIVE_GPU_CTX` RefCell borrow.
-    drop(old_ctx.3);
-    (old_ctx.0, old_ctx.1, old_ctx.2)
-}
-
-/// Deterministically releases `LIVE_GPU_CTX` and cached GPU textures when the owning main
-/// `IssGpuPipeline` drops (prevents `wgpu` GPU teardown during OS thread-local destruction).
-pub(super) fn release_live_gpu_device(device_epoch: u64) {
-    if device_epoch == 0 {
-        return;
-    }
-    let taken = LIVE_GPU_CTX
+#[inline]
+fn set_thread_active_gpu_context(ctx: Option<Arc<GpuDeviceContext>>) {
+    let mut weak = ctx.as_ref().map(Arc::downgrade);
+    let prev = ACTIVE_GPU_SCOPE
         .try_with(|cell| {
-            let mut guard = cell.borrow_mut();
-            if guard.as_ref().is_some_and(|c| c.device_epoch == device_epoch) {
-                guard.take()
+            let mut slot = cell.borrow_mut();
+            if !slot.explicit_scope {
+                std::mem::replace(&mut slot.ctx, weak.take())
             } else {
                 None
             }
         })
         .ok()
         .flatten();
-    let _ = SUBTREE_CAPTURE_CACHE.try_with(|c| {
-        c.borrow_mut().evict_epoch(device_epoch);
-    });
-    let _ = BACKDROP_PRE_GLASS_CACHE.try_with(|c| {
-        c.borrow_mut().evict_epoch(device_epoch);
-    });
-    let _ = OVERLAY_GPU_BACKDROP_CACHE.try_with(|c| {
-        let mut g = c.borrow_mut();
-        if g.as_ref()
-            .is_some_and(|(_, snap)| !snap.pixels.matches_device_epoch(0))
-        {
-            *g = None;
-        }
-    });
-    drop(taken);
+    drop(weak);
+    drop(prev);
 }
 
-/// Fast inline check called from `IssGpuPrimitive::prepare()` ensuring `LIVE_GPU_CTX` tracks
-/// the currently executing main `IssGpuPipeline` when multiple engines coexist on one thread.
-pub(super) fn ensure_live_gpu_device_active(
-    pipeline_epoch: u64,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    format: wgpu::TextureFormat,
-    texture_layout: &wgpu::BindGroupLayout,
-) -> u64 {
-    if pipeline_epoch == 0 || IN_FALLBACK_CAPTURE.with(Cell::get) {
-        return 0;
+/// Returns the active live [`GpuDeviceContext`] for the current thread without ever leaking
+/// across threads or guessing across multiple concurrent live engines on the same thread.
+#[inline]
+pub fn current_active_gpu_context() -> Option<Arc<GpuDeviceContext>> {
+    let (explicit_scope, upgraded, stale) = ACTIVE_GPU_SCOPE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let upgraded = slot.ctx.as_ref().and_then(Weak::upgrade);
+        let is_live = upgraded.as_ref().is_some_and(|c| c.is_alive());
+        let stale = if slot.ctx.is_some() && !is_live {
+            slot.ctx.take()
+        } else {
+            None
+        };
+        (slot.explicit_scope, upgraded, stale)
+    });
+    drop(stale);
+    if explicit_scope {
+        return upgraded.filter(|c| c.is_alive());
     }
-    LIVE_GPU_CTX.with(|cell| {
-        {
-            let guard = cell.borrow();
-            if let Some(ref ctx) = *guard {
-                if ctx.device_epoch == pipeline_epoch {
-                    return pipeline_epoch;
+    drop(upgraded);
+
+    let tid = std::thread::current().id();
+    let matched = {
+        let reg = gpu_device_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut found: Option<Arc<GpuDeviceContext>> = None;
+        let mut count = 0usize;
+        for (_, ctx) in reg.iter() {
+            if ctx.is_alive() && ctx.owner_thread == tid {
+                count += 1;
+                if count == 1 {
+                    found = Some(Arc::clone(ctx));
+                } else {
+                    found = None;
+                    break;
                 }
             }
         }
-        let mut guard = cell.borrow_mut();
-        let Some(adapter) = cached_adapter() else {
-            return 0;
-        };
-        let sub_engine = iced_wgpu::Engine::new(
-            adapter,
-            device.clone(),
-            queue.clone(),
-            format,
-            None,
-            Shell::headless(),
-        );
-        *guard = Some(LiveGpuOffscreenCtx {
-            device_epoch: pipeline_epoch,
-            device: device.clone(),
-            queue: queue.clone(),
-            format,
-            texture_layout: texture_layout.clone(),
-            sub_engine,
-            renderers: Vec::new(),
-            tex_pool: Vec::new(),
-            tex_pool_bytes: 0,
-        });
-        SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().evict_mismatched_epoch(pipeline_epoch));
-        pipeline_epoch
-    })
+        found
+    };
+    if let Some(ref ctx) = matched {
+        set_thread_active_gpu_context(Some(Arc::clone(ctx)));
+    }
+    matched
 }
 
-/// Returns the active live GPU device epoch (`0` before any `IssGpuPipeline` has initialized).
+fn lookup_gpu_device_context_by_epoch(epoch: u64) -> Option<Arc<GpuDeviceContext>> {
+    if epoch == 0 {
+        return None;
+    }
+    if let Some(ctx) = ACTIVE_GPU_SCOPE
+        .with(|cell| cell.borrow().ctx.as_ref().and_then(Weak::upgrade))
+        .filter(|c| c.epoch == epoch && c.is_alive())
+    {
+        return Some(ctx);
+    }
+    let reg = gpu_device_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    reg.iter()
+        .find(|(_, ctx)| ctx.epoch == epoch && ctx.is_alive())
+        .map(|(_, ctx)| Arc::clone(ctx))
+}
+
+/// Context handle stored inside [`super::IssGpuPipeline`].
+///
+/// Only the main pipeline owns a strong `Arc<GpuDeviceContext>`; nested offscreen pipelines inside
+/// `GpuDeviceContext::sub_engine` hold strictly a `Weak<GpuDeviceContext>`, breaking any strong
+/// reference cycle between `GpuDeviceContext`, `sub_engine`, and nested `IssGpuPipeline`s.
+pub(super) enum RegisteredGpuContext {
+    None,
+    Main(Arc<GpuDeviceContext>),
+    Nested {
+        ctx: Weak<GpuDeviceContext>,
+        epoch: u64,
+    },
+}
+
+impl RegisteredGpuContext {
+    #[inline]
+    pub(super) fn epoch(&self) -> u64 {
+        match self {
+            Self::None => 0,
+            Self::Main(ctx) => ctx.epoch,
+            Self::Nested { epoch, .. } => *epoch,
+        }
+    }
+
+    #[inline]
+    pub(super) fn main_ctx(&self) -> Option<&Arc<GpuDeviceContext>> {
+        match self {
+            Self::Main(ctx) => Some(ctx),
+            Self::None | Self::Nested { .. } => None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn ensure_active(&self) -> u64 {
+        match self {
+            Self::None => 0,
+            Self::Main(ctx) => ensure_live_gpu_device_active(Some(ctx)),
+            Self::Nested { ctx, .. } => ctx
+                .upgrade()
+                .filter(|c| c.is_alive())
+                .map_or(0, |c| c.epoch),
+        }
+    }
+}
+
+/// Prunes dead/invalidated contexts from `reg` and returns them so callers drop GPU handles
+/// outside the registry mutex without ever evicting still-live engines.
+fn prune_dead_gpu_contexts(
+    reg: &mut Vec<(u64, Arc<GpuDeviceContext>)>,
+) -> Vec<(u64, Arc<GpuDeviceContext>)> {
+    let mut dead = Vec::new();
+    let mut i = 0;
+    while i < reg.len() {
+        if !reg[i].1.is_alive() {
+            dead.push(reg.swap_remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    dead
+}
+
+/// Registers the live `wgpu::Device` inside `IssGpuPipeline::new` and returns
+/// `(RegisteredGpuContext, texture_layout)`:
+/// - Fallback headless device (`IN_FALLBACK_CAPTURE`): returns `(RegisteredGpuContext::None, fresh_layout)`.
+/// - Nested `sub_engine` (`ActiveGpuScope::in_offscreen_present`): returns a non-owning `Weak`
+///   handle (`RegisteredGpuContext::Nested`) sharing the owning context's exact `texture_layout`.
+/// - Live main window / test `Engine`: allocates a brand-new `Arc<GpuDeviceContext>` keyed by
+///   monotonic `epoch: u64` and returns `RegisteredGpuContext::Main(ctx)`.
+pub(super) fn get_or_register_live_gpu_device(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+    make_layout: impl FnOnce() -> wgpu::BindGroupLayout,
+) -> (RegisteredGpuContext, wgpu::BindGroupLayout) {
+    if IN_FALLBACK_CAPTURE.with(Cell::get) {
+        return (RegisteredGpuContext::None, make_layout());
+    }
+    let nested_ctx = ACTIVE_GPU_SCOPE.with(|cell| {
+        let s = cell.borrow();
+        if s.in_offscreen_present {
+            s.ctx.as_ref().and_then(Weak::upgrade)
+        } else {
+            None
+        }
+    });
+    if let Some(ctx) = nested_ctx.filter(|c| c.is_alive()) {
+        return (
+            RegisteredGpuContext::Nested {
+                ctx: Arc::downgrade(&ctx),
+                epoch: ctx.epoch,
+            },
+            ctx.texture_layout.clone(),
+        );
+    }
+
+    // Always allocate a fresh `Arc<GpuDeviceContext>` keyed by monotonic `epoch: u64` for every
+    // main `IssGpuPipeline::new`. NOTE: in `wgpu 27`, `CoreDevice::eq` compares only `DeviceId`
+    // without comparing `ContextWgpuCore` (the `wgpu::Instance`), so two distinct `wgpu::Instance`s
+    // can produce `device_a == device_b` while owning completely incompatible bind group layouts.
+    let layout = make_layout();
+    let Some(adapter) = cached_adapter() else {
+        return (RegisteredGpuContext::None, layout);
+    };
+    let sub_engine = iced_wgpu::Engine::new(
+        adapter,
+        device.clone(),
+        queue.clone(),
+        format,
+        None,
+        Shell::headless(),
+    );
+    let epoch = NEXT_DEVICE_EPOCH.fetch_add(1, Ordering::Relaxed);
+    let ctx = Arc::new(GpuDeviceContext {
+        epoch,
+        owner_thread: std::thread::current().id(),
+        is_srgb: format.is_srgb(),
+        device: device.clone(),
+        queue: queue.clone(),
+        format,
+        texture_layout: layout.clone(),
+        sub_engine: Mutex::new(Some(sub_engine)),
+        alive: AtomicBool::new(true),
+        sub_renderers: Mutex::new(Vec::new()),
+        tex_pool: Mutex::new(OffscreenTexPool::new()),
+        pending_blur_jobs: Mutex::new(Vec::new()),
+        subtree_cache: Mutex::new(SubtreeCaptureCache::new()),
+        pre_glass_cache: Mutex::new(SubtreeCaptureCache::new()),
+        text_shadow_cache: Mutex::new(SubtreeCaptureCache::new()),
+        overlay_backdrop_cache: Mutex::new(None),
+    });
+    let pruned = {
+        let mut reg = gpu_device_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let pruned = prune_dead_gpu_contexts(&mut reg);
+        reg.push((epoch, Arc::clone(&ctx)));
+        pruned
+    };
+    set_thread_active_gpu_context(Some(Arc::clone(&ctx)));
+    drop(pruned);
+    (RegisteredGpuContext::Main(ctx), layout)
+}
+
+/// Deterministically invalidates and unregisters `ctx` when its owning main `IssGpuPipeline` drops.
+pub(super) fn release_live_gpu_device(ctx: &Arc<GpuDeviceContext>) {
+    let removed = {
+        let mut reg = gpu_device_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        reg.iter()
+            .position(|(_, c)| Arc::ptr_eq(c, ctx) || c.epoch == ctx.epoch)
+            .map(|pos| reg.remove(pos))
+    };
+    let (cleared, upgraded) = ACTIVE_GPU_SCOPE
+        .try_with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let upgraded = slot.ctx.as_ref().and_then(Weak::upgrade);
+            let should_clear = match &upgraded {
+                Some(c) => c.epoch == ctx.epoch,
+                None => slot.ctx.is_some(),
+            };
+            let cleared = if should_clear { slot.ctx.take() } else { None };
+            (cleared, upgraded)
+        })
+        .unwrap_or((None, None));
+    drop(cleared);
+    drop(upgraded);
+    ctx.invalidate();
+    drop(removed);
+}
+
+/// Fast inline check called from `IssGpuPrimitive::prepare()` ensuring `ctx` remains active and
+/// bound as the current thread's active GPU context while executing.
+pub(super) fn ensure_live_gpu_device_active(ctx: Option<&Arc<GpuDeviceContext>>) -> u64 {
+    let Some(ctx) = ctx else {
+        return 0;
+    };
+    if !ctx.is_alive() || IN_FALLBACK_CAPTURE.with(Cell::get) {
+        return 0;
+    }
+    set_thread_active_gpu_context(Some(Arc::clone(ctx)));
+    let pruned = {
+        let mut reg = gpu_device_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if reg.iter().any(|(_, c)| c.epoch == ctx.epoch) {
+            Vec::new()
+        } else {
+            let dead = prune_dead_gpu_contexts(&mut reg);
+            reg.push((ctx.epoch, Arc::clone(ctx)));
+            dead
+        }
+    };
+    drop(pruned);
+    ctx.epoch
+}
+
+/// Returns the active live GPU device epoch for the current thread (or most recently registered
+/// live engine; `0` before any `IssGpuPipeline` has initialized).
 #[inline]
 pub fn current_live_gpu_device_epoch() -> u64 {
-    LIVE_GPU_CTX.with(|cell| cell.borrow().as_ref().map_or(0, |ctx| ctx.device_epoch))
+    current_active_gpu_context().map_or(0, |ctx| ctx.epoch)
+}
+
+#[inline]
+fn current_live_gpu_epoch_and_srgb() -> (Option<Arc<GpuDeviceContext>>, u64, bool) {
+    match current_active_gpu_context() {
+        Some(ctx) => {
+            let epoch = ctx.epoch;
+            let srgb = ctx.is_srgb;
+            (Some(ctx), epoch, srgb)
+        }
+        None => (None, 0, iced_graphics::color::GAMMA_CORRECTION),
+    }
 }
 
 struct SubtreeCaptureCache {
@@ -641,52 +1450,50 @@ impl SubtreeCaptureCache {
         }
     }
 
-    fn evict_mismatched_epoch(&mut self, active_epoch: u64) {
-        let mut i = self.entries.len();
-        while i > 0 {
-            i -= 1;
-            if !self.entries[i].1.pixels.matches_device_epoch(active_epoch) {
-                let removed = self.entries.remove(i);
-                self.total_bytes = self.total_bytes.saturating_sub(removed.1.pixels.byte_size());
-            }
-        }
-    }
-
-    fn evict_epoch(&mut self, dead_epoch: u64) {
-        let mut i = self.entries.len();
-        while i > 0 {
-            i -= 1;
-            if let GpuPixelSource::GpuTexture(ref tex) = self.entries[i].1.pixels {
-                if tex.device_epoch == dead_epoch {
-                    let removed = self.entries.remove(i);
-                    self.total_bytes =
-                        self.total_bytes.saturating_sub(removed.1.pixels.byte_size());
-                }
-            }
-        }
-    }
-
     fn get(&mut self, key: u64, active_epoch: u64) -> Option<CapturedSubtree> {
-        let pos = self.entries.iter().position(|(k, _)| *k == key)?;
-        if !self.entries[pos].1.pixels.matches_device_epoch(active_epoch) {
-            let removed = self.entries.remove(pos);
-            self.total_bytes = self.total_bytes.saturating_sub(removed.1.pixels.byte_size());
-            return None;
-        }
+        // Search from newest (MRU) to oldest for a matching key compatible with `active_epoch`.
+        // Never evict entries belonging to another live engine's epoch; dead epochs are purged
+        // deterministically by `evict_epoch()`.
+        let pos = self
+            .entries
+            .iter()
+            .rposition(|(k, v)| *k == key && v.pixels.matches_device_epoch(active_epoch))?;
         let entry = self.entries.remove(pos);
         let out = entry.1.clone();
         self.entries.push(entry);
         Some(out)
     }
 
-    fn insert(&mut self, key: u64, val: CapturedSubtree) {
-        let sz = val.pixels.byte_size();
-        if sz > MAX_CACHE_BYTES / 2 {
-            return;
+    fn evict_oldest(&mut self) -> Option<CapturedSubtree> {
+        if self.entries.is_empty() {
+            return None;
         }
-        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
+        let evicted = self.entries.remove(0);
+        self.total_bytes = self.total_bytes.saturating_sub(evicted.1.pixels.byte_size());
+        Some(evicted.1)
+    }
+
+    fn insert(&mut self, key: u64, val: CapturedSubtree) -> Vec<CapturedSubtree> {
+        let mut evicted_entries = Vec::new();
+        let sz = val.pixels.byte_size();
+        if sz > MAX_SINGLE_CACHE_ENTRY_BYTES {
+            evicted_entries.push(val);
+            return evicted_entries;
+        }
+        let val_epoch = match &val.pixels {
+            GpuPixelSource::GpuTexture(tex) => tex.device_epoch,
+            GpuPixelSource::CpuRgba(_) => 0,
+        };
+        if let Some(pos) = self.entries.iter().position(|(k, v)| {
+            *k == key
+                && match &v.pixels {
+                    GpuPixelSource::GpuTexture(tex) => tex.device_epoch == val_epoch,
+                    GpuPixelSource::CpuRgba(_) => val_epoch == 0,
+                }
+        }) {
             let old = self.entries.remove(pos);
             self.total_bytes = self.total_bytes.saturating_sub(old.1.pixels.byte_size());
+            evicted_entries.push(old.1);
         }
         while !self.entries.is_empty()
             && (self.entries.len() >= MAX_CACHED_SUBTREES
@@ -694,9 +1501,11 @@ impl SubtreeCaptureCache {
         {
             let evicted = self.entries.remove(0);
             self.total_bytes = self.total_bytes.saturating_sub(evicted.1.pixels.byte_size());
+            evicted_entries.push(evicted.1);
         }
         self.total_bytes = self.total_bytes.saturating_add(sz);
         self.entries.push((key, val));
+        evicted_entries
     }
 }
 
@@ -756,29 +1565,55 @@ impl FallbackSubtreeRendererPool {
         }
     }
 
-    fn ensure_engine(&mut self) -> Option<&iced_wgpu::Engine> {
-        if self.engine.is_none() {
-            self.engine = Some(init_headless_wgpu_engine());
-        }
-        self.engine.as_ref().and_then(Option::as_ref)
-    }
-
-    fn acquire(&mut self, font: Font, size: Pixels) -> Option<iced_wgpu::Renderer> {
-        if let Some(pos) = self
-            .renderers
-            .iter()
-            .position(|(f, s, _)| *f == font && (s.0 - size.0).abs() < 1e-3)
-        {
-            return Some(self.renderers.swap_remove(pos).2);
-        }
-        let engine = self.ensure_engine()?.clone();
+    fn acquire_from_global(font: Font, size: Pixels) -> Option<iced_wgpu::Renderer> {
+        let cached_engine = {
+            let mut pool = subtree_pool().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = pool
+                .renderers
+                .iter()
+                .position(|(f, s, _)| *f == font && (s.0 - size.0).abs() < 1e-3)
+            {
+                return Some(pool.renderers.swap_remove(pos).2);
+            }
+            match &pool.engine {
+                Some(Some(engine)) => Some(engine.clone()),
+                Some(None) => return None,
+                None => None,
+            }
+        };
+        let engine = match cached_engine {
+            Some(e) => e,
+            None => {
+                let built = init_headless_wgpu_engine();
+                let (chosen, unused) = {
+                    let mut pool = subtree_pool().lock().unwrap_or_else(|e| e.into_inner());
+                    if pool.engine.is_none() {
+                        let chosen = built.clone();
+                        pool.engine = Some(built);
+                        (chosen, None)
+                    } else {
+                        let chosen = pool.engine.as_ref().and_then(Option::as_ref).cloned();
+                        (chosen, built)
+                    }
+                };
+                drop(unused);
+                chosen?
+            }
+        };
         Some(iced_wgpu::Renderer::new(engine, font, size))
     }
 
-    fn release(&mut self, font: Font, size: Pixels, mut renderer: iced_wgpu::Renderer) {
-        renderer.reset(Rectangle::with_size(Size::ZERO));
+    fn release(
+        &mut self,
+        font: Font,
+        size: Pixels,
+        renderer: iced_wgpu::Renderer,
+    ) -> Option<iced_wgpu::Renderer> {
         if self.renderers.len() < MAX_POOLED_SUB_RENDERERS {
             self.renderers.push((font, size, renderer));
+            None
+        } else {
+            Some(renderer)
         }
     }
 }
@@ -840,18 +1675,96 @@ pub fn set_overlay_base_scene_sig(sig: u64) {
     CURRENT_OVERLAY_BASE_SIG.with(|c| c.set(sig));
 }
 
+// Process-global GPU device registry and Frame 0 CPU fallback pools (`OnceLock<Mutex<...>>`) so
+// `wgpu::Buffer`/`wgpu::Texture` handles are NEVER destroyed inside `__call_tls_dtors`, where
+// `wgpu_core::snatch::trace::LockTrace` TLS may already be torn down and panic with `AccessError`.
+type GpuDeviceRegistryList = Vec<(u64, Arc<GpuDeviceContext>)>;
+static GPU_DEVICE_REGISTRY: OnceLock<Mutex<GpuDeviceRegistryList>> = OnceLock::new();
+static SUBTREE_POOL: OnceLock<Mutex<FallbackSubtreeRendererPool>> = OnceLock::new();
+static FALLBACK_CPU_SUBTREE_CACHE: OnceLock<Mutex<SubtreeCaptureCache>> = OnceLock::new();
+static FALLBACK_CPU_PRE_GLASS_CACHE: OnceLock<Mutex<SubtreeCaptureCache>> = OnceLock::new();
+static FALLBACK_CPU_TEXT_SHADOW_CACHE: OnceLock<Mutex<SubtreeCaptureCache>> = OnceLock::new();
+static FALLBACK_OVERLAY_BACKDROP_CACHE: OnceLock<Mutex<Option<(u64, GpuBackdropSnapshot)>>> =
+    OnceLock::new();
+
+#[inline]
+fn gpu_device_registry() -> &'static Mutex<Vec<(u64, Arc<GpuDeviceContext>)>> {
+    GPU_DEVICE_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+#[inline]
+fn subtree_pool() -> &'static Mutex<FallbackSubtreeRendererPool> {
+    SUBTREE_POOL.get_or_init(|| Mutex::new(FallbackSubtreeRendererPool::new()))
+}
+
+#[inline]
+fn fallback_cpu_subtree_cache() -> &'static Mutex<SubtreeCaptureCache> {
+    FALLBACK_CPU_SUBTREE_CACHE.get_or_init(|| Mutex::new(SubtreeCaptureCache::new()))
+}
+
+#[inline]
+fn fallback_cpu_pre_glass_cache() -> &'static Mutex<SubtreeCaptureCache> {
+    FALLBACK_CPU_PRE_GLASS_CACHE.get_or_init(|| Mutex::new(SubtreeCaptureCache::new()))
+}
+
+#[inline]
+fn fallback_cpu_text_shadow_cache() -> &'static Mutex<SubtreeCaptureCache> {
+    FALLBACK_CPU_TEXT_SHADOW_CACHE.get_or_init(|| Mutex::new(SubtreeCaptureCache::new()))
+}
+
+/// Looks up a cached GPU text-shadow glyph silhouette in the active `GpuDeviceContext` (keyed
+/// safely by `device_epoch` and cleared automatically on `invalidate()`), or falls back to the
+/// Frame 0 CPU cache when no live GPU context is active yet.
+pub fn get_cached_text_shadow(key: u64) -> Option<CapturedSubtree> {
+    if let Some(ctx) = current_active_gpu_context() {
+        if let Some(hit) = ctx.get_text_shadow_cache(key) {
+            return Some(hit);
+        }
+    }
+    fallback_cpu_text_shadow_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key, 0)
+}
+
+/// Stores a captured GPU text-shadow glyph silhouette inside its owning `GpuDeviceContext`
+/// (never in `thread_local!`), or in the Frame 0 CPU fallback cache for `CpuRgba` captures.
+pub fn insert_cached_text_shadow(key: u64, cap: CapturedSubtree) {
+    match &cap.pixels {
+        GpuPixelSource::GpuTexture(tex) => {
+            if let Some(ctx) = lookup_gpu_device_context_by_epoch(tex.device_epoch) {
+                ctx.insert_text_shadow_cache(key, cap);
+            }
+        }
+        GpuPixelSource::CpuRgba(_) => {
+            let evicted = fallback_cpu_text_shadow_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, cap);
+            drop(evicted);
+        }
+    }
+}
+
+#[inline]
+fn fallback_overlay_backdrop_cache() -> &'static Mutex<Option<(u64, GpuBackdropSnapshot)>> {
+    FALLBACK_OVERLAY_BACKDROP_CACHE.get_or_init(|| Mutex::new(None))
+}
+
 thread_local! {
-    static LIVE_GPU_CTX: RefCell<Option<LiveGpuOffscreenCtx>> = const { RefCell::new(None) };
     static IN_FALLBACK_CAPTURE: Cell<bool> = const { Cell::new(false) };
-    static IN_LIVE_OFFSCREEN_PRESENT: Cell<bool> = const { Cell::new(false) };
+    static ACTIVE_GPU_SCOPE: RefCell<ActiveGpuScope> = const {
+        RefCell::new(ActiveGpuScope {
+            ctx: None,
+            explicit_scope: false,
+            in_offscreen_present: false,
+        })
+    };
+    static OFFSCREEN_CAPTURE_DEPTH: Cell<u32> = const { Cell::new(0) };
     static IN_FRAME0_HANDSHAKE: Cell<bool> = const { Cell::new(false) };
-    static SUBTREE_POOL: RefCell<FallbackSubtreeRendererPool> = const { RefCell::new(FallbackSubtreeRendererPool::new()) };
-    static SUBTREE_CAPTURE_CACHE: RefCell<SubtreeCaptureCache> = const { RefCell::new(SubtreeCaptureCache::new()) };
-    static BACKDROP_PRE_GLASS_CACHE: RefCell<SubtreeCaptureCache> = const { RefCell::new(SubtreeCaptureCache::new()) };
     static PENDING_CAPTURE_CACHE_KEY: Cell<Option<u64>> = const { Cell::new(None) };
     static PENDING_BACKDROP_PRE_GLASS_HINT: Cell<Option<(Option<u64>, bool)>> = const { Cell::new(None) };
     static GPU_BACKDROP_STACK: RefCell<Vec<GpuBackdropFrame>> = const { RefCell::new(Vec::new()) };
-    static OVERLAY_GPU_BACKDROP_CACHE: RefCell<Option<(u64, GpuBackdropSnapshot)>> = const { RefCell::new(None) };
     static CURRENT_OVERLAY_BASE_SIG: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -878,10 +1791,10 @@ struct GpuBackdropFrame {
     phys_h: u32,
     scale: f32,
     is_srgb: bool,
-    uses_live_gpu: bool,
+    ctx: Option<Arc<GpuDeviceContext>>,
     default_font: Font,
     default_size: Pixels,
-    clip_radii: [f32; 4],
+    clip_radii: ResolvedCorners,
     pre_glass_key: Option<u64>,
     single_pass: bool,
     promoted_to_main: bool,
@@ -959,69 +1872,178 @@ fn init_headless_wgpu_engine() -> Option<iced_wgpu::Engine> {
     ))
 }
 
-/// Acquires an offscreen `iced_wgpu::Renderer`, preferring the live same-device `LIVE_GPU_CTX`
-/// (zero-readback GPU-to-GPU) and falling back to the headless pool only on Frame 0.
-fn acquire_sub_renderer(font: Font, size: Pixels) -> Option<(iced_wgpu::Renderer, bool, bool)> {
-    let live = LIVE_GPU_CTX.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        let ctx = guard.as_mut()?;
-        Some((ctx.acquire_renderer(font, size), true, ctx.format.is_srgb()))
-    });
-    if live.is_some() {
-        return live;
-    }
-    if IN_FRAME0_HANDSHAKE.with(Cell::get) {
-        return None;
-    }
-    SUBTREE_POOL
-        .with(|pool| pool.borrow_mut().acquire(font, size))
-        .map(|r| (r, false, iced_graphics::color::GAMMA_CORRECTION))
-}
-
-fn release_sub_renderer(
+/// RAII guard owning an acquired offscreen `iced_wgpu::Renderer` bound strictly to its owning
+/// [`GpuDeviceContext`] (or the Frame 0 headless fallback pool when `ctx` is `None`).
+///
+/// On `Drop` (normal exit OR panic unwind), returns the sub-renderer strictly to its own owning
+/// `GpuDeviceContext` (or drops it outside all locks if the context was invalidated), eliminating
+/// cross-device renderer mixing and TOCTOU epoch windows.
+struct SubRendererGuard {
+    ctx: Option<Arc<GpuDeviceContext>>,
+    renderer: Option<iced_wgpu::Renderer>,
     font: Font,
     size: Pixels,
-    renderer: iced_wgpu::Renderer,
-    uses_live_gpu: bool,
-) {
-    if uses_live_gpu {
-        LIVE_GPU_CTX.with(|cell| {
-            if let Some(ref mut ctx) = *cell.borrow_mut() {
-                ctx.release_renderer(font, size, renderer);
+    is_srgb: bool,
+}
+
+impl SubRendererGuard {
+    fn acquire(font: Font, size: Pixels) -> Option<Self> {
+        if let Some((ctx, renderer)) = current_active_gpu_context()
+            .and_then(|ctx| ctx.acquire_renderer(font, size).map(|r| (ctx, r)))
+        {
+            let is_srgb = ctx.is_srgb;
+            return Some(Self {
+                ctx: Some(ctx),
+                renderer: Some(renderer),
+                font,
+                size,
+                is_srgb,
+            });
+        }
+        if IN_FRAME0_HANDSHAKE.with(Cell::get) {
+            return None;
+        }
+        let renderer = FallbackSubtreeRendererPool::acquire_from_global(font, size)?;
+        Some(Self {
+            ctx: None,
+            renderer: Some(renderer),
+            font,
+            size,
+            is_srgb: iced_graphics::color::GAMMA_CORRECTION,
+        })
+    }
+
+    #[inline]
+    fn is_srgb(&self) -> bool {
+        self.is_srgb
+    }
+
+    #[inline]
+    fn is_live_gpu(&self) -> bool {
+        self.ctx.is_some()
+    }
+
+    #[inline]
+    fn ctx_clone(&self) -> Option<Arc<GpuDeviceContext>> {
+        self.ctx.clone()
+    }
+
+    #[inline]
+    fn renderer_mut(&mut self) -> &mut iced_wgpu::Renderer {
+        self.renderer
+            .as_mut()
+            .expect("SubRendererGuard renderer present")
+    }
+
+    #[inline]
+    fn take_renderer(&mut self) -> iced_wgpu::Renderer {
+        self.renderer
+            .take()
+            .expect("SubRendererGuard renderer present")
+    }
+
+    #[inline]
+    fn put_renderer(&mut self, renderer: iced_wgpu::Renderer) {
+        self.renderer = Some(renderer);
+    }
+
+    fn present_or_screenshot(
+        &mut self,
+        phys_w: u32,
+        phys_h: u32,
+        scale: f32,
+        fallback_kind: &AtomicU64,
+    ) -> GpuPixelSource {
+        let r = self
+            .renderer
+            .as_mut()
+            .expect("SubRendererGuard renderer present");
+        if let Some(ref ctx) = self.ctx {
+            if let Some(tex) = ctx.present_offscreen(r, phys_w, phys_h, scale) {
+                return GpuPixelSource::GpuTexture(tex);
             }
-        });
-    } else {
-        SUBTREE_POOL.with(|pool| pool.borrow_mut().release(font, size, renderer));
+        }
+        let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+        GpuPixelSource::cpu_rgba(Arc::from(fallback_screenshot(r, &vp, fallback_kind)))
     }
 }
 
-/// Renders `sub_renderer` directly into a pooled GPU texture on the live `wgpu::Device`
-/// (ZERO `screenshot()`, ZERO `device.poll(Wait)`, ZERO CPU pixel copies).
-fn present_live_gpu_offscreen(
-    sub_renderer: &mut iced_wgpu::Renderer,
-    phys_w: u32,
-    phys_h: u32,
-    scale: f32,
-) -> Option<GpuCapturedTexture> {
-    let gpu_tex = LIVE_GPU_CTX.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        let ctx = guard.as_mut()?;
-        Some(ctx.acquire_texture(phys_w, phys_h))
-    })?;
-    let vp = Viewport::with_physical_size(
-        Size::new(gpu_tex.bucket_w(), gpu_tex.bucket_h()),
-        scale,
-    );
-    let _scope = LiveOffscreenPresentScope::enter();
-    let t0 = Instant::now();
-    let _sub = sub_renderer.present(
-        Some(Color::TRANSPARENT),
-        gpu_tex.slot.format,
-        &gpu_tex.slot.view,
-        &vp,
-    );
-    record_gpu_present(t0.elapsed().as_micros() as u64);
-    Some(gpu_tex)
+impl Drop for SubRendererGuard {
+    fn drop(&mut self) {
+        let Some(mut renderer) = self.renderer.take() else {
+            return;
+        };
+        if let Some(ref ctx) = self.ctx {
+            ctx.release_renderer(self.font, self.size, renderer);
+        } else {
+            renderer.reset(Rectangle::with_size(Size::ZERO));
+            let overflow = subtree_pool()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .release(self.font, self.size, renderer);
+            drop(overflow);
+        }
+    }
+}
+
+/// RAII guard unwinding `active_clips` layers (and optional translation transform) from an
+/// `iced_wgpu::Renderer` on construction and guaranteeing balanced restoration on `Drop`
+/// (normal exit, early return, or panic unwind), unless explicitly disarmed via [`Self::disarm`]
+/// when transferring the clip stack onto a promoted renderer.
+struct SuspendedClipsGuard<'a> {
+    renderer: &'a mut iced_wgpu::Renderer,
+    clips: Vec<Rectangle>,
+    restore_translation: Option<(f32, f32)>,
+    disarmed: bool,
+}
+
+impl<'a> SuspendedClipsGuard<'a> {
+    fn suspend(
+        renderer: &'a mut iced_wgpu::Renderer,
+        clips: Vec<Rectangle>,
+        restore_translation: Option<(f32, f32)>,
+    ) -> Self {
+        for _ in 0..clips.len() {
+            renderer.end_layer();
+        }
+        if restore_translation.is_some() {
+            renderer.end_transformation();
+        }
+        Self {
+            renderer,
+            clips,
+            restore_translation,
+            disarmed: false,
+        }
+    }
+
+    #[inline]
+    fn renderer_mut(&mut self) -> &mut iced_wgpu::Renderer {
+        self.renderer
+    }
+
+    /// Disarms automatic restoration on the original renderer and returns the suspended clip list
+    /// so the caller can restore those exact layers on a promoted or swapped renderer.
+    #[inline]
+    fn disarm(mut self) -> Vec<Rectangle> {
+        self.disarmed = true;
+        std::mem::take(&mut self.clips)
+    }
+}
+
+impl Drop for SuspendedClipsGuard<'_> {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        if let Some((tx, ty)) = self.restore_translation {
+            self.renderer
+                .start_transformation(Transformation::translate(tx, ty));
+        }
+        for &clip in &self.clips {
+            self.renderer.start_layer(clip);
+        }
+    }
 }
 
 #[inline]
@@ -1099,12 +2121,8 @@ impl GpuSubtreeCapture {
             let wgpu_r = downcast_wgpu_mut(renderer)?;
             (wgpu_r.default_font(), wgpu_r.default_size())
         };
-        let (active_epoch, is_srgb) = LIVE_GPU_CTX.with(|cell| {
-            cell.borrow().as_ref().map_or(
-                (0u64, iced_graphics::color::GAMMA_CORRECTION),
-                |ctx| (ctx.device_epoch, ctx.format.is_srgb()),
-            )
-        });
+        let (active_ctx, _active_epoch, is_srgb) = current_live_gpu_epoch_and_srgb();
+        let _gpu_scope = ActiveGpuScopeGuard::enter(active_ctx.clone());
         let full_cache_key = pending_key.map(|k| {
             let mut h = mix_cache_key(k, 0x5355_4254_5245_4501);
             h = mix_cache_key(h, u64::from(phys_w));
@@ -1114,22 +2132,33 @@ impl GpuSubtreeCapture {
             h
         });
         if let Some(ck) = full_cache_key {
-            if let Some(hit) =
-                SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().get(ck, active_epoch))
-            {
+            let hit = active_ctx
+                .as_ref()
+                .and_then(|ctx| ctx.get_subtree_cache(ck))
+                .or_else(|| {
+                    fallback_cpu_subtree_cache()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(ck, 0)
+                });
+            if let Some(hit) = hit {
                 PERF_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
                 return Some(hit);
             }
         }
         PERF_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
 
-        let (mut sub, uses_live_gpu, sub_is_srgb) =
-            acquire_sub_renderer(default_font, default_size)?;
-        sub.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+        let mut sub_guard = SubRendererGuard::acquire(default_font, default_size)?;
+        let sub_is_srgb = sub_guard.is_srgb();
+        sub_guard
+            .renderer_mut()
+            .reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+        let sub = sub_guard.take_renderer();
 
         struct SwapBack<'a, R: 'static> {
             renderer: &'a mut R,
             saved: Option<iced_wgpu::Renderer>,
+            sub_guard: &'a mut SubRendererGuard,
         }
         impl<R: 'static> Drop for SwapBack<'_, R> {
             fn drop(&mut self) {
@@ -1137,15 +2166,16 @@ impl GpuSubtreeCapture {
                     (downcast_wgpu_mut(self.renderer), self.saved.take())
                 {
                     std::mem::swap(wgpu_r, &mut orig);
+                    self.sub_guard.put_renderer(orig);
                 }
             }
         }
         impl<R: 'static> SwapBack<'_, R> {
-            fn finish(mut self) -> iced_wgpu::Renderer {
+            fn finish(mut self) {
                 let mut orig = self.saved.take().expect("saved main wgpu renderer");
                 let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
                 std::mem::swap(wgpu_r, &mut orig);
-                orig
+                self.sub_guard.put_renderer(orig);
             }
         }
 
@@ -1156,36 +2186,38 @@ impl GpuSubtreeCapture {
         let guard = SwapBack {
             renderer,
             saved: Some(main_saved),
+            sub_guard: &mut sub_guard,
         };
+        struct OffscreenCaptureDepthGuard;
+        impl OffscreenCaptureDepthGuard {
+            fn enter() -> Self {
+                OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
+                Self
+            }
+        }
+        impl Drop for OffscreenCaptureDepthGuard {
+            fn drop(&mut self) {
+                OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+            }
+        }
+
+        let _depth_guard = OffscreenCaptureDepthGuard::enter();
         guard
             .renderer
             .with_translation(Vector::new(-origin_x, -origin_y), |r| {
                 draw_fn(r, &child_viewport);
             });
-        let mut captured_renderer = guard.finish();
+        drop(_depth_guard);
+        guard.finish();
 
-        let pixels = if uses_live_gpu {
-            match present_live_gpu_offscreen(&mut captured_renderer, phys_w, phys_h, eff_scale) {
-                Some(tex) => GpuPixelSource::GpuTexture(tex),
-                None => {
-                    let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-                    GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                        &mut captured_renderer,
-                        &vp,
-                        &PERF_SCREENSHOT_SUBTREE,
-                    )))
-                }
-            }
-        } else {
-            let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-            GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                &mut captured_renderer,
-                &vp,
-                &PERF_SCREENSHOT_SUBTREE,
-            )))
-        };
-
-        release_sub_renderer(default_font, default_size, captured_renderer, uses_live_gpu);
+        let pixels = sub_guard.present_or_screenshot(
+            phys_w,
+            phys_h,
+            eff_scale,
+            &PERF_SCREENSHOT_SUBTREE,
+        );
+        let owner_ctx = sub_guard.ctx_clone();
+        drop(sub_guard);
 
         let captured = CapturedSubtree {
             pixels,
@@ -1195,7 +2227,16 @@ impl GpuSubtreeCapture {
             is_srgb: sub_is_srgb,
         };
         if let Some(ck) = full_cache_key {
-            SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().insert(ck, captured.clone()));
+            match owner_ctx.as_ref() {
+                Some(ctx) => ctx.insert_subtree_cache(ck, captured.clone()),
+                None => {
+                    let evicted = fallback_cpu_subtree_cache()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(ck, captured.clone());
+                    drop(evicted);
+                }
+            }
         }
         Some(captured)
     }
@@ -1210,6 +2251,16 @@ pub fn has_active_gpu_backdrop() -> bool {
 /// Flushes the currently accumulated GPU backdrop group into a cached GPU texture (or CPU fallback
 /// on Frame 0) for `mix-blend-mode` (G4) and `backdrop-filter` (G5).
 pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> bool {
+    flush_active_gpu_backdrop_for_cover(renderer, None)
+}
+
+/// Like [`flush_active_gpu_backdrop`], optionally skipping the pre-glass unblurred blit onto
+/// `main_renderer` when an opaque blurred `backdrop-filter` (`cover_bounds`) replaces 100% of
+/// the active backdrop rect (preserving blurred rounded-corner alpha over the outer background).
+pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
+    renderer: &mut Renderer,
+    cover_bounds: Option<Rectangle>,
+) -> bool {
     let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
         return false;
     };
@@ -1224,7 +2275,7 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
                 f.phys_h,
                 f.scale,
                 f.is_srgb,
-                f.uses_live_gpu,
+                f.ctx.clone(),
                 f.clip_radii,
                 f.pre_glass_key,
                 f.single_pass,
@@ -1243,7 +2294,7 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
         phys_h,
         scale,
         is_srgb,
-        uses_live_gpu,
+        frame_ctx,
         clip_radii,
         pre_glass_key,
         single_pass,
@@ -1260,30 +2311,34 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
         return true;
     }
 
-    let active_epoch = current_live_gpu_device_epoch();
+    let uses_live_gpu = frame_ctx.is_some();
     let cached_hit = pre_glass_key.and_then(|pk| {
-        BACKDROP_PRE_GLASS_CACHE.with(|c| c.borrow_mut().get(pk, active_epoch))
+        frame_ctx
+            .as_ref()
+            .and_then(|c| c.get_pre_glass_cache(pk))
+            .or_else(|| {
+                fallback_cpu_pre_glass_cache()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(pk, 0)
+            })
     });
 
-    // If promoting to main renderer, unwind `active_clips` on `group_r` before ending transform.
-    if single_pass && uses_live_gpu {
-        for _ in 0..active_clips.len() {
-            wgpu_r.end_layer();
-        }
-    }
-    wgpu_r.end_transformation();
+    // Unwind `active_clips` + translation via RAII guard so every clip layer is guaranteed to be
+    // restored on normal exit, early return, or panic unwind (unless disarmed for main promotion).
+    let mut suspended = SuspendedClipsGuard::suspend(wgpu_r, active_clips, Some((-ox, -oy)));
 
     let flushed = if let Some(hit) = cached_hit {
         PERF_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
         hit.pixels
     } else {
-        let px = if uses_live_gpu {
-            match present_live_gpu_offscreen(wgpu_r, phys_w, phys_h, scale) {
+        let px = if let Some(ref ctx) = frame_ctx {
+            match ctx.present_offscreen(suspended.renderer_mut(), phys_w, phys_h, scale) {
                 Some(tex) => GpuPixelSource::GpuTexture(tex),
                 None => {
                     let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
-                    GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                        wgpu_r,
+                    GpuPixelSource::cpu_rgba(Arc::from(fallback_screenshot(
+                        suspended.renderer_mut(),
                         &vp,
                         &PERF_SCREENSHOT_BACKDROP_FLUSH,
                     )))
@@ -1291,30 +2346,46 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
             }
         } else {
             let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
-            GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                wgpu_r,
+            GpuPixelSource::cpu_rgba(Arc::from(fallback_screenshot(
+                suspended.renderer_mut(),
                 &vp,
                 &PERF_SCREENSHOT_BACKDROP_FLUSH,
             )))
         };
         if let Some(pk) = pre_glass_key {
-            BACKDROP_PRE_GLASS_CACHE.with(|c| {
-                c.borrow_mut().insert(
-                    pk,
-                    CapturedSubtree {
-                        pixels: px.clone(),
-                        phys_w,
-                        phys_h,
-                        scale,
-                        is_srgb,
-                    },
-                );
-            });
+            let entry = CapturedSubtree {
+                pixels: px.clone(),
+                phys_w,
+                phys_h,
+                scale,
+                is_srgb,
+            };
+            match frame_ctx.as_ref() {
+                Some(ctx) => ctx.insert_pre_glass_cache(pk, entry),
+                None => {
+                    let evicted = fallback_cpu_pre_glass_cache()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(pk, entry);
+                    drop(evicted);
+                }
+            }
         }
         px
     };
 
-    if single_pass && uses_live_gpu {
+    let full_cover = cover_bounds.is_some_and(|cb| {
+        cb.x <= ox + 0.5
+            && cb.y <= oy + 0.5
+            && (cb.x + cb.width) >= (ox + log_w) - 0.5
+            && (cb.y + cb.height) >= (oy + log_h) - 0.5
+    });
+
+    if single_pass
+        && uses_live_gpu
+        && !full_cover
+        && OFFSCREEN_CAPTURE_DEPTH.with(Cell::get) == 0
+    {
         // Promote directly back to `main_renderer`! Blit the rounded-clipped backdrop onto
         // `main_renderer`, then re-push `active_clips` so `draw_backdrop_filter` and foreground
         // text draw directly onto `main_renderer` with ZERO 2nd offscreen `present()`!
@@ -1324,6 +2395,7 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
                 .and_then(|top| top.stashed_renderer.take())
         });
         if let Some(main_r) = main_r {
+            let clips = suspended.disarm();
             let group_r = std::mem::replace(wgpu_r, main_r);
             GPU_BACKDROP_STACK.with(|s| {
                 if let Some(top) = s.borrow_mut().last_mut() {
@@ -1350,7 +2422,7 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
                 is_srgb,
             );
             if let Some(main_wgpu) = downcast_wgpu_mut(renderer) {
-                for &clip in &active_clips {
+                for &clip in &clips {
                     main_wgpu.start_layer(clip);
                 }
             }
@@ -1358,7 +2430,16 @@ pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> 
         }
     }
 
-    wgpu_r.start_transformation(Transformation::translate(-ox, -oy));
+    if full_cover {
+        // The opaque blurred `backdrop-filter` covers 100% of this backdrop group: reset the
+        // offscreen group renderer after capturing `flushed` so blurred rounded-corner alpha is
+        // preserved cleanly instead of blending over the unblurred backdrop underneath.
+        suspended
+            .renderer_mut()
+            .reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+    }
+    // `suspended` drops here and restores `Transformation::translate(-ox, -oy)` + every clip layer.
+    drop(suspended);
     GPU_BACKDROP_STACK.with(|s| {
         if let Some(top) = s.borrow_mut().last_mut() {
             top.flushed = Some(flushed);
@@ -1387,49 +2468,82 @@ pub fn current_gpu_backdrop_snapshot() -> Option<GpuBackdropSnapshot> {
     })
 }
 
-/// Clears the transient per-overlay-draw GPU backdrop snapshot (called automatically on
-/// `OverlayDrawGuard::drop` so zero GPU/CPU backdrop bytes linger between frames).
+/// Clears the transient per-overlay-draw GPU backdrop snapshot for the active engine context
+/// (called automatically on `OverlayDrawGuard::drop` so zero GPU/CPU backdrop bytes linger).
 #[inline]
 pub fn clear_overlay_gpu_backdrop_cache() {
-    OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
-        *c.borrow_mut() = None;
-    });
+    if let Some(ctx) = current_active_gpu_context() {
+        ctx.clear_overlay_backdrop();
+    }
+    let prev = fallback_overlay_backdrop_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(prev);
+}
+
+/// Clears the transient per-overlay-draw GPU backdrop snapshot for the exact engine context
+/// identified by `epoch` (preventing multi-window same-thread VRAM leaks when
+/// `current_active_gpu_context()` returns `None`), falling back to
+/// [`clear_overlay_gpu_backdrop_cache`] only when `epoch == 0`.
+#[inline]
+pub(crate) fn clear_overlay_gpu_backdrop_cache_for_epoch(epoch: u64) {
+    if epoch == 0 {
+        clear_overlay_gpu_backdrop_cache();
+        return;
+    }
+    if let Some(ctx) = lookup_gpu_device_context_by_epoch(epoch) {
+        ctx.clear_overlay_backdrop();
+    }
 }
 
 /// Lazily snapshots the live `iced_wgpu::Renderer`'s already-recorded base-scene layers for
 /// cross-overlay `backdrop-blur-*` (UI SDK Gap 8), caching the snapshot for the duration of
 /// the active `ScopedOverlay::draw` pass so multiple glass cards in one overlay share 1 capture.
 ///
-/// When `confirmed_device_epoch` matches `LIVE_GPU_CTX.device_epoch` (proven via
+/// When `confirmed_device_epoch` resolves to a live `Arc<GpuDeviceContext>` (proven via
 /// `IssBackdropHost`'s `DeviceHandshake` on Frame 0), renders directly GPU-to-GPU via
-/// `wgpu_r.present(...)` into a pooled `wgpu::Texture` with ZERO `screenshot()` readback.
+/// `ctx.present_offscreen(...)` with ZERO TOCTOU window and ZERO `screenshot()` readback.
 pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
     renderer: &mut Renderer,
     needed_bounds: Rectangle,
     overlay_bounds: Rectangle,
 ) -> Option<GpuBackdropSnapshot> {
-    let union = needed_bounds.union(&overlay_bounds);
-    let req_w = (union.x + union.width + 64.0).ceil().max(1.0);
-    let req_h = (union.y + union.height + 64.0).ceil().max(1.0);
+    let union = if overlay_bounds.width > 0.0 && overlay_bounds.height > 0.0 {
+        needed_bounds.union(&overlay_bounds)
+    } else {
+        needed_bounds
+    };
+    let req_w = (union.x + union.width).ceil().max(1.0);
+    let req_h = (union.y + union.height).ceil().max(1.0);
     if !req_w.is_finite() || !req_h.is_finite() {
         return None;
     }
     let base_sig = CURRENT_OVERLAY_BASE_SIG.with(Cell::get);
-    let active_epoch = current_live_gpu_device_epoch();
-    if let Some(existing) = OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
-        let guard = c.borrow();
+    let confirmed_epoch = crate::effects::current_overlay_confirmed_device_epoch();
+    let confirmed_ctx = lookup_gpu_device_context_by_epoch(confirmed_epoch);
+    if let Some(ref ctx) = confirmed_ctx {
+        if let Some(existing) = ctx.get_overlay_backdrop(base_sig, union) {
+            return Some(existing);
+        }
+    } else if let Some(existing) = {
+        let guard = fallback_overlay_backdrop_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         guard.as_ref().and_then(|(cached_sig, snap)| {
             if *cached_sig == base_sig
-                && snap.log_w + 0.5 >= req_w
-                && snap.log_h + 0.5 >= req_h
-                && snap.pixels.matches_device_epoch(active_epoch)
+                && snap.origin_x <= union.x + 0.5
+                && snap.origin_y <= union.y + 0.5
+                && (snap.origin_x + snap.log_w) + 0.5 >= (union.x + union.width)
+                && (snap.origin_y + snap.log_h) + 0.5 >= (union.y + union.height)
+                && !snap.pixels.is_gpu()
             {
                 Some(snap.clone())
             } else {
                 None
             }
         })
-    }) {
+    } {
         return Some(existing);
     }
 
@@ -1442,51 +2556,147 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
     let phys_w = (req_w * eff_scale).ceil().clamp(1.0, max_dim) as u32;
     let phys_h = (req_h * eff_scale).ceil().clamp(1.0, max_dim) as u32;
 
-    let confirmed_epoch = crate::effects::current_overlay_confirmed_device_epoch();
-    let live_matches = confirmed_epoch != 0 && current_live_gpu_device_epoch() == confirmed_epoch;
+    let snap = match confirmed_ctx
+        .as_ref()
+        .and_then(|ctx| {
+            ctx.present_offscreen(wgpu_r, phys_w, phys_h, eff_scale)
+                .map(|tex| (ctx, tex))
+        }) {
+        Some((ctx, full_tex)) => {
+            let srgb = full_tex.is_srgb();
+            // `iced_graphics::Viewport::with_physical_size` always anchors `present()` at `(0, 0)`.
+            // Crop the persistent cached snapshot tightly to `union` via GPU-only
+            // `copy_texture_to_texture` and immediately release the full-window render target so
+            // small modals/popovers only pin `(union.width, union.height)` of VRAM across frames.
+            let crop_x_px = ((union.x.max(0.0) * eff_scale).floor() as u32)
+                .min(phys_w.saturating_sub(1));
+            let crop_y_px = ((union.y.max(0.0) * eff_scale).floor() as u32)
+                .min(phys_h.saturating_sub(1));
+            let crop_x1_px = (((union.x + union.width).max(0.0) * eff_scale).ceil() as u32)
+                .clamp(crop_x_px.saturating_add(1), phys_w);
+            let crop_y1_px = (((union.y + union.height).max(0.0) * eff_scale).ceil() as u32)
+                .clamp(crop_y_px.saturating_add(1), phys_h);
+            let crop_phys_w = crop_x1_px.saturating_sub(crop_x_px).max(1);
+            let crop_phys_h = crop_y1_px.saturating_sub(crop_y_px).max(1);
+            let crop_bucket_area =
+                (bucket_dim(crop_phys_w) as u64) * (bucket_dim(crop_phys_h) as u64);
+            let full_bucket_area = (full_tex.bucket_w() as u64) * (full_tex.bucket_h() as u64);
 
-    let (pixels, is_srgb) = if live_matches {
-        match present_live_gpu_offscreen(wgpu_r, phys_w, phys_h, eff_scale) {
-            Some(tex) => {
-                let srgb = tex.is_srgb();
-                (GpuPixelSource::GpuTexture(tex), srgb)
-            }
-            None => {
-                let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-                let t_ss = Instant::now();
-                let rgba: Arc<[u8]> = Arc::from(wgpu_r.screenshot(&vp, Color::TRANSPARENT));
-                record_screenshot(&PERF_SCREENSHOT_OVERLAY, t_ss.elapsed().as_micros() as u64);
-                (
-                    GpuPixelSource::CpuRgba(rgba),
-                    iced_graphics::color::GAMMA_CORRECTION,
-                )
+            if (crop_x_px > 0 || crop_y_px > 0) && crop_bucket_area < full_bucket_area {
+                if let Some(crop_tex) = ctx.acquire_texture(crop_phys_w, crop_phys_h) {
+                    let mut encoder =
+                        ctx.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("iss::gpu overlay backdrop tight crop encoder"),
+                            });
+                    {
+                        let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("iss::gpu overlay backdrop tight crop clear"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &crop_tex.slot.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                        });
+                    }
+                    encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &full_tex.slot.texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: crop_x_px,
+                                y: crop_y_px,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &crop_tex.slot.texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::Extent3d {
+                            width: crop_phys_w,
+                            height: crop_phys_h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    ctx.queue.submit([encoder.finish()]);
+                    drop(full_tex);
+                    let inv_s = 1.0 / eff_scale;
+                    GpuBackdropSnapshot {
+                        pixels: GpuPixelSource::GpuTexture(crop_tex),
+                        origin_x: (crop_x_px as f32) * inv_s,
+                        origin_y: (crop_y_px as f32) * inv_s,
+                        log_w: (crop_phys_w as f32) * inv_s,
+                        log_h: (crop_phys_h as f32) * inv_s,
+                        phys_w: crop_phys_w,
+                        phys_h: crop_phys_h,
+                        scale: eff_scale,
+                        is_srgb: srgb,
+                    }
+                } else {
+                    GpuBackdropSnapshot {
+                        pixels: GpuPixelSource::GpuTexture(full_tex),
+                        origin_x: 0.0,
+                        origin_y: 0.0,
+                        log_w: req_w,
+                        log_h: req_h,
+                        phys_w,
+                        phys_h,
+                        scale: eff_scale,
+                        is_srgb: srgb,
+                    }
+                }
+            } else {
+                GpuBackdropSnapshot {
+                    pixels: GpuPixelSource::GpuTexture(full_tex),
+                    origin_x: 0.0,
+                    origin_y: 0.0,
+                    log_w: req_w,
+                    log_h: req_h,
+                    phys_w,
+                    phys_h,
+                    scale: eff_scale,
+                    is_srgb: srgb,
+                }
             }
         }
+        None => {
+            let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
+            let t_ss = Instant::now();
+            let rgba: Arc<[u8]> = Arc::from(wgpu_r.screenshot(&vp, Color::TRANSPARENT));
+            record_screenshot(&PERF_SCREENSHOT_OVERLAY, t_ss.elapsed().as_micros() as u64);
+            GpuBackdropSnapshot {
+                pixels: GpuPixelSource::cpu_rgba(rgba),
+                origin_x: 0.0,
+                origin_y: 0.0,
+                log_w: req_w,
+                log_h: req_h,
+                phys_w,
+                phys_h,
+                scale: eff_scale,
+                is_srgb: iced_graphics::color::GAMMA_CORRECTION,
+            }
+        }
+    };
+    if let Some(ref ctx) = confirmed_ctx {
+        ctx.set_overlay_backdrop(base_sig, snap.clone());
     } else {
-        let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-        let t_ss = Instant::now();
-        let rgba: Arc<[u8]> = Arc::from(wgpu_r.screenshot(&vp, Color::TRANSPARENT));
-        record_screenshot(&PERF_SCREENSHOT_OVERLAY, t_ss.elapsed().as_micros() as u64);
-        (
-            GpuPixelSource::CpuRgba(rgba),
-            iced_graphics::color::GAMMA_CORRECTION,
-        )
-    };
-
-    let snap = GpuBackdropSnapshot {
-        pixels,
-        origin_x: 0.0,
-        origin_y: 0.0,
-        log_w: req_w,
-        log_h: req_h,
-        phys_w,
-        phys_h,
-        scale: eff_scale,
-        is_srgb,
-    };
-    OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
-        *c.borrow_mut() = Some((base_sig, snap.clone()));
-    });
+        let prev = fallback_overlay_backdrop_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace((base_sig, snap.clone()));
+        drop(prev);
+    }
     Some(snap)
 }
 
@@ -1495,7 +2705,7 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
 pub fn run_gpu_backdrop_group_clipped<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    clip_radii: Option<[f32; 4]>,
+    clip_radii: Option<ResolvedCorners>,
     viewport: &Rectangle,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
@@ -1522,19 +2732,24 @@ where
         return true;
     }
 
-    let ox = bounds.x.floor().max(viewport.x.floor());
-    let oy = bounds.y.floor().max(viewport.y.floor());
-    let x1 = (bounds.x + bounds.width)
-        .ceil()
-        .min((viewport.x + viewport.width).ceil());
-    let y1 = (bounds.y + bounds.height)
-        .ceil()
-        .min((viewport.y + viewport.height).ceil());
-    let log_w = (x1 - ox).max(0.0);
-    let log_h = (y1 - oy).max(0.0);
-    if log_w < 1.0 || log_h < 1.0 {
+    let vp_x0 = viewport.x.floor();
+    let vp_y0 = viewport.y.floor();
+    let vp_w = ((viewport.x + viewport.width).ceil() - vp_x0).clamp(0.0, 16_384.0) as u32;
+    let vp_h = ((viewport.y + viewport.height).ceil() - vp_y0).clamp(0.0, 16_384.0) as u32;
+    let Some(clamped_rel) = crate::effects::PixelRect::from_f32_clamped(
+        bounds.x - vp_x0,
+        bounds.y - vp_y0,
+        bounds.width,
+        bounds.height,
+        vp_w,
+        vp_h,
+    ) else {
         return true;
-    }
+    };
+    let ox = vp_x0 + clamped_rel.x0() as f32;
+    let oy = vp_y0 + clamped_rel.y0() as f32;
+    let log_w = clamped_rel.width() as f32;
+    let log_h = clamped_rel.height() as f32;
 
     let max_dim = MAX_TEXTURE_DIM as f32;
     let eff_scale = GpuSubtreeCapture::effective_scale()
@@ -1543,12 +2758,8 @@ where
         .clamp(0.05, 4.0);
     let phys_w = (log_w * eff_scale).ceil().clamp(1.0, max_dim) as u32;
     let phys_h = (log_h * eff_scale).ceil().clamp(1.0, max_dim) as u32;
-    let (active_epoch, is_srgb) = LIVE_GPU_CTX.with(|cell| {
-        cell.borrow().as_ref().map_or(
-            (0u64, iced_graphics::color::GAMMA_CORRECTION),
-            |ctx| (ctx.device_epoch, ctx.format.is_srgb()),
-        )
-    });
+    let (active_ctx, _active_epoch, is_srgb) = current_live_gpu_epoch_and_srgb();
+    let _gpu_scope = ActiveGpuScopeGuard::enter(active_ctx.clone());
     let dst_rect = Rectangle {
         x: ox,
         y: oy,
@@ -1570,7 +2781,16 @@ where
         None
     };
     if let Some(ck) = full_cache_key {
-        if let Some(hit) = SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().get(ck, active_epoch)) {
+        let hit = active_ctx
+            .as_ref()
+            .and_then(|ctx| ctx.get_subtree_cache(ck))
+            .or_else(|| {
+                fallback_cpu_subtree_cache()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(ck, 0)
+            });
+        if let Some(hit) = hit {
             PERF_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
             draw_gpu_blit_captured(
                 renderer,
@@ -1578,7 +2798,7 @@ where
                 hit.pixels,
                 phys_w,
                 phys_h,
-                clip_radii.unwrap_or([0.0; 4]),
+                clip_radii.unwrap_or(ResolvedCorners::ZERO),
                 1.0,
                 true,
                 hit.is_srgb,
@@ -1588,13 +2808,19 @@ where
     }
     PERF_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
 
-    let Some((mut group_r, uses_live_gpu, sub_is_srgb)) =
-        acquire_sub_renderer(default_font, default_size)
-    else {
+    let Some(mut group_guard) = SubRendererGuard::acquire(default_font, default_size) else {
         return false;
     };
-    group_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
-    group_r.start_transformation(Transformation::translate(-ox, -oy));
+    let sub_is_srgb = group_guard.is_srgb();
+    let uses_live_gpu = group_guard.is_live_gpu();
+    let group_ctx = group_guard.ctx_clone();
+    group_guard
+        .renderer_mut()
+        .reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+    group_guard
+        .renderer_mut()
+        .start_transformation(Transformation::translate(-ox, -oy));
+    let group_r = group_guard.take_renderer();
 
     let use_single_pass = single_pass_hint && uses_live_gpu && !has_active_gpu_backdrop();
     let pre_glass_key = pre_glass_raw_key.map(|k| {
@@ -1612,9 +2838,14 @@ where
         renderer: &'a mut R,
         saved: Option<iced_wgpu::Renderer>,
         use_single_pass: bool,
+        finished: bool,
+        sub_guard: &'a mut SubRendererGuard,
     }
     impl<R: 'static> Drop for BackdropGuard<'_, R> {
         fn drop(&mut self) {
+            if self.finished {
+                return;
+            }
             let popped = GPU_BACKDROP_STACK.with(|s| s.borrow_mut().pop());
             if let Some(frame) = popped {
                 if self.use_single_pass {
@@ -1625,7 +2856,10 @@ where
                             (downcast_wgpu_mut(self.renderer), frame.stashed_renderer)
                         {
                             std::mem::swap(wgpu_r, &mut orig);
+                            self.sub_guard.put_renderer(orig);
                         }
+                    } else if let Some(unused_group) = frame.stashed_renderer {
+                        self.sub_guard.put_renderer(unused_group);
                     }
                     return;
                 }
@@ -1634,11 +2868,13 @@ where
                 (downcast_wgpu_mut(self.renderer), self.saved.take())
             {
                 std::mem::swap(wgpu_r, &mut orig);
+                self.sub_guard.put_renderer(orig);
             }
         }
     }
     impl<R: 'static> BackdropGuard<'_, R> {
-        fn finish(mut self) -> (iced_wgpu::Renderer, bool) {
+        fn finish(mut self) -> bool {
+            self.finished = true;
             let popped = GPU_BACKDROP_STACK.with(|s| s.borrow_mut().pop());
             if self.use_single_pass {
                 if let Some(mut frame) = popped {
@@ -1647,7 +2883,8 @@ where
                             .stashed_renderer
                             .take()
                             .expect("stashed group renderer");
-                        return (unused_group, true);
+                        self.sub_guard.put_renderer(unused_group);
+                        return true;
                     }
                     let mut orig = frame
                         .stashed_renderer
@@ -1655,13 +2892,15 @@ where
                         .expect("stashed main renderer");
                     let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
                     std::mem::swap(wgpu_r, &mut orig);
-                    return (orig, false);
+                    self.sub_guard.put_renderer(orig);
+                    return false;
                 }
             }
             let mut orig = self.saved.take().expect("saved main wgpu renderer");
             let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
             std::mem::swap(wgpu_r, &mut orig);
-            (orig, false)
+            self.sub_guard.put_renderer(orig);
+            false
         }
     }
 
@@ -1685,10 +2924,10 @@ where
             phys_h,
             scale: eff_scale,
             is_srgb: sub_is_srgb,
-            uses_live_gpu,
+            ctx: group_ctx.clone(),
             default_font,
             default_size,
-            clip_radii: clip_radii.unwrap_or([0.0; 4]),
+            clip_radii: clip_radii.unwrap_or(ResolvedCorners::ZERO),
             pre_glass_key,
             single_pass: use_single_pass,
             promoted_to_main: false,
@@ -1702,51 +2941,44 @@ where
         renderer,
         saved: guard_saved,
         use_single_pass,
+        finished: false,
+        sub_guard: &mut group_guard,
     };
 
     draw_fn(guard.renderer, viewport);
 
-    let (mut final_r, promoted) = guard.finish();
+    let promoted = guard.finish();
     if promoted {
-        release_sub_renderer(default_font, default_size, final_r, uses_live_gpu);
+        drop(group_guard);
         return true;
     }
-    final_r.end_transformation();
-    let final_pixels = if uses_live_gpu {
-        match present_live_gpu_offscreen(&mut final_r, phys_w, phys_h, eff_scale) {
-            Some(tex) => GpuPixelSource::GpuTexture(tex),
-            None => {
-                let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-                GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                    &mut final_r,
-                    &vp,
-                    &PERF_SCREENSHOT_BACKDROP_FINAL,
-                )))
-            }
-        }
-    } else {
-        let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-        GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-            &mut final_r,
-            &vp,
-            &PERF_SCREENSHOT_BACKDROP_FINAL,
-        )))
-    };
-    release_sub_renderer(default_font, default_size, final_r, uses_live_gpu);
+    group_guard.renderer_mut().end_transformation();
+    let final_pixels = group_guard.present_or_screenshot(
+        phys_w,
+        phys_h,
+        eff_scale,
+        &PERF_SCREENSHOT_BACKDROP_FINAL,
+    );
+    drop(group_guard);
 
     if let Some(ck) = full_cache_key {
-        SUBTREE_CAPTURE_CACHE.with(|c| {
-            c.borrow_mut().insert(
-                ck,
-                CapturedSubtree {
-                    pixels: final_pixels.clone(),
-                    phys_w,
-                    phys_h,
-                    scale: eff_scale,
-                    is_srgb: sub_is_srgb,
-                },
-            );
-        });
+        let entry = CapturedSubtree {
+            pixels: final_pixels.clone(),
+            phys_w,
+            phys_h,
+            scale: eff_scale,
+            is_srgb: sub_is_srgb,
+        };
+        match group_ctx.as_ref() {
+            Some(ctx) => ctx.insert_subtree_cache(ck, entry),
+            None => {
+                let evicted = fallback_cpu_subtree_cache()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(ck, entry);
+                drop(evicted);
+            }
+        }
     }
 
     draw_gpu_blit_captured(
@@ -1755,7 +2987,7 @@ where
         final_pixels,
         phys_w,
         phys_h,
-        clip_radii.unwrap_or([0.0; 4]),
+        clip_radii.unwrap_or(ResolvedCorners::ZERO),
         1.0,
         true,
         sub_is_srgb,
@@ -1788,9 +3020,11 @@ where
                 f.phys_h,
                 f.scale,
                 f.is_srgb,
-                f.uses_live_gpu,
+                f.ctx.clone(),
                 f.default_font,
                 f.default_size,
+                f.promoted_to_main,
+                f.active_clips.clone(),
             )
         })
     });
@@ -1803,26 +3037,41 @@ where
         phys_h,
         scale,
         is_srgb,
-        uses_live_gpu,
+        backdrop_ctx,
         default_font,
         default_size,
+        promoted_to_main,
+        active_clips,
     )) = meta
     else {
         return false;
     };
 
-    let Some((mut elem_r, elem_uses_live, _)) = acquire_sub_renderer(default_font, default_size)
-    else {
+    // Defensive guard: never swap/reset `main_renderer` if the active backdrop group has already
+    // been promoted to main (which would wipe previously drawn window content outside the group).
+    if promoted_to_main {
+        return false;
+    }
+
+    let _gpu_scope = ActiveGpuScopeGuard::enter(backdrop_ctx.clone());
+    let Some(mut elem_guard) = SubRendererGuard::acquire(default_font, default_size) else {
         return false;
     };
-    elem_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
-    elem_r.start_transformation(Transformation::translate(-ox, -oy));
+    elem_guard
+        .renderer_mut()
+        .reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+    elem_guard
+        .renderer_mut()
+        .start_transformation(Transformation::translate(-ox, -oy));
+    let mut elem_r = elem_guard.take_renderer();
 
     struct BlendSwapGuard<'a, R: 'static> {
         renderer: &'a mut R,
         saved: Option<iced_wgpu::Renderer>,
         ox: f32,
         oy: f32,
+        active_clips: Vec<Rectangle>,
+        elem_guard: &'a mut SubRendererGuard,
     }
     impl<R: 'static> Drop for BlendSwapGuard<'_, R> {
         fn drop(&mut self) {
@@ -1830,78 +3079,90 @@ where
                 (downcast_wgpu_mut(self.renderer), self.saved.take())
             {
                 orig.start_transformation(Transformation::translate(-self.ox, -self.oy));
+                for &clip in &self.active_clips {
+                    orig.start_layer(clip);
+                }
                 std::mem::swap(wgpu_r, &mut orig);
+                for _ in 0..self.active_clips.len() {
+                    orig.end_layer();
+                }
+                orig.end_transformation();
+                self.elem_guard.put_renderer(orig);
             }
         }
     }
     impl<R: 'static> BlendSwapGuard<'_, R> {
-        fn finish(mut self) -> iced_wgpu::Renderer {
+        fn finish(mut self) -> Vec<Rectangle> {
             let mut orig = self.saved.take().expect("saved prior wgpu renderer");
             let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
             std::mem::swap(wgpu_r, &mut orig);
-            orig
+            self.elem_guard.put_renderer(orig);
+            std::mem::take(&mut self.active_clips)
         }
     }
 
-    let mut prior_r = {
+    // Suspend `active_clips` + translation on the active group renderer while capturing
+    // `dst_pixels`, BEFORE swapping in `elem_r`, so any unwind restores `renderer` cleanly.
+    let (dst_pixels, saved_clips) = {
+        let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
+        let mut suspended_prior =
+            SuspendedClipsGuard::suspend(wgpu_r, active_clips, Some((-ox, -oy)));
+        let dst_pixels = if let Some(ref ctx) = backdrop_ctx {
+            match ctx.present_offscreen(suspended_prior.renderer_mut(), phys_w, phys_h, scale) {
+                Some(tex) => GpuPixelSource::GpuTexture(tex),
+                None => {
+                    let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+                    GpuPixelSource::cpu_rgba(Arc::from(fallback_screenshot(
+                        suspended_prior.renderer_mut(),
+                        &vp,
+                        &PERF_SCREENSHOT_MIX_BLEND,
+                    )))
+                }
+            }
+        } else {
+            let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+            GpuPixelSource::cpu_rgba(Arc::from(fallback_screenshot(
+                suspended_prior.renderer_mut(),
+                &vp,
+                &PERF_SCREENSHOT_MIX_BLEND,
+            )))
+        };
+        suspended_prior
+            .renderer_mut()
+            .reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+        (dst_pixels, suspended_prior.disarm())
+    };
+    for &clip in &saved_clips {
+        elem_r.start_layer(clip);
+    }
+    let prior_r = {
         let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
         std::mem::replace(wgpu_r, elem_r)
     };
-    prior_r.end_transformation();
-    let dst_pixels = if uses_live_gpu {
-        match present_live_gpu_offscreen(&mut prior_r, phys_w, phys_h, scale) {
-            Some(tex) => GpuPixelSource::GpuTexture(tex),
-            None => {
-                let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
-                GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                    &mut prior_r,
-                    &vp,
-                    &PERF_SCREENSHOT_MIX_BLEND,
-                )))
-            }
-        }
-    } else {
-        let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
-        GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-            &mut prior_r,
-            &vp,
-            &PERF_SCREENSHOT_MIX_BLEND,
-        )))
-    };
-    prior_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
 
     let guard = BlendSwapGuard {
         renderer,
         saved: Some(prior_r),
         ox,
         oy,
+        active_clips: saved_clips,
+        elem_guard: &mut elem_guard,
     };
 
     draw_fn(guard.renderer, viewport);
 
-    let mut captured_elem = guard.finish();
-    captured_elem.end_transformation();
-    let src_pixels = if elem_uses_live {
-        match present_live_gpu_offscreen(&mut captured_elem, phys_w, phys_h, scale) {
-            Some(tex) => GpuPixelSource::GpuTexture(tex),
-            None => {
-                let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
-                GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-                    &mut captured_elem,
-                    &vp,
-                    &PERF_SCREENSHOT_MIX_BLEND,
-                )))
-            }
-        }
-    } else {
-        let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
-        GpuPixelSource::CpuRgba(Arc::from(fallback_screenshot(
-            &mut captured_elem,
-            &vp,
-            &PERF_SCREENSHOT_MIX_BLEND,
-        )))
-    };
-    release_sub_renderer(default_font, default_size, captured_elem, elem_uses_live);
+    let restored_clips = guard.finish();
+    for _ in 0..restored_clips.len() {
+        elem_guard.renderer_mut().end_layer();
+    }
+    elem_guard.renderer_mut().end_transformation();
+    let src_pixels = elem_guard.present_or_screenshot(
+        phys_w,
+        phys_h,
+        scale,
+        &PERF_SCREENSHOT_MIX_BLEND,
+    );
+    drop(elem_guard);
 
     let local_rect = Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h));
     draw_gpu_mix_blend(
@@ -1917,13 +3178,7 @@ where
     );
     if let Some(wgpu_r) = downcast_wgpu_mut(renderer) {
         wgpu_r.start_transformation(Transformation::translate(-ox, -oy));
-        let clips: Vec<Rectangle> = GPU_BACKDROP_STACK.with(|s| {
-            s.borrow()
-                .last()
-                .map(|f| f.active_clips.clone())
-                .unwrap_or_default()
-        });
-        for clip in clips {
+        for clip in restored_clips {
             wgpu_r.start_layer(clip);
         }
     }

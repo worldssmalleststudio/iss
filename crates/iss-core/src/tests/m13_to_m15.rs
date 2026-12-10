@@ -92,7 +92,7 @@ use crate::*;
         assert_eq!(svg_s, svg_typed);
         let svg_css = svg_s.to_inline_css();
         assert!(svg_css.contains("fill: rgba("));
-        assert!(svg_css.contains("stroke: #10b981"));
+        assert!(svg_css.contains("stroke: #00bc7d"));
         assert!(svg_css.contains("stroke-width: 3px"));
 
         let svg_kw = parse_classes("fill-current stroke-none stroke-2").unwrap();
@@ -280,7 +280,7 @@ use crate::*;
 
         // 2. CSS Scrollbars Level 1 `scrollbar-color` valid single-side, inherit, auto, pair & reset semantics
         let thumb_only = parse_classes("scrollbar-thumb-sky-500").unwrap().to_inline_css();
-        assert_eq!(thumb_only, "scrollbar-color: #0ea5e9 transparent");
+        assert_eq!(thumb_only, "scrollbar-color: #00a6f4 transparent");
 
         let track_only = parse_classes("scrollbar-track-zinc-800").unwrap().to_inline_css();
         assert_eq!(track_only, "scrollbar-color: currentColor #27272a");
@@ -306,7 +306,7 @@ use crate::*;
         .unwrap();
         assert_eq!(
             sb_reset.resolve(800.0, false).to_inline_css(),
-            "scrollbar-color: #0ea5e9 #27272a"
+            "scrollbar-color: #00a6f4 #27272a"
         );
         assert_eq!(
             sb_reset.resolve(800.0, true).to_inline_css(),
@@ -442,10 +442,12 @@ use crate::*;
         );
         let ta_var = parse_classes("touch-none md:touch-pan-x dark:touch-manipulation").unwrap();
         assert_eq!(ta_var.resolve(480.0, false).to_inline_css(), "touch-action: none");
+        assert_eq!(ta_var.resolve(480.0, true).to_inline_css(), "touch-action: manipulation");
         assert_eq!(ta_var.resolve(800.0, false).to_inline_css(), "touch-action: pan-x");
+        // Tailwind CSS v4: responsive `md:` sorts AFTER `dark:`, so `md:touch-pan-x` wins at 800px dark.
         assert_eq!(
             ta_var.resolve(800.0, true).to_inline_css(),
-            "touch-action: manipulation"
+            "touch-action: pan-x"
         );
         let ta_mix = parse_classes("touch-pan-x touch-pinch-zoom")
             .unwrap()
@@ -590,7 +592,10 @@ use crate::*;
         // Tailwind v4 trailing `!` and v3 leading `!` both override later non-important utilities.
         let s1 = parse_classes("bg-red-500! bg-blue-500").unwrap();
         assert_eq!(s1.get_bg(), Some(palette::RED_500));
-        assert!(s1.variants.is_empty(), "standalone base important must stay 0-variant static");
+        assert!(
+            s1.decls.has_base_important_decls(),
+            "standalone base important must retain VariantKey::IMPORTANT for merge/resolve/CSS"
+        );
 
         let s2 = parse_classes("!bg-red-500 bg-blue-500").unwrap();
         assert_eq!(s2.get_bg(), Some(palette::RED_500));
@@ -604,7 +609,7 @@ use crate::*;
         let s4 = parse_classes("p-4! md:p-8 dark:p-10").unwrap();
         let r4 = s4.resolve(1024.0, true);
         assert_eq!(r4.pad_top(), Some(16.0));
-        assert!(r4.variants.is_empty());
+        assert!(!r4.decls.has_conditional_decls());
 
         // Responsive `!important` beats larger non-important breakpoint; larger `!important` beats smaller `!important`.
         let s5 = parse_classes("p-2 md:p-4! lg:p-8").unwrap();

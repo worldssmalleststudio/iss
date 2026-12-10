@@ -1,7 +1,361 @@
-//! Style composition (`IssStyle::mix` / `IssStyle::merge`).
+//! Lossless style composition (`IssStyle::mix` / `IssStyle::merge` / `IssStyle::merge_css_cascade`)
+//! backed by the unified [`DeclStorage`] stream and [`evaluate_base_from_decls`](super::resolve::evaluate_base_from_decls).
 
-use crate::IssColor;
 use super::*;
+
+/// Overlays ALL materialized snapshot fields (`HotStyle`, `StyleFlags`, all 9 cold slabs,
+/// `ColdTypography`, and `ColdTextStrings`) from `src` onto `dst` without dropping any slab
+/// or leaving stale coupled fields behind.
+fn overlay_snapshot_fields(dst: &mut IssStyle, src: &StyleRef<'_>) {
+    let sh = src.hot();
+    let sf = sh.flags;
+    let src_auto = sf.margin_auto_mask();
+    let mut dst_auto = dst.hot.flags.margin_auto_mask();
+    for i in 0..4 {
+        if sh.pad[i].is_some() { dst.hot.pad[i] = sh.pad[i]; }
+        let bit = 1u8 << i;
+        if (src_auto & bit) != 0 {
+            dst.hot.margin[i] = OptF32::NONE;
+            dst_auto |= bit;
+        } else if sh.margin[i].is_some() {
+            dst.hot.margin[i] = sh.margin[i];
+            dst_auto &= !bit;
+        }
+        if sh.border_width[i].is_some() { dst.hot.border_width[i] = sh.border_width[i]; }
+        if sh.border_radius[i].is_some() { dst.hot.border_radius[i] = sh.border_radius[i]; }
+    }
+    dst.hot.flags.set_margin_auto_mask(dst_auto);
+    for i in 0..2 {
+        if sh.gap[i].is_some() { dst.hot.gap[i] = sh.gap[i]; }
+    }
+    if sh.width.is_some() { dst.hot.width = sh.width; }
+    if sh.height.is_some() { dst.hot.height = sh.height; }
+    if let Some(c) = sh.bg_opt() {
+        dst.hot.bg = c;
+        dst.hot.flags.set_has_bg(true);
+        if dst.cold.bg_ref().is_some_and(|b| b.color_keyword.is_some()) {
+            dst.cold.make_mut_bg().color_keyword = None;
+        }
+    } else if src.cold_bg().is_some_and(|b| b.color_keyword.is_some()) {
+        dst.hot.flags.set_has_bg(false);
+    }
+    if let Some(c) = sh.border_color_opt() {
+        dst.hot.border_color = c;
+        dst.hot.flags.set_has_border_color(true);
+        if dst
+            .cold
+            .border_ref()
+            .is_some_and(|b| b.border_color_keyword.is_some() || b.has_per_side_colors())
+        {
+            let b = dst.cold.make_mut_border();
+            b.border_color_keyword = None;
+            b.clear_side_colors();
+        }
+    } else if src.cold_border().is_some_and(|b| b.border_color_keyword.is_some()) {
+        dst.hot.flags.set_has_border_color(false);
+        if dst.cold.border_ref().is_some_and(|b| b.has_per_side_colors()) {
+            dst.cold.make_mut_border().clear_side_colors();
+        }
+    }
+    if let Some(c) = sh.text_color_opt() {
+        dst.hot.text_color = c;
+        dst.hot.flags.set_has_text_color(true);
+        if dst.typo.as_ref().is_some_and(|t| t.text_color_keyword.is_some()) {
+            dst.typo.make_mut().text_color_keyword = None;
+        }
+    } else if src.typo().is_some_and(|t| t.text_color_keyword.is_some()) {
+        dst.hot.flags.set_has_text_color(false);
+    }
+    if sh.font_size.is_some() { dst.hot.font_size = sh.font_size; }
+    if sh.line_height.is_some() {
+        dst.hot.line_height = sh.line_height;
+        dst.hot.flags.set_line_height_is_relative(sf.line_height_is_relative());
+        dst.hot.flags.set_paired_line_height_idx(sf.paired_line_height_idx());
+    } else if sf.paired_line_height_idx() != 0 {
+        dst.hot.line_height = OptF32::NONE;
+        dst.hot.flags.set_line_height_is_relative(false);
+        dst.hot.flags.set_paired_line_height_idx(sf.paired_line_height_idx());
+    }
+    if sh.opacity.is_some() { dst.hot.opacity = sh.opacity; }
+
+    // Overlay all hot StyleFlags enums/booleans (clearing coupled fields when overwritten)
+    if let Some(v) = sf.display() {
+        dst.hot.flags.set_display(Some(v));
+        dst.hot.flags.set_display_flex(matches!(v, Display::Flex | Display::InlineFlex));
+        dst.hot.flags.set_display_grid(matches!(v, Display::Grid | Display::InlineGrid));
+    } else {
+        if sf.display_flex() {
+            dst.hot.flags.set_display_flex(true);
+            dst.hot.flags.set_display_grid(false);
+        }
+        if sf.display_grid() {
+            dst.hot.flags.set_display_grid(true);
+            dst.hot.flags.set_display_flex(false);
+        }
+    }
+    if let Some(v) = sf.flex_direction() { dst.hot.flags.set_flex_direction(Some(v)); }
+    if let Some(v) = sf.flex_wrap() { dst.hot.flags.set_flex_wrap(Some(v)); }
+    if let Some(v) = sf.justify_content() { dst.hot.flags.set_justify_content(Some(v)); }
+    if let Some(v) = sf.align_items() { dst.hot.flags.set_align_items(Some(v)); }
+    if let Some(v) = sf.align_self() { dst.hot.flags.set_align_self(Some(v)); }
+    if let Some(v) = sf.align_content() { dst.hot.flags.set_align_content(Some(v)); }
+    if let Some(v) = sf.justify_items() { dst.hot.flags.set_justify_items(Some(v)); }
+    if let Some(v) = sf.justify_self() { dst.hot.flags.set_justify_self(Some(v)); }
+    if let Some(v) = sf.overflow_x() { dst.hot.flags.set_overflow_x(Some(v)); }
+    if let Some(v) = sf.overflow_y() { dst.hot.flags.set_overflow_y(Some(v)); }
+    if let Some(v) = sf.position() { dst.hot.flags.set_position(Some(v)); }
+    let fw_code = sf.font_weight_code();
+    if fw_code != 0 {
+        dst.hot.flags.set_font_weight_code(fw_code);
+        if fw_code != 10 && dst.typo.as_ref().is_some_and(|t| t.font_weight_custom.is_some()) {
+            dst.typo.make_mut().font_weight_custom = None;
+        }
+    }
+    if let Some(v) = sf.font_family() {
+        dst.hot.flags.set_font_family(Some(v));
+        dst.clear_text_str_slot(TextStrSlot::FontFamilyCustom);
+    }
+    if let Some(v) = sf.font_style() { dst.hot.flags.set_font_style(Some(v)); }
+    if let Some(v) = sf.text_align() { dst.hot.flags.set_text_align(Some(v)); }
+    if let Some(v) = sf.white_space() { dst.hot.flags.set_white_space(Some(v)); }
+    if let Some(v) = sf.shadow() { dst.hot.flags.set_shadow(Some(v)); }
+    if let Some(v) = sf.content_value() {
+        dst.hot.flags.set_content_value(Some(v));
+        if v != ContentValue::Text {
+            dst.clear_text_str_slot(TextStrSlot::Content);
+        }
+    }
+    if sf.truncate() { dst.hot.flags.set_truncate(true); }
+
+    // Overlay all 9 cold slabs when present on `src`
+    if let Some(c) = src.cold() {
+        if c.ring_color().is_some()
+            && dst.cold.effects_ref().is_some_and(|e| e.ring_color_keyword().is_some())
+        {
+            dst.cold.make_mut_effects().set_ring_color_keyword(None);
+        }
+        if c.divide_color().is_some()
+            && dst.cold.border_ref().is_some_and(|b| b.divide_color_keyword.is_some())
+        {
+            dst.cold.make_mut_border().divide_color_keyword = None;
+        }
+        let d = dst.cold.make_mut();
+        if *d == ColdLayout::EMPTY {
+            *d = *c;
+        } else {
+            if c.min_width.is_some() { d.min_width = c.min_width; }
+            if c.max_width.is_some() { d.max_width = c.max_width; }
+            if c.min_height.is_some() { d.min_height = c.min_height; }
+            if c.max_height.is_some() { d.max_height = c.max_height; }
+            if c.pos_top.is_some() { d.pos_top = c.pos_top; }
+            if c.pos_right.is_some() { d.pos_right = c.pos_right; }
+            if c.pos_bottom.is_some() { d.pos_bottom = c.pos_bottom; }
+            if c.pos_left.is_some() { d.pos_left = c.pos_left; }
+            if c.space_x.is_some() { d.space_x = c.space_x; }
+            if c.space_y.is_some() { d.space_y = c.space_y; }
+            if c.flex_basis.is_some() { d.flex_basis = c.flex_basis; }
+            if c.flex_grow.is_some() { d.flex_grow = c.flex_grow; }
+            if c.flex_shrink.is_some() { d.flex_shrink = c.flex_shrink; }
+            if c.ring_width.is_some() { d.ring_width = c.ring_width; }
+            if c.divide_x.is_some() { d.divide_x = c.divide_x; }
+            if c.divide_y.is_some() { d.divide_y = c.divide_y; }
+            if c.aspect_ratio.is_some() { d.aspect_ratio = c.aspect_ratio; }
+            if c.columns.is_some() { d.columns = c.columns; }
+            if c.z_index.is_some() { d.z_index = c.z_index; }
+            if let Some(v) = c.ring_color() { d.set_ring_color(Some(v)); }
+            if let Some(v) = c.divide_color() { d.set_divide_color(Some(v)); }
+            if let Some(v) = c.order() { d.set_order(Some(v)); }
+            if let Some(v) = c.box_sizing() { d.set_box_sizing(Some(v)); }
+            if let Some(v) = c.visibility() { d.set_visibility(Some(v)); }
+            if let Some(v) = c.float() { d.set_float(Some(v)); }
+            if let Some(v) = c.clear() { d.set_clear(Some(v)); }
+            if let Some(v) = c.isolation() { d.set_isolation(Some(v)); }
+            if let Some(v) = c.object_fit() { d.set_object_fit(Some(v)); }
+            if let Some(v) = c.object_position() { d.set_object_position(Some(v)); }
+            if let Some(v) = c.overscroll_x() { d.set_overscroll_x(Some(v)); }
+            if let Some(v) = c.overscroll_y() { d.set_overscroll_y(Some(v)); }
+            if let Some(v) = c.break_before() { d.set_break_before(Some(v)); }
+            if let Some(v) = c.break_after() { d.set_break_after(Some(v)); }
+            if let Some(v) = c.break_inside() { d.set_break_inside(Some(v)); }
+            if let Some(v) = c.box_decoration_break() { d.set_box_decoration_break(Some(v)); }
+            if c.space_x_reverse() { d.set_space_x_reverse(true); }
+            if c.space_y_reverse() { d.set_space_y_reverse(true); }
+            if c.container_type_override() != ContainerType::None {
+                d.set_container_type_override(c.container_type_override());
+            }
+        }
+    }
+    if let Some(g) = src.cold_grid() {
+        dst.cold.make_mut_grid().overlay_from(g);
+    }
+    if let Some(b) = src.cold_bg() {
+        if b.image_kind.is_some_and(|k| k != BgImageKind::Arbitrary) {
+            dst.clear_text_str_slot(TextStrSlot::BgImageCustom);
+        }
+        dst.cold.make_mut_bg().overlay_from(b);
+    }
+    if let Some(bo) = src.cold_border() {
+        if bo.divide_color_keyword.is_some() && src.cold().and_then(|c| c.divide_color()).is_none()
+            && dst.cold.as_ref().is_some_and(|c| c.divide_color().is_some())
+        {
+            dst.cold.make_mut().set_divide_color(None);
+        }
+        dst.cold.make_mut_border().overlay_from(bo);
+    }
+    if let Some(ef) = src.cold_effects() {
+        if ef.ring_color_keyword().is_some() && src.cold().and_then(|c| c.ring_color()).is_none()
+            && dst.cold.as_ref().is_some_and(|c| c.ring_color().is_some())
+        {
+            dst.cold.make_mut().set_ring_color(None);
+        }
+        if ef.mask_flags != 0 && (ef.mask_flags & ColdEffects::MASK_ARBITRARY) == 0 {
+            dst.clear_text_str_slot(TextStrSlot::MaskImageCustom);
+        }
+        dst.cold.make_mut_effects().overlay_from(ef);
+    }
+    if let Some(fi) = src.cold_filters() {
+        if fi.filter_flags != 0 && (fi.filter_flags & ColdFilters::HAS_ARBITRARY_FILTER) == 0 {
+            dst.clear_text_str_slot(TextStrSlot::FilterCustom);
+        }
+        if fi.backdrop_flags != 0 && (fi.backdrop_flags & ColdFilters::HAS_ARBITRARY_BACKDROP) == 0 {
+            dst.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
+        }
+        dst.cold.make_mut_filters().overlay_from(fi);
+    }
+    if let Some(tr) = src.cold_transforms() {
+        let sets_non_arb_transform = (tr.flags
+            & (ColdTransforms::TRANSFORM_NONE
+                | ColdTransforms::HAS_ROTATE_X
+                | ColdTransforms::HAS_ROTATE_Y
+                | ColdTransforms::HAS_ROTATE_Z
+                | ColdTransforms::HAS_SKEW_X
+                | ColdTransforms::HAS_SKEW_Y
+                | ColdTransforms::TRANSFORM_GPU))
+            != 0
+            || (tr.flags2 & ColdTransforms::TRANSFORM_CPU) != 0;
+        if sets_non_arb_transform && (tr.flags2 & ColdTransforms::HAS_ARBITRARY_TRANSFORM) == 0 {
+            dst.clear_text_str_slot(TextStrSlot::TransformCustom);
+            if let Some(dtr) = dst.cold.transforms_ref() {
+                if (dtr.flags2 & ColdTransforms::HAS_ARBITRARY_TRANSFORM) != 0 {
+                    dst.cold.make_mut_transforms().flags2 &= !ColdTransforms::HAS_ARBITRARY_TRANSFORM;
+                }
+            }
+        }
+        dst.cold.make_mut_transforms().overlay_from(tr);
+    }
+    if let Some(mo) = src.cold_motion() {
+        if mo.transition_property().is_some_and(|v| v != TransitionProperty::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::TransitionPropertyCustom);
+        }
+        if (mo.duration_ms().is_some() || mo.duration_initial()) && !mo.duration_is_custom() {
+            dst.clear_text_str_slot(TextStrSlot::DurationCustom);
+        }
+        if mo.timing().is_some_and(|v| v != TransitionTiming::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::EaseCustom);
+        }
+        if mo.delay_ms().is_some() && !mo.delay_is_custom() {
+            dst.clear_text_str_slot(TextStrSlot::DelayCustom);
+        }
+        if mo.animation().is_some_and(|v| v != AnimationPreset::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::AnimationCustom);
+        }
+        dst.cold.make_mut_motion().overlay_from(mo);
+    }
+    if let Some(ia) = src.cold_interactivity() {
+        if ia.accent_color().is_some_and(|v| v != AccentColor::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::AccentColorCustom);
+        }
+        if ia.caret_color().is_some_and(|v| v != CaretColor::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::CaretColorCustom);
+        }
+        if ia.cursor().is_some_and(|v| v != Cursor::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::CursorCustom);
+        }
+        if ia.scrollbar_thumb().is_some_and(|v| v != ScrollbarColorPart::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+        }
+        if ia.will_change().is_some_and(|v| v != WillChange::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::WillChangeCustom);
+        }
+        dst.cold.make_mut_interactivity().overlay_from(ia);
+    }
+    if let Some(tp) = src.typo() {
+        if tp.list_style_type.is_some_and(|v| v != ListStyleType::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::ListStyleTypeCustom);
+        }
+        if tp.list_style_image.is_some_and(|v| v != ListStyleImage::Custom) {
+            dst.clear_text_str_slot(TextStrSlot::ListStyleImage);
+        }
+        dst.typo.make_mut().overlay_from(tp);
+    }
+    if let Some(ts) = src.text_strings() {
+        let (_, dts) = dst.typo.make_mut_with_strings();
+        for slot in TextStrSlot::ALL {
+            if let Some(v) = ts.get(slot) {
+                if slot == TextStrSlot::FontFamilyCustom {
+                    dst.hot.flags.set_font_family(None);
+                }
+                dts.set(slot, v);
+            }
+        }
+    }
+}
+
+#[inline]
+fn hot_has_props(h: &HotStyle) -> bool {
+    HotStyle {
+        features: FeatureFlags::NONE,
+        ..*h
+    } != HotStyle::EMPTY
+}
+
+#[inline]
+fn borrow_style_ref<'b>(sr: &'b StyleRef<'_>) -> StyleRef<'b> {
+    match sr {
+        StyleRef::Static(c) => StyleRef::Static(c),
+        StyleRef::Borrowed(s) => StyleRef::Borrowed(s),
+        StyleRef::Owned(s) => StyleRef::Borrowed(s),
+    }
+}
+
+#[inline]
+fn style_ref_max_layer(sr: &StyleRef<'_>) -> u16 {
+    match sr {
+        StyleRef::Static(_) => 0,
+        StyleRef::Borrowed(s) => s.decls.max_layer(),
+        StyleRef::Owned(s) => s.decls.max_layer(),
+    }
+}
+
+#[inline]
+fn style_ref_next_source_order(sr: &StyleRef<'_>) -> u16 {
+    match sr {
+        StyleRef::Borrowed(s) => match &s.decls {
+            DeclStorage::Owned(set) => set.next_source_order,
+            _ => sr
+                .decls()
+                .iter()
+                .map(|d| d.cascade.source_order.saturating_add(1))
+                .max()
+                .unwrap_or(0),
+        },
+        StyleRef::Owned(s) => match &s.decls {
+            DeclStorage::Owned(set) => set.next_source_order,
+            _ => sr
+                .decls()
+                .iter()
+                .map(|d| d.cascade.source_order.saturating_add(1))
+                .max()
+                .unwrap_or(0),
+        },
+        StyleRef::Static(_) => sr
+            .decls()
+            .iter()
+            .map(|d| d.cascade.source_order.saturating_add(1))
+            .max()
+            .unwrap_or(0),
+    }
+}
 
 impl IssStyle {
     /// Overlays another style (`TwStyle`, `&IssStyle`, `IssStyle`, or `StyleRef`) on top of `self`.
@@ -21,788 +375,248 @@ impl IssStyle {
         self
     }
 
-    /// Overlays another style on top of `self` in place using deterministic `tailwind-merge`
-    /// conflict semantics via shared [`Sides`], [`Corners`], and [`Axes`] combinators.
+    /// Overlays another style on top of `self` in place via lossless [`Decl`] stream merging.
+    ///
+    /// Incoming declarations receive `merge_layer = self.max_layer + 1` (strictly associative:
+    /// `(a.merge(b)).merge(c) == a.merge(b.merge(c))`), preserving `tailwind-merge` caller-override
+    /// semantics while keeping `!important`, variant bands, specificity, logical properties, and
+    /// theme variables completely intact.
     pub fn mix_in_place<'a>(&mut self, other: impl Into<StyleRef<'a>>) {
-        let other = other.into();
-        let oh = other.hot();
+        self.merge_in_place_inner(other.into(), true);
+    }
 
-        Sides::merge_opt_f32(&mut self.hot.pad, oh.pad);
-        let concrete_margin_mask = Sides::opt_f32_mask(oh.margin);
-        Sides::merge_opt_f32(&mut self.hot.margin, oh.margin);
-        if concrete_margin_mask != 0 {
-            let cleared = self.hot.flags.margin_auto_mask() & !concrete_margin_mask;
-            self.hot.flags.set_margin_auto_mask(cleared);
-        }
-        Sides::merge_opt_f32(&mut self.hot.border_width, oh.border_width);
+    /// Merges `other` into `self` using pure CSS cascade order (`merge_layer = 0`), so
+    /// `tw!("px-4").merge_css_cascade(tw!("p-6"))` behaves identically to `tw!("px-4 p-6")`.
+    #[inline]
+    pub fn merge_css_cascade<'a>(mut self, other: impl Into<StyleRef<'a>>) -> Self {
+        self.merge_in_place_inner(other.into(), false);
+        self
+    }
 
-        if oh.flags.margin_auto_mask() != 0 {
-            let am = oh.flags.margin_auto_mask();
-            self.hot.flags.set_margin_auto_mask(self.hot.flags.margin_auto_mask() | am);
-            if (am & Sides::<OptF32>::TOP) != 0 { self.hot.margin[0] = OptF32::NONE; }
-            if (am & Sides::<OptF32>::RIGHT) != 0 { self.hot.margin[1] = OptF32::NONE; }
-            if (am & Sides::<OptF32>::BOTTOM) != 0 { self.hot.margin[2] = OptF32::NONE; }
-            if (am & Sides::<OptF32>::LEFT) != 0 { self.hot.margin[3] = OptF32::NONE; }
-        }
-        Axes::merge_opt_f32(&mut self.hot.gap, oh.gap);
-        let [merged_w, merged_h] = Axes::new(self.hot.width, self.hot.height)
-            .merge(Axes::new(oh.width, oh.height))
-            .into_array();
-        self.hot.width = merged_w;
-        self.hot.height = merged_h;
-        Corners::merge_opt_f32(&mut self.hot.border_radius, oh.border_radius);
-        if oh.flags.has_bg() {
-            self.hot.bg = oh.bg;
-            self.hot.flags.set_has_bg(true);
-            if self.cold.bg_ref().is_some_and(|b| b.color_keyword.is_some()) {
-                self.cold.make_mut_bg().color_keyword = None;
-            }
-        }
-        if oh.flags.has_border_color() {
-            self.hot.border_color = oh.border_color;
-            self.hot.flags.set_has_border_color(true);
-            if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
-                let bo = self.cold.make_mut_border();
-                bo.clear_side_colors();
-                bo.border_color_keyword = None;
-            }
-        }
-        if oh.flags.has_text_color() {
-            self.hot.text_color = oh.text_color;
-            self.hot.flags.set_has_text_color(true);
-            if self.typo.as_ref().is_some_and(|t| t.text_color_keyword.is_some()) {
-                self.typo.make_mut().text_color_keyword = None;
-            }
-        }
-        if oh.font_size.is_some() {
-            self.hot.font_size = oh.font_size;
-            self.hot.flags.set_paired_line_height_idx(oh.flags.paired_line_height_idx());
-        }
-        if let Some(lh) = oh.line_height_opt() {
-            self.apply_op_raw(StyleOp::LineHeight(lh));
-        }
-        if oh.opacity.is_some() { self.hot.opacity = oh.opacity; }
+    fn merge_in_place_inner(&mut self, other: StyleRef<'_>, bump_layer: bool) {
+        let self_has_snapshot = hot_has_props(&self.hot)
+            || !matches!(self.cold, ColdStorage::None)
+            || !matches!(self.typo, ColdTypoStorage::None);
+        let self_is_snapshot_only = self.decls.has_unbacked_snapshot()
+            || (self.decls.non_pseudo_decls().is_empty() && self_has_snapshot);
 
-        if let Some(v) = oh.flags.display() { self.apply_op_raw(StyleOp::Display(v)); }
-        if let Some(v) = oh.flags.flex_direction() { self.apply_op_raw(StyleOp::FlexDirection(v)); }
-        if let Some(v) = oh.flags.flex_wrap() { self.apply_op_raw(StyleOp::FlexWrap(v)); }
-        if let Some(v) = oh.flags.align_items() { self.hot.flags.set_align_items(Some(v)); }
-        if let Some(v) = oh.flags.align_self() { self.hot.flags.set_align_self(Some(v)); }
-        if let Some(v) = oh.flags.align_content() { self.hot.flags.set_align_content(Some(v)); }
-        if let Some(v) = oh.flags.justify_content() { self.hot.flags.set_justify_content(Some(v)); }
-        if let Some(v) = oh.flags.justify_items() { self.hot.flags.set_justify_items(Some(v)); }
-        if let Some(v) = oh.flags.justify_self() { self.hot.flags.set_justify_self(Some(v)); }
-        let [ox, oy] = Axes::new(self.hot.flags.overflow_x(), self.hot.flags.overflow_y())
-            .merge(Axes::new(oh.flags.overflow_x(), oh.flags.overflow_y()))
-            .into_array();
-        if ox != self.hot.flags.overflow_x() {
-            self.hot.flags.set_overflow_x(ox);
-        }
-        if oy != self.hot.flags.overflow_y() {
-            self.hot.flags.set_overflow_y(oy);
-        }
-        if let Some(v) = oh.flags.position() { self.hot.flags.set_position(Some(v)); }
-        if let Some(v) = oh.flags.font_family() {
-            self.hot.flags.set_font_family(Some(v));
-            self.clear_text_str_slot(TextStrSlot::FontFamilyCustom);
-        }
-        if let Some(v) = other.font_weight() { self.apply_op_raw(StyleOp::FontWeight(v)); }
-        if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
-        if let Some(v) = oh.flags.text_align() { self.hot.flags.set_text_align(Some(v)); }
-        if let Some(v) = oh.flags.shadow() {
-            self.hot.flags.set_shadow(Some(v));
-            if v == ShadowPreset::None
-                && self
-                    .cold
-                    .effects_ref()
-                    .is_some_and(|e| e.shadow_alpha_q != ColdEffects::ALPHA_UNSET)
-            {
-                self.cold.make_mut_effects().shadow_alpha_q = ColdEffects::ALPHA_UNSET;
-            }
-        }
-        if let Some(v) = oh.flags.content_value() {
-            self.hot.flags.set_content_value(Some(v));
-            if v != ContentValue::Text {
-                self.clear_text_str_slot(TextStrSlot::Content);
-            }
-        }
-        if let Some(v) = oh.flags.white_space() {
-            self.hot.flags.set_white_space(Some(v));
-            if v != WhiteSpace::Nowrap {
-                self.hot.flags.set_truncate(false);
-            }
-        }
-        if oh.flags.truncate() { self.hot.flags.set_truncate(true); }
-        if oh.flags.display_flex() { self.hot.flags.set_display_flex(true); }
-        if oh.flags.display_grid() { self.hot.flags.set_display_grid(true); }
+        let other_has_snapshot =
+            hot_has_props(other.hot()) || other.has_any_cold() || other.has_any_typo();
+        let other_decls_empty = other.decls().is_empty() && other.selector_markers().is_empty();
+        let other_is_snapshot_only = other.has_unbacked_snapshot()
+            || (other.non_pseudo_decls().is_empty() && other_has_snapshot);
 
-        if let Some(oc) = other.cold() {
-            if !oc.is_empty() {
-                let c = self.cold.make_mut();
-                if oc.min_width.is_some() { c.min_width = oc.min_width; }
-                if oc.max_width.is_some() { c.max_width = oc.max_width; }
-                if oc.min_height.is_some() { c.min_height = oc.min_height; }
-                if oc.max_height.is_some() { c.max_height = oc.max_height; }
-                if oc.inline_size.is_some() { c.inline_size = oc.inline_size; }
-                if oc.min_inline_size.is_some() { c.min_inline_size = oc.min_inline_size; }
-                if oc.max_inline_size.is_some() { c.max_inline_size = oc.max_inline_size; }
-                if oc.block_size.is_some() { c.block_size = oc.block_size; }
-                if oc.min_block_size.is_some() { c.min_block_size = oc.min_block_size; }
-                if oc.max_block_size.is_some() { c.max_block_size = oc.max_block_size; }
-                if oc.space_x.is_some() { c.space_x = oc.space_x; }
-                if oc.space_y.is_some() { c.space_y = oc.space_y; }
-                if oc.space_x_reverse() { c.set_space_x_reverse(true); }
-                if oc.space_y_reverse() { c.set_space_y_reverse(true); }
-                if oc.aspect_ratio.is_some() { c.aspect_ratio = oc.aspect_ratio; }
-                if oc.columns.is_some() { c.columns = oc.columns; }
-                if let Some(v) = oc.break_before() { c.set_break_before(Some(v)); }
-                if let Some(v) = oc.break_after() { c.set_break_after(Some(v)); }
-                if let Some(v) = oc.break_inside() { c.set_break_inside(Some(v)); }
-                if let Some(v) = oc.box_decoration_break() { c.set_box_decoration_break(Some(v)); }
-                if let Some(v) = oc.box_sizing() { c.set_box_sizing(Some(v)); }
-                if let Some(v) = oc.visibility() { c.set_visibility(Some(v)); }
-                if let Some(v) = oc.isolation() { c.set_isolation(Some(v)); }
-                if let Some(v) = oc.overscroll_x() { c.set_overscroll_x(Some(v)); }
-                if let Some(v) = oc.overscroll_y() { c.set_overscroll_y(Some(v)); }
-                if let Some(v) = oc.float() { c.set_float(Some(v)); }
-                if let Some(v) = oc.clear() { c.set_clear(Some(v)); }
-                if let Some(v) = oc.object_fit() { c.set_object_fit(Some(v)); }
-                if let Some(v) = oc.object_position() { c.set_object_position(Some(v)); }
-                if oc.flex_basis.is_some() { c.flex_basis = oc.flex_basis; }
-                if oc.flex_grow.is_some() { c.flex_grow = oc.flex_grow; }
-                if oc.flex_shrink.is_some() { c.flex_shrink = oc.flex_shrink; }
-                if let Some(v) = oc.order() { c.set_order(Some(v)); }
-                let [pt, pr, pb, pl] =
-                    Sides::new(c.pos_top, c.pos_right, c.pos_bottom, c.pos_left)
-                        .merge(Sides::new(oc.pos_top, oc.pos_right, oc.pos_bottom, oc.pos_left))
-                        .into_array();
-                c.pos_top = pt;
-                c.pos_right = pr;
-                c.pos_bottom = pb;
-                c.pos_left = pl;
-                if oc.z_index.is_some() { c.z_index = oc.z_index; }
-                if oc.ring_width.is_some() { c.ring_width = oc.ring_width; }
-                if let Some(v) = oc.ring_color() {
-                    c.set_ring_color(Some(v));
-                    if self.cold.effects_ref().is_some_and(|e| e.ring_color_keyword().is_some()) {
-                        self.cold.make_mut_effects().set_ring_color_keyword(None);
-                    }
+        let keep_rtl = self.decls.resolved_rtl() || other.rtl_flipped();
+        let eff_dir = if keep_rtl {
+            IssDirection::Rtl
+        } else {
+            IssDirection::Ltr
+        };
+
+        if other_decls_empty && !other_is_snapshot_only {
+            if keep_rtl && !self.decls.resolved_rtl() {
+                self.decls.set_resolved_rtl(true);
+                if !self_is_snapshot_only {
+                    super::resolve::evaluate_base_from_decls(self, IssDirection::Rtl);
                 }
-                let c = self.cold.make_mut();
-                let [dx, dy] = Axes::new(c.divide_x, c.divide_y)
-                    .merge(Axes::new(oc.divide_x, oc.divide_y))
-                    .into_array();
-                c.divide_x = dx;
-                c.divide_y = dy;
-                if let Some(v) = oc.divide_color() {
-                    c.set_divide_color(Some(v));
-                    if self.cold.border_ref().is_some_and(|b| b.divide_color_keyword.is_some()) {
-                        self.cold.make_mut_border().divide_color_keyword = None;
-                    }
-                }
-                let c = self.cold.make_mut();
-                if oc.has_logical_bits() {
-                    c.set_logical_bits(oc.logical_bits());
-                }
-                if oc.rtl_flipped() {
-                    c.set_rtl_flipped(true);
-                }
-                let ct_ov = oc.container_type_override();
-                if ct_ov != ContainerType::None {
-                    c.set_container_type_override(ct_ov);
-                }
+                self.recompute_features();
             }
+            return;
+        }
+        if self.decls.is_empty() && !self_has_snapshot {
+            *self = other.into_owned();
+            if keep_rtl {
+                self.decls.set_resolved_rtl(true);
+            }
+            return;
         }
 
-        if let Some(og) = other.cold_grid() {
-            if !og.is_empty() {
-                let g = self.cold.make_mut_grid();
-                if og.grid_template_columns.is_some() { g.grid_template_columns = og.grid_template_columns; }
-                if og.grid_template_rows.is_some() { g.grid_template_rows = og.grid_template_rows; }
-                if og.grid_col_start.is_some() { g.grid_col_start = og.grid_col_start; }
-                if og.grid_col_end.is_some() { g.grid_col_end = og.grid_col_end; }
-                if og.grid_row_start.is_some() { g.grid_row_start = og.grid_row_start; }
-                if og.grid_row_end.is_some() { g.grid_row_end = og.grid_row_end; }
-                if og.grid_auto_flow.is_some() { g.grid_auto_flow = og.grid_auto_flow; }
-                if (og.flags & ColdGrid::HAS_AUTO_COLS) != 0 {
-                    g.set_grid_auto_columns(Some(og.grid_auto_columns_raw));
-                }
-                if (og.flags & ColdGrid::HAS_AUTO_ROWS) != 0 {
-                    g.set_grid_auto_rows(Some(og.grid_auto_rows_raw));
-                }
+        // Borrow `other`'s declaration storage directly without deep-cloning `OwnedDeclSet`.
+        let static_storage = match &other {
+            StyleRef::Static(c) if !(c.decls.is_empty() && c.ext.is_none()) => {
+                DeclStorage::Static(c)
             }
-        }
+            _ => DeclStorage::None,
+        };
+        let other_decls: &DeclStorage = match &other {
+            StyleRef::Static(_) => &static_storage,
+            StyleRef::Borrowed(s) => &s.decls,
+            StyleRef::Owned(s) => &s.decls,
+        };
 
-        if let Some(ob) = other.cold_bg() {
-            if !ob.is_empty() {
-                let b = self.cold.make_mut_bg();
-                if ob.attachment.is_some() { b.attachment = ob.attachment; }
-                if ob.clip.is_some() { b.clip = ob.clip; }
-                if ob.origin.is_some() { b.origin = ob.origin; }
-                if ob.color_keyword.is_some() {
-                    b.color_keyword = ob.color_keyword;
-                    self.hot.flags.set_has_bg(false);
-                }
-                if let Some(px) = ob.position_x() { b.set_position_x(Some(px)); }
-                if let Some(py) = ob.position_y() { b.set_position_y(Some(py)); }
-                if ob.repeat.is_some() { b.repeat = ob.repeat; }
-                if let Some(sz) = ob.size() { b.set_size(Some(sz)); }
-                if ob.image_kind.is_some() {
-                    b.image_kind = ob.image_kind;
-                    b.linear_dir = ob.linear_dir;
-                    b.angle_deg = ob.angle_deg;
-                    b.radial_shape = ob.radial_shape;
-                    b.radial_extent = ob.radial_extent;
-                    b.set_grad_at_x(ob.grad_at_x());
-                    b.set_grad_at_y(ob.grad_at_y());
-                    if ob.image_kind == Some(BgImageKind::None) {
-                        b.interp = None;
-                    }
-                    if ob.image_kind != Some(BgImageKind::Arbitrary)
-                        && self.typo.strings_ref().is_some_and(|s| s.has(TextStrSlot::BgImageCustom))
-                    {
-                        self.typo.make_mut_with_strings().1.clear_slot(TextStrSlot::BgImageCustom);
-                    }
-                }
-                if ob.interp.is_some() { b.interp = ob.interp; }
-                if let Some(fc) = ob.from_color() { b.set_from_color(Some(fc)); }
-                else if let Some(kw) = ob.from_color_keyword() { b.set_from_color_keyword(Some(kw)); }
-                if ob.from_pos.is_some() { b.from_pos = ob.from_pos; }
-                if ob.via_cleared() {
-                    b.clear_via();
-                } else if let Some(vc) = ob.via_color() {
-                    b.set_via_color(Some(vc));
-                } else if let Some(kw) = ob.via_color_keyword() {
-                    b.set_via_color_keyword(Some(kw));
-                }
-                if ob.via_pos.is_some() { b.via_pos = ob.via_pos; }
-                if let Some(tc) = ob.to_color() { b.set_to_color(Some(tc)); }
-                else if let Some(kw) = ob.to_color_keyword() { b.set_to_color_keyword(Some(kw)); }
-                if ob.to_pos.is_some() { b.to_pos = ob.to_pos; }
+        let self_was_rtl = self.decls.resolved_rtl();
+        if self_is_snapshot_only || other_is_snapshot_only {
+            if keep_rtl && !self_was_rtl && !self_is_snapshot_only {
+                super::resolve::evaluate_base_from_decls(self, IssDirection::Rtl);
             }
-        }
+            // Preserve any base `!important` declarations already on `self` so a non-important
+            // snapshot overlay or incoming non-important base decl cannot clobber `p-4!` / `bg-red-500!`.
+            let self_imp_ops: Vec<StyleOp> = self
+                .decls
+                .non_pseudo_decls()
+                .iter()
+                .filter(|d| d.is_base() && d.is_important() && !d.is_theme_var())
+                .map(|d| d.op)
+                .collect();
 
-        if let Some(obo) = other.cold_border() {
-            if !obo.is_empty() {
-                let bo = self.cold.make_mut_border();
-                if obo.border_color_keyword.is_some() {
-                    bo.clear_side_colors();
-                    bo.border_color_keyword = obo.border_color_keyword;
-                    self.hot.flags.set_has_border_color(false);
-                    self.hot.border_color = IssColor::TRANSPARENT;
-                }
-                let incoming_colors = Sides::new(
-                    obo.side_color(0),
-                    obo.side_color(1),
-                    obo.side_color(2),
-                    obo.side_color(3),
-                )
-                .into_array();
-                let incoming_kws = Sides::new(
-                    obo.side_color_keyword(0),
-                    obo.side_color_keyword(1),
-                    obo.side_color_keyword(2),
-                    obo.side_color_keyword(3),
-                )
-                .into_array();
-                for i in 0..4 {
-                    if let Some(sc) = incoming_colors[i] {
-                        bo.set_side_color(1u8 << i, sc);
-                    } else if let Some(kw) = incoming_kws[i] {
-                        bo.set_side_color_keyword(1u8 << i, kw);
-                    }
-                }
-                if obo.border_style.is_some() { bo.border_style = obo.border_style; }
-                if obo.divide_style.is_some() { bo.divide_style = obo.divide_style; }
-                if obo.divide_color_keyword.is_some() {
-                    bo.divide_color_keyword = obo.divide_color_keyword;
-                    if self.cold.as_ref().is_some_and(|c| c.divide_color().is_some()) {
-                        self.cold.make_mut().set_divide_color(None);
-                    }
-                }
-                let bo = self.cold.make_mut_border();
-                if obo.divide_x_reverse { bo.divide_x_reverse = true; }
-                if obo.divide_y_reverse { bo.divide_y_reverse = true; }
-                if obo.outline_width.is_some() { bo.outline_width = obo.outline_width; }
-                if obo.outline_color.is_some() { bo.outline_color = obo.outline_color; }
-                if obo.outline_style.is_some() { bo.outline_style = obo.outline_style; }
-                if obo.outline_offset.is_some() { bo.outline_offset = obo.outline_offset; }
-            }
-        }
+            self.decls.merge_from(other_decls, bump_layer);
+            self.decls.set_has_unbacked_snapshot(true);
 
-        if let Some(oe) = other.cold_effects() {
-            if !oe.is_empty() {
-                let e = self.cold.make_mut_effects();
-                if let Some(c) = oe.shadow_color() { e.set_shadow_color(Some(c)); }
-                if oe.shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.shadow_alpha_q = oe.shadow_alpha_q; }
-                if other.shadow() == Some(ShadowPreset::Custom) { e.outer_shadow_custom = oe.outer_shadow_custom; }
-                if let Some(p) = oe.inset_shadow() {
-                    e.set_inset_shadow(Some(p));
-                    if p == InsetShadowPreset::Custom { e.inset_shadow_custom = oe.inset_shadow_custom; }
-                    if p == InsetShadowPreset::None { e.inset_shadow_alpha_q = ColdEffects::ALPHA_UNSET; }
+            if other_is_snapshot_only {
+                overlay_snapshot_fields(self, &other);
+                for op in self_imp_ops {
+                    self.apply_op_dir(op, eff_dir);
                 }
-                if let Some(c) = oe.inset_shadow_color() { e.set_inset_shadow_color(Some(c)); }
-                if oe.inset_shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.inset_shadow_alpha_q = oe.inset_shadow_alpha_q; }
-                if oe.ring_inset() { e.set_ring_inset(true); }
-                if let Some(kw) = oe.ring_color_keyword() {
-                    e.set_ring_color_keyword(Some(kw));
-                    if self.cold.as_ref().is_some_and(|c| c.ring_color().is_some()) {
-                        self.cold.make_mut().set_ring_color(None);
-                    }
-                }
-                let e = self.cold.make_mut_effects();
-                if oe.inset_ring_width_q != ColdEffects::WIDTH_UNSET { e.inset_ring_width_q = oe.inset_ring_width_q; }
-                if let Some(c) = oe.inset_ring_color() { e.set_inset_ring_color(Some(c)); }
-                if let Some(p) = oe.text_shadow() {
-                    e.set_text_shadow(Some(p));
-                    if p == TextShadowPreset::Custom { e.text_shadow_custom = oe.text_shadow_custom; }
-                    if p == TextShadowPreset::None { e.text_shadow_alpha_q = ColdEffects::ALPHA_UNSET; }
-                }
-                if let Some(c) = oe.text_shadow_color() { e.set_text_shadow_color(Some(c)); }
-                if oe.text_shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.text_shadow_alpha_q = oe.text_shadow_alpha_q; }
-                if let Some(m) = oe.mix_blend_mode() { e.set_mix_blend_mode(Some(m)); }
-                if let Some(m) = oe.bg_blend_mode() { e.set_bg_blend_mode(Some(m)); }
-                if let Some(c) = oe.mask_clip() { e.set_mask_clip(Some(c)); }
-                if let Some(c) = oe.mask_composite() { e.set_mask_composite(Some(c)); }
-                if let Some(m) = oe.mask_mode() { e.set_mask_mode(Some(m)); }
-                if let Some(o) = oe.mask_origin() { e.set_mask_origin(Some(o)); }
-                if let Some(r) = oe.mask_repeat() { e.set_mask_repeat(Some(r)); }
-                if let Some(t) = oe.mask_type() { e.set_mask_type(Some(t)); }
-                if let Some(sz) = oe.mask_size() { e.set_mask_size(Some(sz)); }
-                if let Some(px) = oe.mask_position_x() { e.set_mask_position_x(Some(px)); }
-                if let Some(py) = oe.mask_position_y() { e.set_mask_position_y(Some(py)); }
-                if let Some(sh) = oe.mask_radial_shape() { e.set_mask_radial_shape(Some(sh)); }
-                if let Some(ex) = oe.mask_radial_extent() { e.set_mask_radial_extent(Some(ex)); }
-                if let Some(rx) = oe.mask_radial_at_x() { e.set_mask_radial_at_x(Some(rx)); }
-                if let Some(ry) = oe.mask_radial_at_y() { e.set_mask_radial_at_y(Some(ry)); }
-                if oe.mask_linear_angle_q != ColdEffects::ANGLE_UNSET { e.mask_linear_angle_q = oe.mask_linear_angle_q; }
-                if oe.mask_conic_angle_q != ColdEffects::ANGLE_UNSET { e.mask_conic_angle_q = oe.mask_conic_angle_q; }
-                let mut clear_custom_mask = false;
-                if (oe.mask_flags & ColdEffects::MASK_NONE) != 0 {
-                    e.mask_flags = ColdEffects::MASK_NONE;
-                    clear_custom_mask = true;
-                } else if (oe.mask_flags & ColdEffects::MASK_ARBITRARY) != 0 {
-                    e.mask_flags = ColdEffects::MASK_ARBITRARY;
-                } else if (oe.mask_flags & ColdEffects::MASK_GRADIENT_BITS) != 0 {
-                    e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
-                        | (oe.mask_flags & ColdEffects::MASK_GRADIENT_BITS);
-                    clear_custom_mask = true;
-                    for layer in 0..7usize {
-                        if (oe.mask_flags & (1u16 << layer)) != 0 {
-                            let fbit = 1u16 << (layer * 2);
-                            let tbit = 1u16 << (layer * 2 + 1);
-                            if (oe.mask_stop_color_set & fbit) != 0 {
-                                e.mask_from_color = oe.mask_from_color;
-                                e.mask_stop_color_set |= fbit;
-                            }
-                            if (oe.mask_stop_color_set & tbit) != 0 {
-                                e.mask_to_color = oe.mask_to_color;
-                                e.mask_stop_color_set |= tbit;
-                            }
-                            if oe.mask_stop_pos[layer][0] != MaskStops::UNSET_POS {
-                                e.mask_stop_pos[layer][0] = oe.mask_stop_pos[layer][0];
-                                if (oe.mask_stop_units & fbit) != 0 { e.mask_stop_units |= fbit; } else { e.mask_stop_units &= !fbit; }
-                            }
-                            if oe.mask_stop_pos[layer][1] != MaskStops::UNSET_POS {
-                                e.mask_stop_pos[layer][1] = oe.mask_stop_pos[layer][1];
-                                if (oe.mask_stop_units & tbit) != 0 { e.mask_stop_units |= tbit; } else { e.mask_stop_units &= !tbit; }
-                            }
+            } else {
+                for d in other_decls.non_pseudo_decls() {
+                    if d.is_base() && !d.is_important() && !d.is_theme_var() {
+                        if !bump_layer {
+                            apply_op_css_cascade_onto_snapshot(
+                                self,
+                                d.op,
+                                d.cascade.prop_order,
+                                eff_dir,
+                            );
+                        } else {
+                            self.apply_op_dir(d.op, eff_dir);
                         }
                     }
                 }
-                if clear_custom_mask {
-                    self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
+                for op in self_imp_ops {
+                    self.apply_op_dir(op, eff_dir);
                 }
-            }
-        }
-
-        if let Some(ofi) = other.cold_filters() {
-            if !ofi.is_empty() {
-                let fi = self.cold.make_mut_filters();
-                let mut clear_custom_filter = false;
-                if ofi.filter_none() {
-                    fi.set_filter_none();
-                    clear_custom_filter = true;
-                } else if (ofi.filter_flags & ColdFilters::HAS_ARBITRARY_FILTER) != 0 {
-                    fi.set_filter_none();
-                    fi.filter_flags = ColdFilters::HAS_ARBITRARY_FILTER;
-                } else {
-                    if let Some(b) = ofi.blur() { fi.set_blur(b); clear_custom_filter = true; }
-                    else if ofi.blur_none() { fi.set_blur_none(); clear_custom_filter = true; }
-                    if let Some(v) = ofi.brightness() { fi.set_brightness(v); clear_custom_filter = true; }
-                    if let Some(v) = ofi.contrast() { fi.set_contrast(v); clear_custom_filter = true; }
-                    if let Some(v) = ofi.grayscale() { fi.set_grayscale(v); clear_custom_filter = true; }
-                    if let Some(v) = ofi.hue_rotate() { fi.set_hue_rotate(v); clear_custom_filter = true; }
-                    if let Some(v) = ofi.invert() { fi.set_invert(v); clear_custom_filter = true; }
-                    if let Some(v) = ofi.saturate() { fi.set_saturate(v); clear_custom_filter = true; }
-                    if let Some(v) = ofi.sepia() { fi.set_sepia(v); clear_custom_filter = true; }
-                    if let Some(p) = ofi.drop_shadow() {
-                        fi.set_drop_shadow(Some(p));
-                        if p == DropShadowPreset::Custom { fi.drop_shadow_custom = ofi.drop_shadow_custom; }
-                        clear_custom_filter = true;
-                    }
-                    if let Some(c) = ofi.drop_shadow_color() { fi.set_drop_shadow_color(Some(c)); }
-                    if ofi.drop_shadow_alpha_q != ColdFilters::ALPHA_UNSET {
-                        fi.drop_shadow_alpha_q = ofi.drop_shadow_alpha_q;
-                    }
-                }
-                if clear_custom_filter
-                    && self.typo.strings_ref().is_some_and(|s| s.has(TextStrSlot::FilterCustom))
-                {
-                    self.typo.make_mut_with_strings().1.clear_slot(TextStrSlot::FilterCustom);
-                }
-
-                let mut clear_custom_backdrop = false;
-                if ofi.backdrop_filter_none() {
-                    fi.set_backdrop_filter_none();
-                    clear_custom_backdrop = true;
-                } else if (ofi.backdrop_flags & ColdFilters::HAS_ARBITRARY_BACKDROP) != 0 {
-                    fi.set_backdrop_filter_none();
-                    fi.backdrop_flags = ColdFilters::HAS_ARBITRARY_BACKDROP;
-                } else {
-                    if let Some(b) = ofi.backdrop_blur() { fi.set_backdrop_blur(b); clear_custom_backdrop = true; }
-                    else if ofi.backdrop_blur_none() { fi.set_backdrop_blur_none(); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_brightness() { fi.set_backdrop_brightness(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_contrast() { fi.set_backdrop_contrast(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_grayscale() { fi.set_backdrop_grayscale(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_hue_rotate() { fi.set_backdrop_hue_rotate(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_invert() { fi.set_backdrop_invert(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_opacity() { fi.set_backdrop_opacity(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_saturate() { fi.set_backdrop_saturate(v); clear_custom_backdrop = true; }
-                    if let Some(v) = ofi.backdrop_sepia() { fi.set_backdrop_sepia(v); clear_custom_backdrop = true; }
-                }
-                if clear_custom_backdrop {
-                    self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
-                }
-            }
-        }
-
-        if let Some(otr) = other.cold_transforms() {
-            if !otr.is_empty() {
-                let tr = self.cold.make_mut_transforms();
-                // Section 10: Tables
-                if let Some(bc) = otr.border_collapse() { tr.set_border_collapse(Some(bc)); }
-                if let Some(tl) = otr.table_layout() { tr.set_table_layout(Some(tl)); }
-                if let Some(cs) = otr.caption_side() { tr.set_caption_side(Some(cs)); }
-                if let Some(sx) = otr.border_spacing_x() { tr.set_border_spacing_x(sx); }
-                if let Some(sy) = otr.border_spacing_y() { tr.set_border_spacing_y(sy); }
-                // Section 12: Transforms & Zoom
-                if let Some(bv) = otr.backface_visibility() { tr.set_backface_visibility(Some(bv)); }
-                if let Some(ts) = otr.transform_style() { tr.set_transform_style(Some(ts)); }
-                if otr.perspective_none() { tr.set_perspective_none(); }
-                else if let Some(p) = otr.perspective() { tr.set_perspective(p); }
-                if let Some(px) = otr.perspective_origin_x() { tr.set_perspective_origin_x(px); }
-                if let Some(py) = otr.perspective_origin_y() { tr.set_perspective_origin_y(py); }
-                if otr.rotate_none() { tr.set_rotate_none(); }
-                else if let Some(r) = otr.rotate() { tr.set_rotate(r); }
-                if otr.scale_none() {
-                    tr.set_scale_none();
-                } else {
-                    if let Some(sx) = otr.scale_x() { tr.set_scale_x(sx); }
-                    if let Some(sy) = otr.scale_y() { tr.set_scale_y(sy); }
-                    if let Some(sz) = otr.scale_z() { tr.set_scale_z(sz); }
-                    if otr.scale_3d() { tr.set_scale_3d(); }
-                }
-                if otr.translate_none() {
-                    tr.set_translate_none();
-                } else {
-                    if let Some(tx) = otr.translate_x() { tr.set_translate_x(tx); }
-                    if let Some(ty) = otr.translate_y() { tr.set_translate_y(ty); }
-                    if let Some(tz) = otr.translate_z() { tr.set_translate_z(tz); }
-                    if otr.translate_3d() { tr.set_translate_3d(); }
-                }
-                let other_sets_origin_xy = otr.origin_x().is_some() || otr.origin_y().is_some();
-                if let Some(ox) = otr.origin_x() { tr.set_origin_x(ox); }
-                if let Some(oy) = otr.origin_y() { tr.set_origin_y(oy); }
-                if let Some(oz) = otr.origin_z() {
-                    tr.set_origin_z(oz);
-                } else if other_sets_origin_xy {
-                    tr.clear_origin_z();
-                }
-                if otr.zoom_normal() { tr.set_zoom_normal(); }
-                else if let Some(z) = otr.zoom() { tr.set_zoom(z); }
-
-                let mut clear_custom_transform = false;
-                if otr.transform_none() {
-                    tr.set_transform_none();
-                    clear_custom_transform = true;
-                } else if (otr.flags2 & ColdTransforms::HAS_ARBITRARY_TRANSFORM) != 0 {
-                    tr.set_transform_none();
-                    tr.flags &= !ColdTransforms::TRANSFORM_NONE;
-                    tr.flags2 |= ColdTransforms::HAS_ARBITRARY_TRANSFORM;
-                } else {
-                    if let Some(rx) = otr.rotate_x() { tr.set_rotate_x(rx); clear_custom_transform = true; }
-                    if let Some(ry) = otr.rotate_y() { tr.set_rotate_y(ry); clear_custom_transform = true; }
-                    if let Some(rz) = otr.rotate_z() { tr.set_rotate_z(rz); clear_custom_transform = true; }
-                    if let Some(kx) = otr.skew_x() { tr.set_skew_x(kx); clear_custom_transform = true; }
-                    if let Some(ky) = otr.skew_y() { tr.set_skew_y(ky); clear_custom_transform = true; }
-                    if otr.transform_gpu() { tr.set_transform_gpu(); clear_custom_transform = true; }
-                    else if otr.transform_cpu() { tr.set_transform_cpu(); clear_custom_transform = true; }
-                }
-                if clear_custom_transform {
-                    self.clear_text_str_slot(TextStrSlot::TransformCustom);
-                }
-            }
-        }
-
-        if let Some(om) = other.cold_motion() {
-            if !om.is_empty() {
-                let m = self.cold.make_mut_motion();
-                if let Some(tp) = om.transition_property() {
-                    m.set_transition_property(Some(tp));
-                    if tp != TransitionProperty::Custom {
-                        self.clear_text_str_slot(TextStrSlot::TransitionPropertyCustom);
-                    }
-                }
-                if let Some(tb) = om.transition_behavior() {
-                    self.cold.make_mut_motion().set_transition_behavior(Some(tb));
-                }
-                if let Some(ms) = om.duration_ms() {
-                    self.cold.make_mut_motion().set_duration_ms(ms);
-                    self.clear_text_str_slot(TextStrSlot::DurationCustom);
-                } else if om.duration_initial() {
-                    self.cold.make_mut_motion().set_duration_initial();
-                    self.clear_text_str_slot(TextStrSlot::DurationCustom);
-                } else if om.duration_is_custom() {
-                    self.cold.make_mut_motion().set_duration_custom();
-                }
-                if let Some(ms) = om.delay_ms() {
-                    self.cold.make_mut_motion().set_delay_ms(ms);
-                    self.clear_text_str_slot(TextStrSlot::DelayCustom);
-                } else if om.delay_is_custom() {
-                    self.cold.make_mut_motion().set_delay_custom();
-                }
-                if let Some(tt) = om.timing() {
-                    match tt {
-                        TransitionTiming::CubicBezier => {
-                            let m = self.cold.make_mut_motion();
-                            m.set_timing_bezier_p1(om.bezier[0], om.bezier[1]);
-                            m.set_timing_bezier_p2(om.bezier[2], om.bezier[3]);
-                            self.clear_text_str_slot(TextStrSlot::EaseCustom);
-                        }
-                        TransitionTiming::Steps => {
-                            if let Some((cnt, pos)) = om.timing_steps() {
-                                self.cold.make_mut_motion().set_timing_steps(cnt, pos);
-                            }
-                            self.clear_text_str_slot(TextStrSlot::EaseCustom);
-                        }
-                        other_tt => {
-                            self.cold.make_mut_motion().set_timing(Some(other_tt));
-                            if other_tt != TransitionTiming::Custom {
-                                self.clear_text_str_slot(TextStrSlot::EaseCustom);
-                            }
-                        }
-                    }
-                }
-                if let Some(anim) = om.animation() {
-                    self.cold.make_mut_motion().set_animation(Some(anim));
-                    if anim != AnimationPreset::Custom {
-                        self.clear_text_str_slot(TextStrSlot::AnimationCustom);
-                    }
-                }
-                if let Some(fill) = om.fill() {
-                    self.cold.make_mut_motion().set_fill(Some(fill));
-                }
-                if let Some(stroke) = om.stroke() {
-                    self.cold.make_mut_motion().set_stroke(Some(stroke));
-                }
-                if let Some(sw) = om.stroke_width() {
-                    self.cold
-                        .make_mut_motion()
-                        .set_stroke_width(sw, om.stroke_width_is_px());
-                }
-                if let Some(fca) = om.forced_color_adjust() {
-                    self.cold
-                        .make_mut_motion()
-                        .set_forced_color_adjust(Some(fca));
-                }
-                if let Some(sr) = om.sr_only_opt() {
-                    self.cold.make_mut_motion().set_sr_only(Some(sr));
-                }
-            }
-        }
-
-        if let Some(oia) = other.cold_interactivity() {
-            if !oia.is_empty() {
-                if let Some(ac) = oia.accent_color() {
-                    self.cold.make_mut_interactivity().set_accent_color(Some(ac));
-                    if ac != AccentColor::Custom {
-                        self.clear_text_str_slot(TextStrSlot::AccentColorCustom);
-                    }
-                }
-                if let Some(ap) = oia.appearance() {
-                    self.cold.make_mut_interactivity().set_appearance(Some(ap));
-                }
-                if let Some(cc) = oia.caret_color() {
-                    self.cold.make_mut_interactivity().set_caret_color(Some(cc));
-                    if cc != CaretColor::Custom {
-                        self.clear_text_str_slot(TextStrSlot::CaretColorCustom);
-                    }
-                }
-                if let Some(cs) = oia.color_scheme() {
-                    self.cold.make_mut_interactivity().set_color_scheme(Some(cs));
-                }
-                if let Some(cur) = oia.cursor() {
-                    self.cold.make_mut_interactivity().set_cursor(Some(cur));
-                    if cur != Cursor::Custom {
-                        self.clear_text_str_slot(TextStrSlot::CursorCustom);
-                    }
-                }
-                if let Some(fs) = oia.field_sizing() {
-                    self.cold.make_mut_interactivity().set_field_sizing(Some(fs));
-                }
-                if let Some(pe) = oia.pointer_events() {
-                    self.cold.make_mut_interactivity().set_pointer_events(Some(pe));
-                }
-                if let Some(r) = oia.resize() {
-                    self.cold.make_mut_interactivity().set_resize(Some(r));
-                }
-                if let Some(sb) = oia.scroll_behavior() {
-                    self.cold.make_mut_interactivity().set_scroll_behavior(Some(sb));
-                }
-                if let Some(thumb) = oia.scrollbar_thumb() {
-                    if thumb == ScrollbarColorPart::Auto && oia.scrollbar_track().is_none() {
-                        self.cold.make_mut_interactivity().set_scrollbar_color_auto();
-                        self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
-                    } else if thumb == ScrollbarColorPart::Custom {
-                        let ia = self.cold.make_mut_interactivity();
-                        ia.set_scrollbar_thumb(Some(ScrollbarColorPart::Custom));
-                        ia.set_scrollbar_track(None);
-                    } else {
-                        self.cold.make_mut_interactivity().set_scrollbar_thumb(Some(thumb));
-                        self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
-                    }
-                }
-                if let Some(track) = oia.scrollbar_track() {
-                    let ia = self.cold.make_mut_interactivity();
-                    if ia.scrollbar_thumb() == Some(ScrollbarColorPart::Custom)
-                        || ia.scrollbar_thumb() == Some(ScrollbarColorPart::Auto)
-                    {
-                        ia.set_scrollbar_thumb(None);
-                    }
-                    ia.set_scrollbar_track(Some(track));
-                    self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
-                }
-                if let Some(sw) = oia.scrollbar_width() {
-                    self.cold.make_mut_interactivity().set_scrollbar_width(Some(sw));
-                }
-                if let Some(sg) = oia.scrollbar_gutter() {
-                    self.cold.make_mut_interactivity().set_scrollbar_gutter(Some(sg));
-                }
-                for (idx, px) in oia.scroll_margin_px().into_iter().enumerate() {
-                    if let Some(px) = px {
-                        self.cold.make_mut_interactivity().set_scroll_margin(1u8 << idx, px);
-                    }
-                }
-                for (idx, px) in oia.scroll_padding_px().into_iter().enumerate() {
-                    if let Some(px) = px {
-                        self.cold.make_mut_interactivity().set_scroll_padding(1u8 << idx, px);
-                    }
-                }
-                if let Some(a) = oia.scroll_snap_align() {
-                    self.cold.make_mut_interactivity().set_scroll_snap_align(Some(a));
-                }
-                if let Some(s) = oia.scroll_snap_stop() {
-                    self.cold.make_mut_interactivity().set_scroll_snap_stop(Some(s));
-                }
-                if let Some(t) = oia.scroll_snap_type() {
-                    self.cold.make_mut_interactivity().set_scroll_snap_type(Some(t));
-                }
-                if let Some(st) = oia.scroll_snap_strictness() {
-                    self.cold.make_mut_interactivity().set_scroll_snap_strictness(Some(st));
-                }
-                let ta = oia.touch_action();
-                if !ta.is_empty() {
-                    self.cold.make_mut_interactivity().apply_touch_action(ta);
-                }
-                if let Some(us) = oia.user_select() {
-                    self.cold.make_mut_interactivity().set_user_select(Some(us));
-                }
-                if let Some(wc) = oia.will_change() {
-                    self.cold.make_mut_interactivity().set_will_change(Some(wc));
-                    if wc != WillChange::Custom {
-                        self.clear_text_str_slot(TextStrSlot::WillChangeCustom);
-                    }
-                }
-            }
-        }
-
-        if let Some(ot) = other.typo() {
-            let t = self.typo.make_mut();
-            if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
-            if ot.font_smoothing.is_some() { t.font_smoothing = ot.font_smoothing; }
-            if ot.font_stretch.is_some() { t.font_stretch = ot.font_stretch; }
-            if !ot.font_variant_numeric.is_empty() {
-                t.font_variant_numeric = t.font_variant_numeric.merge(ot.font_variant_numeric);
-            }
-            if ot.letter_spacing.is_some() { t.letter_spacing = ot.letter_spacing; }
-            if ot.line_clamp.is_some() { t.line_clamp = ot.line_clamp; }
-            if ot.list_style_type.is_some() { t.list_style_type = ot.list_style_type; }
-            if ot.list_style_position.is_some() { t.list_style_position = ot.list_style_position; }
-            if ot.list_style_image.is_some() { t.list_style_image = ot.list_style_image; }
-            if ot.text_color_keyword.is_some() {
-                t.text_color_keyword = ot.text_color_keyword;
-                self.hot.flags.set_has_text_color(false);
-            }
-            if !ot.decoration_line.is_empty() {
-                t.decoration_line = t.decoration_line.apply(ot.decoration_line);
-            }
-            if ot.decoration_color.is_some() { t.decoration_color = ot.decoration_color; }
-            if ot.decoration_style.is_some() { t.decoration_style = ot.decoration_style; }
-            if ot.decoration_thickness.is_some() { t.decoration_thickness = ot.decoration_thickness; }
-            if ot.underline_offset.is_some() { t.underline_offset = ot.underline_offset; }
-            if ot.text_transform.is_some() { t.text_transform = ot.text_transform; }
-            if let Some(to) = ot.text_overflow {
-                t.text_overflow = Some(to);
-                if to == TextOverflow::Clip {
-                    self.hot.flags.set_truncate(false);
-                }
-            }
-            if ot.text_wrap.is_some() { t.text_wrap = ot.text_wrap; }
-            if ot.text_indent.is_some() { t.text_indent = ot.text_indent; }
-            if ot.tab_size.is_some() { t.tab_size = ot.tab_size; }
-            if ot.vertical_align.is_some() { t.vertical_align = ot.vertical_align; }
-            if ot.word_break.is_some() { t.word_break = ot.word_break; }
-            if ot.overflow_wrap.is_some() { t.overflow_wrap = ot.overflow_wrap; }
-            if ot.hyphens.is_some() { t.hyphens = ot.hyphens; }
-            if ot.content.is_some() { t.content = ot.content; }
-        }
-
-        if let Some(os) = other.text_strings() {
-            if !os.is_empty() {
-                let (_, s) = self.typo.make_mut_with_strings();
-                for slot in TextStrSlot::ALL {
-                    if let Some(val) = os.get(slot) {
-                        s.set(slot, val);
-                        if slot == TextStrSlot::FontFamilyCustom {
-                            self.hot.flags.set_font_family(None);
+                for d in other_decls.non_pseudo_decls() {
+                    if d.is_base() && d.is_important() && !d.is_theme_var() {
+                        if !bump_layer {
+                            apply_op_css_cascade_onto_snapshot(
+                                self,
+                                d.op,
+                                d.cascade.prop_order,
+                                eff_dir,
+                            );
+                        } else {
+                            self.apply_op_dir(d.op, eff_dir);
                         }
                     }
                 }
             }
+        } else {
+            self.decls.merge_from(other_decls, bump_layer);
+            super::resolve::evaluate_base_from_decls(self, eff_dir);
         }
 
-        if self.variants.has_theme_bindings() {
-            clear_shadowed_base_bindings_for_mix(&mut self.variants, &other);
+        if keep_rtl {
+            self.decls.set_resolved_rtl(true);
         }
-        self.variants.merge_variants(other.variants());
-        self.variants.merge_extended(other.extended_variants());
-        self.variants.extend_theme_bindings(other.theme_bindings());
-        if other.selector_markers().container_type != ContainerType::None
-            && other
-                .cold()
-                .is_none_or(|oc| oc.container_type_override() == ContainerType::None)
-            && self
-                .cold
-                .as_ref()
-                .is_some_and(|c| c.container_type_override() != ContainerType::None)
-        {
-            self.cold
-                .make_mut()
-                .set_container_type_override(ContainerType::None);
-        }
-        self.variants.merge_markers(other.selector_markers());
         self.recompute_features();
+    }
+
+    /// Batch-merges a slice of styles in left-to-right caller-override order (`tailwind-merge`
+    /// semantics identical to folding [`Self::mix_in_place`]), appending all declarations first
+    /// and running canonical sort, O(D) compaction, base evaluation, and feature recomputation
+    /// **once** instead of `styles.len()` times.
+    pub fn merge_all(styles: &[StyleRef<'_>]) -> Self {
+        if styles.is_empty() {
+            return Self::EMPTY;
+        }
+        let mut keep_rtl = false;
+        let mut any_snapshot_only = false;
+        let mut non_empty_count: usize = 0;
+        let mut first_non_empty: usize = 0;
+        let mut total_decls: usize = 0;
+
+        for (i, sr) in styles.iter().enumerate() {
+            if sr.rtl_flipped() {
+                keep_rtl = true;
+            }
+            let has_snapshot = hot_has_props(sr.hot()) || sr.has_any_cold() || sr.has_any_typo();
+            let decls_empty = sr.decls().is_empty() && sr.selector_markers().is_empty();
+            let is_snapshot_only = sr.has_unbacked_snapshot()
+                || (sr.non_pseudo_decls().is_empty() && has_snapshot);
+            if is_snapshot_only {
+                any_snapshot_only = true;
+                break;
+            }
+            if !decls_empty {
+                if non_empty_count == 0 {
+                    first_non_empty = i;
+                }
+                non_empty_count += 1;
+                total_decls += sr.decls().len();
+            }
+        }
+
+        if any_snapshot_only {
+            let mut out = Self::EMPTY;
+            for sr in styles {
+                out.merge_in_place_inner(borrow_style_ref(sr), true);
+            }
+            return out;
+        }
+
+        if non_empty_count == 0 {
+            let mut out = Self::EMPTY;
+            if keep_rtl {
+                out.decls.set_resolved_rtl(true);
+            }
+            return out;
+        }
+
+        if non_empty_count == 1 {
+            let mut out = styles[first_non_empty].clone().into_owned();
+            if keep_rtl && !out.decls.resolved_rtl() {
+                out.decls.set_resolved_rtl(true);
+                super::resolve::evaluate_base_from_decls(&mut out, IssDirection::Rtl);
+                out.recompute_features();
+            }
+            return out;
+        }
+
+        let first = &styles[first_non_empty];
+        let mut set = OwnedDeclSet {
+            decls: Vec::with_capacity(total_decls),
+            chains: first.chains().to_vec(),
+            theme_vars: first.theme_vars().to_vec(),
+            markers: *first.selector_markers(),
+            max_layer: style_ref_max_layer(first),
+            next_source_order: style_ref_next_source_order(first),
+            first_pseudo: 0,
+            variant_key_union: 0,
+            decl_flags: 0,
+            resolved_rtl: keep_rtl,
+            has_unbacked_snapshot: false,
+        };
+        set.decls.extend_from_slice(first.decls());
+
+        for sr in &styles[(first_non_empty + 1)..] {
+            let decls = sr.decls();
+            let markers = sr.selector_markers();
+            if decls.is_empty() && markers.is_empty() {
+                continue;
+            }
+            set.append_from_raw(
+                decls,
+                sr.chains(),
+                sr.theme_vars(),
+                markers,
+                style_ref_max_layer(sr),
+                true,
+            );
+        }
+
+        set.sort_canonical();
+        set.compact_exact_single_slots();
+
+        let eff_dir = if keep_rtl {
+            IssDirection::Rtl
+        } else {
+            IssDirection::Ltr
+        };
+        let mut out = Self::EMPTY;
+        out.decls = DeclStorage::Owned(Box::new(set));
+        super::resolve::evaluate_base_from_decls(&mut out, eff_dir);
+        out.recompute_features();
+        out
     }
 
     /// Alias for [`Self::mix`].
@@ -810,5 +624,144 @@ impl IssStyle {
     pub fn merge<'a>(self, other: impl Into<StyleRef<'a>>) -> Self {
         self.mix(other)
     }
+}
 
+/// Applies an incoming base op onto an unbacked snapshot style under CSS cascade (`bump_layer == false`),
+/// ensuring lower-precedence shorthands (e.g. `p-6`, `px-4`, `size-4`, `gap-4`, `overflow-hidden`)
+/// fill unset sides/axes without clobbering more specific longhands already materialized on `dst`.
+fn apply_op_css_cascade_onto_snapshot(
+    dst: &mut IssStyle,
+    op: StyleOp,
+    prop_order: PropertyOrder,
+    eff_dir: IssDirection,
+) {
+    #[inline]
+    fn narrow_mask(req_mask: u8, existing_set_mask: u8) -> u8 {
+        let overlap = existing_set_mask & req_mask;
+        // If only a strict subset of `req_mask` is set on `dst`, those sides came from a more
+        // specific axis/side longhand (e.g. `px-4` or `pl-2`), so the shorthand only fills the rest.
+        if overlap != 0 && overlap != req_mask {
+            req_mask & !overlap
+        } else {
+            req_mask
+        }
+    }
+
+    #[inline]
+    fn opt_f32_mask(arr: [OptF32; 4]) -> u8 {
+        let mut m = 0u8;
+        if arr[0].is_some() { m |= 1; }
+        if arr[1].is_some() { m |= 2; }
+        if arr[2].is_some() { m |= 4; }
+        if arr[3].is_some() { m |= 8; }
+        m
+    }
+
+    match op {
+        StyleOp::Pad { mask, px } => {
+            let eff = narrow_mask(mask, opt_f32_mask(dst.hot.pad));
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::Pad { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::PadLogical { mask, px } => {
+            let phys = logical_side_mask_to_phys(mask, eff_dir);
+            let eff = narrow_mask(phys, opt_f32_mask(dst.hot.pad));
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::Pad { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::Margin { mask, px } => {
+            let existing = opt_f32_mask(dst.hot.margin) | dst.hot.flags.margin_auto_mask();
+            let eff = narrow_mask(mask, existing);
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::Margin { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::MarginAuto(mask) => {
+            let existing = opt_f32_mask(dst.hot.margin) | dst.hot.flags.margin_auto_mask();
+            let eff = narrow_mask(mask, existing);
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::MarginAuto(eff), eff_dir);
+            }
+        }
+        StyleOp::MarginLogical { mask, px } => {
+            let phys = logical_side_mask_to_phys(mask, eff_dir);
+            let existing = opt_f32_mask(dst.hot.margin) | dst.hot.flags.margin_auto_mask();
+            let eff = narrow_mask(phys, existing);
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::Margin { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::MarginAutoLogical(mask) => {
+            let phys = logical_side_mask_to_phys(mask, eff_dir);
+            let existing = opt_f32_mask(dst.hot.margin) | dst.hot.flags.margin_auto_mask();
+            let eff = narrow_mask(phys, existing);
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::MarginAuto(eff), eff_dir);
+            }
+        }
+        StyleOp::BorderWidth { mask, px } => {
+            let eff = narrow_mask(mask, opt_f32_mask(dst.hot.border_width));
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::BorderWidth { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::BorderWidthLogical { mask, px } => {
+            let phys = logical_side_mask_to_phys(mask, eff_dir);
+            let eff = narrow_mask(phys, opt_f32_mask(dst.hot.border_width));
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::BorderWidth { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::BorderRadius { mask, px } => {
+            let eff = narrow_mask(mask, opt_f32_mask(dst.hot.border_radius));
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::BorderRadius { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::Gap { mask, px } => {
+            let mut existing = 0u8;
+            if dst.hot.gap[0].is_some() { existing |= 1; }
+            if dst.hot.gap[1].is_some() { existing |= 2; }
+            let eff = narrow_mask(mask, existing);
+            if eff != 0 {
+                dst.apply_op_dir(StyleOp::Gap { mask: eff, px }, eff_dir);
+            }
+        }
+        StyleOp::OverflowX(_) if prop_order == PropertyOrder::OVERFLOW_ALL => {
+            if dst.hot.flags.overflow_x().is_none() || dst.hot.flags.overflow_y().is_some() {
+                dst.apply_op_dir(op, eff_dir);
+            }
+        }
+        StyleOp::OverflowY(_) if prop_order == PropertyOrder::OVERFLOW_ALL => {
+            if dst.hot.flags.overflow_y().is_none() || dst.hot.flags.overflow_x().is_some() {
+                dst.apply_op_dir(op, eff_dir);
+            }
+        }
+        StyleOp::Width(_) if prop_order == PropertyOrder::SIZE_SHORTHAND => {
+            if dst.hot.width.is_none() || dst.hot.height.is_some() {
+                dst.apply_op_dir(op, eff_dir);
+            }
+        }
+        StyleOp::Height(_) if prop_order == PropertyOrder::SIZE_SHORTHAND => {
+            if dst.hot.height.is_none() || dst.hot.width.is_some() {
+                dst.apply_op_dir(op, eff_dir);
+            }
+        }
+        _ => dst.apply_op_dir(op, eff_dir),
+    }
+}
+
+#[inline]
+fn logical_side_mask_to_phys(mask: u8, dir: IssDirection) -> u8 {
+    let mut phys = 0u8;
+    // bit 0 = inline-start, bit 1 = inline-end
+    if (mask & 0b01) != 0 {
+        phys |= if dir.is_rtl() { 0b0010 } else { 0b1000 };
+    }
+    if (mask & 0b10) != 0 {
+        phys |= if dir.is_rtl() { 0b1000 } else { 0b0010 };
+    }
+    phys
 }

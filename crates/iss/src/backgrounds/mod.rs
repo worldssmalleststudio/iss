@@ -5,7 +5,7 @@ mod color_interp;
 mod raster;
 mod url_image;
 
-pub(crate) use color_interp::sample_bg_gradient_color;
+pub(crate) use color_interp::{lerp_color_css4, sample_bg_gradient_color};
 pub(crate) use url_image::{load_url_image_cached, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
@@ -20,15 +20,16 @@ use iced::{Background, Color, Gradient, Padding, Radians, Rectangle, Shadow};
 
 use iss_core::{
     BgAttachment, BgBlendMode, BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
-    ColdBackground, GradientDirection, GradientInterp, IssColor,
+    ColdBackground, GradientDirection, GradientInterp, IssColor, ResolvedCorners,
 };
 
 use crate::decorators::corners_to_radius;
 use crate::effects::{f32_q, fnv1a_u64};
-use color_interp::build_stop_list;
+use color_interp::{build_stop_list, has_wide_gamut_stop};
 use raster::rasterize_gradient_rgba;
 
 const MAX_BG_CACHE_ENTRIES: usize = 64;
+const MAX_BG_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct BgCacheKey {
@@ -46,10 +47,49 @@ struct BgCacheKey {
 struct CachedBgEntry {
     key: BgCacheKey,
     handle: widget_image::Handle,
+    byte_size: usize,
+}
+
+struct BgRasterCache {
+    entries: Vec<CachedBgEntry>,
+    total_bytes: usize,
+}
+
+impl BgRasterCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn get(&mut self, key: BgCacheKey) -> Option<widget_image::Handle> {
+        let pos = self.entries.iter().position(|e| e.key == key)?;
+        let last = self.entries.len() - 1;
+        if pos != last {
+            self.entries[pos..].rotate_left(1);
+        }
+        Some(self.entries[last].handle.clone())
+    }
+
+    fn insert(&mut self, entry: CachedBgEntry) {
+        if entry.byte_size > MAX_BG_CACHE_BYTES {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= MAX_BG_CACHE_ENTRIES
+                || self.total_bytes.saturating_add(entry.byte_size) > MAX_BG_CACHE_BYTES)
+        {
+            let evicted = self.entries.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(entry.byte_size);
+        self.entries.push(entry);
+    }
 }
 
 thread_local! {
-    static BG_RASTER_CACHE: RefCell<Vec<CachedBgEntry>> = const { RefCell::new(Vec::new()) };
+    static BG_RASTER_CACHE: RefCell<BgRasterCache> = const { RefCell::new(BgRasterCache::new()) };
 }
 
 pub(crate) fn hash_cold_bg(b: &ColdBackground) -> u64 {
@@ -113,6 +153,8 @@ pub(crate) fn hash_cold_bg(b: &ColdBackground) -> u64 {
     push_f32(&mut h, b.via_pos.unwrap_or(-1.0));
     push_color(&mut h, b.to_color());
     push_f32(&mut h, b.to_pos.unwrap_or(-1.0));
+    push_u8(&mut h, b.stop_keywords);
+    push_u8(&mut h, b.color_keyword.map_or(0, |v| v as u8 + 1));
     h
 }
 
@@ -120,9 +162,9 @@ pub(crate) fn hash_cold_bg(b: &ColdBackground) -> u64 {
 #[inline]
 fn inset_rect_and_radii(
     bounds: Rectangle,
-    radii: [f32; 4],
+    radii: ResolvedCorners,
     inset: [f32; 4],
-) -> (Rectangle, [f32; 4]) {
+) -> (Rectangle, ResolvedCorners) {
     let [t, r, b, l] = inset;
     let rect = Rectangle {
         x: bounds.x + l,
@@ -130,24 +172,19 @@ fn inset_rect_and_radii(
         width: (bounds.width - l - r).max(0.0),
         height: (bounds.height - t - b).max(0.0),
     };
-    let out_r = [
-        (radii[0] - t.max(l)).max(0.0),
-        (radii[1] - t.max(r)).max(0.0),
-        (radii[2] - b.max(r)).max(0.0),
-        (radii[3] - b.max(l)).max(0.0),
-    ];
+    let out_r = radii.inset_edges(t, r, b, l);
     (rect, out_r)
 }
 
 #[inline]
 fn box_for_area(
     bounds: Rectangle,
-    radii: [f32; 4],
+    radii: ResolvedCorners,
     border_widths: [f32; 4],
     user_pad: Padding,
     is_padding: bool,
     is_content: bool,
-) -> (Rectangle, [f32; 4]) {
+) -> (Rectangle, ResolvedCorners) {
     if is_content {
         let inset = [
             border_widths[0] + user_pad.top,
@@ -174,8 +211,9 @@ pub(crate) fn draw_background<Renderer>(
     own_scroll: Option<crate::snap_scroll::ScrollContext>,
     border_widths: [f32; 4],
     user_pad: Padding,
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
     bg_color: Option<Color>,
+    current_color: Color,
     shadow: Shadow,
     cold_bg: Option<&ColdBackground>,
     bg_arbitrary_image: Option<&str>,
@@ -189,7 +227,9 @@ pub(crate) fn draw_background<Renderer>(
     let blend_mode = bg_blend.filter(|&m| m != BgBlendMode::Normal);
     let has_grad = cold_bg.is_some_and(ColdBackground::has_gradient);
     let has_url_img = bg_arbitrary_image.is_some();
+    let url_img_ready = bg_arbitrary_image.is_some_and(|raw| url_image::load_url_image_cached(raw).is_some());
     let blend_solid_with_grad = blend_mode.is_some() && bg_color.is_some() && has_grad;
+    let blend_solid_with_url = blend_mode.is_some() && bg_color.is_some() && url_img_ready;
 
     // Shadow is always cast from the border box regardless of background-clip.
     if has_shadow {
@@ -244,8 +284,8 @@ pub(crate) fn draw_background<Renderer>(
     }
 
     // Solid background-color layer (underneath background-image per CSS spec).
-    // When `bg-blend-*` blends a gradient over `bg_color`, both layers are composited together below.
-    if !blend_solid_with_grad {
+    // When `bg-blend-*` blends a gradient or URL image over `bg_color`, both layers are composited together below.
+    if !blend_solid_with_grad && !blend_solid_with_url {
         if let Some(color) = bg_color {
             if color.a > 0.0 {
                 renderer.fill_quad(
@@ -320,6 +360,7 @@ pub(crate) fn draw_background<Renderer>(
     }
 
     if let Some(raw_img) = bg_arbitrary_image {
+        let url_blend_base = bg_color.zip(blend_mode);
         if url_image::draw_url_background(
             renderer,
             raw_img,
@@ -327,6 +368,7 @@ pub(crate) fn draw_background<Renderer>(
             clip_rect,
             clip_radii,
             origin_rect,
+            url_blend_base,
             opacity,
         ) {
             return;
@@ -342,7 +384,9 @@ pub(crate) fn draw_background<Renderer>(
 
     // Fast path: cardinal linear gradient filling the exact clip box with no tiling/offset/blending.
     if !blend_solid_with_grad {
-        if let Some(linear) = try_native_cardinal_linear(cb, clip_rect, origin_rect, opacity) {
+        if let Some(linear) =
+            try_native_cardinal_linear(cb, clip_rect, origin_rect, current_color, opacity)
+        {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: clip_rect,
@@ -367,7 +411,17 @@ pub(crate) fn draw_background<Renderer>(
     };
 
     // Full analytical rasterized path with bounded thread-local handle cache.
-    let handle = get_or_rasterize_bg(cb, clip_rect, clip_radii, origin_rect, blend_base, opacity);
+    let Some(handle) = get_or_rasterize_bg(
+        cb,
+        clip_rect,
+        clip_radii,
+        origin_rect,
+        current_color,
+        blend_base,
+        opacity,
+    ) else {
+        return;
+    };
     let snapped_x = clip_rect.x.round();
     let snapped_y = clip_rect.y.round();
     let snapped_w = (clip_rect.x + clip_rect.width).round() - snapped_x;
@@ -399,6 +453,7 @@ fn try_native_cardinal_linear(
     cb: &ColdBackground,
     clip_rect: Rectangle,
     origin_rect: Rectangle,
+    current_color: Color,
     opacity: f32,
 ) -> Option<Linear> {
     if !rects_match(clip_rect, origin_rect) {
@@ -447,7 +502,10 @@ fn try_native_cardinal_linear(
         _ => return None,
     };
 
-    let (stops, stop_len) = build_stop_list(cb);
+    let (stops, stop_len) = build_stop_list(cb, current_color);
+    if has_wide_gamut_stop(&stops[..stop_len]) {
+        return None;
+    }
     let mut linear = Linear::new(Radians(deg.to_radians()));
     for &(pos, rgba) in &stops[..stop_len] {
         let a = (rgba[3] * opacity).clamp(0.0, 1.0);
@@ -456,20 +514,37 @@ fn try_native_cardinal_linear(
     Some(linear)
 }
 
+const MAX_RASTER_DIM: u32 = 4096;
+
 fn get_or_rasterize_bg(
     cb: &ColdBackground,
     clip_rect: Rectangle,
-    clip_radii: [f32; 4],
+    clip_radii: ResolvedCorners,
     origin_rect: Rectangle,
+    current_color: Color,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
-) -> widget_image::Handle {
-    let w = clip_rect.width.round().max(1.0) as u32;
-    let h = clip_rect.height.round().max(1.0) as u32;
+) -> Option<widget_image::Handle> {
+    if !clip_rect.width.is_finite()
+        || !clip_rect.height.is_finite()
+        || clip_rect.width <= 0.0
+        || clip_rect.height <= 0.0
+    {
+        return None;
+    }
+    let w = clip_rect.width.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let h = clip_rect.height.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let _ = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
     let origin_off_x = origin_rect.x - clip_rect.x;
     let origin_off_y = origin_rect.y - clip_rect.y;
 
     let mut spec_hash = hash_cold_bg(cb);
+    if cb.stop_keywords != 0 {
+        fnv1a_u64(&mut spec_hash, &f32_q(current_color.r).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(current_color.g).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(current_color.b).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(current_color.a).to_le_bytes());
+    }
     if let Some((bc, bm)) = blend_base {
         fnv1a_u64(&mut spec_hash, &[1, bm as u8]);
         fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
@@ -478,14 +553,15 @@ fn get_or_rasterize_bg(
         fnv1a_u64(&mut spec_hash, &f32_q(bc.a).to_le_bytes());
     }
 
+    let clip_radii_arr = clip_radii.to_array();
     let key = BgCacheKey {
         w,
         h,
         clip_radii_bits: [
-            f32_q(clip_radii[0]),
-            f32_q(clip_radii[1]),
-            f32_q(clip_radii[2]),
-            f32_q(clip_radii[3]),
+            f32_q(clip_radii_arr[0]),
+            f32_q(clip_radii_arr[1]),
+            f32_q(clip_radii_arr[2]),
+            f32_q(clip_radii_arr[3]),
         ],
         origin_off_x_bits: f32_q(origin_off_x),
         origin_off_y_bits: f32_q(origin_off_y),
@@ -497,12 +573,8 @@ fn get_or_rasterize_bg(
 
     BG_RASTER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(pos) = cache.iter().position(|e| e.key == key) {
-            let last = cache.len() - 1;
-            if pos != last {
-                cache[pos..].rotate_left(1);
-            }
-            return cache[last].handle.clone();
+        if let Some(handle) = cache.get(key) {
+            return Some(handle);
         }
         let pixels = rasterize_gradient_rgba(
             cb,
@@ -513,17 +585,17 @@ fn get_or_rasterize_bg(
             origin_off_y,
             origin_rect.width.max(1.0),
             origin_rect.height.max(1.0),
+            current_color,
             blend_base,
             opacity,
         );
+        let byte_size = pixels.len();
         let handle = widget_image::Handle::from_rgba(w, h, pixels);
-        if cache.len() >= MAX_BG_CACHE_ENTRIES {
-            cache.remove(0);
-        }
-        cache.push(CachedBgEntry {
+        cache.insert(CachedBgEntry {
             key,
             handle: handle.clone(),
+            byte_size,
         });
-        handle
+        Some(handle)
     })
 }

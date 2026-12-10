@@ -11,9 +11,10 @@ use iced::widget::text;
 use iced::{Color, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
-    ColdBackground, ColdEffects, DecorationColor, FontSmoothing, ForcedColorAdjust, Hyphens,
-    LetterSpacing, LineHeight, OverflowWrap, TextAlign, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
+    AuthoredCorners, ColdBackground, ColdEffects, DecorationColor, FontSmoothing,
+    ForcedColorAdjust, Hyphens, IssLength, LetterSpacing, LineHeight, OverflowWrap, TextAlign,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+    TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
 };
 
 use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
@@ -235,6 +236,8 @@ impl TextStylePropsKey {
 #[derive(Debug, Clone)]
 pub(super) struct TextConfig<'a> {
     pub(super) content: Cow<'a, str>,
+    pub(super) style_width: Option<IssLength>,
+    pub(super) style_height: Option<IssLength>,
     pub(super) width: Length,
     pub(super) fast_width: Length,
     pub(super) height: Length,
@@ -261,8 +264,7 @@ pub(super) struct TextConfig<'a> {
     pub(super) underline_offset: TextUnderlineOffset,
     pub(super) clip_overflow: bool,
     pub(super) fast_wrapping: text::Wrapping,
-    pub(super) force_extended: bool,
-    pub(super) bg_clip_gradient: Option<ColdBackground>,
+    pub(super) bg_clip_gradient: Option<Box<ColdBackground>>,
     pub(super) text_shadow_effects: Option<Box<ColdEffects>>,
     pub(super) has_text_shadow_prop: bool,
     pub(super) opacity: f32,
@@ -272,9 +274,10 @@ pub(super) struct TextConfig<'a> {
     pub(super) font_smoothing: Option<FontSmoothing>,
     pub(super) font_features: ParsedFontFeatures,
     pub(super) forced_color_adjust: Option<ForcedColorAdjust>,
+    pub(super) sr_only: bool,
 }
 
-pub(super) type SpanBgBox = (Color, [f32; 4], [f32; 4], f32, f32);
+pub(super) type SpanBgBox = (Color, [f32; 4], AuthoredCorners, f32, f32);
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) enum SpanExtra {
@@ -306,7 +309,7 @@ pub(super) struct PlacedDropCap<P: Paragraph> {
     pub(super) box_rect: Rectangle,
     pub(super) color: Option<Color>,
     pub(super) bg: Option<Color>,
-    pub(super) radius: [f32; 4],
+    pub(super) radius: AuthoredCorners,
 }
 
 pub(super) struct MeasuredLine<P: Paragraph> {
@@ -416,11 +419,27 @@ impl<P: Paragraph> IssTextState<P> {
     }
 }
 
+#[inline]
+fn resolve_text_axis_len(opt: Option<IssLength>, base: Length, avail: f32) -> Length {
+    if !avail.is_finite() {
+        return base;
+    }
+    match opt {
+        Some(IssLength::Fraction(n, d)) if d > 0 => {
+            Length::Fixed((avail * (f32::from(n) / f32::from(d))).max(0.0))
+        }
+        Some(IssLength::Percent(p)) => Length::Fixed((avail * (p / 100.0)).max(0.0)),
+        Some(IssLength::CalcLinear(p, x)) => {
+            Length::Fixed(IssLength::eval_calc_linear(p, x, avail).max(0.0))
+        }
+        _ => base,
+    }
+}
+
 impl<'a> TextConfig<'a> {
     #[inline]
     pub(super) fn can_use_native_paragraph(&self, inside_indent: f32) -> bool {
-        !self.force_extended
-            && !self.decoration_line.has_any_line()
+        !self.decoration_line.has_any_line()
             && self.letter_spacing.is_none()
             && !self.tabular_nums
             && !self.font_features.has_custom_span_shaping()
@@ -455,8 +474,8 @@ impl<'a> TextConfig<'a> {
         let resolved_font = self.font_override.resolve(renderer.default_font());
 
         if self.can_use_native_paragraph(inside_indent) {
-            let eff_w = self.fast_width;
-            let eff_h = self.height;
+            let eff_w = resolve_text_axis_len(self.style_width, self.fast_width, limits.max().width);
+            let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
             let iced_lh = match (self.line_height, self.font_size) {
                 (Some(LineHeight::Relative(r)), Some(sz)) => {
                     adv_text::LineHeight::Absolute(Pixels((sz * r).round()))
@@ -521,13 +540,7 @@ impl<'a> TextConfig<'a> {
                     state.alt_key = state.cached_key.take();
                     state.alt_hash = state.cached_hash;
                 }
-                let shaping = if !self.font_features.is_empty()
-                    || (rtl && !self.content.is_ascii())
-                {
-                    adv_text::Shaping::Advanced
-                } else {
-                    adv_text::Shaping::Auto
-                };
+                let shaping = adv_text::Shaping::Advanced;
                 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let raw_buf = if self.font_smoothing.is_some() || !self.font_features.is_empty() {
                     Some(shape_raw_text_buffer(
@@ -587,7 +600,9 @@ impl<'a> TextConfig<'a> {
             });
         }
 
-        let limits = limits.width(self.width).height(self.height);
+        let eff_w = resolve_text_axis_len(self.style_width, self.width, limits.max().width);
+        let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
+        let limits = limits.width(eff_w).height(eff_h);
         let max_w = limits.max().width;
         let font_sz = self
             .font_size
@@ -607,7 +622,7 @@ impl<'a> TextConfig<'a> {
         );
         if state.native_para.is_none() && state.matches_key(&self.content, props) {
             state.cached_rtl = rtl;
-            let resolved = limits.resolve(self.width, self.height, state.total_size);
+            let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
         }
         // Check secondary 2-slot extended cache (probe vs final) before re-wrapping.
@@ -628,7 +643,7 @@ impl<'a> TextConfig<'a> {
                 state.raw_buffer = None;
             }
             state.cached_rtl = rtl;
-            let resolved = limits.resolve(self.width, self.height, state.total_size);
+            let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
         }
         // Demote current extended primary slot into alt slot before re-wrapping.
@@ -692,6 +707,7 @@ impl<'a> TextConfig<'a> {
                 self.white_space,
                 WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
             ),
+            break_spaces: matches!(self.white_space, WhiteSpace::BreakSpaces),
             font: resolved_font,
             size: font_sz,
             line_height: iced_lh,
@@ -860,17 +876,42 @@ impl<'a> TextConfig<'a> {
                     p_indent,
                     &fl_wrap_cfg,
                 );
-                let first_line_words = fl_wrapped
-                    .first()
-                    .map_or(0, |(t, _, _)| t.split_whitespace().count());
-                if fl_wrapped.len() <= 1 || first_line_words == 0 {
+                let line0_transformed_len = fl_wrapped.first().map_or(0, |(t, _, _)| t.len());
+                if fl_wrapped.len() <= 1 || line0_transformed_len == 0 {
                     fl_wrapped
                 } else {
-                    // Split original `para_str` at `first_line_words` so lines 1.. stay untransformed!
-                    let orig_words: Vec<&str> = para_str.split_whitespace().collect();
-                    let split_at = first_line_words.min(orig_words.len());
-                    let line0_raw = orig_words[..split_at].join(" ");
-                    let rest_raw = orig_words[split_at..].join(" ");
+                    // Split original `para_str` at the character boundary corresponding to
+                    // `fl_wrapped[0].0` (handling both normal word wraps and mid-word `break-all`
+                    // / `break-words` character splits) so lines 1.. stay untransformed.
+                    let raw_split = if fl.text_transform.is_none() {
+                        line0_transformed_len.min(para_str.len())
+                    } else {
+                        let mut trans_bytes = 0usize;
+                        let mut orig_byte = 0usize;
+                        let mut buf = [0u8; 4];
+                        for (idx, ch) in para_str.char_indices() {
+                            if trans_bytes >= line0_transformed_len {
+                                break;
+                            }
+                            let ch_str = ch.encode_utf8(&mut buf);
+                            let t = apply_text_transform(ch_str, fl.text_transform);
+                            trans_bytes += t.len();
+                            orig_byte = idx + ch.len_utf8();
+                        }
+                        orig_byte
+                    };
+                    let split_byte = if para_str.is_char_boundary(raw_split) {
+                        raw_split
+                    } else {
+                        para_str
+                            .char_indices()
+                            .map(|(i, _)| i)
+                            .take_while(|&i| i <= raw_split)
+                            .last()
+                            .unwrap_or(0)
+                    };
+                    let line0_raw = para_str[..split_byte].trim_end().to_owned();
+                    let rest_raw = para_str[split_byte..].trim_start().to_owned();
                     let line0_w = fl_wrapped[0].1;
                     let line0_ind = fl_wrapped[0].2;
                     let mut out = vec![(line0_raw, line0_w, line0_ind)];
@@ -915,19 +956,57 @@ impl<'a> TextConfig<'a> {
                     *ind += drop_cap_indent;
                 }
             }
-            // `text-wrap: balance`: binary-search narrower width preserving line count (2..=6 lines).
+            // `text-wrap: balance`: binary-search narrower width preserving line count (2..=6 lines),
+            // keeping any floated `first-letter:float-left` drop-cap exclusion zone intact.
             if matches!(self.text_wrap, Some(TextWrap::Balance))
                 && wrap_cfg.allow_wrap
                 && max_w.is_finite()
                 && (2..=6).contains(&wrapped.len())
             {
                 let target_count = wrapped.len();
-                let mut lo = max_w * 0.4;
+                let has_dc = p_idx == 0 && drop_cap_lines > 0;
+                let mut lo = if has_dc {
+                    (max_w * 0.4).max(drop_cap_indent + 1.0).min(max_w)
+                } else {
+                    max_w * 0.4
+                };
                 let mut hi = max_w;
                 for _ in 0..8 {
                     let mid = (lo + hi) * 0.5;
-                    let trial =
-                        wrap_paragraph::<Renderer::Paragraph>(para_str, mid, p_indent, &wrap_cfg);
+                    let trial = if has_dc {
+                        let mut t = wrap_paragraph::<Renderer::Paragraph>(
+                            para_str,
+                            (mid - drop_cap_indent).max(1.0),
+                            p_indent,
+                            &wrap_cfg,
+                        );
+                        if t.len() > drop_cap_lines {
+                            let mut prefix: Vec<(String, f32, f32)> = t
+                                .drain(..drop_cap_lines)
+                                .map(|(txt, w, ind)| (txt, w, ind + drop_cap_indent))
+                                .collect();
+                            let rem_text: String = t
+                                .into_iter()
+                                .map(|(txt, _, _)| txt)
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            let mut rest = wrap_paragraph::<Renderer::Paragraph>(
+                                &rem_text,
+                                mid,
+                                0.0,
+                                &wrap_cfg,
+                            );
+                            prefix.append(&mut rest);
+                            prefix
+                        } else {
+                            for (_, _, ind) in &mut t {
+                                *ind += drop_cap_indent;
+                            }
+                            t
+                        }
+                    } else {
+                        wrap_paragraph::<Renderer::Paragraph>(para_str, mid, p_indent, &wrap_cfg)
+                    };
                     if trial.len() <= target_count {
                         wrapped = trial;
                         hi = mid;
@@ -1001,7 +1080,7 @@ impl<'a> TextConfig<'a> {
         } else {
             max_line_w
         };
-        let resolved = limits.resolve(self.width, self.height, Size::new(final_w, total_h));
+        let resolved = limits.resolve(eff_w, eff_h, Size::new(final_w, total_h));
 
         let mut measured: Vec<MeasuredLine<Renderer::Paragraph>> =
             Vec::with_capacity(raw_lines.len());
@@ -1117,7 +1196,7 @@ impl<'a> TextConfig<'a> {
         } else {
             final_w
         };
-        let resolved = limits.resolve(self.width, self.height, Size::new(final_w, total_h));
+        let resolved = limits.resolve(eff_w, eff_h, Size::new(final_w, total_h));
 
         state.lines = measured;
         state.total_size = Size::new(final_w, total_h);

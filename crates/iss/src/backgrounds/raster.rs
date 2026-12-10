@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use iced::Color;
 use iss_core::{
     BgBlendMode, BgCoord, BgImageKind, BgRepeat, BgSize, BgSizeDim, ColdBackground,
-    GradientDirection, GradientInterp, RadialExtent, RadialShape,
+    GradientDirection, GradientInterp, RadialExtent, RadialShape, ResolvedCorners,
 };
 
 use crate::effects::rounded_rect_sdf;
@@ -16,17 +16,18 @@ pub(super) fn rasterize_gradient_rgba(
     cb: &ColdBackground,
     w: u32,
     h: u32,
-    clip_radii: [f32; 4],
+    clip_radii: ResolvedCorners,
     origin_off_x: f32,
     origin_off_y: f32,
     origin_w: f32,
     origin_h: f32,
+    current_color: Color,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) -> Vec<u8> {
     let wf = w as f32;
     let hf = h as f32;
-    let has_radii = clip_radii[0] > 0.0 || clip_radii[1] > 0.0 || clip_radii[2] > 0.0 || clip_radii[3] > 0.0;
+    let has_radii = !clip_radii.is_zero();
 
     // Resolve tile size from `background-size`.
     let (raw_tw, raw_th) = match cb.size() {
@@ -107,7 +108,7 @@ pub(super) fn rasterize_gradient_rgba(
     let stride_x = tw + space_gap_x;
     let stride_y = th + space_gap_y;
 
-    let (stops_arr, stop_len) = build_stop_list(cb);
+    let (stops_arr, stop_len) = build_stop_list(cb, current_color);
     let stops = &stops_arr[..stop_len];
     let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
     let kind = cb.image_kind.unwrap_or(BgImageKind::None);
@@ -211,28 +212,46 @@ pub(super) fn rasterize_gradient_rgba(
     }
 
     let mut out = vec![0u8; (w * h * 4) as usize];
+    let radii_arr = clip_radii.to_array();
+    let max_top_r = radii_arr[0].max(radii_arr[1]) + 1.5;
+    let max_bot_r = radii_arr[2].max(radii_arr[3]) + 1.5;
+    let max_left_r = radii_arr[0].max(radii_arr[3]) + 1.5;
+    let max_right_r = radii_arr[1].max(radii_arr[2]) + 1.5;
+
+    // When the tile covers the entire clip box with zero wrap/gap (e.g. `origin == clip` and
+    // `size == auto`), every pixel's `(rx, ry)` is strictly in `[0, tw) x [0, th)`, skipping
+    // millions of `rem_euclid` calls per gradient.
+    let fast_x_no_wrap =
+        space_gap_x <= 0.0 && anchor_x <= 0.5 && (wf - 0.5 - anchor_x) < tw;
+    let fast_y_no_wrap =
+        space_gap_y <= 0.0 && anchor_y <= 0.5 && (hf - 0.5 - anchor_y) < th;
 
     for py in 0..h {
         let y = py as f32 + 0.5;
         let ry = y - anchor_y;
+        let near_y_corner = has_radii && (y < max_top_r || y > (hf - max_bot_r));
 
-        let ty_opt = match repeat {
-            BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatY => Some(ry.rem_euclid(th)),
-            BgRepeat::NoRepeat | BgRepeat::RepeatX => {
-                if ry >= 0.0 && ry < th {
-                    Some(ry)
-                } else {
-                    None
+        let ty_opt = if fast_y_no_wrap {
+            Some(ry)
+        } else {
+            match repeat {
+                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatY => Some(ry.rem_euclid(th)),
+                BgRepeat::NoRepeat | BgRepeat::RepeatX => {
+                    if ry >= 0.0 && ry < th {
+                        Some(ry)
+                    } else {
+                        None
+                    }
                 }
-            }
-            BgRepeat::Space => {
-                if space_gap_y > 0.0 {
-                    let m = ry.rem_euclid(stride_y);
-                    (m < th).then_some(m)
-                } else if ry >= 0.0 && ry < th {
-                    Some(ry)
-                } else {
-                    None
+                BgRepeat::Space => {
+                    if space_gap_y > 0.0 {
+                        let m = ry.rem_euclid(stride_y);
+                        (m < th).then_some(m)
+                    } else if ry >= 0.0 && ry < th {
+                        Some(ry)
+                    } else {
+                        None
+                    }
                 }
             }
         };
@@ -242,7 +261,7 @@ pub(super) fn rasterize_gradient_rgba(
                 let row_base = (py * w * 4) as usize;
                 for px in 0..w {
                     let x = px as f32 + 0.5;
-                    let cov = if has_radii {
+                    let cov = if near_y_corner && (x < max_left_r || x > (wf - max_right_r)) {
                         (0.5 - rounded_rect_sdf(x, y, wf, hf, clip_radii)).clamp(0.0, 1.0)
                     } else {
                         1.0
@@ -263,7 +282,7 @@ pub(super) fn rasterize_gradient_rgba(
         let row_base = (py * w * 4) as usize;
         for px in 0..w {
             let x = px as f32 + 0.5;
-            let cov = if has_radii {
+            let cov = if near_y_corner && (x < max_left_r || x > (wf - max_right_r)) {
                 let d = rounded_rect_sdf(x, y, wf, hf, clip_radii);
                 (0.5 - d).clamp(0.0, 1.0)
             } else {
@@ -274,23 +293,29 @@ pub(super) fn rasterize_gradient_rgba(
             }
 
             let rx = x - anchor_x;
-            let tx_opt = match repeat {
-                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatX => Some(rx.rem_euclid(tw)),
-                BgRepeat::NoRepeat | BgRepeat::RepeatY => {
-                    if rx >= 0.0 && rx < tw {
-                        Some(rx)
-                    } else {
-                        None
+            let tx_opt = if fast_x_no_wrap {
+                Some(rx)
+            } else {
+                match repeat {
+                    BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatX => {
+                        Some(rx.rem_euclid(tw))
                     }
-                }
-                BgRepeat::Space => {
-                    if space_gap_x > 0.0 {
-                        let m = rx.rem_euclid(stride_x);
-                        (m < tw).then_some(m)
-                    } else if rx >= 0.0 && rx < tw {
-                        Some(rx)
-                    } else {
-                        None
+                    BgRepeat::NoRepeat | BgRepeat::RepeatY => {
+                        if rx >= 0.0 && rx < tw {
+                            Some(rx)
+                        } else {
+                            None
+                        }
+                    }
+                    BgRepeat::Space => {
+                        if space_gap_x > 0.0 {
+                            let m = rx.rem_euclid(stride_x);
+                            (m < tw).then_some(m)
+                        } else if rx >= 0.0 && rx < tw {
+                            Some(rx)
+                        } else {
+                            None
+                        }
                     }
                 }
             };

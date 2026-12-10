@@ -19,8 +19,8 @@ pub use effects_filters::*;
 pub use layout_flex_grid::*;
 pub use node::{
     test_pattern_data_url, test_pattern_handle, ParityElement, ParityFixture, ParityNode,
-    ParityTableCell, ParityTableRow, CANVAS_BG, TEST_PATTERN_H, TEST_PATTERN_W, VIEWPORT_HEIGHT,
-    VIEWPORT_WIDTH,
+    ParityTableCell, ParityTableRow, ParityWgpuElement, CANVAS_BG, TEST_PATTERN_H, TEST_PATTERN_W,
+    VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
 };
 pub use responsive_dark::*;
 pub use tables_motion_interactivity::*;

@@ -57,29 +57,34 @@ pub(super) fn current_list_inside_indent() -> f32 {
     LIST_INSIDE_FIRST_LINE_INDENT.with(Cell::get)
 }
 
+const MAX_INTERNED_FONTS: usize = 512;
+
 /// Process-wide deduplicated interner for custom runtime font family names (`font-[...]`).
-fn intern_font_name(name: &str) -> &'static str {
+fn intern_font_name(name: &str) -> Option<&'static str> {
     match name {
-        "Inter" => return "Inter",
-        "Liberation Serif" => return "Liberation Serif",
-        "Liberation Mono" => return "Liberation Mono",
-        "Liberation Sans" => return "Liberation Sans",
-        "Georgia" => return "Georgia",
-        "Times New Roman" => return "Times New Roman",
-        "Arial" => return "Arial",
-        "Helvetica" => return "Helvetica",
-        "Courier New" => return "Courier New",
+        "Inter" => return Some("Inter"),
+        "Liberation Serif" => return Some("Liberation Serif"),
+        "Liberation Mono" => return Some("Liberation Mono"),
+        "Liberation Sans" => return Some("Liberation Sans"),
+        "Georgia" => return Some("Georgia"),
+        "Times New Roman" => return Some("Times New Roman"),
+        "Arial" => return Some("Arial"),
+        "Helvetica" => return Some("Helvetica"),
+        "Courier New" => return Some("Courier New"),
         _ => {}
     }
     static INTERNED: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
     let lock = INTERNED.get_or_init(|| Mutex::new(Vec::new()));
-    let mut guard = lock.lock().expect("lock font interner");
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&existing) = guard.iter().find(|&&s| s == name) {
-        return existing;
+        return Some(existing);
+    }
+    if guard.len() >= MAX_INTERNED_FONTS {
+        return None;
     }
     let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
     guard.push(leaked);
-    leaked
+    Some(leaked)
 }
 
 /// Converts a [`FontWeight`] into an [`iced::font::Weight`].
@@ -195,14 +200,14 @@ impl FontOverride {
                 .and_then(|s| s.strip_suffix('\''))
                 .or_else(|| primary.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
                 .unwrap_or(primary);
-            Some(match unquoted {
-                "sans-serif" => Family::SansSerif,
-                "serif" => Family::Serif,
-                "monospace" => Family::Monospace,
-                "cursive" => Family::Cursive,
-                "fantasy" => Family::Fantasy,
-                other => Family::Name(intern_font_name(other)),
-            })
+            match unquoted {
+                "sans-serif" => Some(Family::SansSerif),
+                "serif" => Some(Family::Serif),
+                "monospace" => Some(Family::Monospace),
+                "cursive" => Some(Family::Cursive),
+                "fantasy" => Some(Family::Fantasy),
+                other => intern_font_name(other).map(Family::Name),
+            }
         } else {
             style.font_family().map(to_iced_family)
         };

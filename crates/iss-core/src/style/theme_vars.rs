@@ -1,8 +1,8 @@
-//! Out-of-line Tailwind CSS v4 theme-variable bindings ([`ThemeVarTarget`], [`ThemeVarBinding`])
-//! and live resolution against [`crate::theme::IssTheme`].
+//! Out-of-line Tailwind CSS v4 theme-variable bindings ([`ThemeVarTarget`], [`ThemeVarPayload`],
+//! [`ThemeVarBinding`]) and live resolution against [`crate::theme::IssTheme`].
 //!
-//! Stored strictly inside [`super::StaticExtendedVariants`] / [`super::OwnedExtendedVariants`]
-//! behind [`super::VariantStorage`] so non-themed styles pay **0 extra bytes** and **0 ns**
+//! Stored strictly inside [`super::StaticDeclBundle`] / [`super::OwnedDeclSet`]
+//! behind [`super::DeclStorage`] so non-themed styles pay **0 extra bytes** and **0 ns**
 //! runtime overhead (`FeatureFlags::HAS_THEME_TOKENS` single-bit fast skip).
 
 use crate::color::IssColor;
@@ -50,9 +50,9 @@ pub enum ThemeVarTarget {
     Pad = 30,
     /// `mask`: bit0=inline-start, bit1=inline-end.
     PadLogical = 31,
-    /// `mask`: bit0=top, bit1=right, bit2=bottom, bit3=left, bit4=clear_x_auto.
+    /// `mask`: bit0=top, bit1=right, bit2=bottom, bit3=left.
     Margin = 32,
-    /// `mask`: bit0=inline-start, bit1=inline-end, bit4=clear_x_auto.
+    /// `mask`: bit0=inline-start, bit1=inline-end.
     MarginLogical = 33,
     /// `mask`: bit0=x, bit1=y.
     Gap = 34,
@@ -90,6 +90,121 @@ pub enum ThemeVarTarget {
     TransitionTiming = 71,
 }
 
+impl ThemeVarTarget {
+    /// Exhaustive canonical [`PropertyOrder`] for a theme-variable target slot and side mask.
+    #[inline]
+    pub const fn property_order(self, mask: u8) -> PropertyOrder {
+        use PropertyOrder as P;
+        match self {
+            Self::Bg => P::BG_COLOR,
+            Self::TextColor | Self::DecorationColor | Self::FontFamily | Self::LetterSpacing => {
+                P::TYPO_PROP
+            }
+            Self::BorderColor => P::BORDER_COLOR_ALL,
+            Self::BorderSideColor => {
+                if (mask & 0x0F).count_ones() == 2 {
+                    P::BORDER_COLOR_AXIS
+                } else {
+                    P::BORDER_COLOR_SIDE
+                }
+            }
+            Self::BorderSideColorLogical => {
+                if (mask & 0b11) == 0b11 {
+                    P::BORDER_COLOR_AXIS
+                } else {
+                    P::BORDER_COLOR_SIDE
+                }
+            }
+            Self::OutlineColor => P::OUTLINE_LONGHAND,
+            Self::RingColor | Self::InsetRingColor => P::RING,
+            Self::BgFromColor | Self::BgViaColor | Self::BgToColor => P::BG_GRAD_STOP,
+            Self::ShadowColor | Self::BoxShadow => P::SHADOW,
+            Self::InsetShadowColor => P::INSET_SHADOW,
+            Self::TextShadowColor => P::TEXT_SHADOW,
+            Self::DropShadowColor => P::FILTER,
+            Self::SvgFill | Self::SvgStroke => P::SVG,
+            Self::AccentColor
+            | Self::CaretColor
+            | Self::ScrollbarThumb
+            | Self::ScrollbarTrack => P::INTERACTIVITY,
+            Self::DivideColor => P::DIVIDE,
+            Self::Pad => match (mask & 0x0F).count_ones() {
+                4 => P::PADDING_ALL,
+                2 => P::PADDING_AXIS,
+                _ => P::PADDING_SIDE,
+            },
+            Self::PadLogical => {
+                if (mask & 0b11) == 0b11 {
+                    P::PADDING_AXIS
+                } else {
+                    P::PADDING_SIDE
+                }
+            }
+            Self::Margin => match (mask & 0x0F).count_ones() {
+                4 => P::MARGIN_ALL,
+                2 => P::MARGIN_AXIS,
+                _ => P::MARGIN_SIDE,
+            },
+            Self::MarginLogical => {
+                if (mask & 0b11) == 0b11 {
+                    P::MARGIN_AXIS
+                } else {
+                    P::MARGIN_SIDE
+                }
+            }
+            Self::Gap => {
+                if (mask & 0b11) == 0b11 {
+                    P::GAP_ALL
+                } else {
+                    P::GAP_AXIS
+                }
+            }
+            Self::Width | Self::Height | Self::InlineSize | Self::BlockSize => P::SIZE_AXIS,
+            Self::MinWidth
+            | Self::MaxWidth
+            | Self::MinHeight
+            | Self::MaxHeight
+            | Self::MinInlineSize
+            | Self::MaxInlineSize
+            | Self::MinBlockSize
+            | Self::MaxBlockSize => P::SIZE_BOUNDS,
+            Self::BorderRadius | Self::BorderRadiusLogical => match (mask & 0x0F).count_ones() {
+                4 => P::RADIUS_ALL,
+                2 => P::RADIUS_SIDE,
+                _ => P::RADIUS_CORNER,
+            },
+            Self::BorderWidth => match (mask & 0x0F).count_ones() {
+                4 => P::BORDER_WIDTH_ALL,
+                2 => P::BORDER_WIDTH_AXIS,
+                _ => P::BORDER_WIDTH_SIDE,
+            },
+            Self::BorderWidthLogical => {
+                if (mask & 0b11) == 0b11 {
+                    P::BORDER_WIDTH_AXIS
+                } else {
+                    P::BORDER_WIDTH_SIDE
+                }
+            }
+            Self::FontSize => P::FONT_SIZE,
+            Self::LineHeight => P::LINE_HEIGHT,
+            Self::TransitionTiming => P::MOTION,
+        }
+    }
+
+    /// Returns `true` when this target writes direction-sensitive logical inline edges/corners.
+    #[inline]
+    pub const fn is_logical(self) -> bool {
+        matches!(
+            self,
+            Self::PadLogical
+                | Self::MarginLogical
+                | Self::BorderSideColorLogical
+                | Self::BorderRadiusLogical
+                | Self::BorderWidthLogical
+        )
+    }
+}
+
 #[inline]
 const fn fnv1a_32_inline40(s: &InlineStr<40>) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
@@ -101,6 +216,115 @@ const fn fnv1a_32_inline40(s: &InlineStr<40>) -> u32 {
         i += 1;
     }
     hash
+}
+
+/// Condition-free theme-variable payload stored in a style's `theme_vars` side table and
+/// referenced by `Decl::theme_idx` (`1`-based).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThemeVarPayload {
+    pub target: ThemeVarTarget,
+    pub mask: u8,
+    pub negate: bool,
+    pub alpha: OptF32,
+    pub var_hash: u32,
+    pub var_name: InlineStr<40>,
+    pub fallback: InlineStr<52>,
+}
+
+impl ThemeVarPayload {
+    /// Creates a theme-variable payload with precomputed FNV-1a hash.
+    #[inline]
+    pub const fn new(
+        target: ThemeVarTarget,
+        mask: u8,
+        negate: bool,
+        alpha: OptF32,
+        var_name: InlineStr<40>,
+        fallback: InlineStr<52>,
+    ) -> Self {
+        let var_hash = fnv1a_32_inline40(&var_name);
+        Self {
+            target,
+            mask,
+            negate,
+            alpha,
+            var_hash,
+            var_name,
+            fallback,
+        }
+    }
+
+    #[inline]
+    pub const fn from_binding(b: &ThemeVarBinding) -> Self {
+        Self {
+            target: b.target,
+            mask: b.mask,
+            negate: b.negate,
+            alpha: b.alpha,
+            var_hash: b.var_hash,
+            var_name: b.var_name,
+            fallback: b.fallback,
+        }
+    }
+
+    #[inline]
+    pub const fn to_binding(self, key: VariantKey, chain: SelectorChain) -> ThemeVarBinding {
+        ThemeVarBinding {
+            key,
+            chain,
+            target: self.target,
+            mask: self.mask,
+            negate: self.negate,
+            alpha: self.alpha,
+            var_hash: self.var_hash,
+            var_name: self.var_name,
+            fallback: self.fallback,
+        }
+    }
+
+    #[inline]
+    pub const fn property_order(&self) -> PropertyOrder {
+        self.target.property_order(self.mask)
+    }
+
+    #[inline]
+    pub const fn is_logical(&self) -> bool {
+        self.target.is_logical()
+    }
+
+    #[inline]
+    pub fn var_name_str(&self) -> &str {
+        self.var_name.as_str()
+    }
+
+    #[inline]
+    pub fn fallback_str(&self) -> Option<&str> {
+        let s = self.fallback.as_str();
+        if s.is_empty() { None } else { Some(s) }
+    }
+
+    /// Formats the CSS `var(--name)` or `var(--name, fallback)` expression (wrapping with
+    /// Tailwind v4 `color-mix(in oklab, ..., <pct>%, transparent)` when an alpha modifier is set).
+    pub fn to_css_expr(&self) -> String {
+        let base_var = match self.fallback_str() {
+            Some(fb) => format!("var({}, {fb})", self.var_name_str()),
+            None => format!("var({})", self.var_name_str()),
+        };
+        if let Some(a) = self.alpha.get() {
+            let pct = a * 100.0;
+            let pct_str = if (pct - pct.round()).abs() < 1e-3 {
+                format!("{}%", pct.round() as i32)
+            } else {
+                let s = format!("{pct:.2}");
+                format!("{}%", s.trim_end_matches('0').trim_end_matches('.'))
+            };
+            format!("color-mix(in oklab, {base_var} {pct_str}, transparent)")
+        } else if self.negate {
+            format!("calc({base_var} * -1)")
+        } else {
+            base_var
+        }
+    }
 }
 
 /// Compact, `Copy`, `.rodata`-compatible theme-variable binding entry (`<= 256 B`).
@@ -316,7 +540,7 @@ fn resolve_var_token_str<'a>(
 }
 
 #[inline]
-fn lookup_color(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<IssColor> {
+fn lookup_color(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<IssColor> {
     let base = match resolve_var_token_bytes(
         themes,
         binding.var_hash,
@@ -335,7 +559,7 @@ fn lookup_color(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<IssCo
 }
 
 #[inline]
-fn lookup_px(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<f32> {
+fn lookup_px(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<f32> {
     let v = match resolve_var_token_bytes(
         themes,
         binding.var_hash,
@@ -350,7 +574,7 @@ fn lookup_px(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<f32> {
     Some(if binding.negate { -v } else { v })
 }
 
-fn lookup_line_height(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<LineHeight> {
+fn lookup_line_height(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<LineHeight> {
     match resolve_var_token_bytes(
         themes,
         binding.var_hash,
@@ -379,7 +603,7 @@ fn parse_line_height_str(raw: &str) -> Option<LineHeight> {
     }
 }
 
-fn lookup_letter_spacing(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<LetterSpacing> {
+fn lookup_letter_spacing(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<LetterSpacing> {
     let sign = if binding.negate { -1.0 } else { 1.0 };
     match resolve_var_token_bytes(
         themes,
@@ -409,7 +633,7 @@ fn parse_letter_spacing_str(raw: &str, sign: f32) -> Option<LetterSpacing> {
 }
 
 #[inline]
-fn lookup_font<'a>(themes: &'a [&'a IssTheme], binding: &'a ThemeVarBinding) -> Option<&'a str> {
+fn lookup_font<'a>(themes: &'a [&'a IssTheme], binding: &'a ThemeVarPayload) -> Option<&'a str> {
     match resolve_var_token_bytes(
         themes,
         binding.var_hash,
@@ -424,7 +648,7 @@ fn lookup_font<'a>(themes: &'a [&'a IssTheme], binding: &'a ThemeVarBinding) -> 
 }
 
 #[inline]
-fn lookup_shadow(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<CompactShadow> {
+fn lookup_shadow(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<CompactShadow> {
     let key_bytes = binding.var_name.as_bytes();
     for t in themes.iter().rev() {
         if let Some(cs) = t.get_shadow_by_hash_bytes(binding.var_hash, key_bytes) {
@@ -439,7 +663,7 @@ fn lookup_shadow(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<Comp
 }
 
 #[inline]
-fn lookup_ease(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<[f32; 4]> {
+fn lookup_ease(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<[f32; 4]> {
     match resolve_var_token_bytes(
         themes,
         binding.var_hash,
@@ -453,11 +677,11 @@ fn lookup_ease(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<[f32; 
     }
 }
 
-/// Resolves a single [`ThemeVarBinding`] against the theme stack (innermost last) into zero or more
+/// Resolves a single [`ThemeVarPayload`] against the theme stack (innermost last) into zero or more
 /// concrete [`StyleOp`]s and emits them into `emit`.
-pub(crate) fn resolve_binding_ops(
+pub(crate) fn resolve_payload_ops(
     themes: &[&IssTheme],
-    b: &ThemeVarBinding,
+    b: &ThemeVarPayload,
     mut emit: impl FnMut(StyleOp),
 ) {
     match b.target {

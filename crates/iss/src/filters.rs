@@ -20,7 +20,7 @@ use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::{Color, Padding, Rectangle};
 
-use iss_core::{ColdEffects, ColdFilters};
+use iss_core::{ColdEffects, ColdFilters, ResolvedCorners};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{DropShadowPreset, ShadowColor};
 
@@ -472,7 +472,7 @@ fn mat3_mul(m: [f32; 9], r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     )
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn grayscale_matrix(amount: f32) -> [f32; 9] {
     let s = 1.0 - amount.clamp(0.0, 1.0);
@@ -489,7 +489,7 @@ pub(crate) fn grayscale_matrix(amount: f32) -> [f32; 9] {
     ]
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn hue_rotate_matrix(deg: f32) -> [f32; 9] {
     let rad = deg.to_radians();
@@ -508,7 +508,7 @@ pub(crate) fn hue_rotate_matrix(deg: f32) -> [f32; 9] {
     ]
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn saturate_matrix(amount: f32) -> [f32; 9] {
     let s = amount.max(0.0);
@@ -525,7 +525,7 @@ pub(crate) fn saturate_matrix(amount: f32) -> [f32; 9] {
     ]
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn sepia_matrix(amount: f32) -> [f32; 9] {
     let s = 1.0 - amount.clamp(0.0, 1.0);
@@ -542,68 +542,31 @@ pub(crate) fn sepia_matrix(amount: f32) -> [f32; 9] {
     ]
 }
 
-/// Pre-folds the full W3C Filter Effects Level 1 color transfer chain (`brightness`, `contrast`,
-/// `grayscale`, `hue-rotate`, `invert`, `saturate`, `sepia`) into ONE 3x3 + vec3 affine matrix
-/// `[m00, m01, m02, off_r, m10, m11, m12, off_g, m20, m21, m22, off_b]` and `color_opacity` for
-/// single-pass GPU `COLOR_FILTER_WGSL`.
+/// Packs the 7 W3C Filter Effects Level 1 color transfer stages (`brightness`, `contrast`,
+/// `grayscale`, `hue-rotate`, `invert`, `saturate`, `sepia`) for exact per-stage `[0, 1]`
+/// clamping in `COLOR_FILTER_WGSL` (matching `tiny-skia` and Chrome within <= 1/255).
 #[cfg(feature = "wgpu")]
-fn fold_color_filter_matrix(params: ColorFilterParams) -> ([f32; 12], f32) {
-    let mut m = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-    let mut off = [0.0f32; 3];
-
-    let apply_affine = |m: &mut [f32; 9], off: &mut [f32; 3], nm: [f32; 9], noff: [f32; 3]| {
-        let cur_m = *m;
-        let cur_off = *off;
-        for r in 0..3 {
-            let r3 = r * 3;
-            for c in 0..3 {
-                m[r3 + c] = nm[r3] * cur_m[c] + nm[r3 + 1] * cur_m[3 + c] + nm[r3 + 2] * cur_m[6 + c];
-            }
-            off[r] = nm[r3] * cur_off[0] + nm[r3 + 1] * cur_off[1] + nm[r3 + 2] * cur_off[2] + noff[r];
-        }
-    };
-
-    if let Some(br) = params.brightness.filter(|&v| (v - 1.0).abs() > 1e-4) {
-        apply_affine(&mut m, &mut off, [br, 0.0, 0.0, 0.0, br, 0.0, 0.0, 0.0, br], [0.0; 3]);
-    }
-    if let Some(co) = params.contrast.filter(|&v| (v - 1.0).abs() > 1e-4) {
-        let inc = 0.5 * (1.0 - co);
-        apply_affine(
-            &mut m,
-            &mut off,
-            [co, 0.0, 0.0, 0.0, co, 0.0, 0.0, 0.0, co],
-            [inc, inc, inc],
-        );
-    }
-    if let Some(g) = params.grayscale.filter(|&v| v > 1e-4) {
-        apply_affine(&mut m, &mut off, grayscale_matrix(g), [0.0; 3]);
-    }
-    if let Some(deg) = params.hue_rotate_deg.filter(|&d| {
+fn pack_staged_color_filter(params: ColorFilterParams) -> ([f32; 12], f32) {
+    let br = params.brightness.unwrap_or(1.0);
+    let co = params.contrast.unwrap_or(1.0);
+    let g = params.grayscale.unwrap_or(0.0);
+    let inv = params.invert.unwrap_or(0.0);
+    let sat = params.saturate.unwrap_or(1.0);
+    let sep = params.sepia.unwrap_or(0.0);
+    let (has_hue, hc, hs) = match params.hue_rotate_deg.filter(|&d| {
         let rem = d.rem_euclid(360.0);
         rem > 1e-4 && (360.0 - rem) > 1e-4
     }) {
-        apply_affine(&mut m, &mut off, hue_rotate_matrix(deg), [0.0; 3]);
-    }
-    if let Some(t) = params.invert.filter(|&v| v > 1e-4) {
-        let k = 1.0 - 2.0 * t;
-        apply_affine(
-            &mut m,
-            &mut off,
-            [k, 0.0, 0.0, 0.0, k, 0.0, 0.0, 0.0, k],
-            [t, t, t],
-        );
-    }
-    if let Some(s) = params.saturate.filter(|&v| (v - 1.0).abs() > 1e-4) {
-        apply_affine(&mut m, &mut off, saturate_matrix(s), [0.0; 3]);
-    }
-    if let Some(sp) = params.sepia.filter(|&v| v > 1e-4) {
-        apply_affine(&mut m, &mut off, sepia_matrix(sp), [0.0; 3]);
-    }
-
+        Some(deg) => {
+            let rad = deg.to_radians();
+            (1.0, rad.cos(), rad.sin())
+        }
+        None => (0.0, 1.0, 0.0),
+    };
     let packed = [
-        m[0], m[1], m[2], off[0], //
-        m[3], m[4], m[5], off[1], //
-        m[6], m[7], m[8], off[2],
+        br, co, g, inv, // row0
+        sat, sep, hc, hs, // row1
+        has_hue, 0.0, 0.0, 0.0, // row2
     ];
     let color_opacity = params.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
     (packed, color_opacity)
@@ -911,25 +874,184 @@ fn apply_drop_shadow_to_rgba(
 // 4. Offscreen Element Filter Compositor (`filter: ...` + optional `opacity`/`mask`)
 // ============================================================================
 
-/// Renders a widget subtree into an offscreen `iced_tiny_skia` surface, runs the full W3C Filter
-/// Effects Level 1 chain (`blur`, `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`,
-/// `saturate`, `sepia`, shape-following `drop-shadow`), optionally applies `mask-*` and `opacity`,
-/// and paints the result in ONE `draw_image` call.
+/// Computes the outer bleed capture padding (in logical pixels) for all visual decorations
+/// extending outside an element's border box: standard `shadow-sm..2xl` presets (`hot.flags`),
+/// custom outer shadows & `text-shadow` (`cold_effects`), outer rings (`cold_layout` `ring-*`),
+/// and outlines (`cold_border` `outline-*` + `outline-offset-*`).
 ///
-/// Returns `true` on `tiny-skia`; returns `false` on non-`tiny-skia` (`wgpu`) so the caller falls
-/// back gracefully with zero panics and preserved visible content.
-#[allow(clippy::too_many_arguments)]
+/// Returns `0.0` when none of these outer decorations are present.
+#[allow(dead_code)]
+#[inline]
+pub(crate) fn style_outer_bleed_pad(style: &iss_core::StyleRef<'_>) -> f32 {
+    let effects = style.cold_effects();
+    let ring_width = style.ring_width().unwrap_or(0.0);
+    let ring_inset = effects.is_some_and(ColdEffects::ring_inset);
+    let outline = style.outline_width().map(|ow| {
+        (
+            ow,
+            style.outline_style().unwrap_or(iss_core::OutlineStyle::Solid),
+            None,
+            style.outline_offset().unwrap_or(0.0),
+        )
+    });
+    decorations_outer_bleed_pad(
+        style.shadow(),
+        iced::Shadow::default(),
+        ring_width,
+        ring_inset,
+        outline,
+        effects,
+    )
+}
+
+/// Computes the outer bleed capture padding (in logical pixels) from resolved box decorations
+/// (matching `IssBoxConfig::transform_capture_pad()` without a forced `4.0` floor when no outer
+/// decorations exist).
+#[inline]
+pub(crate) fn decorations_outer_bleed_pad(
+    shadow_preset: Option<iss_core::ShadowPreset>,
+    shadow: iced::Shadow,
+    ring_width: f32,
+    ring_inset: bool,
+    outline: Option<(f32, iss_core::OutlineStyle, Option<Color>, f32)>,
+    effects: Option<&ColdEffects>,
+) -> f32 {
+    let mut pad = 0.0f32;
+    if let Some(sp) = shadow_preset {
+        match sp {
+            iss_core::ShadowPreset::None => {}
+            iss_core::ShadowPreset::Custom => {
+                if let Some(e) = effects {
+                    let cs = e.outer_shadow_custom;
+                    if cs.color.a > 0
+                        && (cs.blur() > 0.0 || cs.spread() > 0.0 || cs.dx() != 0.0 || cs.dy() != 0.0)
+                    {
+                        let ext = cs.blur() * 1.5
+                            + cs.spread().max(0.0)
+                            + cs.dx().abs().max(cs.dy().abs())
+                            + 4.0;
+                        pad = pad.max(ext);
+                    }
+                }
+            }
+            p => {
+                for &(dx, dy, blur, spread, _) in p.layers() {
+                    let ext = blur * 1.5 + spread.max(0.0) + dx.abs().max(dy.abs()) + 4.0;
+                    pad = pad.max(ext);
+                }
+            }
+        }
+    }
+    if shadow.blur_radius > 0.0 || shadow.color.a > 0.0 {
+        let ext = shadow.blur_radius * 1.5 + shadow.offset.x.abs().max(shadow.offset.y.abs()) + 4.0;
+        pad = pad.max(ext);
+    }
+    if ring_width > 0.0 && !ring_inset {
+        pad = pad.max(ring_width + 4.0);
+    }
+    if let Some((ow, ost, _, oo)) = outline {
+        if ow > 0.0 && ost != iss_core::OutlineStyle::None {
+            pad = pad.max(ow + oo.max(0.0) + 4.0);
+        }
+    }
+    if let Some(e) = effects {
+        let cs = e.outer_shadow_custom;
+        if cs.color.a > 0
+            && (cs.blur() > 0.0 || cs.spread() > 0.0 || cs.dx() != 0.0 || cs.dy() != 0.0)
+        {
+            let ext = cs.blur() * 1.5
+                + cs.spread().max(0.0)
+                + cs.dx().abs().max(cs.dy().abs())
+                + 4.0;
+            pad = pad.max(ext);
+        } else if shadow_preset.is_none()
+            && (e.shadow_color().is_some() || e.shadow_alpha().is_some())
+        {
+            pad = pad.max(64.0);
+        }
+        if let Some(ts) = e.text_shadow() {
+            match ts {
+                iss_core::TextShadowPreset::None => {}
+                iss_core::TextShadowPreset::Custom => {
+                    let tcs = e.text_shadow_custom;
+                    let ext = tcs.blur() * 1.5 + tcs.dx().abs().max(tcs.dy().abs()) + 2.0;
+                    pad = pad.max(ext);
+                }
+                p => {
+                    for &(dx, dy, blur, _) in p.layers() {
+                        let ext = blur * 1.5 + dx.abs().max(dy.abs()) + 2.0;
+                        pad = pad.max(ext);
+                    }
+                }
+            }
+        }
+        if ring_width <= 0.0 && !e.ring_inset() && e.ring_color_keyword().is_some() {
+            pad = pad.max(16.0);
+        }
+    }
+    pad.clamp(0.0, 220.0)
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[inline]
+fn filter_effects_outer_pad(effects: Option<&ColdEffects>, extra_outer_pad: f32) -> f32 {
+    let base = decorations_outer_bleed_pad(None, iced::Shadow::default(), 0.0, false, None, effects);
+    base.max(extra_outer_pad.max(0.0)).clamp(0.0, 220.0)
+}
+
+/// Renders a widget subtree into an offscreen surface, runs the full W3C Filter Effects Level 1
+/// chain (`blur`, `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `saturate`,
+/// `sepia`, shape-following `drop-shadow`), optionally applies `mask-*` and `opacity`, and paints
+/// the result in ONE draw call.
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_filters<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     border_widths: [f32; 4],
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     user_pad: Padding,
     current_color: Color,
     opacity: f32,
     effects: Option<&ColdEffects>,
     filters: &ColdFilters,
     viewport: &Rectangle,
+    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+) -> bool
+where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    draw_subtree_with_filters_with_pad(
+        renderer,
+        bounds,
+        border_widths,
+        border_radius,
+        user_pad,
+        current_color,
+        opacity,
+        effects,
+        filters,
+        viewport,
+        0.0,
+        draw_fn,
+    )
+}
+
+/// Like [`draw_subtree_with_filters`], with an explicit `extra_outer_pad` (computed via
+/// [`decorations_outer_bleed_pad`] or [`style_outer_bleed_pad`]) so outer `shadow-*` presets,
+/// `ring-*`, and `outline-*` + `outline-offset-*` are never clipped by the offscreen capture rect.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    border_widths: [f32; 4],
+    border_radius: ResolvedCorners,
+    user_pad: Padding,
+    current_color: Color,
+    opacity: f32,
+    effects: Option<&ColdEffects>,
+    filters: &ColdFilters,
+    viewport: &Rectangle,
+    extra_outer_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
@@ -943,7 +1065,10 @@ where
         let ds_pad = ds_opt
             .map(|d| (d.blur * 3.0).ceil() + d.dx.abs().max(d.dy.abs()).ceil() + 4.0)
             .unwrap_or(0.0);
-        let pad = blur_pad.max(ds_pad).clamp(64.0, 220.0);
+        let pad = blur_pad
+            .max(ds_pad)
+            .max(filter_effects_outer_pad(effects, extra_outer_pad))
+            .clamp(0.0, 220.0);
 
         let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
         let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
@@ -989,7 +1114,7 @@ where
             saturate: filters.saturate(),
             sepia: filters.sepia(),
         };
-        let (color_matrix, color_opacity) = fold_color_filter_matrix(color_params);
+        let (staged_params, color_opacity) = pack_staged_color_filter(color_params);
         let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
         let mask_r8 = if has_mask {
             Some(crate::effects::cached_gpu_mask_r8(
@@ -1008,47 +1133,29 @@ where
             None
         };
 
-        // Shape-following alpha-silhouette `drop-shadow` rendered behind the filtered foreground.
-        if let Some(ds) = ds_opt {
-            let ds_rect = Rectangle {
-                x: x0 + ds.dx,
-                y: y0 + ds.dy,
-                width: log_w,
-                height: log_h,
-            };
-            let sigma_phys = ds.blur * cap.scale;
-            crate::gpu::draw_gpu_gaussian_blur(
-                renderer,
-                ds_rect,
-                cap.pixels.clone(),
-                cap.phys_w,
-                cap.phys_h,
-                cap.is_srgb,
-                sigma_phys,
-                Some([
-                    ds.color.r,
-                    ds.color.g,
-                    ds.color.b,
-                    (ds.color.a * opacity).clamp(0.0, 1.0),
-                ]),
-                false,
-            );
-        }
+        let gpu_ds = ds_opt.map(|ds| crate::gpu::GpuDropShadow {
+            dx_phys: ds.dx * cap.scale,
+            dy_phys: ds.dy * cap.scale,
+            blur_sigma_phys: ds.blur * cap.scale,
+            color_srgb: [ds.color.r, ds.color.g, ds.color.b, ds.color.a],
+        });
 
-        crate::gpu::draw_gpu_filter_chain(
+        crate::gpu::draw_gpu_filter_chain_staged(
             renderer,
             capture_vp,
             cap.pixels,
             cap.phys_w,
             cap.phys_h,
             cap.is_srgb,
+            None,
             [0.0, 0.0, 1.0, 1.0],
             blur_sigma * cap.scale,
             0,
-            color_matrix,
+            staged_params,
+            gpu_ds,
             color_opacity,
             opacity,
-            [0.0; 4],
+            ResolvedCorners::ZERO,
             mask_r8,
         );
         return true;
@@ -1066,7 +1173,10 @@ where
         let ds_pad = ds_opt
             .map(|d| (d.blur * 3.0).ceil() + d.dx.abs().max(d.dy.abs()).ceil() + 4.0)
             .unwrap_or(0.0);
-        let pad = blur_pad.max(ds_pad).clamp(64.0, 220.0);
+        let pad = blur_pad
+            .max(ds_pad)
+            .max(filter_effects_outer_pad(effects, extra_outer_pad))
+            .clamp(0.0, 220.0);
 
         let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
         let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
@@ -1329,6 +1439,7 @@ where
             effects,
             filters,
             viewport,
+            extra_outer_pad,
             draw_fn,
         );
         false
@@ -1346,7 +1457,7 @@ where
 pub(crate) fn draw_backdrop_filter<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
     filters: &ColdFilters,
     flush_before_read: bool,
 ) -> bool
@@ -1357,7 +1468,12 @@ where
     if crate::gpu::is_wgpu_renderer(renderer) {
         let snap_opt = if crate::gpu::has_active_gpu_backdrop() {
             if flush_before_read {
-                crate::gpu::flush_active_gpu_backdrop(renderer);
+                let is_full_replace = filters.backdrop_blur().unwrap_or(0.0) >= 0.15
+                    && filters.backdrop_opacity().unwrap_or(1.0) >= 0.999;
+                crate::gpu::flush_active_gpu_backdrop_for_cover(
+                    renderer,
+                    is_full_replace.then_some(bounds),
+                );
             }
             crate::gpu::current_gpu_backdrop_snapshot()
         } else if crate::effects::is_in_overlay_draw() {
@@ -1375,49 +1491,30 @@ where
 
         let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
         let sigma_phys = blur_sigma * snap.scale;
-        let margin_px = if sigma_phys >= 0.15 {
-            (sigma_phys * 3.0).ceil().min(192.0) as isize
-        } else {
-            0
+
+        let Some(crop) = crate::effects::PixelRect::from_bounds_offset_scaled(
+            bounds,
+            snap.origin_x,
+            snap.origin_y,
+            snap.scale,
+            snap.phys_w,
+            snap.phys_h,
+        ) else {
+            return true;
         };
+        let bx0 = crop.x0();
+        let by0 = crop.y0();
+        let out_w = crop.width();
+        let out_h = crop.height();
 
-        let sw = snap.phys_w as isize;
-        let sh = snap.phys_h as isize;
-        let bx0 = ((bounds.x - snap.origin_x) * snap.scale)
-            .round()
-            .clamp(0.0, sw as f32) as isize;
-        let by0 = ((bounds.y - snap.origin_y) * snap.scale)
-            .round()
-            .clamp(0.0, sh as f32) as isize;
-        let bx1 = ((bounds.x + bounds.width - snap.origin_x) * snap.scale)
-            .round()
-            .clamp(bx0 as f32, sw as f32) as isize;
-        let by1 = ((bounds.y + bounds.height - snap.origin_y) * snap.scale)
-            .round()
-            .clamp(by0 as f32, sh as f32) as isize;
-
-        let out_w = (bx1 - bx0) as u32;
-        let out_h = (by1 - by0) as u32;
-        if out_w == 0 || out_h == 0 {
-            return true;
-        }
-
-        let ex0 = (bx0 - margin_px).max(0);
-        let ey0 = (by0 - margin_px).max(0);
-        let ex1 = (bx1 + margin_px).min(sw);
-        let ey1 = (by1 + margin_px).min(sh);
-        let ew = (ex1 - ex0) as u32;
-        let eh = (ey1 - ey0) as u32;
-        if ew == 0 || eh == 0 {
-            return true;
-        }
-
-        let crop_rect = [
-            ((bx0 - ex0) as f32) / (ew as f32),
-            ((by0 - ey0) as f32) / (eh as f32),
-            ((bx1 - ex0) as f32) / (ew as f32),
-            ((by1 - ey0) as f32) / (eh as f32),
-        ];
+        // Match Blink/Skia `backdrop-filter: blur(...)` (`SkTileMode::kMirror` clipped to
+        // the element's border box, identical to the CPU tiny-skia path below) so adjacent
+        // sibling panels and outer background never bleed across the glass edge.
+        let ex0 = bx0;
+        let ey0 = by0;
+        let ew = out_w;
+        let eh = out_h;
+        let crop_rect = [0.0, 0.0, 1.0, 1.0];
         let color_params = ColorFilterParams {
             brightness: filters.backdrop_brightness(),
             contrast: filters.backdrop_contrast(),
@@ -1428,7 +1525,7 @@ where
             saturate: filters.backdrop_saturate(),
             sepia: filters.backdrop_sepia(),
         };
-        let (color_matrix, backdrop_opacity) = fold_color_filter_matrix(color_params);
+        let (staged_params, backdrop_opacity) = pack_staged_color_filter(color_params);
         let inv_scale = 1.0 / snap.scale;
         let dst_bounds = Rectangle {
             x: snap.origin_x + (bx0 as f32) * inv_scale,
@@ -1439,18 +1536,19 @@ where
         match snap.pixels {
             crate::gpu::GpuPixelSource::GpuTexture(tex) => {
                 // Zero-copy GPU sub-rect blur/filter directly from the GPU backdrop texture!
-                crate::gpu::draw_gpu_filter_chain_region(
+                crate::gpu::draw_gpu_filter_chain_staged(
                     renderer,
                     dst_bounds,
                     tex,
                     snap.phys_w,
                     snap.phys_h,
                     snap.is_srgb,
-                    Some([ex0 as u32, ey0 as u32, ew, eh]),
+                    Some([ex0, ey0, ew, eh]),
                     crop_rect,
                     sigma_phys,
                     2, // Mirror-edge reflection (`SkTileMode::kMirror`)
-                    color_matrix,
+                    staged_params,
+                    None,
                     backdrop_opacity,
                     1.0,
                     eff_radius,
@@ -1469,17 +1567,19 @@ where
                             .copy_from_slice(&rgba[src_off..src_off + dst_stride]);
                     }
                 }
-                crate::gpu::draw_gpu_filter_chain(
+                crate::gpu::draw_gpu_filter_chain_staged(
                     renderer,
                     dst_bounds,
                     Arc::from(crop_rgba),
                     ew,
                     eh,
                     snap.is_srgb,
+                    None,
                     crop_rect,
                     sigma_phys,
                     2, // Mirror-edge reflection (`SkTileMode::kMirror`)
-                    color_matrix,
+                    staged_params,
+                    None,
                     backdrop_opacity,
                     1.0,
                     eff_radius,
@@ -1505,27 +1605,34 @@ where
 
         let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
 
-        let process_backdrop = |data: &[u8], pm_w_u32: u32, pm_h_u32: u32, ox: i32, oy: i32, root_w: u32, root_h: u32| {
-            let pm_w = pm_w_u32 as isize;
-            let pm_h = pm_h_u32 as isize;
-
+        let process_backdrop = |data: &[u8], pm_w_u32: u32, pm_h_u32: u32, ox: i32, oy: i32, root_w: u32, root_h: u32, scale: f32| {
             let root_x0 = ox.max(0) as isize;
             let root_y0 = oy.max(0) as isize;
-            let root_x1 = (root_x0 + root_w as isize).min(pm_w);
-            let root_y1 = (root_y0 + root_h as isize).min(pm_h);
-
-            // Snap element border box to Blink integer pixels (`ToPixelSnappedRect`) so subpixel
+            let root_rect = crate::effects::PixelRect::from_signed_clamped(
+                root_x0,
+                root_y0,
+                root_x0.saturating_add(root_w as isize),
+                root_y0.saturating_add(root_h as isize),
+                pm_w_u32,
+                pm_h_u32,
+            )?;
+            // Snap element border box to physical pixels (`ToPixelSnappedRect`) so subpixel
             // `flex-1` boxes never bleed 50%-coverage backdrop strips into adjacent sibling gaps.
-            let bx0 = (bounds.x.round() as isize).clamp(root_x0, root_x1);
-            let by0 = (bounds.y.round() as isize).clamp(root_y0, root_y1);
-            let bx1 = ((bounds.x + bounds.width).round() as isize).clamp(bx0, root_x1);
-            let by1 = ((bounds.y + bounds.height).round() as isize).clamp(by0, root_y1);
-
-            let out_w = (bx1 - bx0) as usize;
-            let out_h = (by1 - by0) as usize;
-            if out_w == 0 || out_h == 0 {
-                return None;
-            }
+            let box_rect = crate::effects::PixelRect::from_f32_rounded_clamped(
+                bounds.x * scale,
+                bounds.y * scale,
+                bounds.width * scale,
+                bounds.height * scale,
+                pm_w_u32,
+                pm_h_u32,
+            )?
+            .intersect(root_rect)?;
+            let bx0 = box_rect.x0() as isize;
+            let by0 = box_rect.y0() as isize;
+            let out_w = box_rect.width() as usize;
+            let out_h = box_rect.height() as usize;
+            let blur_sigma = blur_sigma * scale;
+            let eff_radius = eff_radius.scale(scale);
 
             let color_params = ColorFilterParams {
                 brightness: filters.backdrop_brightness(),
@@ -1538,7 +1645,7 @@ where
                 sepia: filters.backdrop_sepia(),
             };
             let color_pipe = ColorFilterPipeline::compile(color_params);
-            let has_radius = eff_radius.iter().any(|&r| r > 0.0);
+            let has_radius = !eff_radius.is_zero();
             let snap_w = out_w as f32;
             let snap_h = out_h as f32;
             let stride = pm_w_u32 as usize;
@@ -1549,12 +1656,13 @@ where
                 // Content-addressed LRU cache for frosted-glass and color-filtered backdrops:
                 // hovering controls inside a glass panel hits the cache in O(1) when underlying
                 // backdrop pixels haven't changed (both blurred and blur=0 saturate/contrast paths).
+                let eff_r_arr = eff_radius.to_array();
                 let cache_key = {
                     let mut h = 0x517c_c1b7_2722_0a95u64;
                     h = fx_mix(h, out_w as u64);
                     h = fx_mix(h, out_h as u64);
                     h = fx_mix(h, u64::from(blur_sigma.to_bits()));
-                    for r in eff_radius {
+                    for r in eff_r_arr {
                         h = fx_mix(h, u64::from(r.to_bits()));
                     }
                     h = color_params.hash_into(h);
@@ -1572,10 +1680,10 @@ where
                 };
 
                 let mut out = vec![0u8; out_w * out_h * 4];
-                let max_top = eff_radius[0].max(eff_radius[1]) + 2.0;
-                let max_bot = eff_radius[2].max(eff_radius[3]) + 2.0;
-                let max_left = eff_radius[0].max(eff_radius[3]) + 2.0;
-                let max_right = eff_radius[1].max(eff_radius[2]) + 2.0;
+                let max_top = eff_r_arr[0].max(eff_r_arr[1]) + 2.0;
+                let max_bot = eff_r_arr[2].max(eff_r_arr[3]) + 2.0;
+                let max_left = eff_r_arr[0].max(eff_r_arr[3]) + 2.0;
+                let max_right = eff_r_arr[1].max(eff_r_arr[2]) + 2.0;
 
                 if blur_sigma < 0.15 {
                     // Ultra-fast integer fixed-point path when ONLY a single 3x3 saturate matrix is active
@@ -1799,15 +1907,16 @@ where
                     }
                     let sigma_ds = blur_sigma / (ds_factor as f32);
                     gaussian_blur_rgba_premul_full(ds_buf, tmp_f32, kernel, dw, dh, sigma_ds, true);
-                    // Unpremul + color pipeline on tiny decimated buffer (64x fewer pixels!),
-                    // then scale to 0..255 straight floats for direct bilinear pack.
+                    // Run color pipeline on tiny decimated buffer (16x-64x fewer pixels!),
+                    // keeping premultiplied RGBA so bilinear upsampling never bleeds black halos.
                     for p in ds_buf.iter_mut() {
                         let [r0, g0, b0, a0] = unpremul_rgba(*p);
                         if a0 <= 1e-6 {
                             *p = [0.0; 4];
                         } else {
                             let c = color_pipe.apply_straight(r0, g0, b0, a0);
-                            *p = [c[0] * 255.0, c[1] * 255.0, c[2] * 255.0, c[3] * 255.0];
+                            let ca = c[3];
+                            *p = [c[0] * ca, c[1] * ca, c[2] * ca, ca];
                         }
                     }
                     let inv_f = 1.0 / (ds_factor as f32);
@@ -1860,21 +1969,19 @@ where
                             let c10 = ds_buf[r0 + sx1];
                             let c01 = ds_buf[r1 + sx0];
                             let c11 = ds_buf[r1 + sx1];
-                            let a_val = c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11;
-                            let out_a = (a_val * cov).round().clamp(0.0, 255.0) as u8;
-                            if out_a == 0 {
+                            let pa = c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11;
+                            let out_a = (pa * cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                            if out_a == 0 || pa <= 1e-6 {
                                 continue;
                             }
+                            let pr = c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11;
+                            let pg = c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11;
+                            let pb = c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11;
+                            let inv_a = 255.0 / pa;
                             let base = (dst_row + px) * 4;
-                            out[base] = (c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            out[base + 1] = (c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            out[base + 2] = (c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
+                            out[base] = (pr * inv_a).round().clamp(0.0, 255.0) as u8;
+                            out[base + 1] = (pg * inv_a).round().clamp(0.0, 255.0) as u8;
+                            out[base + 2] = (pb * inv_a).round().clamp(0.0, 255.0) as u8;
                             out[base + 3] = out_a;
                         }
                     }
@@ -1969,7 +2076,15 @@ where
                 handle
             });
 
-            Some((bx0 as f32, by0 as f32, out_w as u32, out_h as u32, handle))
+            let inv_scale = 1.0 / scale;
+            Some((
+                (bx0 as f32) * inv_scale,
+                (by0 as f32) * inv_scale,
+                (out_w as f32) * inv_scale,
+                (out_h as f32) * inv_scale,
+                scale,
+                handle,
+            ))
         };
 
         let result = if active_in_tree {
@@ -1984,15 +2099,21 @@ where
             .flatten()
         };
 
-        if let Some((x, y, w, h, handle)) = result {
-            let scale = crate::effects::current_render_scale().clamp(1.0, 3.0);
+        if let Some((x, y, draw_w, draw_h, snap_scale, handle)) = result {
+            if active_in_tree && blur_sigma >= 0.15 {
+                crate::effects::clear_active_backdrop_rounded(
+                    bounds,
+                    eff_radius,
+                    filters.backdrop_opacity().unwrap_or(1.0),
+                );
+            }
             crate::effects::OffscreenBuffer::blit_handle(
                 renderer,
                 x,
                 y,
-                w as f32,
-                h as f32,
-                scale,
+                draw_w,
+                draw_h,
+                snap_scale,
                 handle,
             );
         }

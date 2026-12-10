@@ -190,28 +190,32 @@ impl HotStyle {
     }
 
     #[inline]
-    pub const fn border_radius_opt(&self) -> Option<[f32; 4]> {
+    pub const fn border_radius_opt(&self) -> Option<AuthoredCorners> {
         if self.has_any_border_radius_set() {
-            Some(self.resolved_border_radius())
+            Some(self.authored_border_radius())
         } else {
             None
         }
     }
 
     #[inline]
-    pub const fn resolved_border_radius(&self) -> [f32; 4] {
-        [
-            self.border_radius[0].unwrap_or(0.0),
-            self.border_radius[1].unwrap_or(0.0),
-            self.border_radius[2].unwrap_or(0.0),
-            self.border_radius[3].unwrap_or(0.0),
-        ]
+    pub const fn authored_border_radius(&self) -> AuthoredCorners {
+        AuthoredCorners::from_opt_array(self.border_radius)
+    }
+
+    #[inline]
+    pub fn resolve_border_radius(&self, width: f32, height: f32) -> ResolvedCorners {
+        self.authored_border_radius().resolve(width, height)
     }
 
     #[inline]
     pub const fn has_border_radius(&self) -> bool {
-        let [tl, tr, br, bl] = self.resolved_border_radius();
-        tl > 0.0 || tr > 0.0 || br > 0.0 || bl > 0.0
+        !self.authored_border_radius().is_zero()
+    }
+
+    #[inline]
+    pub const fn has_percent_border_radius(&self) -> bool {
+        self.authored_border_radius().has_percent()
     }
 
     #[inline]
@@ -233,6 +237,17 @@ impl HotStyle {
     }
 }
 
+/// Resolves authored corner radii (`>= 0.0` in px, `< 0.0` as negative percentage `-pct`)
+/// against a drawn box's `(width, height)` (`min(w, h) * pct / 100.0`).
+#[inline]
+pub fn resolve_border_radius_for_size(
+    radii: AuthoredCorners,
+    width: f32,
+    height: f32,
+) -> ResolvedCorners {
+    radii.resolve(width, height)
+}
+
 
 /// Pre-baked `.rodata` compiled style produced by `tw!("...")`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -240,9 +255,15 @@ pub struct CompiledStyle {
     pub hot: HotStyle,
     pub cold: StaticCold,
     pub typo: StaticTypo,
-    pub variants: &'static [VariantEntry],
-    pub ext_variants: Option<&'static StaticExtendedVariants>,
+    /// Pre-sorted authored declaration stream (`(is_pseudo, CascadeKey)` order) embedded in `.rodata`.
+    pub decls: &'static [Decl],
+    /// Optional `.rodata` side-table bundle (chains, theme vars, markers, pseudo offsets).
+    pub ext: Option<&'static StaticDeclBundle>,
     pub features: FeatureFlags,
+    /// Precomputed bitwise union of `d.key.0` across `decls` (packed into trailing alignment padding).
+    pub variant_key_union: u16,
+    /// Precomputed [`Decl`] summary bitmask (`Decl::FLAG_*`, packed into trailing alignment padding).
+    pub decl_flags: u8,
 }
 
 impl CompiledStyle {
@@ -250,10 +271,47 @@ impl CompiledStyle {
         hot: HotStyle::EMPTY,
         cold: StaticCold::None,
         typo: StaticTypo::None,
-        variants: &[],
-        ext_variants: None,
+        decls: &[],
+        ext: None,
         features: FeatureFlags::NONE,
+        variant_key_union: 0,
+        decl_flags: 0,
     };
+
+    #[inline]
+    pub const fn variant_key_union(&self) -> u16 {
+        self.variant_key_union
+    }
+
+    #[inline]
+    pub const fn decl_flags(&self) -> u8 {
+        self.decl_flags
+    }
+
+    #[inline]
+    pub const fn has_selector_chains(&self) -> bool {
+        (self.decl_flags & Decl::FLAG_HAS_CHAINS) != 0
+    }
+
+    #[inline]
+    pub const fn has_has_selector(&self) -> bool {
+        (self.decl_flags & Decl::FLAG_HAS_HAS_SELECTOR) != 0
+    }
+
+    #[inline]
+    pub const fn has_has_attr_selector(&self) -> bool {
+        (self.decl_flags & Decl::FLAG_HAS_HAS_ATTR_SELECTOR) != 0
+    }
+
+    #[inline]
+    pub const fn has_descendant_combinator(&self) -> bool {
+        (self.decl_flags & Decl::FLAG_HAS_DESCENDANT_COMBINATOR) != 0
+    }
+
+    #[inline]
+    pub const fn has_direct_child_combinator(&self) -> bool {
+        (self.decl_flags & Decl::FLAG_HAS_DIRECT_CHILD_COMBINATOR) != 0
+    }
 }
 
 /// Zero-overhead 8-byte `Copy` handle to a pre-baked `.rodata` [`CompiledStyle`] emitted by `tw!("...")`.
@@ -330,21 +388,40 @@ impl TwStyle {
     }
 
     #[inline]
-    pub const fn variants(self) -> &'static [VariantEntry] {
-        self.0.variants
+    pub const fn decls(self) -> &'static [Decl] {
+        self.0.decls
     }
 
     #[inline]
-    pub const fn extended_variants(self) -> &'static [ExtendedVariantEntry] {
-        match self.0.ext_variants {
-            Some(ext) => ext.extended,
+    pub const fn chains(self) -> &'static [SelectorChain] {
+        match self.0.ext {
+            Some(ext) => ext.chains,
             None => &[],
         }
     }
 
     #[inline]
+    pub const fn theme_vars(self) -> &'static [ThemeVarPayload] {
+        match self.0.ext {
+            Some(ext) => ext.theme_vars,
+            None => &[],
+        }
+    }
+
+    /// Compatibility accessor returning non-base standard variants (plus base `!important`)
+    /// reconstructed from the unified `Decl` stream.
+    pub fn variants(self) -> Vec<VariantEntry> {
+        self.as_style_ref().variants()
+    }
+
+    /// Compatibility accessor returning extended selector variants reconstructed from `decls`.
+    pub fn extended_variants(self) -> Vec<ExtendedVariantEntry> {
+        self.as_style_ref().extended_variants()
+    }
+
+    #[inline]
     pub const fn selector_markers(self) -> &'static SelectorMarkers {
-        match self.0.ext_variants {
+        match self.0.ext {
             Some(ext) => &ext.markers,
             None => &SelectorMarkers::EMPTY,
         }
@@ -356,11 +433,46 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn variant_key_union(self) -> u16 {
+        self.0.variant_key_union
+    }
+
+    #[inline]
+    pub const fn decl_flags(self) -> u8 {
+        self.0.decl_flags
+    }
+
+    #[inline]
+    pub const fn has_selector_chains(self) -> bool {
+        self.0.has_selector_chains()
+    }
+
+    #[inline]
+    pub const fn has_has_selector(self) -> bool {
+        self.0.has_has_selector()
+    }
+
+    #[inline]
+    pub const fn has_has_attr_selector(self) -> bool {
+        self.0.has_has_attr_selector()
+    }
+
+    #[inline]
+    pub const fn has_descendant_combinator(self) -> bool {
+        self.0.has_descendant_combinator()
+    }
+
+    #[inline]
+    pub const fn has_direct_child_combinator(self) -> bool {
+        self.0.has_direct_child_combinator()
+    }
+
+    #[inline]
     pub const fn as_style_ref(self) -> StyleRef<'static> {
         StyleRef::Static(self.0)
     }
 
-    /// Converts into an owned [`IssStyle`] without allocating (cold, typo, and variants stay static pointers).
+    /// Converts into an owned [`IssStyle`] without allocating (cold, typo, and decls stay static pointers).
     #[inline]
     pub const fn to_style(self) -> IssStyle {
         IssStyle {
@@ -383,10 +495,10 @@ impl TwStyle {
                 StaticTypo::Basic(t) => ColdTypoStorage::Static(t),
                 StaticTypo::WithStrings(w) => ColdTypoStorage::StaticWithStrings(w),
             },
-            variants: match self.0.ext_variants {
-                Some(ext) => VariantStorage::StaticExt(ext),
-                None if self.0.variants.is_empty() => VariantStorage::None,
-                None => VariantStorage::Static(self.0.variants),
+            decls: if self.0.decls.is_empty() && self.0.ext.is_none() {
+                DeclStorage::None
+            } else {
+                DeclStorage::Static(self.0)
             },
         }
     }
@@ -512,13 +624,13 @@ impl<'a> From<&'a IssStyle> for StyleRef<'a> {
     }
 }
 
-/// Compact runtime-mutable style (`<= 192 bytes`, Stylo-style hot/cold/typo split + sparse variants).
+/// Compact runtime-mutable style (`<= 192 bytes`, Stylo-style hot/cold/typo split + lossless [`DeclStorage`]).
 #[derive(Debug, Clone)]
 pub struct IssStyle {
     pub hot: HotStyle,
     pub cold: ColdStorage,
     pub typo: ColdTypoStorage,
-    pub variants: VariantStorage,
+    pub decls: DeclStorage,
 }
 
 /// Alias representing a resolved [`IssStyle`] after folding active responsive breakpoints / dark mode.
@@ -531,88 +643,251 @@ impl Default for IssStyle {
     }
 }
 
-fn variants_semantically_equal(a: &[VariantEntry], b: &[VariantEntry]) -> bool {
-    if a.is_empty() && b.is_empty() {
-        return true;
+impl From<TwStyle> for IssStyle {
+    #[inline]
+    fn from(tw: TwStyle) -> Self {
+        tw.to_style()
     }
-    if a == b {
-        return true;
+}
+
+impl From<&TwStyle> for IssStyle {
+    #[inline]
+    fn from(tw: &TwStyle) -> Self {
+        tw.to_style()
     }
-    let mut keys: Vec<VariantKey> = Vec::with_capacity(8);
-    for e in a.iter().chain(b.iter()) {
-        if !keys.contains(&e.key) {
-            keys.push(e.key);
+}
+
+#[derive(PartialEq)]
+struct SnapshotView<'a> {
+    hot: &'a HotStyle,
+    cold: ColdSlabRefs<'a>,
+    typo: &'a ColdTypography,
+    strings: &'a ColdTextStrings,
+}
+
+#[inline]
+fn snapshot_view<'a>(s: &'a StyleRef<'_>) -> SnapshotView<'a> {
+    SnapshotView {
+        hot: s.hot(),
+        cold: ColdSlabRefs {
+            layout: s.cold().unwrap_or(&ColdLayout::EMPTY),
+            grid: s.cold_grid().unwrap_or(&ColdGrid::EMPTY),
+            bg: s.cold_bg().unwrap_or(&ColdBackground::EMPTY),
+            border: s.cold_border().unwrap_or(&ColdBorderOutline::EMPTY),
+            effects: s.cold_effects().unwrap_or(&ColdEffects::EMPTY),
+            filters: s.cold_filters().unwrap_or(&ColdFilters::EMPTY),
+            transforms: s.cold_transforms().unwrap_or(&ColdTransforms::EMPTY),
+            motion: s.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY),
+            interactivity: s.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY),
+        },
+        typo: s.typo().unwrap_or(&ColdTypography::EMPTY),
+        strings: s.text_strings().unwrap_or(&ColdTextStrings::EMPTY),
+    }
+}
+
+#[inline]
+fn snapshots_equal(a: &StyleRef<'_>, b: &StyleRef<'_>) -> bool {
+    snapshot_view(a) == snapshot_view(b)
+}
+
+fn replay_base_subset(
+    decls: &[Decl],
+    important_only: bool,
+    dir: IssDirection,
+) -> (HotStyle, ColdStorage, ColdTypoStorage) {
+    let mut s = IssStyle::EMPTY;
+    for d in decls {
+        if d.is_base() && !d.is_theme_var() && (!important_only || d.is_important()) {
+            s.apply_op_dir(d.op, dir);
         }
     }
-    for key in keys {
-        let mut sa = IssStyle::EMPTY;
-        for e in a {
-            if e.key == key {
-                sa.apply_op(e.op);
+    (s.hot, s.cold, s.typo)
+}
+
+fn conditional_decls_semantically_equal(a: &StyleRef<'_>, b: &StyleRef<'_>) -> bool {
+    let da = a.decls();
+    let db = b.decls();
+    let ca = a.chains();
+    let cb = b.chains();
+
+    let mut groups: Vec<(VariantKey, SelectorChain)> = Vec::new();
+    for (decls, chains) in [(da, ca), (db, cb)] {
+        for d in decls {
+            if d.is_conditional() && !d.is_theme_var() {
+                let ch = if d.chain_idx == 0 {
+                    SelectorChain::EMPTY
+                } else {
+                    chains
+                        .get((d.chain_idx - 1) as usize)
+                        .copied()
+                        .unwrap_or(SelectorChain::EMPTY)
+                };
+                let pair = (d.key, ch);
+                if !groups.contains(&pair) {
+                    groups.push(pair);
+                }
             }
         }
-        let mut sb = IssStyle::EMPTY;
-        for e in b {
-            if e.key == key {
-                sb.apply_op(e.op);
+    }
+    for (key, chain) in groups {
+        let mut sa_ltr = IssStyle::EMPTY;
+        let mut sb_ltr = IssStyle::EMPTY;
+        let mut any_logical = false;
+        for d in da {
+            if d.is_conditional() && !d.is_theme_var() && d.key == key {
+                let ch = if d.chain_idx == 0 {
+                    SelectorChain::EMPTY
+                } else {
+                    ca.get((d.chain_idx - 1) as usize)
+                        .copied()
+                        .unwrap_or(SelectorChain::EMPTY)
+                };
+                if ch == chain {
+                    if d.op.is_logical() {
+                        any_logical = true;
+                    }
+                    sa_ltr.apply_op_dir(d.op, IssDirection::Ltr);
+                }
             }
         }
-        if sa.hot != sb.hot || sa.cold != sb.cold || sa.typo != sb.typo {
+        for d in db {
+            if d.is_conditional() && !d.is_theme_var() && d.key == key {
+                let ch = if d.chain_idx == 0 {
+                    SelectorChain::EMPTY
+                } else {
+                    cb.get((d.chain_idx - 1) as usize)
+                        .copied()
+                        .unwrap_or(SelectorChain::EMPTY)
+                };
+                if ch == chain {
+                    if d.op.is_logical() {
+                        any_logical = true;
+                    }
+                    sb_ltr.apply_op_dir(d.op, IssDirection::Ltr);
+                }
+            }
+        }
+        if sa_ltr.hot != sb_ltr.hot || sa_ltr.cold != sb_ltr.cold || sa_ltr.typo != sb_ltr.typo {
             return false;
+        }
+        if any_logical {
+            let mut sa_rtl = IssStyle::EMPTY;
+            let mut sb_rtl = IssStyle::EMPTY;
+            for d in da {
+                if d.is_conditional() && !d.is_theme_var() && d.key == key {
+                    let ch = if d.chain_idx == 0 {
+                        SelectorChain::EMPTY
+                    } else {
+                        ca.get((d.chain_idx - 1) as usize)
+                            .copied()
+                            .unwrap_or(SelectorChain::EMPTY)
+                    };
+                    if ch == chain {
+                        sa_rtl.apply_op_dir(d.op, IssDirection::Rtl);
+                    }
+                }
+            }
+            for d in db {
+                if d.is_conditional() && !d.is_theme_var() && d.key == key {
+                    let ch = if d.chain_idx == 0 {
+                        SelectorChain::EMPTY
+                    } else {
+                        cb.get((d.chain_idx - 1) as usize)
+                            .copied()
+                            .unwrap_or(SelectorChain::EMPTY)
+                    };
+                    if ch == chain {
+                        sb_rtl.apply_op_dir(d.op, IssDirection::Rtl);
+                    }
+                }
+            }
+            if sa_rtl.hot != sb_rtl.hot || sa_rtl.cold != sb_rtl.cold || sa_rtl.typo != sb_rtl.typo
+            {
+                return false;
+            }
         }
     }
     true
 }
 
-fn extended_variants_semantically_equal(
-    a: &[ExtendedVariantEntry],
-    b: &[ExtendedVariantEntry],
-) -> bool {
-    if a.is_empty() && b.is_empty() {
-        return true;
+fn theme_bindings_semantically_equal(a: &[ThemeVarBinding], b: &[ThemeVarBinding]) -> bool {
+    if a.len() != b.len() {
+        return false;
     }
     if a == b {
         return true;
     }
-    let mut keys: Vec<(VariantKey, SelectorChain)> = Vec::with_capacity(8);
-    for e in a.iter().chain(b.iter()) {
-        let pair = (e.key, e.chain);
-        if !keys.contains(&pair) {
-            keys.push(pair);
+    let mut keys: Vec<(VariantKey, SelectorChain, ThemeVarTarget)> = Vec::with_capacity(a.len());
+    for x in a {
+        let k = (x.key, x.chain, x.target);
+        if !keys.contains(&k) {
+            keys.push(k);
         }
     }
-    for (key, chain) in keys {
-        let mut sa = IssStyle::EMPTY;
-        for e in a {
-            if e.key == key && e.chain == chain {
-                sa.apply_op_raw(e.op);
+    for (key, chain, target) in keys {
+        let mut ia = a
+            .iter()
+            .filter(|x| x.key == key && x.chain == chain && x.target == target);
+        let mut ib = b
+            .iter()
+            .filter(|x| x.key == key && x.chain == chain && x.target == target);
+        loop {
+            match (ia.next(), ib.next()) {
+                (Some(x), Some(y)) if x == y => {}
+                (None, None) => break,
+                _ => return false,
             }
-        }
-        let mut sb = IssStyle::EMPTY;
-        for e in b {
-            if e.key == key && e.chain == chain {
-                sb.apply_op_raw(e.op);
-            }
-        }
-        if sa.hot != sb.hot || sa.cold != sb.cold || sa.typo != sb.typo {
-            return false;
         }
     }
     true
+}
+
+fn styles_semantically_equal(a: &StyleRef<'_>, b: &StyleRef<'_>) -> bool {
+    if !snapshots_equal(a, b) {
+        return false;
+    }
+    if a.selector_markers() != b.selector_markers() {
+        return false;
+    }
+    if a.rtl_flipped() != b.rtl_flipped() {
+        return false;
+    }
+    let da = a.decls();
+    let db = b.decls();
+    // If either has unflipped logical base decls, ensure RTL base evaluation matches too.
+    if !a.rtl_flipped()
+        && (da.iter().any(|d| d.is_base() && !d.is_theme_var() && d.op.is_logical())
+            || db.iter().any(|d| d.is_base() && !d.is_theme_var() && d.op.is_logical()))
+    {
+        let ra = replay_base_subset(da, false, IssDirection::Rtl);
+        let rb = replay_base_subset(db, false, IssDirection::Rtl);
+        if ra != rb {
+            return false;
+        }
+    }
+    // If either has base `!important` decls, ensure base `!important` effects match.
+    if da.iter().any(|d| d.is_base() && !d.is_theme_var() && d.is_important())
+        || db.iter().any(|d| d.is_base() && !d.is_theme_var() && d.is_important())
+    {
+        let ia = replay_base_subset(da, true, IssDirection::Ltr);
+        let ib = replay_base_subset(db, true, IssDirection::Ltr);
+        if ia != ib {
+            return false;
+        }
+    }
+    if a.has_theme_tokens() || b.has_theme_tokens() {
+        let ta = a.theme_bindings();
+        let tb = b.theme_bindings();
+        if !theme_bindings_semantically_equal(&ta, &tb) {
+            return false;
+        }
+    }
+    conditional_decls_semantically_equal(a, b)
 }
 
 impl PartialEq for IssStyle {
     fn eq(&self, other: &Self) -> bool {
-        self.hot == other.hot
-            && self.cold == other.cold
-            && self.typo == other.typo
-            && self.variants.markers() == other.variants.markers()
-            && self.variants.theme_bindings_slice() == other.variants.theme_bindings_slice()
-            && variants_semantically_equal(self.variants.as_slice(), other.variants.as_slice())
-            && extended_variants_semantically_equal(
-                self.variants.extended_slice(),
-                other.variants.extended_slice(),
-            )
+        styles_semantically_equal(&self.as_style_ref(), &other.as_style_ref())
     }
 }
 
@@ -621,71 +896,13 @@ impl PartialEq for TwStyle {
         if core::ptr::eq(self.0, other.0) {
             return true;
         }
-        self.0.hot == other.0.hot
-            && self.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
-                == other.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
-            && self.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
-                == other.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
-            && self.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
-                == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
-            && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
-                == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
-            && self.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
-                == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
-            && self.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
-                == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
-            && self.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
-                == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
-            && self.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
-                == other.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
-            && self.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-                == other.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-            && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
-                == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
-            && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
-                == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
-            && self.selector_markers() == other.selector_markers()
-            && self.as_style_ref().theme_bindings() == other.as_style_ref().theme_bindings()
-            && variants_semantically_equal(self.variants(), other.variants())
-            && extended_variants_semantically_equal(
-                self.extended_variants(),
-                other.extended_variants(),
-            )
+        styles_semantically_equal(&self.as_style_ref(), &other.as_style_ref())
     }
 }
 
 impl PartialEq<IssStyle> for TwStyle {
     fn eq(&self, other: &IssStyle) -> bool {
-        self.0.hot == other.hot
-            && self.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
-                == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
-            && self.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
-                == other.cold.grid_ref().unwrap_or(&ColdGrid::EMPTY)
-            && self.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
-                == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
-            && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
-                == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
-            && self.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
-                == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
-            && self.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
-                == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
-            && self.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
-                == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
-            && self.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
-                == other.cold.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY)
-            && self.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-                == other.cold.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY)
-            && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
-                == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
-            && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
-                == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
-            && self.selector_markers() == other.variants.markers()
-            && self.as_style_ref().theme_bindings() == other.variants.theme_bindings_slice()
-            && variants_semantically_equal(self.variants(), other.variants.as_slice())
-            && extended_variants_semantically_equal(
-                self.extended_variants(),
-                other.variants.extended_slice(),
-            )
+        styles_semantically_equal(&self.as_style_ref(), &other.as_style_ref())
     }
 }
 
@@ -697,104 +914,19 @@ impl PartialEq<TwStyle> for IssStyle {
 
 impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
     fn eq(&self, other: &IssStyle) -> bool {
-        self.hot() == &other.hot
-            && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
-            && self.cold_grid().unwrap_or(&ColdGrid::EMPTY)
-                == other.cold.grid_ref().unwrap_or(&ColdGrid::EMPTY)
-            && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
-                == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
-            && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
-                == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
-            && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
-                == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
-            && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
-                == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
-            && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
-                == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
-            && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
-                == other.cold.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY)
-            && self.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-                == other.cold.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY)
-            && self.typo().unwrap_or(&ColdTypography::EMPTY)
-                == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
-            && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
-                == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
-            && self.selector_markers() == other.variants.markers()
-            && self.theme_bindings() == other.variants.theme_bindings_slice()
-            && variants_semantically_equal(self.variants(), other.variants.as_slice())
-            && extended_variants_semantically_equal(
-                self.extended_variants(),
-                other.variants.extended_slice(),
-            )
+        styles_semantically_equal(self, &other.as_style_ref())
     }
 }
 
 impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
     fn eq(&self, other: &TwStyle) -> bool {
-        self.hot() == &other.0.hot
-            && self.cold().unwrap_or(&ColdLayout::EMPTY)
-                == other.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
-            && self.cold_grid().unwrap_or(&ColdGrid::EMPTY)
-                == other.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
-            && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
-                == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
-            && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
-                == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
-            && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
-                == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
-            && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
-                == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
-            && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
-                == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
-            && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
-                == other.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
-            && self.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-                == other.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-            && self.typo().unwrap_or(&ColdTypography::EMPTY)
-                == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
-            && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
-                == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
-            && self.selector_markers() == other.selector_markers()
-            && self.theme_bindings() == other.as_style_ref().theme_bindings()
-            && variants_semantically_equal(self.variants(), other.variants())
-            && extended_variants_semantically_equal(
-                self.extended_variants(),
-                other.extended_variants(),
-            )
+        styles_semantically_equal(self, &other.as_style_ref())
     }
 }
 
 impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
     fn eq(&self, other: &StyleRef<'b>) -> bool {
-        self.hot() == other.hot()
-            && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold().unwrap_or(&ColdLayout::EMPTY)
-            && self.cold_grid().unwrap_or(&ColdGrid::EMPTY)
-                == other.cold_grid().unwrap_or(&ColdGrid::EMPTY)
-            && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
-                == other.cold_bg().unwrap_or(&ColdBackground::EMPTY)
-            && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
-                == other.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
-            && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
-                == other.cold_effects().unwrap_or(&ColdEffects::EMPTY)
-            && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
-                == other.cold_filters().unwrap_or(&ColdFilters::EMPTY)
-            && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
-                == other.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
-            && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
-                == other.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
-            && self.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-                == other.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
-            && self.typo().unwrap_or(&ColdTypography::EMPTY)
-                == other.typo().unwrap_or(&ColdTypography::EMPTY)
-            && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
-                == other.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
-            && self.selector_markers() == other.selector_markers()
-            && self.theme_bindings() == other.theme_bindings()
-            && variants_semantically_equal(self.variants(), other.variants())
-            && extended_variants_semantically_equal(
-                self.extended_variants(),
-                other.extended_variants(),
-            )
+        styles_semantically_equal(self, other)
     }
 }
 
@@ -805,6 +937,33 @@ impl<'a> StyleRef<'a> {
             Self::Static(c) => &c.hot,
             Self::Borrowed(s) => &s.hot,
             Self::Owned(s) => &s.hot,
+        }
+    }
+
+    #[inline]
+    pub fn has_any_cold(&self) -> bool {
+        match self {
+            Self::Static(c) => !matches!(c.cold, StaticCold::None),
+            Self::Borrowed(s) => !matches!(s.cold, ColdStorage::None),
+            Self::Owned(s) => !matches!(s.cold, ColdStorage::None),
+        }
+    }
+
+    #[inline]
+    pub fn has_any_typo(&self) -> bool {
+        match self {
+            Self::Static(c) => !matches!(c.typo, StaticTypo::None),
+            Self::Borrowed(s) => !matches!(s.typo, ColdTypoStorage::None),
+            Self::Owned(s) => !matches!(s.typo, ColdTypoStorage::None),
+        }
+    }
+
+    #[inline]
+    pub fn has_unbacked_snapshot(&self) -> bool {
+        match self {
+            Self::Static(_) => false,
+            Self::Borrowed(s) => s.decls.has_unbacked_snapshot(),
+            Self::Owned(s) => s.decls.has_unbacked_snapshot(),
         }
     }
 
@@ -908,44 +1067,217 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
-    pub fn variants(&self) -> &[VariantEntry] {
+    pub fn decls(&self) -> &[Decl] {
         match self {
-            Self::Static(c) => match c.ext_variants {
-                Some(ext) => ext.variants,
-                None => c.variants,
-            },
-            Self::Borrowed(s) => s.variants.as_slice(),
-            Self::Owned(s) => s.variants.as_slice(),
+            Self::Static(c) => c.decls,
+            Self::Borrowed(s) => s.decls.decls(),
+            Self::Owned(s) => s.decls.decls(),
         }
     }
 
     #[inline]
-    pub fn extended_variants(&self) -> &[ExtendedVariantEntry] {
+    pub fn non_pseudo_decls(&self) -> &[Decl] {
         match self {
-            Self::Static(c) => match c.ext_variants {
-                Some(ext) => ext.extended,
+            Self::Static(c) => match c.ext {
+                Some(ext) => {
+                    let end = (ext.last_non_pseudo as usize).min(c.decls.len());
+                    &c.decls[..end]
+                }
+                None => c.decls,
+            },
+            Self::Borrowed(s) => s.decls.non_pseudo_decls(),
+            Self::Owned(s) => s.decls.non_pseudo_decls(),
+        }
+    }
+
+    #[inline]
+    pub fn pseudo_decls(&self) -> &[Decl] {
+        match self {
+            Self::Static(c) => match c.ext {
+                Some(ext) => {
+                    let start = (ext.first_pseudo as usize).min(c.decls.len());
+                    &c.decls[start..]
+                }
                 None => &[],
             },
-            Self::Borrowed(s) => s.variants.extended_slice(),
-            Self::Owned(s) => s.variants.extended_slice(),
+            Self::Borrowed(s) => s.decls.pseudo_decls(),
+            Self::Owned(s) => s.decls.pseudo_decls(),
         }
+    }
+
+    #[inline]
+    pub fn chains(&self) -> &[SelectorChain] {
+        match self {
+            Self::Static(c) => match c.ext {
+                Some(ext) => ext.chains,
+                None => &[],
+            },
+            Self::Borrowed(s) => s.decls.chains(),
+            Self::Owned(s) => s.decls.chains(),
+        }
+    }
+
+    #[inline]
+    pub fn theme_vars(&self) -> &[ThemeVarPayload] {
+        match self {
+            Self::Static(c) => match c.ext {
+                Some(ext) => ext.theme_vars,
+                None => &[],
+            },
+            Self::Borrowed(s) => s.decls.theme_vars(),
+            Self::Owned(s) => s.decls.theme_vars(),
+        }
+    }
+
+    #[inline]
+    pub fn chain_for(&self, chain_idx: u16) -> Option<&SelectorChain> {
+        if chain_idx == 0 {
+            None
+        } else {
+            self.chains().get((chain_idx - 1) as usize)
+        }
+    }
+
+    #[inline]
+    pub fn theme_for(&self, theme_idx: u16) -> Option<&ThemeVarPayload> {
+        if theme_idx == 0 {
+            None
+        } else {
+            self.theme_vars().get((theme_idx - 1) as usize)
+        }
+    }
+
+    #[inline]
+    pub fn rtl_flipped(&self) -> bool {
+        match self {
+            Self::Static(_) => false,
+            Self::Borrowed(s) => s.decls.resolved_rtl(),
+            Self::Owned(s) => s.decls.resolved_rtl(),
+        }
+    }
+
+    #[inline]
+    pub fn variant_key_union(&self) -> u16 {
+        match self {
+            Self::Static(c) => c.variant_key_union,
+            Self::Borrowed(s) => s.decls.variant_key_union(),
+            Self::Owned(s) => s.decls.variant_key_union(),
+        }
+    }
+
+    #[inline]
+    pub fn decl_flags(&self) -> u8 {
+        match self {
+            Self::Static(c) => c.decl_flags,
+            Self::Borrowed(s) => s.decls.decl_flags(),
+            Self::Owned(s) => s.decls.decl_flags(),
+        }
+    }
+
+    #[inline]
+    pub fn has_selector_chains(&self) -> bool {
+        (self.decl_flags() & Decl::FLAG_HAS_CHAINS) != 0
+    }
+
+    #[inline]
+    pub fn has_has_selector(&self) -> bool {
+        (self.decl_flags() & Decl::FLAG_HAS_HAS_SELECTOR) != 0
+    }
+
+    #[inline]
+    pub fn has_has_attr_selector(&self) -> bool {
+        (self.decl_flags() & Decl::FLAG_HAS_HAS_ATTR_SELECTOR) != 0
+    }
+
+    #[inline]
+    pub fn has_descendant_combinator(&self) -> bool {
+        (self.decl_flags() & Decl::FLAG_HAS_DESCENDANT_COMBINATOR) != 0
+    }
+
+    #[inline]
+    pub fn has_direct_child_combinator(&self) -> bool {
+        (self.decl_flags() & Decl::FLAG_HAS_DIRECT_CHILD_COMBINATOR) != 0
+    }
+
+    /// Zero-alloc O(1) check for whether this style contains any non-base conditional decls
+    /// (responsive, dark, state, extended selector, or pseudo).
+    #[inline]
+    pub fn has_conditional_decls(&self) -> bool {
+        self.has_selector_chains() || (self.variant_key_union() & !VariantKey::IMPORTANT.0) != 0
+    }
+
+    /// Zero-alloc check for whether this style contains any interactive state decls (`hover:`,
+    /// `focus:`, `focus-visible:`, `active:`, `disabled:`) without extended selector chains.
+    #[inline]
+    pub fn has_state_variants(&self) -> bool {
+        if (self.variant_key_union() & VariantKey::STATE_MASK) == 0 {
+            return false;
+        }
+        if !self.has_selector_chains() {
+            return true;
+        }
+        self.decls()
+            .iter()
+            .any(|d| d.chain_idx == 0 && d.key.has_states())
+    }
+
+    /// Zero-alloc check for whether this style contains any standard (non-chain) non-base decls.
+    #[inline]
+    pub fn has_standard_variants(&self) -> bool {
+        if self.variant_key_union() == 0 {
+            return false;
+        }
+        self.decls()
+            .iter()
+            .any(|d| d.chain_idx == 0 && d.theme_idx == 0 && d.key != VariantKey::BASE)
+    }
+
+    /// Compatibility accessor returning standard conditional variants (plus base `!important`)
+    /// reconstructed from the unified `Decl` stream. Prefer `decls()` on hot paths.
+    pub fn variants(&self) -> Vec<VariantEntry> {
+        self.decls()
+            .iter()
+            .filter(|d| d.chain_idx == 0 && d.theme_idx == 0 && d.key != VariantKey::BASE)
+            .map(|d| VariantEntry {
+                key: d.key,
+                op: d.op,
+            })
+            .collect()
+    }
+
+    /// Compatibility accessor returning extended selector variants reconstructed from `decls`.
+    /// Prefer `decls()` + `chains()` on hot paths.
+    pub fn extended_variants(&self) -> Vec<ExtendedVariantEntry> {
+        let chains = self.chains();
+        self.decls()
+            .iter()
+            .filter(|d| d.chain_idx != 0 && d.theme_idx == 0)
+            .filter_map(|d| {
+                let chain = *chains.get((d.chain_idx - 1) as usize)?;
+                Some(ExtendedVariantEntry {
+                    key: d.key,
+                    chain,
+                    op: d.op,
+                })
+            })
+            .collect()
     }
 
     #[inline]
     pub fn selector_markers(&self) -> &SelectorMarkers {
         match self {
-            Self::Static(c) => match c.ext_variants {
+            Self::Static(c) => match c.ext {
                 Some(ext) => &ext.markers,
                 None => &SelectorMarkers::EMPTY,
             },
-            Self::Borrowed(s) => s.variants.markers(),
-            Self::Owned(s) => s.variants.markers(),
+            Self::Borrowed(s) => s.decls.markers(),
+            Self::Owned(s) => s.decls.markers(),
         }
     }
 
     #[inline]
     pub fn has_selector_features(&self) -> bool {
-        !self.extended_variants().is_empty()
+        self.has_selector_chains()
             || !self.selector_markers().is_empty()
             || self.is_query_container()
     }
@@ -959,12 +1291,18 @@ impl<'a> StyleRef<'a> {
     /// Returns `true` when this style carries `@container` query conditional variants.
     #[inline]
     pub fn has_container_query_variants(&self) -> bool {
-        if !self.features().contains(FeatureFlags::HAS_SELECTOR_STATE) {
+        if !self.has_selector_chains()
+            || !self.features().contains(FeatureFlags::HAS_SELECTOR_STATE)
+        {
             return false;
         }
-        self.extended_variants()
-            .iter()
-            .any(|e| e.chain.contains_container_query())
+        let chains = self.chains();
+        self.decls().iter().any(|d| {
+            d.chain_idx != 0
+                && chains
+                    .get((d.chain_idx - 1) as usize)
+                    .is_some_and(SelectorChain::contains_container_query)
+        })
     }
 
     #[inline]
@@ -991,7 +1329,7 @@ impl IssStyle {
         hot: HotStyle::EMPTY,
         cold: ColdStorage::None,
         typo: ColdTypoStorage::None,
-        variants: VariantStorage::None,
+        decls: DeclStorage::None,
     };
 
     #[inline]
@@ -1000,18 +1338,71 @@ impl IssStyle {
     }
 
     #[inline]
-    pub fn extended_variants(&self) -> &[ExtendedVariantEntry] {
-        self.variants.extended_slice()
+    pub fn decls(&self) -> &[Decl] {
+        self.decls.decls()
+    }
+
+    #[inline]
+    pub fn chains(&self) -> &[SelectorChain] {
+        self.decls.chains()
+    }
+
+    #[inline]
+    pub fn theme_vars(&self) -> &[ThemeVarPayload] {
+        self.decls.theme_vars()
+    }
+
+    pub fn variants(&self) -> Vec<VariantEntry> {
+        self.as_style_ref().variants()
+    }
+
+    pub fn extended_variants(&self) -> Vec<ExtendedVariantEntry> {
+        self.as_style_ref().extended_variants()
     }
 
     #[inline]
     pub fn selector_markers(&self) -> &SelectorMarkers {
-        self.variants.markers()
+        self.decls.markers()
     }
 
     #[inline]
     pub fn has_selector_features(&self) -> bool {
-        self.variants.has_extended_or_markers()
+        self.decls.has_selector_decls() || !self.decls.markers().is_empty()
+    }
+
+    #[inline]
+    pub fn variant_key_union(&self) -> u16 {
+        self.decls.variant_key_union()
+    }
+
+    #[inline]
+    pub fn decl_flags(&self) -> u8 {
+        self.decls.decl_flags()
+    }
+
+    #[inline]
+    pub fn has_selector_chains(&self) -> bool {
+        self.decls.has_selector_chains()
+    }
+
+    #[inline]
+    pub fn has_has_selector(&self) -> bool {
+        self.decls.has_has_selector()
+    }
+
+    #[inline]
+    pub fn has_has_attr_selector(&self) -> bool {
+        self.decls.has_has_attr_selector()
+    }
+
+    #[inline]
+    pub fn has_descendant_combinator(&self) -> bool {
+        self.decls.has_descendant_combinator()
+    }
+
+    #[inline]
+    pub fn has_direct_child_combinator(&self) -> bool {
+        self.decls.has_direct_child_combinator()
     }
 
     #[inline]
@@ -1079,32 +1470,67 @@ impl IssStyle {
                 self.typo.as_ref(),
             )
         };
-        if self.variants.is_static_pseudo_only() {
-            f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
-            if !self.variants.markers().is_empty() {
-                f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
-            }
-        } else if !self.variants.extended_slice().is_empty() || !self.variants.markers().is_empty() {
-            f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
-            if self
-                .variants
-                .extended_slice()
-                .iter()
-                .any(|e| e.chain.contains_pseudo())
-            {
+        if self.decls.is_static_pseudo_or_markers() {
+            if !self.decls.pseudo_decls().is_empty() {
                 f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
             }
-        }
-        let tb = self.variants.theme_bindings_slice();
-        if !tb.is_empty() {
-            f = f.union(FeatureFlags::HAS_THEME_TOKENS);
-            for b in tb {
-                if !b.chain.is_empty() {
-                    f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
-                    if b.chain.contains_pseudo() {
-                        f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
+            if !self.decls.markers().is_empty() {
+                f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+            }
+        } else {
+            let chains = self.decls.chains();
+            let themes = self.decls.theme_vars();
+            for d in self.decls.decls() {
+                if d.theme_idx != 0 {
+                    f = f.union(FeatureFlags::HAS_THEME_TOKENS);
+                    if let Some(payload) = themes.get((d.theme_idx - 1) as usize) {
+                        if payload.is_logical() {
+                            f = f.union(FeatureFlags::HAS_LOGICAL_PROPS);
+                        }
+                        if matches!(
+                            payload.target,
+                            ThemeVarTarget::BorderWidthLogical
+                                | ThemeVarTarget::BorderSideColor
+                                | ThemeVarTarget::BorderSideColorLogical
+                        ) || (payload.target == ThemeVarTarget::BorderWidth
+                            && payload.mask != 0b1111)
+                        {
+                            f = f.union(FeatureFlags::HAS_PER_SIDE_BORDER);
+                        }
+                    }
+                } else {
+                    if d.op.is_logical() {
+                        f = f.union(FeatureFlags::HAS_LOGICAL_PROPS);
+                    }
+                    if matches!(
+                        d.op,
+                        StyleOp::BorderWidthLogical { .. }
+                            | StyleOp::BorderSideColor { .. }
+                            | StyleOp::BorderSideColorLogical { .. }
+                            | StyleOp::BorderSideColorKeyword { .. }
+                            | StyleOp::BorderSideColorKeywordLogical { .. }
+                    ) || matches!(d.op, StyleOp::BorderWidth { mask, .. } if mask != 0b1111)
+                    {
+                        f = f.union(FeatureFlags::HAS_PER_SIDE_BORDER);
                     }
                 }
+                if d.key.has_dark() {
+                    f = f.union(FeatureFlags::HAS_DARK_VARIANT);
+                }
+                if d.chain_idx != 0 {
+                    f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+                    if let Some(ch) = chains.get((d.chain_idx - 1) as usize) {
+                        if ch.contains_pseudo() {
+                            f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
+                        }
+                        if ch.contains_self_dark() {
+                            f = f.union(FeatureFlags::HAS_DARK_VARIANT);
+                        }
+                    }
+                }
+            }
+            if !self.decls.markers().is_empty() {
+                f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
             }
         }
         if self
@@ -1114,17 +1540,6 @@ impl IssStyle {
         {
             f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
         }
-        if self.variants.as_slice().iter().any(|e| e.key.has_dark())
-            || self
-                .variants
-                .extended_slice()
-                .iter()
-                .any(|e| e.key.has_dark())
-            || tb.iter().any(|b| b.key.has_dark())
-        {
-            f = f.union(FeatureFlags::HAS_DARK_VARIANT);
-        }
         self.hot.features = f;
     }
-
 }

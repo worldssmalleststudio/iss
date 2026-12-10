@@ -111,28 +111,54 @@ impl<'a> StyleRef<'a> {
                 Position::Sticky => String::from("position: sticky"),
             });
         }
-        let lbits = self
-            .cold()
-            .filter(|c| !c.rtl_flipped())
-            .map_or(0, crate::style::ColdLayout::logical_bits);
+        let lbits = super::base_logical_css_mask(self);
+        let mixed = super::base_mixed_logical_css(self);
         if let Some(t) = self.pos_top() {
             decls.push(format!("top: {}", fmt_offset(t)));
         }
-        if let Some(r) = self.pos_right() {
-            if (lbits & crate::style::ColdLayout::LOGICAL_INSET_END_BIT) != 0 {
-                decls.push(format!("inset-inline-end: {}", fmt_offset(r)));
-            } else {
-                decls.push(format!("right: {}", fmt_offset(r)));
+        match (mixed.inset_end, mixed.inset_right) {
+            (Some((se, ve)), Some((sr, vr))) => {
+                if se <= sr {
+                    decls.push(format!("inset-inline-end: {}", fmt_offset(ve)));
+                    decls.push(format!("right: {}", fmt_offset(vr)));
+                } else {
+                    decls.push(format!("right: {}", fmt_offset(vr)));
+                    decls.push(format!("inset-inline-end: {}", fmt_offset(ve)));
+                }
+            }
+            (Some((_, ve)), None) => decls.push(format!("inset-inline-end: {}", fmt_offset(ve))),
+            _ => {
+                if let Some(r) = self.pos_right() {
+                    if (lbits & super::CSS_LOG_INSET_END) != 0 {
+                        decls.push(format!("inset-inline-end: {}", fmt_offset(r)));
+                    } else {
+                        decls.push(format!("right: {}", fmt_offset(r)));
+                    }
+                }
             }
         }
         if let Some(b) = self.pos_bottom() {
             decls.push(format!("bottom: {}", fmt_offset(b)));
         }
-        if let Some(l) = self.pos_left() {
-            if (lbits & crate::style::ColdLayout::LOGICAL_INSET_START_BIT) != 0 {
-                decls.push(format!("inset-inline-start: {}", fmt_offset(l)));
-            } else {
-                decls.push(format!("left: {}", fmt_offset(l)));
+        match (mixed.inset_start, mixed.inset_left) {
+            (Some((ss, vs)), Some((sl, vl))) => {
+                if ss <= sl {
+                    decls.push(format!("inset-inline-start: {}", fmt_offset(vs)));
+                    decls.push(format!("left: {}", fmt_offset(vl)));
+                } else {
+                    decls.push(format!("left: {}", fmt_offset(vl)));
+                    decls.push(format!("inset-inline-start: {}", fmt_offset(vs)));
+                }
+            }
+            (Some((_, vs)), None) => decls.push(format!("inset-inline-start: {}", fmt_offset(vs))),
+            _ => {
+                if let Some(l) = self.pos_left() {
+                    if (lbits & super::CSS_LOG_INSET_START) != 0 {
+                        decls.push(format!("inset-inline-start: {}", fmt_offset(l)));
+                    } else {
+                        decls.push(format!("left: {}", fmt_offset(l)));
+                    }
+                }
             }
         }
         if let Some(z) = self.z_index() {
@@ -324,29 +350,64 @@ impl<'a> StyleRef<'a> {
 
         // Spacing: Padding
         if self.has_padding() {
-            let pad_logical = (lbits
-                & (crate::style::ColdLayout::LOGICAL_PAD_START_BIT
-                    | crate::style::ColdLayout::LOGICAL_PAD_END_BIT))
-                != 0;
-            if pad_logical {
+            let pad_logical = (lbits & (super::CSS_LOG_PAD_START | super::CSS_LOG_PAD_END)) != 0
+                || mixed.pad_start.is_some()
+                || mixed.pad_end.is_some();
+            let pad_all_four = self.pad_top().is_some()
+                && self.pad_right().is_some()
+                && self.pad_bottom().is_some()
+                && self.pad_left().is_some();
+            if pad_logical || !pad_all_four {
                 if let Some(t) = self.pad_top() {
                     decls.push(format!("padding-top: {}", fmt_px(t)));
                 }
                 if let Some(b) = self.pad_bottom() {
                     decls.push(format!("padding-bottom: {}", fmt_px(b)));
                 }
-                if let Some(l) = self.pad_left() {
-                    if (lbits & crate::style::ColdLayout::LOGICAL_PAD_START_BIT) != 0 {
-                        decls.push(format!("padding-inline-start: {}", fmt_px(l)));
-                    } else {
-                        decls.push(format!("padding-left: {}", fmt_px(l)));
+                match (mixed.pad_start, mixed.pad_left) {
+                    (Some((ss, vs)), Some((sl, vl))) => {
+                        if ss <= sl {
+                            decls.push(format!("padding-inline-start: {}", fmt_px(vs)));
+                            decls.push(format!("padding-left: {}", fmt_px(vl)));
+                        } else {
+                            decls.push(format!("padding-left: {}", fmt_px(vl)));
+                            decls.push(format!("padding-inline-start: {}", fmt_px(vs)));
+                        }
+                    }
+                    (Some((_, vs)), None) => {
+                        decls.push(format!("padding-inline-start: {}", fmt_px(vs)));
+                    }
+                    _ => {
+                        if let Some(l) = self.pad_left() {
+                            if (lbits & super::CSS_LOG_PAD_START) != 0 {
+                                decls.push(format!("padding-inline-start: {}", fmt_px(l)));
+                            } else {
+                                decls.push(format!("padding-left: {}", fmt_px(l)));
+                            }
+                        }
                     }
                 }
-                if let Some(r) = self.pad_right() {
-                    if (lbits & crate::style::ColdLayout::LOGICAL_PAD_END_BIT) != 0 {
-                        decls.push(format!("padding-inline-end: {}", fmt_px(r)));
-                    } else {
-                        decls.push(format!("padding-right: {}", fmt_px(r)));
+                match (mixed.pad_end, mixed.pad_right) {
+                    (Some((se, ve)), Some((sr, vr))) => {
+                        if se <= sr {
+                            decls.push(format!("padding-inline-end: {}", fmt_px(ve)));
+                            decls.push(format!("padding-right: {}", fmt_px(vr)));
+                        } else {
+                            decls.push(format!("padding-right: {}", fmt_px(vr)));
+                            decls.push(format!("padding-inline-end: {}", fmt_px(ve)));
+                        }
+                    }
+                    (Some((_, ve)), None) => {
+                        decls.push(format!("padding-inline-end: {}", fmt_px(ve)));
+                    }
+                    _ => {
+                        if let Some(r) = self.pad_right() {
+                            if (lbits & super::CSS_LOG_PAD_END) != 0 {
+                                decls.push(format!("padding-inline-end: {}", fmt_px(r)));
+                            } else {
+                                decls.push(format!("padding-right: {}", fmt_px(r)));
+                            }
+                        }
                     }
                 }
             } else {
@@ -369,11 +430,15 @@ impl<'a> StyleRef<'a> {
 
         // Spacing: Margin
         let auto_mask = self.margin_auto_mask();
-        let margin_logical = (lbits
-            & (crate::style::ColdLayout::LOGICAL_MARGIN_START_BIT
-                | crate::style::ColdLayout::LOGICAL_MARGIN_END_BIT))
-            != 0;
-        if auto_mask != 0 || margin_logical {
+        let margin_logical =
+            (lbits & (super::CSS_LOG_MARGIN_START | super::CSS_LOG_MARGIN_END)) != 0
+                || mixed.margin_start.is_some()
+                || mixed.margin_end.is_some();
+        let margin_all_four = self.margin_top().is_some()
+            && self.margin_right().is_some()
+            && self.margin_bottom().is_some()
+            && self.margin_left().is_some();
+        if auto_mask != 0 || margin_logical || (self.has_margin() && !margin_all_four) {
             if (auto_mask & 1) != 0 {
                 decls.push(String::from("margin-top: auto"));
             } else if let Some(t) = self.margin_top() {
@@ -384,25 +449,57 @@ impl<'a> StyleRef<'a> {
             } else if let Some(b) = self.margin_bottom() {
                 decls.push(format!("margin-bottom: {}", fmt_px(b)));
             }
-            let l_prop = if (lbits & crate::style::ColdLayout::LOGICAL_MARGIN_START_BIT) != 0 {
-                "margin-inline-start"
-            } else {
-                "margin-left"
+            let fmt_m = |prop: &str, v: Option<f32>| match v {
+                Some(px) => format!("{prop}: {}", fmt_px(px)),
+                None => format!("{prop}: auto"),
             };
-            if (auto_mask & 8) != 0 {
-                decls.push(format!("{l_prop}: auto"));
-            } else if let Some(l) = self.margin_left() {
-                decls.push(format!("{l_prop}: {}", fmt_px(l)));
+            match (mixed.margin_start, mixed.margin_left) {
+                (Some((ss, vs)), Some((sl, vl))) => {
+                    if ss <= sl {
+                        decls.push(fmt_m("margin-inline-start", vs));
+                        decls.push(fmt_m("margin-left", vl));
+                    } else {
+                        decls.push(fmt_m("margin-left", vl));
+                        decls.push(fmt_m("margin-inline-start", vs));
+                    }
+                }
+                (Some((_, vs)), None) => decls.push(fmt_m("margin-inline-start", vs)),
+                _ => {
+                    let l_prop = if (lbits & super::CSS_LOG_MARGIN_START) != 0 {
+                        "margin-inline-start"
+                    } else {
+                        "margin-left"
+                    };
+                    if (auto_mask & 8) != 0 {
+                        decls.push(format!("{l_prop}: auto"));
+                    } else if let Some(l) = self.margin_left() {
+                        decls.push(format!("{l_prop}: {}", fmt_px(l)));
+                    }
+                }
             }
-            let r_prop = if (lbits & crate::style::ColdLayout::LOGICAL_MARGIN_END_BIT) != 0 {
-                "margin-inline-end"
-            } else {
-                "margin-right"
-            };
-            if (auto_mask & 2) != 0 {
-                decls.push(format!("{r_prop}: auto"));
-            } else if let Some(r) = self.margin_right() {
-                decls.push(format!("{r_prop}: {}", fmt_px(r)));
+            match (mixed.margin_end, mixed.margin_right) {
+                (Some((se, ve)), Some((sr, vr))) => {
+                    if se <= sr {
+                        decls.push(fmt_m("margin-inline-end", ve));
+                        decls.push(fmt_m("margin-right", vr));
+                    } else {
+                        decls.push(fmt_m("margin-right", vr));
+                        decls.push(fmt_m("margin-inline-end", ve));
+                    }
+                }
+                (Some((_, ve)), None) => decls.push(fmt_m("margin-inline-end", ve)),
+                _ => {
+                    let r_prop = if (lbits & super::CSS_LOG_MARGIN_END) != 0 {
+                        "margin-inline-end"
+                    } else {
+                        "margin-right"
+                    };
+                    if (auto_mask & 2) != 0 {
+                        decls.push(format!("{r_prop}: auto"));
+                    } else if let Some(r) = self.margin_right() {
+                        decls.push(format!("{r_prop}: {}", fmt_px(r)));
+                    }
+                }
             }
         } else if self.has_margin() {
             let [t, r, b, l] = self.resolved_margin();
@@ -436,44 +533,21 @@ impl<'a> StyleRef<'a> {
             }
         }
 
-        // Sizing (physical + logical)
-        if let Some(w) = self.width() {
-            decls.push(format!("width: {}", fmt_length_axis(w, false)));
-        }
-        if let Some(h) = self.height() {
-            decls.push(format!("height: {}", fmt_length_axis(h, true)));
-        }
-        if let Some(min_w) = self.min_width() {
-            decls.push(format!("min-width: {}", fmt_length_axis(min_w, false)));
-        }
-        if let Some(max_w) = self.max_width() {
-            decls.push(format!(
-                "max-width: {}",
-                if matches!(max_w, IssLength::Auto) {
-                    String::from("none")
-                } else {
-                    fmt_length_axis(max_w, false)
-                }
-            ));
-        }
-        if let Some(min_h) = self.min_height() {
-            decls.push(format!("min-height: {}", fmt_length_axis(min_h, true)));
-        }
-        if let Some(max_h) = self.max_height() {
-            decls.push(format!(
-                "max-height: {}",
-                if matches!(max_h, IssLength::Auto) {
-                    String::from("none")
-                } else {
-                    fmt_length_axis(max_h, true)
-                }
-            ));
-        }
+        // Sizing (physical + logical, unified into width/height slots)
         if let Some(is) = self.inline_size() {
             decls.push(format!("inline-size: {}", fmt_length_axis(is, false)));
+        } else if let Some(w) = self.width() {
+            decls.push(format!("width: {}", fmt_length_axis(w, false)));
+        }
+        if let Some(bs) = self.block_size() {
+            decls.push(format!("block-size: {}", fmt_length_axis(bs, true)));
+        } else if let Some(h) = self.height() {
+            decls.push(format!("height: {}", fmt_length_axis(h, true)));
         }
         if let Some(min_is) = self.min_inline_size() {
             decls.push(format!("min-inline-size: {}", fmt_length_axis(min_is, false)));
+        } else if let Some(min_w) = self.min_width() {
+            decls.push(format!("min-width: {}", fmt_length_axis(min_w, false)));
         }
         if let Some(max_is) = self.max_inline_size() {
             decls.push(format!(
@@ -484,12 +558,20 @@ impl<'a> StyleRef<'a> {
                     fmt_length_axis(max_is, false)
                 }
             ));
-        }
-        if let Some(bs) = self.block_size() {
-            decls.push(format!("block-size: {}", fmt_length_axis(bs, true)));
+        } else if let Some(max_w) = self.max_width() {
+            decls.push(format!(
+                "max-width: {}",
+                if matches!(max_w, IssLength::Auto) {
+                    String::from("none")
+                } else {
+                    fmt_length_axis(max_w, false)
+                }
+            ));
         }
         if let Some(min_bs) = self.min_block_size() {
             decls.push(format!("min-block-size: {}", fmt_length_axis(min_bs, true)));
+        } else if let Some(min_h) = self.min_height() {
+            decls.push(format!("min-height: {}", fmt_length_axis(min_h, true)));
         }
         if let Some(max_bs) = self.max_block_size() {
             decls.push(format!(
@@ -498,6 +580,15 @@ impl<'a> StyleRef<'a> {
                     String::from("none")
                 } else {
                     fmt_length_axis(max_bs, true)
+                }
+            ));
+        } else if let Some(max_h) = self.max_height() {
+            decls.push(format!(
+                "max-height: {}",
+                if matches!(max_h, IssLength::Auto) {
+                    String::from("none")
+                } else {
+                    fmt_length_axis(max_h, true)
                 }
             ));
         }

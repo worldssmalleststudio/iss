@@ -135,8 +135,8 @@ use crate::*;
         let typed_m6 = IssStyle::new()
             .flex_row_reverse()
             .flex_wrap_reverse()
-            .basis_third()
             .flex_auto()
+            .basis_third()
             .grow_n(2)
             .shrink_0()
             .order(-1)
@@ -148,14 +148,14 @@ use crate::*;
             .grid_flow_dense()
             .auto_cols_fr()
             .auto_rows_px(48)
+            .place_items_center()
+            .place_self_stretch()
             .justify_evenly()
             .justify_items_center()
             .justify_self_end()
             .content_between()
             .items_stretch()
-            .self_center()
-            .place_items_center()
-            .place_self_stretch();
+            .self_center();
         assert_eq!(COMPILE_TIME_M6, typed_m6);
 
         let vp = IssViewport::dark(800.0);

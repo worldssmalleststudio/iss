@@ -284,7 +284,7 @@ fn m19_opt_audit_boundaries_decimal_units_custom_data_attr_and_stacked_cascade()
     assert_eq!(d_in.resolved_padding(), [12.0; 4]);
     assert_eq!(d_in.get_bg(), Some(palette::AMBER_500));
     assert_eq!(d_in.hot.gap[0].get(), Some(12.0));
-    assert_eq!(d_in.resolved_border_radius(), [8.0; 4]);
+    assert_eq!(d_in.authored_border_radius().as_authored_raw(), [8.0; 4]);
 
     let d_out = dec.resolve_with_selector_ctx(
         &SelectorEvalContext::new()
@@ -292,7 +292,7 @@ fn m19_opt_audit_boundaries_decimal_units_custom_data_attr_and_stacked_cascade()
             .with_container_width(328.0),
     );
     assert_eq!(d_out.get_bg(), None); // strict `< 600px`
-    assert_eq!(d_out.resolved_border_radius(), [0.0; 4]); // strict `< 328px`
+    assert_eq!(d_out.authored_border_radius().as_authored_raw(), [0.0; 4]); // strict `< 328px`
 
     // 3. Custom `IssThemeMode::DataAttribute { name: "mode", value: "night" }` CSS selector
     let night_mode = IssThemeMode::data_attr("mode", "night");

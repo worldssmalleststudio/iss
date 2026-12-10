@@ -670,6 +670,7 @@ pub(super) fn shape_raw_text_buffer(
         return hit;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     let t0 = std::time::Instant::now();
     let mut font_system = gtext::font_system().write().expect("Write font system");
     let mut buffer = ct::Buffer::new(font_system.raw(), ct::Metrics::new(font_size, abs_lh));
@@ -688,14 +689,11 @@ pub(super) fn shape_raw_text_buffer(
         attrs = attrs.font_features(ff);
     }
 
-    let shaping = if !features.is_empty() {
-        ct::Shaping::Advanced
-    } else {
-        gtext::to_shaping(adv_text::Shaping::Auto, content)
-    };
+    let shaping = ct::Shaping::Advanced;
     buffer.set_text(font_system.raw(), content, &attrs, shaping, None);
     let min_bounds = gtext::align(&mut buffer, font_system.raw(), align_x);
     RAW_TEXT_SHAPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_arch = "wasm32"))]
     RAW_TEXT_SHAPE_US.fetch_add(
         t0.elapsed().as_micros() as u64,
         std::sync::atomic::Ordering::Relaxed,

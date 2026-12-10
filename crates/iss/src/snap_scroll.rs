@@ -186,8 +186,13 @@ pub fn compute_snap_target(
         }
     }
 
+    const SNAP_DIRECTIONAL_DEADZONE: f32 = 2.0;
+
+    // Collect valid clamped snap targets once so directional targeting and nearest fallback stay O(N).
     let mut best_target = current_offset;
     let mut best_dist = f32::INFINITY;
+    let mut nearest_start = gesture_start_offset;
+    let mut nearest_start_dist = f32::INFINITY;
     for item in items {
         let Some(target) = item_target(item) else {
             continue;
@@ -197,10 +202,72 @@ pub fn compute_snap_target(
             best_dist = dist;
             best_target = target;
         }
+        let sdist = (target - gesture_start_offset).abs();
+        if sdist < nearest_start_dist {
+            nearest_start_dist = sdist;
+            nearest_start = target;
+        }
     }
 
     if !best_dist.is_finite() {
         return current_offset;
+    }
+
+    // CSS Scroll Snap Level 1 directional snap targeting: when a wheel/scroll gesture moves
+    // strictly beyond a small deadzone (>2px) from a snapped (or initial) position, prefer the
+    // nearest snap point strictly in the scroll direction rather than snapping back to start.
+    if delta.abs() > SNAP_DIRECTIONAL_DEADZONE {
+        let start_snap_tol = (viewport_extent * 0.25).max(24.0);
+        let snapped_at_start = nearest_start_dist <= start_snap_tol;
+        let mut dir_target: Option<f32> = None;
+        let mut dir_dist = f32::INFINITY;
+        if delta > 0.0 {
+            let lower_bound = if snapped_at_start {
+                gesture_start_offset.max(nearest_start)
+            } else {
+                gesture_start_offset
+            };
+            for item in items {
+                let Some(target) = item_target(item) else {
+                    continue;
+                };
+                if target > lower_bound + 0.5 {
+                    let d = (target - current_offset).abs();
+                    if d < dir_dist {
+                        dir_dist = d;
+                        dir_target = Some(target);
+                    }
+                }
+            }
+        } else {
+            let upper_bound = if snapped_at_start {
+                gesture_start_offset.min(nearest_start)
+            } else {
+                gesture_start_offset
+            };
+            for item in items {
+                let Some(target) = item_target(item) else {
+                    continue;
+                };
+                if target < upper_bound - 0.5 {
+                    let d = (target - current_offset).abs();
+                    if d < dir_dist {
+                        dir_dist = d;
+                        dir_target = Some(target);
+                    }
+                }
+            }
+        }
+        if let Some(dt) = dir_target {
+            match strictness {
+                ScrollSnapStrictness::Mandatory => return dt,
+                ScrollSnapStrictness::Proximity => {
+                    if dir_dist <= viewport_extent * 0.3 {
+                        return dt;
+                    }
+                }
+            }
+        }
     }
 
     match strictness {
@@ -291,8 +358,9 @@ impl Operation<()> for ScrollProbeOp {
 // Runtime `IssSnapScrollable` Wrapper (Snap, Smooth Ease, & Sticky Context)
 // ============================================================================
 
-const SNAP_SETTLE_DEBOUNCE_MS: f32 = 120.0;
-const SMOOTH_SCROLL_DURATION_MS: f32 = 200.0;
+const SNAP_SETTLE_DEBOUNCE_MS: f32 = 100.0;
+const SMOOTH_SCROLL_DURATION_MS: f32 = 220.0;
+const ANIM_FIRST_FRAME_STEP_MS: f32 = 16.0;
 
 /// Scroll-snap and smooth-scroll configuration extracted from a container's [`StyleRef`].
 #[derive(Debug, Clone, Copy)]
@@ -337,7 +405,8 @@ impl SnapScrollConfig {
 struct SmoothSnapAnim {
     start: Vector,
     target: Vector,
-    started_at: Instant,
+    started_at: Option<Instant>,
+    time_bias_ms: f32,
     duration_ms: f32,
 }
 
@@ -352,6 +421,16 @@ struct SnapScrollState {
     anim: Option<SmoothSnapAnim>,
     is_pointer_down: bool,
     touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
+    subtree_flags: crate::iss_box::SubtreeFlags,
+}
+
+#[inline]
+pub(crate) fn read_snap_scroll_subtree_flags(tree: &Tree) -> Option<crate::iss_box::SubtreeFlags> {
+    if tree.tag == tree::Tag::of::<SnapScrollState>() {
+        Some(tree.state.downcast_ref::<SnapScrollState>().subtree_flags)
+    } else {
+        None
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -467,13 +546,16 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
         }
     }
 
-    fn compute_snap_offset(
+    fn compute_snap_offset_for(
         &self,
         child_tree: &Tree,
         layout: Layout<'_>,
-        st: &SnapScrollState,
+        current_offset: Vector,
+        gesture_start: Vector,
+        viewport: Rectangle,
+        content_bounds: Rectangle,
     ) -> Vector {
-        let mut target = st.last_offset;
+        let mut target = current_offset;
         let snap_type = match self.config.snap_type {
             Some(t) => t,
             None => return target,
@@ -497,16 +579,15 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
                 );
             }
         }
-        let gesture_start = st.gesture_start_offset.unwrap_or(st.last_offset);
-        let max_x = (st.content_bounds.width - st.viewport.width).max(0.0);
-        let max_y = (st.content_bounds.height - st.viewport.height).max(0.0);
+        let max_x = (content_bounds.width - viewport.width).max(0.0);
+        let max_y = (content_bounds.height - viewport.height).max(0.0);
 
         if matches!(snap_type, ScrollSnapType::X | ScrollSnapType::Both) && !items_x.is_empty() {
             target.x = compute_snap_target(
-                st.last_offset.x,
+                current_offset.x,
                 gesture_start.x,
                 &items_x,
-                st.viewport.width,
+                viewport.width,
                 max_x,
                 self.config.scroll_pad[3],
                 self.config.scroll_pad[1],
@@ -515,10 +596,10 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
         }
         if matches!(snap_type, ScrollSnapType::Y | ScrollSnapType::Both) && !items_y.is_empty() {
             target.y = compute_snap_target(
-                st.last_offset.y,
+                current_offset.y,
                 gesture_start.y,
                 &items_y,
-                st.viewport.height,
+                viewport.height,
                 max_y,
                 self.config.scroll_pad[0],
                 self.config.scroll_pad[2],
@@ -526,6 +607,23 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
             );
         }
         target
+    }
+
+    fn compute_snap_offset(
+        &self,
+        child_tree: &Tree,
+        layout: Layout<'_>,
+        st: &SnapScrollState,
+    ) -> Vector {
+        let gesture_start = st.gesture_start_offset.unwrap_or(st.last_offset);
+        self.compute_snap_offset_for(
+            child_tree,
+            layout,
+            st.last_offset,
+            gesture_start,
+            st.viewport,
+            st.content_bounds,
+        )
     }
 }
 
@@ -548,6 +646,8 @@ where
 
     fn diff(&self, tree: &mut Tree) {
         tree.diff_children(std::slice::from_ref(&self.inner));
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state.downcast_mut::<SnapScrollState>().subtree_flags = flags;
     }
 
     fn size(&self) -> Size<Length> {
@@ -564,7 +664,9 @@ where
             .inner
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits);
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
         let st = tree.state.downcast_mut::<SnapScrollState>();
+        st.subtree_flags = flags;
         if st.viewport.width <= 0.0 && st.viewport.height <= 0.0 {
             st.viewport = node.bounds();
         }
@@ -581,9 +683,11 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        self.inner
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.inner
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
+        });
         let mut probe = ScrollProbeOp::read();
         self.inner
             .as_widget_mut()
@@ -611,6 +715,12 @@ where
             Event::Window(window::Event::RedrawRequested(now)) => Some(*now),
             _ => None,
         };
+        let is_wheel_lines = matches!(
+            event,
+            Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { .. }
+            })
+        );
         let is_wheel = matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }));
 
         // 0. Enforce CSS `touch-action` (`#178`) before forwarding scroll/touch gestures.
@@ -738,35 +848,136 @@ where
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO)),
         );
 
-        if self.config.has_snap() && (moved || (is_wheel && over_self)) {
+        if self.config.has_snap() && is_wheel_lines && moved {
+            // Discrete mouse-wheel ticks (`ScrollDelta::Lines`): avoid the raw 60px teleport ->
+            // 100ms stall -> lurch triple-jitter. Restore the visual `prev_offset` immediately
+            // before any draw occurs and glide in ONE continuous cubic ease-out curve directly to
+            // the directional snap target (retargeting smoothly from `anim.target` on rapid ticks).
+            let (viewport_rect, content_rect, in_flight) = {
+                let st = tree.state.downcast_mut::<SnapScrollState>();
+                (st.viewport, st.content_bounds, st.anim.take())
+            };
+            let max_x = (content_rect.width - viewport_rect.width).max(0.0);
+            let max_y = (content_rect.height - viewport_rect.height).max(0.0);
+            let raw_delta = cur_offset - prev_offset;
+            let (virtual_start, virtual_cur) = if let Some(anim) = in_flight {
+                let dx_anim = anim.target.x - anim.start.x;
+                let dy_anim = anim.target.y - anim.start.y;
+                let (sx, cx) = if raw_delta.x * dx_anim > 0.0 {
+                    (anim.target.x, (anim.target.x + raw_delta.x).clamp(0.0, max_x))
+                } else {
+                    (prev_offset.x, cur_offset.x)
+                };
+                let (sy, cy) = if raw_delta.y * dy_anim > 0.0 {
+                    (anim.target.y, (anim.target.y + raw_delta.y).clamp(0.0, max_y))
+                } else {
+                    (prev_offset.y, cur_offset.y)
+                };
+                (Vector::new(sx, sy), Vector::new(cx, cy))
+            } else {
+                (prev_offset, cur_offset)
+            };
+
+            let snap_target = self.compute_snap_offset_for(
+                &tree.children[0],
+                layout,
+                virtual_cur,
+                virtual_start,
+                viewport_rect,
+                content_rect,
+            );
+            let dist_sq = (snap_target.x - prev_offset.x).powi(2)
+                + (snap_target.y - prev_offset.y).powi(2);
+
+            if self.config.smooth && dist_sq > 0.25 {
+                let mut restore_op =
+                    ScrollProbeOp::write(Some(prev_offset.x), Some(prev_offset.y));
+                self.inner
+                    .as_widget_mut()
+                    .operate(&mut tree.children[0], layout, renderer, &mut restore_op);
+                let st = tree.state.downcast_mut::<SnapScrollState>();
+                st.last_offset = prev_offset;
+                st.pending_snap = false;
+                st.settle_anchor = None;
+                st.gesture_start_offset = None;
+                st.anim = Some(SmoothSnapAnim {
+                    start: prev_offset,
+                    target: snap_target,
+                    started_at: None,
+                    time_bias_ms: ANIM_FIRST_FRAME_STEP_MS,
+                    duration_ms: SMOOTH_SCROLL_DURATION_MS,
+                });
+            } else {
+                let mut write_op =
+                    ScrollProbeOp::write(Some(snap_target.x), Some(snap_target.y));
+                self.inner
+                    .as_widget_mut()
+                    .operate(&mut tree.children[0], layout, renderer, &mut write_op);
+                let st = tree.state.downcast_mut::<SnapScrollState>();
+                st.last_offset = snap_target;
+                st.pending_snap = false;
+                st.settle_anchor = None;
+                st.gesture_start_offset = None;
+                st.anim = None;
+            }
+            shell.request_redraw();
+        } else if self.config.has_snap() && (moved || (is_wheel && over_self && !is_wheel_lines)) {
             let st = tree.state.downcast_mut::<SnapScrollState>();
-            if st.gesture_start_offset.is_none() {
+            if let Some(anim) = st.anim.take() {
+                let dx_cur = cur_offset.x - prev_offset.x;
+                let dy_cur = cur_offset.y - prev_offset.y;
+                let dx_anim = anim.target.x - anim.start.x;
+                let dy_anim = anim.target.y - anim.start.y;
+                let start_x = if dx_cur * dx_anim > 0.0 {
+                    anim.target.x
+                } else {
+                    prev_offset.x
+                };
+                let start_y = if dy_cur * dy_anim > 0.0 {
+                    anim.target.y
+                } else {
+                    prev_offset.y
+                };
+                st.gesture_start_offset = Some(Vector::new(start_x, start_y));
+            } else if st.gesture_start_offset.is_none() {
                 st.gesture_start_offset = Some(prev_offset);
             }
             st.pending_snap = true;
             st.settle_anchor = None;
-            st.anim = None;
             shell.request_redraw();
         }
 
         // 3. Advance debounce settle / smooth scroll animation on `RedrawRequested(now)`,
-        //    dropping strictly to `RedrawRequest::Wait` (0% idle CPU) once settled.
+        //    using a single timed redraw during debounce and dropping strictly to
+        //    `RedrawRequest::Wait` (0% idle CPU) once settled.
         if let Some(now) = redraw_now {
             let mut apply_target: Option<Vector> = None;
             let mut need_redraw = false;
+            let mut redraw_at: Option<Instant> = None;
 
-            let (should_compute_snap, active_anim) = {
+            let (should_compute_snap, mut active_anim) = {
                 let st = tree.state.downcast_mut::<SnapScrollState>();
                 if st.pending_snap {
-                    let anchor = *st.settle_anchor.get_or_insert(now);
-                    let elapsed_ms = now.saturating_duration_since(anchor).as_secs_f32() * 1000.0;
-                    if elapsed_ms >= SNAP_SETTLE_DEBOUNCE_MS {
-                        st.pending_snap = false;
+                    if st.is_pointer_down {
                         st.settle_anchor = None;
-                        (true, None)
-                    } else {
-                        need_redraw = true;
                         (false, None)
+                    } else {
+                        let anchor = *st.settle_anchor.get_or_insert(now);
+                        let elapsed_ms =
+                            now.saturating_duration_since(anchor).as_secs_f32() * 1000.0;
+                        if elapsed_ms >= SNAP_SETTLE_DEBOUNCE_MS {
+                            st.pending_snap = false;
+                            st.settle_anchor = None;
+                            (true, None)
+                        } else {
+                            redraw_at = Some(
+                                anchor
+                                    + std::time::Duration::from_millis(
+                                        SNAP_SETTLE_DEBOUNCE_MS as u64,
+                                    ),
+                            );
+                            (false, None)
+                        }
                     }
                 } else {
                     (false, st.anim)
@@ -785,34 +996,46 @@ where
                     st.gesture_start_offset = None;
                     st.anim = None;
                 } else if self.config.smooth {
-                    st.anim = Some(SmoothSnapAnim {
+                    let new_anim = SmoothSnapAnim {
                         start: st.last_offset,
                         target: snap_target,
-                        started_at: now,
+                        started_at: None,
+                        time_bias_ms: ANIM_FIRST_FRAME_STEP_MS,
                         duration_ms: SMOOTH_SCROLL_DURATION_MS,
-                    });
-                    need_redraw = true;
+                    };
+                    st.anim = Some(new_anim);
+                    active_anim = Some(new_anim);
                 } else {
                     apply_target = Some(snap_target);
                     st.gesture_start_offset = None;
                     st.anim = None;
                 }
-            } else if let Some(anim) = active_anim {
-                let elapsed_ms =
-                    now.saturating_duration_since(anim.started_at).as_secs_f32() * 1000.0;
+            }
+
+            if let Some(mut anim) = active_anim {
+                let anchor = *anim.started_at.get_or_insert(now);
+                let elapsed_ms = anim.time_bias_ms
+                    + now.saturating_duration_since(anchor).as_secs_f32() * 1000.0;
                 let u = (elapsed_ms / anim.duration_ms.max(1.0)).clamp(0.0, 1.0);
                 // Cubic ease-out `1 - (1 - u)^3`
                 let e = 1.0 - (1.0 - u).powi(3);
-                let next = Vector::new(
+                let mut next = Vector::new(
                     anim.start.x + (anim.target.x - anim.start.x) * e,
                     anim.start.y + (anim.target.y - anim.start.y) * e,
                 );
+                let finished = u >= 1.0
+                    || ((anim.target.x - next.x).abs() < 0.5
+                        && (anim.target.y - next.y).abs() < 0.5);
+                if finished {
+                    next = anim.target;
+                }
                 apply_target = Some(next);
                 let st = tree.state.downcast_mut::<SnapScrollState>();
-                if u >= 1.0 {
+                if finished {
                     st.anim = None;
                     st.gesture_start_offset = None;
                 } else {
+                    st.anim = Some(anim);
                     need_redraw = true;
                 }
             }
@@ -827,6 +1050,8 @@ where
             }
             if need_redraw {
                 shell.request_redraw();
+            } else if let Some(wake_at) = redraw_at {
+                shell.request_redraw_at(wake_at);
             }
         }
     }
@@ -854,7 +1079,9 @@ where
         let _scroll_guard = ScrollContextGuard::enter(ctx);
 
         let mut z_layers = Vec::new();
-        if crate::decorators::current_z_pass().is_none() {
+        if crate::decorators::current_z_pass().is_none()
+            && crate::iss_box::read_subtree_flags(&tree.children[0]).has_explicit_z()
+        {
             collect_positioned_z_layers(&tree.children[0], true, &mut z_layers);
         }
         if z_layers.is_empty() {
@@ -936,6 +1163,9 @@ fn collect_positioned_z_layers(tree: &Tree, is_root: bool, out: &mut Vec<i16>) {
     if !is_root && tree.tag == tree::Tag::of::<SnapScrollState>() {
         return;
     }
+    if !crate::iss_box::read_subtree_flags(tree).has_explicit_z() {
+        return;
+    }
     if let Some(meta) = read_iss_item_meta(tree) {
         if meta.has_position && meta.z_explicit && meta.z_index != 0 && !out.contains(&meta.z_index)
         {
@@ -946,7 +1176,9 @@ fn collect_positioned_z_layers(tree: &Tree, is_root: bool, out: &mut Vec<i16>) {
         }
     }
     for child in &tree.children {
-        collect_positioned_z_layers(child, false, out);
+        if crate::iss_box::read_subtree_flags(child).has_explicit_z() {
+            collect_positioned_z_layers(child, false, out);
+        }
     }
 }
 

@@ -266,11 +266,14 @@ pub(crate) fn draw_subtree_with_transform<Renderer>(
     arbitrary_raw: Option<&str>,
     viewport: &Rectangle,
     opacity: f32,
+    capture_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let _ = capture_pad;
     let parent_persp = current_perspective();
     let (m, local_det3) = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
     let h = m.planar_homography();
@@ -314,7 +317,7 @@ where
             return true;
         };
 
-        let pad = 4.0f32;
+        let pad = capture_pad.clamp(4.0, 128.0);
         let src_x0 = (bounds.x - pad).floor();
         let src_y0 = (bounds.y - pad).floor();
         let src_x1 = (bounds.x + bounds.width + pad).ceil();
@@ -359,26 +362,33 @@ where
 
         let vp_x0 = viewport.x.floor();
         let vp_y0 = viewport.y.floor();
-        let vp_x1 = (viewport.x + viewport.width).ceil();
-        let vp_y1 = (viewport.y + viewport.height).ceil();
-
-        let dst_x0 = (min_x.floor() - 1.0).max(vp_x0);
-        let dst_y0 = (min_y.floor() - 1.0).max(vp_y0);
-        let dst_x1 = (max_x.ceil() + 1.0).min(vp_x1);
-        let dst_y1 = (max_y.ceil() + 1.0).min(vp_y1);
-        let dst_log_w = (dst_x1 - dst_x0).max(0.0);
-        let dst_log_h = (dst_y1 - dst_y0).max(0.0);
-        if dst_log_w < 1.0 || dst_log_h < 1.0 {
+        let vp_w = ((viewport.x + viewport.width).ceil() - vp_x0).clamp(0.0, 16_384.0) as u32;
+        let vp_h = ((viewport.y + viewport.height).ceil() - vp_y0).clamp(0.0, 16_384.0) as u32;
+        let Some(dst_rel) = crate::effects::PixelRect::from_extents_clamped(
+            min_x - 1.0 - vp_x0,
+            min_y - 1.0 - vp_y0,
+            max_x + 1.0 - vp_x0,
+            max_y + 1.0 - vp_y0,
+            vp_w,
+            vp_h,
+        ) else {
             return true;
-        }
+        };
+        let dst_x0 = vp_x0 + dst_rel.x0() as f32;
+        let dst_y0 = vp_y0 + dst_rel.y0() as f32;
+        let dst_log_w = dst_rel.width() as f32;
+        let dst_log_h = dst_rel.height() as f32;
 
         let render_scale = crate::effects::current_render_scale().clamp(1.0, 3.0);
-        let ss = if (src_w * render_scale) <= 512.0 && (src_h * render_scale) <= 512.0 {
+        let ss = if render_scale < 1.5
+            && (src_w * render_scale) <= 512.0
+            && (src_h * render_scale) <= 512.0
+        {
             2.0
         } else {
             1.0
         };
-        let src_scale = (render_scale * ss).min(4.0);
+        let src_scale = (render_scale * ss).min(render_scale.max(2.0));
         let child_vp = Rectangle {
             x: src_x0,
             y: src_y0,
@@ -457,8 +467,8 @@ where
             return true;
         };
 
-        // Source capture rect (include modest margin for shadows/outlines/overflowing strokes).
-        let pad = 4.0f32;
+        // Source capture rect (dynamically expanded for outer shadows/rings/outlines/filters).
+        let pad = capture_pad.clamp(4.0, 128.0);
         let src_x0 = (bounds.x - pad).floor();
         let src_y0 = (bounds.y - pad).floor();
         let src_x1 = (bounds.x + bounds.width + pad).ceil();
@@ -504,18 +514,22 @@ where
 
         let vp_x0 = viewport.x.floor();
         let vp_y0 = viewport.y.floor();
-        let vp_x1 = (viewport.x + viewport.width).ceil();
-        let vp_y1 = (viewport.y + viewport.height).ceil();
-
-        let dst_x0 = (min_x.floor() - 1.0).max(vp_x0);
-        let dst_y0 = (min_y.floor() - 1.0).max(vp_y0);
-        let dst_x1 = (max_x.ceil() + 1.0).min(vp_x1);
-        let dst_y1 = (max_y.ceil() + 1.0).min(vp_y1);
-        let dst_log_w = (dst_x1 - dst_x0).max(0.0);
-        let dst_log_h = (dst_y1 - dst_y0).max(0.0);
-        if dst_log_w < 1.0 || dst_log_h < 1.0 {
+        let vp_w = ((viewport.x + viewport.width).ceil() - vp_x0).clamp(0.0, 16_384.0) as u32;
+        let vp_h = ((viewport.y + viewport.height).ceil() - vp_y0).clamp(0.0, 16_384.0) as u32;
+        let Some(dst_rel) = crate::effects::PixelRect::from_extents_clamped(
+            min_x - 1.0 - vp_x0,
+            min_y - 1.0 - vp_y0,
+            max_x + 1.0 - vp_x0,
+            max_y + 1.0 - vp_y0,
+            vp_w,
+            vp_h,
+        ) else {
             return true;
-        }
+        };
+        let dst_x0 = vp_x0 + dst_rel.x0() as f32;
+        let dst_y0 = vp_y0 + dst_rel.y0() as f32;
+        let dst_log_w = dst_rel.width() as f32;
+        let dst_log_h = dst_rel.height() as f32;
 
         // Render & warp at true physical HiDPI scale via unified `OffscreenBuffer` so rotated/
         // skewed/scaled elements (e.g. `rotate-45` Popover arrows) have zero 2x2 Nearest pixelation.
@@ -527,15 +541,17 @@ where
             return true;
         }
 
-        // 2x supersampling for crisp anti-aliased edges and sharp rotated/3D text.
-        let ss: u32 = if (src_w as f32 * render_scale) <= 512.0
+        // 2x supersampling only on low-DPI (`< 1.5x`) small elements so HiDPI surfaces never
+        // balloon to 4x (`src_scale <= render_scale.max(2.0)`).
+        let ss: u32 = if render_scale < 1.5
+            && (src_w as f32 * render_scale) <= 512.0
             && (src_h as f32 * render_scale) <= 512.0
         {
             2
         } else {
             1
         };
-        let src_scale = (render_scale * (ss as f32)).min(4.0);
+        let src_scale = (render_scale * (ss as f32)).min(render_scale.max(2.0));
         let child_vp = Rectangle {
             x: src_x0,
             y: src_y0,

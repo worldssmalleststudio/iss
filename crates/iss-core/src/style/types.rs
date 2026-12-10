@@ -140,6 +140,45 @@ pub enum IssLength {
     Dvh,
     /// Character-width measure (`max-w-prose` -> `65ch`, `w-[40ch]`).
     Ch(f32),
+    /// Linear mixed-unit CSS `calc()` expression `(pct_x100, px_x8)` representing
+    /// `(pct_x100 * 0.01)% + (px_x8 * 0.125)px` (e.g. `w-[calc(100%-2rem)]` -> `(10000, -256)`).
+    /// Keeps `size_of::<IssLength>() == 8` and `size_of::<Option<IssLength>>() == 8`.
+    CalcLinear(i16, i16),
+}
+
+impl IssLength {
+    /// Constructs a compact `IssLength` from linear `%` and `px` terms (reduces to `Px` or
+    /// `Percent` when one component is zero, or packs `(pct_x100, px_x8)` into `CalcLinear`).
+    #[inline]
+    pub fn calc_linear(pct: f32, px: f32) -> Option<Self> {
+        if !pct.is_finite() || !px.is_finite() {
+            return None;
+        }
+        if pct.abs() < 1e-4 {
+            return (px >= 0.0).then_some(Self::Px(px));
+        }
+        if px.abs() < 1e-4 {
+            return (pct >= 0.0).then_some(Self::Percent(pct));
+        }
+        let pct_q = (pct * 100.0).round();
+        let px_q = (px * 8.0).round();
+        if pct_q < f32::from(i16::MIN)
+            || pct_q > f32::from(i16::MAX)
+            || px_q < f32::from(i16::MIN)
+            || px_q > f32::from(i16::MAX)
+        {
+            return None;
+        }
+        Some(Self::CalcLinear(pct_q as i16, px_q as i16))
+    }
+
+    /// Evaluates a `CalcLinear(pct_x100, px_x8)` against `parent_max` (clamped to `>= 0.0`).
+    #[inline]
+    pub fn eval_calc_linear(pct_x100: i16, px_x8: i16, parent_max: f32) -> f32 {
+        let pct = f32::from(pct_x100) * 0.01;
+        let px = f32::from(px_x8) * 0.125;
+        (parent_max * (pct * 0.01) + px).max(0.0)
+    }
 }
 
 
@@ -991,28 +1030,6 @@ impl VariantKey {
     pub const fn matches_states(self, active_states: Self) -> bool {
         let req = self.0 & Self::STATE_MASK;
         req == 0 || (active_states.0 & req) == req
-    }
-
-    /// Cascade precedence rank for responsive+dark+important replay
-    /// (`base < sm < md < lg < xl < 2xl`, then `dark` combos, then `!important` layer `12..=23`).
-    #[inline]
-    pub const fn cascade_rank(self) -> u8 {
-        let imp_rank = if self.has_important() { 12 } else { 0 };
-        let dark_rank = if self.has_dark() { 6 } else { 0 };
-        let bp_rank = if self.contains(Self::XXL) {
-            5
-        } else if self.contains(Self::XL) {
-            4
-        } else if self.contains(Self::LG) {
-            3
-        } else if self.contains(Self::MD) {
-            2
-        } else if self.contains(Self::SM) {
-            1
-        } else {
-            0
-        };
-        imp_rank + dark_rank + bp_rank
     }
 
     /// Highest active standard responsive min-width threshold in CSS pixels, if any.

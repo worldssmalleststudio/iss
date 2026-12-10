@@ -10,6 +10,8 @@ use iced_wgpu::wgpu;
 pub const DEFAULT_MAX_VRAM_BYTES: usize = 64 * 1024 * 1024;
 /// Default idle age (in frames) after which unused pooled textures are evicted.
 pub const DEFAULT_MAX_IDLE_FRAMES: u64 = 8;
+/// Idle grace window (in frames) after which unused `will-change` pinned slots unpin and evict.
+pub const DEFAULT_MAX_PINNED_IDLE_FRAMES: u64 = 60;
 /// Size-bucketing quantum in physical pixels to eliminate resize/animation texture churn.
 pub const TEXTURE_BUCKET_QUANTUM: u32 = 64;
 /// Maximum single offscreen texture dimension in physical pixels (matches HiDPI cap).
@@ -226,9 +228,12 @@ impl PoolAccounting {
         (idx, bw, bh, false)
     }
 
-    /// Marks all slots free at frame end, advances `frame_index`, and returns the sorted list
-    /// of slot indices evicted due to idle age or VRAM budget pressure (in descending index order
-    /// so callers can `swap_remove` or `remove` parallel GPU resource vecs cleanly).
+    /// Marks all slots free at frame end, advances `frame_index`, and returns the list
+    /// of slot indices evicted due to idle age or VRAM budget pressure.
+    ///
+    /// Callers MUST apply the returned indices sequentially via `Vec::remove(idx)` on parallel
+    /// GPU resource vecs (never `swap_remove`, because step 2 VRAM-cap evictions are not
+    /// guaranteed to be in descending index order).
     pub fn end_frame_evictions(&mut self) -> Vec<usize> {
         for slot in &mut self.slots {
             slot.in_use = false;
@@ -237,12 +242,19 @@ impl PoolAccounting {
 
         let mut evicted_indices = Vec::new();
 
-        // 1. Evict unpinned slots that have been idle longer than `max_idle_frames`.
-        //    Slots pinned via CSS `will-change` remain promoted across idle frames.
+        // 1. Expire stale `will-change` pins after 60 idle unused frames, and evict unpinned
+        //    slots that have been idle longer than `max_idle_frames`.
+        let max_pinned_idle = self.max_idle_frames.max(DEFAULT_MAX_PINNED_IDLE_FRAMES);
         let mut i = self.slots.len();
         while i > 0 {
             i -= 1;
             let age = self.frame_index.saturating_sub(self.slots[i].last_used_frame);
+            if !self.slots[i].in_use
+                && self.slots[i].pin_key.is_some()
+                && age > max_pinned_idle
+            {
+                self.slots[i].pin_key = None;
+            }
             if !self.slots[i].in_use
                 && self.slots[i].pin_key.is_none()
                 && age > self.max_idle_frames

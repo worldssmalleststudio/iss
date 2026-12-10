@@ -98,9 +98,14 @@ impl Drop for OverlayDrawGuard {
             // cleared deterministically when `IssBackdropHost::overlay()` returns `None` (modal
             // closed), so warm modal frames reuse the captured base backdrop with 0 re-renders!
             #[cfg(feature = "tiny-skia")]
-            OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
-                *c.borrow_mut() = None;
-            });
+            if let Some(old) = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| c.borrow_mut().take()) {
+                EFFECTS_SCRATCH.with(|sc| {
+                    let mut sc = sc.borrow_mut();
+                    if sc.backdrop_pool.len() < 4 {
+                        sc.backdrop_pool.push(old.bgra);
+                    }
+                });
+            }
         }
     }
 }
@@ -223,12 +228,14 @@ use iced::widget::image as widget_image;
 use iced::Color;
 use iced::{Padding, Rectangle};
 
-use iss_core::{ColdEffects, MixBlendMode};
+use iss_core::{ColdEffects, MixBlendMode, ResolvedCorners};
 
 #[cfg(feature = "tiny-skia")]
 use super::blend::blend_rgba;
 #[cfg(feature = "tiny-skia")]
 use super::masks::eval_mask_field;
+#[cfg(feature = "tiny-skia")]
+use super::pixel_rect::PixelRect;
 #[cfg(feature = "tiny-skia")]
 use super::shadows::{rounded_rect_sdf, EffectsScratch, PooledRenderer, EFFECTS_SCRATCH};
 
@@ -246,6 +253,7 @@ struct BackdropFrame {
     origin_y: i32,
     width: u32,
     height: u32,
+    scale: f32,
     default_font: iced::Font,
     default_size: iced::Pixels,
     is_empty: bool,
@@ -305,6 +313,7 @@ struct OverlaySkiaBackdrop {
     bgra: Vec<u8>,
     full_w: u32,
     full_h: u32,
+    scale: f32,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -344,6 +353,23 @@ pub(crate) fn downcast_skia_mut<Renderer: 'static>(
             (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()
         {
             return Some(skia);
+        }
+    }
+    #[cfg(not(feature = "wgpu"))]
+    if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced::Renderer>()
+        && std::any::TypeId::of::<iced::Renderer>()
+            != std::any::TypeId::of::<iced_tiny_skia::Renderer>()
+    {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            const MSG: &str = "iss backend feature mismatch: `iced` has both `wgpu` and \
+                `tiny-skia` enabled (so `iced::Renderer` is the fallback enum), while `iss` \
+                was compiled with `tiny-skia` only (`default-features = false`). Keep `iss` \
+                default features enabled, or set `iced = { version = \"0.14\", \
+                default-features = false, features = [\"tiny-skia\"] }` so both crates agree \
+                on the renderer type.";
+            eprintln!("[iss] WARNING: {MSG}");
+            debug_assert!(false, "{MSG}");
         }
     }
     None
@@ -532,14 +558,16 @@ pub(crate) struct OffscreenBuffer {
 
 #[cfg(feature = "tiny-skia")]
 impl OffscreenBuffer {
-    /// Active HiDPI render scale (`1.0` inside a 1x backdrop capture group, else `current_render_scale().clamp(1.0, 3.0)`).
+    /// Active HiDPI render scale (active backdrop group scale if nested, else `current_render_scale().clamp(1.0, 3.0)`).
     #[inline]
     pub(crate) fn effective_scale() -> f32 {
-        if has_active_backdrop() {
-            1.0
-        } else {
-            current_render_scale().clamp(1.0, 3.0)
-        }
+        BACKDROP_STACK.with(|s| {
+            if let Some(top) = s.borrow().last() {
+                top.scale
+            } else {
+                current_render_scale().clamp(1.0, 3.0)
+            }
+        })
     }
 
     /// Selects `FilterMethod::Linear` whenever `scale > 1.05` or destination bounds are not
@@ -586,18 +614,52 @@ impl OffscreenBuffer {
             return None;
         }
 
+        struct SkiaSwapBack<'a, R: 'static> {
+            renderer: &'a mut R,
+            offscreen: Option<PooledRenderer>,
+            finished: bool,
+        }
+        impl<R: 'static> Drop for SkiaSwapBack<'_, R> {
+            fn drop(&mut self) {
+                if self.finished {
+                    return;
+                }
+                if let (Some(skia), Some(mut orig)) =
+                    (downcast_skia_mut(self.renderer), self.offscreen.take())
+                {
+                    std::mem::swap(skia, &mut *orig);
+                }
+            }
+        }
+        impl<R: 'static> SkiaSwapBack<'_, R> {
+            fn finish(mut self) -> PooledRenderer {
+                self.finished = true;
+                let mut orig = self
+                    .offscreen
+                    .take()
+                    .expect("saved main tiny-skia renderer");
+                let skia = downcast_skia_mut(self.renderer).expect("checked tiny-skia");
+                std::mem::swap(skia, &mut *orig);
+                orig
+            }
+        }
+
         let mut offscreen = PooledRenderer::acquire(default_font, default_size);
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *offscreen);
         }
-        renderer.with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
-            draw_fn(r, &capture_vp);
-        });
-        {
-            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
+        let guard = SkiaSwapBack {
+            renderer,
+            offscreen: Some(offscreen),
+            finished: false,
+        };
+        guard
+            .renderer
+            .with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
+                draw_fn(r, &capture_vp);
+            });
+        let offscreen = guard.finish();
 
         Some(Self {
             origin_x: x0,
@@ -759,22 +821,69 @@ impl OffscreenBuffer {
     }
 }
 
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[inline]
+fn effects_outer_pad(effects: Option<&ColdEffects>, extra_outer_pad: f32) -> f32 {
+    let base = crate::filters::decorations_outer_bleed_pad(
+        None,
+        iced::Shadow::default(),
+        0.0,
+        false,
+        None,
+        effects,
+    );
+    base.max(extra_outer_pad.max(0.0)).clamp(0.0, 220.0)
+}
+
 /// Renders an entire widget subtree into an offscreen HiDPI surface, applies group `opacity`
 /// and/or CSS `mask-*`, and draws the composited RGBA layer back onto `renderer` (`wgpu`-first
 /// single-pass GPU blit / `MASK_COMPOSITE_WGSL`, with `tiny-skia` software fallback).
 ///
 /// Returns `true` if compositing succeeded; `false` only on non-`wgpu`/non-`tiny-skia` minimal
 /// renderers (or when `with_fallback_opacity_mode` is forced for testing).
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_opacity_and_mask<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     border_widths: [f32; 4],
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     user_pad: Padding,
     opacity: f32,
     effects: Option<&ColdEffects>,
     viewport: &Rectangle,
+    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+) -> bool
+where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    draw_subtree_with_opacity_and_mask_with_pad(
+        renderer,
+        bounds,
+        border_widths,
+        border_radius,
+        user_pad,
+        opacity,
+        effects,
+        viewport,
+        0.0,
+        draw_fn,
+    )
+}
+
+/// Like [`draw_subtree_with_opacity_and_mask`], with an explicit `extra_outer_pad` (computed via
+/// `crate::filters::decorations_outer_bleed_pad` or `crate::filters::style_outer_bleed_pad`) so
+/// outer `shadow-*` presets, `ring-*`, and `outline-*` + `outline-offset-*` are never clipped.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    border_widths: [f32; 4],
+    border_radius: ResolvedCorners,
+    user_pad: Padding,
+    opacity: f32,
+    effects: Option<&ColdEffects>,
+    viewport: &Rectangle,
+    extra_outer_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
@@ -787,7 +896,7 @@ where
             return false;
         }
         if crate::gpu::is_wgpu_renderer(renderer) {
-            let pad = 64.0f32;
+            let pad = effects_outer_pad(effects, extra_outer_pad);
             let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
             let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
             let x1 = (bounds.x + bounds.width + pad)
@@ -851,7 +960,7 @@ where
                     cap.pixels,
                     cap.phys_w,
                     cap.phys_h,
-                    [0.0; 4],
+                    ResolvedCorners::ZERO,
                     opacity,
                     true,
                     cap.is_srgb,
@@ -871,9 +980,9 @@ where
             return false;
         }
 
-        // Expand capture rect slightly if outer shadows or outlines/rings exist around `bounds`,
-        // clamped to the active viewport.
-        let pad = 64.0f32;
+        // Expand capture rect only when outer shadows, text-shadows, rings, or outlines exist
+        // around `bounds`, clamped to the active viewport (`0.0` floor for plain opacity/mask).
+        let pad = effects_outer_pad(effects, extra_outer_pad);
         let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
         let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
         let x1 = (bounds.x + bounds.width + pad)
@@ -946,6 +1055,7 @@ where
             opacity,
             effects,
             viewport,
+            extra_outer_pad,
             draw_fn,
         );
         false
@@ -1261,12 +1371,13 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {
             return false;
         }
-    let (full_w, full_h, default_font, default_size) = BACKDROP_STACK.with(|s| {
+    let (full_w, full_h, scale, default_font, default_size) = BACKDROP_STACK.with(|s| {
         let stack = s.borrow();
         let top = stack.last().expect("active backdrop");
         (
             top.full_w,
             top.full_h,
+            top.scale,
             top.default_font,
             top.default_size,
         )
@@ -1288,7 +1399,9 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     }
 
     let flush_key = hash_skia_layers(layers).map(|lh| {
-        (lh.rotate_left(5) ^ ((u64::from(full_w) << 32) | u64::from(full_h)))
+        (lh.rotate_left(5)
+            ^ ((u64::from(full_w) << 32) | u64::from(full_h))
+            ^ u64::from(scale.to_bits()).rotate_left(13))
             .wrapping_mul(0x517c_c1b7_2722_0a95)
     });
     if let Some(key) = flush_key {
@@ -1348,13 +1461,13 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                     {
                         let vp = iced_graphics::Viewport::with_physical_size(
                             iced::Size::new(full_w, full_h),
-                            1.0,
+                            scale,
                         );
                         let damage = Rectangle {
                             x: 0.0,
                             y: 0.0,
-                            width: full_w as f32,
-                            height: full_h as f32,
+                            width: (full_w as f32) / scale,
+                            height: (full_h as f32) / scale,
                         };
                         prior_skia.draw(
                             &mut prior_pm,
@@ -1442,9 +1555,108 @@ pub(crate) fn active_backdrop_flush_key() -> Option<u64> {
 }
 
 /// Provides read-only access to the active backdrop BGRA8 buffer `(data, full_w, full_h, origin_x, origin_y, width, height)`.
+/// Attenuates the active backdrop pixmap inside `bounds` (with rounded-rect SDF coverage
+/// `eff_radius`) by `1.0 - cov * opacity` before a blurred `backdrop-filter` image is composited,
+/// matching Chromium Skia's backdrop-replacement semantics so blurred transparent rounded corners
+/// do not bleed unblurred backdrop pixels back through `SrcOver`.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn clear_active_backdrop_rounded(
+    bounds: Rectangle,
+    eff_radius: ResolvedCorners,
+    opacity: f32,
+) {
+    let op = opacity.clamp(0.0, 1.0);
+    if op <= 1e-5 {
+        return;
+    }
+    BACKDROP_STACK.with(|s| {
+        let mut stack = s.borrow_mut();
+        let Some(top) = stack.last_mut() else {
+            return;
+        };
+        let scale = top.scale;
+        let eff_radius = eff_radius.scale(scale);
+        let Some(ref mut pm) = top.pixmap else {
+            return;
+        };
+        let pm_w = pm.width();
+        let pm_h = pm.height();
+        let root_x0 = top.origin_x.max(0) as isize;
+        let root_y0 = top.origin_y.max(0) as isize;
+        let Some(root_rect) = PixelRect::from_signed_clamped(
+            root_x0,
+            root_y0,
+            root_x0.saturating_add(top.width as isize),
+            root_y0.saturating_add(top.height as isize),
+            pm_w,
+            pm_h,
+        ) else {
+            return;
+        };
+        let Some(box_rect) = PixelRect::from_f32_rounded_clamped(
+            bounds.x * scale,
+            bounds.y * scale,
+            bounds.width * scale,
+            bounds.height * scale,
+            pm_w,
+            pm_h,
+        )
+        .and_then(|r| r.intersect(root_rect)) else {
+            return;
+        };
+        let bx0 = box_rect.x0() as usize;
+        let by0 = box_rect.y0() as usize;
+        let out_w = box_rect.width() as usize;
+        let out_h = box_rect.height() as usize;
+        let snap_w = out_w as f32;
+        let snap_h = out_h as f32;
+        let has_radius = !eff_radius.is_zero();
+        let eff_r_arr = eff_radius.to_array();
+        let max_top = eff_r_arr[0].max(eff_r_arr[1]) + 2.0;
+        let max_bot = eff_r_arr[2].max(eff_r_arr[3]) + 2.0;
+        let max_left = eff_r_arr[0].max(eff_r_arr[3]) + 2.0;
+        let max_right = eff_r_arr[1].max(eff_r_arr[2]) + 2.0;
+        let stride = pm_w as usize;
+        let data = pm.data_mut();
+        for py in 0..out_h {
+            let ly = py as f32 + 0.5;
+            let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
+            let row = (by0 + py) * stride + bx0;
+            for px in 0..out_w {
+                let cov = if in_corner_y {
+                    let lx = px as f32 + 0.5;
+                    if lx < max_left || lx > (snap_w - max_right) {
+                        let d = super::rounded_rect_sdf(lx, ly, snap_w, snap_h, eff_radius);
+                        (0.5 - d).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let keep = (1.0 - cov * op).clamp(0.0, 1.0);
+                let base = (row + px) * 4;
+                if keep <= 1e-5 {
+                    data[base] = 0;
+                    data[base + 1] = 0;
+                    data[base + 2] = 0;
+                    data[base + 3] = 0;
+                } else if keep < 0.9999 {
+                    data[base] = (f32::from(data[base]) * keep).round() as u8;
+                    data[base + 1] = (f32::from(data[base + 1]) * keep).round() as u8;
+                    data[base + 2] = (f32::from(data[base + 2]) * keep).round() as u8;
+                    data[base + 3] = (f32::from(data[base + 3]) * keep).round() as u8;
+                }
+            }
+        }
+        top.cached_bgra = None;
+        top.flush_key = None;
+    });
+}
+
 #[cfg(feature = "tiny-skia")]
 pub(crate) fn with_active_backdrop<R>(
-    f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32) -> R,
+    f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32, f32) -> R,
 ) -> Option<R> {
     BACKDROP_STACK.with(|s| {
         let stack = s.borrow();
@@ -1458,6 +1670,7 @@ pub(crate) fn with_active_backdrop<R>(
                 top.origin_y,
                 top.width,
                 top.height,
+                top.scale,
             ))
         } else {
             let empty_len = (top.full_w as usize) * (top.full_h as usize) * 4;
@@ -1470,6 +1683,7 @@ pub(crate) fn with_active_backdrop<R>(
                 top.origin_y,
                 top.width,
                 top.height,
+                top.scale,
             ))
         }
     })
@@ -1477,43 +1691,70 @@ pub(crate) fn with_active_backdrop<R>(
 
 /// Lazily rasterizes the live `iced_tiny_skia::Renderer`'s already-recorded base-scene layers
 /// into a transient BGRA8 overlay backdrop cache (evicted automatically on `OverlayDrawGuard::drop`),
-/// then invokes `f` with the exact same `(data, full_w, full_h, ox, oy, w, h)` signature as
+/// then invokes `f` with the exact same `(data, full_w, full_h, ox, oy, w, h, scale)` signature as
 /// `with_active_backdrop` (UI SDK Gap 8 for `tiny-skia`).
 #[cfg(feature = "tiny-skia")]
 pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
     renderer: &mut Renderer,
     needed_bounds: Rectangle,
     overlay_bounds: Rectangle,
-    f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32) -> R,
+    f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32, f32) -> R,
 ) -> Option<R> {
-    let union = needed_bounds.union(&overlay_bounds);
-    let req_w = (union.x + union.width + 64.0).ceil().clamp(1.0, 4096.0) as u32;
-    let req_h = (union.y + union.height + 64.0).ceil().clamp(1.0, 4096.0) as u32;
+    let union = if overlay_bounds.width > 0.0 && overlay_bounds.height > 0.0 {
+        needed_bounds.union(&overlay_bounds)
+    } else {
+        needed_bounds
+    };
+    let log_w = (union.x + union.width).ceil().max(1.0);
+    let log_h = (union.y + union.height).ceil().max(1.0);
+    let scale = OffscreenBuffer::effective_scale()
+        .min(4096.0 / log_w)
+        .min(4096.0 / log_h)
+        .clamp(0.25, 3.0);
+    let req_w = (log_w * scale).ceil().clamp(1.0, 4096.0) as u32;
+    let req_h = (log_h * scale).ceil().clamp(1.0, 4096.0) as u32;
 
     let needs_capture = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
         c.borrow()
             .as_ref()
-            .is_none_or(|b| b.full_w < req_w || b.full_h < req_h)
+            .is_none_or(|b| b.full_w < req_w || b.full_h < req_h || (b.scale - scale).abs() > 1e-3)
     });
 
     if needs_capture {
         let skia = downcast_skia_mut(renderer)?;
-        let mut pm = tiny_skia::Pixmap::new(req_w, req_h)?;
-        let mut clip_mask = tiny_skia::Mask::new(req_w, req_h)?;
-        let vp = iced_graphics::Viewport::with_physical_size(iced::Size::new(req_w, req_h), 1.0);
+        let (mut pm, mut clip_mask) = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            let pm = sc.acquire_backdrop_pixmap(req_w, req_h)?;
+            let Some(mask) = sc.take_clip_mask(req_w, req_h) else {
+                sc.recycle_backdrop_pixmap(pm);
+                return None;
+            };
+            Some((pm, mask))
+        })?;
+        let vp = iced_graphics::Viewport::with_physical_size(iced::Size::new(req_w, req_h), scale);
         let damage = Rectangle {
             x: 0.0,
             y: 0.0,
-            width: req_w as f32,
-            height: req_h as f32,
+            width: (req_w as f32) / scale,
+            height: (req_h as f32) / scale,
         };
         skia.draw(&mut pm.as_mut(), &mut clip_mask, &vp, &[damage], Color::TRANSPARENT);
-        OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
-            *c.borrow_mut() = Some(OverlaySkiaBackdrop {
+        let prev = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
+            c.borrow_mut().replace(OverlaySkiaBackdrop {
                 bgra: pm.take(),
                 full_w: req_w,
                 full_h: req_h,
-            });
+                scale,
+            })
+        });
+        EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            sc.recycle_clip_mask(clip_mask);
+            if let Some(old) = prev {
+                if sc.backdrop_pool.len() < 4 {
+                    sc.backdrop_pool.push(old.bgra);
+                }
+            }
         });
     }
 
@@ -1528,6 +1769,7 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
             0,
             snap.full_w,
             snap.full_h,
+            snap.scale,
         ))
     })
 }
@@ -1537,7 +1779,7 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
 pub(crate) fn run_backdrop_group_clipped<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    clip_radii: Option<[f32; 4]>,
+    clip_radii: Option<ResolvedCorners>,
     viewport: &Rectangle,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
@@ -1566,20 +1808,63 @@ where
             (skia.default_font(), skia.default_size())
         };
 
-        let full_w = (bounds.x + bounds.width + 64.0)
+        let log_full_w = (bounds.x + bounds.width + 64.0)
             .ceil()
             .min((viewport.x + viewport.width).ceil())
-            .max(1.0) as u32;
-        let full_h = (bounds.y + bounds.height + 64.0)
+            .max(1.0);
+        let log_full_h = (bounds.y + bounds.height + 64.0)
             .ceil()
             .min((viewport.y + viewport.height).ceil())
+            .max(1.0);
+        let scale = OffscreenBuffer::effective_scale()
+            .min(4096.0 / log_full_w)
+            .min(4096.0 / log_full_h)
+            .clamp(0.25, 3.0);
+        let full_w = (log_full_w * scale).ceil().clamp(1.0, 4096.0) as u32;
+        let full_h = (log_full_h * scale).ceil().clamp(1.0, 4096.0) as u32;
+
+        let ox = (bounds.x * scale).round().max(0.0) as i32;
+        let oy = (bounds.y * scale).round().max(0.0) as i32;
+        let cw = (((bounds.x + bounds.width) * scale).round().min(full_w as f32) - (ox as f32))
+            .max(1.0) as u32;
+        let ch = (((bounds.y + bounds.height) * scale).round().min(full_h as f32) - (oy as f32))
             .max(1.0) as u32;
 
-        let ox = bounds.x.round().max(0.0) as i32;
-        let oy = bounds.y.round().max(0.0) as i32;
-        let cw = ((bounds.x + bounds.width).round().min(full_w as f32) - (ox as f32)).max(1.0) as u32;
-        let ch = ((bounds.y + bounds.height).round().min(full_h as f32) - (oy as f32)).max(1.0) as u32;
+        struct SkiaBackdropGuard<'a, R: 'static> {
+            renderer: &'a mut R,
+            group_skia: Option<PooledRenderer>,
+            finished: bool,
+        }
+        impl<R: 'static> Drop for SkiaBackdropGuard<'_, R> {
+            fn drop(&mut self) {
+                if self.finished {
+                    return;
+                }
+                if let (Some(skia), Some(mut group)) =
+                    (downcast_skia_mut(self.renderer), self.group_skia.take())
+                {
+                    std::mem::swap(skia, &mut *group);
+                }
+                let _ = BACKDROP_STACK.try_with(|s| {
+                    let _ = s.borrow_mut().pop();
+                });
+            }
+        }
+        impl<R: 'static> SkiaBackdropGuard<'_, R> {
+            fn finish(mut self) -> (PooledRenderer, BackdropFrame) {
+                self.finished = true;
+                let mut group = self.group_skia.take().expect("pooled skia group renderer");
+                {
+                    let skia = downcast_skia_mut(self.renderer).expect("checked tiny-skia");
+                    std::mem::swap(skia, &mut *group);
+                }
+                let frame = BACKDROP_STACK
+                    .with(|s| s.borrow_mut().pop().expect("balanced backdrop"));
+                (group, frame)
+            }
+        }
 
+        let mut group_skia = PooledRenderer::acquire(default_font, default_size);
         BACKDROP_STACK.with(|s| {
             s.borrow_mut().push(BackdropFrame {
                 pixmap: None,
@@ -1590,36 +1875,43 @@ where
                 origin_y: oy,
                 width: cw,
                 height: ch,
+                scale,
                 default_font,
                 default_size,
                 is_empty: true,
                 flush_key: None,
             });
         });
-
-        let mut group_skia = PooledRenderer::acquire(default_font, default_size);
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *group_skia);
         }
+        let guard = SkiaBackdropGuard {
+            renderer,
+            group_skia: Some(group_skia),
+            finished: false,
+        };
 
-        draw_fn(renderer, viewport);
+        draw_fn(guard.renderer, viewport);
 
-        {
-            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *group_skia);
-        }
+        let (mut group_skia, mut frame) = guard.finish();
 
-        let mut frame = BACKDROP_STACK.with(|s| s.borrow_mut().pop().expect("balanced backdrop"));
+        let frame_x0 = frame.origin_x.max(0) as isize;
+        let frame_y0 = frame.origin_y.max(0) as isize;
+        let root_rect = PixelRect::from_signed_clamped(
+            frame_x0,
+            frame_y0,
+            frame_x0.saturating_add(frame.width as isize),
+            frame_y0.saturating_add(frame.height as isize),
+            full_w,
+            full_h,
+        );
+        let (x0, y0, out_w, out_h) = match root_rect {
+            Some(r) => (r.x0() as usize, r.y0() as usize, r.width() as usize, r.height() as usize),
+            None => (0, 0, 0, 0),
+        };
 
-        let x0 = frame.origin_x.max(0) as usize;
-        let y0 = frame.origin_y.max(0) as usize;
-        let x1 = (x0 + frame.width as usize).min(full_w as usize);
-        let y1 = (y0 + frame.height as usize).min(full_h as usize);
-        let out_w = x1.saturating_sub(x0);
-        let out_h = y1.saturating_sub(y0);
-
-        let has_outer_clip = clip_radii.is_some_and(|r| r.iter().any(|&v| v > 0.0));
+        let has_outer_clip = clip_radii.is_some_and(|r| !r.is_zero());
 
         #[inline]
         fn crop_bgra_to_rgba(
@@ -1689,16 +1981,17 @@ where
                     expand(l.bounds);
                 }
             }
-            if min_x.is_finite() && max_x > min_x && max_y > min_y {
-                let tx0 = (min_x.floor() as isize).clamp(x0 as isize, x1 as isize) as usize;
-                let ty0 = (min_y.floor() as isize).clamp(y0 as isize, y1 as isize) as usize;
-                let tx1 = (max_x.ceil() as isize).clamp(tx0 as isize, x1 as isize) as usize;
-                let ty1 = (max_y.ceil() as isize).clamp(ty0 as isize, y1 as isize) as usize;
-                if tx1 > tx0 && ty1 > ty0 {
-                    Some((tx0, ty0, tx1, ty1))
-                } else {
-                    None
-                }
+            if let Some(rr) = root_rect {
+                PixelRect::from_extents_clamped(
+                    min_x * scale,
+                    min_y * scale,
+                    max_x * scale,
+                    max_y * scale,
+                    full_w,
+                    full_h,
+                )
+                .and_then(|r| r.intersect(rr))
+                .map(|r| (r.x0() as usize, r.y0() as usize, r.x1() as usize, r.y1() as usize))
             } else {
                 None
             }
@@ -1787,13 +2080,13 @@ where
                         };
                         let vp = iced_graphics::Viewport::with_physical_size(
                             iced::Size::new(full_w, full_h),
-                            1.0,
+                            scale,
                         );
                         let damage = Rectangle {
-                            x: tx0 as f32,
-                            y: ty0 as f32,
-                            width: tw as f32,
-                            height: th as f32,
+                            x: (tx0 as f32) / scale,
+                            y: (ty0 as f32) / scale,
+                            width: (tw as f32) / scale,
+                            height: (th as f32) / scale,
                         };
                         group_skia.draw(
                             &mut tail_pm,
@@ -1815,34 +2108,26 @@ where
                 (bg_handle, fg)
             });
 
+            let inv_scale = 1.0 / scale;
             if let Some(handle) = bg_handle_opt {
-                let bg_filter = if current_render_scale() > 1.05 {
-                    adv_image::FilterMethod::Linear
-                } else {
-                    adv_image::FilterMethod::Nearest
-                };
-                let draw_rect = Rectangle {
-                    x: x0 as f32,
-                    y: y0 as f32,
-                    width: out_w as f32,
-                    height: out_h as f32,
-                };
-                renderer.draw_image(
-                    adv_image::Image::new(handle)
-                        .filter_method(bg_filter)
-                        .snap(true),
-                    draw_rect,
-                    draw_rect,
+                OffscreenBuffer::blit_handle(
+                    renderer,
+                    (x0 as f32) * inv_scale,
+                    (y0 as f32) * inv_scale,
+                    (out_w as f32) * inv_scale,
+                    (out_h as f32) * inv_scale,
+                    scale,
+                    handle,
                 );
             }
             if can_replay {
                 use iced::advanced::Renderer as CoreRenderer;
                 let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
                 let stage_rect = Rectangle {
-                    x: x0 as f32,
-                    y: y0 as f32,
-                    width: out_w as f32,
-                    height: out_h as f32,
+                    x: (x0 as f32) * inv_scale,
+                    y: (y0 as f32) * inv_scale,
+                    width: (out_w as f32) * inv_scale,
+                    height: (out_h as f32) * inv_scale,
                 };
                 // Push a dedicated layer so foreground quads NEVER merge into `bg_handle`'s
                 // layer (within a single tiny-skia layer, quads draw before images).
@@ -1850,18 +2135,14 @@ where
                     replay_skia_layers(r, group_skia.layers());
                 });
             } else if let Some((handle, tx0, ty0, tw, th)) = fg_opt {
-                let draw_rect = Rectangle {
-                    x: tx0 as f32,
-                    y: ty0 as f32,
-                    width: tw as f32,
-                    height: th as f32,
-                };
-                renderer.draw_image(
-                    adv_image::Image::new(handle)
-                        .filter_method(adv_image::FilterMethod::Nearest)
-                        .snap(true),
-                    draw_rect,
-                    draw_rect,
+                OffscreenBuffer::blit_handle(
+                    renderer,
+                    (tx0 as f32) * inv_scale,
+                    (ty0 as f32) * inv_scale,
+                    (tw as f32) * inv_scale,
+                    (th as f32) * inv_scale,
+                    scale,
+                    handle,
                 );
             }
             return true;
@@ -1882,13 +2163,13 @@ where
                             {
                                 let vp = iced_graphics::Viewport::with_physical_size(
                                     iced::Size::new(full_w, full_h),
-                                    1.0,
+                                    scale,
                                 );
                                 let damage = Rectangle {
-                                    x: tx0 as f32,
-                                    y: ty0 as f32,
-                                    width: (tx1 - tx0) as f32,
-                                    height: (ty1 - ty0) as f32,
+                                    x: (tx0 as f32) / scale,
+                                    y: (ty0 as f32) / scale,
+                                    width: ((tx1 - tx0) as f32) / scale,
+                                    height: ((ty1 - ty0) as f32) / scale,
                                 };
                                 group_skia.draw(
                                     &mut tail_pm,
@@ -1927,21 +2208,27 @@ where
                     vec![0u8; out_w * out_h * 4]
                 };
                 if let Some(radii) = clip_radii {
-                    let max_top = radii[0].max(radii[1]) + 2.0;
-                    let max_bot = radii[2].max(radii[3]) + 2.0;
-                    let max_left = radii[0].max(radii[3]) + 2.0;
-                    let max_right = radii[1].max(radii[2]) + 2.0;
+                    let r_phys = radii.scale(scale);
+                    let r_arr = r_phys.to_array();
+                    let max_top = r_arr[0].max(r_arr[1]) + 2.0;
+                    let max_bot = r_arr[2].max(r_arr[3]) + 2.0;
+                    let max_left = r_arr[0].max(r_arr[3]) + 2.0;
+                    let max_right = r_arr[1].max(r_arr[2]) + 2.0;
+                    let bx_phys = bounds.x * scale;
+                    let by_phys = bounds.y * scale;
+                    let bw_phys = bounds.width * scale;
+                    let bh_phys = bounds.height * scale;
                     for py in 0..out_h {
-                        let ly = (y0 as f32 + py as f32 + 0.5) - bounds.y;
-                        if ly >= max_top && ly <= (bounds.height - max_bot) {
+                        let ly = (y0 as f32 + py as f32 + 0.5) - by_phys;
+                        if ly >= max_top && ly <= (bh_phys - max_bot) {
                             continue;
                         }
                         for px in 0..out_w {
-                            let lx = (x0 as f32 + px as f32 + 0.5) - bounds.x;
-                            if lx >= max_left && lx <= (bounds.width - max_right) {
+                            let lx = (x0 as f32 + px as f32 + 0.5) - bx_phys;
+                            if lx >= max_left && lx <= (bw_phys - max_right) {
                                 continue;
                             }
-                            let d = rounded_rect_sdf(lx, ly, bounds.width, bounds.height, radii);
+                            let d = rounded_rect_sdf(lx, ly, bw_phys, bh_phys, r_phys);
                             let cov = (0.5 - d).clamp(0.0, 1.0);
                             if cov < 0.999 {
                                 let idx = (py * out_w + px) * 4 + 3;
@@ -1963,19 +2250,16 @@ where
         });
 
         if let Some(rgba) = rgba_opt {
+            let inv_scale = 1.0 / scale;
             let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
-            let draw_rect = Rectangle {
-                x: x0 as f32,
-                y: y0 as f32,
-                width: out_w as f32,
-                height: out_h as f32,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
+            OffscreenBuffer::blit_handle(
+                renderer,
+                (x0 as f32) * inv_scale,
+                (y0 as f32) * inv_scale,
+                (out_w as f32) * inv_scale,
+                (out_h as f32) * inv_scale,
+                scale,
+                handle,
             );
         }
         true
@@ -1998,7 +2282,7 @@ where
 pub(crate) fn draw_subtree_rounded_clip<Renderer>(
     renderer: &mut Renderer,
     inner_bounds: Rectangle,
-    inner_radius: [f32; 4],
+    inner_radius: ResolvedCorners,
     clip_bounds: Rectangle,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
@@ -2007,14 +2291,17 @@ where
 {
     #[cfg(feature = "wgpu")]
     {
-        if inner_radius.iter().all(|&r| r <= 0.05) {
+        if inner_radius.max_radius() <= 0.05 {
             return false;
         }
         if crate::gpu::is_wgpu_renderer(renderer) {
-            let x0 = inner_bounds.x.floor();
-            let y0 = inner_bounds.y.floor();
-            let x1 = (inner_bounds.x + inner_bounds.width).ceil();
-            let y1 = (inner_bounds.y + inner_bounds.height).ceil();
+            // Clamp capture strictly to visible `clip_bounds` (matching `tiny-skia`) while
+            // anchoring the rounded-rect SDF to `inner_bounds` so tall rounded scrollables never
+            // allocate full offscreen height textures.
+            let x0 = clip_bounds.x.floor();
+            let y0 = clip_bounds.y.floor();
+            let x1 = (clip_bounds.x + clip_bounds.width).ceil();
+            let y1 = (clip_bounds.y + clip_bounds.height).ceil();
             let log_w = (x1 - x0).max(0.0);
             let log_h = (y1 - y0).max(0.0);
             if log_w < 1.0 || log_h < 1.0 {
@@ -2039,14 +2326,21 @@ where
                 width: log_w,
                 height: log_h,
             };
+            let sdf_box_rect = [
+                inner_bounds.x - x0,
+                inner_bounds.y - y0,
+                inner_bounds.width,
+                inner_bounds.height,
+            ];
             renderer.with_layer(clip_bounds, |r| {
-                crate::gpu::draw_gpu_blit_captured(
+                crate::gpu::draw_gpu_blit_captured_clipped(
                     r,
                     dst_rect,
                     cap.pixels,
                     cap.phys_w,
                     cap.phys_h,
                     inner_radius,
+                    sdf_box_rect,
                     1.0,
                     true,
                     cap.is_srgb,
@@ -2058,7 +2352,7 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
-        if inner_radius.iter().all(|&r| r <= 0.05) {
+        if inner_radius.max_radius() <= 0.05 {
             return false;
         }
         if downcast_skia_mut(renderer).is_none() {
@@ -2092,16 +2386,12 @@ where
             let rel_y0 = (inner_bounds.y - y0) * scale;
             let rel_w = inner_bounds.width * scale;
             let rel_h = inner_bounds.height * scale;
-            let r_phys = [
-                inner_radius[0] * scale,
-                inner_radius[1] * scale,
-                inner_radius[2] * scale,
-                inner_radius[3] * scale,
-            ];
-            let max_top_r = r_phys[0].max(r_phys[1]) + 2.0;
-            let max_bot_r = r_phys[2].max(r_phys[3]) + 2.0;
-            let max_left_r = r_phys[0].max(r_phys[3]) + 2.0;
-            let max_right_r = r_phys[1].max(r_phys[2]) + 2.0;
+            let r_phys = inner_radius.scale(scale);
+            let r_phys_arr = r_phys.to_array();
+            let max_top_r = r_phys_arr[0].max(r_phys_arr[1]) + 2.0;
+            let max_bot_r = r_phys_arr[2].max(r_phys_arr[3]) + 2.0;
+            let max_left_r = r_phys_arr[0].max(r_phys_arr[3]) + 2.0;
+            let max_right_r = r_phys_arr[1].max(r_phys_arr[2]) + 2.0;
 
             for py in 0..h_us {
                 let ly = (py as f32 + 0.5) - rel_y0;
@@ -2191,12 +2481,13 @@ where
             return false;
         }
 
-        let (full_w, full_h, default_font, default_size) = BACKDROP_STACK.with(|s| {
+        let (full_w, full_h, scale, default_font, default_size) = BACKDROP_STACK.with(|s| {
             let stack = s.borrow();
             let top = stack.last().expect("active backdrop");
             (
                 top.full_w,
                 top.full_h,
+                top.scale,
                 top.default_font,
                 top.default_size,
             )
@@ -2223,13 +2514,13 @@ where
                         {
                             let vp = iced_graphics::Viewport::with_physical_size(
                                 iced::Size::new(full_w, full_h),
-                                1.0,
+                                scale,
                             );
                             let damage = Rectangle {
                                 x: 0.0,
                                 y: 0.0,
-                                width: full_w as f32,
-                                height: full_h as f32,
+                                width: (full_w as f32) / scale,
+                                height: (full_h as f32) / scale,
                             };
                             prior_skia.draw(
                                 &mut prior_pm,
@@ -2295,13 +2586,13 @@ where
                         {
                             let vp = iced_graphics::Viewport::with_physical_size(
                                 iced::Size::new(full_w, full_h),
-                                1.0,
+                                scale,
                             );
                             let damage = Rectangle {
                                 x: 0.0,
                                 y: 0.0,
-                                width: full_w as f32,
-                                height: full_h as f32,
+                                width: (full_w as f32) / scale,
+                                height: (full_h as f32) / scale,
                             };
                             elem_skia.draw(
                                 &mut elem_pm,
@@ -2310,38 +2601,37 @@ where
                                 &[damage],
                                 Color::TRANSPARENT,
                             );
-                            let bx0 = (bounds.x - 64.0).floor().max(0.0) as usize;
-                            let by0 = (bounds.y - 64.0).floor().max(0.0) as usize;
-                            let bx1 = (bounds.x + bounds.width + 64.0)
-                                .ceil()
-                                .min(full_w as f32)
-                                .max(0.0) as usize;
-                            let by1 = (bounds.y + bounds.height + 64.0)
-                                .ceil()
-                                .min(full_h as f32)
-                                .max(0.0) as usize;
-                            BACKDROP_STACK.with(|s| {
-                                let mut stack = s.borrow_mut();
-                                let top = stack.last_mut().expect("active backdrop");
-                                let EffectsScratch {
-                                    ref pm_bytes,
-                                    ref mut backdrop_pool,
-                                    ..
-                                } = *sc;
-                                if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
-                                    blend_pixmap_region(
-                                        pm,
-                                        &pm_bytes[..byte_len],
-                                        mode,
-                                        bx0,
-                                        by0,
-                                        bx1,
-                                        by1,
-                                    );
-                                }
-                                top.is_empty = false;
-                                top.flush_key = None;
-                            });
+                            if let Some(blend_rect) = PixelRect::from_f32_clamped(
+                                (bounds.x - 64.0) * scale,
+                                (bounds.y - 64.0) * scale,
+                                (bounds.width + 128.0) * scale,
+                                (bounds.height + 128.0) * scale,
+                                full_w,
+                                full_h,
+                            ) {
+                                BACKDROP_STACK.with(|s| {
+                                    let mut stack = s.borrow_mut();
+                                    let top = stack.last_mut().expect("active backdrop");
+                                    let EffectsScratch {
+                                        ref pm_bytes,
+                                        ref mut backdrop_pool,
+                                        ..
+                                    } = *sc;
+                                    if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                        blend_pixmap_region(
+                                            pm,
+                                            &pm_bytes[..byte_len],
+                                            mode,
+                                            blend_rect.x0() as usize,
+                                            blend_rect.y0() as usize,
+                                            blend_rect.x1() as usize,
+                                            blend_rect.y1() as usize,
+                                        );
+                                    }
+                                    top.is_empty = false;
+                                    top.flush_key = None;
+                                });
+                            }
                         }
                     }
                 }

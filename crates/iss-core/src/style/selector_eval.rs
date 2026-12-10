@@ -165,6 +165,8 @@ pub struct SelectorEvalContext {
     pub is_noscript: bool,
     pub self_states: NodeStateFlags,
     pub self_attrs: Vec<NodeAttr>,
+    /// Arbitrary tags/classes present on the node itself (for `not-[...]`).
+    pub self_tokens: Vec<InlineStr<24>>,
     pub child_pos: Option<ChildPosition>,
     /// Union of live/simulated states across all descendants (for `has-*`).
     pub descendant_states: NodeStateFlags,
@@ -178,20 +180,28 @@ pub struct SelectorEvalContext {
     pub ancestor_attrs: Vec<NodeAttr>,
     /// Arbitrary tags/classes present on ancestors (for `in-[...]`).
     pub ancestor_tokens: Vec<InlineStr<24>>,
+    /// Whether any unnamed `.group` ancestor exists.
+    pub has_group: bool,
     /// Union of states across ancestor `.group` elements.
     pub group_states: NodeStateFlags,
     /// Union of descendant states across ancestor `.group` elements (for `group-has-*`).
     pub group_descendant_states: NodeStateFlags,
+    /// Arbitrary tags/selectors present in ancestor `.group` descendants (for `group-has-[...]`).
+    pub group_descendant_tokens: Vec<InlineStr<24>>,
     /// Union of ARIA/data attributes across ancestor `.group` elements.
     pub group_attrs: Vec<NodeAttr>,
     /// Active named ancestor groups `(name, group_self_states, group_descendant_states)`.
     pub named_groups: Vec<(InlineStr<24>, NodeStateFlags, NodeStateFlags)>,
     /// Named ancestor group ARIA/data attributes `(group_name, attr)`.
     pub named_group_attrs: Vec<(InlineStr<24>, NodeAttr)>,
+    /// Whether any unnamed preceding `.peer` sibling exists.
+    pub has_peer: bool,
     /// Union of states across preceding `.peer` siblings.
     pub peer_states: NodeStateFlags,
     /// Union of descendant states across preceding `.peer` siblings (for `peer-has-*`).
     pub peer_descendant_states: NodeStateFlags,
+    /// Arbitrary tags/selectors present in preceding `.peer` descendants (for `peer-has-[...]`).
+    pub peer_descendant_tokens: Vec<InlineStr<24>>,
     /// Union of ARIA/data attributes across preceding `.peer` siblings.
     pub peer_attrs: Vec<NodeAttr>,
     /// Active named preceding peers `(name, peer_self_states, peer_descendant_states)`.
@@ -283,11 +293,13 @@ impl SelectorEvalContext {
     }
 
     pub fn with_group_states(mut self, states: NodeStateFlags) -> Self {
+        self.has_group = true;
         self.group_states = self.group_states.union(states);
         self
     }
 
     pub fn with_group_attr(mut self, attr: NodeAttr) -> Self {
+        self.has_group = true;
         self.group_attrs.push(attr);
         self
     }
@@ -323,11 +335,13 @@ impl SelectorEvalContext {
     }
 
     pub fn with_peer_states(mut self, states: NodeStateFlags) -> Self {
+        self.has_peer = true;
         self.peer_states = self.peer_states.union(states);
         self
     }
 
     pub fn with_peer_attr(mut self, attr: NodeAttr) -> Self {
+        self.has_peer = true;
         self.peer_attrs.push(attr);
         self
     }
@@ -448,6 +462,20 @@ impl SelectorEvalContext {
         }
     }
 
+    #[inline]
+    fn has_group_for_str(&self, name: &str) -> bool {
+        if name.is_empty() {
+            self.has_group
+                || !self.group_states.is_empty()
+                || !self.group_descendant_states.is_empty()
+                || !self.group_attrs.is_empty()
+                || !self.group_descendant_tokens.is_empty()
+        } else {
+            self.named_groups.iter().any(|(n, _, _)| n.as_str() == name)
+                || self.named_group_attrs.iter().any(|(n, _)| n.as_str() == name)
+        }
+    }
+
     fn group_states_for_str(&self, name: &str) -> (NodeStateFlags, NodeStateFlags) {
         if name.is_empty() {
             (self.group_states, self.group_descendant_states)
@@ -458,6 +486,20 @@ impl SelectorEvalContext {
                 .map_or((NodeStateFlags::NONE, NodeStateFlags::NONE), |(_, s, d)| {
                     (*s, *d)
                 })
+        }
+    }
+
+    #[inline]
+    fn has_peer_for_str(&self, name: &str) -> bool {
+        if name.is_empty() {
+            self.has_peer
+                || !self.peer_states.is_empty()
+                || !self.peer_descendant_states.is_empty()
+                || !self.peer_attrs.is_empty()
+                || !self.peer_descendant_tokens.is_empty()
+        } else {
+            self.named_peers.iter().any(|(n, _, _)| n.as_str() == name)
+                || self.named_peer_attrs.iter().any(|(n, _)| n.as_str() == name)
         }
     }
 
@@ -565,7 +607,9 @@ impl SelectorEvalContext {
                 }
             }
             AttrTarget::NotGroup => {
-                if name.is_empty() {
+                if !self.has_group_for_str(name) {
+                    false
+                } else if name.is_empty() {
                     !Self::matches_attr_slice(kind, expr, &self.group_attrs)
                 } else {
                     !Self::matches_named_attr_slice(kind, expr, name, &self.named_group_attrs)
@@ -579,7 +623,9 @@ impl SelectorEvalContext {
                 }
             }
             AttrTarget::NotPeer => {
-                if name.is_empty() {
+                if !self.has_peer_for_str(name) {
+                    false
+                } else if name.is_empty() {
                     !Self::matches_attr_slice(kind, expr, &self.peer_attrs)
                 } else {
                     !Self::matches_named_attr_slice(kind, expr, name, &self.named_peer_attrs)
@@ -639,11 +685,15 @@ impl SelectorEvalContext {
             }
             SelectorAtom::GroupHasArbitrary { ref raw, ref name } => {
                 let (_, gd) = self.group_states_for_str(name.as_str());
-                Self::arbitrary_matches_states(raw.as_str(), gd, &self.descendant_tokens)
+                Self::arbitrary_matches_states(raw.as_str(), gd, &self.group_descendant_tokens)
             }
             SelectorAtom::GroupNot { state, ref name } => {
-                let (gs, gd) = self.group_states_for_str(name.as_str());
-                !Self::state_matches_flags(state, gs, gd)
+                if !self.has_group_for_str(name.as_str()) {
+                    false
+                } else {
+                    let (gs, gd) = self.group_states_for_str(name.as_str());
+                    !Self::state_matches_flags(state, gs, gd)
+                }
             }
             SelectorAtom::Peer { state, ref name } => {
                 let (ps, pd) = self.peer_states_for_str(name.as_str());
@@ -655,11 +705,15 @@ impl SelectorEvalContext {
             }
             SelectorAtom::PeerHasArbitrary { ref raw, ref name } => {
                 let (_, pd) = self.peer_states_for_str(name.as_str());
-                Self::arbitrary_matches_states(raw.as_str(), pd, &self.descendant_tokens)
+                Self::arbitrary_matches_states(raw.as_str(), pd, &self.peer_descendant_tokens)
             }
             SelectorAtom::PeerNot { state, ref name } => {
-                let (ps, pd) = self.peer_states_for_str(name.as_str());
-                !Self::state_matches_flags(state, ps, pd)
+                if !self.has_peer_for_str(name.as_str()) {
+                    false
+                } else {
+                    let (ps, pd) = self.peer_states_for_str(name.as_str());
+                    !Self::state_matches_flags(state, ps, pd)
+                }
             }
             // Combinators & pseudo-elements apply to children/pseudo-boxes, never directly onto the host.
             SelectorAtom::DirectChild
@@ -692,7 +746,7 @@ impl SelectorEvalContext {
             SelectorAtom::NotArbitrary(ref raw) => !Self::arbitrary_matches_states(
                 raw.as_str(),
                 self.self_states,
-                &self.ancestor_tokens,
+                &self.self_tokens,
             ),
             SelectorAtom::HasState(st) => self.descendant_states.contains(st.to_flag()),
             SelectorAtom::HasArbitrary(ref raw) => Self::arbitrary_matches_states(

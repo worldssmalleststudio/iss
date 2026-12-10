@@ -17,7 +17,8 @@ mod draw;
 mod layout;
 mod widget;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_BOX_NODE_ID: AtomicU64 = AtomicU64::new(1);
@@ -34,11 +35,11 @@ use iced::widget::image as widget_image;
 use iced::{mouse, window, Color, Element, Event, Length, Padding, Rectangle, Shadow, Size, Vector};
 
 use iss_core::{
-    AlignItems, BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
-    ColdFilters, ColdTransforms, Cursor, Float, ForcedColorAdjust, InlineStr, IssLength,
-    IssOffset, IssStyle, NodeAttr, NodeStateFlags, OutlineStyle, OverscrollBehavior,
+    AlignItems, AuthoredCorners, BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground,
+    ColdEffects, ColdFilters, ColdTransforms, Cursor, Float, ForcedColorAdjust, InlineStr,
+    IssLength, IssOffset, IssStyle, NodeAttr, NodeStateFlags, OutlineStyle, OverscrollBehavior,
     PointerEvents, PseudoElement, Resize, ScrollSnapAlign, ScrollSnapStop, SelectorMarkers,
-    ShadowPreset, StateStyle, StyleOp, TouchAction, UserSelect, Visibility, WillChange,
+    ShadowPreset, StyleOp, TouchAction, UserSelect, Visibility, WillChange,
 };
 
 use crate::container_query::DynamicLayoutOverride;
@@ -46,7 +47,8 @@ use crate::flex_grid::FlexGridItemMeta;
 use crate::pseudo::{is_pseudo_absolute, is_pseudo_block, resolve_generated_pseudo_style};
 use crate::selector_box::{build_selector_box_cfg, style_may_be_hidden};
 use crate::selector_ctx::{
-    resolve_cascaded_style, snapshot_current_selector_env_with_theme, subtree_node_attrs,
+    compute_resolve_env_key, resolve_cascaded_style, snapshot_current_selector_env_with_theme,
+    style_has_focus_within, style_has_hover_or_active_dependency, subtree_node_attrs,
     subtree_node_states, IssNativeStyleHint, IssNodeState, IssSelectorTreeState,
 };
 
@@ -75,7 +77,498 @@ pub(crate) struct IssItemMeta {
     pub(crate) scroll_snap_align: Option<ScrollSnapAlign>,
     pub(crate) scroll_snap_stop: Option<ScrollSnapStop>,
     pub(crate) scroll_margin: [f32; 4],
+    /// True when this box wraps a block-level auto-width column flex delegate (`col_tw` without
+    /// explicit `w-*`/`w-fit`/`inline-flex`), so an enclosing definite-width block container
+    /// expands it to fill available inline width while flex-row parents still shrink it.
+    pub(crate) block_auto_width: bool,
+    /// True when Tailwind `sr-only` is active (`position: absolute; width: 1px; height: 1px;`),
+    /// so flex/grid parents take this child out of flow (zero gap / zero track space) while
+    /// preserving a 1x1 layout node for keyboard/accessibility traversal.
+    pub(crate) is_sr_only: bool,
 }
+
+impl IssItemMeta {
+    /// Lightweight extraction of [`IssItemMeta`] directly from a [`iss_core::StyleRef`] without
+    /// constructing and dropping a full [`IssBoxConfig`].
+    pub(crate) fn from_style(style: &iss_core::StyleRef<'_>, block_auto_width_candidate: bool) -> Self {
+        let is_scrollable = style.is_scrollable()
+            || matches!(
+                style.scroll_snap_type(),
+                Some(
+                    iss_core::ScrollSnapType::X
+                        | iss_core::ScrollSnapType::Y
+                        | iss_core::ScrollSnapType::Both
+                )
+            );
+        let is_clipped = !is_scrollable && style.is_clipped();
+        let (clip_x, clip_y) = if is_scrollable {
+            (true, true)
+        } else if is_clipped {
+            let mut cx = matches!(
+                style.overflow_x(),
+                Some(iss_core::Overflow::Hidden | iss_core::Overflow::Clip)
+            ) || style.truncate();
+            let mut cy = matches!(
+                style.overflow_y(),
+                Some(iss_core::Overflow::Hidden | iss_core::Overflow::Clip)
+            );
+            if style.overflow_x() == Some(iss_core::Overflow::Hidden)
+                && matches!(style.overflow_y(), None | Some(iss_core::Overflow::Visible))
+            {
+                cy = true;
+            }
+            if style.overflow_y() == Some(iss_core::Overflow::Hidden)
+                && matches!(style.overflow_x(), None | Some(iss_core::Overflow::Visible))
+            {
+                cx = true;
+            }
+            (cx, cy)
+        } else {
+            (false, false)
+        };
+        let (pos_mode, has_position, is_relative) = match style.position() {
+            Some(iss_core::Position::Absolute) => (PosMode::Absolute, true, false),
+            Some(iss_core::Position::Fixed) => (PosMode::Fixed, true, false),
+            Some(iss_core::Position::Sticky) => (PosMode::Sticky, true, false),
+            Some(iss_core::Position::Relative)
+                if style.pos_top().is_some()
+                    || style.pos_right().is_some()
+                    || style.pos_bottom().is_some()
+                    || style.pos_left().is_some()
+                    || style.z_index().is_some() =>
+            {
+                (PosMode::Relative, true, true)
+            }
+            _ => (PosMode::None, false, false),
+        };
+        let (z_index, z_explicit) = match style.z_index() {
+            Some(iss_core::ZIndex::Value(v)) => (v, true),
+            Some(iss_core::ZIndex::Auto) | None => {
+                if matches!(pos_mode, PosMode::Sticky | PosMode::Fixed) {
+                    (1, true)
+                } else {
+                    (0, false)
+                }
+            }
+        };
+        let has_flex_grid = style.has_flex_grid_item_meta();
+        let flex_grid = if has_flex_grid {
+            let baseline_hint = style.font_size().map(|sz| {
+                let [pt, _, pb, _] = style.resolved_padding();
+                let [bt, _, bb, _] = style.resolved_border_widths();
+                let lh = match style.resolved_line_height() {
+                    Some(iss_core::LineHeight::Absolute(px)) => px,
+                    Some(iss_core::LineHeight::Relative(r)) => (sz * r).round(),
+                    None => (sz * 1.3).round(),
+                };
+                let content_offset = match (style.align_items(), style.effective_height()) {
+                    (Some(AlignItems::Center), Some(IssLength::Px(h))) => {
+                        ((h - bt - bb - pt - pb - lh) * 0.5).max(0.0)
+                    }
+                    (Some(AlignItems::End), Some(IssLength::Px(h))) => {
+                        (h - bt - bb - pt - pb - lh).max(0.0)
+                    }
+                    _ => 0.0,
+                };
+                bt + pt + content_offset + lh * 0.5 + sz * 0.35
+            });
+            let [pt, pr, pb, pl] = style.resolved_padding();
+            let [bt, br, bb, bl] = style.effective_border_widths();
+            FlexGridItemMeta {
+                flex_basis: style.flex_basis(),
+                flex_grow: style.flex_grow(),
+                flex_shrink: style.flex_shrink(),
+                order: style.order().unwrap_or(0),
+                grid_col_start: style.grid_col_start(),
+                grid_col_end: style.grid_col_end(),
+                grid_row_start: style.grid_row_start(),
+                grid_row_end: style.grid_row_end(),
+                align_self: style.align_self(),
+                justify_self: style.justify_self(),
+                has_explicit_width: matches!(
+                    style.effective_width(),
+                    Some(l) if !matches!(l, IssLength::Auto)
+                ),
+                has_explicit_height: matches!(
+                    style.effective_height(),
+                    Some(l) if !matches!(l, IssLength::Auto)
+                ),
+                min_width: style.effective_min_width(),
+                max_width: style.effective_max_width(),
+                min_height: style.effective_min_height(),
+                max_height: style.effective_max_height(),
+                baseline_hint,
+                vertical_align: style.vertical_align(),
+                font_size: style.font_size().unwrap_or(16.0),
+                min_box_x: pl + pr + bl + br,
+                min_box_y: pt + pb + bt + bb,
+            }
+        } else {
+            FlexGridItemMeta {
+                has_explicit_width: matches!(
+                    style.effective_width(),
+                    Some(l) if !matches!(l, IssLength::Auto)
+                ),
+                has_explicit_height: matches!(
+                    style.effective_height(),
+                    Some(l) if !matches!(l, IssLength::Auto)
+                ),
+                ..FlexGridItemMeta::default()
+            }
+        };
+        let has_mix_blend = style
+            .cold_effects()
+            .and_then(ColdEffects::mix_blend_mode)
+            .is_some_and(|m| m != iss_core::MixBlendMode::Normal);
+        let has_backdrop_filter = style
+            .cold_filters()
+            .is_some_and(ColdFilters::has_active_backdrop_filter);
+        let opacity = style.opacity().unwrap_or(1.0);
+        let raw_bg = style.bg().map(crate::to_iced_color);
+        let margin = style.resolved_margin();
+        let sm = style.scroll_margin();
+        let block_auto_width = block_auto_width_candidate
+            && matches!(style.effective_width(), None | Some(IssLength::Auto))
+            && style.display() != Some(iss_core::Display::InlineFlex);
+        Self {
+            has_position,
+            is_relative,
+            z_index,
+            z_explicit,
+            isolated: style.isolation() == Some(iss_core::Isolation::Isolate),
+            has_mix_blend,
+            has_backdrop_filter,
+            opaque_surface: is_opaque_box_surface(
+                raw_bg,
+                style.cold_bg(),
+                opacity,
+                has_mix_blend,
+                has_backdrop_filter,
+            ),
+            is_clipped: clip_x && clip_y,
+            has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
+            float: style.float(),
+            clear: style.clear(),
+            break_before: style.break_before(),
+            break_after: style.break_after(),
+            break_inside: style.break_inside(),
+            margin_bottom: margin[2],
+            has_flex_grid,
+            flex_grid,
+            scroll_snap_align: style.scroll_snap_align(),
+            scroll_snap_stop: style.scroll_snap_stop(),
+            scroll_margin: [
+                sm[0].unwrap_or(0.0),
+                sm[1].unwrap_or(0.0),
+                sm[2].unwrap_or(0.0),
+                sm[3].unwrap_or(0.0),
+            ],
+            block_auto_width,
+            is_sr_only: style.is_sr_only(),
+        }
+    }
+}
+
+/// Compact bottom-up subtree summary bitmask propagated in `diff()` and `layout()` so
+/// backdrop, mix-blend, and z-index checks run in O(1) instead of O(N * depth) per frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(transparent)]
+pub(crate) struct SubtreeFlags(pub(crate) u8);
+
+impl SubtreeFlags {
+    pub(crate) const NONE: Self = Self(0);
+    pub(crate) const HAS_BACKDROP_FILTER: u8 = 1 << 0;
+    pub(crate) const HAS_MIX_BLEND: u8 = 1 << 1;
+    pub(crate) const HAS_EXPLICIT_Z: u8 = 1 << 2;
+    pub(crate) const POPULATED: u8 = 1 << 3;
+    pub(crate) const HAS_SINGLE_PASS_HAZARD: u8 = 1 << 4;
+    pub(crate) const HAS_CONDITIONAL_LAYOUT: u8 = 1 << 5;
+    pub(crate) const HAS_IN_HOVER_DESC: u8 = 1 << 6;
+
+    #[inline]
+    pub(crate) const fn is_populated(self) -> bool {
+        (self.0 & Self::POPULATED) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_backdrop_filter(self) -> bool {
+        (self.0 & Self::HAS_BACKDROP_FILTER) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_mix_blend(self) -> bool {
+        (self.0 & Self::HAS_MIX_BLEND) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_backdrop_or_blend(self) -> bool {
+        (self.0 & (Self::HAS_BACKDROP_FILTER | Self::HAS_MIX_BLEND)) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_explicit_z(self) -> bool {
+        (self.0 & Self::HAS_EXPLICIT_Z) != 0
+    }
+
+    #[cfg(feature = "wgpu")]
+    #[inline]
+    pub(crate) const fn has_single_pass_hazard(self) -> bool {
+        (self.0 & Self::HAS_SINGLE_PASS_HAZARD) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_conditional_layout(self) -> bool {
+        (self.0 & Self::HAS_CONDITIONAL_LAYOUT) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_in_hover_desc(self) -> bool {
+        (self.0 & Self::HAS_IN_HOVER_DESC) != 0
+    }
+
+    #[inline]
+    pub(crate) fn aggregate_children(children: &[Tree]) -> Self {
+        let mut bits = Self::POPULATED;
+        for c in children {
+            bits |= read_subtree_flags(c).0 & !Self::POPULATED;
+        }
+        Self(bits)
+    }
+}
+
+pub(crate) const COND_BACKDROP_FILTER: u8 = 1 << 0;
+pub(crate) const COND_MIX_BLEND: u8 = 1 << 1;
+pub(crate) const COND_EXPLICIT_Z: u8 = 1 << 2;
+pub(crate) const COND_LAYOUT: u8 = 1 << 3;
+pub(crate) const COND_IN_HOVER: u8 = 1 << 4;
+
+/// Returns `true` if `op` can change box layout geometry, flow participation, or z-stacking.
+#[inline]
+pub(crate) fn style_op_affects_layout(op: StyleOp) -> bool {
+    matches!(
+        op,
+        StyleOp::Pad { .. }
+            | StyleOp::PadLogical { .. }
+            | StyleOp::Margin { .. }
+            | StyleOp::MarginLogical { .. }
+            | StyleOp::MarginAuto(_)
+            | StyleOp::MarginAutoLogical(_)
+            | StyleOp::MarginXAuto
+            | StyleOp::SpaceX(_)
+            | StyleOp::SpaceY(_)
+            | StyleOp::SpaceXReverse
+            | StyleOp::SpaceYReverse
+            | StyleOp::Gap { .. }
+            | StyleOp::Width(_)
+            | StyleOp::Height(_)
+            | StyleOp::MinWidth(_)
+            | StyleOp::MaxWidth(_)
+            | StyleOp::MinHeight(_)
+            | StyleOp::MaxHeight(_)
+            | StyleOp::InlineSize(_)
+            | StyleOp::MinInlineSize(_)
+            | StyleOp::MaxInlineSize(_)
+            | StyleOp::BlockSize(_)
+            | StyleOp::MinBlockSize(_)
+            | StyleOp::MaxBlockSize(_)
+            | StyleOp::AspectRatio(_)
+            | StyleOp::BoxSizing(_)
+            | StyleOp::Display(_)
+            | StyleOp::Visibility(_)
+            | StyleOp::Float(_)
+            | StyleOp::Clear(_)
+            | StyleOp::FlexDirection(_)
+            | StyleOp::FlexWrap(_)
+            | StyleOp::FlexBasis(_)
+            | StyleOp::FlexGrow(_)
+            | StyleOp::FlexShrink(_)
+            | StyleOp::Order(_)
+            | StyleOp::GridColsNone
+            | StyleOp::GridColsSubgrid
+            | StyleOp::GridColsRepeat(_)
+            | StyleOp::GridColsResetTracks
+            | StyleOp::GridColsPushTrack(_)
+            | StyleOp::GridRowsNone
+            | StyleOp::GridRowsSubgrid
+            | StyleOp::GridRowsRepeat(_)
+            | StyleOp::GridRowsResetTracks
+            | StyleOp::GridRowsPushTrack(_)
+            | StyleOp::GridColStart(_)
+            | StyleOp::GridColEnd(_)
+            | StyleOp::GridRowStart(_)
+            | StyleOp::GridRowEnd(_)
+            | StyleOp::GridAutoFlow(_)
+            | StyleOp::GridAutoColumns(_)
+            | StyleOp::GridAutoRows(_)
+            | StyleOp::JustifyContent(_)
+            | StyleOp::JustifyItems(_)
+            | StyleOp::JustifySelf(_)
+            | StyleOp::AlignContent(_)
+            | StyleOp::AlignItems(_)
+            | StyleOp::AlignSelf(_)
+            | StyleOp::Position(_)
+            | StyleOp::PosTop(_)
+            | StyleOp::PosRight(_)
+            | StyleOp::PosBottom(_)
+            | StyleOp::PosLeft(_)
+            | StyleOp::InsetInlineStart(_)
+            | StyleOp::InsetInlineEnd(_)
+            | StyleOp::ZIndex(_)
+            | StyleOp::BorderWidth { .. }
+            | StyleOp::BorderWidthLogical { .. }
+            | StyleOp::DivideX(_)
+            | StyleOp::DivideY(_)
+            | StyleOp::FontSize { .. }
+            | StyleOp::LineHeight(_)
+            | StyleOp::Zoom(_)
+            | StyleOp::ZoomNormal
+            | StyleOp::SrOnly(_)
+    )
+}
+
+/// Computes compact conditional feature bits for a dynamic [`IssStyle`] so parent containers
+/// conservatively track conditional `backdrop-filter`, `mix-blend-*`, `z-*`, layout-affecting
+/// variants, and `in-hover:`/`in-active:` dependencies.
+pub(crate) fn compute_style_cond_flags(style: &IssStyle) -> u8 {
+    let mut flags = 0u8;
+    for d in style.decls() {
+        if d.is_base() {
+            continue;
+        }
+        if d.theme_idx != 0 || style_op_affects_layout(d.op) {
+            flags |= COND_LAYOUT;
+        }
+        match d.op {
+            StyleOp::MixBlendMode(m) if m != iss_core::MixBlendMode::Normal => {
+                flags |= COND_MIX_BLEND;
+            }
+            StyleOp::ZIndex(iss_core::ZIndex::Value(v)) if v != 0 => {
+                flags |= COND_EXPLICIT_Z;
+            }
+            StyleOp::BackdropBlur(_)
+            | StyleOp::BackdropBrightness(_)
+            | StyleOp::BackdropContrast(_)
+            | StyleOp::BackdropGrayscale(_)
+            | StyleOp::BackdropHueRotate(_)
+            | StyleOp::BackdropInvert(_)
+            | StyleOp::BackdropOpacity(_)
+            | StyleOp::BackdropSaturate(_)
+            | StyleOp::BackdropSepia(_) => {
+                flags |= COND_BACKDROP_FILTER;
+            }
+            _ => {}
+        }
+    }
+    if style.has_selector_chains()
+        && style.chains().iter().any(|ch| {
+            ch.iter().any(|atom| {
+                matches!(
+                    atom,
+                    iss_core::SelectorAtom::InState(
+                        iss_core::SimpleState::Hover | iss_core::SimpleState::Active
+                    ) | iss_core::SelectorAtom::NotIn(
+                        iss_core::SimpleState::Hover | iss_core::SimpleState::Active
+                    ) | iss_core::SelectorAtom::InArbitrary(_)
+                )
+            })
+        })
+    {
+        flags |= COND_IN_HOVER;
+    }
+    flags
+}
+
+/// Reads bottom-up [`SubtreeFlags`] from any known ISS box/container `Tree` node in O(1),
+/// recursing across unknown wrapper containers only until a known node or leaf is reached.
+pub(crate) fn read_subtree_flags(tree: &Tree) -> SubtreeFlags {
+    let inner = unwrap_transparent_scopes(tree);
+    if let Some(st) = downcast_box_tree_state(inner) {
+        if st.subtree_flags.is_populated() {
+            return st.subtree_flags;
+        }
+        let mut bits = 0u8;
+        if st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0 {
+            bits |= SubtreeFlags::HAS_BACKDROP_FILTER;
+        }
+        if st.meta.has_mix_blend || (st.cond_flags & COND_MIX_BLEND) != 0 {
+            bits |= SubtreeFlags::HAS_MIX_BLEND;
+        }
+        if (st.meta.has_position && st.meta.z_explicit && st.meta.z_index != 0)
+            || (st.cond_flags & COND_EXPLICIT_Z) != 0
+        {
+            bits |= SubtreeFlags::HAS_EXPLICIT_Z;
+        }
+        if (st.cond_flags & COND_LAYOUT) != 0 {
+            bits |= SubtreeFlags::HAS_CONDITIONAL_LAYOUT;
+        }
+        if (st.cond_flags & COND_IN_HOVER) != 0 {
+            bits |= SubtreeFlags::HAS_IN_HOVER_DESC;
+        }
+        if st
+            .selector
+            .as_deref()
+            .is_some_and(|s| s.has_single_pass_hazard)
+        {
+            bits |= SubtreeFlags::HAS_SINGLE_PASS_HAZARD;
+        }
+        if let Some(c) = inner.children.first() {
+            bits |= read_subtree_flags(c).0 & !SubtreeFlags::POPULATED;
+        }
+        return SubtreeFlags(bits);
+    }
+    if let Some(f) = crate::flex_grid::IssFlex::<'static, (), (), ()>::read_subtree_flags(inner) {
+        if f.is_populated() {
+            return f;
+        }
+    }
+    if let Some(f) = crate::decorators::read_stack_subtree_flags(inner) {
+        if f.is_populated() {
+            return f;
+        }
+    }
+    if let Some(f) = crate::snap_scroll::read_snap_scroll_subtree_flags(inner) {
+        if f.is_populated() {
+            return f;
+        }
+    }
+    if inner.children.is_empty() {
+        return SubtreeFlags::NONE;
+    }
+    let mut bits = 0u8;
+    for child in &inner.children {
+        bits |= read_subtree_flags(child).0 & !SubtreeFlags::POPULATED;
+    }
+    SubtreeFlags(bits)
+}
+
+/// Returns `true` if any conditional declaration on `style` can set `mix-blend-*`, `isolate`,
+/// non-zero `z-index`, or any `backdrop-*` filter.
+pub(crate) fn style_has_conditional_single_pass_hazard(style: &IssStyle) -> bool {
+    style.decls().iter().any(|d| {
+        if d.is_base() {
+            return false;
+        }
+        match d.op {
+            StyleOp::MixBlendMode(m) => m != iss_core::MixBlendMode::Normal,
+            StyleOp::Isolation(iss_core::Isolation::Isolate) => true,
+            StyleOp::ZIndex(iss_core::ZIndex::Value(v)) => v != 0,
+            StyleOp::BackdropBlur(_)
+            | StyleOp::BackdropBrightness(_)
+            | StyleOp::BackdropContrast(_)
+            | StyleOp::BackdropGrayscale(_)
+            | StyleOp::BackdropHueRotate(_)
+            | StyleOp::BackdropInvert(_)
+            | StyleOp::BackdropOpacity(_)
+            | StyleOp::BackdropSaturate(_)
+            | StyleOp::BackdropSepia(_) => true,
+            _ => false,
+        }
+    })
+}
+
+/// Marker `Tree` tag for static `sr-only` text nodes so parent flex/grid containers detect
+/// out-of-flow screen-reader-only children in O(1) without needing `Renderer::Paragraph`.
+pub(crate) struct IssSrOnlyTag;
 
 /// Marker `Tree` tag for dynamic [`IssBox`] nodes (storing [`IssBoxTreeState`]) so `*:*` parent
 /// containers can distinguish dynamic boxes from static boxes at view-build time in O(1).
@@ -98,6 +591,10 @@ pub(crate) struct TransitionState {
     pub(crate) target_style: IssStyle,
     pub(crate) active: Option<ActiveTransition>,
     pub(crate) last_now: Option<std::time::Instant>,
+    /// Base environment key (excluding transition/animation frame epochs) for `target_style`.
+    pub(crate) last_env_key: u64,
+    /// Monotonic frame epoch bumped whenever active interpolation advances or settles.
+    pub(crate) frame_epoch: u64,
 }
 
 /// Out-of-line automatic keyframe animation clock stored ONLY on [`IssBox`] nodes whose style
@@ -110,6 +607,8 @@ pub(crate) struct AnimationClock {
     pub(crate) started_at: Option<std::time::Instant>,
     /// Most recent `RedrawRequested(now)` timestamp observed by `Widget::update`.
     pub(crate) last_now: Option<std::time::Instant>,
+    /// Monotonic frame epoch bumped whenever elapsed animation time advances.
+    pub(crate) frame_epoch: u64,
 }
 
 impl AnimationClock {
@@ -132,13 +631,47 @@ pub(crate) struct ResizeDragState {
     pub(crate) start_size: Size,
 }
 
+/// Cached resolved dynamic box payload reused across `update` -> `mouse_interaction` ->
+/// `layout` -> `draw` -> `overlay` with zero `evaluate()` calls and zero heap allocations on hit.
+pub(crate) struct CachedResolvedBox {
+    pub(crate) env_key: u64,
+    pub(crate) theme_guard: crate::theme_scope::ThemeCacheGuard,
+    pub(crate) has_pseudos_computed: bool,
+    pub(crate) cfg: IssBoxConfig,
+    pub(crate) visual_hash: u64,
+    pub(crate) is_hidden: bool,
+    pub(crate) is_query_container: bool,
+    pub(crate) container_name: Option<InlineStr<24>>,
+    pub(crate) layout_override: Option<DynamicLayoutOverride>,
+    pub(crate) inflow_pseudos: Option<InflowPseudos>,
+    pub(crate) abs_pseudos: Option<AbsPseudos>,
+    pub(crate) self_states: NodeStateFlags,
+    pub(crate) desc_states: NodeStateFlags,
+    pub(crate) desc_attrs: Vec<NodeAttr>,
+    pub(crate) desc_entries: Vec<iss_core::InheritedDecl>,
+    pub(crate) direct_entries: Vec<iss_core::InheritedDecl>,
+    pub(crate) suppress_native_child: bool,
+    pub(crate) active_animation: Option<iss_core::AnimationPreset>,
+}
+
+impl std::fmt::Debug for CachedResolvedBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CachedResolvedBox")
+            .field("env_key", &self.env_key)
+            .field("is_hidden", &self.is_hidden)
+            .finish()
+    }
+}
+
 /// Unified `Tree::state` stored by every [`IssBox`] (both static and dynamic).
 #[derive(Debug, Clone)]
 pub(crate) struct IssBoxTreeState {
     pub(crate) meta: IssItemMeta,
+    pub(crate) subtree_flags: SubtreeFlags,
+    pub(crate) cond_flags: u8,
+    pub(crate) last_rtl: bool,
     #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub(crate) node_id: u64,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub(crate) diff_epoch: u64,
     #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub(crate) visual_hash: u64,
@@ -152,6 +685,7 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) animation: Option<Box<AnimationClock>>,
     pub(crate) resize_state: Option<Box<ResizeDragState>>,
     pub(crate) touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
+    pub(crate) resolve_cache: RefCell<Option<Rc<CachedResolvedBox>>>,
 }
 
 impl IssBoxTreeState {
@@ -159,6 +693,9 @@ impl IssBoxTreeState {
     pub(crate) fn new_static(meta: IssItemMeta) -> Self {
         Self {
             meta,
+            subtree_flags: SubtreeFlags::NONE,
+            cond_flags: 0,
+            last_rtl: false,
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
             visual_hash: 0,
@@ -172,13 +709,21 @@ impl IssBoxTreeState {
             animation: None,
             resize_state: None,
             touch_state: None,
+            resolve_cache: RefCell::new(None),
         }
     }
 
     #[inline]
-    pub(crate) fn new_dynamic(meta: IssItemMeta, selector: IssSelectorTreeState) -> Self {
+    pub(crate) fn new_dynamic(
+        meta: IssItemMeta,
+        selector: IssSelectorTreeState,
+        cond_flags: u8,
+    ) -> Self {
         Self {
             meta,
+            subtree_flags: SubtreeFlags::NONE,
+            cond_flags,
+            last_rtl: false,
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
             visual_hash: 0,
@@ -192,7 +737,67 @@ impl IssBoxTreeState {
             animation: None,
             resize_state: None,
             touch_state: None,
+            resolve_cache: RefCell::new(None),
         }
+    }
+
+    /// Aggregates bottom-up [`SubtreeFlags`] from `self.meta`, `self.cond_flags`, `self.selector`, and `children[0]`.
+    #[inline]
+    pub(crate) fn compute_subtree_flags(&self, children: &[Tree]) -> SubtreeFlags {
+        let mut bits = SubtreeFlags::POPULATED;
+        if self.meta.has_backdrop_filter || (self.cond_flags & COND_BACKDROP_FILTER) != 0 {
+            bits |= SubtreeFlags::HAS_BACKDROP_FILTER;
+        }
+        if self.meta.has_mix_blend || (self.cond_flags & COND_MIX_BLEND) != 0 {
+            bits |= SubtreeFlags::HAS_MIX_BLEND;
+        }
+        if (self.meta.has_position && self.meta.z_explicit && self.meta.z_index != 0)
+            || (self.cond_flags & COND_EXPLICIT_Z) != 0
+        {
+            bits |= SubtreeFlags::HAS_EXPLICIT_Z;
+        }
+        if (self.cond_flags & COND_LAYOUT) != 0 {
+            bits |= SubtreeFlags::HAS_CONDITIONAL_LAYOUT;
+        }
+        if (self.cond_flags & COND_IN_HOVER) != 0 {
+            bits |= SubtreeFlags::HAS_IN_HOVER_DESC;
+        }
+        if self
+            .selector
+            .as_deref()
+            .is_some_and(|s| s.has_single_pass_hazard)
+        {
+            bits |= SubtreeFlags::HAS_SINGLE_PASS_HAZARD;
+        }
+        if let Some(c) = children.first() {
+            bits |= read_subtree_flags(c).0 & !SubtreeFlags::POPULATED;
+        }
+        SubtreeFlags(bits)
+    }
+
+    /// Fast-path clock advance for an active transition when `env_key == tr.last_env_key`
+    /// (skips cloning `effective` and skips `styles_semantically_equal`).
+    pub(crate) fn advance_active_transition(
+        &mut self,
+        redraw_now: Option<std::time::Instant>,
+    ) -> bool {
+        let Some(tr) = self.transition.as_deref_mut() else {
+            return false;
+        };
+        let Some(now) = redraw_now else {
+            return tr.active.is_some();
+        };
+        tr.last_now = Some(now);
+        if let Some(ref mut act) = tr.active {
+            let started = *act.started_at.get_or_insert(now);
+            let elapsed_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.0;
+            tr.frame_epoch = tr.frame_epoch.wrapping_add(1);
+            if elapsed_ms < act.total_ms {
+                return true;
+            }
+            tr.active = None;
+        }
+        false
     }
 
     /// Reconciles live CSS transition state against the newly resolved target `IssStyle` and
@@ -203,6 +808,7 @@ impl IssBoxTreeState {
     pub(crate) fn reconcile_transition(
         &mut self,
         next_target: IssStyle,
+        env_key: u64,
         redraw_now: Option<std::time::Instant>,
     ) -> bool {
         let tr = match self.transition.as_deref_mut() {
@@ -212,6 +818,8 @@ impl IssBoxTreeState {
                     target_style: next_target,
                     active: None,
                     last_now: redraw_now,
+                    last_env_key: env_key,
+                    frame_epoch: 0,
                 }));
                 return false;
             }
@@ -219,30 +827,38 @@ impl IssBoxTreeState {
 
         let mut need_redraw = false;
 
-        if tr.target_style != next_target {
-            let from_style = if let Some(ref act) = tr.active {
-                let cur_elapsed = match (act.started_at, redraw_now.or(tr.last_now)) {
-                    (Some(s), Some(n)) => n.saturating_duration_since(s).as_secs_f32() * 1000.0,
-                    _ => 0.0,
+        if tr.last_env_key != env_key {
+            tr.last_env_key = env_key;
+            if tr.target_style != next_target {
+                let from_style = if let Some(ref act) = tr.active {
+                    let cur_elapsed = match (act.started_at, redraw_now.or(tr.last_now)) {
+                        (Some(s), Some(n)) => n.saturating_duration_since(s).as_secs_f32() * 1000.0,
+                        _ => 0.0,
+                    };
+                    crate::animations::interpolate_styles(
+                        &act.from_style,
+                        &tr.target_style,
+                        cur_elapsed,
+                    )
+                } else {
+                    tr.target_style.clone()
                 };
-                crate::animations::interpolate_styles(&act.from_style, &tr.target_style, cur_elapsed)
-            } else {
-                tr.target_style.clone()
-            };
-            let total_ms = crate::animations::transition_total_ms(
-                &from_style.as_style_ref(),
-                &next_target.as_style_ref(),
-            );
-            tr.target_style = next_target;
-            if total_ms > 0.0 {
-                tr.active = Some(ActiveTransition {
-                    from_style,
-                    started_at: redraw_now,
-                    total_ms,
-                });
-                need_redraw = true;
-            } else {
-                tr.active = None;
+                let total_ms = crate::animations::transition_total_ms(
+                    &from_style.as_style_ref(),
+                    &next_target.as_style_ref(),
+                );
+                tr.target_style = next_target;
+                tr.frame_epoch = tr.frame_epoch.wrapping_add(1);
+                if total_ms > 0.0 {
+                    tr.active = Some(ActiveTransition {
+                        from_style,
+                        started_at: redraw_now,
+                        total_ms,
+                    });
+                    need_redraw = true;
+                } else {
+                    tr.active = None;
+                }
             }
         }
 
@@ -251,6 +867,7 @@ impl IssBoxTreeState {
             if let Some(ref mut act) = tr.active {
                 let started = *act.started_at.get_or_insert(now);
                 let elapsed_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.0;
+                tr.frame_epoch = tr.frame_epoch.wrapping_add(1);
                 if elapsed_ms < act.total_ms {
                     need_redraw = true;
                 } else {
@@ -283,7 +900,10 @@ impl IssBoxTreeState {
             Some(clock) if clock.preset == preset => {
                 if let Some(now) = redraw_now {
                     clock.started_at.get_or_insert(now);
-                    clock.last_now = Some(now);
+                    if clock.last_now != Some(now) {
+                        clock.last_now = Some(now);
+                        clock.frame_epoch = clock.frame_epoch.wrapping_add(1);
+                    }
                 }
             }
             _ => {
@@ -291,6 +911,7 @@ impl IssBoxTreeState {
                     preset,
                     started_at: redraw_now,
                     last_now: redraw_now,
+                    frame_epoch: 1,
                 }));
             }
         }
@@ -413,6 +1034,34 @@ pub(crate) fn read_iss_item_meta(tree: &Tree) -> Option<IssItemMeta> {
     downcast_box_tree_state(inner).map(|st| st.meta)
 }
 
+/// Returns `true` when `tree` (unwrapping transparent scopes) represents an active `sr-only`
+/// element (`position: absolute; width: 1px; height: 1px;`), which flex/grid parents lay out
+/// out-of-flow with zero gap and zero track contribution while keeping it traversable.
+#[inline]
+pub(crate) fn is_sr_only_tree(tree: &Tree) -> bool {
+    let inner = unwrap_transparent_scopes(tree);
+    if inner.tag == tree::Tag::of::<IssSrOnlyTag>() {
+        return true;
+    }
+    downcast_box_tree_state(inner).is_some_and(|st| st.meta.is_sr_only)
+}
+
+/// Returns `true` if `tree` (unwrapping transparent theme/dir scopes) represents a block-level
+/// auto-width column container (`col_tw` / `flex_col_tw` without explicit `w-*`, `w-fit`, or
+/// `inline-flex`) that fills a definite-width enclosing block container per CSS block layout
+/// while shrinking cleanly inside `row_tw` siblings.
+#[inline]
+pub(crate) fn is_block_auto_width_child(tree: &Tree) -> bool {
+    let inner = unwrap_transparent_scopes(tree);
+    if inner.tag == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>() {
+        return true;
+    }
+    if let Some(st) = downcast_box_tree_state(inner) {
+        return st.meta.block_auto_width;
+    }
+    false
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PosMode {
     None,
@@ -422,16 +1071,14 @@ pub(crate) enum PosMode {
     Fixed,
 }
 
-/// Out-of-line storage for rare string/hover fields on [`IssBoxConfig`].
+/// Out-of-line storage for rare string fields on [`IssBoxConfig`].
 ///
 /// Bundling these into a single `Option<Box<IssBoxExtras>>` keeps `IssBoxConfig`
-/// 48+ bytes smaller and reduces `Drop` glue to a single null check on the common path.
+/// compact and reduces `Drop` glue to a single null check on the common path.
 pub(crate) struct IssBoxExtras {
     pub(crate) transform_arbitrary: Option<String>,
     pub(crate) bg_arbitrary_image: Option<String>,
     pub(crate) cursor_custom: Option<String>,
-    pub(crate) hover_cursor: Option<Cursor>,
-    pub(crate) hover_state: Option<StateStyle>,
 }
 
 impl IssBoxExtras {
@@ -440,14 +1087,10 @@ impl IssBoxExtras {
         transform_arbitrary: Option<String>,
         bg_arbitrary_image: Option<String>,
         cursor_custom: Option<String>,
-        hover_cursor: Option<Cursor>,
-        hover_state: Option<StateStyle>,
     ) -> Option<Box<Self>> {
         if transform_arbitrary.is_none()
             && bg_arbitrary_image.is_none()
             && cursor_custom.is_none()
-            && hover_cursor.is_none()
-            && hover_state.is_none()
         {
             None
         } else {
@@ -455,8 +1098,6 @@ impl IssBoxExtras {
                 transform_arbitrary,
                 bg_arbitrary_image,
                 cursor_custom,
-                hover_cursor,
-                hover_state,
             }))
         }
     }
@@ -474,7 +1115,9 @@ pub(crate) struct IssBoxConfig {
     pub(crate) align_x: Option<alignment::Horizontal>,
     pub(crate) align_y: Option<alignment::Vertical>,
     pub(crate) content_is_layout_delegate: bool,
+    pub(crate) is_explicit_row_flex: bool,
     pub(crate) background: Option<Color>,
+    pub(crate) bg_is_current: bool,
     pub(crate) cold_bg: Option<ColdBackground>,
     pub(crate) cold_effects: Option<ColdEffects>,
     pub(crate) cold_filters: Option<ColdFilters>,
@@ -482,14 +1125,14 @@ pub(crate) struct IssBoxConfig {
     pub(crate) shadow_preset: Option<ShadowPreset>,
     pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
-    pub(crate) border_colors: [Color; 4],
+    pub(crate) border_colors: [Option<Color>; 4],
     pub(crate) border_style: BorderStyle,
-    pub(crate) border_radius: [f32; 4],
+    pub(crate) border_radius: AuthoredCorners,
     pub(crate) shadow: Shadow,
     pub(crate) text_color: Option<Color>,
 
-    // Outline (`outline-*` / `outline-offset-*`)
-    pub(crate) outline: Option<(f32, OutlineStyle, Color, f32)>,
+    // Outline (`outline-*` / `outline-offset-*`), `None` color means `currentColor`
+    pub(crate) outline: Option<(f32, OutlineStyle, Option<Color>, f32)>,
 
     // Clipping / Overflow / Scroll
     pub(crate) is_scrollable: bool,
@@ -517,13 +1160,17 @@ pub(crate) struct IssBoxConfig {
     pub(crate) abs_stretch_x: bool,
     pub(crate) abs_stretch_y: bool,
 
-    // Ring, Inset Ring & Visibility
+    // Ring, Inset Ring & Visibility (`None` color means `currentColor`)
     pub(crate) ring_width: f32,
-    pub(crate) ring_color: Color,
+    pub(crate) ring_color: Option<Color>,
     pub(crate) ring_inset: bool,
     pub(crate) inset_ring_width: f32,
     pub(crate) inset_ring_color: Option<Color>,
     pub(crate) visibility: Visibility,
+    /// Tailwind `sr-only`: 1x1 clipped focusable/accessible box (`clip-path: inset(50%)`).
+    pub(crate) sr_only: bool,
+    /// CSS `display: contents`: pass-through child without painting box chrome or insets.
+    pub(crate) is_contents: bool,
 
     // Outer Margin
     pub(crate) margin: [f32; 4],
@@ -565,6 +1212,83 @@ impl IssBoxConfig {
         self.extras
             .as_deref()
             .and_then(|e| e.bg_arbitrary_image.as_deref())
+    }
+
+    /// Computes dynamic offscreen capture padding around `bounds` for transformed subtrees so
+    /// outer shadows (`shadow-2xl`), outer rings (`ring-8`), outlines (`outline-*` +
+    /// `outline-offset-*`), and outer filter bleeds (`blur-*` / `drop-shadow-*`) never clip at
+    /// the capture edge on either `wgpu` or `tiny-skia`.
+    ///
+    /// Stays at `4.0` logical px when none of those outer effects are present (zero extra
+    /// texture memory on normal transforms) and clamps safely to `128.0` logical px.
+    pub(super) fn transform_capture_pad(&self) -> f32 {
+        let mut pad = 4.0f32;
+        if let Some(sp) = self.shadow_preset {
+            match sp {
+                ShadowPreset::None => {}
+                ShadowPreset::Custom => {
+                    if let Some(e) = self.cold_effects.as_ref() {
+                        let cs = e.outer_shadow_custom;
+                        let ext = cs.blur() * 1.5
+                            + cs.spread().max(0.0)
+                            + cs.dx().abs().max(cs.dy().abs())
+                            + 4.0;
+                        pad = pad.max(ext);
+                    }
+                }
+                p => {
+                    for &(dx, dy, blur, spread, _) in p.layers() {
+                        let ext = blur * 1.5
+                            + spread.max(0.0)
+                            + dx.abs().max(dy.abs())
+                            + 4.0;
+                        pad = pad.max(ext);
+                    }
+                }
+            }
+        }
+        if self.shadow.blur_radius > 0.0 || self.shadow.color.a > 0.0 {
+            let ext = self.shadow.blur_radius * 1.5
+                + self.shadow.offset.x.abs().max(self.shadow.offset.y.abs())
+                + 4.0;
+            pad = pad.max(ext);
+        }
+        if self.ring_width > 0.0 && !self.ring_inset {
+            pad = pad.max(self.ring_width + 4.0);
+        }
+        if let Some((ow, ost, _, oo)) = self.outline {
+            if ow > 0.0 && ost != OutlineStyle::None {
+                pad = pad.max(ow + oo.max(0.0) + 4.0);
+            }
+        }
+        if let Some(f) = self.cold_filters.as_ref() {
+            if let Some(b) = f.blur() {
+                pad = pad.max((b * 3.0).ceil() + 4.0);
+            }
+            if let Some(p) = f.drop_shadow() {
+                match p {
+                    iss_core::DropShadowPreset::None => {}
+                    iss_core::DropShadowPreset::Custom => {
+                        let cs = f.drop_shadow_custom;
+                        pad = pad.max(
+                            (cs.blur() * 3.0).ceil()
+                                + cs.dx().abs().max(cs.dy().abs()).ceil()
+                                + 4.0,
+                        );
+                    }
+                    preset => {
+                        if let Some((dx, dy, blur, _)) = preset.layer() {
+                            pad = pad.max(
+                                (blur * 3.0).ceil()
+                                    + dx.abs().max(dy.abs()).ceil()
+                                    + 4.0,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        pad.ceil().clamp(4.0, 128.0)
     }
 
     /// Computes a zero-allocation deterministic FNV-1a visual fingerprint of this box's
@@ -610,6 +1334,8 @@ impl IssBoxConfig {
         if let Some(bg) = self.background {
             h.u64(1);
             h.color(bg);
+        } else if self.bg_is_current {
+            h.u64(2);
         } else {
             h.u64(0);
         }
@@ -620,10 +1346,16 @@ impl IssBoxConfig {
             h.f32(w);
         }
         for c in self.border_colors {
-            h.color(c);
+            match c {
+                Some(col) => {
+                    h.u64(1);
+                    h.color(col);
+                }
+                None => h.u64(0),
+            }
         }
         h.u64(self.border_style as u64);
-        for r in self.border_radius {
+        for r in self.border_radius.as_authored_raw() {
             h.f32(r);
         }
         h.color(self.shadow.color);
@@ -641,12 +1373,25 @@ impl IssBoxConfig {
             h.u64(1);
             h.f32(ow);
             h.u64(os as u64);
-            h.color(oc);
+            match oc {
+                Some(col) => {
+                    h.u64(1);
+                    h.color(col);
+                }
+                None => h.u64(0),
+            }
             h.f32(oo);
         }
         h.f32(self.ring_width);
-        h.color(self.ring_color);
+        match self.ring_color {
+            Some(rc) => {
+                h.u64(1);
+                h.color(rc);
+            }
+            None => h.u64(0),
+        }
         h.u64(u64::from(self.ring_inset));
+        h.u64(u64::from(self.sr_only) | (u64::from(self.is_contents) << 1));
         h.f32(self.inset_ring_width);
         if let Some(irc) = self.inset_ring_color {
             h.color(irc);
@@ -919,16 +1664,6 @@ impl IssBoxConfig {
     }
 
     #[inline]
-    pub(crate) fn hover_cursor(&self) -> Option<Cursor> {
-        self.extras.as_deref().and_then(|e| e.hover_cursor)
-    }
-
-    #[inline]
-    pub(crate) fn hover_state(&self) -> Option<&StateStyle> {
-        self.extras.as_deref().and_then(|e| e.hover_state.as_ref())
-    }
-
-    #[inline]
     pub(crate) fn active_zoom(&self) -> Option<f32> {
         let z = self
             .cold_transforms
@@ -1004,14 +1739,20 @@ pub(crate) struct DynamicBoxState {
     pub(crate) skip_user_padding: bool,
     pub(crate) forced_state: IssNodeState,
     pub(crate) content_is_layout_delegate: bool,
+    pub(crate) content_is_block_auto_width: bool,
+    pub(crate) resolve_alignment_from_effective: bool,
     pub(crate) is_empty: bool,
     pub(crate) is_direct_child_host: bool,
     pub(crate) has_pseudo: bool,
     pub(crate) has_transition: bool,
     pub(crate) has_animation: bool,
-    pub(crate) needs_descendant_scan: bool,
+    pub(crate) needs_desc_states: bool,
+    pub(crate) needs_desc_attrs: bool,
+    pub(crate) has_has_selector: bool,
     pub(crate) has_hover_effect: bool,
     pub(crate) has_focus_variant: bool,
+    pub(crate) has_single_pass_hazard: bool,
+    pub(crate) cond_flags: u8,
 }
 
 impl DynamicBoxState {
@@ -1036,45 +1777,56 @@ impl DynamicBoxState {
     }
 
     #[inline]
-    pub(super) fn direct_child_hint(&self, child_tree: &Tree) -> Option<IssNativeStyleHint> {
-        if self.is_direct_child_host && child_tree.tag == tree::Tag::of::<IssNativeStyleHint>() {
+    pub(super) fn direct_child_hint_and_scopes(
+        &self,
+        mut child_tree: &Tree,
+    ) -> (Option<IssNativeStyleHint>, Option<bool>, Option<bool>) {
+        if !self.is_direct_child_host {
+            return (None, None, None);
+        }
+        let scope_tag = tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>();
+        let mut theme_dark: Option<bool> = None;
+        let mut dir_rtl: Option<bool> = None;
+        while child_tree.tag == scope_tag {
+            let st = child_tree
+                .state
+                .downcast_ref::<crate::theme_scope::IssTransparentScopeState>();
+            if let Some(d) = st.theme_dark {
+                theme_dark = Some(d);
+            }
+            if let Some(r) = st.dir_rtl {
+                dir_rtl = Some(r);
+            }
+            if let Some(next) = child_tree.children.first() {
+                child_tree = next;
+            } else {
+                break;
+            }
+        }
+        let hint = if child_tree.tag == tree::Tag::of::<IssNativeStyleHint>() {
             Some(*child_tree.state.downcast_ref::<IssNativeStyleHint>())
         } else {
             None
-        }
+        };
+        (hint, theme_dark, dir_rtl)
     }
 
     pub(super) fn initial_meta(&self) -> IssItemMeta {
-        build_selector_box_cfg(
-            &self.base_style,
-            self.align_x_override,
-            self.align_y_override,
-            self.skip_user_padding,
-            false,
-            self.content_is_layout_delegate && !self.has_pseudo,
+        IssItemMeta::from_style(
+            &self.base_style.as_style_ref(),
+            self.content_is_block_auto_width,
         )
-        .meta
     }
 }
 
-/// Zero-cost borrowed vs dynamically resolved [`IssBoxConfig`].
-pub(super) enum ResolvedCfg<'c> {
-    Borrowed(&'c IssBoxConfig),
-    Owned(Box<IssBoxConfig>),
-}
-
-impl<'c> ResolvedCfg<'c> {
-    #[inline]
-    pub(super) fn as_ref(&self) -> &IssBoxConfig {
-        match self {
-            Self::Borrowed(c) => c,
-            Self::Owned(c) => c,
-        }
-    }
+/// Zero-cost borrowed static vs ref-counted cached dynamic resolved box payload.
+pub(super) enum ResolvedBoxData<'c> {
+    Static(&'c IssBoxConfig),
+    Cached(Rc<CachedResolvedBox>),
 }
 
 /// Optional in-flow `::before` / `::after` layout parameters extracted in the unified resolve pass.
-pub(super) struct InflowPseudos {
+pub(crate) struct InflowPseudos {
     pub(super) before: Option<IssStyle>,
     pub(super) after: Option<IssStyle>,
     pub(super) vertical: bool,
@@ -1091,7 +1843,7 @@ impl InflowPseudos {
 }
 
 /// Optional absolute `::before` / `::after` styles extracted in the unified resolve pass.
-pub(super) struct AbsPseudos {
+pub(crate) struct AbsPseudos {
     pub(super) before: Option<IssStyle>,
     pub(super) after: Option<IssStyle>,
     pub(super) rtl: bool,
@@ -1106,22 +1858,133 @@ impl AbsPseudos {
 
 /// Single resolved pass snapshot produced by [`IssBox::resolve`].
 pub(super) struct ResolvedBox<'c> {
-    pub(super) cfg: ResolvedCfg<'c>,
-    pub(super) is_hidden: bool,
-    pub(super) is_query_container: bool,
-    pub(super) container_name: Option<InlineStr<24>>,
-    pub(super) layout_override: Option<DynamicLayoutOverride>,
-    pub(super) inflow_pseudos: Option<InflowPseudos>,
-    pub(super) abs_pseudos: Option<AbsPseudos>,
-    pub(super) self_states: NodeStateFlags,
-    pub(super) desc_states: NodeStateFlags,
-    pub(super) desc_attrs: Vec<NodeAttr>,
-    pub(super) suppress_native_child: bool,
-    /// Un-interpolated resolved target `IssStyle` (populated ONLY when `has_transition == true`).
+    pub(super) data: ResolvedBoxData<'c>,
+    pub(super) base_env_key: u64,
+    /// Un-interpolated resolved target `IssStyle` (populated ONLY when `want_transition_target`
+    /// is true and `tr.last_env_key != base_env_key`).
     pub(super) transition_target: Option<Box<IssStyle>>,
-    /// Active live keyframe animation preset (`Spin | Ping | Pulse | Bounce`), or `None` when
-    /// `animate-none` / `motion-reduce:animate-none` / inactive.
-    pub(super) active_animation: Option<iss_core::AnimationPreset>,
+}
+
+impl<'c> ResolvedBox<'c> {
+    #[inline]
+    pub(super) fn cfg(&self) -> &IssBoxConfig {
+        match &self.data {
+            ResolvedBoxData::Static(c) => c,
+            ResolvedBoxData::Cached(c) => &c.cfg,
+        }
+    }
+
+    #[inline]
+    pub(super) fn cached_visual_hash(&self) -> Option<u64> {
+        match &self.data {
+            ResolvedBoxData::Static(_) => None,
+            ResolvedBoxData::Cached(c) => Some(c.visual_hash),
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_hidden(&self) -> bool {
+        match &self.data {
+            ResolvedBoxData::Static(_) => false,
+            ResolvedBoxData::Cached(c) => c.is_hidden,
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_query_container(&self) -> bool {
+        match &self.data {
+            ResolvedBoxData::Static(_) => false,
+            ResolvedBoxData::Cached(c) => c.is_query_container,
+        }
+    }
+
+    #[inline]
+    pub(super) fn container_name(&self) -> Option<InlineStr<24>> {
+        match &self.data {
+            ResolvedBoxData::Static(_) => None,
+            ResolvedBoxData::Cached(c) => c.container_name,
+        }
+    }
+
+    #[inline]
+    pub(super) fn inflow_pseudos(&self) -> Option<&InflowPseudos> {
+        match &self.data {
+            ResolvedBoxData::Static(_) => None,
+            ResolvedBoxData::Cached(c) => c.inflow_pseudos.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn abs_pseudos(&self) -> Option<&AbsPseudos> {
+        match &self.data {
+            ResolvedBoxData::Static(_) => None,
+            ResolvedBoxData::Cached(c) => c.abs_pseudos.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn self_states(&self) -> NodeStateFlags {
+        match &self.data {
+            ResolvedBoxData::Static(_) => NodeStateFlags::NONE,
+            ResolvedBoxData::Cached(c) => c.self_states,
+        }
+    }
+
+    #[inline]
+    pub(super) fn desc_states(&self) -> NodeStateFlags {
+        match &self.data {
+            ResolvedBoxData::Static(_) => NodeStateFlags::NONE,
+            ResolvedBoxData::Cached(c) => c.desc_states,
+        }
+    }
+
+    #[inline]
+    pub(super) fn desc_attrs(&self) -> &[NodeAttr] {
+        match &self.data {
+            ResolvedBoxData::Static(_) => &[],
+            ResolvedBoxData::Cached(c) => &c.desc_attrs,
+        }
+    }
+
+    #[inline]
+    pub(super) fn desc_entries(&self) -> &[iss_core::InheritedDecl] {
+        match &self.data {
+            ResolvedBoxData::Static(_) => &[],
+            ResolvedBoxData::Cached(c) => &c.desc_entries,
+        }
+    }
+
+    #[inline]
+    pub(super) fn direct_entries(&self) -> &[iss_core::InheritedDecl] {
+        match &self.data {
+            ResolvedBoxData::Static(_) => &[],
+            ResolvedBoxData::Cached(c) => &c.direct_entries,
+        }
+    }
+
+    #[inline]
+    pub(super) fn suppress_native_child(&self) -> bool {
+        match &self.data {
+            ResolvedBoxData::Static(_) => false,
+            ResolvedBoxData::Cached(c) => c.suppress_native_child,
+        }
+    }
+
+    #[inline]
+    pub(super) fn active_animation(&self) -> Option<iss_core::AnimationPreset> {
+        match &self.data {
+            ResolvedBoxData::Static(_) => None,
+            ResolvedBoxData::Cached(c) => c.active_animation,
+        }
+    }
+
+    #[inline]
+    pub(super) fn into_cached(self) -> Option<Rc<CachedResolvedBox>> {
+        match self.data {
+            ResolvedBoxData::Static(_) => None,
+            ResolvedBoxData::Cached(c) => Some(c),
+        }
+    }
 }
 
 #[inline]
@@ -1151,13 +2014,237 @@ fn scale_color_alpha(mut c: Color, opacity: f32) -> Color {
     c
 }
 
+/// Reconstructs a lossless base [`IssStyle`] from a static [`IssBoxConfig`] so static boxes
+/// inside `**:*` / `*:*` ancestors cascade cleanly in Tailwind CSS v4 order.
+#[cold]
+#[inline(never)]
+fn static_cfg_to_cascade_base_style(cfg: &IssBoxConfig) -> IssStyle {
+    #[inline]
+    fn to_iss_color(c: Color) -> iss_core::IssColor {
+        iss_core::IssColor::rgba(
+            (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+    }
+
+    let mut s = IssStyle::EMPTY;
+    if cfg.user_pad.top > 0.0 {
+        s.push_base_op(StyleOp::Pad { mask: 1, px: cfg.user_pad.top });
+    }
+    if cfg.user_pad.right > 0.0 {
+        s.push_base_op(StyleOp::Pad { mask: 2, px: cfg.user_pad.right });
+    }
+    if cfg.user_pad.bottom > 0.0 {
+        s.push_base_op(StyleOp::Pad { mask: 4, px: cfg.user_pad.bottom });
+    }
+    if cfg.user_pad.left > 0.0 {
+        s.push_base_op(StyleOp::Pad { mask: 8, px: cfg.user_pad.left });
+    }
+    if cfg.has_margin {
+        for (i, &m) in cfg.margin.iter().enumerate() {
+            if m != 0.0 {
+                s.push_base_op(StyleOp::Margin { mask: 1 << i, px: m });
+            }
+        }
+    }
+    if cfg.margin_auto_mask != 0 {
+        s.push_base_op(StyleOp::MarginAuto(cfg.margin_auto_mask));
+    }
+    if let Some(w) = cfg.style_width {
+        s.push_base_op(StyleOp::Width(w));
+    }
+    if let Some(h) = cfg.style_height {
+        s.push_base_op(StyleOp::Height(h));
+    }
+    if let Some(mw) = cfg.min_width {
+        s.push_base_op(StyleOp::MinWidth(mw));
+    }
+    if let Some(mw) = cfg.max_width_len {
+        s.push_base_op(StyleOp::MaxWidth(mw));
+    } else if cfg.max_width.is_finite() {
+        s.push_base_op(StyleOp::MaxWidth(IssLength::Px(cfg.max_width)));
+    }
+    if let Some(mh) = cfg.min_height {
+        s.push_base_op(StyleOp::MinHeight(mh));
+    }
+    if let Some(mh) = cfg.max_height_len {
+        s.push_base_op(StyleOp::MaxHeight(mh));
+    } else if cfg.max_height.is_finite() {
+        s.push_base_op(StyleOp::MaxHeight(IssLength::Px(cfg.max_height)));
+    }
+    if let Some(bg) = cfg.background {
+        s.push_base_op(StyleOp::Bg(to_iss_color(bg)));
+    } else if cfg.bg_is_current {
+        s.push_base_op(StyleOp::BgColorKeyword(iss_core::BgColorKeyword::Current));
+    }
+    if let Some(tc) = cfg.text_color {
+        s.push_base_op(StyleOp::TextColor(to_iss_color(tc)));
+    }
+    if (cfg.opacity - 1.0).abs() > 1e-4 {
+        s.push_base_op(StyleOp::Opacity(cfg.opacity));
+    }
+    if let Some(sp) = cfg.shadow_preset {
+        s.push_base_op(StyleOp::Shadow(sp));
+    }
+    for (i, &bw) in cfg.border_widths.iter().enumerate() {
+        if bw > 0.0 {
+            s.push_base_op(StyleOp::BorderWidth { mask: 1 << i, px: bw });
+        }
+    }
+    for (i, opt_c) in cfg.border_colors.iter().enumerate() {
+        if let Some(c) = opt_c {
+            s.push_base_op(StyleOp::BorderSideColor {
+                mask: 1 << i,
+                color: to_iss_color(*c),
+            });
+        }
+    }
+    if cfg.border_style != BorderStyle::Solid {
+        s.push_base_op(StyleOp::BorderStyle(cfg.border_style));
+    }
+    for (i, r) in cfg.border_radius.as_authored_raw().into_iter().enumerate() {
+        if r != 0.0 {
+            s.push_base_op(StyleOp::BorderRadius { mask: 1 << i, px: r });
+        }
+    }
+    if cfg.ring_width > 0.0 {
+        s.push_base_op(StyleOp::RingWidth(cfg.ring_width));
+    }
+    if let Some(rc) = cfg.ring_color {
+        s.push_base_op(StyleOp::RingColor(to_iss_color(rc)));
+    }
+    if cfg.ring_inset {
+        s.push_base_op(StyleOp::RingInset);
+    }
+    if cfg.inset_ring_width > 0.0 {
+        s.push_base_op(StyleOp::InsetRingWidth(cfg.inset_ring_width));
+    }
+    if let Some((ow, ost, oc, oo)) = cfg.outline {
+        if ow > 0.0 {
+            s.push_base_op(StyleOp::OutlineWidth(ow));
+        }
+        s.push_base_op(StyleOp::OutlineStyle(ost));
+        if let Some(c) = oc {
+            s.push_base_op(StyleOp::OutlineColor(iss_core::OutlineColor::Color(
+                to_iss_color(c),
+            )));
+        }
+        if oo != 0.0 {
+            s.push_base_op(StyleOp::OutlineOffset(oo));
+        }
+    }
+    if cfg.visibility != Visibility::Visible {
+        s.push_base_op(StyleOp::Visibility(cfg.visibility));
+    }
+    if cfg.sr_only {
+        s.push_base_op(StyleOp::SrOnly(true));
+    }
+    if let Some(cur) = cfg.cursor {
+        s.push_base_op(StyleOp::Cursor(cur));
+    }
+    if let Some(pe) = cfg.pointer_events {
+        s.push_base_op(StyleOp::PointerEvents(pe));
+    }
+    if let Some(us) = cfg.user_select {
+        s.push_base_op(StyleOp::UserSelect(us));
+    }
+    if let Some(rz) = cfg.resize {
+        s.push_base_op(StyleOp::Resize(rz));
+    }
+    if !cfg.touch_action.is_empty() {
+        s.push_base_op(StyleOp::TouchAction(cfg.touch_action));
+    }
+    if cfg.clip_x {
+        s.push_base_op(StyleOp::OverflowX(iss_core::Overflow::Hidden));
+    }
+    if cfg.clip_y {
+        s.push_base_op(StyleOp::OverflowY(iss_core::Overflow::Hidden));
+    }
+    match cfg.pos_mode {
+        PosMode::None => {}
+        PosMode::Relative => s.push_base_op(StyleOp::Position(iss_core::Position::Relative)),
+        PosMode::Absolute => s.push_base_op(StyleOp::Position(iss_core::Position::Absolute)),
+        PosMode::Sticky => s.push_base_op(StyleOp::Position(iss_core::Position::Sticky)),
+        PosMode::Fixed => s.push_base_op(StyleOp::Position(iss_core::Position::Fixed)),
+    }
+    if let Some(t) = cfg.pos_top {
+        s.push_base_op(StyleOp::PosTop(t));
+    }
+    if let Some(r) = cfg.pos_right {
+        s.push_base_op(StyleOp::PosRight(r));
+    }
+    if let Some(b) = cfg.pos_bottom {
+        s.push_base_op(StyleOp::PosBottom(b));
+    }
+    if let Some(l) = cfg.pos_left {
+        s.push_base_op(StyleOp::PosLeft(l));
+    }
+    if cfg.meta.z_explicit {
+        s.push_base_op(StyleOp::ZIndex(iss_core::ZIndex::Value(cfg.meta.z_index)));
+    }
+    if cfg.meta.isolated {
+        s.push_base_op(StyleOp::Isolation(iss_core::Isolation::Isolate));
+    }
+    if let Some(fl) = cfg.meta.float {
+        s.push_base_op(StyleOp::Float(fl));
+    }
+    if let Some(cl) = cfg.meta.clear {
+        s.push_base_op(StyleOp::Clear(cl));
+    }
+    if cfg.meta.has_flex_grid {
+        let fg = cfg.meta.flex_grid;
+        if let Some(fb) = fg.flex_basis {
+            s.push_base_op(StyleOp::FlexBasis(fb));
+        }
+        if let Some(g) = fg.flex_grow {
+            s.push_base_op(StyleOp::FlexGrow(g));
+        }
+        if let Some(sh) = fg.flex_shrink {
+            s.push_base_op(StyleOp::FlexShrink(sh));
+        }
+        if fg.order != 0 {
+            s.push_base_op(StyleOp::Order(fg.order));
+        }
+        if let Some(a) = fg.align_self {
+            s.push_base_op(StyleOp::AlignSelf(a));
+        }
+        if let Some(j) = fg.justify_self {
+            s.push_base_op(StyleOp::JustifySelf(j));
+        }
+        if let Some(c) = fg.grid_col_start {
+            s.push_base_op(StyleOp::GridColStart(c));
+        }
+        if let Some(c) = fg.grid_col_end {
+            s.push_base_op(StyleOp::GridColEnd(c));
+        }
+        if let Some(r) = fg.grid_row_start {
+            s.push_base_op(StyleOp::GridRowStart(r));
+        }
+        if let Some(r) = fg.grid_row_end {
+            s.push_base_op(StyleOp::GridRowEnd(r));
+        }
+    }
+    s
+}
+
 /// Returns `true` if any descendant within `tree` uses `backdrop-filter` or `mix-blend-mode`
 /// WITHOUT being enclosed inside an `overflow-hidden` (`is_clipped`) container.
 fn subtree_has_unclipped_backdrop(tree: &Tree) -> bool {
+    if !read_subtree_flags(tree).has_backdrop_or_blend() {
+        return false;
+    }
     for child in &tree.children {
+        if !read_subtree_flags(child).has_backdrop_or_blend() {
+            continue;
+        }
         if let Some(st) = downcast_box_tree_state(child) {
             let meta = st.meta;
-            if meta.has_backdrop_filter || meta.has_mix_blend {
+            if meta.has_backdrop_filter
+                || meta.has_mix_blend
+                || (st.cond_flags & (COND_BACKDROP_FILTER | COND_MIX_BLEND)) != 0
+            {
                 return true;
             }
             if meta.is_clipped {
@@ -1219,12 +2306,15 @@ pub(crate) fn is_opaque_box_surface(
 /// Returns `true` if any descendant within the current isolation / opaque backdrop boundary
 /// uses `mix-blend-mode != normal` or an active `backdrop-filter`.
 pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
+    if !read_subtree_flags(tree).has_backdrop_or_blend() {
+        return false;
+    }
     if let Some(st) = downcast_box_tree_state(tree) {
         let meta = st.meta;
-        if meta.has_backdrop_filter {
+        if meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0 {
             return true;
         }
-        if meta.has_mix_blend {
+        if meta.has_mix_blend || (st.cond_flags & COND_MIX_BLEND) != 0 {
             return true;
         }
         // An opaque box that either clips its own children (`overflow-hidden`) or only contains
@@ -1249,9 +2339,15 @@ pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
 }
 
 pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
+    if !read_subtree_flags(tree).has_backdrop_filter() {
+        return false;
+    }
     for child in &tree.children {
+        if !read_subtree_flags(child).has_backdrop_filter() {
+            continue;
+        }
         if let Some(st) = downcast_box_tree_state(child) {
-            if st.meta.has_backdrop_filter {
+            if st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0 {
                 return true;
             }
             if st.meta.opaque_surface
@@ -1268,9 +2364,12 @@ pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
 }
 
 pub(crate) fn subtree_needs_mix_blend(tree: &Tree) -> bool {
+    if !read_subtree_flags(tree).has_mix_blend() {
+        return false;
+    }
     if let Some(st) = downcast_box_tree_state(tree) {
         let meta = st.meta;
-        if meta.has_mix_blend {
+        if meta.has_mix_blend || (st.cond_flags & COND_MIX_BLEND) != 0 {
             return true;
         }
         if meta.isolated {
@@ -1295,7 +2394,27 @@ pub(crate) fn subtree_needs_mix_blend(tree: &Tree) -> bool {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum IssBoxMode {
     Static(IssBoxConfig),
+    /// Pre-evaluated `(ltr, rtl)` static configs selected via a single `Cell::get()` branch
+    /// on `CURRENT_DIR_RTL` during layout/draw (0-alloc per frame in LTR and live `dir_rtl`).
+    StaticLogical(Box<(IssBoxConfig, IssBoxConfig)>),
     Dynamic(Box<DynamicBoxState>),
+}
+
+impl IssBoxMode {
+    #[inline]
+    pub(super) fn static_cfg(&self) -> Option<&IssBoxConfig> {
+        match self {
+            Self::Static(c) => Some(c),
+            Self::StaticLogical(pair) => {
+                Some(if crate::selector_ctx::is_current_direction_rtl() {
+                    &pair.1
+                } else {
+                    &pair.0
+                })
+            }
+            Self::Dynamic(_) => None,
+        }
+    }
 }
 
 /// Unified ISS styled box widget (combining static boxes, selector/theme/container-query boxes,
@@ -1323,12 +2442,47 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     /// Constructs a static [`IssBox`] with explicit `has_wrapped_scrollable` tracking.
     pub(crate) fn new_static(
         content: Element<'a, Message, Theme, Renderer>,
-        cfg: IssBoxConfig,
+        mut cfg: IssBoxConfig,
         has_wrapped_scrollable: bool,
-    ) -> Self {
+    ) -> Self
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        if cfg.content_is_layout_delegate
+            && !has_wrapped_scrollable
+            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+        {
+            cfg.meta.block_auto_width = true;
+        }
         Self {
             content,
             mode: IssBoxMode::Static(cfg),
+            has_wrapped_scrollable,
+        }
+    }
+
+    /// Constructs a static RTL-aware [`IssBox`] holding pre-evaluated `(ltr, rtl)` configs
+    /// so `dir_rtl(...)` flips logical padding, margins, borders, radii, and insets live at
+    /// layout/draw time with zero per-frame allocations.
+    pub(crate) fn new_static_logical(
+        content: Element<'a, Message, Theme, Renderer>,
+        mut ltr_cfg: IssBoxConfig,
+        mut rtl_cfg: IssBoxConfig,
+        has_wrapped_scrollable: bool,
+    ) -> Self
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        if ltr_cfg.content_is_layout_delegate
+            && !has_wrapped_scrollable
+            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+        {
+            ltr_cfg.meta.block_auto_width = true;
+            rtl_cfg.meta.block_auto_width = true;
+        }
+        Self {
+            content,
+            mode: IssBoxMode::StaticLogical(Box::new((ltr_cfg, rtl_cfg))),
             has_wrapped_scrollable,
         }
     }
@@ -1347,27 +2501,35 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         is_empty: bool,
         has_pseudo: bool,
         has_wrapped_scrollable: bool,
-    ) -> Self {
+    ) -> Self
+    where
+        Renderer: iced::advanced::Renderer,
+    {
         let sref = base_style.as_style_ref();
         let has_transition = crate::widgets::style_has_transition(&sref);
         let has_animation = crate::widgets::style_has_active_animation(&sref);
         let markers = sref.selector_markers();
         let has_sel = sref.has_selector_features();
         let is_group_or_peer = markers.has_any_group() || markers.has_any_peer();
-        let needs_descendant_scan = has_sel || markers.has_any_group();
-        let has_hover_effect = has_sel
-            || is_group_or_peer
-            || has_transition
-            || sref.variants().iter().any(|v| {
-                v.key.contains(iss_core::VariantKey::HOVER)
-                    || v.key.contains(iss_core::VariantKey::ACTIVE)
-            });
+        let has_has_selector = base_style.has_has_selector();
+        let needs_desc_states =
+            has_has_selector || style_has_focus_within(&base_style) || markers.has_any_group();
+        let needs_desc_attrs = base_style.has_has_attr_selector();
+        let has_hover_effect = style_has_hover_or_active_dependency(&base_style);
+        let vku = base_style.variant_key_union();
         let has_focus_variant = has_sel
             || is_group_or_peer
-            || sref.variants().iter().any(|v| {
-                v.key.contains(iss_core::VariantKey::FOCUS)
-                    || v.key.contains(iss_core::VariantKey::FOCUS_VISIBLE)
-            });
+            || (vku & (iss_core::VariantKey::FOCUS.0 | iss_core::VariantKey::FOCUS_VISIBLE.0)) != 0;
+        let has_single_pass_hazard = style_has_conditional_single_pass_hazard(&base_style);
+        let cond_flags = compute_style_cond_flags(&base_style);
+        let content_is_block_auto_width = content_is_layout_delegate
+            && !has_wrapped_scrollable
+            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>();
+        let resolve_alignment_from_effective = !content_is_layout_delegate
+            && sref.divide_x().is_none()
+            && sref.divide_y().is_none()
+            && (align_x_override, align_y_override)
+                == crate::widgets::resolve_box_alignment(&sref, false);
         Self {
             content,
             mode: IssBoxMode::Dynamic(Box::new(DynamicBoxState {
@@ -1377,14 +2539,20 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 skip_user_padding,
                 forced_state,
                 content_is_layout_delegate,
+                content_is_block_auto_width,
+                resolve_alignment_from_effective,
                 is_empty,
                 is_direct_child_host: false,
                 has_pseudo,
                 has_transition,
                 has_animation,
-                needs_descendant_scan,
+                needs_desc_states,
+                needs_desc_attrs,
+                has_has_selector,
                 has_hover_effect,
                 has_focus_variant,
+                has_single_pass_hazard,
+                cond_flags,
             })),
             has_wrapped_scrollable,
         }
@@ -1401,14 +2569,20 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 skip_user_padding: false,
                 forced_state: IssNodeState::NONE,
                 content_is_layout_delegate: false,
+                content_is_block_auto_width: false,
+                resolve_alignment_from_effective: true,
                 is_empty: false,
                 is_direct_child_host: true,
                 has_pseudo: false,
                 has_transition: false,
                 has_animation: false,
-                needs_descendant_scan: false,
-                has_hover_effect: true,
+                needs_desc_states: false,
+                needs_desc_attrs: false,
+                has_has_selector: false,
+                has_hover_effect: false,
                 has_focus_variant: true,
+                has_single_pass_hazard: false,
+                cond_flags: 0,
             })),
             has_wrapped_scrollable: false,
         }
@@ -1436,10 +2610,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
 
     #[inline]
     pub(super) fn has_hover_effect(&self) -> bool {
-        match &self.mode {
-            IssBoxMode::Static(cfg) => cfg.hover_state().is_some(),
-            IssBoxMode::Dynamic(d) => d.has_hover_effect,
-        }
+        matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_hover_effect)
     }
 
     #[inline]
@@ -1447,7 +2618,72 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_focus_variant)
     }
 
-    /// Single unified resolution pass for static and dynamic boxes.
+    #[inline]
+    pub(super) fn has_conditional_layout(&self) -> bool {
+        matches!(self.mode, IssBoxMode::Dynamic(ref d) if (d.cond_flags & COND_LAYOUT) != 0)
+    }
+
+    #[inline]
+    pub(super) fn is_peer(&self) -> bool {
+        matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.base_style.selector_markers().has_any_peer())
+    }
+
+    /// Computes the current dynamic base environment key (excluding transition/animation frame
+    /// epochs) without running style evaluation, enabling idle `transition-*` / `animate-*`
+    /// short-circuits in `update()`.
+    pub(super) fn compute_base_env_key(&self, tree: &Tree) -> u64
+    where
+        Renderer: iced::advanced::text::Renderer<Font = iced::font::Font> + 'static,
+    {
+        let IssBoxMode::Dynamic(dyn_state) = &self.mode else {
+            return 0;
+        };
+        let child_tree = &tree.children[0];
+        let inherited_active = crate::selector_ctx::has_active_inherited_ops();
+        let desc_states = if dyn_state.needs_desc_states || inherited_active {
+            subtree_node_states(child_tree)
+        } else {
+            NodeStateFlags::NONE
+        };
+        let desc_attrs = if dyn_state.needs_desc_attrs || inherited_active {
+            subtree_node_attrs(child_tree)
+        } else {
+            Vec::new()
+        };
+        let (child_hint, child_scope_dark, child_scope_rtl) =
+            dyn_state.direct_child_hint_and_scopes(child_tree);
+        let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
+        let mut self_states = box_st.effective_self_states();
+        if child_tree.tag
+            == tree::Tag::of::<iced::widget::text_input::State<Renderer::Paragraph>>()
+            && child_tree
+                .state
+                .downcast_ref::<iced::widget::text_input::State<Renderer::Paragraph>>()
+                .is_focused()
+        {
+            self_states = self_states
+                .union(NodeStateFlags::FOCUS)
+                .union(NodeStateFlags::FOCUS_VISIBLE);
+        }
+        let eff_theme_raw = match child_scope_dark {
+            Some(true) => 2,
+            Some(false) => 1,
+            None => dyn_state.forced_state.theme_scope_raw(),
+        };
+        compute_resolve_env_key(
+            box_st.diff_epoch,
+            self_states,
+            dyn_state.forced_state.attrs(),
+            desc_states,
+            &desc_attrs,
+            dyn_state.is_empty,
+            eff_theme_raw,
+            child_scope_rtl,
+            child_hint,
+        )
+    }
+
+    /// Single unified resolution pass for static and dynamic boxes with env-keyed memoization.
     ///
     /// - When `cursor_hover_override` is `Some(is_over)` (during `draw` / `mouse_interaction`),
     ///   uses live `is_over` directly without OR'ing stale `tree.live_hover`.
@@ -1457,39 +2693,212 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         &self,
         tree: &Tree,
         cursor_hover_override: Option<bool>,
-        want_layout_override: bool,
         want_pseudos: bool,
+        want_transition_target: bool,
     ) -> ResolvedBox<'_>
     where
         Renderer: iced::advanced::text::Renderer<Font = iced::font::Font> + 'static,
     {
         match &self.mode {
-            IssBoxMode::Static(cfg) => ResolvedBox {
-                cfg: ResolvedCfg::Borrowed(cfg),
-                is_hidden: false,
-                is_query_container: false,
-                container_name: None,
-                layout_override: None,
-                inflow_pseudos: None,
-                abs_pseudos: None,
-                self_states: NodeStateFlags::NONE,
-                desc_states: NodeStateFlags::NONE,
-                desc_attrs: Vec::new(),
-                suppress_native_child: false,
-                transition_target: None,
-                active_animation: None,
-            },
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let static_cfg = self.mode.static_cfg().expect("static cfg");
+                if !crate::selector_ctx::has_active_inherited_ops() {
+                    return ResolvedBox {
+                        data: ResolvedBoxData::Static(static_cfg),
+                        base_env_key: 0,
+                        transition_target: None,
+                    };
+                }
+                let child_tree = &tree.children[0];
+                let desc_states = subtree_node_states(child_tree);
+                let desc_attrs = subtree_node_attrs(child_tree);
+                let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
+                let self_states = match cursor_hover_override {
+                    Some(over) => box_st.effective_self_states_for_draw(over),
+                    None => box_st.effective_self_states(),
+                };
+                let base_env_key = compute_resolve_env_key(
+                    box_st.diff_epoch,
+                    self_states,
+                    &[],
+                    desc_states,
+                    &desc_attrs,
+                    false,
+                    0,
+                    None,
+                    None,
+                );
+                if let Some(cached) = box_st.resolve_cache.borrow().as_ref() {
+                    if cached.env_key == base_env_key
+                        && (!want_pseudos || cached.has_pseudos_computed)
+                        && cached.theme_guard.is_valid()
+                    {
+                        return ResolvedBox {
+                            data: ResolvedBoxData::Cached(Rc::clone(cached)),
+                            base_env_key,
+                            transition_target: None,
+                        };
+                    }
+                }
+                let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
+                    self_states,
+                    &[],
+                    desc_states,
+                    &desc_attrs,
+                    false,
+                    0,
+                );
+                let base_style = static_cfg_to_cascade_base_style(static_cfg);
+                let effective = resolve_cascaded_style(&base_style, &ctx, &desc_ops, &direct_ops);
+                let mut desc_entries = Vec::new();
+                let mut direct_entries = Vec::new();
+                if !desc_ops.is_empty() {
+                    iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
+                    iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                }
+                if !direct_ops.is_empty() {
+                    iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
+                    iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                }
+                let is_hidden = effective.is_hidden();
+                let rtl = ctx.direction.is_rtl();
+                let eff_has_pseudo = effective.as_style_ref().has_before_or_after();
+                let (inflow_pseudos, abs_pseudos) = if want_pseudos && eff_has_pseudo && !is_hidden
+                {
+                    let eff_sref = effective.as_style_ref();
+                    let before_opt = resolve_generated_pseudo_style(
+                        &eff_sref,
+                        &effective,
+                        PseudoElement::Before,
+                        &ctx,
+                    );
+                    let after_opt = resolve_generated_pseudo_style(
+                        &eff_sref,
+                        &effective,
+                        PseudoElement::After,
+                        &ctx,
+                    );
+                    let (before_inflow, before_abs) = match before_opt {
+                        Some(ps) if is_pseudo_absolute(&ps) => (None, Some(ps)),
+                        Some(ps) => (Some(ps), None),
+                        None => (None, None),
+                    };
+                    let (after_inflow, after_abs) = match after_opt {
+                        Some(ps) if is_pseudo_absolute(&ps) => (None, Some(ps)),
+                        Some(ps) => (Some(ps), None),
+                        None => (None, None),
+                    };
+                    let inflow = if before_inflow.is_some() || after_inflow.is_some() {
+                        let vertical = before_inflow.as_ref().is_some_and(is_pseudo_block)
+                            || after_inflow.as_ref().is_some_and(is_pseudo_block);
+                        let gap = if vertical {
+                            eff_sref.gap_y().unwrap_or(0.0)
+                        } else {
+                            eff_sref.gap_x().unwrap_or(0.0)
+                        };
+                        let align_items = eff_sref.align_items().unwrap_or(AlignItems::Center);
+                        Some(InflowPseudos {
+                            before: before_inflow,
+                            after: after_inflow,
+                            vertical,
+                            rtl,
+                            gap,
+                            align_items,
+                        })
+                    } else {
+                        None
+                    };
+                    let abs = if before_abs.is_some() || after_abs.is_some() {
+                        Some(AbsPseudos {
+                            before: before_abs,
+                            after: after_abs,
+                            rtl,
+                        })
+                    } else {
+                        None
+                    };
+                    (inflow, abs)
+                } else {
+                    (None, None)
+                };
+                let has_inflow_pseudos = inflow_pseudos.as_ref().is_some_and(|p| !p.is_empty());
+                let mut cfg = build_selector_box_cfg(
+                    &effective,
+                    static_cfg.align_x,
+                    static_cfg.align_y,
+                    false,
+                    rtl,
+                    static_cfg.content_is_layout_delegate && !has_inflow_pseudos,
+                );
+                // Preserve any exotic static cold visuals (gradients, masks, filters, transforms)
+                // not overridden by the inherited cascade.
+                if cfg.cold_bg.is_none() && static_cfg.cold_bg.is_some() && cfg.background == static_cfg.background {
+                    cfg.cold_bg = static_cfg.cold_bg;
+                }
+                if cfg.cold_effects.is_none() && static_cfg.cold_effects.is_some() {
+                    cfg.cold_effects = static_cfg.cold_effects;
+                }
+                if cfg.cold_filters.is_none() && static_cfg.cold_filters.is_some() {
+                    cfg.cold_filters = static_cfg.cold_filters;
+                }
+                if cfg.cold_transforms.is_none() && static_cfg.cold_transforms.is_some() {
+                    cfg.cold_transforms = static_cfg.cold_transforms;
+                }
+                if cfg.aspect_ratio.is_none() {
+                    cfg.aspect_ratio = static_cfg.aspect_ratio;
+                }
+                let visual_hash = cfg.visual_hash(true, true, true);
+                let cached = Rc::new(CachedResolvedBox {
+                    env_key: base_env_key,
+                    theme_guard: crate::theme_scope::ThemeCacheGuard::capture(),
+                    has_pseudos_computed: want_pseudos,
+                    cfg,
+                    visual_hash,
+                    is_hidden,
+                    is_query_container: effective.is_query_container(),
+                    container_name: effective
+                        .container_name()
+                        .filter(|s| !s.is_empty())
+                        .map(InlineStr::<24>::from_str),
+                    layout_override: if static_cfg.content_is_layout_delegate {
+                        Some(DynamicLayoutOverride::from_style(&effective))
+                    } else {
+                        None
+                    },
+                    inflow_pseudos,
+                    abs_pseudos,
+                    self_states,
+                    desc_states,
+                    desc_attrs,
+                    desc_entries,
+                    direct_entries,
+                    suppress_native_child: false,
+                    active_animation: None,
+                });
+                *box_st.resolve_cache.borrow_mut() = Some(Rc::clone(&cached));
+                ResolvedBox {
+                    data: ResolvedBoxData::Cached(cached),
+                    base_env_key,
+                    transition_target: None,
+                }
+            }
             IssBoxMode::Dynamic(dyn_state) => {
                 let child_tree = &tree.children[0];
-                let (desc_states, desc_attrs) = if dyn_state.needs_descendant_scan {
-                    (
-                        subtree_node_states(child_tree),
-                        subtree_node_attrs(child_tree),
-                    )
+                let inherited_active = crate::selector_ctx::has_active_inherited_ops();
+                let desc_states = if dyn_state.needs_desc_states || inherited_active {
+                    subtree_node_states(child_tree)
                 } else {
-                    (NodeStateFlags::NONE, Vec::new())
+                    NodeStateFlags::NONE
                 };
-                let child_hint = dyn_state.direct_child_hint(child_tree);
+                let desc_attrs = if dyn_state.needs_desc_attrs || inherited_active {
+                    subtree_node_attrs(child_tree)
+                } else {
+                    Vec::new()
+                };
+                let (child_hint, child_scope_dark, child_scope_rtl) =
+                    dyn_state.direct_child_hint_and_scopes(child_tree);
+                let child_is_static_iss_box = dyn_state.is_direct_child_host
+                    && downcast_box_tree_state(unwrap_transparent_scopes(child_tree)).is_some();
                 let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
                 let mut self_states = match cursor_hover_override {
                     Some(over) => box_st.effective_self_states_for_draw(over),
@@ -1509,14 +2918,113 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         .union(NodeStateFlags::FOCUS)
                         .union(NodeStateFlags::FOCUS_VISIBLE);
                 }
-                let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
+                let eff_theme_raw = match child_scope_dark {
+                    Some(true) => 2,
+                    Some(false) => 1,
+                    None => dyn_state.forced_state.theme_scope_raw(),
+                };
+                let base_env_key = compute_resolve_env_key(
+                    box_st.diff_epoch,
                     self_states,
                     dyn_state.forced_state.attrs(),
                     desc_states,
                     &desc_attrs,
                     dyn_state.is_empty,
-                    dyn_state.forced_state.theme_scope_raw(),
+                    eff_theme_raw,
+                    child_scope_rtl,
+                    child_hint,
                 );
+                let mut full_env_key = base_env_key;
+                if let Some(tr) = box_st.transition.as_deref() {
+                    full_env_key ^=
+                        tr.frame_epoch.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(tr.active.is_some());
+                    full_env_key = full_env_key.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                if let Some(anim) = box_st.animation.as_deref() {
+                    full_env_key ^=
+                        anim.frame_epoch.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ (anim.preset as u64);
+                    full_env_key = full_env_key.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                let needs_transition_target = want_transition_target
+                    && dyn_state.has_transition
+                    && box_st
+                        .transition
+                        .as_deref()
+                        .is_none_or(|tr| tr.last_env_key != base_env_key);
+                let need_pseudos_now = want_pseudos && (dyn_state.has_pseudo || inherited_active);
+
+                if !needs_transition_target {
+                    if let Some(cached) = box_st.resolve_cache.borrow().as_ref() {
+                        if cached.env_key == full_env_key
+                            && (!need_pseudos_now || cached.has_pseudos_computed)
+                            && cached.theme_guard.is_valid()
+                        {
+                            return ResolvedBox {
+                                data: ResolvedBoxData::Cached(Rc::clone(cached)),
+                                base_env_key,
+                                transition_target: None,
+                            };
+                        }
+                    }
+                }
+
+                let (mut ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
+                    self_states,
+                    dyn_state.forced_state.attrs(),
+                    desc_states,
+                    &desc_attrs,
+                    dyn_state.is_empty,
+                    eff_theme_raw,
+                );
+                if let Some(rtl) = child_scope_rtl {
+                    ctx.direction = if rtl {
+                        iss_core::IssDirection::Rtl
+                    } else {
+                        iss_core::IssDirection::Ltr
+                    };
+                }
+                // When a `direct_child_host` wraps a static `IssBox`, forward `direct_ops`
+                // directly down to the inner static `IssBox` so it cascades `*:*` against its own
+                // full style (e.g. `p-2 bg-white shadow-lg` + `*:bg-red-500`) without painting
+                // duplicate outer chrome behind the child.
+                if child_is_static_iss_box {
+                    let rtl = ctx.direction.is_rtl();
+                    let cfg = build_selector_box_cfg(
+                        &IssStyle::EMPTY,
+                        None,
+                        None,
+                        false,
+                        rtl,
+                        false,
+                    );
+                    let visual_hash = cfg.visual_hash(true, true, true);
+                    let cached = Rc::new(CachedResolvedBox {
+                        env_key: full_env_key,
+                        theme_guard: crate::theme_scope::ThemeCacheGuard::capture(),
+                        has_pseudos_computed: true,
+                        cfg,
+                        visual_hash,
+                        is_hidden: false,
+                        is_query_container: false,
+                        container_name: None,
+                        layout_override: None,
+                        inflow_pseudos: None,
+                        abs_pseudos: None,
+                        self_states: NodeStateFlags::NONE,
+                        desc_states: NodeStateFlags::NONE,
+                        desc_attrs: Vec::new(),
+                        desc_entries: Vec::new(),
+                        direct_entries: direct_ops,
+                        suppress_native_child: false,
+                        active_animation: None,
+                    });
+                    *box_st.resolve_cache.borrow_mut() = Some(Rc::clone(&cached));
+                    return ResolvedBox {
+                        data: ResolvedBoxData::Cached(cached),
+                        base_env_key,
+                        transition_target: None,
+                    };
+                }
                 let themed_base;
                 let pseudo_src = if dyn_state.has_pseudo && dyn_state.base_style.has_theme_tokens()
                 {
@@ -1525,24 +3033,64 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 } else {
                     dyn_state.base_style.as_ref()
                 };
+                let hint_base;
+                let resolve_base = if let Some(hint) = child_hint {
+                    hint_base = hint.to_child_base_style();
+                    &hint_base
+                } else {
+                    pseudo_src
+                };
                 let mut effective =
-                    resolve_cascaded_style(pseudo_src, &ctx, &desc_ops, &direct_ops);
+                    resolve_cascaded_style(resolve_base, &ctx, &desc_ops, &direct_ops);
                 if let Some(hint) = child_hint {
-                    hint.apply_onto(&mut effective);
+                    hint.clear_child_padded_sides(&mut effective);
                 }
-                // Propagate `**:text-<color>` down to native Iced `Text` children via `renderer::Style`.
-                if effective.hot.text_color_opt().is_none() {
-                    for e in dyn_state.base_style.as_style_ref().descendant_entries() {
-                        if e.chain.is_empty() && e.key == iss_core::VariantKey::BASE {
-                            if let StyleOp::TextColor(c) = e.op {
-                                effective.apply_op(StyleOp::TextColor(c));
-                            }
+                let base_sref = dyn_state.base_style.as_style_ref();
+                let mut desc_entries = if dyn_state.base_style.has_descendant_combinator() {
+                    base_sref.descendant_entries_for_ctx(&ctx)
+                } else {
+                    Vec::new()
+                };
+                let mut direct_entries = if dyn_state.base_style.has_direct_child_combinator() {
+                    base_sref.direct_child_entries_for_ctx(&ctx)
+                } else {
+                    Vec::new()
+                };
+                if !desc_ops.is_empty() {
+                    iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
+                    iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                }
+                if !direct_ops.is_empty() {
+                    iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
+                    iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                }
+                // Propagate matching `**:text-<color>` (including `dark:**:text-*`, `md:**:text-*`,
+                // `hover:**:text-*`, `**:text-(--var)`) down to native Iced `Text` children via
+                // `renderer::Style`.
+                if effective.hot.text_color_opt().is_none() && !desc_entries.is_empty() {
+                    let has_text_desc = desc_entries
+                        .iter()
+                        .any(|e| e.theme_var.is_some() || matches!(e.op, StyleOp::TextColor(_)));
+                    if has_text_desc {
+                        let resolved = crate::selector_ctx::resolve_cascaded_style(
+                            &iss_core::IssStyle::EMPTY,
+                            &ctx,
+                            &desc_entries,
+                            &[],
+                        );
+                        if let Some(c) = resolved.hot.text_color_opt() {
+                            effective.apply_op(StyleOp::TextColor(c));
                         }
                     }
                 }
-                // Live CSS `transition-*` interpolation (zero overhead when `has_transition == false`).
+                // Live CSS `transition-*` interpolation (zero overhead when `has_transition == false`
+                // and zero `effective.clone()` when target env did not change).
                 let transition_target = if dyn_state.has_transition {
-                    let target_snapshot = effective.clone();
+                    let target_snapshot = if needs_transition_target {
+                        Some(Box::new(effective.clone()))
+                    } else {
+                        None
+                    };
                     if let Some(tr) = box_st.transition.as_deref() {
                         if let Some(ref act) = tr.active {
                             let elapsed_ms = match (act.started_at, tr.last_now) {
@@ -1560,7 +3108,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                             }
                         }
                     }
-                    Some(Box::new(target_snapshot))
+                    target_snapshot
                 } else {
                     None
                 };
@@ -1588,91 +3136,113 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     None
                 };
 
-                let is_hidden = effective.is_hidden() || effective.is_sr_only();
+                let is_hidden = effective.is_hidden();
                 let rtl = ctx.direction.is_rtl();
+                let eff_has_pseudo = effective.as_style_ref().has_before_or_after();
 
-                let (inflow_pseudos, abs_pseudos) = if dyn_state.has_pseudo && want_pseudos && !is_hidden {
-                    let sref = pseudo_src.as_style_ref();
-                    let before_opt = resolve_generated_pseudo_style(
-                        &sref,
-                        &effective,
-                        PseudoElement::Before,
-                        &ctx,
-                    );
-                    let after_opt = resolve_generated_pseudo_style(
-                        &sref,
-                        &effective,
-                        PseudoElement::After,
-                        &ctx,
-                    );
-                    let (before_inflow, before_abs) = match before_opt {
-                        Some(ps) if is_pseudo_absolute(&ps) => (None, Some(ps)),
-                        Some(ps) => (Some(ps), None),
-                        None => (None, None),
-                    };
-                    let (after_inflow, after_abs) = match after_opt {
-                        Some(ps) if is_pseudo_absolute(&ps) => (None, Some(ps)),
-                        Some(ps) => (Some(ps), None),
-                        None => (None, None),
-                    };
-                    let inflow = if before_inflow.is_some() || after_inflow.is_some() {
-                        let vertical = before_inflow.as_ref().is_some_and(is_pseudo_block)
-                            || after_inflow.as_ref().is_some_and(is_pseudo_block);
-                        let eff_ref = effective.as_style_ref();
-                        let gap = if vertical {
-                            eff_ref.gap_y().unwrap_or(0.0)
+                let (inflow_pseudos, abs_pseudos) =
+                    if want_pseudos && (dyn_state.has_pseudo || eff_has_pseudo) && !is_hidden {
+                        let sref = if eff_has_pseudo {
+                            effective.as_style_ref()
                         } else {
-                            eff_ref.gap_x().unwrap_or(0.0)
+                            pseudo_src.as_style_ref()
                         };
-                        let align_items = eff_ref.align_items().unwrap_or(AlignItems::Center);
-                        Some(InflowPseudos {
-                            before: before_inflow,
-                            after: after_inflow,
-                            vertical,
-                            rtl,
-                            gap,
-                            align_items,
-                        })
+                        let before_opt = resolve_generated_pseudo_style(
+                            &sref,
+                            &effective,
+                            PseudoElement::Before,
+                            &ctx,
+                        );
+                        let after_opt = resolve_generated_pseudo_style(
+                            &sref,
+                            &effective,
+                            PseudoElement::After,
+                            &ctx,
+                        );
+                        let (before_inflow, before_abs) = match before_opt {
+                            Some(ps) if is_pseudo_absolute(&ps) => (None, Some(ps)),
+                            Some(ps) => (Some(ps), None),
+                            None => (None, None),
+                        };
+                        let (after_inflow, after_abs) = match after_opt {
+                            Some(ps) if is_pseudo_absolute(&ps) => (None, Some(ps)),
+                            Some(ps) => (Some(ps), None),
+                            None => (None, None),
+                        };
+                        let inflow = if before_inflow.is_some() || after_inflow.is_some() {
+                            let vertical = before_inflow.as_ref().is_some_and(is_pseudo_block)
+                                || after_inflow.as_ref().is_some_and(is_pseudo_block);
+                            let eff_ref = effective.as_style_ref();
+                            let gap = if vertical {
+                                eff_ref.gap_y().unwrap_or(0.0)
+                            } else {
+                                eff_ref.gap_x().unwrap_or(0.0)
+                            };
+                            let align_items = eff_ref.align_items().unwrap_or(AlignItems::Center);
+                            Some(InflowPseudos {
+                                before: before_inflow,
+                                after: after_inflow,
+                                vertical,
+                                rtl,
+                                gap,
+                                align_items,
+                            })
+                        } else {
+                            None
+                        };
+                        let abs = if before_abs.is_some() || after_abs.is_some() {
+                            Some(AbsPseudos {
+                                before: before_abs,
+                                after: after_abs,
+                                rtl,
+                            })
+                        } else {
+                            None
+                        };
+                        (inflow, abs)
                     } else {
-                        None
+                        (None, None)
                     };
-                    let abs = if before_abs.is_some() || after_abs.is_some() {
-                        Some(AbsPseudos {
-                            before: before_abs,
-                            after: after_abs,
-                            rtl,
-                        })
-                    } else {
-                        None
-                    };
-                    (inflow, abs)
-                } else {
-                    (None, None)
-                };
 
                 let has_inflow_pseudos = inflow_pseudos.as_ref().is_some_and(|p| !p.is_empty());
-                let cfg = build_selector_box_cfg(
+                let (eff_ax, eff_ay) = if dyn_state.resolve_alignment_from_effective {
+                    crate::widgets::resolve_box_alignment(&effective.as_style_ref(), false)
+                } else {
+                    (dyn_state.align_x_override, dyn_state.align_y_override)
+                };
+                let mut cfg = build_selector_box_cfg(
                     &effective,
-                    dyn_state.align_x_override,
-                    dyn_state.align_y_override,
+                    eff_ax,
+                    eff_ay,
                     dyn_state.skip_user_padding,
                     rtl,
                     dyn_state.content_is_layout_delegate && !has_inflow_pseudos,
                 );
+                if dyn_state.content_is_block_auto_width && !has_inflow_pseudos {
+                    let eff_ref = effective.as_style_ref();
+                    cfg.meta.block_auto_width =
+                        matches!(eff_ref.effective_width(), None | Some(IssLength::Auto))
+                            && eff_ref.display() != Some(iss_core::Display::InlineFlex);
+                }
+                let visual_hash = cfg.visual_hash(true, true, true);
                 let is_query_container = effective.is_query_container();
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
                     .map(InlineStr::<24>::from_str);
-                let layout_override = if want_layout_override && dyn_state.content_is_layout_delegate
-                {
+                let layout_override = if dyn_state.content_is_layout_delegate {
                     Some(DynamicLayoutOverride::from_style(&effective))
                 } else {
                     None
                 };
 
-                ResolvedBox {
-                    cfg: ResolvedCfg::Owned(Box::new(cfg)),
+                let cached = Rc::new(CachedResolvedBox {
+                    env_key: full_env_key,
+                    theme_guard: crate::theme_scope::ThemeCacheGuard::capture(),
+                    has_pseudos_computed: !(dyn_state.has_pseudo || inherited_active)
+                        || want_pseudos,
+                    cfg,
+                    visual_hash,
                     is_hidden,
                     is_query_container,
                     container_name,
@@ -1682,9 +3252,17 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     self_states,
                     desc_states,
                     desc_attrs,
+                    desc_entries,
+                    direct_entries,
                     suppress_native_child: child_hint.is_some(),
-                    transition_target,
                     active_animation,
+                });
+                *box_st.resolve_cache.borrow_mut() = Some(Rc::clone(&cached));
+
+                ResolvedBox {
+                    data: ResolvedBoxData::Cached(cached),
+                    base_env_key,
+                    transition_target,
                 }
             }
         }
@@ -1692,7 +3270,19 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
 
     pub(super) fn make_initial_tree_state(&self) -> IssBoxTreeState {
         match &self.mode {
-            IssBoxMode::Static(cfg) => IssBoxTreeState::new_static(cfg.meta),
+            IssBoxMode::Static(cfg) => {
+                let mut st = IssBoxTreeState::new_static(cfg.meta);
+                st.visual_hash = cfg.visual_hash(true, true, true);
+                st
+            }
+            IssBoxMode::StaticLogical(pair) => {
+                let rtl = crate::selector_ctx::is_current_direction_rtl();
+                let cfg = if rtl { &pair.1 } else { &pair.0 };
+                let mut st = IssBoxTreeState::new_static(cfg.meta);
+                st.visual_hash = cfg.visual_hash(true, true, true);
+                st.last_rtl = rtl;
+                st
+            }
             IssBoxMode::Dynamic(dyn_state) => {
                 let attrs = if dyn_state.forced_state.attrs().is_empty() {
                     None
@@ -1705,8 +3295,13 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     attrs,
                     dyn_state.is_empty,
                     style_may_be_hidden(&dyn_state.base_style),
-                );
-                IssBoxTreeState::new_dynamic(dyn_state.initial_meta(), sel)
+                )
+                .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard);
+                IssBoxTreeState::new_dynamic(
+                    dyn_state.initial_meta(),
+                    sel,
+                    dyn_state.cond_flags,
+                )
             }
         }
     }

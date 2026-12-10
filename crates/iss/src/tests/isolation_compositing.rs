@@ -9,7 +9,7 @@ mod pixel_tests {
     use iced::{mouse, Color, Element, Font, Pixels, Point, Rectangle, Size, Theme};
     use iced_graphics::Viewport;
 
-    use crate::{box_tw, stack_tw, tw};
+    use crate::{box_tw, stack_tw};
 
     type TestElem = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
 

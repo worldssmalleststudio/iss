@@ -3,12 +3,14 @@
 use super::*;
 
 impl IssStyle {
-    pub(super) fn apply_op_cold(&mut self, op: StyleOp) {
+    pub(super) fn apply_op_cold(&mut self, op: StyleOp, dir: IssDirection) {
         match op {
             StyleOp::Shadow(sh) => {
                 self.hot.flags.set_shadow(Some(sh));
-                if sh == ShadowPreset::None
-                    && self.cold.effects_ref().is_some_and(|e| e.shadow_alpha_q != ColdEffects::ALPHA_UNSET)
+                if self
+                    .cold
+                    .effects_ref()
+                    .is_some_and(|e| e.shadow_alpha_q != ColdEffects::ALPHA_UNSET)
                 {
                     self.cold.make_mut_effects().shadow_alpha_q = ColdEffects::ALPHA_UNSET;
                 }
@@ -19,14 +21,14 @@ impl IssStyle {
             }
             StyleOp::ShadowCustom(sh) => {
                 self.hot.flags.set_shadow(Some(ShadowPreset::Custom));
-                self.cold.make_mut_effects().outer_shadow_custom = sh;
+                let e = self.cold.make_mut_effects();
+                e.outer_shadow_custom = sh;
+                e.shadow_alpha_q = ColdEffects::ALPHA_UNSET;
             }
             StyleOp::InsetShadow(p) => {
                 let e = self.cold.make_mut_effects();
                 e.set_inset_shadow(Some(p));
-                if p == InsetShadowPreset::None {
-                    e.inset_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
-                }
+                e.inset_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
             }
             StyleOp::InsetShadowColor(c) => self.cold.make_mut_effects().set_inset_shadow_color(Some(c)),
             StyleOp::InsetShadowAlpha(a) => {
@@ -36,6 +38,7 @@ impl IssStyle {
                 let e = self.cold.make_mut_effects();
                 e.set_inset_shadow(Some(InsetShadowPreset::Custom));
                 e.inset_shadow_custom = sh;
+                e.inset_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
             }
             StyleOp::RingInset => self.cold.make_mut_effects().set_ring_inset(true),
             StyleOp::RingColorKeyword(kw) => {
@@ -49,9 +52,7 @@ impl IssStyle {
             StyleOp::TextShadow(p) => {
                 let e = self.cold.make_mut_effects();
                 e.set_text_shadow(Some(p));
-                if p == TextShadowPreset::None {
-                    e.text_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
-                }
+                e.text_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
             }
             StyleOp::TextShadowColor(c) => self.cold.make_mut_effects().set_text_shadow_color(Some(c)),
             StyleOp::TextShadowAlpha(a) => {
@@ -61,6 +62,7 @@ impl IssStyle {
                 let e = self.cold.make_mut_effects();
                 e.set_text_shadow(Some(TextShadowPreset::Custom));
                 e.text_shadow_custom = sh;
+                e.text_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
             }
             StyleOp::MixBlendMode(m) => self.cold.make_mut_effects().set_mix_blend_mode(Some(m)),
             StyleOp::BgBlendMode(m) => self.cold.make_mut_effects().set_bg_blend_mode(Some(m)),
@@ -105,6 +107,15 @@ impl IssStyle {
             StyleOp::MaskNone => {
                 let e = self.cold.make_mut_effects();
                 e.mask_flags = ColdEffects::MASK_NONE;
+                e.mask_stop_pos = ColdEffects::EMPTY_STOP_POS;
+                e.mask_stop_units = 0;
+                e.mask_stop_color_set = 0;
+                e.mask_linear_angle_q = ColdEffects::ANGLE_UNSET;
+                e.mask_conic_angle_q = ColdEffects::ANGLE_UNSET;
+                e.set_mask_radial_shape(None);
+                e.set_mask_radial_extent(None);
+                e.set_mask_radial_at_x(None);
+                e.set_mask_radial_at_y(None);
                 self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::MaskLinearAngle(deg) => {
@@ -200,7 +211,9 @@ impl IssStyle {
                 self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterDropShadow(p) => {
-                self.cold.make_mut_filters().set_drop_shadow(Some(p));
+                let fi = self.cold.make_mut_filters();
+                fi.set_drop_shadow(Some(p));
+                fi.drop_shadow_alpha_q = ColdFilters::ALPHA_UNSET;
                 self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterDropShadowColor(c) => {
@@ -213,6 +226,7 @@ impl IssStyle {
                 let fi = self.cold.make_mut_filters();
                 fi.set_drop_shadow(Some(DropShadowPreset::Custom));
                 fi.drop_shadow_custom = sh;
+                fi.drop_shadow_alpha_q = ColdFilters::ALPHA_UNSET;
                 self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterGrayscale(f) => {
@@ -559,66 +573,38 @@ impl IssStyle {
                 self.cold.make_mut_interactivity().set_scrollbar_gutter(Some(sg));
             }
             StyleOp::ScrollMargin { mask, px } => {
+                let phys_mask = if (mask & 0x30) != 0 {
+                    let mut m = mask & 0x05;
+                    if (mask & 0x10) != 0 {
+                        m |= if dir.is_rtl() { 0b0010 } else { 0b1000 };
+                    }
+                    if (mask & 0x20) != 0 {
+                        m |= if dir.is_rtl() { 0b1000 } else { 0b0010 };
+                    }
+                    m
+                } else {
+                    mask & 0x0F
+                };
                 self.cold
                     .make_mut_interactivity()
-                    .set_scroll_margin(mask & 0x0F, px);
-                if (mask & 0x10) != 0 {
-                    self.cold
-                        .make_mut()
-                        .set_logical_bits(ColdLayout::LOGICAL_SCROLL_M_START_BIT);
-                } else if (mask & 0b1000) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_M_START_BIT) != 0 {
-                            self.cold
-                                .make_mut()
-                                .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_M_START_BIT);
-                        }
-                    }
-                }
-                if (mask & 0x20) != 0 {
-                    self.cold
-                        .make_mut()
-                        .set_logical_bits(ColdLayout::LOGICAL_SCROLL_M_END_BIT);
-                } else if (mask & 0b0010) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_M_END_BIT) != 0 {
-                            self.cold
-                                .make_mut()
-                                .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_M_END_BIT);
-                        }
-                    }
-                }
+                    .set_scroll_margin(phys_mask, px);
             }
             StyleOp::ScrollPadding { mask, px } => {
+                let phys_mask = if (mask & 0x30) != 0 {
+                    let mut m = mask & 0x05;
+                    if (mask & 0x10) != 0 {
+                        m |= if dir.is_rtl() { 0b0010 } else { 0b1000 };
+                    }
+                    if (mask & 0x20) != 0 {
+                        m |= if dir.is_rtl() { 0b1000 } else { 0b0010 };
+                    }
+                    m
+                } else {
+                    mask & 0x0F
+                };
                 self.cold
                     .make_mut_interactivity()
-                    .set_scroll_padding(mask & 0x0F, px);
-                if (mask & 0x10) != 0 {
-                    self.cold
-                        .make_mut()
-                        .set_logical_bits(ColdLayout::LOGICAL_SCROLL_P_START_BIT);
-                } else if (mask & 0b1000) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_P_START_BIT) != 0 {
-                            self.cold
-                                .make_mut()
-                                .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_P_START_BIT);
-                        }
-                    }
-                }
-                if (mask & 0x20) != 0 {
-                    self.cold
-                        .make_mut()
-                        .set_logical_bits(ColdLayout::LOGICAL_SCROLL_P_END_BIT);
-                } else if (mask & 0b0010) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_P_END_BIT) != 0 {
-                            self.cold
-                                .make_mut()
-                                .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_P_END_BIT);
-                        }
-                    }
-                }
+                    .set_scroll_padding(phys_mask, px);
             }
             StyleOp::ScrollSnapAlign(a) => {
                 self.cold.make_mut_interactivity().set_scroll_snap_align(Some(a));

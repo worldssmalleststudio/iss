@@ -10,6 +10,9 @@
 //! `peer-*`, `focus:*`, `focus-within:*`, `@container`, `data-[...]`, and `aria-*` work
 //! seamlessly across both `iss::surface::*` and full `iss::box_tw`/`row_tw`/`col_tw`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
@@ -22,29 +25,32 @@ use iced::{mouse, Background, Border, Color, Element, Event, Length, Padding, Po
 use iss_core::{
     AlignContent, AlignItems, Display, FeatureFlags, FlexDirection, FlexWrap, GridAutoFlow,
     GridTrack, InlineStr, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, NodeAttr,
-    NodeStateFlags, PointerEvents, Position, StyleRef, Visibility,
+    NodeStateFlags, PointerEvents, Position, ResolvedCorners, StyleRef, Visibility,
 };
 
 use crate::container_query::{
     compute_container_content_width, ContainerQueryGuard, DynamicLayoutOverride,
     PendingLayoutOverrideGuard,
 };
-use crate::decorators::corners_to_radius;
-use crate::flex_grid::{IssFlex, IssGrid};
+use crate::decorators::{corners_to_radius, current_z_pass, subtree_has_escaping_z, ZPassGuard};
+use crate::flex_grid::{IssFlex, IssFlexDivider, IssGrid};
 use crate::interactivity::{
     cursor_with_custom_to_iced_interaction, is_pointer_events_suppressed,
     subtree_has_pointer_events_auto, PointerEventsGuard,
 };
 use crate::iss_box::{
     inverse_translate_cursor, is_focus_relevant_event, operate_box_content, shift_viewport,
-    sync_box_focus_state, FocusReportGuard, IssBoxConfig, IssBoxTreeState, IssDynamicBoxTag,
-    IssItemMeta, PosMode,
+    style_has_conditional_single_pass_hazard, sync_box_focus_state, CachedResolvedBox,
+    FocusReportGuard, IssBoxConfig, IssBoxTreeState, IssDynamicBoxTag, IssItemMeta, PosMode,
+    SubtreeFlags,
 };
 use crate::layout_m5::{is_hidden_element, IssHidden};
 use crate::selector_box::{build_selector_box_cfg, selector_widget_size, style_may_be_hidden};
 use crate::selector_ctx::{
-    resolve_cascaded_style, snapshot_current_selector_env_with_theme, subtree_node_attrs,
-    subtree_node_states, AncestorScopeGuard, IssNodeState, IssSelectorTreeState,
+    compute_resolve_env_key, resolve_cascaded_style, snapshot_current_selector_env_with_theme,
+    style_has_focus_within, style_has_hover_or_active_dependency, subtree_node_attrs,
+    subtree_node_states, AncestorScopeGuard, DescendantHoverObserverGuard, IssNodeState,
+    IssSelectorTreeState, StaticForwardGuard,
 };
 use crate::theme_scope::{AncestorOverlayScope, OverlayScope, ScopedOverlay};
 use crate::widgets::{
@@ -52,59 +58,575 @@ use crate::widgets::{
 };
 use crate::IntoIss;
 
+thread_local! {
+    /// Tracks whether a descendant [`crate::IssBox`], [`IssSurface`], or custom widget's
+    /// `mouse_interaction` returned an explicitly authored cursor (as opposed to a native Iced
+    /// control's default cursor), so an outer container with an explicit `cursor-*` overrides
+    /// native control defaults while respecting an inner widget's own explicit cursor.
+    static CHILD_CURSOR_EXPLICIT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Signals to an enclosing [`crate::IssBox`] or [`IssSurface`] during `Widget::mouse_interaction`
+/// that the returned non-`None` [`mouse::Interaction`] is an explicitly authored cursor that must
+/// take precedence over an ancestor container's `cursor-*` utility.
+#[inline]
+pub fn report_cursor_explicit() {
+    CHILD_CURSOR_EXPLICIT.with(|c| c.set(true));
+}
+
+#[inline]
+pub(crate) fn replace_child_cursor_explicit(val: bool) -> bool {
+    CHILD_CURSOR_EXPLICIT.with(|c| c.replace(val))
+}
+
+#[inline]
+fn scale_alpha(mut c: Color, opacity: f32) -> Color {
+    if opacity < 0.999 {
+        c.a = (c.a * opacity).clamp(0.0, 1.0);
+    }
+    c
+}
+
+#[inline]
+fn static_hover_states(hover: bool, pressed: bool) -> NodeStateFlags {
+    let mut f = NodeStateFlags::NONE;
+    if hover {
+        f = f.union(NodeStateFlags::HOVER);
+    }
+    if pressed {
+        f = f.union(NodeStateFlags::ACTIVE);
+    }
+    f
+}
+
+struct SurfaceQuadParams {
+    opacity: f32,
+    background: Option<Color>,
+    bg_is_current: bool,
+    border_radius: iss_core::AuthoredCorners,
+    border_widths: [f32; 4],
+    border_colors: [Option<Color>; 4],
+    shadow: Shadow,
+    ring_width: f32,
+    ring_inset: bool,
+    ring_color: Option<Color>,
+    inset_ring_width: f32,
+    inset_ring_color: Option<Color>,
+    outline: Option<(f32, Option<Color>, f32)>,
+}
+
+fn paint_surface_quads<R: iced::advanced::Renderer>(
+    params: &SurfaceQuadParams,
+    bounds: Rectangle,
+    resolved_text_color: Color,
+    renderer: &mut R,
+) {
+    let op = params.opacity.clamp(0.0, 1.0);
+    if op <= 0.001 {
+        return;
+    }
+    let resolved_radius = params.border_radius.resolve(bounds.width, bounds.height);
+    let radius = corners_to_radius(resolved_radius);
+    let [bt, br, bb, bl] = params.border_widths;
+    let bcols = params
+        .border_colors
+        .map(|opt| opt.unwrap_or(resolved_text_color));
+    let uniform_w = (bt - br).abs() < 1e-3 && (bt - bb).abs() < 1e-3 && (bt - bl).abs() < 1e-3;
+    let uniform_c = bcols[0] == bcols[1] && bcols[0] == bcols[2] && bcols[0] == bcols[3];
+    let has_border = bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0;
+    let has_shadow = params.shadow.color.a > 0.001;
+
+    let mut shadow = params.shadow;
+    shadow.color = scale_alpha(shadow.color, op);
+    let eff_bg = params
+        .background
+        .or_else(|| params.bg_is_current.then_some(resolved_text_color));
+
+    if let Some(bg) = eff_bg {
+        let bg_c = scale_alpha(bg, op);
+        let border = if has_border && uniform_w && uniform_c {
+            Border {
+                color: scale_alpha(bcols[0], op),
+                width: bt,
+                radius,
+            }
+        } else {
+            Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius,
+            }
+        };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border,
+                shadow,
+                snap: true,
+            },
+            Background::Color(bg_c),
+        );
+    } else if has_border && uniform_w && uniform_c {
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: Border {
+                    color: scale_alpha(bcols[0], op),
+                    width: bt,
+                    radius,
+                },
+                shadow,
+                snap: true,
+            },
+            Background::Color(Color::TRANSPARENT),
+        );
+    } else if has_shadow {
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius,
+                },
+                shadow,
+                snap: true,
+            },
+            Background::Color(Color::TRANSPARENT),
+        );
+    }
+
+    // Per-side borders when widths or colors differ across sides
+    if has_border && !(uniform_w && uniform_c) {
+        if bt > 0.0 {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle {
+                        x: bounds.x,
+                        y: bounds.y,
+                        width: bounds.width,
+                        height: bt,
+                    },
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(scale_alpha(bcols[0], op)),
+            );
+        }
+        if br > 0.0 {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle {
+                        x: bounds.x + bounds.width - br,
+                        y: bounds.y,
+                        width: br,
+                        height: bounds.height,
+                    },
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(scale_alpha(bcols[1], op)),
+            );
+        }
+        if bb > 0.0 {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle {
+                        x: bounds.x,
+                        y: bounds.y + bounds.height - bb,
+                        width: bounds.width,
+                        height: bb,
+                    },
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(scale_alpha(bcols[2], op)),
+            );
+        }
+        if bl > 0.0 {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle {
+                        x: bounds.x,
+                        y: bounds.y,
+                        width: bl,
+                        height: bounds.height,
+                    },
+                    border: Border::default(),
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(scale_alpha(bcols[3], op)),
+            );
+        }
+    }
+
+    // Outer ring (`ring-*`)
+    let eff_ring_col = params.ring_color.unwrap_or(resolved_text_color);
+    if params.ring_width > 0.0 && eff_ring_col.a > 0.001 {
+        let rw = params.ring_width;
+        let r_bounds = if params.ring_inset {
+            bounds
+        } else {
+            Rectangle {
+                x: bounds.x - rw,
+                y: bounds.y - rw,
+                width: bounds.width + rw * 2.0,
+                height: bounds.height + rw * 2.0,
+            }
+        };
+        let r_radii = if params.ring_inset {
+            resolved_radius
+        } else {
+            resolved_radius.outset(rw)
+        };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: r_bounds,
+                border: Border {
+                    color: scale_alpha(eff_ring_col, op),
+                    width: rw,
+                    radius: corners_to_radius(r_radii),
+                },
+                shadow: Shadow::default(),
+                snap: true,
+            },
+            Background::Color(Color::TRANSPARENT),
+        );
+    }
+
+    // Inset ring (`inset-ring-*` / `inset-ring-<color>`)
+    let eff_inset_ring_col = params.inset_ring_color.unwrap_or(resolved_text_color);
+    if params.inset_ring_width > 0.0 && eff_inset_ring_col.a > 0.001 {
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: Border {
+                    color: scale_alpha(eff_inset_ring_col, op),
+                    width: params.inset_ring_width,
+                    radius: corners_to_radius(resolved_radius),
+                },
+                shadow: Shadow::default(),
+                snap: true,
+            },
+            Background::Color(Color::TRANSPARENT),
+        );
+    }
+
+    // Outline (`outline-*` / `outline-offset-*`)
+    if let Some((ow, opt_ocolor, ooffset)) = params.outline {
+        let ocolor = opt_ocolor.unwrap_or(resolved_text_color);
+        if ow > 0.0 && ocolor.a > 0.001 {
+            let expand = ow + ooffset;
+            let o_bounds = Rectangle {
+                x: bounds.x - expand,
+                y: bounds.y - expand,
+                width: (bounds.width + expand * 2.0).max(0.0),
+                height: (bounds.height + expand * 2.0).max(0.0),
+            };
+            let o_radii = ResolvedCorners::from_px(
+                resolved_radius
+                    .to_array()
+                    .map(|r| if r > 0.0 { (r + expand).max(0.0) } else { 0.0 }),
+            );
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: o_bounds,
+                    border: Border {
+                        color: scale_alpha(ocolor, op),
+                        width: ow,
+                        radius: corners_to_radius(o_radii),
+                    },
+                    shadow: Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(Color::TRANSPARENT),
+            );
+        }
+    }
+}
+
+/// Computes the total inner [`Padding`] (user padding plus active border widths) of a styled
+/// surface, matching [`IssSurface`]'s content inset.
+#[inline]
+pub fn surface_padding(style: &StyleRef<'_>) -> Padding {
+    let [t, r, b, l] = style.resolved_padding();
+    let [bt, br, bb, bl] = style.effective_border_widths();
+    Padding {
+        top: t + bt,
+        right: r + br,
+        bottom: b + bb,
+        left: l + bl,
+    }
+}
+
+/// Renderer-agnostic surface painter for custom [`Widget`] implementations.
+///
+/// Paints background, uniform or per-side borders, percentage/pixel border radii
+/// (`resolve_border_radius(bounds.width, bounds.height)`), drop shadow, outer `ring-*`,
+/// `inset-ring-*`, and `outline-*` using the exact same quad pipeline as [`IssSurface`], and
+/// returns the resolved child [`renderer::Style`] (with text color and opacity applied).
+pub fn paint_surface<R: iced::advanced::Renderer>(
+    renderer: &mut R,
+    style: &StyleRef<'_>,
+    bounds: Rectangle,
+    fallback: &renderer::Style,
+) -> renderer::Style {
+    let opacity = style.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+    let resolved_text_color = style
+        .text_color()
+        .map(crate::to_iced_color)
+        .unwrap_or(fallback.text_color);
+    let child_style = renderer::Style {
+        text_color: scale_alpha(resolved_text_color, opacity),
+    };
+    if style.is_hidden()
+        || style.display() == Some(Display::Contents)
+        || style.visibility().is_some_and(|v| v != Visibility::Visible)
+        || opacity <= 0.001
+    {
+        return child_style;
+    }
+
+    let background = style.bg().map(crate::to_iced_color);
+    let bg_is_current = background.is_none() && style.bg_color_keyword().is_some();
+    let border_widths = style.effective_border_widths();
+    let border_style = style.border_style().unwrap_or(iss_core::BorderStyle::Solid);
+    let border_colors = if border_widths.iter().any(|&w| w > 0.0)
+        && !matches!(
+            border_style,
+            iss_core::BorderStyle::None | iss_core::BorderStyle::Hidden
+        ) {
+        let fallback_bc = if style.border_color_keyword().is_some() {
+            None
+        } else {
+            style.border_color().map(crate::to_iced_color)
+        };
+        let sides = style.border_side_colors();
+        let side_kws = style.border_side_color_keywords();
+        let resolve_side = |idx: usize| {
+            if let Some(c) = sides[idx] {
+                Some(crate::to_iced_color(c))
+            } else if side_kws[idx].is_some() {
+                None
+            } else {
+                fallback_bc
+            }
+        };
+        [
+            resolve_side(0),
+            resolve_side(1),
+            resolve_side(2),
+            resolve_side(3),
+        ]
+    } else {
+        [Some(Color::TRANSPARENT); 4]
+    };
+
+    let shadow = style
+        .shadow()
+        .map(|sh| crate::to_iced_shadow(sh, None))
+        .unwrap_or_default();
+
+    let ring_width = style.ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
+    let ring_inset = style.ring_inset();
+    let ring_color = if ring_width > 0.0 {
+        if style.ring_color_keyword().is_some() {
+            None
+        } else {
+            style.ring_color().map(crate::to_iced_color)
+        }
+    } else {
+        Some(Color::TRANSPARENT)
+    };
+
+    let inset_ring_width = style.inset_ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
+    let inset_ring_color = if inset_ring_width > 0.0 {
+        match style.inset_ring_color() {
+            Some(iss_core::ShadowColor::Color(c)) => Some(crate::to_iced_color(c)),
+            Some(
+                iss_core::ShadowColor::Current
+                | iss_core::ShadowColor::Inherit
+                | iss_core::ShadowColor::Initial,
+            )
+            | None => None,
+        }
+    } else {
+        Some(Color::TRANSPARENT)
+    };
+
+    let outline = style.resolved_outline().map(|(ow, _ost, _ocol, ooff)| {
+        let opt_col = match style.outline_color() {
+            Some(iss_core::OutlineColor::Color(c)) => Some(crate::to_iced_color(c)),
+            Some(iss_core::OutlineColor::Current | iss_core::OutlineColor::Inherit) | None => None,
+        };
+        (ow, opt_col, ooff)
+    });
+
+    let params = SurfaceQuadParams {
+        opacity,
+        background,
+        bg_is_current,
+        border_radius: style.authored_border_radius(),
+        border_widths,
+        border_colors,
+        shadow,
+        ring_width,
+        ring_inset,
+        ring_color,
+        inset_ring_width,
+        inset_ring_color,
+        outline,
+    };
+    paint_surface_quads(&params, bounds, resolved_text_color, renderer);
+    child_style
+}
+
 struct DynamicSurfaceState {
     base_style: Box<IssStyle>,
     align_x_override: Option<alignment::Horizontal>,
     align_y_override: Option<alignment::Vertical>,
     forced_state: IssNodeState,
     content_is_layout_delegate: bool,
+    content_is_block_auto_width: bool,
+    resolve_alignment_from_effective: bool,
     is_empty: bool,
+    needs_desc_states: bool,
+    needs_desc_attrs: bool,
+    has_has_selector: bool,
+    has_hover_effect: bool,
+    has_single_pass_hazard: bool,
 }
 
 impl DynamicSurfaceState {
     fn initial_meta(&self) -> IssItemMeta {
-        build_selector_box_cfg(
-            &self.base_style,
-            self.align_x_override,
-            self.align_y_override,
-            false,
-            false,
-            self.content_is_layout_delegate,
+        IssItemMeta::from_style(
+            &self.base_style.as_style_ref(),
+            self.content_is_block_auto_width,
         )
-        .meta
     }
 }
 
 #[allow(clippy::large_enum_variant)]
 enum SurfaceMode {
     Static(IssBoxConfig),
+    StaticLogical(Box<(IssBoxConfig, IssBoxConfig)>),
     Dynamic(Box<DynamicSurfaceState>),
 }
 
-enum ResolvedSurfaceCfg<'c> {
-    Borrowed(&'c IssBoxConfig),
-    Owned(Box<IssBoxConfig>),
-}
-
-impl<'c> ResolvedSurfaceCfg<'c> {
+impl SurfaceMode {
     #[inline]
-    fn as_ref(&self) -> &IssBoxConfig {
+    fn static_cfg(&self) -> Option<&IssBoxConfig> {
         match self {
-            Self::Borrowed(c) => c,
-            Self::Owned(c) => c,
+            Self::Static(c) => Some(c),
+            Self::StaticLogical(pair) => {
+                Some(if crate::selector_ctx::is_current_direction_rtl() {
+                    &pair.1
+                } else {
+                    &pair.0
+                })
+            }
+            Self::Dynamic(_) => None,
         }
     }
 }
 
-struct ResolvedSurface<'c> {
-    cfg: ResolvedSurfaceCfg<'c>,
-    is_hidden: bool,
-    is_query_container: bool,
-    container_name: Option<InlineStr<24>>,
-    layout_override: Option<DynamicLayoutOverride>,
-    self_states: NodeStateFlags,
-    desc_states: NodeStateFlags,
-    desc_attrs: Vec<NodeAttr>,
+enum ResolvedSurface<'c> {
+    Static(&'c IssBoxConfig),
+    Cached(Rc<CachedResolvedBox>),
+}
+
+impl<'c> ResolvedSurface<'c> {
+    #[inline]
+    fn cfg(&self) -> &IssBoxConfig {
+        match self {
+            Self::Static(c) => c,
+            Self::Cached(c) => &c.cfg,
+        }
+    }
+
+    #[inline]
+    fn is_hidden(&self) -> bool {
+        match self {
+            Self::Static(_) => false,
+            Self::Cached(c) => c.is_hidden,
+        }
+    }
+
+    #[inline]
+    fn is_query_container(&self) -> bool {
+        match self {
+            Self::Static(_) => false,
+            Self::Cached(c) => c.is_query_container,
+        }
+    }
+
+    #[inline]
+    fn container_name(&self) -> Option<InlineStr<24>> {
+        match self {
+            Self::Static(_) => None,
+            Self::Cached(c) => c.container_name,
+        }
+    }
+
+    #[inline]
+    fn self_states(&self) -> NodeStateFlags {
+        match self {
+            Self::Static(_) => NodeStateFlags::NONE,
+            Self::Cached(c) => c.self_states,
+        }
+    }
+
+    #[inline]
+    fn desc_states(&self) -> NodeStateFlags {
+        match self {
+            Self::Static(_) => NodeStateFlags::NONE,
+            Self::Cached(c) => c.desc_states,
+        }
+    }
+
+    #[inline]
+    fn desc_attrs(&self) -> &[NodeAttr] {
+        match self {
+            Self::Static(_) => &[],
+            Self::Cached(c) => &c.desc_attrs,
+        }
+    }
+
+    #[inline]
+    fn desc_entries(&self) -> &[iss_core::InheritedDecl] {
+        match self {
+            Self::Static(_) => &[],
+            Self::Cached(c) => &c.desc_entries,
+        }
+    }
+
+    #[inline]
+    fn direct_entries(&self) -> &[iss_core::InheritedDecl] {
+        match self {
+            Self::Static(_) => &[],
+            Self::Cached(c) => &c.direct_entries,
+        }
+    }
+
+    #[inline]
+    fn cached_visual_hash(&self) -> Option<u64> {
+        match self {
+            Self::Static(_) => None,
+            Self::Cached(c) => Some(c.visual_hash),
+        }
+    }
+
+    #[inline]
+    fn into_cached(self) -> Option<Rc<CachedResolvedBox>> {
+        match self {
+            Self::Static(_) => None,
+            Self::Cached(c) => Some(c),
+        }
+    }
 }
 
 /// Lightweight, renderer-agnostic ISS styled container requiring ONLY
@@ -119,11 +641,36 @@ pub struct IssSurface<'a, Message, Theme, Renderer> {
     mode: SurfaceMode,
 }
 
-impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
-    fn new_static(content: Element<'a, Message, Theme, Renderer>, cfg: IssBoxConfig) -> Self {
+impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn new_static(content: Element<'a, Message, Theme, Renderer>, mut cfg: IssBoxConfig) -> Self {
+        if cfg.content_is_layout_delegate
+            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+        {
+            cfg.meta.block_auto_width = true;
+        }
         Self {
             content,
             mode: SurfaceMode::Static(cfg),
+        }
+    }
+
+    fn new_static_logical(
+        content: Element<'a, Message, Theme, Renderer>,
+        mut ltr_cfg: IssBoxConfig,
+        mut rtl_cfg: IssBoxConfig,
+    ) -> Self {
+        if ltr_cfg.content_is_layout_delegate
+            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+        {
+            ltr_cfg.meta.block_auto_width = true;
+            rtl_cfg.meta.block_auto_width = true;
+        }
+        Self {
+            content,
+            mode: SurfaceMode::StaticLogical(Box::new((ltr_cfg, rtl_cfg))),
         }
     }
 
@@ -136,6 +683,18 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
         content_is_layout_delegate: bool,
         is_empty: bool,
     ) -> Self {
+        let content_is_block_auto_width = content_is_layout_delegate
+            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>();
+        let resolve_alignment_from_effective = !content_is_layout_delegate
+            && (align_x_override, align_y_override)
+                == resolve_box_alignment(&base_style.as_style_ref(), false);
+        let markers = *base_style.selector_markers();
+        let has_has_selector = base_style.has_has_selector();
+        let needs_desc_states =
+            has_has_selector || style_has_focus_within(&base_style) || markers.has_any_group();
+        let needs_desc_attrs = base_style.has_has_attr_selector();
+        let has_hover_effect = style_has_hover_or_active_dependency(&base_style);
+        let has_single_pass_hazard = style_has_conditional_single_pass_hazard(&base_style);
         Self {
             content,
             mode: SurfaceMode::Dynamic(Box::new(DynamicSurfaceState {
@@ -144,7 +703,14 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
                 align_y_override,
                 forced_state,
                 content_is_layout_delegate,
+                content_is_block_auto_width,
+                resolve_alignment_from_effective,
                 is_empty,
+                needs_desc_states,
+                needs_desc_attrs,
+                has_has_selector,
+                has_hover_effect,
+                has_single_pass_hazard,
             })),
         }
     }
@@ -154,9 +720,26 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
         matches!(self.mode, SurfaceMode::Dynamic(_))
     }
 
+    #[inline]
+    fn has_hover_effect(&self) -> bool {
+        matches!(self.mode, SurfaceMode::Dynamic(ref d) if d.has_hover_effect)
+    }
+
     fn make_initial_tree_state(&self) -> IssBoxTreeState {
         match &self.mode {
-            SurfaceMode::Static(cfg) => IssBoxTreeState::new_static(cfg.meta),
+            SurfaceMode::Static(cfg) => {
+                let mut st = IssBoxTreeState::new_static(cfg.meta);
+                st.visual_hash = cfg.visual_hash(true, true, true);
+                st
+            }
+            SurfaceMode::StaticLogical(pair) => {
+                let rtl = crate::selector_ctx::is_current_direction_rtl();
+                let cfg = if rtl { &pair.1 } else { &pair.0 };
+                let mut st = IssBoxTreeState::new_static(cfg.meta);
+                st.visual_hash = cfg.visual_hash(true, true, true);
+                st.last_rtl = rtl;
+                st
+            }
             SurfaceMode::Dynamic(dyn_state) => {
                 let attrs = if dyn_state.forced_state.attrs().is_empty() {
                     None
@@ -169,38 +752,56 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
                     attrs,
                     dyn_state.is_empty,
                     style_may_be_hidden(&dyn_state.base_style),
-                );
-                IssBoxTreeState::new_dynamic(dyn_state.initial_meta(), sel)
+                )
+                .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard);
+                IssBoxTreeState::new_dynamic(
+                    dyn_state.initial_meta(),
+                    sel,
+                    crate::iss_box::compute_style_cond_flags(&dyn_state.base_style),
+                )
             }
         }
     }
 
-    fn resolve(
-        &self,
-        tree: &Tree,
-        cursor_hover_override: Option<bool>,
-        want_layout_override: bool,
-    ) -> ResolvedSurface<'_> {
+    fn resolve(&self, tree: &Tree, cursor_hover_override: Option<bool>) -> ResolvedSurface<'_> {
         match &self.mode {
-            SurfaceMode::Static(cfg) => ResolvedSurface {
-                cfg: ResolvedSurfaceCfg::Borrowed(cfg),
-                is_hidden: false,
-                is_query_container: false,
-                container_name: None,
-                layout_override: None,
-                self_states: NodeStateFlags::NONE,
-                desc_states: NodeStateFlags::NONE,
-                desc_attrs: Vec::new(),
-            },
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                ResolvedSurface::Static(self.mode.static_cfg().expect("static cfg"))
+            }
             SurfaceMode::Dynamic(dyn_state) => {
                 let child_tree = &tree.children[0];
-                let desc_states = subtree_node_states(child_tree);
-                let desc_attrs = subtree_node_attrs(child_tree);
+                let inherited_active = crate::selector_ctx::has_active_inherited_ops();
+                let desc_states = if dyn_state.needs_desc_states || inherited_active {
+                    subtree_node_states(child_tree)
+                } else {
+                    NodeStateFlags::NONE
+                };
+                let desc_attrs = if dyn_state.needs_desc_attrs || inherited_active {
+                    subtree_node_attrs(child_tree)
+                } else {
+                    Vec::new()
+                };
                 let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
                 let self_states = match cursor_hover_override {
                     Some(over) => box_st.effective_self_states_for_draw(over),
                     None => box_st.effective_self_states(),
                 };
+                let env_key = compute_resolve_env_key(
+                    box_st.diff_epoch,
+                    self_states,
+                    dyn_state.forced_state.attrs(),
+                    desc_states,
+                    &desc_attrs,
+                    dyn_state.is_empty,
+                    dyn_state.forced_state.theme_scope_raw(),
+                    None,
+                    None,
+                );
+                if let Some(cached) = box_st.resolve_cache.borrow().as_ref() {
+                    if cached.env_key == env_key && cached.theme_guard.is_valid() {
+                        return ResolvedSurface::Cached(Rc::clone(cached));
+                    }
+                }
                 let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
                     self_states,
                     dyn_state.forced_state.attrs(),
@@ -215,37 +816,79 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
                     &desc_ops,
                     &direct_ops,
                 );
-                let is_hidden = effective.is_hidden() || effective.is_sr_only();
+                let is_hidden = effective.is_hidden();
                 let rtl = ctx.direction.is_rtl();
-                let cfg = build_selector_box_cfg(
+                let (eff_ax, eff_ay) = if dyn_state.resolve_alignment_from_effective {
+                    resolve_box_alignment(&effective.as_style_ref(), false)
+                } else {
+                    (dyn_state.align_x_override, dyn_state.align_y_override)
+                };
+                let mut cfg = build_selector_box_cfg(
                     &effective,
-                    dyn_state.align_x_override,
-                    dyn_state.align_y_override,
+                    eff_ax,
+                    eff_ay,
                     false,
                     rtl,
                     dyn_state.content_is_layout_delegate,
                 );
+                if dyn_state.content_is_block_auto_width {
+                    let eff_ref = effective.as_style_ref();
+                    cfg.meta.block_auto_width =
+                        matches!(eff_ref.effective_width(), None | Some(IssLength::Auto))
+                            && eff_ref.display() != Some(Display::InlineFlex);
+                }
                 let is_query_container = effective.is_query_container();
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
                     .map(InlineStr::<24>::from_str);
-                let layout_override = if want_layout_override && dyn_state.content_is_layout_delegate
-                {
+                let layout_override = if dyn_state.content_is_layout_delegate {
                     Some(DynamicLayoutOverride::from_style(&effective))
                 } else {
                     None
                 };
-                ResolvedSurface {
-                    cfg: ResolvedSurfaceCfg::Owned(Box::new(cfg)),
+                let base_sref = dyn_state.base_style.as_style_ref();
+                let mut desc_entries = if dyn_state.base_style.has_descendant_combinator() {
+                    base_sref.descendant_entries_for_ctx(&ctx)
+                } else {
+                    Vec::new()
+                };
+                let mut direct_entries = if dyn_state.base_style.has_direct_child_combinator() {
+                    base_sref.direct_child_entries_for_ctx(&ctx)
+                } else {
+                    Vec::new()
+                };
+                if !desc_ops.is_empty() {
+                    iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
+                    iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                }
+                if !direct_ops.is_empty() {
+                    iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
+                    iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                }
+                let visual_hash = cfg.visual_hash(true, true, true);
+                let cached = Rc::new(CachedResolvedBox {
+                    env_key,
+                    theme_guard: crate::theme_scope::ThemeCacheGuard::capture(),
+                    has_pseudos_computed: true,
+                    cfg,
+                    visual_hash,
                     is_hidden,
                     is_query_container,
                     container_name,
                     layout_override,
+                    inflow_pseudos: None,
+                    abs_pseudos: None,
                     self_states,
                     desc_states,
                     desc_attrs,
-                }
+                    desc_entries,
+                    direct_entries,
+                    suppress_native_child: false,
+                    active_animation: None,
+                });
+                *box_st.resolve_cache.borrow_mut() = Some(Rc::clone(&cached));
+                ResolvedSurface::Cached(cached)
             }
         }
     }
@@ -270,6 +913,9 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
             }
             IssLength::Percent(p) if parent_max.is_finite() => {
                 Some(parent_max * (p / 100.0) + extra)
+            }
+            IssLength::CalcLinear(p, x) if parent_max.is_finite() => {
+                Some(IssLength::eval_calc_linear(p, x, parent_max) + extra)
             }
             IssLength::Ch(c) => Some(c * 8.0 + extra),
             _ => None,
@@ -357,33 +1003,57 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
         );
 
         let mut lo_w = inner_min.width;
-        let mut hi_w = inner_max.width.min(cfg.max_width);
+        let mut hi_w = inner_max.width;
         let mut lo_h = inner_min.height;
-        let mut hi_h = inner_max.height.min(cfg.max_height);
+        let mut hi_h = inner_max.height;
 
-        if let Some(w) = Self::resolve_axis(cfg.style_width, inner_max.width, cfg.content_extra.width) {
-            let clamped = w.clamp(0.0, hi_w);
+        if cfg.max_width.is_finite() {
+            hi_w = hi_w.min(cfg.max_width.max(0.0));
+            lo_w = lo_w.min(hi_w);
+        }
+        if let Some(max_w) =
+            Self::resolve_axis(cfg.max_width_len, inner_max.width, cfg.content_extra.width)
+        {
+            hi_w = hi_w.min(max_w.max(0.0));
+            lo_w = lo_w.min(hi_w);
+        }
+        if let Some(min_w) =
+            Self::resolve_axis(cfg.min_width, inner_max.width, cfg.content_extra.width)
+        {
+            // CSS Sizing Level 3: `min-width` wins over `max-width` within parent bounds.
+            lo_w = lo_w.max(min_w.max(0.0)).min(inner_max.width);
+            hi_w = hi_w.max(lo_w);
+        }
+        if cfg.max_height.is_finite() {
+            hi_h = hi_h.min(cfg.max_height.max(0.0));
+            lo_h = lo_h.min(hi_h);
+        }
+        if let Some(max_h) =
+            Self::resolve_axis(cfg.max_height_len, inner_max.height, cfg.content_extra.height)
+        {
+            hi_h = hi_h.min(max_h.max(0.0));
+            lo_h = lo_h.min(hi_h);
+        }
+        if let Some(min_h) =
+            Self::resolve_axis(cfg.min_height, inner_max.height, cfg.content_extra.height)
+        {
+            // CSS Sizing Level 3: `min-height` wins over `max-height` within parent bounds.
+            lo_h = lo_h.max(min_h.max(0.0)).min(inner_max.height);
+            hi_h = hi_h.max(lo_h);
+        }
+        if let Some(w) =
+            Self::resolve_axis(cfg.style_width, inner_max.width, cfg.content_extra.width)
+        {
+            let clamped = w.clamp(lo_w, hi_w);
             lo_w = clamped;
             hi_w = clamped;
         }
-        if let Some(h) = Self::resolve_axis(cfg.style_height, inner_max.height, cfg.content_extra.height) {
-            let clamped = h.clamp(0.0, hi_h);
+        if let Some(h) =
+            Self::resolve_axis(cfg.style_height, inner_max.height, cfg.content_extra.height)
+        {
+            let clamped = h.clamp(lo_h, hi_h);
             lo_h = clamped;
             hi_h = clamped;
-        }
-        if let Some(min_w) = Self::resolve_axis(cfg.min_width, inner_max.width, cfg.content_extra.width) {
-            lo_w = lo_w.max(min_w.min(hi_w));
-        }
-        if let Some(max_w) = Self::resolve_axis(cfg.max_width_len, inner_max.width, cfg.content_extra.width) {
-            hi_w = hi_w.min(max_w);
-            lo_w = lo_w.min(hi_w);
-        }
-        if let Some(min_h) = Self::resolve_axis(cfg.min_height, inner_max.height, cfg.content_extra.height) {
-            lo_h = lo_h.max(min_h.min(hi_h));
-        }
-        if let Some(max_h) = Self::resolve_axis(cfg.max_height_len, inner_max.height, cfg.content_extra.height) {
-            hi_h = hi_h.min(max_h);
-            lo_h = lo_h.min(hi_h);
         }
 
         let total_pad = Padding {
@@ -412,7 +1082,27 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
                 f32::INFINITY
             },
         );
-        let content_limits = layout::Limits::new(Size::ZERO, content_max);
+        let child_is_block_auto_w = !cfg.content_is_layout_delegate
+            && cfg.align_x.is_none()
+            && !cfg.is_explicit_row_flex
+            && crate::iss_box::is_block_auto_width_child(child_tree);
+        let tight_surface_w = hi_w.is_finite() && (hi_w - lo_w).abs() < 1e-3 && hi_w > 0.0;
+        let definite_surface_w =
+            hi_w.is_finite() && (!matches!(cfg.width, Length::Shrink) || tight_surface_w);
+        let content_min_w = if cfg.content_is_layout_delegate {
+            (lo_w - pad_h).max(0.0).min(content_max.width)
+        } else if child_is_block_auto_w && definite_surface_w && !cfg.allow_overflow_x && content_max.width.is_finite() {
+            content_max.width
+        } else {
+            0.0
+        };
+        let content_min_h = if cfg.content_is_layout_delegate {
+            (lo_h - pad_v).max(0.0).min(content_max.height)
+        } else {
+            0.0
+        };
+        let content_limits =
+            layout::Limits::new(Size::new(content_min_w, content_min_h), content_max);
         let content_node = content
             .as_widget_mut()
             .layout(child_tree, renderer, &content_limits);
@@ -489,194 +1179,30 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
         clip_rect.intersection(viewport)
     }
 
-    fn scale_alpha(mut c: Color, opacity: f32) -> Color {
-        if opacity < 0.999 {
-            c.a = (c.a * opacity).clamp(0.0, 1.0);
-        }
-        c
-    }
-
-    fn draw_surface_quads(cfg: &IssBoxConfig, bounds: Rectangle, renderer: &mut Renderer)
-    where
+    fn draw_surface_quads(
+        cfg: &IssBoxConfig,
+        bounds: Rectangle,
+        resolved_text_color: Color,
+        renderer: &mut Renderer,
+    ) where
         Renderer: iced::advanced::Renderer,
     {
-        let op = cfg.opacity.clamp(0.0, 1.0);
-        if op <= 0.001 {
-            return;
-        }
-        let radius = corners_to_radius(cfg.border_radius);
-        let [bt, br, bb, bl] = cfg.border_widths;
-        let uniform_w = (bt - br).abs() < 1e-3 && (bt - bb).abs() < 1e-3 && (bt - bl).abs() < 1e-3;
-        let uniform_c = cfg.border_colors[0] == cfg.border_colors[1]
-            && cfg.border_colors[0] == cfg.border_colors[2]
-            && cfg.border_colors[0] == cfg.border_colors[3];
-        let has_border = bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0;
-        let has_shadow = cfg.shadow.color.a > 0.001;
-
-        let mut shadow = cfg.shadow;
-        shadow.color = Self::scale_alpha(shadow.color, op);
-
-        if let Some(bg) = cfg.background {
-            let bg_c = Self::scale_alpha(bg, op);
-            let border = if has_border && uniform_w && uniform_c {
-                Border {
-                    color: Self::scale_alpha(cfg.border_colors[0], op),
-                    width: bt,
-                    radius,
-                }
-            } else {
-                Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius,
-                }
-            };
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border,
-                    shadow,
-                    snap: true,
-                },
-                Background::Color(bg_c),
-            );
-        } else if has_border && uniform_w && uniform_c {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border: Border {
-                        color: Self::scale_alpha(cfg.border_colors[0], op),
-                        width: bt,
-                        radius,
-                    },
-                    shadow,
-                    snap: true,
-                },
-                Background::Color(Color::TRANSPARENT),
-            );
-        } else if has_shadow {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border: Border {
-                        color: Color::TRANSPARENT,
-                        width: 0.0,
-                        radius,
-                    },
-                    shadow,
-                    snap: true,
-                },
-                Background::Color(Color::TRANSPARENT),
-            );
-        }
-
-        // Per-side borders when widths or colors differ across sides
-        if has_border && !(uniform_w && uniform_c) {
-            if bt > 0.0 {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle { x: bounds.x, y: bounds.y, width: bounds.width, height: bt },
-                        border: Border::default(),
-                        shadow: Shadow::default(),
-                        snap: true,
-                    },
-                    Background::Color(Self::scale_alpha(cfg.border_colors[0], op)),
-                );
-            }
-            if br > 0.0 {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle { x: bounds.x + bounds.width - br, y: bounds.y, width: br, height: bounds.height },
-                        border: Border::default(),
-                        shadow: Shadow::default(),
-                        snap: true,
-                    },
-                    Background::Color(Self::scale_alpha(cfg.border_colors[1], op)),
-                );
-            }
-            if bb > 0.0 {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle { x: bounds.x, y: bounds.y + bounds.height - bb, width: bounds.width, height: bb },
-                        border: Border::default(),
-                        shadow: Shadow::default(),
-                        snap: true,
-                    },
-                    Background::Color(Self::scale_alpha(cfg.border_colors[2], op)),
-                );
-            }
-            if bl > 0.0 {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle { x: bounds.x, y: bounds.y, width: bl, height: bounds.height },
-                        border: Border::default(),
-                        shadow: Shadow::default(),
-                        snap: true,
-                    },
-                    Background::Color(Self::scale_alpha(cfg.border_colors[3], op)),
-                );
-            }
-        }
-
-        // Outer ring (`ring-*`)
-        if cfg.ring_width > 0.0 && cfg.ring_color.a > 0.001 {
-            let rw = cfg.ring_width;
-            let r_bounds = if cfg.ring_inset {
-                bounds
-            } else {
-                Rectangle {
-                    x: bounds.x - rw,
-                    y: bounds.y - rw,
-                    width: bounds.width + rw * 2.0,
-                    height: bounds.height + rw * 2.0,
-                }
-            };
-            let r_radii = if cfg.ring_inset {
-                cfg.border_radius
-            } else {
-                cfg.border_radius.map(|r| if r > 0.0 { r + rw } else { 0.0 })
-            };
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: r_bounds,
-                    border: Border {
-                        color: Self::scale_alpha(cfg.ring_color, op),
-                        width: rw,
-                        radius: corners_to_radius(r_radii),
-                    },
-                    shadow: Shadow::default(),
-                    snap: true,
-                },
-                Background::Color(Color::TRANSPARENT),
-            );
-        }
-
-        // Outline (`outline-*` / `outline-offset-*`)
-        if let Some((ow, _ostyle, ocolor, ooffset)) = cfg.outline {
-            if ow > 0.0 && ocolor.a > 0.001 {
-                let expand = ow + ooffset;
-                let o_bounds = Rectangle {
-                    x: bounds.x - expand,
-                    y: bounds.y - expand,
-                    width: (bounds.width + expand * 2.0).max(0.0),
-                    height: (bounds.height + expand * 2.0).max(0.0),
-                };
-                let o_radii = cfg.border_radius.map(|r| if r > 0.0 { (r + expand).max(0.0) } else { 0.0 });
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: o_bounds,
-                        border: Border {
-                            color: Self::scale_alpha(ocolor, op),
-                            width: ow,
-                            radius: corners_to_radius(o_radii),
-                        },
-                        shadow: Shadow::default(),
-                        snap: true,
-                    },
-                    Background::Color(Color::TRANSPARENT),
-                );
-            }
-        }
+        let params = SurfaceQuadParams {
+            opacity: cfg.opacity,
+            background: cfg.background,
+            bg_is_current: cfg.bg_is_current,
+            border_radius: cfg.border_radius,
+            border_widths: cfg.border_widths,
+            border_colors: cfg.border_colors,
+            shadow: cfg.shadow,
+            ring_width: cfg.ring_width,
+            ring_inset: cfg.ring_inset,
+            ring_color: cfg.ring_color,
+            inset_ring_width: cfg.inset_ring_width,
+            inset_ring_color: cfg.inset_ring_color,
+            outline: cfg.outline.map(|(ow, _ost, col, ooff)| (ow, col, ooff)),
+        };
+        paint_surface_quads(&params, bounds, resolved_text_color, renderer);
     }
 }
 
@@ -705,13 +1231,21 @@ where
 
     fn diff(&self, tree: &mut Tree) {
         let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.diff_epoch = st.diff_epoch.wrapping_add(1);
         match &self.mode {
-            SurfaceMode::Static(cfg) => {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let rtl = crate::selector_ctx::is_current_direction_rtl();
+                let cfg = self.mode.static_cfg().expect("static cfg");
                 st.meta = cfg.meta;
+                st.cond_flags = 0;
+                st.visual_hash = cfg.visual_hash(true, true, true);
+                st.last_rtl = rtl;
                 st.selector = None;
+                *st.resolve_cache.borrow_mut() = None;
             }
             SurfaceMode::Dynamic(dyn_state) => {
                 st.meta = dyn_state.initial_meta();
+                st.cond_flags = crate::iss_box::compute_style_cond_flags(&dyn_state.base_style);
                 let attrs = if dyn_state.forced_state.attrs().is_empty() {
                     None
                 } else {
@@ -723,23 +1257,34 @@ where
                     sel.forced_attrs = attrs;
                     sel.is_empty = dyn_state.is_empty;
                     sel.may_be_hidden = style_may_be_hidden(&dyn_state.base_style);
+                    sel.hover_sensitive = dyn_state.has_hover_effect;
+                    sel.has_single_pass_hazard = dyn_state.has_single_pass_hazard;
                 } else {
-                    st.selector = Some(Box::new(IssSelectorTreeState::new(
-                        *dyn_state.base_style.selector_markers(),
-                        dyn_state.forced_state.flags(),
-                        attrs,
-                        dyn_state.is_empty,
-                        style_may_be_hidden(&dyn_state.base_style),
-                    )));
+                    st.selector = Some(Box::new(
+                        IssSelectorTreeState::new(
+                            *dyn_state.base_style.selector_markers(),
+                            dyn_state.forced_state.flags(),
+                            attrs,
+                            dyn_state.is_empty,
+                            style_may_be_hidden(&dyn_state.base_style),
+                        )
+                        .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard),
+                    ));
                 }
             }
         }
         tree.diff_children(std::slice::from_ref(&self.content));
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
     }
 
     fn size(&self) -> Size<Length> {
         match &self.mode {
-            SurfaceMode::Static(cfg) => {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let cfg = self.mode.static_cfg().expect("static cfg");
                 if cfg.visibility == Visibility::Collapse {
                     return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
                 }
@@ -761,171 +1306,224 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let (
-            owned_cfg,
-            is_query_container,
-            container_name,
-            layout_override,
-            self_states,
-            desc_states,
-            desc_attrs,
-        ) = {
-            let resolved = self.resolve(tree, None, true);
-            let meta = resolved.cfg.as_ref().meta;
+        let cached_rc = {
+            let resolved = self.resolve(tree, None);
+            let meta = resolved.cfg().meta;
+            let is_hidden = resolved.is_hidden();
+            let is_collapse = resolved.cfg().visibility == Visibility::Collapse;
+            let cached_vhash = resolved.cached_visual_hash();
+            let cached = resolved.into_cached();
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.meta = meta;
-            if let Some(sel) = st.selector.as_deref_mut() {
-                sel.last_hidden = resolved.is_hidden;
+            if let Some(vhash) = cached_vhash {
+                st.visual_hash = vhash;
+            } else if matches!(self.mode, SurfaceMode::StaticLogical(_)) {
+                let rtl = crate::selector_ctx::is_current_direction_rtl();
+                if st.visual_hash == 0 || st.last_rtl != rtl {
+                    st.visual_hash = self
+                        .mode
+                        .static_cfg()
+                        .expect("static cfg")
+                        .visual_hash(true, true, true);
+                    st.last_rtl = rtl;
+                }
+            } else if st.visual_hash == 0 {
+                st.visual_hash = self
+                    .mode
+                    .static_cfg()
+                    .expect("static cfg")
+                    .visual_hash(true, true, true);
             }
-            if resolved.is_hidden || resolved.cfg.as_ref().visibility == Visibility::Collapse {
+            if let Some(sel) = st.selector.as_deref_mut() {
+                sel.last_hidden = is_hidden;
+            }
+            if is_hidden || is_collapse {
+                st.subtree_flags = SubtreeFlags(SubtreeFlags::POPULATED);
                 return layout::Node::new(Size::ZERO);
             }
-            let owned = match resolved.cfg {
-                ResolvedSurfaceCfg::Borrowed(_) => None,
-                ResolvedSurfaceCfg::Owned(c) => Some(c),
-            };
-            (
-                owned,
-                resolved.is_query_container,
-                resolved.container_name,
-                resolved.layout_override,
-                resolved.self_states,
-                resolved.desc_states,
-                resolved.desc_attrs,
-            )
+            cached
         };
 
-        let (_anc_guard, _cq_guard, _layout_ov_guard) = match &self.mode {
-            SurfaceMode::Static(_) => (
-                None,
-                ContainerQueryGuard::none(),
-                PendingLayoutOverrideGuard::none(),
-            ),
+        let (_anc_guard, _fwd_guard, _cq_guard, _layout_ov_guard) = match &self.mode {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let child_has_in_hover = tree
+                    .children
+                    .first()
+                    .is_some_and(|c| crate::iss_box::read_subtree_flags(c).has_in_hover_desc());
+                let st_ref = tree.state.downcast_ref::<IssBoxTreeState>();
+                let h_states = if child_has_in_hover {
+                    static_hover_states(st_ref.live_hover, st_ref.live_pressed)
+                } else {
+                    NodeStateFlags::NONE
+                };
+                (
+                    None,
+                    StaticForwardGuard::enter_if_needed_with_states(false, h_states),
+                    ContainerQueryGuard::none(),
+                    PendingLayoutOverrideGuard::none(),
+                )
+            }
             SurfaceMode::Dynamic(dyn_state) => {
-                let cfg_ref = owned_cfg.as_deref().expect("dynamic surface owns cfg");
+                let cached = cached_rc.as_deref().expect("dynamic surface has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    self_states,
-                    desc_states,
+                    cached.self_states,
+                    cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
-                    desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    cached.desc_attrs.clone(),
+                    cached.desc_entries.clone(),
+                    cached.direct_entries.clone(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if is_query_container {
-                    let cq_w = compute_container_content_width(cfg_ref, limits);
+                let cq = if cached.is_query_container {
+                    let cq_w = compute_container_content_width(&cached.cfg, limits);
                     ContainerQueryGuard::enter(
                         cq_w,
-                        container_name.as_ref().map(InlineStr::as_str),
+                        cached.container_name.as_ref().map(InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                let lov = match layout_override {
+                let lov = match cached.layout_override {
                     Some(ov) => PendingLayoutOverrideGuard::enter(ov),
                     None => PendingLayoutOverrideGuard::none(),
                 };
-                (Some(anc), cq, lov)
+                (Some(anc), StaticForwardGuard::none(), cq, lov)
             }
         };
 
         let Self { content, mode } = self;
-        let cfg_ref: &IssBoxConfig = match (&*mode, &owned_cfg) {
-            (SurfaceMode::Static(c), None) => c,
-            (_, Some(c)) => c,
+        let cfg_ref: &IssBoxConfig = match (&*mode, &cached_rc) {
+            (SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_), None) => {
+                mode.static_cfg().expect("static cfg")
+            }
+            (_, Some(c)) => &c.cfg,
             _ => unreachable!(),
         };
 
-        let (snode, outer_size) = match cfg_ref.pos_mode {
-            PosMode::None | PosMode::Sticky => {
-                Self::layout_surface_with_margin(content, cfg_ref, &mut tree.children[0], renderer, limits)
-            }
-            PosMode::Relative => {
-                let ref_size = limits.max();
-                let (snode, outer_size) = Self::layout_surface_with_margin(
+        let result_node = if cfg_ref.sr_only {
+            let sr_limits = layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0));
+            let (snode, _) = Self::layout_surface_with_margin(
+                content,
+                cfg_ref,
+                &mut tree.children[0],
+                renderer,
+                &sr_limits,
+            );
+            let outer_size = limits.resolve(
+                Length::Fixed(1.0),
+                Length::Fixed(1.0),
+                Size::new(1.0, 1.0),
+            );
+            layout::Node::with_children(outer_size, vec![snode])
+        } else if cfg_ref.is_contents {
+            let content_node = content
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, limits);
+            let sz = content_node.size();
+            let snode = layout::Node::with_children(sz, vec![content_node]);
+            layout::Node::with_children(sz, vec![snode])
+        } else {
+            let (snode, outer_size) = match cfg_ref.pos_mode {
+                PosMode::None | PosMode::Sticky => Self::layout_surface_with_margin(
                     content,
                     cfg_ref,
                     &mut tree.children[0],
                     renderer,
                     limits,
-                );
-                let dx = match (
-                    cfg_ref.pos_left.and_then(|o| o.resolve(ref_size.width)),
-                    cfg_ref.pos_right.and_then(|o| o.resolve(ref_size.width)),
-                ) {
-                    (Some(l), _) => l,
-                    (None, Some(r)) => -r,
-                    (None, None) => 0.0,
-                };
-                let dy = match (
-                    cfg_ref.pos_top.and_then(|o| o.resolve(ref_size.height)),
-                    cfg_ref.pos_bottom.and_then(|o| o.resolve(ref_size.height)),
-                ) {
-                    (Some(t), _) => t,
-                    (None, Some(b)) => -b,
-                    (None, None) => 0.0,
-                };
-                let pos = snode.bounds().position();
-                (snode.move_to(Point::new(pos.x + dx, pos.y + dy)), outer_size)
-            }
-            PosMode::Absolute | PosMode::Fixed => {
-                let stack_size = limits.max();
-                let child_hint = Self::box_size_hint(cfg_ref);
-                let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
-                let right_px = cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));
-                let top_px = cfg_ref.pos_top.and_then(|o| o.resolve(stack_size.height));
-                let bottom_px = cfg_ref.pos_bottom.and_then(|o| o.resolve(stack_size.height));
+                ),
+                PosMode::Relative => {
+                    let ref_size = limits.max();
+                    let (snode, outer_size) = Self::layout_surface_with_margin(
+                        content,
+                        cfg_ref,
+                        &mut tree.children[0],
+                        renderer,
+                        limits,
+                    );
+                    let dx = match (
+                        cfg_ref.pos_left.and_then(|o| o.resolve(ref_size.width)),
+                        cfg_ref.pos_right.and_then(|o| o.resolve(ref_size.width)),
+                    ) {
+                        (Some(l), _) => l,
+                        (None, Some(r)) => -r,
+                        (None, None) => 0.0,
+                    };
+                    let dy = match (
+                        cfg_ref.pos_top.and_then(|o| o.resolve(ref_size.height)),
+                        cfg_ref.pos_bottom.and_then(|o| o.resolve(ref_size.height)),
+                    ) {
+                        (Some(t), _) => t,
+                        (None, Some(b)) => -b,
+                        (None, None) => 0.0,
+                    };
+                    let pos = snode.bounds().position();
+                    (snode.move_to(Point::new(pos.x + dx, pos.y + dy)), outer_size)
+                }
+                PosMode::Absolute | PosMode::Fixed => {
+                    let stack_size = limits.max();
+                    let child_hint = Self::box_size_hint(cfg_ref);
+                    let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
+                    let right_px = cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));
+                    let top_px = cfg_ref.pos_top.and_then(|o| o.resolve(stack_size.height));
+                    let bottom_px = cfg_ref.pos_bottom.and_then(|o| o.resolve(stack_size.height));
 
-                let (min_w, max_w) = match (left_px, right_px) {
-                    (Some(l), Some(r)) => {
-                        let avail = (stack_size.width - l - r).max(0.0);
-                        if matches!(child_hint.width, Length::Fixed(_)) {
-                            (0.0, avail)
-                        } else {
-                            (avail, avail)
+                    let (min_w, max_w) = match (left_px, right_px) {
+                        (Some(l), Some(r)) => {
+                            let avail = (stack_size.width - l - r).max(0.0);
+                            if matches!(child_hint.width, Length::Fixed(_)) {
+                                (0.0, avail)
+                            } else {
+                                (avail, avail)
+                            }
                         }
-                    }
-                    _ => (0.0, stack_size.width.max(0.0)),
-                };
-                let (min_h, max_h) = match (top_px, bottom_px) {
-                    (Some(t), Some(b)) => {
-                        let avail = (stack_size.height - t - b).max(0.0);
-                        if matches!(child_hint.height, Length::Fixed(_)) {
-                            (0.0, avail)
-                        } else {
-                            (avail, avail)
+                        _ => (0.0, stack_size.width.max(0.0)),
+                    };
+                    let (min_h, max_h) = match (top_px, bottom_px) {
+                        (Some(t), Some(b)) => {
+                            let avail = (stack_size.height - t - b).max(0.0);
+                            if matches!(child_hint.height, Length::Fixed(_)) {
+                                (0.0, avail)
+                            } else {
+                                (avail, avail)
+                            }
                         }
-                    }
-                    _ => (0.0, stack_size.height.max(0.0)),
-                };
-                let child_limits =
-                    layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
-                let (snode, box_size) = Self::layout_surface_with_margin(
-                    content,
-                    cfg_ref,
-                    &mut tree.children[0],
-                    renderer,
-                    &child_limits,
-                );
-                let x = match (left_px, right_px) {
-                    (Some(l), _) => l,
-                    (None, Some(r)) => stack_size.width - r - box_size.width,
-                    (None, None) => 0.0,
-                };
-                let y = match (top_px, bottom_px) {
-                    (Some(t), _) => t,
-                    (None, Some(b)) => stack_size.height - b - box_size.height,
-                    (None, None) => 0.0,
-                };
-                let pos = snode.bounds().position();
-                (snode.move_to(Point::new(pos.x + x, pos.y + y)), stack_size)
-            }
+                        _ => (0.0, stack_size.height.max(0.0)),
+                    };
+                    let child_limits =
+                        layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
+                    let (snode, box_size) = Self::layout_surface_with_margin(
+                        content,
+                        cfg_ref,
+                        &mut tree.children[0],
+                        renderer,
+                        &child_limits,
+                    );
+                    let x = match (left_px, right_px) {
+                        (Some(l), _) => l,
+                        (None, Some(r)) => stack_size.width - r - box_size.width,
+                        (None, None) => 0.0,
+                    };
+                    let y = match (top_px, bottom_px) {
+                        (Some(t), _) => t,
+                        (None, Some(b)) => stack_size.height - b - box_size.height,
+                        (None, None) => 0.0,
+                    };
+                    let pos = snode.bounds().position();
+                    (snode.move_to(Point::new(pos.x + x, pos.y + y)), stack_size)
+                }
+            };
+            layout::Node::with_children(outer_size, vec![snode])
         };
 
-        layout::Node::with_children(outer_size, vec![snode])
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
+        result_node
     }
 
     fn operate(
@@ -943,43 +1541,44 @@ where
         };
         let surface_bounds = surface_layout.bounds();
 
-        let (visible, _anc_guard, _cq_guard) = match &self.mode {
-            SurfaceMode::Static(cfg) => (
-                cfg.visibility == Visibility::Visible,
+        let (visible, _anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => (
+                self.mode.static_cfg().expect("static cfg").visibility == Visibility::Visible,
                 None,
+                StaticForwardGuard::enter_if_needed(false),
                 ContainerQueryGuard::none(),
             ),
             SurfaceMode::Dynamic(dyn_state) => {
-                let resolved = self.resolve(tree, None, false);
-                let cfg = resolved.cfg.as_ref();
-                if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+                let resolved = self.resolve(tree, None);
+                let cfg = resolved.cfg();
+                if resolved.is_hidden() || cfg.visibility != Visibility::Visible {
                     return;
                 }
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    resolved.self_states,
-                    resolved.desc_states,
+                    resolved.self_states(),
+                    resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
-                    resolved.desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    resolved.desc_attrs().to_vec(),
+                    resolved.desc_entries().to_vec(),
+                    resolved.direct_entries().to_vec(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name.as_ref().map(InlineStr::as_str),
+                        resolved.container_name().as_ref().map(InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                (true, Some(anc), cq)
+                (true, Some(anc), StaticForwardGuard::none(), cq)
             }
         };
         if !visible {
@@ -1027,16 +1626,16 @@ where
             (st.live_hover, st.live_pressed)
         };
 
-        let static_pe_none = matches!(
-            &self.mode,
-            SurfaceMode::Static(cfg) if cfg.pointer_events == Some(PointerEvents::None)
-        );
+        let static_pe_none = self
+            .mode
+            .static_cfg()
+            .is_some_and(|cfg| cfg.pointer_events == Some(PointerEvents::None));
         let pre_suppressed = static_pe_none || is_pointer_events_suppressed();
         let pre_hit = surface_bounds
             .intersection(viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
         let pre_is_over = !is_cursor_left && !pre_suppressed && cursor.is_over(pre_hit);
-        {
+        let pre_pressed_after = {
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.live_hover = pre_is_over;
             match event {
@@ -1048,66 +1647,79 @@ where
                 }
                 _ => {}
             }
-        }
-
-        let (owned_cfg, is_hidden, is_query_container, container_name, self_states, desc_states, desc_attrs) = {
-            let resolved = self.resolve(tree, None, false);
-            let owned = match resolved.cfg {
-                ResolvedSurfaceCfg::Borrowed(_) => None,
-                ResolvedSurfaceCfg::Owned(c) => Some(c),
-            };
-            (
-                owned,
-                resolved.is_hidden,
-                resolved.is_query_container,
-                resolved.container_name,
-                resolved.self_states,
-                resolved.desc_states,
-                resolved.desc_attrs,
-            )
+            st.live_pressed
         };
 
-        let cfg_ref: &IssBoxConfig = match (&self.mode, &owned_cfg) {
-            (SurfaceMode::Static(c), None) => c,
-            (_, Some(c)) => c,
+        let mut cached_rc = self.resolve(tree, None).into_cached();
+        let mut is_hidden = cached_rc.as_deref().is_some_and(|c| c.is_hidden);
+        let cfg_ref: &IssBoxConfig = match (&self.mode, &cached_rc) {
+            (SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_), None) => {
+                self.mode.static_cfg().expect("static cfg")
+            }
+            (_, Some(c)) => &c.cfg,
             _ => unreachable!(),
         };
 
-        let tx_shift = cfg_ref.pure_2d_translation(surface_bounds);
-        let tx_cursor = tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let tx_viewport = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
-        let hit_bounds = surface_bounds
-            .intersection(&tx_viewport)
-            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-
-        let (_pe_guard, suppressed, eff_cursor) =
+        let (_pe_guard, suppressed, pe_cursor) =
             if cfg_ref.pointer_events != Some(PointerEvents::None) && !is_pointer_events_suppressed()
             {
-                (None, false, tx_cursor)
+                (None, false, cursor)
             } else if cfg_ref.pointer_events.is_some() {
-                let (g, s, c) = PointerEventsGuard::enter(cfg_ref.pointer_events, tx_cursor);
+                let (g, s, c) = PointerEventsGuard::enter(cfg_ref.pointer_events, cursor);
                 (Some(g), s, c)
             } else {
                 (None, true, mouse::Cursor::Unavailable)
             };
 
-        let final_is_over = !is_cursor_left
-            && !is_hidden
-            && cfg_ref.visibility == Visibility::Visible
-            && !suppressed
-            && eff_cursor.is_over(hit_bounds);
-        {
+        let tx_shift = cfg_ref.pure_2d_translation(surface_bounds);
+        let eff_cursor = tx_shift.map_or(pe_cursor, |s| inverse_translate_cursor(pe_cursor, s));
+        let tx_viewport = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        let hit_bounds = surface_bounds
+            .intersection(&tx_viewport)
+            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+
+        let is_suppressed_or_hidden =
+            is_hidden || cfg_ref.visibility != Visibility::Visible || suppressed;
+        let final_is_over =
+            !is_cursor_left && !is_suppressed_or_hidden && eff_cursor.is_over(hit_bounds);
+        let child_flags = crate::iss_box::read_subtree_flags(&tree.children[0]);
+        let (post_live_hover, post_live_pressed) = {
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.live_hover = final_is_over;
-            if (is_hidden || cfg_ref.visibility != Visibility::Visible || suppressed)
-                && matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)))
-            {
-                st.live_pressed = prev_pressed;
+            if matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            ) {
+                if is_suppressed_or_hidden || !final_is_over {
+                    st.live_pressed = prev_pressed;
+                } else {
+                    st.live_pressed = true;
+                }
             }
-            if st.live_hover != prev_hover || st.live_pressed != prev_pressed {
+            let hover_effect = self.has_hover_effect()
+                || crate::selector_ctx::has_active_inherited_hover_ops()
+                || child_flags.has_in_hover_desc();
+            if (st.live_hover != prev_hover && hover_effect)
+                || (st.live_pressed != prev_pressed && hover_effect)
+            {
                 shell.request_redraw();
             }
+            (st.live_hover, st.live_pressed)
+        };
+
+        if (final_is_over != pre_is_over || post_live_pressed != pre_pressed_after)
+            && matches!(self.mode, SurfaceMode::Dynamic(_))
+        {
+            cached_rc = self.resolve(tree, None).into_cached();
+            is_hidden = cached_rc.as_deref().is_some_and(|c| c.is_hidden);
         }
+        let cfg_ref: &IssBoxConfig = match (&self.mode, &cached_rc) {
+            (SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_), None) => {
+                self.mode.static_cfg().expect("static cfg")
+            }
+            (_, Some(c)) => &c.cfg,
+            _ => unreachable!(),
+        };
 
         if is_hidden || cfg_ref.visibility != Visibility::Visible {
             return;
@@ -1119,34 +1731,48 @@ where
             return;
         }
 
-        let (_anc_guard, _cq_guard) = match &self.mode {
-            SurfaceMode::Static(_) => (None, ContainerQueryGuard::none()),
+        let (_anc_guard, _obs_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let h_states = if child_flags.has_in_hover_desc() {
+                    static_hover_states(post_live_hover, post_live_pressed)
+                } else {
+                    NodeStateFlags::NONE
+                };
+                (
+                    None,
+                    DescendantHoverObserverGuard::enter(false),
+                    StaticForwardGuard::enter_if_needed_with_states(false, h_states),
+                    ContainerQueryGuard::none(),
+                )
+            }
             SurfaceMode::Dynamic(dyn_state) => {
+                let cached = cached_rc.as_deref().expect("dynamic surface has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    self_states,
-                    desc_states,
+                    cached.self_states,
+                    cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
-                    desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    cached.desc_attrs.clone(),
+                    cached.desc_entries.clone(),
+                    cached.direct_entries.clone(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if is_query_container {
+                let obs = DescendantHoverObserverGuard::enter(dyn_state.has_has_selector);
+                let cq = if cached.is_query_container {
                     let insets = cfg_ref.border_pad.left
                         + cfg_ref.border_pad.right
                         + cfg_ref.user_pad.left
                         + cfg_ref.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        container_name.as_ref().map(InlineStr::as_str),
+                        cached.container_name.as_ref().map(InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                (Some(anc), cq)
+                (Some(anc), obs, StaticForwardGuard::none(), cq)
             }
         };
 
@@ -1210,54 +1836,93 @@ where
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
         let cursor_over = !is_pointer_events_suppressed() && cursor.is_over(pre_hit);
 
-        let resolved = self.resolve(tree, Some(cursor_over), false);
-        let cfg = resolved.cfg.as_ref();
-        if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+        let mut resolved = self.resolve(tree, Some(cursor_over));
+        if resolved.is_hidden() {
+            return;
+        }
+        let (_pe_guard, pe_suppressed, pe_cursor) = {
+            let pe = resolved.cfg().pointer_events;
+            if pe != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
+                (None, false, cursor)
+            } else if pe.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(pe, cursor);
+                (Some(g), s, c)
+            } else {
+                (None, true, mouse::Cursor::Unavailable)
+            }
+        };
+        let tx_shift = resolved.cfg().pure_2d_translation(surface_bounds);
+        let eff_cursor = tx_shift.map_or(pe_cursor, |s| inverse_translate_cursor(pe_cursor, s));
+        let eff_vp = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        let eff_cursor_over = !pe_suppressed
+            && surface_bounds
+                .intersection(&eff_vp)
+                .is_some_and(|hb| eff_cursor.is_over(hb));
+        if eff_cursor_over != cursor_over && matches!(self.mode, SurfaceMode::Dynamic(_)) {
+            resolved = self.resolve(tree, Some(eff_cursor_over));
+        }
+        let cfg = resolved.cfg();
+        if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return;
         }
 
-        let (_anc_guard, _cq_guard) = match &self.mode {
-            SurfaceMode::Static(_) => (None, ContainerQueryGuard::none()),
+        let (_anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let child_has_in_hover = tree
+                    .children
+                    .first()
+                    .is_some_and(|c| crate::iss_box::read_subtree_flags(c).has_in_hover_desc());
+                let live_pressed = tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
+                let h_states = if child_has_in_hover {
+                    static_hover_states(eff_cursor_over, live_pressed)
+                } else {
+                    NodeStateFlags::NONE
+                };
+                (
+                    None,
+                    StaticForwardGuard::enter_if_needed_with_states(false, h_states),
+                    ContainerQueryGuard::none(),
+                )
+            }
             SurfaceMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    resolved.self_states,
-                    resolved.desc_states,
+                    resolved.self_states(),
+                    resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
-                    resolved.desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    resolved.desc_attrs().to_vec(),
+                    resolved.desc_entries().to_vec(),
+                    resolved.direct_entries().to_vec(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name.as_ref().map(InlineStr::as_str),
+                        resolved.container_name().as_ref().map(InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                (Some(anc), cq)
+                (Some(anc), StaticForwardGuard::none(), cq)
             }
         };
 
-        let tx_shift = cfg.pure_2d_translation(surface_bounds);
-        let eff_cursor = tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let eff_vp = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        let resolved_text_color = cfg.text_color.unwrap_or(style.text_color);
         let child_style = renderer::Style {
-            text_color: Self::scale_alpha(cfg.text_color.unwrap_or(style.text_color), cfg.opacity),
+            text_color: scale_alpha(resolved_text_color, cfg.opacity),
         };
 
-        let draw_inner = |renderer: &mut Renderer| {
-            Self::draw_surface_quads(cfg, surface_bounds, renderer);
-            if cfg.clip_x || cfg.clip_y {
+        let draw_child_only = |renderer: &mut Renderer| {
+            if !cfg.is_contents && (cfg.clip_x || cfg.clip_y) {
                 if let Some(clip) = Self::axis_clip_bounds(cfg, surface_bounds, &eff_vp) {
+                    #[cfg(feature = "wgpu")]
+                    let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip);
                     renderer.with_layer(clip, |renderer| {
                         self.content.as_widget().draw(
                             &tree.children[0],
@@ -1283,8 +1948,53 @@ where
             }
         };
 
+        let draw_inner = |renderer: &mut Renderer| {
+            if !cfg.is_contents {
+                Self::draw_surface_quads(cfg, surface_bounds, resolved_text_color, renderer);
+            }
+            draw_child_only(renderer);
+        };
+
+        if let Some(target_z) = current_z_pass() {
+            if cfg.meta.has_position && cfg.meta.z_explicit {
+                if cfg.meta.z_index != target_z {
+                    return;
+                }
+                let _z_guard = ZPassGuard::set(None);
+                if let Some(shift) = tx_shift {
+                    renderer.with_translation(shift, |r| draw_inner(r));
+                } else {
+                    draw_inner(renderer);
+                }
+                return;
+            }
+            if cfg.meta.isolated {
+                if target_z != 0 {
+                    return;
+                }
+                let _z_guard = ZPassGuard::set(None);
+                if let Some(shift) = tx_shift {
+                    renderer.with_translation(shift, |r| draw_inner(r));
+                } else {
+                    draw_inner(renderer);
+                }
+                return;
+            }
+            if target_z != 0 {
+                if subtree_has_escaping_z(&tree.children[0], target_z) {
+                    if let Some(shift) = tx_shift {
+                        renderer.with_translation(shift, |r| draw_child_only(r));
+                    } else {
+                        draw_child_only(renderer);
+                    }
+                }
+                return;
+            }
+        }
+
+        let _iso_guard = cfg.meta.isolated.then(|| ZPassGuard::set(None));
         if let Some(shift) = tx_shift {
-            renderer.with_translation(shift, draw_inner);
+            renderer.with_translation(shift, |r| draw_inner(r));
         } else {
             draw_inner(renderer);
         }
@@ -1310,28 +2020,85 @@ where
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
         let cursor_over = !is_pointer_events_suppressed() && cursor.is_over(pre_hit);
 
-        let resolved = self.resolve(tree, Some(cursor_over), false);
-        let cfg = resolved.cfg.as_ref();
-        if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+        let mut resolved = self.resolve(tree, Some(cursor_over));
+        if resolved.is_hidden() {
             return mouse::Interaction::None;
         }
-
-        let tx_shift = cfg.pure_2d_translation(surface_bounds);
-        let tx_cursor = tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let tx_vp = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
-
-        let (_pe_guard, suppressed, eff_cursor) =
-            if cfg.pointer_events != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
-                (None, false, tx_cursor)
-            } else if cfg.pointer_events.is_some() {
-                let (g, s, c) = PointerEventsGuard::enter(cfg.pointer_events, tx_cursor);
+        let (_pe_guard, suppressed, pe_cursor) = {
+            let pe = resolved.cfg().pointer_events;
+            if pe != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
+                (None, false, cursor)
+            } else if pe.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(pe, cursor);
                 (Some(g), s, c)
             } else {
                 (None, true, mouse::Cursor::Unavailable)
-            };
+            }
+        };
+        let tx_shift = resolved.cfg().pure_2d_translation(surface_bounds);
+        let eff_cursor = tx_shift.map_or(pe_cursor, |s| inverse_translate_cursor(pe_cursor, s));
+        let tx_vp = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        let eff_cursor_over = !suppressed
+            && surface_bounds
+                .intersection(&tx_vp)
+                .is_some_and(|hb| eff_cursor.is_over(hb));
+        if eff_cursor_over != cursor_over && matches!(self.mode, SurfaceMode::Dynamic(_)) {
+            resolved = self.resolve(tree, Some(eff_cursor_over));
+        }
+        let cfg = resolved.cfg();
+        if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
+            return mouse::Interaction::None;
+        }
         if suppressed && !subtree_has_pointer_events_auto(&tree.children[0]) {
             return mouse::Interaction::None;
         }
+
+        let (_anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let child_has_in_hover = tree
+                    .children
+                    .first()
+                    .is_some_and(|c| crate::iss_box::read_subtree_flags(c).has_in_hover_desc());
+                let live_pressed = tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
+                let h_states = if child_has_in_hover {
+                    static_hover_states(eff_cursor_over, live_pressed)
+                } else {
+                    NodeStateFlags::NONE
+                };
+                (
+                    None,
+                    StaticForwardGuard::enter_if_needed_with_states(false, h_states),
+                    ContainerQueryGuard::none(),
+                )
+            }
+            SurfaceMode::Dynamic(dyn_state) => {
+                let sref = dyn_state.base_style.as_style_ref();
+                let anc = AncestorScopeGuard::enter(
+                    *sref.selector_markers(),
+                    resolved.self_states(),
+                    resolved.desc_states(),
+                    dyn_state.forced_state.attrs().to_vec(),
+                    resolved.desc_attrs().to_vec(),
+                    resolved.desc_entries().to_vec(),
+                    resolved.direct_entries().to_vec(),
+                    dyn_state.content_is_layout_delegate,
+                    dyn_state.forced_state.theme_scope_raw(),
+                );
+                let cq = if resolved.is_query_container() {
+                    let insets = cfg.border_pad.left
+                        + cfg.border_pad.right
+                        + cfg.user_pad.left
+                        + cfg.user_pad.right;
+                    ContainerQueryGuard::enter(
+                        (surface_bounds.width - insets).max(0.0),
+                        resolved.container_name().as_ref().map(InlineStr::as_str),
+                    )
+                } else {
+                    ContainerQueryGuard::none()
+                };
+                (Some(anc), StaticForwardGuard::none(), cq)
+            }
+        };
 
         let child_vp = if cfg.clip_x || cfg.clip_y {
             Self::axis_clip_bounds(cfg, surface_bounds, &tx_vp)
@@ -1339,14 +2106,22 @@ where
         } else {
             tx_vp
         };
-        let child_interaction = self.content.as_widget().mouse_interaction(
+        let prev_explicit = replace_child_cursor_explicit(false);
+        let mut child_interaction = self.content.as_widget().mouse_interaction(
             &tree.children[0],
             content_layout,
             eff_cursor,
             &child_vp,
             renderer,
         );
-        if child_interaction != mouse::Interaction::None {
+        let child_explicit = replace_child_cursor_explicit(prev_explicit);
+        if cfg.user_select == Some(iss_core::UserSelect::None)
+            && child_interaction == mouse::Interaction::Text
+        {
+            child_interaction = mouse::Interaction::None;
+        }
+        if child_interaction != mouse::Interaction::None && child_explicit {
+            report_cursor_explicit();
             return child_interaction;
         }
         if !suppressed {
@@ -1354,13 +2129,20 @@ where
                 .intersection(&tx_vp)
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
             if eff_cursor.is_over(hit_bounds) {
-                if let Some(hc) = cfg.hover_cursor() {
-                    return cursor_with_custom_to_iced_interaction(hc, None);
-                }
                 if let Some(cur) = cfg.cursor {
-                    return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
+                    if cur != iss_core::Cursor::Auto {
+                        report_cursor_explicit();
+                        return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
+                    }
+                    if child_interaction != mouse::Interaction::None {
+                        report_cursor_explicit();
+                        return child_interaction;
+                    }
                 }
             }
+        }
+        if child_interaction != mouse::Interaction::None {
+            return child_interaction;
         }
         mouse::Interaction::None
     }
@@ -1378,38 +2160,47 @@ where
         let surface_bounds = surface_layout.bounds();
 
         let (visible, tx_shift, overlay_scope) = match &self.mode {
-            SurfaceMode::Static(cfg) => (
-                cfg.visibility == Visibility::Visible,
-                cfg.pure_2d_translation(surface_bounds),
-                None,
-            ),
+            SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
+                let cfg = self.mode.static_cfg().expect("static cfg");
+                (
+                    cfg.visibility == Visibility::Visible,
+                    cfg.pure_2d_translation(surface_bounds),
+                    None,
+                )
+            }
             SurfaceMode::Dynamic(dyn_state) => {
-                let resolved = self.resolve(tree, None, false);
-                let cfg = resolved.cfg.as_ref();
-                if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+                let resolved = self.resolve(tree, None);
+                let cfg = resolved.cfg();
+                if resolved.is_hidden() || cfg.visibility != Visibility::Visible {
                     return None;
                 }
                 let tx = cfg.pure_2d_translation(surface_bounds);
                 let sref = dyn_state.base_style.as_style_ref();
                 let markers = *sref.selector_markers();
-                let desc_ops = sref.descendant_entries();
-                let direct_ops = sref.direct_child_entries();
+                let self_states = resolved.self_states();
+                let desc_states = resolved.desc_states();
+                let desc_attrs = resolved.desc_attrs().to_vec();
+                let desc_ops = resolved.desc_entries().to_vec();
+                let direct_ops = resolved.direct_entries().to_vec();
                 let self_attrs = dyn_state.forced_state.attrs().to_vec();
                 let theme_scope_raw = dyn_state.forced_state.theme_scope_raw();
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
-                    Some(((surface_bounds.width - insets).max(0.0), resolved.container_name))
+                    Some((
+                        (surface_bounds.width - insets).max(0.0),
+                        resolved.container_name(),
+                    ))
                 } else {
                     None
                 };
                 let needs_scope = !markers.is_empty()
-                    || !resolved.self_states.is_empty()
-                    || !resolved.desc_states.is_empty()
+                    || !self_states.is_empty()
+                    || !desc_states.is_empty()
                     || !self_attrs.is_empty()
-                    || !resolved.desc_attrs.is_empty()
+                    || !desc_attrs.is_empty()
                     || !desc_ops.is_empty()
                     || !direct_ops.is_empty()
                     || theme_scope_raw != 0
@@ -1417,10 +2208,10 @@ where
                 let scope = needs_scope.then(|| {
                     OverlayScope::Ancestor(Box::new(AncestorOverlayScope {
                         markers,
-                        self_states: resolved.self_states,
-                        desc_states: resolved.desc_states,
+                        self_states,
+                        desc_states,
                         self_attrs,
-                        desc_attrs: resolved.desc_attrs,
+                        desc_attrs,
                         descendant_ops: desc_ops,
                         direct_ops,
                         content_is_layout_delegate: dyn_state.content_is_layout_delegate,
@@ -1498,11 +2289,10 @@ where
 #[inline]
 fn surface_needs_dynamic(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
     !state.is_empty()
-        || !style.variants().is_empty()
+        || style.has_conditional_decls()
         || style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
-        || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
 }
 
 fn wrap_in_surface<'a, Message, Theme, Renderer>(
@@ -1531,7 +2321,7 @@ where
         )
         .into();
     }
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let cfg = build_iss_box_config_and_inner(
@@ -1539,9 +2329,37 @@ where
         align_x,
         align_y,
         false,
-        None,
         content_is_layout_delegate,
     );
+    if style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped() {
+        let rtl_ctx = iss_core::EvalCtx {
+            direction: Some(iss_core::IssDirection::Rtl),
+            ..iss_core::EvalCtx::default()
+        };
+        let rtl_style = iss_core::evaluate(style, &rtl_ctx);
+        let rtl_sref = rtl_style.as_style_ref();
+        let rtl_align_x = if matches!(
+            style.text_align(),
+            Some(iss_core::TextAlign::Start | iss_core::TextAlign::End)
+        ) && resolve_box_alignment(style, false).0.is_none()
+        {
+            match rtl_sref.text_align() {
+                Some(iss_core::TextAlign::Right) => Some(alignment::Horizontal::Right),
+                Some(iss_core::TextAlign::Left) => Some(alignment::Horizontal::Left),
+                _ => align_x,
+            }
+        } else {
+            align_x
+        };
+        let rtl_cfg = build_iss_box_config_and_inner(
+            &rtl_sref,
+            rtl_align_x,
+            align_y,
+            false,
+            content_is_layout_delegate,
+        );
+        return IssSurface::new_static_logical(content, cfg, rtl_cfg).into();
+    }
     IssSurface::new_static(content, cfg).into()
 }
 
@@ -1592,7 +2410,7 @@ where
     Theme: 'a,
     Renderer: iced::advanced::Renderer + 'a,
 {
-    if !surface_needs_dynamic(style, &state) && (style.is_hidden() || style.is_sr_only()) {
+    if !surface_needs_dynamic(style, &state) && style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1640,12 +2458,58 @@ where
         },
     };
 
-    let gap_x = style.gap_x().unwrap_or(0.0) + style.space_x().unwrap_or(0.0);
-    let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
+    let gap_x = style.gap_x().unwrap_or(0.0);
+    let gap_y = style.gap_y().unwrap_or(0.0);
+    let (space_main, space_rev) = if is_row {
+        (style.space_x().unwrap_or(0.0), style.space_x_reverse())
+    } else {
+        (style.space_y().unwrap_or(0.0), style.space_y_reverse())
+    };
+    let divide_style = style.divide_style().unwrap_or(iss_core::BorderStyle::Solid);
+    let divider = if matches!(
+        divide_style,
+        iss_core::BorderStyle::None | iss_core::BorderStyle::Hidden
+    ) {
+        None
+    } else {
+        let (div_w, div_rev) = if is_row {
+            (style.divide_x(), style.divide_x_reverse())
+        } else {
+            (style.divide_y(), style.divide_y_reverse())
+        };
+        div_w.filter(|&w| w > 0.0).map(|w| IssFlexDivider {
+            width: w,
+            color: style.divide_color().map(crate::to_iced_color),
+            style: divide_style,
+            reverse: div_rev,
+        })
+    };
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
     let wrap = style.flex_wrap().unwrap_or(FlexWrap::Nowrap);
     let align_content = style.align_content().unwrap_or(AlignContent::Normal);
-    let align_items = style.align_items().unwrap_or(AlignItems::Start);
+    let align_items = style.align_items().unwrap_or(AlignItems::Stretch);
+
+    let is_block_auto_width = !is_row
+        && matches!(style.effective_width(), None | Some(IssLength::Auto))
+        && !matches!(
+            style.display(),
+            Some(
+                Display::InlineFlex
+                    | Display::Inline
+                    | Display::InlineBlock
+                    | Display::InlineGrid
+            )
+        )
+        && !matches!(
+            style.float(),
+            Some(
+                iss_core::Float::Left
+                    | iss_core::Float::Right
+                    | iss_core::Float::Start
+                    | iss_core::Float::End
+            )
+        )
+        && !is_out_of_flow(pos);
 
     let flex = IssFlex::new(
         children_vec,
@@ -1659,7 +2523,10 @@ where
         inner_width,
         inner_height,
     )
-    .with_rtl_flipped(style.rtl_flipped());
+    .with_rtl_flipped(style.rtl_flipped() && style.flex_direction().is_some())
+    .with_space_main(space_main, space_rev)
+    .with_divider(divider)
+    .with_block_auto_width(is_block_auto_width);
 
     wrap_in_surface(flex.into(), style, None, None, state, true)
 }
@@ -1749,7 +2616,7 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     let style = classes.into_iss();
-    if !surface_needs_dynamic(&style, &state) && (style.is_hidden() || style.is_sr_only()) {
+    if !surface_needs_dynamic(&style, &state) && style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1793,7 +2660,7 @@ where
         style.justify_content().unwrap_or(JustifyContent::Normal),
         style.align_content().unwrap_or(AlignContent::Normal),
         style.justify_items().unwrap_or(JustifyItems::Stretch),
-        style.align_items().unwrap_or(AlignItems::Start),
+        style.align_items().unwrap_or(AlignItems::Stretch),
         inner_w,
         inner_h,
     );

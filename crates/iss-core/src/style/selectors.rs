@@ -3,11 +3,11 @@
 //! pseudo-elements (`before`, `after`, `placeholder`, `marker`, `selection`, `first-line`,
 //! `first-letter`, `file`, `backdrop`), ARIA/data attribute variants, and direction/media queries.
 //!
-//! Stored strictly out-of-line behind [`super::VariantStorage`] (`StaticExt` / `OwnedExt`) so
+//! Stored strictly out-of-line behind [`super::DeclStorage`] (`Static` / `Owned`) so
 //! `HotStyle` (`<= 128 B`), `IssStyle` (`<= 192 B`), `StyleFlags` (`12 B`), and `TwStyle` (`8 B`)
 //! pay zero extra bytes on simple styles.
 
-use super::{ContainerType, InlineStr, StyleOp, VariantEntry, VariantKey};
+use super::{ContainerType, InlineStr, StyleOp, VariantKey};
 
 /// Encodes a finite `f32` pixel threshold into canonical 1-byte-aligned little-endian bytes
 /// (normalizing `-0.0` to `+0.0` so `SelectorAtom` stays `Eq + Hash` and `<= 36 B`).
@@ -92,12 +92,12 @@ impl AnPlusB {
     /// Returns `true` if a 1-based child position (`pos >= 1`) matches `An+B` for some integer `n >= 0`.
     #[inline]
     pub const fn matches_1based(self, pos: usize) -> bool {
-        if pos == 0 {
+        if pos == 0 || pos > (i64::MAX as usize) {
             return false;
         }
-        let p = pos as i32;
-        let a = self.a as i32;
-        let b = self.b as i32;
+        let p = pos as i64;
+        let a = self.a as i64;
+        let b = self.b as i64;
         if a == 0 {
             return p == b;
         }
@@ -1011,6 +1011,28 @@ impl SelectorChain {
         })
     }
 
+    /// Returns `true` when this chain carries a post-combinator `SelfState(SimpleState::Dark)` atom
+    /// (e.g. `*:dark:bg-slate-900` or `**:dark:text-zinc-200`).
+    #[inline]
+    pub fn contains_self_dark(&self) -> bool {
+        self.iter()
+            .any(|a| matches!(a, SelectorAtom::SelfState(SimpleState::Dark)))
+    }
+
+    /// Returns a copy of this chain with all `SelfState(SimpleState::Dark)` atoms removed.
+    pub fn without_self_dark(&self) -> Self {
+        let mut out = Self::EMPTY;
+        for atom in self.iter() {
+            if matches!(atom, SelectorAtom::SelfState(SimpleState::Dark)) {
+                continue;
+            }
+            if let Some(next) = out.push(atom) {
+                out = next;
+            }
+        }
+        out
+    }
+
     /// Returns a copy of this chain with all `ViewportMin` / `ViewportMax` atoms removed.
     pub fn without_viewport_queries(&self) -> Self {
         let mut out = Self::EMPTY;
@@ -1056,6 +1078,35 @@ impl SelectorChain {
             out = out.push(atom)?;
         }
         stripped.then_some(out)
+    }
+
+    /// Splits a chain at the first `DirectChild` (`direct_only = true`) or `AllDescendants`
+    /// (`direct_only = false`) combinator into `(parent_chain, child_chain)`.
+    ///
+    /// Atoms appearing *before* the combinator (`first:*:`, `group-hover:*:`, `data-[open]:*:`)
+    /// belong to the parent/ancestor; atoms appearing *after* (`*:hover:`, `*:first:`,
+    /// `*:data-[active]:`) belong to the target child/descendant.
+    pub fn split_at_child_combinator(&self, direct_only: bool) -> Option<(Self, Self)> {
+        let mut parent = Self::EMPTY;
+        let mut child = Self::EMPTY;
+        let mut found = false;
+        for atom in self.iter() {
+            let is_target = if direct_only {
+                matches!(atom, SelectorAtom::DirectChild)
+            } else {
+                matches!(atom, SelectorAtom::AllDescendants)
+            };
+            if is_target && !found {
+                found = true;
+                continue;
+            }
+            if !found {
+                parent = parent.push(atom)?;
+            } else {
+                child = child.push(atom)?;
+            }
+        }
+        found.then_some((parent, child))
     }
 }
 
@@ -1197,8 +1248,8 @@ impl SelectorMarkers {
         }
         if !matches!(other.container_type, ContainerType::None) {
             self.container_type = other.container_type;
-        }
-        if !other.container_name.is_empty() {
+            self.container_name = other.container_name;
+        } else if !other.container_name.is_empty() {
             self.container_name = other.container_name;
         }
     }
@@ -1212,28 +1263,16 @@ pub struct ExtendedVariantEntry {
     pub op: StyleOp,
 }
 
-/// Static `.rodata` bundle storing standard variants, extended selector variants, theme-variable
-/// bindings, and group/peer/container markers.
+/// Lossless inherited declaration (`*:*` direct-child or `**:*` all-descendant) preserving
+/// its stripped [`VariantKey`], remaining [`SelectorChain`], canonical [`CascadeKey`],
+/// concrete [`StyleOp`], optional live [`ThemeVarPayload`], and monotonic `ancestor_depth`
+/// (inner `**:*` ancestors carry strictly greater `ancestor_depth` than outer ancestors).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StaticExtendedVariants {
-    pub variants: &'static [VariantEntry],
-    pub extended: &'static [ExtendedVariantEntry],
-    pub markers: SelectorMarkers,
-    pub theme_bindings: &'static [super::ThemeVarBinding],
-    /// Bitmask of `PseudoElement` variants present (`1u16 << (pseudo as u8)`).
-    pub pseudo_mask: u16,
-    /// Minimum index of any pseudo-element entry in `extended` (or `extended.len()` when none).
-    pub first_pseudo: u16,
-    /// Exclusive upper bound (`1 + max index`) of non-pseudo entries in `extended` (or `0` when none).
-    pub last_non_pseudo: u16,
-}
-
-/// Owned runtime bundle storing standard variants, extended selector variants, theme-variable
-/// bindings, and group/peer/container markers.
-#[derive(Debug, Clone, Default)]
-pub struct OwnedExtendedVariants {
-    pub variants: Vec<VariantEntry>,
-    pub extended: Vec<ExtendedVariantEntry>,
-    pub markers: SelectorMarkers,
-    pub theme_bindings: Vec<super::ThemeVarBinding>,
+pub struct InheritedDecl {
+    pub key: VariantKey,
+    pub chain: SelectorChain,
+    pub cascade: super::CascadeKey,
+    pub op: StyleOp,
+    pub theme_var: Option<super::ThemeVarPayload>,
+    pub ancestor_depth: u16,
 }

@@ -23,7 +23,10 @@ use crate::interactivity::{
     subtree_has_pointer_events_auto, PointerEventsGuard,
 };
 use crate::selector_box::{selector_widget_size, style_may_be_hidden};
-use crate::selector_ctx::{AncestorScopeGuard, SuppressNativeChildSurfaceGuard};
+use crate::selector_ctx::{
+    AncestorScopeGuard, DescendantHoverObserverGuard, StaticForwardGuard,
+    SuppressNativeChildSurfaceGuard,
+};
 use crate::theme_scope::{OverlayScope, ScopedOverlay};
 
 use super::{
@@ -33,11 +36,15 @@ use super::{
 };
 
 #[inline]
-fn suppressed_pre_check(cfg: &IssBoxConfig, is_hidden: bool) -> bool {
-    is_hidden
-        || cfg.visibility != Visibility::Visible
-        || cfg.pointer_events == Some(PointerEvents::None)
-        || is_pointer_events_suppressed()
+fn static_hover_states(hover: bool, pressed: bool) -> iss_core::NodeStateFlags {
+    let mut f = iss_core::NodeStateFlags::NONE;
+    if hover {
+        f = f.union(iss_core::NodeStateFlags::HOVER);
+    }
+    if pressed {
+        f = f.union(iss_core::NodeStateFlags::ACTIVE);
+    }
+    f
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -73,15 +80,21 @@ where
         let st = tree.state.downcast_mut::<IssBoxTreeState>();
         st.diff_epoch = st.diff_epoch.wrapping_add(1);
         match &self.mode {
-            IssBoxMode::Static(cfg) => {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let rtl = crate::selector_ctx::is_current_direction_rtl();
+                let cfg = self.mode.static_cfg().expect("static cfg");
                 st.meta = cfg.meta;
+                st.cond_flags = 0;
                 st.visual_hash = cfg.visual_hash(true, true, true);
+                st.last_rtl = rtl;
                 st.selector = None;
                 st.transition = None;
                 st.animation = None;
+                *st.resolve_cache.borrow_mut() = None;
             }
             IssBoxMode::Dynamic(dyn_state) => {
                 st.meta = dyn_state.initial_meta();
+                st.cond_flags = dyn_state.cond_flags;
                 if !dyn_state.has_transition {
                     st.transition = None;
                 }
@@ -99,14 +112,19 @@ where
                     sel.forced_attrs = attrs;
                     sel.is_empty = dyn_state.is_empty;
                     sel.may_be_hidden = style_may_be_hidden(&dyn_state.base_style);
+                    sel.hover_sensitive = dyn_state.has_hover_effect;
+                    sel.has_single_pass_hazard = dyn_state.has_single_pass_hazard;
                 } else {
-                    st.selector = Some(Box::new(crate::selector_ctx::IssSelectorTreeState::new(
-                        *dyn_state.base_style.selector_markers(),
-                        dyn_state.forced_state.flags(),
-                        attrs,
-                        dyn_state.is_empty,
-                        style_may_be_hidden(&dyn_state.base_style),
-                    )));
+                    st.selector = Some(Box::new(
+                        crate::selector_ctx::IssSelectorTreeState::new(
+                            *dyn_state.base_style.selector_markers(),
+                            dyn_state.forced_state.flags(),
+                            attrs,
+                            dyn_state.is_empty,
+                            style_may_be_hidden(&dyn_state.base_style),
+                        )
+                        .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard),
+                    ));
                 }
             }
         }
@@ -116,14 +134,22 @@ where
             } else {
                 tree.children = vec![Tree::new(&self.content), Tree::empty(), Tree::empty()];
             }
+        } else if tree.children.len() == 3 {
+            tree.children[0].diff(&self.content);
         } else {
             tree.diff_children(std::slice::from_ref(&self.content));
         }
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
     }
 
     fn size(&self) -> Size<Length> {
         match &self.mode {
-            IssBoxMode::Static(cfg) => {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let cfg = self.mode.static_cfg().expect("static cfg");
                 if cfg.visibility == Visibility::Collapse {
                     return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
                 }
@@ -146,96 +172,169 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        // Resolve style in one pass (zero-cost borrow on static path; live evaluation on dynamic).
-        let (
-            owned_cfg,
-            is_hidden,
-            is_query_container,
-            container_name,
-            layout_override,
-            inflow_pseudos,
-            abs_pseudos,
-            self_states,
-            desc_states,
-            desc_attrs,
-        ) = {
-            let resolved = self.resolve(tree, None, true, true);
-            let meta = resolved.cfg.as_ref().meta;
-            let vhash = resolved.cfg.as_ref().visual_hash(true, true, true);
+        // Resolve style in one pass (zero-cost borrow on static path; env-keyed cache on dynamic).
+        let cached_rc = {
+            let mut resolved = self.resolve(tree, None, true, self.has_transition());
+            let base_env_key = resolved.base_env_key;
+            let meta = resolved.cfg().meta;
+            let is_hidden = resolved.is_hidden();
+            let is_collapse = resolved.cfg().visibility == Visibility::Collapse;
+            let cached_vhash = resolved.cached_visual_hash();
+            let active_anim_opt = if !is_hidden && resolved.cfg().visibility == Visibility::Visible
+            {
+                resolved.active_animation()
+            } else {
+                None
+            };
+            let transition_target = resolved.transition_target.take();
+            let cached = resolved.into_cached();
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.meta = meta;
-            st.visual_hash = vhash;
-            if let Some(sel) = st.selector.as_deref_mut() {
-                sel.last_hidden = resolved.is_hidden;
+            if let Some(vhash) = cached_vhash {
+                st.visual_hash = vhash;
+            } else if matches!(self.mode, IssBoxMode::StaticLogical(_)) {
+                let rtl = crate::selector_ctx::is_current_direction_rtl();
+                if st.visual_hash == 0 || st.last_rtl != rtl {
+                    st.visual_hash = self
+                        .mode
+                        .static_cfg()
+                        .expect("static cfg")
+                        .visual_hash(true, true, true);
+                    st.last_rtl = rtl;
+                }
+            } else if st.visual_hash == 0 {
+                st.visual_hash = self
+                    .mode
+                    .static_cfg()
+                    .expect("static cfg")
+                    .visual_hash(true, true, true);
             }
-            if let Some(target) = resolved.transition_target {
-                st.reconcile_transition(*target, None);
+            if let Some(sel) = st.selector.as_deref_mut() {
+                sel.last_hidden = is_hidden;
+            }
+            if let Some(target) = transition_target {
+                st.reconcile_transition(*target, base_env_key, None);
             }
             if self.has_animation() {
-                let active_anim = (!resolved.is_hidden
-                    && resolved.cfg.as_ref().visibility == Visibility::Visible)
-                    .then_some(resolved.active_animation)
-                    .flatten();
-                st.reconcile_animation(active_anim, None);
+                st.reconcile_animation(active_anim_opt, None);
             }
-            if resolved.is_hidden || resolved.cfg.as_ref().visibility == Visibility::Collapse {
+            if is_hidden || is_collapse {
+                st.subtree_flags = super::SubtreeFlags(super::SubtreeFlags::POPULATED);
                 return layout::Node::new(Size::ZERO);
             }
-            let owned = match resolved.cfg {
-                super::ResolvedCfg::Borrowed(_) => None,
-                super::ResolvedCfg::Owned(c) => Some(c),
-            };
-            (
-                owned,
-                resolved.is_hidden,
-                resolved.is_query_container,
-                resolved.container_name,
-                resolved.layout_override,
-                resolved.inflow_pseudos,
-                resolved.abs_pseudos,
-                resolved.self_states,
-                resolved.desc_states,
-                resolved.desc_attrs,
-            )
+            cached
         };
-        let _ = is_hidden;
 
-        let (_anc_guard, _cq_guard, _layout_ov_guard) = match &self.mode {
-            IssBoxMode::Static(_) => (
-                None,
-                ContainerQueryGuard::none(),
-                PendingLayoutOverrideGuard::none(),
-            ),
+        let (_anc_guard, _fwd_guard, _cq_guard, _layout_ov_guard) = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                if let Some(cached) = cached_rc.as_deref() {
+                    let has_fwd = !cached.desc_entries.is_empty()
+                        || !cached.direct_entries.is_empty()
+                        || !cached.self_states.is_empty();
+                    let anc = has_fwd.then(|| {
+                        AncestorScopeGuard::enter(
+                            iss_core::SelectorMarkers::EMPTY,
+                            cached.self_states,
+                            cached.desc_states,
+                            Vec::new(),
+                            cached.desc_attrs.clone(),
+                            cached.desc_entries.clone(),
+                            cached.direct_entries.clone(),
+                            cached.cfg.content_is_layout_delegate,
+                            0,
+                        )
+                    });
+                    let fwd = if anc.is_some() {
+                        StaticForwardGuard::none()
+                    } else {
+                        StaticForwardGuard::enter_if_needed(cached.cfg.content_is_layout_delegate)
+                    };
+                    let lov = match cached.layout_override {
+                        Some(ov) => PendingLayoutOverrideGuard::enter(ov),
+                        None => PendingLayoutOverrideGuard::none(),
+                    };
+                    (anc, fwd, ContainerQueryGuard::none(), lov)
+                } else {
+                    let child_has_in_hover = tree
+                        .children
+                        .first()
+                        .is_some_and(|c| super::read_subtree_flags(c).has_in_hover_desc());
+                    let st_ref = tree.state.downcast_ref::<IssBoxTreeState>();
+                    let h_states = if child_has_in_hover {
+                        static_hover_states(st_ref.live_hover, st_ref.live_pressed)
+                    } else {
+                        iss_core::NodeStateFlags::NONE
+                    };
+                    let anc = (!h_states.is_empty()).then(|| {
+                        AncestorScopeGuard::enter(
+                            iss_core::SelectorMarkers::EMPTY,
+                            h_states,
+                            iss_core::NodeStateFlags::NONE,
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            false,
+                            0,
+                        )
+                    });
+                    let fwd = if anc.is_some() {
+                        StaticForwardGuard::none()
+                    } else {
+                        StaticForwardGuard::enter_if_needed(false)
+                    };
+                    (
+                        anc,
+                        fwd,
+                        ContainerQueryGuard::none(),
+                        PendingLayoutOverrideGuard::none(),
+                    )
+                }
+            }
             IssBoxMode::Dynamic(dyn_state) => {
-                let cfg_ref = owned_cfg.as_deref().expect("dynamic mode owns cfg");
+                let cached = cached_rc.as_deref().expect("dynamic mode has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    self_states,
-                    desc_states,
+                    cached.self_states,
+                    cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
-                    desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    cached.desc_attrs.clone(),
+                    cached.desc_entries.clone(),
+                    cached.direct_entries.clone(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if is_query_container {
-                    let cq_w = compute_container_content_width(cfg_ref, limits);
+                let cq = if cached.is_query_container {
+                    let cq_w = compute_container_content_width(&cached.cfg, limits);
                     ContainerQueryGuard::enter(
                         cq_w,
-                        container_name.as_ref().map(iss_core::InlineStr::as_str),
+                        cached.container_name.as_ref().map(iss_core::InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                let lov = match layout_override {
+                let lov = match cached.layout_override {
                     Some(ov) => PendingLayoutOverrideGuard::enter(ov),
                     None => PendingLayoutOverrideGuard::none(),
                 };
-                (Some(anc), cq, lov)
+                (Some(anc), StaticForwardGuard::none(), cq, lov)
             }
         };
+
+        // Ensure pseudo-element tree slots exist when inherited `*:before:`/`**:after:` pseudos
+        // are active even if the node's own `base_style` declared none.
+        let need_pseudo_slots = cached_rc.as_deref().is_some_and(|c| {
+            c.inflow_pseudos.as_ref().is_some_and(|p| !p.is_empty())
+                || c.abs_pseudos.as_ref().is_some_and(|p| !p.is_empty())
+        });
+        if need_pseudo_slots {
+            while tree.children.len() < 3 {
+                tree.children.push(Tree::empty());
+            }
+        } else if !self.has_pseudo() && tree.children.len() > 1 {
+            tree.children.truncate(1);
+        }
 
         // Split borrow cleanly for static vs dynamic config.
         let Self {
@@ -244,11 +343,15 @@ where
             has_wrapped_scrollable,
         } = self;
         let has_wrapped = *has_wrapped_scrollable;
-        let cfg_ref: &super::IssBoxConfig = match (&*mode, &owned_cfg) {
-            (IssBoxMode::Static(c), None) => c,
-            (_, Some(c)) => c,
+        let cfg_ref: &super::IssBoxConfig = match (&*mode, &cached_rc) {
+            (IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_), None) => {
+                mode.static_cfg().expect("static cfg")
+            }
+            (_, Some(c)) => &c.cfg,
             _ => unreachable!(),
         };
+        let inflow_pseudos = cached_rc.as_deref().and_then(|c| c.inflow_pseudos.as_ref());
+        let abs_pseudos = cached_rc.as_deref().and_then(|c| c.abs_pseudos.as_ref());
 
         let user_resized = tree
             .state
@@ -267,155 +370,192 @@ where
                     child_trees,
                     renderer,
                     lim,
-                    inflow_pseudos.as_ref(),
+                    inflow_pseudos,
                     user_resized,
                 )
             };
 
-        let zoom_opt = cfg_ref.active_zoom();
-        let (snode, outer_size) = if let Some(z) = zoom_opt {
-            if z <= 1e-4 {
-                return layout::Node::new(Size::ZERO);
-            }
-            let inv_z = 1.0 / z;
-            let unzoomed_limits = layout::Limits::new(
-                Size::new(limits.min().width * inv_z, limits.min().height * inv_z),
-                Size::new(limits.max().width * inv_z, limits.max().height * inv_z),
+        let result_node = if cfg_ref.sr_only {
+            // Tailwind CSS v4 `sr-only`: 1x1 clipped box that keeps its child alive in the widget
+            // tree so keyboard Tab traversal (`operate`) and focus/a11y events (`focus:not-sr-only`)
+            // continue working while occupying 1x1 and painting zero pixels.
+            let sr_limits = layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0));
+            let (snode, _) = layout_surface_outer(&mut tree.children, &sr_limits);
+            let outer_size = limits.resolve(
+                Length::Fixed(1.0),
+                Length::Fixed(1.0),
+                Size::new(1.0, 1.0),
             );
-            let (snode, unzoomed_outer) = layout_surface_outer(&mut tree.children, &unzoomed_limits);
-            let pos = snode.bounds().position();
-            let shifted = snode.move_to(Point::new((pos.x * z).round(), (pos.y * z).round()));
-            let zoomed_outer = Size::new(
-                (unzoomed_outer.width * z).round(),
-                (unzoomed_outer.height * z).round(),
-            );
-            (shifted, zoomed_outer)
+            layout::Node::with_children(outer_size, vec![snode])
         } else {
-            match cfg_ref.pos_mode {
-                PosMode::None | PosMode::Sticky => layout_surface_outer(&mut tree.children, limits),
-                PosMode::Relative => {
-                    let ref_size = limits.max();
-                    let (snode, outer_size) = layout_surface_outer(&mut tree.children, limits);
-                    let dx = match (
-                        cfg_ref.pos_left.and_then(|o| o.resolve(ref_size.width)),
-                        cfg_ref.pos_right.and_then(|o| o.resolve(ref_size.width)),
-                    ) {
-                        (Some(l), _) => l,
-                        (None, Some(r)) => -r,
-                        (None, None) => 0.0,
-                    };
-                    let dy = match (
-                        cfg_ref.pos_top.and_then(|o| o.resolve(ref_size.height)),
-                        cfg_ref.pos_bottom.and_then(|o| o.resolve(ref_size.height)),
-                    ) {
-                        (Some(t), _) => t,
-                        (None, Some(b)) => -b,
-                        (None, None) => 0.0,
-                    };
+            let zoom_opt = cfg_ref.active_zoom();
+            if zoom_opt.is_some_and(|z| z <= 1e-4) {
+                layout::Node::new(Size::ZERO)
+            } else {
+                let (snode, outer_size) = if let Some(z) = zoom_opt {
+                    let inv_z = 1.0 / z;
+                    let unzoomed_limits = layout::Limits::new(
+                        Size::new(limits.min().width * inv_z, limits.min().height * inv_z),
+                        Size::new(limits.max().width * inv_z, limits.max().height * inv_z),
+                    );
+                    let (snode, unzoomed_outer) =
+                        layout_surface_outer(&mut tree.children, &unzoomed_limits);
                     let pos = snode.bounds().position();
-                    let shifted = snode.move_to(Point::new(pos.x + dx, pos.y + dy));
-                    (shifted, outer_size)
-                }
-                PosMode::Absolute | PosMode::Fixed => {
-                    let stack_size = limits.max();
-                    let child_hint = Self::box_size_hint(cfg_ref);
-                    let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
-                    let right_px = cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));
-                    let top_px = cfg_ref.pos_top.and_then(|o| o.resolve(stack_size.height));
-                    let bottom_px = cfg_ref.pos_bottom.and_then(|o| o.resolve(stack_size.height));
-
-                    let (min_w, max_w) = match (left_px, right_px) {
-                        (Some(l), Some(r)) => {
-                            let avail = (stack_size.width - l - r).max(0.0);
-                            if matches!(child_hint.width, Length::Fixed(_)) {
-                                (0.0, avail)
-                            } else {
-                                (avail, avail)
-                            }
+                    let shifted =
+                        snode.move_to(Point::new((pos.x * z).round(), (pos.y * z).round()));
+                    let zoomed_outer = Size::new(
+                        (unzoomed_outer.width * z).round(),
+                        (unzoomed_outer.height * z).round(),
+                    );
+                    (shifted, zoomed_outer)
+                } else {
+                    match cfg_ref.pos_mode {
+                        PosMode::None | PosMode::Sticky => {
+                            layout_surface_outer(&mut tree.children, limits)
                         }
-                        _ => (0.0, stack_size.width.max(0.0)),
-                    };
-                    let (min_h, max_h) = match (top_px, bottom_px) {
-                        (Some(t), Some(b)) => {
-                            let avail = (stack_size.height - t - b).max(0.0);
-                            if matches!(child_hint.height, Length::Fixed(_)) {
-                                (0.0, avail)
-                            } else {
-                                (avail, avail)
-                            }
+                        PosMode::Relative => {
+                            let ref_size = limits.max();
+                            let (snode, outer_size) =
+                                layout_surface_outer(&mut tree.children, limits);
+                            let dx = match (
+                                cfg_ref.pos_left.and_then(|o| o.resolve(ref_size.width)),
+                                cfg_ref.pos_right.and_then(|o| o.resolve(ref_size.width)),
+                            ) {
+                                (Some(l), _) => l,
+                                (None, Some(r)) => -r,
+                                (None, None) => 0.0,
+                            };
+                            let dy = match (
+                                cfg_ref.pos_top.and_then(|o| o.resolve(ref_size.height)),
+                                cfg_ref.pos_bottom.and_then(|o| o.resolve(ref_size.height)),
+                            ) {
+                                (Some(t), _) => t,
+                                (None, Some(b)) => -b,
+                                (None, None) => 0.0,
+                            };
+                            let pos = snode.bounds().position();
+                            let shifted = snode.move_to(Point::new(pos.x + dx, pos.y + dy));
+                            (shifted, outer_size)
                         }
-                        _ => (0.0, stack_size.height.max(0.0)),
-                    };
+                        PosMode::Absolute | PosMode::Fixed => {
+                            let stack_size = limits.max();
+                            let child_hint = Self::box_size_hint(cfg_ref);
+                            let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
+                            let right_px =
+                                cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));
+                            let top_px = cfg_ref.pos_top.and_then(|o| o.resolve(stack_size.height));
+                            let bottom_px =
+                                cfg_ref.pos_bottom.and_then(|o| o.resolve(stack_size.height));
 
-                    let child_limits =
-                        layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
-                    let (snode, box_size) = layout_surface_outer(&mut tree.children, &child_limits);
+                            let (min_w, max_w) = match (left_px, right_px) {
+                                (Some(l), Some(r)) => {
+                                    let avail = (stack_size.width - l - r).max(0.0);
+                                    if matches!(child_hint.width, Length::Fixed(_)) {
+                                        (0.0, avail)
+                                    } else {
+                                        (avail, avail)
+                                    }
+                                }
+                                _ => (0.0, stack_size.width.max(0.0)),
+                            };
+                            let (min_h, max_h) = match (top_px, bottom_px) {
+                                (Some(t), Some(b)) => {
+                                    let avail = (stack_size.height - t - b).max(0.0);
+                                    if matches!(child_hint.height, Length::Fixed(_)) {
+                                        (0.0, avail)
+                                    } else {
+                                        (avail, avail)
+                                    }
+                                }
+                                _ => (0.0, stack_size.height.max(0.0)),
+                            };
 
-                    let x = match (left_px, right_px) {
-                        (Some(l), _) => l,
-                        (None, Some(r)) => stack_size.width - r - box_size.width,
-                        (None, None) => 0.0,
-                    };
-                    let y = match (top_px, bottom_px) {
-                        (Some(t), _) => t,
-                        (None, Some(b)) => stack_size.height - b - box_size.height,
-                        (None, None) => 0.0,
-                    };
-                    let pos = snode.bounds().position();
-                    let shifted = snode.move_to(Point::new(pos.x + x, pos.y + y));
-                    (shifted, stack_size)
+                            let child_limits = layout::Limits::new(
+                                Size::new(min_w, min_h),
+                                Size::new(max_w, max_h),
+                            );
+                            let (snode, box_size) =
+                                layout_surface_outer(&mut tree.children, &child_limits);
+
+                            let x = match (left_px, right_px) {
+                                (Some(l), _) => l,
+                                (None, Some(r)) => stack_size.width - r - box_size.width,
+                                (None, None) => 0.0,
+                            };
+                            let y = match (top_px, bottom_px) {
+                                (Some(t), _) => t,
+                                (None, Some(b)) => stack_size.height - b - box_size.height,
+                                (None, None) => 0.0,
+                            };
+                            let pos = snode.bounds().position();
+                            let shifted = snode.move_to(Point::new(pos.x + x, pos.y + y));
+                            (shifted, stack_size)
+                        }
+                    }
+                };
+
+                if let Some(abs) = abs_pseudos {
+                    if !abs.is_empty() && tree.children.len() >= 3 {
+                        let sb = snode.bounds();
+                        let pad_box = Rectangle {
+                            x: sb.x + cfg_ref.border_pad.left,
+                            y: sb.y + cfg_ref.border_pad.top,
+                            width: (sb.width - cfg_ref.border_pad.left - cfg_ref.border_pad.right)
+                                .max(0.0),
+                            height: (sb.height
+                                - cfg_ref.border_pad.top
+                                - cfg_ref.border_pad.bottom)
+                                .max(0.0),
+                        };
+                        let host_pad = [
+                            cfg_ref.user_pad.top,
+                            cfg_ref.user_pad.right,
+                            cfg_ref.user_pad.bottom,
+                            cfg_ref.user_pad.left,
+                        ];
+                        let abs_before_node = if let Some(ref ps) = abs.before {
+                            Self::layout_abs_pseudo(
+                                ps,
+                                abs.rtl,
+                                &mut tree.children[1],
+                                renderer,
+                                pad_box,
+                                host_pad,
+                            )
+                        } else {
+                            layout::Node::new(Size::ZERO)
+                        };
+                        let abs_after_node = if let Some(ref ps) = abs.after {
+                            Self::layout_abs_pseudo(
+                                ps,
+                                abs.rtl,
+                                &mut tree.children[2],
+                                renderer,
+                                pad_box,
+                                host_pad,
+                            )
+                        } else {
+                            layout::Node::new(Size::ZERO)
+                        };
+                        layout::Node::with_children(
+                            outer_size,
+                            vec![snode, abs_before_node, abs_after_node],
+                        )
+                    } else {
+                        layout::Node::with_children(outer_size, vec![snode])
+                    }
+                } else {
+                    layout::Node::with_children(outer_size, vec![snode])
                 }
             }
         };
 
-        if let Some(ref abs) = abs_pseudos {
-            if !abs.is_empty() && tree.children.len() >= 3 {
-                let sb = snode.bounds();
-                let pad_box = Rectangle {
-                    x: sb.x + cfg_ref.border_pad.left,
-                    y: sb.y + cfg_ref.border_pad.top,
-                    width: (sb.width - cfg_ref.border_pad.left - cfg_ref.border_pad.right).max(0.0),
-                    height: (sb.height - cfg_ref.border_pad.top - cfg_ref.border_pad.bottom)
-                        .max(0.0),
-                };
-                let host_pad = [
-                    cfg_ref.user_pad.top,
-                    cfg_ref.user_pad.right,
-                    cfg_ref.user_pad.bottom,
-                    cfg_ref.user_pad.left,
-                ];
-                let abs_before_node = if let Some(ref ps) = abs.before {
-                    Self::layout_abs_pseudo(
-                        ps,
-                        abs.rtl,
-                        &mut tree.children[1],
-                        renderer,
-                        pad_box,
-                        host_pad,
-                    )
-                } else {
-                    layout::Node::new(Size::ZERO)
-                };
-                let abs_after_node = if let Some(ref ps) = abs.after {
-                    Self::layout_abs_pseudo(
-                        ps,
-                        abs.rtl,
-                        &mut tree.children[2],
-                        renderer,
-                        pad_box,
-                        host_pad,
-                    )
-                } else {
-                    layout::Node::new(Size::ZERO)
-                };
-                return layout::Node::with_children(
-                    outer_size,
-                    vec![snode, abs_before_node, abs_after_node],
-                );
-            }
-        }
-
-        layout::Node::with_children(outer_size, vec![snode])
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
+        result_node
     }
 
     fn operate(
@@ -433,31 +573,63 @@ where
         };
         let surface_bounds = surface_layout.bounds();
 
-        let (visible, _anc_guard, _cq_guard) = match &self.mode {
-            IssBoxMode::Static(cfg) => (
-                cfg.visibility == Visibility::Visible,
-                None,
-                ContainerQueryGuard::none(),
-            ),
+        let (visible, _anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    let resolved = self.resolve(tree, None, false, false);
+                    let cfg = resolved.cfg();
+                    if resolved.is_hidden() || cfg.visibility != Visibility::Visible {
+                        return;
+                    }
+                    let has_fwd = !resolved.desc_entries().is_empty()
+                        || !resolved.direct_entries().is_empty();
+                    let anc = has_fwd.then(|| {
+                        AncestorScopeGuard::enter(
+                            iss_core::SelectorMarkers::EMPTY,
+                            resolved.self_states(),
+                            resolved.desc_states(),
+                            Vec::new(),
+                            resolved.desc_attrs().to_vec(),
+                            resolved.desc_entries().to_vec(),
+                            resolved.direct_entries().to_vec(),
+                            cfg.content_is_layout_delegate,
+                            0,
+                        )
+                    });
+                    let fwd = if anc.is_some() {
+                        StaticForwardGuard::none()
+                    } else {
+                        StaticForwardGuard::enter_if_needed(cfg.content_is_layout_delegate)
+                    };
+                    (true, anc, fwd, ContainerQueryGuard::none())
+                } else {
+                    (
+                        self.mode.static_cfg().expect("static cfg").visibility == Visibility::Visible,
+                        None,
+                        StaticForwardGuard::enter_if_needed(false),
+                        ContainerQueryGuard::none(),
+                    )
+                }
+            }
             IssBoxMode::Dynamic(dyn_state) => {
                 let resolved = self.resolve(tree, None, false, false);
-                let cfg = resolved.cfg.as_ref();
-                if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+                let cfg = resolved.cfg();
+                if resolved.is_hidden() || cfg.visibility != Visibility::Visible {
                     return;
                 }
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    resolved.self_states,
-                    resolved.desc_states,
+                    resolved.self_states(),
+                    resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
-                    resolved.desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    resolved.desc_attrs().to_vec(),
+                    resolved.desc_entries().to_vec(),
+                    resolved.direct_entries().to_vec(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
@@ -465,14 +637,14 @@ where
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
                         resolved
-                            .container_name
+                            .container_name()
                             .as_ref()
                             .map(iss_core::InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                (true, Some(anc), cq)
+                (true, Some(anc), StaticForwardGuard::none(), cq)
             }
         };
         if !visible {
@@ -522,9 +694,11 @@ where
         // Inverse-map cursor through active 2D/3D transform & CSS zoom so hover/active hit-testing
         // matches the visually transformed box across both backends.
         let (pre_inv_cursor, pre_shifted_vp) = match &self.mode {
-            IssBoxMode::Static(cfg) => {
-                cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
-            }
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => self
+                .mode
+                .static_cfg()
+                .expect("static cfg")
+                .inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds),
             IssBoxMode::Dynamic(dyn_state) => {
                 dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
             }
@@ -539,10 +713,10 @@ where
             (st.live_hover, st.live_pressed, st.live_focused)
         };
 
-        let static_pe_none = matches!(
-            &self.mode,
-            IssBoxMode::Static(cfg) if cfg.pointer_events == Some(PointerEvents::None)
-        );
+        let static_pe_none = self
+            .mode
+            .static_cfg()
+            .is_some_and(|cfg| cfg.pointer_events == Some(PointerEvents::None));
         let pre_suppressed = static_pe_none || is_pointer_events_suppressed();
         let pre_is_over = !is_cursor_left && !pre_suppressed && pre_inv_cursor.is_over(pre_hit_bounds);
 
@@ -560,63 +734,76 @@ where
             }
         }
 
-        // Resolve config (zero-cost borrow for Static, live evaluation for Dynamic).
-        let (
-            owned_cfg,
-            is_hidden,
-            is_query_container,
-            container_name,
-            self_states,
-            desc_states,
-            desc_attrs,
-            mut pre_transition_target,
-            pre_active_animation,
-        ) = {
-            let resolved = self.resolve(tree, None, false, false);
-            let owned = match resolved.cfg {
-                super::ResolvedCfg::Borrowed(_) => None,
-                super::ResolvedCfg::Owned(c) => Some(c),
-            };
-            (
-                owned,
-                resolved.is_hidden,
-                resolved.is_query_container,
-                resolved.container_name,
-                resolved.self_states,
-                resolved.desc_states,
-                resolved.desc_attrs,
-                resolved.transition_target,
-                resolved.active_animation,
-            )
+        // Resolve config (zero-cost borrow for Static, env-keyed cache for Dynamic).
+        let (cached_rc, pre_base_env_key, mut pre_transition_target, pre_active_animation) = {
+            let mut resolved = self.resolve(tree, None, false, self.has_transition());
+            let base_key = resolved.base_env_key;
+            let tr_target = resolved.transition_target.take();
+            let anim = resolved.active_animation();
+            (resolved.into_cached(), base_key, tr_target, anim)
         };
 
-        let cfg_ref: &super::IssBoxConfig = match (&self.mode, &owned_cfg) {
-            (IssBoxMode::Static(c), None) => c,
-            (_, Some(c)) => c,
+        let is_hidden = cached_rc.as_deref().is_some_and(|c| c.is_hidden);
+        let cfg_ref: &super::IssBoxConfig = match (&self.mode, &cached_rc) {
+            (IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_), None) => {
+                self.mode.static_cfg().expect("static cfg")
+            }
+            (_, Some(c)) => &c.cfg,
             _ => unreachable!(),
         };
+
+        // Keep `st.meta` synchronized on live hover/active/focus redraws so `IssStack` multi-pass
+        // z-index collection and backdrop-filter / mix-blend detection see live `hover:z-*` etc.
+        if self.is_dynamic() {
+            let st = tree.state.downcast_mut::<IssBoxTreeState>();
+            if st.meta.has_position != cfg_ref.meta.has_position
+                || st.meta.z_explicit != cfg_ref.meta.z_explicit
+                || st.meta.z_index != cfg_ref.meta.z_index
+                || st.meta.has_backdrop_filter != cfg_ref.meta.has_backdrop_filter
+                || st.meta.has_mix_blend != cfg_ref.meta.has_mix_blend
+            {
+                st.meta = cfg_ref.meta;
+            }
+        }
+
+        // Enter `PointerEventsGuard` BEFORE inverse-transforming the cursor so a nested
+        // `pointer-events-auto` child inside `pointer-events-none` restores `PE_SAVED_CURSOR`
+        // and applies its own 2D/3D inverse transform to the restored cursor.
+        let (_pe_guard, suppressed, pe_cursor) =
+            if cfg_ref.pointer_events != Some(PointerEvents::None)
+                && !is_pointer_events_suppressed()
+            {
+                (None, false, cursor)
+            } else if cfg_ref.pointer_events.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(cfg_ref.pointer_events, cursor);
+                (Some(g), s, c)
+            } else {
+                (None, true, mouse::Cursor::Unavailable)
+            };
 
         // Reconcile 2D/3D transform, CSS zoom, sticky/fixed scroll clamp, & pointer-events suppression.
         let sticky_shift = cfg_ref.active_sticky_or_fixed_shift(surface_bounds);
         let (base_cursor, base_viewport) = match sticky_shift {
             Some(shift) => (
-                inverse_translate_cursor(cursor, shift),
+                inverse_translate_cursor(pe_cursor, shift),
                 shift_viewport(viewport, shift),
             ),
-            None => (cursor, *viewport),
+            None => (pe_cursor, *viewport),
         };
-        let (tx_cursor, tx_viewport) =
+        let (eff_cursor, tx_viewport) =
             cfg_ref.inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
         let hit_bounds = surface_bounds
             .intersection(&tx_viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+        let is_suppressed_or_hidden =
+            is_hidden || cfg_ref.visibility != Visibility::Visible || suppressed;
 
         // CSS `touch-action` (`#178`): filter disallowed touch pan/pinch & wheel scroll axes.
         if !cfg_ref.touch_action.is_empty()
             && cfg_ref.touch_action != iss_core::TouchAction::AUTO
-            && !suppressed_pre_check(cfg_ref, is_hidden)
+            && !is_suppressed_or_hidden
         {
-            let over_touch = tx_cursor.is_over(hit_bounds)
+            let over_touch = eff_cursor.is_over(hit_bounds)
                 || matches!(
                     event,
                     Event::Touch(
@@ -646,9 +833,11 @@ where
                 .as_deref()
                 .is_some_and(|r| r.dragging);
             match event {
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !suppressed_pre_check(cfg_ref, is_hidden) => {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    if !is_suppressed_or_hidden =>
+                {
                     if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode) {
-                        if let Some(pos) = tx_cursor.position() {
+                        if let Some(pos) = eff_cursor.position() {
                             if grip.contains(pos) {
                                 let st = tree.state.downcast_mut::<IssBoxTreeState>();
                                 let cur_size = st
@@ -670,7 +859,7 @@ where
                     }
                 }
                 Event::Mouse(mouse::Event::CursorMoved { .. }) if is_dragging => {
-                    if let Some(pos) = tx_cursor.position() {
+                    if let Some(pos) = eff_cursor.position() {
                         let st = tree.state.downcast_mut::<IssBoxTreeState>();
                         if let Some(rs) = st.resize_state.as_deref_mut() {
                             let dx = pos.x - rs.grab_origin.x;
@@ -714,56 +903,67 @@ where
             }
         }
 
-        let (_pe_guard, suppressed, eff_cursor) =
-            if cfg_ref.pointer_events != Some(PointerEvents::None)
-                && !is_pointer_events_suppressed()
-            {
-                (None, false, tx_cursor)
-            } else if cfg_ref.pointer_events.is_some() {
-                let (g, s, c) = PointerEventsGuard::enter(cfg_ref.pointer_events, tx_cursor);
-                (Some(g), s, c)
-            } else {
-                (None, true, mouse::Cursor::Unavailable)
-            };
-
         let final_is_over = !is_cursor_left
-            && !is_hidden
-            && cfg_ref.visibility == Visibility::Visible
-            && !suppressed
+            && !is_suppressed_or_hidden
             && eff_cursor.is_over(hit_bounds);
-        {
+        let child_flags = super::read_subtree_flags(&tree.children[0]);
+        let layout_possible = self.has_conditional_layout()
+            || child_flags.has_conditional_layout()
+            || self.is_peer()
+            || crate::selector_ctx::has_active_inherited_ops();
+        let (post_live_hover, post_live_pressed) = {
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.live_hover = final_is_over;
-            if (is_hidden || cfg_ref.visibility != Visibility::Visible || suppressed)
-                && matches!(
-                    event,
-                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                )
-            {
-                st.live_pressed = prev_pressed;
+            if matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            ) {
+                if is_suppressed_or_hidden {
+                    st.live_pressed = prev_pressed;
+                } else if final_is_over {
+                    st.live_pressed = true;
+                }
             }
-            // Request redraw when active/focused flips, or when hover flips on a box that
-            // actually has hover/group/peer/transition effects (avoids idle hover redraw storms!).
-            if (st.live_hover != prev_hover && self.has_hover_effect())
-                || st.live_pressed != prev_pressed
+            // Request redraw (and layout invalidation when conditional layout properties exist)
+            // when active/focused flips, or when hover flips on a box that has hover/active/
+            // group/peer/inherited-hover or `in-hover:` descendant dependencies.
+            let hover_effect = self.has_hover_effect()
+                || crate::selector_ctx::has_active_inherited_hover_ops()
+                || child_flags.has_in_hover_desc();
+            if (st.live_hover != prev_hover && hover_effect)
+                || (st.live_pressed != prev_pressed && hover_effect)
                 || st.live_focused != prev_focused
             {
+                if layout_possible {
+                    shell.invalidate_layout();
+                }
                 shell.request_redraw();
             }
-        }
+            (st.live_hover, st.live_pressed)
+        };
 
         if is_hidden || cfg_ref.visibility != Visibility::Visible {
             if self.has_transition() {
-                let target = if final_is_over != pre_is_over {
-                    self.resolve(tree, None, false, false).transition_target
+                let (target, key) = if final_is_over != pre_is_over {
+                    let mut r = self.resolve(tree, None, false, true);
+                    (r.transition_target.take(), r.base_env_key)
                 } else {
-                    pre_transition_target.take()
+                    (pre_transition_target.take(), pre_base_env_key)
                 };
-                if let Some(t) = target {
-                    let st = tree.state.downcast_mut::<IssBoxTreeState>();
-                    if st.reconcile_transition(*t, redraw_now) {
-                        shell.request_redraw();
+                let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                let was_active = st.transition.as_deref().is_some_and(|t| t.active.is_some());
+                let ticked = if let Some(t) = target {
+                    st.reconcile_transition(*t, key, redraw_now)
+                } else {
+                    st.advance_active_transition(redraw_now)
+                };
+                if ticked {
+                    if layout_possible {
+                        shell.invalidate_layout();
                     }
+                    shell.request_redraw();
+                } else if was_active && redraw_now.is_some() && layout_possible {
+                    shell.invalidate_layout();
                 }
             }
             if self.has_animation() {
@@ -776,18 +976,32 @@ where
             && !subtree_has_pointer_events_auto(&tree.children[0])
         {
             if self.has_transition() || self.has_animation() {
-                let (target, active_anim) = if final_is_over != pre_is_over {
-                    let r = self.resolve(tree, None, false, false);
-                    (r.transition_target, r.active_animation)
+                let (target, key, active_anim) = if final_is_over != pre_is_over {
+                    let mut r = self.resolve(tree, None, false, self.has_transition());
+                    (r.transition_target.take(), r.base_env_key, r.active_animation())
                 } else {
-                    (pre_transition_target.take(), pre_active_animation)
+                    (
+                        pre_transition_target.take(),
+                        pre_base_env_key,
+                        pre_active_animation,
+                    )
                 };
                 let st = tree.state.downcast_mut::<IssBoxTreeState>();
                 if self.has_transition() {
-                    if let Some(t) = target {
-                        if st.reconcile_transition(*t, redraw_now) {
-                            shell.request_redraw();
+                    let was_active =
+                        st.transition.as_deref().is_some_and(|t| t.active.is_some());
+                    let ticked = if let Some(t) = target {
+                        st.reconcile_transition(*t, key, redraw_now)
+                    } else {
+                        st.advance_active_transition(redraw_now)
+                    };
+                    if ticked {
+                        if layout_possible {
+                            shell.invalidate_layout();
                         }
+                        shell.request_redraw();
+                    } else if was_active && redraw_now.is_some() && layout_possible {
+                        shell.invalidate_layout();
                     }
                 }
                 if self.has_animation() && st.reconcile_animation(active_anim, redraw_now) {
@@ -797,34 +1011,103 @@ where
             return;
         }
 
-        let (_anc_guard, _cq_guard) = match &self.mode {
-            IssBoxMode::Static(_) => (None, ContainerQueryGuard::none()),
+        let (_anc_guard, _obs_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                if let Some(cached) = cached_rc.as_deref() {
+                    let h_states = if child_flags.has_in_hover_desc() {
+                        cached
+                            .self_states
+                            .union(static_hover_states(post_live_hover, post_live_pressed))
+                    } else {
+                        cached.self_states
+                    };
+                    let has_fwd = !cached.desc_entries.is_empty()
+                        || !cached.direct_entries.is_empty()
+                        || !h_states.is_empty();
+                    let anc = has_fwd.then(|| {
+                        AncestorScopeGuard::enter(
+                            iss_core::SelectorMarkers::EMPTY,
+                            h_states,
+                            cached.desc_states,
+                            Vec::new(),
+                            cached.desc_attrs.clone(),
+                            cached.desc_entries.clone(),
+                            cached.direct_entries.clone(),
+                            cached.cfg.content_is_layout_delegate,
+                            0,
+                        )
+                    });
+                    let fwd = if anc.is_some() {
+                        StaticForwardGuard::none()
+                    } else {
+                        StaticForwardGuard::enter_if_needed(cached.cfg.content_is_layout_delegate)
+                    };
+                    (
+                        anc,
+                        DescendantHoverObserverGuard::enter(false),
+                        fwd,
+                        ContainerQueryGuard::none(),
+                    )
+                } else {
+                    let h_states = if child_flags.has_in_hover_desc() {
+                        static_hover_states(post_live_hover, post_live_pressed)
+                    } else {
+                        iss_core::NodeStateFlags::NONE
+                    };
+                    let anc = (!h_states.is_empty()).then(|| {
+                        AncestorScopeGuard::enter(
+                            iss_core::SelectorMarkers::EMPTY,
+                            h_states,
+                            iss_core::NodeStateFlags::NONE,
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            false,
+                            0,
+                        )
+                    });
+                    let fwd = if anc.is_some() {
+                        StaticForwardGuard::none()
+                    } else {
+                        StaticForwardGuard::enter_if_needed(false)
+                    };
+                    (
+                        anc,
+                        DescendantHoverObserverGuard::enter(false),
+                        fwd,
+                        ContainerQueryGuard::none(),
+                    )
+                }
+            }
             IssBoxMode::Dynamic(dyn_state) => {
+                let cached = cached_rc.as_deref().expect("dynamic mode has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    self_states,
-                    desc_states,
+                    cached.self_states,
+                    cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
-                    desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    cached.desc_attrs.clone(),
+                    cached.desc_entries.clone(),
+                    cached.direct_entries.clone(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if is_query_container {
+                let obs = DescendantHoverObserverGuard::enter(dyn_state.has_has_selector);
+                let cq = if cached.is_query_container {
                     let insets = cfg_ref.border_pad.left
                         + cfg_ref.border_pad.right
                         + cfg_ref.user_pad.left
                         + cfg_ref.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        container_name.as_ref().map(iss_core::InlineStr::as_str),
+                        cached.container_name.as_ref().map(iss_core::InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                (Some(anc), cq)
+                (Some(anc), obs, StaticForwardGuard::none(), cq)
             }
         };
 
@@ -916,6 +1199,9 @@ where
                 is_layout_delegate,
             );
             if focus_changed {
+                if layout_possible {
+                    shell.invalidate_layout();
+                }
                 shell.request_redraw();
             }
         }
@@ -923,18 +1209,57 @@ where
         // Reconcile live CSS `transition-*` and `animate-*` AFTER child update so self
         // hover/active/focus, child focus, and `motion-reduce:animate-none` drive smooth frames
         // on `RedrawRequested(now)` while dropping to `0%` idle CPU (`RedrawRequest::Wait`) at rest.
+        // When `post_env_key == pre_base_env_key`, skip the redundant second `self.resolve()`!
         if self.has_transition() || self.has_animation() {
-            let post = self.resolve(tree, None, false, false);
-            let st = tree.state.downcast_mut::<IssBoxTreeState>();
-            if self.has_transition() {
-                if let Some(t) = post.transition_target.or(pre_transition_target) {
-                    if st.reconcile_transition(*t, redraw_now) {
+            let post_env_key = self.compute_base_env_key(tree);
+            if post_env_key == pre_base_env_key {
+                let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                if self.has_transition() {
+                    let was_active =
+                        st.transition.as_deref().is_some_and(|t| t.active.is_some());
+                    let ticked = if let Some(t) = pre_transition_target {
+                        st.reconcile_transition(*t, pre_base_env_key, redraw_now)
+                    } else {
+                        st.advance_active_transition(redraw_now)
+                    };
+                    if ticked {
+                        if layout_possible {
+                            shell.invalidate_layout();
+                        }
                         shell.request_redraw();
+                    } else if was_active && redraw_now.is_some() && layout_possible {
+                        shell.invalidate_layout();
                     }
                 }
-            }
-            if self.has_animation() && st.reconcile_animation(post.active_animation, redraw_now) {
-                shell.request_redraw();
+                if self.has_animation() && st.reconcile_animation(pre_active_animation, redraw_now)
+                {
+                    shell.request_redraw();
+                }
+            } else {
+                let mut post = self.resolve(tree, None, false, self.has_transition());
+                let post_anim = post.active_animation();
+                let post_target = post.transition_target.take();
+                let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                if self.has_transition() {
+                    let was_active =
+                        st.transition.as_deref().is_some_and(|t| t.active.is_some());
+                    let ticked = if let Some(t) = post_target {
+                        st.reconcile_transition(*t, post_env_key, redraw_now)
+                    } else {
+                        st.advance_active_transition(redraw_now)
+                    };
+                    if ticked {
+                        if layout_possible {
+                            shell.invalidate_layout();
+                        }
+                        shell.request_redraw();
+                    } else if was_active && redraw_now.is_some() && layout_possible {
+                        shell.invalidate_layout();
+                    }
+                }
+                if self.has_animation() && st.reconcile_animation(post_anim, redraw_now) {
+                    shell.request_redraw();
+                }
             }
         }
 
@@ -977,9 +1302,11 @@ where
 
         // Inverse-transform cursor through active 2D/3D transform & CSS zoom BEFORE live hover evaluation.
         let (pre_inv_cursor, pre_shifted_vp) = match &self.mode {
-            IssBoxMode::Static(cfg) => {
-                cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
-            }
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => self
+                .mode
+                .static_cfg()
+                .expect("static cfg")
+                .inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds),
             IssBoxMode::Dynamic(dyn_state) => {
                 dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
             }
@@ -990,38 +1317,97 @@ where
         let cursor_over = !is_pointer_events_suppressed() && pre_inv_cursor.is_over(pre_hit_bounds);
 
         // Single resolve pass using live `cursor_over` directly (never OR'ing stale `live_hover`).
-        let resolved = self.resolve(tree, Some(cursor_over), false, true);
-        let cfg = resolved.cfg.as_ref();
-        if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+        let mut resolved = self.resolve(tree, Some(cursor_over), true, false);
+        if resolved.is_hidden() {
             return;
         }
-
-        let sticky_shift = cfg.active_sticky_or_fixed_shift(surface_bounds);
+        let (_pe_guard, pe_suppressed, pe_cursor) = {
+            let pe = resolved.cfg().pointer_events;
+            if pe != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
+                (None, false, cursor)
+            } else if pe.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(pe, cursor);
+                (Some(g), s, c)
+            } else {
+                (None, true, mouse::Cursor::Unavailable)
+            }
+        };
+        let sticky_shift = resolved.cfg().active_sticky_or_fixed_shift(surface_bounds);
         let (eff_cursor, hit_vp) = match sticky_shift {
-            Some(shift) => cfg.inverse_map_cursor_and_viewport(
-                inverse_translate_cursor(cursor, shift),
+            Some(shift) => resolved.cfg().inverse_map_cursor_and_viewport(
+                inverse_translate_cursor(pe_cursor, shift),
                 &shift_viewport(viewport, shift),
                 surface_bounds,
             ),
-            None => cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds),
+            None => resolved
+                .cfg()
+                .inverse_map_cursor_and_viewport(pe_cursor, viewport, surface_bounds),
         };
+        let eff_cursor_over = !pe_suppressed
+            && surface_bounds
+                .intersection(&hit_vp)
+                .is_some_and(|hb| eff_cursor.is_over(hb));
+        if eff_cursor_over != cursor_over
+            && (self.is_dynamic() || crate::selector_ctx::has_active_inherited_ops())
+        {
+            resolved = self.resolve(tree, Some(eff_cursor_over), true, false);
+        }
+        let cfg = resolved.cfg();
+        if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
+            return;
+        }
 
-        let (_anc_guard, _cq_guard, _suppress_guard) = match &self.mode {
-            IssBoxMode::Static(_) => (None, ContainerQueryGuard::none(), None),
+        let (_anc_guard, _fwd_guard, _cq_guard, _suppress_guard) = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let child_has_in_hover = tree
+                    .children
+                    .first()
+                    .is_some_and(|c| super::read_subtree_flags(c).has_in_hover_desc());
+                let live_pressed = tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
+                let h_states = if child_has_in_hover {
+                    resolved
+                        .self_states()
+                        .union(static_hover_states(eff_cursor_over, live_pressed))
+                } else {
+                    resolved.self_states()
+                };
+                let has_fwd = !resolved.desc_entries().is_empty()
+                    || !resolved.direct_entries().is_empty()
+                    || !h_states.is_empty();
+                let anc = has_fwd.then(|| {
+                    AncestorScopeGuard::enter(
+                        iss_core::SelectorMarkers::EMPTY,
+                        h_states,
+                        resolved.desc_states(),
+                        Vec::new(),
+                        resolved.desc_attrs().to_vec(),
+                        resolved.desc_entries().to_vec(),
+                        resolved.direct_entries().to_vec(),
+                        cfg.content_is_layout_delegate,
+                        0,
+                    )
+                });
+                let fwd = if anc.is_some() {
+                    StaticForwardGuard::none()
+                } else {
+                    StaticForwardGuard::enter_if_needed(cfg.content_is_layout_delegate)
+                };
+                (anc, fwd, ContainerQueryGuard::none(), None)
+            }
             IssBoxMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    resolved.self_states,
-                    resolved.desc_states,
+                    resolved.self_states(),
+                    resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
-                    resolved.desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    resolved.desc_attrs().to_vec(),
+                    resolved.desc_entries().to_vec(),
+                    resolved.direct_entries().to_vec(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
@@ -1029,7 +1415,7 @@ where
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
                         resolved
-                            .container_name
+                            .container_name()
                             .as_ref()
                             .map(iss_core::InlineStr::as_str),
                     )
@@ -1037,19 +1423,19 @@ where
                     ContainerQueryGuard::none()
                 };
                 let sup = resolved
-                    .suppress_native_child
+                    .suppress_native_child()
                     .then(|| SuppressNativeChildSurfaceGuard::enter(true));
-                (Some(anc), cq, sup)
+                (Some(anc), StaticForwardGuard::none(), cq, sup)
             }
         };
 
         let Some(child_tree) = tree.children.first() else {
             return;
         };
-        let inflow = resolved.inflow_pseudos.as_ref();
+        let inflow = resolved.inflow_pseudos();
 
         // Negative z-index absolute pseudos behind host.
-        if let Some(ref abs) = resolved.abs_pseudos {
+        if let Some(abs) = resolved.abs_pseudos() {
             Self::draw_abs_pseudos_behind(
                 abs,
                 tree,
@@ -1099,7 +1485,7 @@ where
                         viewport,
                     );
                 }
-                if let Some(ref abs) = resolved.abs_pseudos {
+                if let Some(abs) = resolved.abs_pseudos() {
                     Self::draw_abs_pseudos_above(
                         cfg,
                         abs,
@@ -1151,7 +1537,7 @@ where
                         viewport,
                     );
                 }
-                if let Some(ref abs) = resolved.abs_pseudos {
+                if let Some(abs) = resolved.abs_pseudos() {
                     Self::draw_abs_pseudos_above(
                         cfg,
                         abs,
@@ -1180,6 +1566,8 @@ where
                         if let Some(clip_bounds) =
                             Self::axis_clip_bounds(cfg, surface_bounds, viewport)
                         {
+                            #[cfg(feature = "wgpu")]
+                            let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
                             renderer.with_layer(clip_bounds, |renderer| {
                                 self.content.as_widget().draw(
                                     child_tree,
@@ -1245,7 +1633,7 @@ where
         }
 
         // Non-negative z-index absolute pseudos above host.
-        if let Some(ref abs) = resolved.abs_pseudos {
+        if let Some(abs) = resolved.abs_pseudos() {
             Self::draw_abs_pseudos_above(
                 cfg,
                 abs,
@@ -1279,9 +1667,11 @@ where
         let surface_bounds = surface_layout.bounds();
 
         let (pre_inv_cursor, pre_shifted_vp) = match &self.mode {
-            IssBoxMode::Static(cfg) => {
-                cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
-            }
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => self
+                .mode
+                .static_cfg()
+                .expect("static cfg")
+                .inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds),
             IssBoxMode::Dynamic(dyn_state) => {
                 dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
             }
@@ -1291,22 +1681,45 @@ where
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
         let cursor_over = !is_pointer_events_suppressed() && pre_inv_cursor.is_over(pre_hit_bounds);
 
-        let resolved = self.resolve(tree, Some(cursor_over), false, false);
-        let cfg = resolved.cfg.as_ref();
-        if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+        let mut resolved = self.resolve(tree, Some(cursor_over), false, false);
+        if resolved.is_hidden() {
             return mouse::Interaction::None;
         }
-
-        let sticky_shift = cfg.active_sticky_or_fixed_shift(surface_bounds);
+        let (_pe_guard, suppressed, pe_cursor) = {
+            let pe = resolved.cfg().pointer_events;
+            if pe != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
+                (None, false, cursor)
+            } else if pe.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(pe, cursor);
+                (Some(g), s, c)
+            } else {
+                (None, true, mouse::Cursor::Unavailable)
+            }
+        };
+        let sticky_shift = resolved.cfg().active_sticky_or_fixed_shift(surface_bounds);
         let (base_cursor, base_viewport) = match sticky_shift {
             Some(shift) => (
-                inverse_translate_cursor(cursor, shift),
+                inverse_translate_cursor(pe_cursor, shift),
                 shift_viewport(viewport, shift),
             ),
-            None => (cursor, *viewport),
+            None => (pe_cursor, *viewport),
         };
-        let (tx_cursor, tx_viewport) =
-            cfg.inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
+        let (eff_cursor, tx_viewport) = resolved
+            .cfg()
+            .inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
+        let eff_cursor_over = !suppressed
+            && surface_bounds
+                .intersection(&tx_viewport)
+                .is_some_and(|hb| eff_cursor.is_over(hb));
+        if eff_cursor_over != cursor_over
+            && (self.is_dynamic() || crate::selector_ctx::has_active_inherited_ops())
+        {
+            resolved = self.resolve(tree, Some(eff_cursor_over), false, false);
+        }
+        let cfg = resolved.cfg();
+        if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
+            return mouse::Interaction::None;
+        }
 
         if let Some(resize_mode) = cfg.resize.filter(|&r| r != Resize::None) {
             let is_dragging = tree
@@ -1319,7 +1732,7 @@ where
                 return IssBoxConfig::resize_interaction(resize_mode);
             }
             if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode) {
-                if let Some(pos) = tx_cursor.position() {
+                if let Some(pos) = eff_cursor.position() {
                     if grip.contains(pos) {
                         return IssBoxConfig::resize_interaction(resize_mode);
                     }
@@ -1327,35 +1740,61 @@ where
             }
         }
 
-        let (_pe_guard, suppressed, eff_cursor) =
-            if cfg.pointer_events != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
-                (None, false, tx_cursor)
-            } else if cfg.pointer_events.is_some() {
-                let (g, s, c) = PointerEventsGuard::enter(cfg.pointer_events, tx_cursor);
-                (Some(g), s, c)
-            } else {
-                (None, true, mouse::Cursor::Unavailable)
-            };
         if suppressed && !subtree_has_pointer_events_auto(&tree.children[0]) {
             return mouse::Interaction::None;
         }
 
-        let (_anc_guard, _cq_guard) = match &self.mode {
-            IssBoxMode::Static(_) => (None, ContainerQueryGuard::none()),
+        let (_anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let child_has_in_hover = tree
+                    .children
+                    .first()
+                    .is_some_and(|c| super::read_subtree_flags(c).has_in_hover_desc());
+                let live_pressed = tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
+                let h_states = if child_has_in_hover {
+                    resolved
+                        .self_states()
+                        .union(static_hover_states(eff_cursor_over, live_pressed))
+                } else {
+                    resolved.self_states()
+                };
+                let has_fwd = !resolved.desc_entries().is_empty()
+                    || !resolved.direct_entries().is_empty()
+                    || !h_states.is_empty();
+                let anc = has_fwd.then(|| {
+                    AncestorScopeGuard::enter(
+                        iss_core::SelectorMarkers::EMPTY,
+                        h_states,
+                        resolved.desc_states(),
+                        Vec::new(),
+                        resolved.desc_attrs().to_vec(),
+                        resolved.desc_entries().to_vec(),
+                        resolved.direct_entries().to_vec(),
+                        cfg.content_is_layout_delegate,
+                        0,
+                    )
+                });
+                let fwd = if anc.is_some() {
+                    StaticForwardGuard::none()
+                } else {
+                    StaticForwardGuard::enter_if_needed(cfg.content_is_layout_delegate)
+                };
+                (anc, fwd, ContainerQueryGuard::none())
+            }
             IssBoxMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
                     *sref.selector_markers(),
-                    resolved.self_states,
-                    resolved.desc_states,
+                    resolved.self_states(),
+                    resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
-                    resolved.desc_attrs,
-                    sref.descendant_entries(),
-                    sref.direct_child_entries(),
+                    resolved.desc_attrs().to_vec(),
+                    resolved.desc_entries().to_vec(),
+                    resolved.direct_entries().to_vec(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
@@ -1363,14 +1802,14 @@ where
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
                         resolved
-                            .container_name
+                            .container_name()
                             .as_ref()
                             .map(iss_core::InlineStr::as_str),
                     )
                 } else {
                     ContainerQueryGuard::none()
                 };
-                (Some(anc), cq)
+                (Some(anc), StaticForwardGuard::none(), cq)
             }
         };
 
@@ -1380,8 +1819,9 @@ where
         } else {
             tx_viewport
         };
+        let prev_explicit = crate::surface::replace_child_cursor_explicit(false);
         let _persp_guard = cfg.push_child_perspective(surface_bounds);
-        let child_interaction = self.content.as_widget().mouse_interaction(
+        let mut child_interaction = self.content.as_widget().mouse_interaction(
             &tree.children[0],
             content_layout,
             eff_cursor,
@@ -1389,12 +1829,14 @@ where
             renderer,
         );
         drop(_persp_guard);
-        if child_interaction != mouse::Interaction::None {
-            if cfg.user_select == Some(UserSelect::None)
-                && child_interaction == mouse::Interaction::Text
-            {
-                return mouse::Interaction::None;
-            }
+        let child_explicit = crate::surface::replace_child_cursor_explicit(prev_explicit);
+        if cfg.user_select == Some(UserSelect::None)
+            && child_interaction == mouse::Interaction::Text
+        {
+            child_interaction = mouse::Interaction::None;
+        }
+        if child_interaction != mouse::Interaction::None && child_explicit {
+            crate::surface::report_cursor_explicit();
             return child_interaction;
         }
         if !suppressed {
@@ -1402,13 +1844,20 @@ where
                 .intersection(&tx_viewport)
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
             if eff_cursor.is_over(hit_bounds) {
-                if let Some(hc) = cfg.hover_cursor() {
-                    return cursor_with_custom_to_iced_interaction(hc, None);
-                }
                 if let Some(cur) = cfg.cursor {
-                    return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
+                    if cur != iss_core::Cursor::Auto {
+                        crate::surface::report_cursor_explicit();
+                        return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
+                    }
+                    if child_interaction != mouse::Interaction::None {
+                        crate::surface::report_cursor_explicit();
+                        return child_interaction;
+                    }
                 }
             }
+        }
+        if child_interaction != mouse::Interaction::None {
+            return child_interaction;
         }
         mouse::Interaction::None
     }
@@ -1426,38 +1875,59 @@ where
         let surface_bounds = surface_layout.bounds();
 
         let (visible, tx_shift, overlay_scope) = match &self.mode {
-            IssBoxMode::Static(cfg) => (
-                cfg.visibility == Visibility::Visible,
-                cfg.pure_2d_translation(surface_bounds),
-                None,
-            ),
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    let resolved = self.resolve(tree, None, false, false);
+                    let cfg = resolved.cfg();
+                    (
+                        !resolved.is_hidden()
+                            && !cfg.sr_only
+                            && cfg.visibility == Visibility::Visible,
+                        cfg.pure_2d_translation(surface_bounds),
+                        None,
+                    )
+                } else {
+                    let cfg = self.mode.static_cfg().expect("static cfg");
+                    (
+                        !cfg.sr_only && cfg.visibility == Visibility::Visible,
+                        cfg.pure_2d_translation(surface_bounds),
+                        None,
+                    )
+                }
+            }
             IssBoxMode::Dynamic(dyn_state) => {
                 let resolved = self.resolve(tree, None, false, false);
-                let cfg = resolved.cfg.as_ref();
-                if resolved.is_hidden || cfg.visibility != Visibility::Visible {
+                let cfg = resolved.cfg();
+                if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
                     return None;
                 }
                 let tx = cfg.pure_2d_translation(surface_bounds);
                 let sref = dyn_state.base_style.as_style_ref();
                 let markers = *sref.selector_markers();
-                let desc_ops = sref.descendant_entries();
-                let direct_ops = sref.direct_child_entries();
+                let self_states = resolved.self_states();
+                let desc_states = resolved.desc_states();
+                let desc_attrs = resolved.desc_attrs().to_vec();
+                let desc_ops = resolved.desc_entries().to_vec();
+                let direct_ops = resolved.direct_entries().to_vec();
                 let self_attrs = dyn_state.forced_state.attrs().to_vec();
                 let theme_scope_raw = dyn_state.forced_state.theme_scope_raw();
-                let cq = if resolved.is_query_container {
+                let cq = if resolved.is_query_container() {
                     let insets = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
-                    Some(((surface_bounds.width - insets).max(0.0), resolved.container_name))
+                    Some((
+                        (surface_bounds.width - insets).max(0.0),
+                        resolved.container_name(),
+                    ))
                 } else {
                     None
                 };
                 let needs_scope = !markers.is_empty()
-                    || !resolved.self_states.is_empty()
-                    || !resolved.desc_states.is_empty()
+                    || !self_states.is_empty()
+                    || !desc_states.is_empty()
                     || !self_attrs.is_empty()
-                    || !resolved.desc_attrs.is_empty()
+                    || !desc_attrs.is_empty()
                     || !desc_ops.is_empty()
                     || !direct_ops.is_empty()
                     || theme_scope_raw != 0
@@ -1465,10 +1935,10 @@ where
                 let scope = needs_scope.then(|| {
                     OverlayScope::Ancestor(Box::new(crate::theme_scope::AncestorOverlayScope {
                         markers,
-                        self_states: resolved.self_states,
-                        desc_states: resolved.desc_states,
+                        self_states,
+                        desc_states,
                         self_attrs,
-                        desc_attrs: resolved.desc_attrs,
+                        desc_attrs,
                         descendant_ops: desc_ops,
                         direct_ops,
                         content_is_layout_delegate: dyn_state.content_is_layout_delegate,

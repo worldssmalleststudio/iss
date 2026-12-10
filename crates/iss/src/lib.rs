@@ -44,7 +44,7 @@ mod effects;
 mod filters;
 mod flex_grid;
 #[cfg(feature = "wgpu")]
-pub mod gpu;
+pub(crate) mod gpu;
 mod interactivity;
 mod iss_box;
 mod layout_m5;
@@ -97,7 +97,8 @@ pub use crate::selector_ctx::{
 };
 pub use crate::surface::{
     flex_col_tw, flex_col_tw_state, flex_grid_tw, flex_grid_tw_state, flex_row_tw,
-    flex_row_tw_state, surface_tw, surface_tw_state, IssSurface,
+    flex_row_tw_state, paint_surface, report_cursor_explicit, surface_padding, surface_tw,
+    surface_tw_state, IssSurface,
 };
 pub use crate::svg::{
     svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
@@ -134,19 +135,20 @@ pub use iss_core as __private_core;
 pub mod ir {
     pub use iss_core::{
         compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
-        format_selector_css, format_selector_css_with_theme_mode, ColdBackground,
+        format_selector_css, format_selector_css_with_theme_mode, CascadeKey, ColdBackground,
         ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity,
-        ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings, ColdTransforms, ColdTypoStorage,
-        ColdTypoWithStrings, ColdTypography, CompactGridTrack, CompactShadow, CompiledStyle,
-        ExtendedVariantEntry, HotStyle, InlineStr, OwnedExtendedVariants, StaticCold,
-        StaticExtendedVariants, StaticTypo, StyleFlags, StyleOp, TextStrSlot, VariantEntry,
-        VariantStorage, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+        ColdLayout, ColdMotionSvg, ColdPresentMask, ColdStorage, ColdTextStrings, ColdTransforms,
+        ColdTypoStorage, ColdTypoWithStrings, ColdTypography, CompactGridTrack, CompactShadow,
+        CompiledStyle, Decl, DeclStorage, EvalCtx, ExtendedVariantEntry, HotStyle, InheritedDecl,
+        InlineStr, OwnedDeclSet, PropertyOrder, StaticCold, StaticDeclBundle, StaticTypo,
+        StyleFlags, StyleOp, StyleOpMeta, TextStrSlot, ThemeVarPayload, VariantEntry,
+        DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
     };
 }
 
 pub use iss_core::{
     palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf, AnPlusB,
-    AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, Axes, BackfaceVisibility,
+    AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, AuthoredCorners, Axes, BackfaceVisibility,
     BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
     BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
     BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
@@ -162,7 +164,7 @@ pub use iss_core::{
     MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags,
     ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
     OverscrollBehavior, ParseError, PointerEvents, Position, PseudoElement, Px, RadialExtent,
-    RadialShape, Resize, ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    RadialShape, Resize, ResolvedCorners, ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
     ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
     SelectorAtom, SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset,
     Sides, SimpleState, StateStyle, StepPosition, StyleRef, SvgPaint, TableLayout, TextAlign,
@@ -173,7 +175,19 @@ pub use iss_core::{
     TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign,
     ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
 };
-pub use iss_macros::tw;
+#[doc(hidden)]
+pub use iss_macros::__private_tw;
+
+/// Parses Tailwind CSS v4 utility classes at compile time and returns a `Copy` [`TwStyle`] handle.
+///
+/// The base cascade is pre-folded into a static `.rodata` `CompiledStyle` item. Any unknown class
+/// or invalid modifier fails at compile time with a typo or v3-to-v4 migration hint.
+#[macro_export]
+macro_rules! tw {
+    ($($tt:tt)*) => {
+        $crate::__private_tw!($crate; $($tt)*)
+    };
+}
 
 /// Ergonomic `tailwind-merge` style composition macro (`cn![base, cond.then(|| ...), override_tw]`).
 ///
@@ -191,7 +205,7 @@ pub use iss_macros::tw;
 ///     None::<iss::TwStyle>,
 /// ];
 /// assert_eq!(merged.as_style_ref().resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
-/// assert_eq!(merged.as_style_ref().resolved_border_radius(), [0.0, 0.0, 12.0, 12.0]);
+/// assert_eq!(merged.as_style_ref().authored_border_radius(), iss::AuthoredCorners::from_px([0.0, 0.0, 12.0, 12.0]));
 /// ```
 #[macro_export]
 macro_rules! cn {
@@ -310,9 +324,26 @@ pub use widgets::{
 };
 pub(crate) use widgets::wrap_in_styled_container;
 
-/// Internal differential-testing hooks for `iss-parity` (not part of the public API).
+/// Internal differential-testing and GPU invariant hooks (not part of the public API).
 #[doc(hidden)]
 pub mod __testing {
+    #[cfg(feature = "wgpu")]
+    pub type WgpuRenderer = iced_wgpu::Renderer;
+    #[cfg(feature = "wgpu")]
+    pub mod gpu {
+        pub use crate::gpu::{
+            bucket_dim, bytes_per_pixel, current_active_gpu_context, downcast_wgpu_mut,
+            draw_gpu_blit_rgba, draw_gpu_filter_chain_region, draw_gpu_solid_sdf,
+            draw_gpu_transform_warp, gpu_perf_stats, has_active_gpu_backdrop, is_wgpu_renderer,
+            physical_size, reset_gpu_perf_stats, wgpu, BlitMode, BlitUniforms,
+            ColorFilterUniforms, GaussianBlurUniforms, GpuPerfStats, GpuPixelSource,
+            IssGpuPipeline, IssGpuPrimitive, MaskCompositeUniforms, MixBlendUniforms,
+            PoolAccounting, TransformUniforms, TransformWarpUniforms, BLIT_SDF_WGSL,
+            COLOR_FILTER_WGSL, DEFAULT_MAX_IDLE_FRAMES, DEFAULT_MAX_VRAM_BYTES,
+            GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TEXTURE_BUCKET_QUANTUM,
+            TRANSFORM_WARP_WGSL,
+        };
+    }
     pub use crate::typography::{
         iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count,
     };
@@ -389,6 +420,20 @@ impl<'a> IntoIss<'a> for String {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
         self.as_str().into_iss()
+    }
+}
+
+impl<'a> IntoIss<'a> for &String {
+    #[inline]
+    fn into_iss(self) -> StyleRef<'a> {
+        self.as_str().into_iss()
+    }
+}
+
+impl<'a> IntoIss<'a> for std::borrow::Cow<'_, str> {
+    #[inline]
+    fn into_iss(self) -> StyleRef<'a> {
+        self.as_ref().into_iss()
     }
 }
 
@@ -629,9 +674,23 @@ pub fn to_iced_color(c: IssColor) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0)
 }
 
-/// Converts per-corner radii `[top_left, top_right, bottom_right, bottom_left]` into [`Radius`].
+/// Converts an [`iced::Color`] into an [`IssColor`].
 #[inline]
-pub fn to_iced_radius(r: [f32; 4]) -> Radius {
+pub fn from_iced_color(c: Color) -> IssColor {
+    #[inline]
+    fn ch(v: f32) -> u8 {
+        if v.is_finite() {
+            (v.clamp(0.0, 1.0) * 255.0).round() as u8
+        } else {
+            0
+        }
+    }
+    IssColor::rgba(ch(c.r), ch(c.g), ch(c.b), ch(c.a))
+}
+
+/// Converts resolved per-corner pixel radii into [`Radius`].
+#[inline]
+pub fn to_iced_radius(r: ResolvedCorners) -> Radius {
     corners_to_radius(r)
 }
 

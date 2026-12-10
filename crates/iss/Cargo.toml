@@ -11,11 +11,19 @@ readme = "../../README.md"
 description = "ISS (Iced Style Sheet): One canonical Tailwind CSS v4 styling engine for Iced 0.14"
 keywords = ["iced", "tailwind", "css", "ui", "gui"]
 categories = ["gui", "rendering"]
+autoexamples = false
+exclude = [
+    "tests/repo_hygiene.rs",
+    "tests/wgpu_invariants.rs",
+    "tests/orthogonal_invariants.rs",
+    "tests/perf_bench.rs",
+]
 
 [features]
 default = ["wgpu", "tiny-skia"]
 wgpu = ["iced/wgpu", "dep:iced_wgpu", "dep:iced_graphics"]
 tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:tiny-skia"]
+web-colors = ["iced/web-colors", "iced_wgpu?/web-colors", "iced_graphics?/web-colors"]
 
 [dependencies]
 iss-core = { version = "0.2.0", path = "../iss-core" }
@@ -27,5 +35,20 @@ iced_graphics = { version = "0.14", optional = true }
 tiny-skia = { version = "0.11", optional = true }
 png = "0.17"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 iced = { version = "0.14", default-features = false, features = ["thread-pool", "x11", "wayland"] }
+
+[[example]]
+name = "card_glass"
+path = "examples/card_glass.rs"
+required-features = ["wgpu"]
+
+[[example]]
+name = "typed_builders"
+path = "examples/typed_builders.rs"
+required-features = ["wgpu"]
+
+[[example]]
+name = "v03_eye_test"
+path = "examples/v03_eye_test.rs"
+required-features = ["wgpu"]

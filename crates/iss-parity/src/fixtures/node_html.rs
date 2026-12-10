@@ -1,72 +1,227 @@
-//! HTML document and inline CSS serialization for [`ParityNode`] reference Chromium rendering.
+//! Real Tailwind CSS v4 HTML document serialization for [`ParityNode`] Chromium reference rendering.
+//!
+//! Emits honest semantic HTML with real `class="..."` attributes compiled by official
+//! `tailwindcss@4.x` (`crate::tailwind_v4::compile_tailwind_v4`). Zero `iss_core::to_inline_css()`,
+//! zero injected `align-items: flex-start`, zero artificial `width: fit-content` / `height: fit-content`,
+//! and zero fake divider `<div>` overrides.
 
-use iss::{IssNodeState, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
-use super::media_html::{render_media_scoped_html, BUILTIN_KEYFRAMES_CSS, PINNED_FONTS_CSS};
-use super::node::{ACTIVE_THEME_MODE, EXTRA_CSS_RULES, EXTRA_KEYFRAMES, NODE_CLASS_SEQ};
+use iss::{IssNodeState, IssThemeMode, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
+
+use super::media_html::{filter_token_for_synthetic_scope, SyntheticScope, PINNED_FONTS_CSS};
 use super::{test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use crate::tailwind_v4::compile_tailwind_v4;
 
-fn resolve_html_style(classes: &str, viewport_width: f32, is_dark: bool) -> iss_core::IssStyle {
-    let parsed = iss_core::parse_classes(classes).expect("valid fixture classes");
-    let mode = ACTIVE_THEME_MODE.with(std::cell::Cell::get);
-    if mode == iss::IssThemeMode::System {
-        parsed.resolve(viewport_width, is_dark)
-    } else {
-        parsed.resolve_for_width(viewport_width)
+struct HtmlEmitCtx {
+    candidates: Vec<String>,
+    has_stateful: bool,
+    has_transitions: bool,
+    has_dark_class_scope: bool,
+    has_viewport_scope: bool,
+    has_media_scope: bool,
+    data_theme_mode: Option<(&'static str, &'static str)>,
+}
+
+impl HtmlEmitCtx {
+    fn new() -> Self {
+        Self {
+            candidates: Vec::new(),
+            has_stateful: false,
+            has_transitions: false,
+            has_dark_class_scope: false,
+            has_viewport_scope: false,
+            has_media_scope: false,
+            data_theme_mode: None,
+        }
+    }
+
+    fn record_classes(&mut self, tokens: &[String]) {
+        for t in tokens {
+            if !t.is_empty() {
+                self.candidates.push(t.clone());
+            }
+        }
     }
 }
 
-fn next_node_class() -> String {
-    NODE_CLASS_SEQ.with(|c| {
-        let id = c.get();
-        c.set(id + 1);
-        format!("n{id}")
+fn escape_html_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn strip_important(tok: &str) -> &str {
+    tok.strip_prefix('!')
+        .or_else(|| tok.strip_suffix('!'))
+        .unwrap_or(tok)
+}
+
+fn is_base_token(tok: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    for ch in tok.chars() {
+        match ch {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    Some(strip_important(tok))
+}
+
+fn has_explicit_display(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| {
+        let Some(b) = is_base_token(t) else {
+            return false;
+        };
+        if b.starts_with("line-clamp-") && b != "line-clamp-none" {
+            return true;
+        }
+        matches!(
+            b,
+            "block"
+                | "inline-block"
+                | "inline"
+                | "flex"
+                | "inline-flex"
+                | "table"
+                | "inline-table"
+                | "table-caption"
+                | "table-cell"
+                | "table-column"
+                | "table-column-group"
+                | "table-footer-group"
+                | "table-header-group"
+                | "table-row-group"
+                | "table-row"
+                | "flow-root"
+                | "grid"
+                | "inline-grid"
+                | "contents"
+                | "list-item"
+                | "hidden"
+        )
     })
 }
 
-fn format_marker_and_state_classes(
-    style: &iss_core::IssStyle,
-    state: &IssNodeState,
-    base_cls: &str,
-) -> String {
-    let mut parts: Vec<String> = vec![base_cls.to_owned()];
-    let m = style.selector_markers();
-    if m.is_group {
-        parts.push(String::from("group"));
-    }
-    for name in m.group_names_slice() {
-        parts.push(format!("group/{}", name.as_str()));
-    }
-    if m.is_peer {
-        parts.push(String::from("peer"));
-    }
-    for name in m.peer_names_slice() {
-        parts.push(format!("peer/{}", name.as_str()));
-    }
+fn has_explicit_flex_dir(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| {
+        matches!(
+            is_base_token(t),
+            Some("flex-row" | "flex-row-reverse" | "flex-col" | "flex-col-reverse")
+        )
+    })
+}
+
+fn has_explicit_position(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| {
+        matches!(
+            is_base_token(t),
+            Some("static" | "fixed" | "absolute" | "relative" | "sticky")
+        )
+    })
+}
+
+fn has_explicit_appearance(tokens: &[String]) -> bool {
+    tokens
+        .iter()
+        .any(|t| is_base_token(t).is_some_and(|b| b.starts_with("appearance-")))
+}
+
+fn has_explicit_outline(tokens: &[String]) -> bool {
+    tokens
+        .iter()
+        .any(|t| is_base_token(t).is_some_and(|b| b == "outline" || b.starts_with("outline-")))
+}
+
+fn parse_tokens(classes: &str, scope: Option<&SyntheticScope>) -> Vec<String> {
+    classes
+        .split_whitespace()
+        .filter_map(|raw| match scope {
+            Some(sc) => filter_token_for_synthetic_scope(raw, sc),
+            None => Some(raw.to_owned()),
+        })
+        .collect()
+}
+
+fn push_state_marker_classes(tokens: &mut Vec<String>, state: &IssNodeState) {
     let f = state.flags();
-    if f.contains(NodeStateFlags::HOVER) { parts.push(String::from("iss-hover")); }
-    if f.contains(NodeStateFlags::FOCUS) { parts.push(String::from("iss-focus")); }
-    if f.contains(NodeStateFlags::FOCUS_WITHIN) { parts.push(String::from("iss-focus-within")); }
-    if f.contains(NodeStateFlags::FOCUS_VISIBLE) { parts.push(String::from("iss-focus-visible")); }
-    if f.contains(NodeStateFlags::ACTIVE) { parts.push(String::from("iss-active")); }
-    if f.contains(NodeStateFlags::DISABLED) { parts.push(String::from("iss-disabled")); }
-    if f.contains(NodeStateFlags::ENABLED) { parts.push(String::from("iss-enabled")); }
-    if f.contains(NodeStateFlags::CHECKED) { parts.push(String::from("iss-checked")); }
-    if f.contains(NodeStateFlags::INDETERMINATE) { parts.push(String::from("iss-indeterminate")); }
-    if f.contains(NodeStateFlags::DEFAULT) { parts.push(String::from("iss-default")); }
-    if f.contains(NodeStateFlags::INVALID) { parts.push(String::from("iss-invalid")); }
-    if f.contains(NodeStateFlags::VALID) { parts.push(String::from("iss-valid")); }
-    if f.contains(NodeStateFlags::REQUIRED) { parts.push(String::from("iss-required")); }
-    if f.contains(NodeStateFlags::IN_RANGE) { parts.push(String::from("iss-in-range")); }
-    if f.contains(NodeStateFlags::OUT_OF_RANGE) { parts.push(String::from("iss-out-of-range")); }
-    if f.contains(NodeStateFlags::PLACEHOLDER_SHOWN) { parts.push(String::from("iss-placeholder-shown")); }
-    if f.contains(NodeStateFlags::AUTOFILL) { parts.push(String::from("iss-autofill")); }
-    if f.contains(NodeStateFlags::READ_ONLY) { parts.push(String::from("iss-read-only")); }
-    if f.contains(NodeStateFlags::OPEN) { parts.push(String::from("iss-open")); }
-    if f.contains(NodeStateFlags::INERT) { parts.push(String::from("iss-inert")); }
-    if f.contains(NodeStateFlags::VISITED) { parts.push(String::from("iss-visited")); }
-    if f.contains(NodeStateFlags::TARGET) { parts.push(String::from("iss-target")); }
-    if f.contains(NodeStateFlags::DARK) { parts.push(String::from("iss-dark")); }
-    parts.join(" ")
+    if f.contains(NodeStateFlags::HOVER) {
+        tokens.push(String::from("iss-hover"));
+    }
+    if f.contains(NodeStateFlags::FOCUS) {
+        tokens.push(String::from("iss-focus"));
+    }
+    if f.contains(NodeStateFlags::FOCUS_WITHIN) {
+        tokens.push(String::from("iss-focus-within"));
+    }
+    if f.contains(NodeStateFlags::FOCUS_VISIBLE) {
+        tokens.push(String::from("iss-focus-visible"));
+    }
+    if f.contains(NodeStateFlags::ACTIVE) {
+        tokens.push(String::from("iss-active"));
+    }
+    if f.contains(NodeStateFlags::DISABLED) {
+        tokens.push(String::from("iss-disabled"));
+    }
+    if f.contains(NodeStateFlags::ENABLED) {
+        tokens.push(String::from("iss-enabled"));
+    }
+    if f.contains(NodeStateFlags::CHECKED) {
+        tokens.push(String::from("iss-checked"));
+    }
+    if f.contains(NodeStateFlags::INDETERMINATE) {
+        tokens.push(String::from("iss-indeterminate"));
+    }
+    if f.contains(NodeStateFlags::DEFAULT) {
+        tokens.push(String::from("iss-default"));
+    }
+    if f.contains(NodeStateFlags::INVALID) {
+        tokens.push(String::from("iss-invalid"));
+    }
+    if f.contains(NodeStateFlags::VALID) {
+        tokens.push(String::from("iss-valid"));
+    }
+    if f.contains(NodeStateFlags::REQUIRED) {
+        tokens.push(String::from("iss-required"));
+    }
+    if f.contains(NodeStateFlags::IN_RANGE) {
+        tokens.push(String::from("iss-in-range"));
+    }
+    if f.contains(NodeStateFlags::OUT_OF_RANGE) {
+        tokens.push(String::from("iss-out-of-range"));
+    }
+    if f.contains(NodeStateFlags::PLACEHOLDER_SHOWN) {
+        tokens.push(String::from("iss-placeholder-shown"));
+    }
+    if f.contains(NodeStateFlags::AUTOFILL) {
+        tokens.push(String::from("iss-autofill"));
+    }
+    if f.contains(NodeStateFlags::READ_ONLY) {
+        tokens.push(String::from("iss-read-only"));
+    }
+    if f.contains(NodeStateFlags::OPEN) {
+        tokens.push(String::from("iss-open"));
+    }
+    if f.contains(NodeStateFlags::INERT) {
+        tokens.push(String::from("iss-inert"));
+    }
+    if f.contains(NodeStateFlags::VISITED) {
+        tokens.push(String::from("iss-visited"));
+    }
+    if f.contains(NodeStateFlags::TARGET) {
+        tokens.push(String::from("iss-target"));
+    }
+    if f.contains(NodeStateFlags::DARK) {
+        tokens.push(String::from("iss-dark"));
+    }
 }
 
 fn format_html_node_attrs(state: &IssNodeState) -> String {
@@ -92,7 +247,7 @@ fn format_html_node_attrs(state: &IssNodeState) -> String {
             out.push_str(&format!(
                 r#" {prefix}{}="{}""#,
                 attr.key.as_str(),
-                attr.value.as_str()
+                escape_html_attr(attr.value.as_str())
             ));
         } else {
             out.push_str(&format!(" {prefix}{}", attr.key.as_str()));
@@ -101,119 +256,171 @@ fn format_html_node_attrs(state: &IssNodeState) -> String {
     out
 }
 
-fn emit_element_attrs(
-    style: &iss_core::IssStyle,
-    state: &IssNodeState,
-    full_css: &str,
-    stylesheet_mode: bool,
-) -> String {
-    let extra_attrs = format_html_node_attrs(state);
-    if !stylesheet_mode {
-        return format!(r#"style="{full_css}"{extra_attrs}"#);
-    }
-    let cls = next_node_class();
-    let selector = format!(".{cls}");
-    let theme_mode = ACTIVE_THEME_MODE.with(std::cell::Cell::get);
-    let rules = style.to_css_rules_with_theme_mode(&selector, theme_mode);
-    EXTRA_CSS_RULES.with(|buf| {
-        let mut v = buf.borrow_mut();
-        v.push(format!("{selector} {{ {full_css} }}"));
-        v.extend(rules);
-    });
-    let class_attr = format_marker_and_state_classes(style, state, &cls);
-    format!(r#"class="{class_attr}"{extra_attrs}"#)
+fn format_class_attr(tokens: &[String]) -> String {
+    let joined = tokens.join(" ");
+    format!(r#"class="{}""#, escape_html_attr(&joined))
 }
 
-fn tree_uses_stylesheet_selectors(node: &ParityNode) -> bool {
-    let classes_have_sel = |cls: &str| {
-        iss_core::parse_classes(cls).ok().is_some_and(|s| {
-            s.has_selector_features()
-                || s.hot.features.contains(iss::FeatureFlags::HAS_PSEUDO_ELEMENT)
-        })
+fn is_inline_box_wrapper_token(tok: &str) -> bool {
+    let Some(b) = is_base_token(tok) else {
+        return false;
     };
-    match node {
-        ParityNode::StatefulBox { .. }
-        | ParityNode::StatefulRow { .. }
-        | ParityNode::StatefulCol { .. }
-        | ParityNode::StatefulGrid { .. }
-        | ParityNode::DirScope { .. }
-        | ParityNode::ScopedTheme { .. } => true,
-        ParityNode::Box { classes, child } => {
-            classes_have_sel(classes)
-                || child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
-        }
-        ParityNode::Row { classes, children }
-        | ParityNode::Col { classes, children }
-        | ParityNode::Flex { classes, children }
-        | ParityNode::Grid { classes, children }
-        | ParityNode::Columns { classes, children }
-        | ParityNode::Stack { classes, children }
-        | ParityNode::Flow { classes, children }
-        | ParityNode::List { classes, children } => {
-            classes_have_sel(classes) || children.iter().any(tree_uses_stylesheet_selectors)
-        }
-        ParityNode::Text { classes, .. }
-        | ParityNode::ListItem { classes, .. }
-        | ParityNode::InlineBox { classes, .. }
-        | ParityNode::TestImage { classes }
-        | ParityNode::Svg { classes, .. }
-        | ParityNode::NativeText { classes, .. }
-        | ParityNode::NativeCheckbox { classes, .. }
-        | ParityNode::NativeTextInput { classes, .. } => classes_have_sel(classes),
-        ParityNode::Button { classes, child }
-        | ParityNode::NativeButton { classes, child }
-        | ParityNode::NativeContainer { classes, child } => {
-            classes_have_sel(classes) || tree_uses_stylesheet_selectors(child)
-        }
-        ParityNode::ThemeScope { child, .. }
-        | ParityNode::ThemeTokens { child, .. }
-        | ParityNode::ViewportScope { child, .. }
-        | ParityNode::MediaScope { child, .. } => tree_uses_stylesheet_selectors(child),
-        ParityNode::Table {
-            classes,
-            caption,
-            rows,
-        } => {
-            classes_have_sel(classes)
-                || caption
-                    .as_ref()
-                    .is_some_and(|(c, n)| classes_have_sel(c) || tree_uses_stylesheet_selectors(n))
-                || rows.iter().any(|r| {
-                    classes_have_sel(r.classes)
-                        || r.cells
-                            .iter()
-                            .any(|c| classes_have_sel(c.classes) || tree_uses_stylesheet_selectors(&c.child))
-                })
-        }
-        ParityNode::AnimatedBox { classes, child, .. } => {
-            classes_have_sel(classes)
-                || child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
-        }
-        ParityNode::TransitionBox { child, .. } => {
-            child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
-        }
-    }
+    b.starts_with("leading-")
+        || b.starts_with("w-")
+        || matches!(
+            b,
+            "text-xs"
+                | "text-sm"
+                | "text-base"
+                | "text-lg"
+                | "text-xl"
+                | "text-2xl"
+                | "text-3xl"
+                | "text-4xl"
+                | "text-5xl"
+                | "text-6xl"
+                | "text-7xl"
+                | "text-8xl"
+                | "text-9xl"
+                | "text-left"
+                | "text-center"
+                | "text-right"
+                | "text-justify"
+                | "text-start"
+                | "text-end"
+        )
+        || b.starts_with("text-[length:")
 }
+
+fn is_inline_box_span_excluded(tok: &str) -> bool {
+    let Some(b) = is_base_token(tok) else {
+        return false;
+    };
+    b.starts_with("w-")
+        || b.starts_with("h-")
+        || b.starts_with("m-")
+        || b.starts_with("mx-")
+        || b.starts_with("my-")
+        || b.starts_with("mt-")
+        || b.starts_with("mr-")
+        || b.starts_with("mb-")
+        || b.starts_with("ml-")
+}
+
+fn is_checkbox_input_token(tok: &str) -> bool {
+    let Some(b) = is_base_token(tok) else {
+        return false;
+    };
+    b.starts_with("accent-")
+        || b.starts_with("border")
+        || b.starts_with("rounded")
+        || b.starts_with("bg-")
+        || b.starts_with("appearance-")
+        || b.starts_with("scheme-")
+        || b.starts_with("w-")
+        || b.starts_with("h-")
+        || b.starts_with("size-")
+}
+
+fn is_checkbox_label_token(tok: &str) -> bool {
+    let Some(b) = is_base_token(tok) else {
+        return false;
+    };
+    b.starts_with("text-")
+        || b.starts_with("font-")
+        || b.starts_with("leading-")
+        || b.starts_with("gap-")
+        || b.starts_with("scheme-")
+        || b.starts_with("opacity-")
+}
+
+fn build_custom_variants_css(ctx: &HtmlEmitCtx) -> String {
+    let mut css = String::new();
+
+    if let Some((attr_name, attr_val)) = ctx.data_theme_mode {
+        let key = attr_name.strip_prefix("data-").unwrap_or(attr_name);
+        css.push_str(&format!(
+            "@custom-variant dark (&:where([data-{key}=\"{attr_val}\"], [data-{key}=\"{attr_val}\"] *):not(:where([data-{key}=\"light\"], [data-{key}=\"light\"] *)));\n"
+        ));
+    } else if ctx.has_dark_class_scope {
+        css.push_str(
+            "@custom-variant dark (&:where(.dark, .dark *):not(:where(.light, .light *)));\n",
+        );
+    }
+
+    if ctx.has_stateful {
+        css.push_str(
+            "@custom-variant hover (&:hover, &.iss-hover);\n\
+             @custom-variant focus (&:focus, &.iss-focus);\n\
+             @custom-variant focus-within (&:focus-within, &.iss-focus-within);\n\
+             @custom-variant focus-visible (&:focus-visible, &.iss-focus-visible);\n\
+             @custom-variant active (&:active, &.iss-active);\n\
+             @custom-variant disabled (&:disabled, &.iss-disabled);\n\
+             @custom-variant enabled (&:enabled, &.iss-enabled);\n\
+             @custom-variant checked (&:checked, &.iss-checked);\n\
+             @custom-variant indeterminate (&:indeterminate, &.iss-indeterminate);\n\
+             @custom-variant default (&:default, &.iss-default);\n\
+             @custom-variant invalid (&:invalid, &.iss-invalid);\n\
+             @custom-variant valid (&:valid, &.iss-valid);\n\
+             @custom-variant required (&:required, &.iss-required);\n\
+             @custom-variant in-range (&:in-range, &.iss-in-range);\n\
+             @custom-variant out-of-range (&:out-of-range, &.iss-out-of-range);\n\
+             @custom-variant placeholder-shown (&:placeholder-shown, &.iss-placeholder-shown);\n\
+             @custom-variant autofill (&:autofill, &.iss-autofill);\n\
+             @custom-variant read-only (&:read-only, &.iss-read-only);\n\
+             @custom-variant open (&:is([open], :popover-open, :open), &.iss-open);\n\
+             @custom-variant visited (&:visited, &.iss-visited);\n\
+             @custom-variant target (&:target, &.iss-target);\n",
+        );
+    }
+
+    if ctx.has_viewport_scope {
+        css.push_str(
+            "@custom-variant iss-vp-lo (&:where([data-iss-vp], [data-iss-vp] *));\n\
+             @custom-variant iss-vp-hi (&:where([data-iss-vp], [data-iss-vp] *));\n",
+        );
+    }
+
+    if ctx.has_media_scope {
+        css.push_str(
+            "@custom-variant motion-reduce (&:where([data-iss-motion-reduce], [data-iss-motion-reduce] *));\n\
+             @custom-variant motion-safe (&:where([data-iss-motion-safe], [data-iss-motion-safe] *));\n\
+             @custom-variant contrast-more (&:where([data-iss-contrast-more], [data-iss-contrast-more] *));\n\
+             @custom-variant contrast-less (&:where([data-iss-contrast-less], [data-iss-contrast-less] *));\n\
+             @custom-variant forced-colors (&:where([data-iss-forced-colors], [data-iss-forced-colors] *));\n\
+             @custom-variant portrait (&:where([data-iss-portrait], [data-iss-portrait] *));\n\
+             @custom-variant landscape (&:where([data-iss-landscape], [data-iss-landscape] *));\n",
+        );
+    }
+
+    css
+}
+
+const TRANSITION_FREEZE_SCRIPT: &str = r#"<script>
+(function() {
+  const nodes = document.querySelectorAll('[data-iss-transition-to]');
+  if (!nodes.length) return;
+  void document.body.offsetWidth;
+  for (const el of nodes) {
+    const toCls = el.getAttribute('data-iss-transition-to');
+    const ms = parseFloat(el.getAttribute('data-iss-transition-ms') || '0');
+    el.className = toCls;
+    void el.offsetWidth;
+    for (const anim of el.getAnimations()) {
+      anim.pause();
+      anim.currentTime = ms;
+    }
+  }
+})();
+</script>"#;
 
 impl ParityNode {
     pub fn to_html(&self) -> String {
-        self.to_html_with(VIEWPORT_WIDTH as f32, false)
+        let mut ctx = HtmlEmitCtx::new();
+        self.emit_tw4_html(&mut ctx, None)
     }
 
-    /// Emits exact HTML markup styled by `iss_core::parse_classes(classes).resolve(...).to_inline_css()`.
-    pub fn to_html_with(&self, viewport_width: f32, is_dark: bool) -> String {
-        let ss = tree_uses_stylesheet_selectors(self);
-        self.to_html_ctx(viewport_width, is_dark, false, false, ss)
-    }
-
-    pub(super) fn to_html_ctx(
-        &self,
-        viewport_width: f32,
-        is_dark: bool,
-        parent_stretch_x: bool,
-        parent_stretch_y: bool,
-        stylesheet_mode: bool,
-    ) -> String {
+    fn emit_tw4_html(&self, ctx: &mut HtmlEmitCtx, scope: Option<&SyntheticScope>) -> String {
         match self {
             Self::Box { classes, child }
             | Self::StatefulBox {
@@ -221,78 +428,27 @@ impl ParityNode {
                 child,
                 ..
             } => {
-                let state: &IssNodeState = match self {
-                    Self::StatefulBox { state, .. } => state,
+                let state = match self {
+                    Self::StatefulBox { state, .. } => {
+                        ctx.has_stateful = true;
+                        state
+                    }
                     _ => &IssNodeState::NONE,
                 };
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from(
-                    "display: flex; align-items: flex-start; justify-content: flex-start;",
-                );
-                let abs_stretch_x = matches!(
-                    style.position(),
-                    Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
-                ) && style
-                    .pos_left()
-                    .is_some_and(iss_core::IssOffset::is_definite)
-                    && style
-                        .pos_right()
-                        .is_some_and(iss_core::IssOffset::is_definite);
-                let abs_stretch_y = matches!(
-                    style.position(),
-                    Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
-                ) && style
-                    .pos_top()
-                    .is_some_and(iss_core::IssOffset::is_definite)
-                    && style
-                        .pos_bottom()
-                        .is_some_and(iss_core::IssOffset::is_definite);
-                let has_ratio = matches!(
-                    style.get_aspect_ratio(),
-                    Some(iss_core::AspectRatio::Ratio(_, _))
-                );
-                let is_block_fill = style.display() == Some(iss_core::Display::Block)
-                    && !matches!(
-                        style.as_style_ref().float(),
-                        Some(
-                            iss_core::Float::Left
-                                | iss_core::Float::Right
-                                | iss_core::Float::Start
-                                | iss_core::Float::End
-                        )
-                    );
-                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
-                    || (parent_stretch_x
-                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                let self_stretch_y = style.hot.flags.align_self() == Some(iss_core::AlignSelf::Stretch)
-                    || (parent_stretch_y
-                        && matches!(style.hot.flags.align_self(), None | Some(iss_core::AlignSelf::Auto)));
-                let flex_1_like = style.is_flex_grow()
-                    && style.flex_basis() == Some(iss_core::IssLength::Percent(0.0));
-                let has_definite_w = style.effective_width().is_some()
-                    || flex_1_like
-                    || abs_stretch_x
-                    || is_block_fill
-                    || self_stretch_x;
-                let has_definite_h =
-                    style.effective_height().is_some() || abs_stretch_y || self_stretch_y;
-                if !has_definite_w && !(has_ratio && has_definite_h) {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 4);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
                 }
-                if !has_definite_h && !(has_ratio && has_definite_w) {
-                    css.push_str(" height: fit-content;");
-                }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
-                }
-                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
-                let inner = child.as_deref().map_or_else(String::new, |c| {
-                    c.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode)
-                });
-                format!("<div {attrs}>{inner}</div>")
+                tokens.extend(user_tokens);
+                push_state_marker_classes(&mut tokens, state);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let extra_attrs = format_html_node_attrs(state);
+                let inner = child
+                    .as_deref()
+                    .map_or_else(String::new, |c| c.emit_tw4_html(ctx, scope));
+                format!("<div {class_attr}{extra_attrs}>{inner}</div>")
             }
             Self::Row { classes, children }
             | Self::StatefulRow {
@@ -300,45 +456,28 @@ impl ParityNode {
                 children,
                 ..
             } => {
-                let state: &IssNodeState = match self {
-                    Self::StatefulRow { state, .. } => state,
+                let state = match self {
+                    Self::StatefulRow { state, .. } => {
+                        ctx.has_stateful = true;
+                        state
+                    }
                     _ => &IssNodeState::NONE,
                 };
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css =
-                    String::from("display: flex; flex-direction: row; align-items: flex-start;");
-                let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
-                    && style.pos_left().is_some()
-                    && style.pos_right().is_some();
-                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
-                    || (parent_stretch_x
-                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                if style.effective_width().is_none()
-                    && !style.is_flex_grow()
-                    && !abs_stretch_x
-                    && !self_stretch_x
-                {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 4);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
                 }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                if !has_explicit_flex_dir(&user_tokens) {
+                    tokens.push(String::from("flex-row"));
                 }
-                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
-                let f_stretch_y = style.align_items() == Some(iss_core::AlignItems::Stretch);
-                let inner = render_children_with_dividers_ctx(
-                    children,
-                    &style,
-                    false,
-                    viewport_width,
-                    is_dark,
-                    false,
-                    f_stretch_y,
-                    stylesheet_mode,
-                );
-                format!("<div {attrs}>{inner}</div>")
+                tokens.extend(user_tokens);
+                push_state_marker_classes(&mut tokens, state);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let extra_attrs = format_html_node_attrs(state);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}{extra_attrs}>{inner}</div>")
             }
             Self::Col { classes, children }
             | Self::StatefulCol {
@@ -346,89 +485,40 @@ impl ParityNode {
                 children,
                 ..
             } => {
-                let state: &IssNodeState = match self {
-                    Self::StatefulCol { state, .. } => state,
+                let state = match self {
+                    Self::StatefulCol { state, .. } => {
+                        ctx.has_stateful = true;
+                        state
+                    }
                     _ => &IssNodeState::NONE,
                 };
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css =
-                    String::from("display: flex; flex-direction: column; align-items: flex-start;");
-                let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
-                    && style.pos_left().is_some()
-                    && style.pos_right().is_some();
-                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
-                    || (parent_stretch_x
-                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                if style.effective_width().is_none()
-                    && !style.is_flex_grow()
-                    && !abs_stretch_x
-                    && !self_stretch_x
-                {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 4);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
                 }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                if !has_explicit_flex_dir(&user_tokens) {
+                    tokens.push(String::from("flex-col"));
                 }
-                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
-                let f_stretch_x = style.align_items() == Some(iss_core::AlignItems::Stretch);
-                let inner = render_children_with_dividers_ctx(
-                    children,
-                    &style,
-                    true,
-                    viewport_width,
-                    is_dark,
-                    f_stretch_x,
-                    false,
-                    stylesheet_mode,
-                );
-                format!("<div {attrs}>{inner}</div>")
+                tokens.extend(user_tokens);
+                push_state_marker_classes(&mut tokens, state);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let extra_attrs = format_html_node_attrs(state);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}{extra_attrs}>{inner}</div>")
             }
             Self::Flex { classes, children } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let is_row = matches!(
-                    style.flex_direction(),
-                    Some(iss_core::FlexDirection::Row | iss_core::FlexDirection::RowReverse)
-                );
-                let mut css = if is_row {
-                    String::from("display: flex; flex-direction: row; align-items: flex-start;")
-                } else {
-                    String::from("display: flex; flex-direction: column; align-items: flex-start;")
-                };
-                let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
-                    && style.pos_left().is_some()
-                    && style.pos_right().is_some();
-                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
-                    || (parent_stretch_x
-                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                if style.effective_width().is_none()
-                    && !style.is_flex_grow()
-                    && !abs_stretch_x
-                    && !self_stretch_x
-                {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
                 }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
-                }
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                let stretch_cross = style.align_items() == Some(iss_core::AlignItems::Stretch);
-                let inner = render_children_with_dividers_ctx(
-                    children,
-                    &style,
-                    !is_row,
-                    viewport_width,
-                    is_dark,
-                    !is_row && stretch_cross,
-                    is_row && stretch_cross,
-                    stylesheet_mode,
-                );
-                format!("<div {attrs}>{inner}</div>")
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}>{inner}</div>")
             }
             Self::Grid { classes, children }
             | Self::StatefulGrid {
@@ -436,285 +526,250 @@ impl ParityNode {
                 children,
                 ..
             } => {
-                let state: &IssNodeState = match self {
-                    Self::StatefulGrid { state, .. } => state,
+                let state = match self {
+                    Self::StatefulGrid { state, .. } => {
+                        ctx.has_stateful = true;
+                        state
+                    }
                     _ => &IssNodeState::NONE,
                 };
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("display: grid; align-items: start;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 4);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("grid"));
                 }
-                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
-                let g_stretch_x = matches!(
-                    style.hot.flags.justify_items(),
-                    None | Some(iss_core::JustifyItems::Stretch | iss_core::JustifyItems::Normal)
-                );
-                let g_stretch_y = style.align_items() == Some(iss_core::AlignItems::Stretch);
-                let inner: String = children
-                    .iter()
-                    .map(|c| {
-                        c.to_html_ctx(
-                            viewport_width,
-                            is_dark,
-                            g_stretch_x,
-                            g_stretch_y,
-                            stylesheet_mode,
-                        )
-                    })
-                    .collect();
-                format!("<div {attrs}>{inner}</div>")
+                tokens.extend(user_tokens);
+                push_state_marker_classes(&mut tokens, state);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let extra_attrs = format_html_node_attrs(state);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}{extra_attrs}>{inner}</div>")
             }
             Self::Columns { classes, children } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("display: block;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
                 }
-                let inner: String = children
-                    .iter()
-                    .map(|c| c.to_html_with(viewport_width, is_dark))
-                    .collect();
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}>{inner}</div>")
             }
             Self::InlineBox { content, classes } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let font_sz = style.font_size().unwrap_or(16.0);
-                let line_h = match style.resolved_line_height() {
-                    Some(iss_core::LineHeight::Absolute(px)) => px,
-                    Some(iss_core::LineHeight::Relative(r)) => (font_sz * r).round(),
-                    None => (font_sz * 1.3).round(),
-                };
-                let mut wrap_css = format!(
-                    "display: block; font-size: {font_sz}px; line-height: {line_h}px;"
-                );
-                if let Some(ta) = style.text_align() {
-                    wrap_css.push_str(match ta {
-                        iss_core::TextAlign::Left | iss_core::TextAlign::Start => {
-                            " text-align: left;"
-                        }
-                        iss_core::TextAlign::Center => " text-align: center;",
-                        iss_core::TextAlign::Right | iss_core::TextAlign::End => {
-                            " text-align: right;"
-                        }
-                        iss_core::TextAlign::Justify => " text-align: justify;",
-                    });
-                }
-                if let Some(w) = style.effective_width() {
-                    match w {
-                        iss_core::IssLength::Full => wrap_css.push_str(" width: 100%;"),
-                        iss_core::IssLength::Px(px) => {
-                            wrap_css.push_str(&format!(" width: {px}px;"));
-                        }
-                        _ => {}
+                let user_tokens = parse_tokens(classes, scope);
+                let mut wrap_tokens = vec![String::from("block")];
+                for t in &user_tokens {
+                    if is_inline_box_wrapper_token(t) {
+                        wrap_tokens.push(t.clone());
                     }
                 }
-                let mut span_style = style;
-                span_style.hot.width = None;
-                span_style.hot.height = None;
-                span_style.hot.margin = [iss_core::OptF32::NONE; 4];
-                let span_inline = span_style.to_inline_css();
-                let span_css = format!("display: inline; white-space: nowrap; {span_inline};");
+                let mut span_tokens = vec![String::from("inline"), String::from("whitespace-nowrap")];
+                for t in &user_tokens {
+                    if !is_inline_box_span_excluded(t) {
+                        span_tokens.push(t.clone());
+                    }
+                }
+                ctx.record_classes(&wrap_tokens);
+                ctx.record_classes(&span_tokens);
+                let wrap_attr = format_class_attr(&wrap_tokens);
+                let span_attr = format_class_attr(&span_tokens);
                 let html_lines = content.replace('\n', "<br>");
-                format!(r#"<div style="{wrap_css}"><span style="{span_css}">{html_lines}</span></div>"#)
+                format!("<div {wrap_attr}><span {span_attr}>{html_lines}</span></div>")
             }
             Self::Stack { classes, children } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("position: relative;");
-                if style.effective_width().is_none() && !style.is_flex_grow() {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_position(&user_tokens) {
+                    tokens.push(String::from("relative"));
                 }
-                if style.effective_height().is_none() {
-                    css.push_str(" height: fit-content;");
-                }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
-                }
-                let inner: String = children
-                    .iter()
-                    .map(|c| c.to_html_with(viewport_width, is_dark))
-                    .collect();
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}>{inner}</div>")
             }
             Self::Flow { classes, children } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("display: flow-root;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flow-root"));
                 }
-                let inner: String = children
-                    .iter()
-                    .map(|c| c.to_html_with(viewport_width, is_dark))
-                    .collect();
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<div {class_attr}>{inner}</div>")
             }
             Self::TestImage { classes } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("display: block;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
                 }
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
                 let data_url = test_pattern_data_url();
-                format!(r#"<img src="{data_url}" style="{css}" />"#)
+                format!(r#"<img src="{data_url}" {class_attr} />"#)
             }
             Self::Text { content, classes } | Self::NativeText { content, classes } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("display: block;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
                 }
-                let sref = style.as_style_ref();
-                let text_body: &str = match sref.content_value() {
-                    Some(iss_core::ContentValue::None) => "",
-                    Some(iss_core::ContentValue::Text) => {
-                        sref.content_str().unwrap_or(*content)
-                    }
-                    None => content,
-                };
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                format!("<span {attrs}>{text_body}</span>")
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                format!("<span {class_attr}>{content}</span>")
             }
             Self::Button { classes, child } | Self::NativeButton { classes, child } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from(
-                    "appearance: none; border: 0; padding: 0; background: transparent; \
-                     font: inherit; color: inherit; display: inline-flex; align-items: flex-start;",
-                );
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("inline-flex"));
                 }
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                let inner = child.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode);
-                format!(r#"<button type="button" {attrs}>{inner}</button>"#)
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner = child.emit_tw4_html(ctx, scope);
+                format!(r#"<button type="button" {class_attr}>{inner}</button>"#)
             }
             Self::List { classes, children } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let tag = if matches!(
-                    style.as_style_ref().list_style_type(),
-                    Some(iss_core::ListStyleType::Decimal)
-                ) {
-                    "ol"
-                } else {
-                    "ul"
-                };
-                let mut css = String::from("display: flex; flex-direction: column;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
-                }
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                let inner: String = children
+                let user_tokens = parse_tokens(classes, scope);
+                let is_ordered = user_tokens
                     .iter()
-                    .map(|c| c.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode))
-                    .collect();
-                format!("<{tag} {attrs}>{inner}</{tag}>")
+                    .any(|t| is_base_token(t) == Some("list-decimal"));
+                let tag = if is_ordered { "ol" } else { "ul" };
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
+                }
+                if !has_explicit_flex_dir(&user_tokens) {
+                    tokens.push(String::from("flex-col"));
+                }
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!("<{tag} {class_attr}>{inner}</{tag}>")
             }
             Self::ListItem { content, classes } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from("display: list-item;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("list-item"));
                 }
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                format!("<li {attrs}>{content}</li>")
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                format!("<li {class_attr}>{content}</li>")
             }
-            Self::ThemeScope { is_dark: d, child } => child.to_html_with(viewport_width, *d),
+            Self::ThemeScope { is_dark, child } => {
+                ctx.has_dark_class_scope = true;
+                let cls = if *is_dark { "dark" } else { "light" };
+                let tokens = vec![String::from(cls), String::from("contents")];
+                ctx.record_classes(&tokens);
+                let inner = child.emit_tw4_html(ctx, scope);
+                format!(r#"<div class="{cls} contents">{inner}</div>"#)
+            }
+            Self::ScopedTheme {
+                mode,
+                is_dark,
+                child,
+            } => {
+                match mode {
+                    IssThemeMode::Class => {
+                        ctx.has_dark_class_scope = true;
+                    }
+                    IssThemeMode::DataAttribute { name, value } => {
+                        ctx.data_theme_mode = Some((name, value));
+                    }
+                    IssThemeMode::System => {}
+                }
+                let inner = child.emit_tw4_html(ctx, scope);
+                ctx.record_classes(&[String::from("contents")]);
+                match (mode, is_dark) {
+                    (IssThemeMode::Class, Some(true)) => {
+                        format!(r#"<div class="dark contents">{inner}</div>"#)
+                    }
+                    (IssThemeMode::Class, Some(false)) => {
+                        format!(r#"<div class="light contents">{inner}</div>"#)
+                    }
+                    (IssThemeMode::DataAttribute { name, value }, Some(true)) => {
+                        let k = name.strip_prefix("data-").unwrap_or(name);
+                        format!(r#"<div data-{k}="{value}" class="contents">{inner}</div>"#)
+                    }
+                    (IssThemeMode::DataAttribute { name, .. }, Some(false)) => {
+                        let k = name.strip_prefix("data-").unwrap_or(name);
+                        format!(r#"<div data-{k}="light" class="contents">{inner}</div>"#)
+                    }
+                    _ => inner,
+                }
+            }
+            Self::ThemeTokens { theme, child } => {
+                let vars = theme.to_css_vars();
+                ctx.record_classes(&[String::from("contents")]);
+                let inner = child.emit_tw4_html(ctx, scope);
+                format!(r#"<div class="contents" style="{vars}">{inner}</div>"#)
+            }
             Self::Table {
                 classes,
                 caption,
                 rows,
             } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut tcss = String::new();
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    tcss.push_str(&inline);
-                    tcss.push(';');
-                }
+                let t_tokens = parse_tokens(classes, scope);
+                ctx.record_classes(&t_tokens);
+                let t_attr = format_class_attr(&t_tokens);
                 let mut inner = String::new();
                 if let Some((cap_cls, cap_node)) = caption {
-                    let cstyle = iss_core::parse_classes(cap_cls)
-                        .expect("valid fixture classes")
-                        .resolve(viewport_width, is_dark);
-                    let cinline = cstyle.to_inline_css();
-                    let cap_html = cap_node.to_html_with(viewport_width, is_dark);
-                    inner.push_str(&format!(r#"<caption style="{cinline};">{cap_html}</caption>"#));
+                    let cap_tokens = parse_tokens(cap_cls, scope);
+                    ctx.record_classes(&cap_tokens);
+                    let cap_attr = format_class_attr(&cap_tokens);
+                    let cap_html = cap_node.emit_tw4_html(ctx, scope);
+                    inner.push_str(&format!("<caption {cap_attr}>{cap_html}</caption>"));
                 }
                 inner.push_str("<tbody>");
                 for r in rows {
-                    let rstyle = iss_core::parse_classes(r.classes)
-                        .expect("valid fixture classes")
-                        .resolve(viewport_width, is_dark);
-                    let rinline = rstyle.to_inline_css();
-                    inner.push_str(&format!(r#"<tr style="{rinline};">"#));
+                    let r_tokens = parse_tokens(r.classes, scope);
+                    ctx.record_classes(&r_tokens);
+                    let r_attr = format_class_attr(&r_tokens);
+                    inner.push_str(&format!("<tr {r_attr}>"));
                     for c in &r.cells {
-                        let cstyle = iss_core::parse_classes(c.classes)
-                            .expect("valid fixture classes")
-                            .resolve(viewport_width, is_dark);
-                        let cinline = cstyle.to_inline_css();
+                        let c_tokens = parse_tokens(c.classes, scope);
+                        ctx.record_classes(&c_tokens);
+                        let c_attr = format_class_attr(&c_tokens);
                         let tag = if c.is_header { "th" } else { "td" };
-                        let cell_html = c.child.to_html_with(viewport_width, is_dark);
-                        inner.push_str(&format!(r#"<{tag} style="{cinline};">{cell_html}</{tag}>"#));
+                        let cell_html = c.child.emit_tw4_html(ctx, scope);
+                        inner.push_str(&format!("<{tag} {c_attr}>{cell_html}</{tag}>"));
                     }
                     inner.push_str("</tr>");
                 }
                 inner.push_str("</tbody>");
-                format!(r#"<table style="{tcss}">{inner}</table>"#)
+                format!("<table {t_attr}>{inner}</table>")
             }
             Self::AnimatedBox {
                 classes,
                 time_secs,
                 child,
             } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from(
-                    "display: flex; align-items: flex-start; justify-content: flex-start;",
-                );
-                if style.effective_width().is_none() {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
                 }
-                if style.effective_height().is_none() {
-                    css.push_str(" height: fit-content;");
-                }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
-                }
-                css.push_str(&format!(
-                    " animation-delay: -{time_secs}s; animation-play-state: paused;"
-                ));
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
                 let inner = child
                     .as_deref()
-                    .map_or_else(String::new, |c| c.to_html_with(viewport_width, is_dark));
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                    .map_or_else(String::new, |c| c.emit_tw4_html(ctx, scope));
+                format!(
+                    r#"<div {class_attr} style="animation-delay: -{time_secs}s; animation-play-state: paused;">{inner}</div>"#
+                )
             }
             Self::TransitionBox {
                 from_classes,
@@ -722,79 +777,31 @@ impl ParityNode {
                 elapsed_ms,
                 child,
             } => {
-                let from_s = iss_core::parse_classes(from_classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let to_s = iss_core::parse_classes(to_classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let dur = to_s
-                    .get_transition_duration_ms()
-                    .or_else(|| from_s.get_transition_duration_ms())
-                    .unwrap_or(150.0);
-                let delay = to_s
-                    .get_transition_delay_ms()
-                    .or_else(|| from_s.get_transition_delay_ms())
-                    .unwrap_or(0.0);
-                let timing_css = match to_s
-                    .get_transition_timing()
-                    .or_else(|| from_s.get_transition_timing())
-                {
-                    Some(iss_core::TransitionTiming::Linear) => String::from("linear"),
-                    Some(iss_core::TransitionTiming::In) => {
-                        String::from("cubic-bezier(0.4, 0, 1, 1)")
-                    }
-                    Some(iss_core::TransitionTiming::Out) => {
-                        String::from("cubic-bezier(0, 0, 0.2, 1)")
-                    }
-                    Some(iss_core::TransitionTiming::InOut) | None => {
-                        String::from("cubic-bezier(0.4, 0, 0.2, 1)")
-                    }
-                    Some(iss_core::TransitionTiming::Initial) => String::from("ease"),
-                    Some(iss_core::TransitionTiming::CubicBezier) => {
-                        let [x1, y1, x2, y2] = to_s
-                            .get_transition_bezier()
-                            .or_else(|| from_s.get_transition_bezier())
-                            .unwrap_or([0.4, 0.0, 0.2, 1.0]);
-                        format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")
-                    }
-                    Some(iss_core::TransitionTiming::Steps) => {
-                        let (cnt, pos) = to_s
-                            .get_transition_steps()
-                            .or_else(|| from_s.get_transition_steps())
-                            .unwrap_or((1, iss_core::StepPosition::JumpEnd));
-                        let ps = match pos {
-                            iss_core::StepPosition::JumpEnd => "jump-end",
-                            iss_core::StepPosition::JumpStart => "jump-start",
-                            iss_core::StepPosition::JumpNone => "jump-none",
-                            iss_core::StepPosition::JumpBoth => "jump-both",
-                        };
-                        format!("steps({cnt}, {ps})")
-                    }
-                    Some(iss_core::TransitionTiming::Custom) => String::from("linear"),
-                };
-                let from_css = from_s.to_inline_css();
-                let to_css = to_s.to_inline_css();
-                let anim_name = EXTRA_KEYFRAMES.with(|kf| {
-                    let mut list = kf.borrow_mut();
-                    let name = format!("iss_tr_{}", list.len());
-                    list.push(format!(
-                        "@keyframes {name} {{ from {{ {from_css}; }} to {{ {to_css}; }} }}"
-                    ));
-                    name
-                });
-                let eff_delay = delay - elapsed_ms;
-                let css = format!(
-                    "display: flex; align-items: flex-start; justify-content: flex-start; {from_css}; \
-                     animation: {anim_name} {dur}ms {timing_css} {eff_delay}ms 1 both paused;"
-                );
+                ctx.has_transitions = true;
+                let from_user = parse_tokens(from_classes, scope);
+                let mut from_tokens = Vec::with_capacity(from_user.len() + 2);
+                if !has_explicit_display(&from_user) {
+                    from_tokens.push(String::from("flex"));
+                }
+                from_tokens.extend(from_user);
+                let to_user = parse_tokens(to_classes, scope);
+                let mut to_tokens = Vec::with_capacity(to_user.len() + 2);
+                if !has_explicit_display(&to_user) {
+                    to_tokens.push(String::from("flex"));
+                }
+                to_tokens.extend(to_user);
+                ctx.record_classes(&from_tokens);
+                ctx.record_classes(&to_tokens);
+                let from_attr = format_class_attr(&from_tokens);
+                let to_joined = escape_html_attr(&to_tokens.join(" "));
                 let inner = child
                     .as_deref()
-                    .map_or_else(String::new, |c| c.to_html_with(viewport_width, is_dark));
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                    .map_or_else(String::new, |c| c.emit_tw4_html(ctx, scope));
+                format!(
+                    r#"<div {from_attr} data-iss-transition-to="{to_joined}" data-iss-transition-ms="{elapsed_ms}">{inner}</div>"#
+                )
             }
             Self::Svg { scene, classes } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let (vx, vy, vw, vh) = scene.view_box;
                 let cap = match scene.line_cap {
                     SvgLineCap::Butt => "butt",
@@ -810,110 +817,66 @@ impl ParityNode {
                     SvgFillRule::NonZero => "nonzero",
                     SvgFillRule::EvenOdd => "evenodd",
                 };
-                let mut css = String::from("display: block;");
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
                 }
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
                 let shapes = scene.shapes_html();
                 format!(
-                    r#"<svg viewBox="{vx} {vy} {vw} {vh}" stroke-linecap="{cap}" stroke-linejoin="{join}" fill-rule="{rule}" style="{css}">{shapes}</svg>"#
+                    r#"<svg viewBox="{vx} {vy} {vw} {vh}" stroke-linecap="{cap}" stroke-linejoin="{join}" fill-rule="{rule}" {class_attr}>{shapes}</svg>"#
                 )
             }
             Self::ViewportScope { width, child } => {
-                child.to_html_ctx(*width, is_dark, parent_stretch_x, parent_stretch_y, stylesheet_mode)
+                ctx.has_viewport_scope = true;
+                ctx.record_classes(&[String::from("contents")]);
+                let sub = SyntheticScope {
+                    viewport_width: Some(*width),
+                };
+                let inner = child.emit_tw4_html(ctx, Some(&sub));
+                format!(r#"<div data-iss-vp class="contents">{inner}</div>"#)
             }
             Self::NativeContainer { classes, child } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from(
-                    "display: flex; align-items: flex-start; justify-content: flex-start;",
-                );
-                if style.effective_width().is_none() && !parent_stretch_x {
-                    css.push_str(" width: fit-content;");
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("flex"));
                 }
-                if style.effective_height().is_none() && !parent_stretch_y {
-                    css.push_str(" height: fit-content;");
-                }
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
-                }
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                let inner = child.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode);
-                format!("<div {attrs}>{inner}</div>")
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let inner = child.emit_tw4_html(ctx, scope);
+                format!("<div {class_attr}>{inner}</div>")
             }
             Self::NativeCheckbox {
                 label,
                 checked,
                 classes,
             } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let sref = style.as_style_ref();
-                let accent = match sref.accent_color() {
-                    Some(iss_core::AccentColor::Color(c)) => c.to_css(),
-                    _ => String::from("rgb(59 130 246)"),
-                };
-                let is_dark_scheme = matches!(
-                    sref.color_scheme(),
-                    Some(iss_core::ColorScheme::Dark | iss_core::ColorScheme::OnlyDark)
-                );
-                let unchecked_bg = sref
-                    .bg()
-                    .map(|c| c.to_css())
-                    .unwrap_or_else(|| {
-                        if sref.appearance() == Some(iss_core::Appearance::None) {
-                            String::from("transparent")
-                        } else if is_dark_scheme {
-                            String::from("#18181b")
-                        } else {
-                            String::from("#ffffff")
-                        }
-                    });
-                let border_col = sref.border_color().map(|c| c.to_css()).unwrap_or_else(|| {
-                    if is_dark_scheme {
-                        String::from("#52525b")
-                    } else {
-                        iss_core::DEFAULT_BORDER_COLOR.to_css()
+                let user_tokens = parse_tokens(classes, scope);
+                let mut wrap_tokens = vec![String::from("inline-flex"), String::from("items-center")];
+                let mut input_tokens = vec![String::from("w-4"), String::from("h-4"), String::from("shrink-0")];
+                for t in &user_tokens {
+                    if is_checkbox_label_token(t) {
+                        wrap_tokens.push(t.clone());
                     }
-                });
-                let bw = sref.uniform_border_width().unwrap_or(1.5);
-                let rad = if sref.has_border_radius() {
-                    sref.resolved_border_radius()[0]
-                } else {
-                    4.0
-                };
-                let sz = match sref.effective_width() {
-                    Some(iss_core::IssLength::Px(px)) if px > 0.0 => px,
-                    _ => 16.0,
-                };
-                let spacing = sref.gap_x().unwrap_or(8.0);
-                let text_col = sref
-                    .text_color()
-                    .map(|c| c.to_css())
-                    .unwrap_or_else(|| String::from("#ffffff"));
-                let font_sz = sref.font_size().unwrap_or(16.0);
-                let lh_css = match sref.resolved_line_height() {
-                    Some(iss_core::LineHeight::Absolute(px)) => format!("{px}px"),
-                    Some(iss_core::LineHeight::Relative(r)) => format!("{r}"),
-                    None => String::from("1.3"),
-                };
-                let box_bg = if *checked { accent.as_str() } else { unchecked_bg.as_str() };
-                let box_bc = if *checked { accent.as_str() } else { border_col.as_str() };
-                let check_svg = if *checked {
-                    format!(
-                        r##"<svg viewBox="0 0 12 12" style="width: {}px; height: {}px; display: block;"><path d="M2.2 6.3 L4.8 8.9 L9.8 3.3" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
-                        (sz * 0.72).round(),
-                        (sz * 0.72).round()
-                    )
-                } else {
-                    String::new()
-                };
+                    if is_checkbox_input_token(t) {
+                        input_tokens.push(t.clone());
+                    }
+                }
+                if !wrap_tokens.iter().any(|t| is_base_token(t).is_some_and(|b| b.starts_with("gap-"))) {
+                    wrap_tokens.push(String::from("gap-2"));
+                }
+                ctx.record_classes(&wrap_tokens);
+                ctx.record_classes(&input_tokens);
+                let wrap_attr = format_class_attr(&wrap_tokens);
+                let input_attr = format_class_attr(&input_tokens);
+                let checked_attr = if *checked { " checked" } else { "" };
                 format!(
-                    r#"<div style="display: inline-flex; align-items: center; gap: {spacing}px;"><div style="width: {sz}px; height: {sz}px; background-color: {box_bg}; border: {bw}px solid {box_bc}; border-radius: {rad}px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">{check_svg}</div><span style="color: {text_col}; font-size: {font_sz}px; line-height: {lh_css};">{label}</span></div>"#
+                    r#"<label {wrap_attr}><input type="checkbox"{checked_attr} {input_attr} /><span>{label}</span></label>"#
                 )
             }
             Self::NativeTextInput {
@@ -921,79 +884,35 @@ impl ParityNode {
                 value,
                 classes,
             } => {
-                let style = resolve_html_style(classes, viewport_width, is_dark);
-                let mut css = String::from(
-                    "appearance: none; outline: none; font-family: 'Inter', sans-serif; display: block;",
-                );
-                let inline = style.to_inline_css();
-                if !inline.is_empty() {
-                    css.push(' ');
-                    css.push_str(&inline);
-                    css.push(';');
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 4);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
                 }
-                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
-                format!(r#"<input type="text" placeholder="{placeholder}" value="{value}" {attrs} />"#)
+                if !has_explicit_appearance(&user_tokens) {
+                    tokens.push(String::from("appearance-none"));
+                }
+                if !has_explicit_outline(&user_tokens) {
+                    tokens.push(String::from("outline-none"));
+                }
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let ph = escape_html_attr(placeholder);
+                let val = escape_html_attr(value);
+                format!(r#"<input type="text" placeholder="{ph}" value="{val}" {class_attr} />"#)
             }
             Self::DirScope { dir, child } => {
                 let dir_str = if dir.is_rtl() { "rtl" } else { "ltr" };
-                let inner = child.to_html_ctx(
-                    viewport_width,
-                    is_dark,
-                    parent_stretch_x,
-                    parent_stretch_y,
-                    stylesheet_mode,
-                );
-                format!(
-                    r#"<div dir="{dir_str}" style="width: 100%; height: 100%; display: flex; flex-direction: column;">{inner}</div>"#
-                )
-            }
-            Self::ScopedTheme {
-                mode,
-                is_dark: scope_dark,
-                child,
-            } => {
-                let prev = ACTIVE_THEME_MODE.with(|c| {
-                    let p = c.get();
-                    c.set(*mode);
-                    p
-                });
-                let inner = child.to_html_ctx(
-                    viewport_width,
-                    is_dark,
-                    parent_stretch_x,
-                    parent_stretch_y,
-                    true,
-                );
-                ACTIVE_THEME_MODE.with(|c| c.set(prev));
-                let scope_attr = match (mode, scope_dark) {
-                    (iss::IssThemeMode::Class, Some(true)) => String::from(r#"class="dark""#),
-                    (iss::IssThemeMode::Class, Some(false)) => String::from(r#"class="light""#),
-                    (iss::IssThemeMode::DataAttribute { name, value }, Some(true)) => {
-                        let k = name.strip_prefix("data-").unwrap_or(name);
-                        format!(r#"data-{k}="{value}""#)
-                    }
-                    (iss::IssThemeMode::DataAttribute { name, .. }, Some(false)) => {
-                        let k = name.strip_prefix("data-").unwrap_or(name);
-                        format!(r#"data-{k}="light""#)
-                    }
-                    _ => String::new(),
-                };
-                if scope_attr.is_empty() {
-                    inner
-                } else {
-                    format!(r#"<div {scope_attr} style="display: contents;">{inner}</div>"#)
-                }
-            }
-            Self::ThemeTokens { theme, child } => {
-                let vars = theme.to_css_vars();
-                let inner = child.to_html_ctx(
-                    viewport_width,
-                    is_dark,
-                    parent_stretch_x,
-                    parent_stretch_y,
-                    stylesheet_mode,
-                );
-                format!(r#"<div style="display: contents; {vars}">{inner}</div>"#)
+                let tokens = vec![
+                    String::from("w-full"),
+                    String::from("h-full"),
+                    String::from("flex"),
+                    String::from("flex-col"),
+                ];
+                ctx.record_classes(&tokens);
+                let inner = child.emit_tw4_html(ctx, scope);
+                format!(r#"<div dir="{dir_str}" class="w-full h-full flex flex-col">{inner}</div>"#)
             }
             Self::MediaScope {
                 width,
@@ -1003,40 +922,63 @@ impl ParityNode {
                 forced_colors,
                 child,
             } => {
-                let vp = iss::ViewportResolveCtx {
-                    width: *width,
-                    height: *height,
-                    is_dark,
-                    theme_mode: iss::IssThemeMode::System,
-                    direction: iss::IssDirection::Ltr,
-                    reduced_motion: *reduced_motion,
-                    contrast: *contrast,
-                    forced_colors: *forced_colors,
-                    is_print: false,
-                    is_noscript: false,
-                };
-                render_media_scoped_html(child, &vp, parent_stretch_x, parent_stretch_y)
+                ctx.has_media_scope = true;
+                ctx.record_classes(&[String::from("contents")]);
+                let mut attrs = String::new();
+                if *reduced_motion {
+                    attrs.push_str(" data-iss-motion-reduce");
+                } else {
+                    attrs.push_str(" data-iss-motion-safe");
+                }
+                match contrast {
+                    iss::IssContrast::More => attrs.push_str(" data-iss-contrast-more"),
+                    iss::IssContrast::Less => attrs.push_str(" data-iss-contrast-less"),
+                    iss::IssContrast::NoPreference => {}
+                }
+                if *forced_colors {
+                    attrs.push_str(" data-iss-forced-colors");
+                }
+                if *height >= *width {
+                    attrs.push_str(" data-iss-portrait");
+                } else {
+                    attrs.push_str(" data-iss-landscape");
+                }
+                let inner = child.emit_tw4_html(ctx, scope);
+                format!(r#"<div{attrs} class="contents">{inner}</div>"#)
             }
         }
     }
 
     /// Wraps the rendered fixture HTML in a full deterministic document at `width x height`
-    /// using the exact same pinned SIL OFL `Inter` and `Liberation Mono` fonts loaded into `iced_tiny_skia`.
+    /// styled exclusively by real compiled Tailwind CSS v4 (`tailwindcss@4.x`) and the exact
+    /// pinned SIL OFL `Inter`, `Liberation Serif`, and `Liberation Mono` fonts.
     pub fn to_html_document_sized(&self, width: u32, height: u32, is_dark: bool) -> String {
-        EXTRA_KEYFRAMES.with(|kf| kf.borrow_mut().clear());
-        EXTRA_CSS_RULES.with(|r| r.borrow_mut().clear());
-        NODE_CLASS_SEQ.with(|c| c.set(0));
-        let body = self.to_html_with(width as f32, is_dark);
-        let extra_kf = EXTRA_KEYFRAMES.with(|kf| kf.borrow().join("\n"));
-        let extra_css = EXTRA_CSS_RULES.with(|r| r.borrow().join("\n"));
+        let mut ctx = HtmlEmitCtx::new();
+        if is_dark {
+            ctx.has_dark_class_scope = true;
+        }
+        let body = self.emit_tw4_html(&mut ctx, None);
+        let extra_directives = build_custom_variants_css(&ctx);
+        let tw4_css = compile_tailwind_v4(&extra_directives, &ctx.candidates);
         let bg = CANVAS_BG.to_css();
+        let html_class = if is_dark && ctx.data_theme_mode.is_none() {
+            r#" class="dark""#
+        } else {
+            ""
+        };
+        let transition_script = if ctx.has_transitions {
+            TRANSITION_FREEZE_SCRIPT
+        } else {
+            ""
+        };
         format!(
             r#"<!doctype html>
-<html>
+<html{html_class}>
 <head>
 <meta charset="utf-8">
 <style>
 {PINNED_FONTS_CSS}
+{tw4_css}
 html, body {{
   width: {width}px;
   height: {height}px;
@@ -1045,16 +987,12 @@ html, body {{
   color: #ffffff;
   font-family: 'Inter', sans-serif;
   font-size: 16px;
-  line-height: 1.3;
   text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
 }}
-{BUILTIN_KEYFRAMES_CSS}
-{extra_kf}
-{extra_css}
 </style>
 </head>
-<body>{body}</body>
+<body>{body}{transition_script}</body>
 </html>
 "#
         )
@@ -1063,85 +1001,4 @@ html, body {{
     pub fn to_html_document(&self) -> String {
         self.to_html_document_sized(VIEWPORT_WIDTH, VIEWPORT_HEIGHT, false)
     }
-}
-
-fn inject_inline_style(html: String, extra: &str) -> String {
-    if let Some(idx) = html.find("style=\"") {
-        let insert_at = idx + "style=\"".len();
-        let mut out = String::with_capacity(html.len() + extra.len() + 2);
-        out.push_str(&html[..insert_at]);
-        out.push_str(extra);
-        out.push(' ');
-        out.push_str(&html[insert_at..]);
-        out
-    } else {
-        html
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_children_with_dividers_ctx(
-    children: &[ParityNode],
-    style: &iss_core::IssStyle,
-    vertical_stack: bool,
-    viewport_width: f32,
-    is_dark: bool,
-    stretch_x: bool,
-    stretch_y: bool,
-    stylesheet_mode: bool,
-) -> String {
-    if let Some((_, sep_css)) = style.divide_separator_css(vertical_stack) {
-        if children.len() >= 2 {
-            let mut out = String::new();
-            let last = children.len() - 1;
-            for (idx, child) in children.iter().enumerate() {
-                out.push_str(&child.to_html_ctx(
-                    viewport_width,
-                    is_dark,
-                    stretch_x,
-                    stretch_y,
-                    stylesheet_mode,
-                ));
-                if idx < last {
-                    out.push_str(&format!(r#"<div style="{sep_css}"></div>"#));
-                }
-            }
-            return out;
-        }
-    }
-    let sref = style.as_style_ref();
-    let space_px = if vertical_stack {
-        sref.space_y()
-    } else {
-        sref.space_x()
-    };
-    let space_rev = if vertical_stack {
-        sref.space_y_reverse()
-    } else {
-        sref.space_x_reverse()
-    };
-    let last = children.len().saturating_sub(1);
-    children
-        .iter()
-        .enumerate()
-        .map(|(idx, c)| {
-            let rendered = c.to_html_ctx(
-                viewport_width,
-                is_dark,
-                stretch_x,
-                stretch_y,
-                stylesheet_mode,
-            );
-            if let Some(px) = space_px {
-                if !space_rev && idx > 0 {
-                    let prop = if vertical_stack { "margin-top" } else { "margin-left" };
-                    return inject_inline_style(rendered, &format!("{prop}: {px}px;"));
-                } else if space_rev && idx < last {
-                    let prop = if vertical_stack { "margin-bottom" } else { "margin-right" };
-                    return inject_inline_style(rendered, &format!("{prop}: {px}px;"));
-                }
-            }
-            rendered
-        })
-        .collect()
 }

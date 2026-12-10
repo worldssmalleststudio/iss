@@ -10,10 +10,12 @@ pub(crate) use container::{
     resolve_box_lengths_pub, style_has_active_animation, style_has_transition,
     wrap_in_styled_container,
 };
+pub(crate) use text_and_controls::ControlVisuals;
 #[cfg(test)]
 pub(crate) use text_and_controls::InteractiveSnapshot;
 #[cfg(feature = "wgpu")]
 pub(crate) use tw_ext::{iss_aligned_button_cache_hash, iss_native_text_cache_hash};
+#[cfg(test)]
 #[cfg(test)]
 pub(crate) use tw_ext::strip_control_surface_for_outer;
 pub use container::{

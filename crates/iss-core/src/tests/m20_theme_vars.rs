@@ -62,7 +62,7 @@ fn iss_theme_all_v4_namespaces_from_css_vars_merge_and_emit() {
     assert_eq!(merged.get_color("--custom-accent"), Some(palette::EMERALD_500));
 
     let css = merged.to_css_vars();
-    assert!(css.contains("--color-primary: #fbbf24"), "css: {css}");
+    assert!(css.contains("--color-primary: #ffba00"), "css: {css}");
     assert!(css.contains("--radius-card: 20px"), "css: {css}");
     assert!(css.contains("--ease-fluid: cubic-bezier(0.3, 0, 0, 1)"), "css: {css}");
 }
@@ -184,7 +184,7 @@ fn theme_var_spacing_sizing_radii_typography_and_variants() {
     let tr = themed.as_style_ref();
     assert_eq!(tr.resolved_padding(), [20.0; 4]);
     assert_eq!(tr.width(), Some(IssLength::Px(240.0)));
-    assert_eq!(tr.resolved_border_radius(), [14.0; 4]);
+    assert_eq!(tr.authored_border_radius().as_authored_raw(), [14.0; 4]);
     assert_eq!(tr.font_family_custom(), Some("Liberation Serif"));
     assert_eq!(tr.font_size(), Some(22.0));
     assert_eq!(tr.line_height(), Some(LineHeight::Relative(1.5)));
@@ -248,11 +248,14 @@ fn typed_builders_mix_and_css_emission_parity() {
     assert!(inline_css.contains("padding: var(--spacing-card)"), "{inline_css}");
     assert!(inline_css.contains("gap: var(--spacing-gap)"), "{inline_css}");
     assert!(inline_css.contains("border-radius: var(--radius-card)"), "{inline_css}");
-    assert!(
-        inline_css.contains("background-color: color-mix(in oklab, var(--color-primary) 25%, transparent)"),
-        "{inline_css}"
-    );
+    // Later `bg-[var(--missing,#22c55e)]` overrides earlier `bg-(--color-primary)/25` cleanly
+    assert!(!inline_css.contains("var(--color-primary)"), "{inline_css}");
     assert!(inline_css.contains("background-color: var(--missing, #22c55e)"), "{inline_css}");
+    let alpha_css = parse_classes("bg-(--color-primary)/25").unwrap().to_inline_css();
+    assert!(
+        alpha_css.contains("background-color: color-mix(in oklab, var(--color-primary) 25%, transparent)"),
+        "{alpha_css}"
+    );
     assert!(
         inline_css.contains("linear-gradient(to right in oklab, var(--color-a), var(--color-b))"),
         "{inline_css}"
@@ -366,7 +369,7 @@ fn m20_opt_nested_theme_stack_stacked_variants_gradient_via_none_and_mix() {
     assert!(!themed.has_theme_tokens());
     assert_eq!(themed.as_style_ref().bg(), Some(IssColor::hex(0x0F172A)));
     assert_eq!(themed.as_style_ref().border_color(), Some(IssColor::hex(0x334155)));
-    assert_eq!(themed.as_style_ref().border_radius(), Some([14.0; 4]));
+    assert_eq!(themed.as_style_ref().border_radius(), Some(crate::AuthoredCorners::from_px([14.0; 4])));
 
     // Evaluate dark + hover + group-hover + @md (450px >= 448px)
     let ctx = SelectorEvalContext::default()

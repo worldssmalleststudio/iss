@@ -1,76 +1,103 @@
 //! All 54 headless-Chromium vs `iced_tiny_skia` pixel-parity tests (Pages 1-53).
 
 use crate::fixtures::*;
-use crate::harness::{run_fixture, run_fixture_with_image, stack_images_vertical, write_png_rgba};
+use crate::harness::{
+    run_fixture_dual, run_fixture_dual_with_images, stack_images_vertical, write_png_rgba,
+};
 use super::{assert_fixture_parity, optional_out_dir};
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_01_spacing() {
         assert_fixture_parity(page_01_spacing());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_02_sizing() {
         assert_fixture_parity(page_02_sizing());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_03_flexbox() {
         assert_fixture_parity(page_03_flexbox());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_04_backgrounds_colors() {
         assert_fixture_parity(page_04_backgrounds_colors());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_05_borders_radius() {
         assert_fixture_parity(page_05_borders_radius());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_06_card_component() {
         assert_fixture_parity(page_06_card_component());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_07_margins() {
         assert_fixture_parity(page_07_margins());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_08_typography() {
         assert_fixture_parity(page_08_typography());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_09_overflow() {
         assert_fixture_parity(page_09_overflow());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_10_grid_dividers() {
         assert_fixture_parity(page_10_grid_dividers());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_11_app_shell() {
         let out_dir = optional_out_dir();
-        let metrics = run_fixture(&page_11_app_shell(), out_dir.as_deref());
+        let (skia, wgpu) = run_fixture_dual(&page_11_app_shell(), out_dir.as_deref());
         println!(
-            "[PARITY] {}: tol_match={:.2}% exact={:.2}% mae={:.3} (min={:.1}%)",
-            metrics.fixture_id,
-            metrics.tol_match_pct,
-            metrics.exact_match_pct,
-            metrics.mae_rgb,
-            metrics.min_required_pct
+            "[PARITY][tiny-skia] {}: tol_match={:.2}% exact={:.2}% mae={:.3} (min={:.1}%)",
+            skia.fixture_id,
+            skia.tol_match_pct,
+            skia.exact_match_pct,
+            skia.mae_rgb,
+            skia.min_required_pct
         );
-        assert!(metrics.passed);
+        println!(
+            "[PARITY][wgpu]      {}: tol_match={:.2}% exact={:.2}% mae={:.3} (min={:.1}%)",
+            wgpu.fixture_id,
+            wgpu.tol_match_pct,
+            wgpu.exact_match_pct,
+            wgpu.mae_rgb,
+            wgpu.min_required_pct
+        );
+        assert!(skia.passed, "tiny-skia page_11 failed: {:.2}%", skia.tol_match_pct);
+        assert!(wgpu.passed, "wgpu page_11 failed: {:.2}%", wgpu.tol_match_pct);
         assert!(
-            metrics.tol_match_pct > 97.94,
-            "page_11_app_shell parity ({:.2}%) must climb above Milestone 2 baseline 97.94%",
-            metrics.tol_match_pct
+            skia.tol_match_pct > 97.94,
+            "page_11_app_shell tiny-skia parity ({:.2}%) must climb above Milestone 2 baseline 97.94%",
+            skia.tol_match_pct
+        );
+        assert!(
+            wgpu.tol_match_pct > 97.94,
+            "page_11_app_shell wgpu parity ({:.2}%) must climb above Milestone 2 baseline 97.94%",
+            wgpu.tol_match_pct
         );
     }
 
@@ -109,283 +136,356 @@ use super::{assert_fixture_parity, optional_out_dir};
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_12_corners_sides() {
         assert_fixture_parity(page_12_corners_sides());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_13_responsive() {
         let out_dir = optional_out_dir();
-        let (m_narrow, img_narrow) = run_fixture_with_image(&page_13_responsive_narrow());
-        let (m_wide, img_wide) = run_fixture_with_image(&page_13_responsive_wide());
+        let ((s_narrow, img_narrow), (w_narrow, img_narrow_w)) =
+            run_fixture_dual_with_images(&page_13_responsive_narrow());
+        let ((s_wide, img_wide), (w_wide, img_wide_w)) =
+            run_fixture_dual_with_images(&page_13_responsive_wide());
 
         println!(
-            "[PARITY] page_13_responsive (360px): tol_match={:.2}% exact={:.2}% mae={:.3}",
-            m_narrow.tol_match_pct, m_narrow.exact_match_pct, m_narrow.mae_rgb
+            "[PARITY][tiny-skia] page_13_responsive (360px): tol_match={:.2}% exact={:.2}% mae={:.3}",
+            s_narrow.tol_match_pct, s_narrow.exact_match_pct, s_narrow.mae_rgb
         );
         println!(
-            "[PARITY] page_13_responsive (720px): tol_match={:.2}% exact={:.2}% mae={:.3}",
-            m_wide.tol_match_pct, m_wide.exact_match_pct, m_wide.mae_rgb
+            "[PARITY][wgpu]      page_13_responsive (360px): tol_match={:.2}% exact={:.2}% mae={:.3}",
+            w_narrow.tol_match_pct, w_narrow.exact_match_pct, w_narrow.mae_rgb
+        );
+        println!(
+            "[PARITY][tiny-skia] page_13_responsive (720px): tol_match={:.2}% exact={:.2}% mae={:.3}",
+            s_wide.tol_match_pct, s_wide.exact_match_pct, s_wide.mae_rgb
+        );
+        println!(
+            "[PARITY][wgpu]      page_13_responsive (720px): tol_match={:.2}% exact={:.2}% mae={:.3}",
+            w_wide.tol_match_pct, w_wide.exact_match_pct, w_wide.mae_rgb
         );
 
         if let Some(dir) = out_dir.as_deref() {
             let combined = stack_images_vertical(&img_narrow, &img_wide);
             write_png_rgba(&dir.join("page_13_responsive.png"), &combined);
+            let combined_w = stack_images_vertical(&img_narrow_w, &img_wide_w);
+            write_png_rgba(&dir.join("page_13_responsive_wgpu.png"), &combined_w);
         }
 
         assert!(
-            m_narrow.passed,
-            "Parity failed for page_13_responsive (360px): got {:.2}% < {:.1}%",
-            m_narrow.tol_match_pct, m_narrow.min_required_pct
+            s_narrow.passed,
+            "tiny-skia parity failed for page_13_responsive (360px): got {:.2}% < {:.1}%",
+            s_narrow.tol_match_pct, s_narrow.min_required_pct
         );
         assert!(
-            m_wide.passed,
-            "Parity failed for page_13_responsive (720px): got {:.2}% < {:.1}%",
-            m_wide.tol_match_pct, m_wide.min_required_pct
+            w_narrow.passed,
+            "wgpu parity failed for page_13_responsive (360px): got {:.2}% < {:.1}%",
+            w_narrow.tol_match_pct, w_narrow.min_required_pct
+        );
+        assert!(
+            s_wide.passed,
+            "tiny-skia parity failed for page_13_responsive (720px): got {:.2}% < {:.1}%",
+            s_wide.tol_match_pct, s_wide.min_required_pct
+        );
+        assert!(
+            w_wide.passed,
+            "wgpu parity failed for page_13_responsive (720px): got {:.2}% < {:.1}%",
+            w_wide.tol_match_pct, w_wide.min_required_pct
         );
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_14_dark_mode() {
         assert_fixture_parity(page_14_dark_mode());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_15_overlays() {
         assert_fixture_parity(page_15_overlays());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_16_aspect_ratio() {
         assert_fixture_parity(page_16_aspect_ratio());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_17_columns() {
         assert_fixture_parity(page_17_columns());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_18_column_breaks() {
         assert_fixture_parity(page_18_column_breaks());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_19_box_decoration() {
         assert_fixture_parity(page_19_box_decoration());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_20_box_display_visibility() {
         assert_fixture_parity(page_20_box_display_visibility());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_21_float_clear_isolation() {
         assert_fixture_parity(page_21_float_clear_isolation());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_22_object_fit_position() {
         assert_fixture_parity(page_22_object_fit_position());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_23_overflow_position_z() {
         assert_fixture_parity(page_23_overflow_position_z());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_24_flex_wrap_order_basis() {
         assert_fixture_parity(page_24_flex_wrap_order_basis());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_25_flex_grow_shrink_align() {
         assert_fixture_parity(page_25_flex_grow_shrink_align());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_26_grid_spans_rows_flow() {
         assert_fixture_parity(page_26_grid_spans_rows_flow());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_27_place_alignment() {
         assert_fixture_parity(page_27_place_alignment());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_28_sizing_spacing_logical() {
         assert_fixture_parity(page_28_sizing_spacing_logical());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_29_font_style_tracking_transform() {
         assert_fixture_parity(page_29_font_style_tracking_transform());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_30_text_decoration() {
         assert_fixture_parity(page_30_text_decoration());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_31_clamp_whitespace_wrap() {
         assert_fixture_parity(page_31_clamp_whitespace_wrap());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_32_lists_indent_align() {
         assert_fixture_parity(page_32_lists_indent_align());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_33_bg_linear_gradients() {
         assert_fixture_parity(page_33_bg_linear_gradients());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_34_bg_radial_conic_size_pos() {
         assert_fixture_parity(page_34_bg_radial_conic_size_pos());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_35_border_styles_logical() {
         assert_fixture_parity(page_35_border_styles_logical());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_36_outlines() {
         assert_fixture_parity(page_36_outlines());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_37_shadows_inset_rings() {
         assert_fixture_parity(page_37_shadows_inset_rings());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_38_text_shadow_opacity() {
         assert_fixture_parity(page_38_text_shadow_opacity());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_39_blend_modes() {
         assert_fixture_parity(page_39_blend_modes());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_40_masks() {
         assert_fixture_parity(page_40_masks());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_41_filters_color_matrix() {
         assert_fixture_parity(page_41_filters_color_matrix());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_42_filters_blur_drop_shadow() {
         assert_fixture_parity(page_42_filters_blur_drop_shadow());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_43_backdrop_filters_glass() {
         assert_fixture_parity(page_43_backdrop_filters_glass());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_44_tables() {
         assert_fixture_parity(page_44_tables());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_45_transforms_2d() {
         assert_fixture_parity(page_45_transforms_2d());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_46_transforms_3d_zoom() {
         assert_fixture_parity(page_46_transforms_3d_zoom());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_47_animations_transitions() {
         assert_fixture_parity(page_47_animations_transitions());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_48_svg_fill_stroke() {
         assert_fixture_parity(page_48_svg_fill_stroke());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_49_accessibility_sr_only() {
         assert_fixture_parity(page_49_accessibility_sr_only());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_50_interactivity_controls() {
         assert_fixture_parity(page_50_interactivity_controls());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_51_interactivity_scroll_snap() {
         assert_fixture_parity(page_51_interactivity_scroll_snap());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_52_interactivity_cursor_pointer() {
         assert_fixture_parity(page_52_interactivity_cursor_pointer());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_53_kitchen_sink_stress() {
         assert_fixture_parity(page_53_kitchen_sink_stress());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_54_structural_nth_child_star() {
         assert_fixture_parity(page_54_structural_nth_child_star());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_55_group_peer_relational() {
         assert_fixture_parity(page_55_group_peer_relational());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_56_native_tw_ergonomics() {
         assert_fixture_parity(page_56_native_tw_ergonomics());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_57_pseudo_elements() {
         assert_fixture_parity(page_57_pseudo_elements());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_58_aria_data_form_states() {
         assert_fixture_parity(page_58_aria_data_form_states());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_59_rtl_ltr_media_prefs() {
         assert_fixture_parity(page_59_rtl_ltr_media_prefs());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_60_responsive_max_arbitrary_container() {
         assert_fixture_parity(page_60_responsive_max_arbitrary_container());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_61_scoped_dark_mode() {
         assert_fixture_parity(page_61_scoped_dark_mode());
     }
 
     #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
     fn parity_page_62_theme_variables() {
         assert_fixture_parity(page_62_theme_variables());
     }

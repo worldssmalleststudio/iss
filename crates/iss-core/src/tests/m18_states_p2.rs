@@ -210,7 +210,7 @@ fn rtl_logical_flipping_idempotency_and_media_preferences() {
     assert_eq!(ltr.as_style_ref().resolved_padding(), [0.0, 8.0, 0.0, 24.0]);
     assert_eq!(ltr.as_style_ref().resolved_margin(), [0.0, 4.0, 0.0, 16.0]);
     assert_eq!(ltr.as_style_ref().resolved_border_widths(), [0.0, 2.0, 0.0, 4.0]);
-    assert_eq!(ltr.as_style_ref().resolved_border_radius(), [12.0, 0.0, 0.0, 12.0]);
+    assert_eq!(ltr.as_style_ref().authored_border_radius().as_authored_raw(), [12.0, 0.0, 0.0, 12.0]);
     assert_eq!(ltr.as_style_ref().flex_direction(), Some(FlexDirection::Row));
     assert_eq!(ltr.as_style_ref().text_align(), Some(TextAlign::Start));
 
@@ -222,7 +222,7 @@ fn rtl_logical_flipping_idempotency_and_media_preferences() {
     assert_eq!(rtl.as_style_ref().resolved_padding(), [0.0, 24.0, 0.0, 8.0]);
     assert_eq!(rtl.as_style_ref().resolved_margin(), [0.0, 16.0, 0.0, 4.0]);
     assert_eq!(rtl.as_style_ref().resolved_border_widths(), [0.0, 4.0, 0.0, 2.0]);
-    assert_eq!(rtl.as_style_ref().resolved_border_radius(), [0.0, 12.0, 12.0, 0.0]);
+    assert_eq!(rtl.as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 12.0, 12.0, 0.0]);
     assert_eq!(rtl.as_style_ref().flex_direction(), Some(FlexDirection::RowReverse));
     assert_eq!(rtl.as_style_ref().text_align(), Some(TextAlign::Right));
     // Verify idempotency (second flip is a no-op)
@@ -310,9 +310,9 @@ fn milestone18_opt_tailwind_v4_discrepancy_audit() {
 
     let bare_css = bare.to_css_rules(".d").join("\n");
     assert!(bare_css.contains(".d[data-active]"), "{bare_css}");
-    assert!(bare_css.contains(".group[data-open] .d"), "{bare_css}");
-    assert!(bare_css.contains(".group\\/menu[data-open] .d"), "{bare_css}");
-    assert!(bare_css.contains(".peer[data-active] ~ .d"), "{bare_css}");
+    assert!(bare_css.contains(":where(.group)[data-open] .d"), "{bare_css}");
+    assert!(bare_css.contains(":where(.group\\/menu)[data-open] .d"), "{bare_css}");
+    assert!(bare_css.contains(":where(.peer)[data-active] ~ .d"), "{bare_css}");
     assert!(bare_css.contains(":not(:where([data-closed]) *)"), "{bare_css}");
 
     // 2. Strict `aria-*` ="true" matching (rejects "false") + `not-aria-*` / `has-aria-*`

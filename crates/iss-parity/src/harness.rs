@@ -1,4 +1,4 @@
-//! Offscreen rendering (`iced_tiny_skia` + headless `/usr/bin/helium-browser`) and pixel comparison.
+//! Offscreen rendering (`iced_tiny_skia` + headless Chromium) and pixel comparison.
 //!
 //! Both HTML (`@font-face`) and `iced_tiny_skia` (`iced_graphics::text::font_system()`) load the
 //! **exact same embedded font bytes** (SIL OFL `Inter` weights 400/500/600/700 + `Liberation Mono`
@@ -10,18 +10,19 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Once;
+use std::sync::{Mutex, Once, OnceLock};
 
-use iced::advanced::renderer;
-use iced::{mouse, Font, Pixels, Rectangle, Size, Theme};
+use iced::advanced::renderer::{self, Headless};
+use iced::{mouse, Color, Font, Pixels, Rectangle, Size, Theme};
 use iced_graphics::Viewport;
 use iced_runtime::user_interface::{Cache, UserInterface};
 use iss::to_iced_color;
 
-use crate::fixtures::{ParityFixture, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use crate::fixtures::{ParityFixture, ParityWgpuElement, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static FONTS_INIT: Once = Once::new();
+static WGPU_RENDERER: OnceLock<Mutex<Option<iss::__testing::WgpuRenderer>>> = OnceLock::new();
 
 // Exact pinned SIL OFL 1.1 static font bytes shared 1:1 between HTML and `iced_tiny_skia`.
 pub const INTER_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
@@ -91,7 +92,7 @@ pub struct ParityMetrics {
     pub passed: bool,
 }
 
-/// RAII temp directory cleanup guard so `/tmp/iss-parity-*` is always removed.
+/// RAII temp directory cleanup guard so `iss-parity-*` temp dirs are always removed.
 struct TempDirGuard {
     path: PathBuf,
 }
@@ -100,9 +101,9 @@ impl TempDirGuard {
     fn new(prefix: &str) -> Self {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let path = PathBuf::from(format!("/tmp/iss-parity-{prefix}-{pid}-{seq}"));
+        let path = std::env::temp_dir().join(format!("iss-parity-{prefix}-{pid}-{seq}"));
         let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir under /tmp/iss-parity-*");
+        fs::create_dir_all(&path).expect("create temp dir for iss-parity");
         Self { path }
     }
 
@@ -159,7 +160,9 @@ pub fn render_iced_element_sized(
     ui.draw(
         &mut renderer,
         &Theme::Dark,
-        &renderer::Style::default(),
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
         mouse::Cursor::Unavailable,
     );
 
@@ -203,11 +206,151 @@ pub fn render_iced_element_sized(
     }
 }
 
-/// Renders a fixture's HTML document via headless `/usr/bin/helium-browser` at the fixture's dimensions.
+/// Renders a fixture's Iced widget tree offscreen via headless `iced_wgpu::Renderer` at the
+/// fixture's dimensions.
+pub fn render_iced_wgpu(fixture: &ParityFixture) -> RgbaImage {
+    let elem = fixture
+        .root
+        .to_iced_wgpu_with(fixture.width as f32, fixture.is_dark);
+    render_iced_wgpu_element_sized(elem, fixture.width, fixture.height)
+}
+
+/// Renders an arbitrary [`ParityWgpuElement`] offscreen via headless `iced_wgpu::Renderer` at `width x height`.
+pub fn render_iced_wgpu_element_sized(
+    element: ParityWgpuElement,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
+    ensure_pinned_fonts_loaded();
+
+    let lock = WGPU_RENDERER.get_or_init(|| {
+        let r = iced::futures::executor::block_on(
+            <iss::__testing::WgpuRenderer as Headless>::new(
+                Font::with_name("Inter"),
+                Pixels(16.0),
+                Some("wgpu"),
+            ),
+        );
+        Mutex::new(r)
+    });
+    let data = {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let renderer = guard
+            .as_mut()
+            .expect("headless iced_wgpu::Renderer must be available on this machine");
+
+        let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+        let bounds = Rectangle::with_size(viewport.logical_size());
+        iced::advanced::Renderer::reset(renderer, bounds);
+
+        let mut ui = UserInterface::build(
+            element,
+            viewport.logical_size(),
+            Cache::new(),
+            renderer,
+        );
+        let mut clipboard = iced::advanced::clipboard::Null;
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                iced::time::Instant::now(),
+            ))],
+            mouse::Cursor::Unavailable,
+            renderer,
+            &mut clipboard,
+            &mut messages,
+        );
+        ui.draw(
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            mouse::Cursor::Unavailable,
+        );
+
+        let bg = to_iced_color(CANVAS_BG);
+        renderer.screenshot(&viewport, bg)
+    };
+    assert_eq!(
+        data.len(),
+        (width * height * 4) as usize,
+        "wgpu screenshot size mismatch"
+    );
+
+    RgbaImage {
+        width,
+        height,
+        data,
+    }
+}
+
+/// Resolves the headless Chromium-family browser binary:
+/// 1. `ISS_HEADLESS_BROWSER` environment variable (when non-empty).
+/// 2. Standard PATH binaries (`chromium`, `chromium-browser`, `google-chrome`,
+///    `google-chrome-stable`, `brave`, `helium-browser`).
+/// 3. Common system installation paths on Linux and macOS.
+fn resolve_headless_browser() -> String {
+    if let Ok(explicit) = std::env::var("ISS_HEADLESS_BROWSER") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+
+    const PATH_CANDIDATES: &[&str] = &[
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "brave",
+        "helium-browser",
+    ];
+
+    if let Some(path_os) = std::env::var_os("PATH") {
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path_os).collect();
+        for name in PATH_CANDIDATES {
+            for dir in &dirs {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return candidate.to_string_lossy().into_owned();
+                }
+                #[cfg(windows)]
+                {
+                    let exe = dir.join(format!("{name}.exe"));
+                    if exe.is_file() {
+                        return exe.to_string_lossy().into_owned();
+                    }
+                }
+            }
+        }
+    }
+
+    const SYSTEM_FALLBACKS: &[&str] = &[
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/brave",
+        "/usr/bin/helium-browser",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ];
+    for path in SYSTEM_FALLBACKS {
+        if Path::new(path).is_file() {
+            return (*path).to_owned();
+        }
+    }
+
+    String::from("chromium")
+}
+
+/// Renders a fixture's HTML document via a headless Chromium-family browser at the fixture's dimensions.
 pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
     let temp = TempDirGuard::new(fixture.id);
     let profile_dir = temp.path().join("profile");
-    fs::create_dir_all(&profile_dir).expect("create helium profile dir");
+    fs::create_dir_all(&profile_dir).expect("create headless browser profile dir");
 
     fs::write(temp.path().join("Inter-Regular.otf"), INTER_REGULAR_BYTES)
         .expect("write Inter-Regular.otf");
@@ -237,8 +380,7 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
         .to_html_document_sized(fixture.width, fixture.height, fixture.is_dark);
     fs::write(&html_path, html_doc).expect("write fixture HTML");
 
-    let browser = std::env::var("ISS_HEADLESS_BROWSER")
-        .unwrap_or_else(|_| String::from("/usr/bin/helium-browser"));
+    let browser = resolve_headless_browser();
 
     let file_url = format!("file://{}", html_path.display());
     let output = Command::new(&browser)
@@ -253,7 +395,11 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
         .arg(format!("--screenshot={}", png_path.display()))
         .arg(&file_url)
         .output()
-        .unwrap_or_else(|e| panic!("failed to launch headless browser '{browser}': {e}"));
+        .unwrap_or_else(|e| {
+            panic!(
+                "failed to launch headless browser '{browser}' (override with ISS_HEADLESS_BROWSER): {e}"
+            )
+        });
 
     assert!(
         output.status.success(),
@@ -496,13 +642,44 @@ pub fn run_fixture(fixture: &ParityFixture, out_dir: Option<&Path>) -> ParityMet
     metrics
 }
 
-/// Runs a single parity fixture and returns both its metrics and side-by-side PNG image.
+/// Runs a single parity fixture and returns both its metrics and side-by-side PNG image (`tiny-skia`).
 pub fn run_fixture_with_image(fixture: &ParityFixture) -> (ParityMetrics, RgbaImage) {
     let html = render_html(fixture);
     let iced = render_iced(fixture);
     let (metrics, diff) = compare_images(fixture, &html, &iced, 8);
     let side_by_side = compose_side_by_side(&html, &iced, &diff);
     (metrics, side_by_side)
+}
+
+/// Runs a single parity fixture against real Tailwind CSS v4 in Chromium on BOTH
+/// `iced_tiny_skia::Renderer` AND headless `iced_wgpu::Renderer` (spawning Chromium only once).
+pub fn run_fixture_dual(
+    fixture: &ParityFixture,
+    out_dir: Option<&Path>,
+) -> (ParityMetrics, ParityMetrics) {
+    let ((skia_metrics, skia_img), (wgpu_metrics, wgpu_img)) = run_fixture_dual_with_images(fixture);
+    if let Some(dir) = out_dir {
+        write_png_rgba(&dir.join(format!("{}.png", fixture.id)), &skia_img);
+        write_png_rgba(&dir.join(format!("{}_wgpu.png", fixture.id)), &wgpu_img);
+    }
+    (skia_metrics, wgpu_metrics)
+}
+
+/// Runs a single parity fixture on BOTH `tiny-skia` and headless `wgpu`, returning metrics and
+/// side-by-side comparison images for both backends.
+pub fn run_fixture_dual_with_images(
+    fixture: &ParityFixture,
+) -> ((ParityMetrics, RgbaImage), (ParityMetrics, RgbaImage)) {
+    let html = render_html(fixture);
+    let skia = render_iced(fixture);
+    let (skia_m, skia_diff) = compare_images(fixture, &html, &skia, 8);
+    let skia_sbs = compose_side_by_side(&html, &skia, &skia_diff);
+
+    let wgpu = render_iced_wgpu(fixture);
+    let (wgpu_m, wgpu_diff) = compare_images(fixture, &html, &wgpu, 8);
+    let wgpu_sbs = compose_side_by_side(&html, &wgpu, &wgpu_diff);
+
+    ((skia_m, skia_sbs), (wgpu_m, wgpu_sbs))
 }
 
 /// Formats a GitHub-flavored Markdown summary table for all parity metrics.
@@ -513,7 +690,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         "- **Viewport:** `{}x{}` (`1x` device scale factor; Page 13 verified at both `360x320` and `720x320`)\n",
         VIEWPORT_WIDTH, VIEWPORT_HEIGHT
     ));
-    md.push_str("- **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)\n");
+    md.push_str("- **HTML Reference:** Headless Chromium (`--headless=new`)\n");
     md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.14`)\n");
     md.push_str("- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Serif` (`400/700/italic`) + `Liberation Mono` (`400/700/italic`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`\n");
     md.push_str("- **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)\n\n");

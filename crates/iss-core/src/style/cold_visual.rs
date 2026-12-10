@@ -812,6 +812,105 @@ impl ColdBackground {
             || self.pos_y_val.is_some()
             || self.repeat.is_some()
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if src.pos_x_val.is_some() {
+            self.pos_x_val = src.pos_x_val;
+            self.coord_units = (self.coord_units & !Self::COORD_POS_X_PX)
+                | (src.coord_units & Self::COORD_POS_X_PX);
+        }
+        if src.pos_y_val.is_some() {
+            self.pos_y_val = src.pos_y_val;
+            self.coord_units = (self.coord_units & !Self::COORD_POS_Y_PX)
+                | (src.coord_units & Self::COORD_POS_Y_PX);
+        }
+        if (src.size_meta & 0x7) != 0 {
+            self.size_meta = src.size_meta;
+            self.size_x_val = src.size_x_val;
+            self.size_y_val = src.size_y_val;
+        }
+        if src.angle_deg.is_some() {
+            self.angle_deg = src.angle_deg;
+        }
+        if src.grad_at_x_val.is_some() {
+            self.grad_at_x_val = src.grad_at_x_val;
+            self.coord_units = (self.coord_units & !Self::COORD_AT_X_PX)
+                | (src.coord_units & Self::COORD_AT_X_PX);
+        }
+        if src.grad_at_y_val.is_some() {
+            self.grad_at_y_val = src.grad_at_y_val;
+            self.coord_units = (self.coord_units & !Self::COORD_AT_Y_PX)
+                | (src.coord_units & Self::COORD_AT_Y_PX);
+        }
+        if src.from_pos.is_some() {
+            self.from_pos = src.from_pos;
+        }
+        if src.via_pos.is_some() {
+            self.via_pos = src.via_pos;
+        }
+        if src.to_pos.is_some() {
+            self.to_pos = src.to_pos;
+        }
+        if src.attachment.is_some() {
+            self.attachment = src.attachment;
+        }
+        if src.clip.is_some() {
+            self.clip = src.clip;
+        }
+        if src.origin.is_some() {
+            self.origin = src.origin;
+        }
+        if src.color_keyword.is_some() {
+            self.color_keyword = src.color_keyword;
+        }
+        if src.repeat.is_some() {
+            self.repeat = src.repeat;
+        }
+        if src.image_kind.is_some() {
+            self.image_kind = src.image_kind;
+        }
+        if src.linear_dir.is_some() {
+            self.linear_dir = src.linear_dir;
+        }
+        if src.radial_shape.is_some() {
+            self.radial_shape = src.radial_shape;
+        }
+        if src.radial_extent.is_some() {
+            self.radial_extent = src.radial_extent;
+        }
+        if src.interp.is_some() {
+            self.interp = src.interp;
+        }
+        if (src.color_mask & Self::COLOR_FROM) != 0 {
+            self.set_from_color(Some(src.from_color_raw));
+        } else if (src.stop_keywords & 0x3) != 0 {
+            self.from_color_raw = IssColor::TRANSPARENT;
+            self.color_mask &= !Self::COLOR_FROM;
+            self.stop_keywords = (self.stop_keywords & !0x3) | (src.stop_keywords & 0x3);
+        }
+        if (src.color_mask & Self::COLOR_VIA) != 0 {
+            self.set_via_color(Some(src.via_color_raw));
+        } else if (src.color_mask & Self::COLOR_VIA_CLEARED) != 0 {
+            self.clear_via();
+        } else if ((src.stop_keywords >> 2) & 0x3) != 0 {
+            self.via_color_raw = IssColor::TRANSPARENT;
+            self.color_mask &= !(Self::COLOR_VIA | Self::COLOR_VIA_CLEARED);
+            self.stop_keywords =
+                (self.stop_keywords & !(0x3 << 2)) | (src.stop_keywords & (0x3 << 2));
+        }
+        if (src.color_mask & Self::COLOR_TO) != 0 {
+            self.set_to_color(Some(src.to_color_raw));
+        } else if ((src.stop_keywords >> 4) & 0x3) != 0 {
+            self.to_color_raw = IssColor::TRANSPARENT;
+            self.color_mask &= !Self::COLOR_TO;
+            self.stop_keywords =
+                (self.stop_keywords & !(0x3 << 4)) | (src.stop_keywords & (0x3 << 4));
+        }
+    }
 }
 
 /// Out-of-line per-side border color, border style, divide style, and outline storage
@@ -987,5 +1086,51 @@ impl ColdBorderOutline {
                 )
             )
             || self.has_visible_outline()
+    }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        for side in 0..4 {
+            let shift = side * 2;
+            let code = (src.side_color_meta >> shift) & 0x3;
+            if code != 0 {
+                self.side_colors_raw[side] = src.side_colors_raw[side];
+                self.side_color_meta =
+                    (self.side_color_meta & !(0x3 << shift)) | (code << shift);
+            }
+        }
+        if src.border_color_keyword.is_some() {
+            self.border_color_keyword = src.border_color_keyword;
+        }
+        if src.border_style.is_some() {
+            self.border_style = src.border_style;
+        }
+        if src.divide_style.is_some() {
+            self.divide_style = src.divide_style;
+        }
+        if src.divide_color_keyword.is_some() {
+            self.divide_color_keyword = src.divide_color_keyword;
+        }
+        if src.divide_x_reverse {
+            self.divide_x_reverse = true;
+        }
+        if src.divide_y_reverse {
+            self.divide_y_reverse = true;
+        }
+        if src.outline_width.is_some() {
+            self.outline_width = src.outline_width;
+        }
+        if src.outline_color.is_some() {
+            self.outline_color = src.outline_color;
+        }
+        if src.outline_style.is_some() {
+            self.outline_style = src.outline_style;
+        }
+        if src.outline_offset.is_some() {
+            self.outline_offset = src.outline_offset;
+        }
     }
 }

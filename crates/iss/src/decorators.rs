@@ -12,6 +12,7 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::border::Radius;
 use iced::{mouse, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use iss_core::{AuthoredCorners, ResolvedCorners};
 
 use crate::iss_box::{downcast_box_tree_state, read_iss_item_meta};
 
@@ -19,7 +20,7 @@ use crate::iss_box::{downcast_box_tree_state, read_iss_item_meta};
 thread_local! {
     static ACTIVE_Z_PASS: Cell<Option<i16>> = const { Cell::new(None) };
     static ROUNDED_CLIP_STACK: RefCell<Vec<RoundedClipRect>> = const { RefCell::new(Vec::new()) };
-    static CHILD_CLAMP_RADIUS: Cell<Option<[f32; 4]>> = const { Cell::new(None) };
+    static CHILD_CLAMP_RADIUS: Cell<Option<ResolvedCorners>> = const { Cell::new(None) };
 }
 
 #[inline]
@@ -55,7 +56,7 @@ impl Drop for ZPassGuard {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RoundedClipRect {
     pub bounds: Rectangle,
-    pub radius: [f32; 4],
+    pub radius: ResolvedCorners,
 }
 
 pub(crate) struct RoundedClipGuard;
@@ -83,20 +84,20 @@ pub(crate) fn has_active_rounded_clip() -> bool {
 }
 
 #[inline]
-pub(crate) fn current_child_clamp_radius() -> Option<[f32; 4]> {
+pub(crate) fn current_child_clamp_radius() -> Option<ResolvedCorners> {
     CHILD_CLAMP_RADIUS.with(Cell::get)
 }
 
 pub(crate) struct ChildClampRadiusGuard {
-    prev: Option<[f32; 4]>,
+    prev: Option<ResolvedCorners>,
 }
 
 impl ChildClampRadiusGuard {
     #[inline]
     pub(crate) fn set_for_bounds(bounds: Rectangle) -> Self {
         let next = if has_active_rounded_clip() {
-            let clamped = clamp_radii_to_clip_stack(bounds, [0.0; 4]);
-            if clamped[0] > 0.0 || clamped[1] > 0.0 || clamped[2] > 0.0 || clamped[3] > 0.0 {
+            let clamped = clamp_radii_to_clip_stack(bounds, ResolvedCorners::ZERO);
+            if !clamped.is_zero() {
                 Some(clamped)
             } else {
                 None
@@ -120,28 +121,28 @@ impl Drop for ChildClampRadiusGuard {
     }
 }
 
-/// Converts `[top_left, top_right, bottom_right, bottom_left]` into an Iced [`Radius`].
+/// Converts resolved non-negative pixel corner radii into an Iced [`Radius`].
 #[inline]
-pub(crate) fn corners_to_radius(r: [f32; 4]) -> Radius {
+pub(crate) fn corners_to_radius(r: ResolvedCorners) -> Radius {
     Radius {
-        top_left: r[0],
-        top_right: r[1],
-        bottom_right: r[2],
-        bottom_left: r[3],
+        top_left: r.top_left(),
+        top_right: r.top_right(),
+        bottom_right: r.bottom_right(),
+        bottom_left: r.bottom_left(),
     }
 }
 
 /// Clamps a child quad's corner radii against all enclosing `overflow-hidden` rounded ancestors
 /// so flush edge children cannot poke square corners outside a parent's rounded arc.
-pub(crate) fn clamp_radii_to_clip_stack(bounds: Rectangle, base: [f32; 4]) -> [f32; 4] {
+pub(crate) fn clamp_radii_to_clip_stack(bounds: Rectangle, base: ResolvedCorners) -> ResolvedCorners {
     ROUNDED_CLIP_STACK.with(|stack| {
         let stack = stack.borrow();
         if stack.is_empty() {
             return base;
         }
-        let mut out = base;
+        let mut out = base.to_array();
         for clip in stack.iter() {
-            let [ctl, ctr, cbr, cbl] = clip.radius;
+            let [ctl, ctr, cbr, cbl] = clip.radius.to_array();
             let clip_r = clip.bounds.x + clip.bounds.width;
             let clip_b = clip.bounds.y + clip.bounds.height;
             let box_r = bounds.x + bounds.width;
@@ -174,7 +175,7 @@ pub(crate) fn clamp_radii_to_clip_stack(bounds: Rectangle, base: [f32; 4]) -> [f
                 out[3] = out[3].max((cbl - inset).max(0.0));
             }
         }
-        out
+        ResolvedCorners::from_px(out)
     })
 }
 
@@ -182,6 +183,17 @@ pub(crate) fn clamp_radii_to_clip_stack(bounds: Rectangle, base: [f32; 4]) -> [f
 #[derive(Debug, Clone, Copy)]
 struct StackState {
     isolated: bool,
+    has_explicit_z: bool,
+    subtree_flags: crate::iss_box::SubtreeFlags,
+}
+
+#[inline]
+pub(crate) fn read_stack_subtree_flags(tree: &Tree) -> Option<crate::iss_box::SubtreeFlags> {
+    if tree.tag == tree::Tag::of::<StackState>() {
+        Some(tree.state.downcast_ref::<StackState>().subtree_flags)
+    } else {
+        None
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -198,6 +210,9 @@ struct PositionedInfo {
 }
 
 pub(crate) fn collect_escaping_z_layers(tree: &Tree, out: &mut Vec<i16>) {
+    if !crate::iss_box::read_subtree_flags(tree).has_explicit_z() {
+        return;
+    }
     let stack_tag = tree::Tag::of::<StackState>();
     if let Some(st) = downcast_box_tree_state(tree) {
         let meta = st.meta;
@@ -215,11 +230,16 @@ pub(crate) fn collect_escaping_z_layers(tree: &Tree, out: &mut Vec<i16>) {
         }
     }
     for child in &tree.children {
-        collect_escaping_z_layers(child, out);
+        if crate::iss_box::read_subtree_flags(child).has_explicit_z() {
+            collect_escaping_z_layers(child, out);
+        }
     }
 }
 
 pub(crate) fn subtree_has_escaping_z(tree: &Tree, target_z: i16) -> bool {
+    if !crate::iss_box::read_subtree_flags(tree).has_explicit_z() {
+        return false;
+    }
     let stack_tag = tree::Tag::of::<StackState>();
     if let Some(st) = downcast_box_tree_state(tree) {
         let meta = st.meta;
@@ -235,19 +255,23 @@ pub(crate) fn subtree_has_escaping_z(tree: &Tree, target_z: i16) -> bool {
             return false;
         }
     }
-    tree.children
-        .iter()
-        .any(|child| subtree_has_escaping_z(child, target_z))
+    tree.children.iter().any(|child| {
+        crate::iss_box::read_subtree_flags(child).has_explicit_z()
+            && subtree_has_escaping_z(child, target_z)
+    })
 }
 
 /// Standalone rounded clipping wrapper for arbitrary Iced subtrees (`overflow-hidden` + corner radii).
 pub struct IssRoundedClip<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
-    radius: [f32; 4],
+    radius: AuthoredCorners,
 }
 
 impl<'a, Message, Theme, Renderer> IssRoundedClip<'a, Message, Theme, Renderer> {
-    pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>, radius: [f32; 4]) -> Self {
+    pub fn new(
+        content: impl Into<Element<'a, Message, Theme, Renderer>>,
+        radius: AuthoredCorners,
+    ) -> Self {
         Self {
             content: content.into(),
             radius,
@@ -271,7 +295,9 @@ where
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(tree, layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content.as_widget_mut().operate(tree, layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -308,9 +334,11 @@ where
         if let Some(clip_bounds) = bounds.intersection(viewport) {
             let _guard = RoundedClipGuard::push(RoundedClipRect {
                 bounds,
-                radius: self.radius,
+                radius: self.radius.resolve(bounds.width, bounds.height),
             });
             let _child_r = ChildClampRadiusGuard::set_for_bounds(bounds);
+            #[cfg(feature = "wgpu")]
+            let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
             renderer.with_layer(clip_bounds, |renderer| {
                 self.content.as_widget().draw(
                     tree, renderer, theme, style, layout, cursor, &clip_bounds,
@@ -361,11 +389,13 @@ where
 }
 
 /// Zero-layout-change hook forwarding concentric rounded clip bounds to native Iced `Container`
-/// children inside `divide-*` + `overflow-hidden` + `rounded-*` stacks.
+/// children inside `overflow-hidden` + `rounded-*` stacks.
+#[allow(dead_code)]
 pub(crate) struct IssClipRadiusHook<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
 }
 
+#[allow(dead_code)]
 impl<'a, Message, Theme, Renderer> IssClipRadiusHook<'a, Message, Theme, Renderer> {
     pub(crate) fn new(content: Element<'a, Message, Theme, Renderer>) -> Self {
         Self { content }
@@ -388,7 +418,9 @@ where
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(tree, layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content.as_widget_mut().operate(tree, layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -533,7 +565,9 @@ where
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(tree, layout.children().next().unwrap(), renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content.as_widget_mut().operate(tree, layout.children().next().unwrap(), renderer, operation);
+        });
     }
 
     fn update(
@@ -665,7 +699,11 @@ where
     fn tag(&self) -> tree::Tag { tree::Tag::of::<StackState>() }
 
     fn state(&self) -> tree::State {
-        tree::State::new(StackState { isolated: self.isolated })
+        tree::State::new(StackState {
+            isolated: self.isolated,
+            has_explicit_z: false,
+            subtree_flags: crate::iss_box::SubtreeFlags::NONE,
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -673,8 +711,16 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.state.downcast_mut::<StackState>().isolated = self.isolated;
         tree.diff_children(&self.children);
+        let has_explicit_z = tree
+            .children
+            .iter()
+            .any(|c| Self::child_pos_info(c).is_some_and(|st| st.z_index != 0));
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        let st = tree.state.downcast_mut::<StackState>();
+        st.isolated = self.isolated;
+        st.has_explicit_z = has_explicit_z;
+        st.subtree_flags = flags;
     }
 
     fn size(&self) -> Size<Length> { Size::new(self.width, self.height) }
@@ -683,6 +729,11 @@ where
         let pad_h = self.base_padding.left + self.base_padding.right;
         let pad_v = self.base_padding.top + self.base_padding.bottom;
         let base_limits = limits.loose().shrink(Size::new(pad_h, pad_v));
+        let tight_stack_w = limits.max().width.is_finite()
+            && (limits.max().width - limits.min().width).abs() < 1e-3
+            && limits.max().width > 0.0;
+        let definite_stack_w =
+            base_limits.max().width.is_finite() && (!matches!(self.width, Length::Shrink) || tight_stack_w);
 
         let mut nodes: Vec<Option<layout::Node>> = (0..self.children.len()).map(|_| None).collect();
         let mut intrinsic_w: f32 = 0.0;
@@ -693,9 +744,19 @@ where
                 .map(|st| !st.is_relative)
                 .unwrap_or(false);
             if !is_out_of_flow {
+                let child_limits = if definite_stack_w
+                    && crate::iss_box::is_block_auto_width_child(&tree.children[i])
+                {
+                    layout::Limits::new(
+                        Size::new(base_limits.max().width, 0.0),
+                        base_limits.max(),
+                    )
+                } else {
+                    base_limits
+                };
                 let node = child
                     .as_widget_mut()
-                    .layout(&mut tree.children[i], renderer, &base_limits)
+                    .layout(&mut tree.children[i], renderer, &child_limits)
                     .move_to(Point::new(self.base_padding.left, self.base_padding.top));
                 intrinsic_w = intrinsic_w.max(node.size().width + pad_h);
                 intrinsic_h = intrinsic_h.max(node.size().height + pad_v);
@@ -719,6 +780,15 @@ where
             }
         }
 
+        let has_explicit_z = tree
+            .children
+            .iter()
+            .any(|c| Self::child_pos_info(c).is_some_and(|st| st.z_index != 0));
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        let st = tree.state.downcast_mut::<StackState>();
+        st.has_explicit_z = has_explicit_z;
+        st.subtree_flags = flags;
+
         layout::Node::with_children(
             stack_size,
             nodes.into_iter().map(Option::unwrap).collect(),
@@ -726,14 +796,16 @@ where
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        for ((child, child_tree), child_layout) in self
-            .children
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-        {
-            child.as_widget_mut().operate(child_tree, child_layout, renderer, operation);
-        }
+        operation.traverse(&mut |operation| {
+            for ((child, child_tree), child_layout) in self
+                .children
+                .iter_mut()
+                .zip(&mut tree.children)
+                .zip(layout.children())
+            {
+                child.as_widget_mut().operate(child_tree, child_layout, renderer, operation);
+            }
+        });
     }
 
     fn update(
@@ -747,22 +819,58 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let st = tree.state.downcast_ref::<StackState>();
+        let has_explicit_z = if st.subtree_flags.is_populated() {
+            st.has_explicit_z || st.subtree_flags.has_explicit_z()
+        } else {
+            tree.children.iter().any(|c| {
+                Self::child_pos_info(c).is_some_and(|p| p.z_index != 0)
+                    || crate::iss_box::read_subtree_flags(c).has_explicit_z()
+            })
+        };
+        if !has_explicit_z {
+            for ((child, child_tree), child_layout) in self
+                .children
+                .iter_mut()
+                .zip(&mut tree.children)
+                .zip(layout.children())
+                .rev()
+            {
+                let child_cursor = if shell.is_event_captured() {
+                    mouse::Cursor::Unavailable
+                } else {
+                    cursor
+                };
+                child.as_widget_mut().update(
+                    child_tree,
+                    event,
+                    child_layout,
+                    child_cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+            }
+            return;
+        }
         let order = self.z_sorted_indices(tree);
         for i in order.into_iter().rev() {
+            let child_cursor = if shell.is_event_captured() {
+                mouse::Cursor::Unavailable
+            } else {
+                cursor
+            };
             self.children[i].as_widget_mut().update(
                 &mut tree.children[i],
                 event,
-                layouts[i],
-                cursor,
+                layout.child(i),
+                child_cursor,
                 renderer,
                 clipboard,
                 shell,
                 viewport,
             );
-            if shell.is_event_captured() {
-                return;
-            }
         }
     }
 
@@ -776,12 +884,12 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let layouts: Vec<Layout<'_>> = layout.children().collect();
         let clip_active = has_active_rounded_clip();
 
         let draw_child = |i: usize, renderer: &mut Renderer| {
+            let child_layout = layout.child(i);
             let _r = if clip_active {
-                Some(ChildClampRadiusGuard::set_for_bounds(layouts[i].bounds()))
+                Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
             } else {
                 None
             };
@@ -790,14 +898,37 @@ where
                 renderer,
                 theme,
                 style,
-                layouts[i],
+                child_layout,
                 cursor,
                 viewport,
             );
         };
 
+        let isolate_siblings = {
+            #[cfg(feature = "wgpu")]
+            {
+                !crate::effects::has_active_backdrop() || crate::gpu::has_active_gpu_backdrop()
+            }
+            #[cfg(not(feature = "wgpu"))]
+            {
+                !crate::effects::has_active_backdrop()
+            }
+        };
+
+        let draw_sibling = |i: usize, drawn: &mut bool, renderer: &mut Renderer| {
+            if *drawn && isolate_siblings {
+                #[cfg(feature = "wgpu")]
+                let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                renderer.with_layer(*viewport, |renderer| draw_child(i, renderer));
+            } else {
+                draw_child(i, renderer);
+            }
+            *drawn = true;
+        };
+
         if let Some(outer_z) = current_z_pass() {
             if !self.isolated {
+                let mut drawn = false;
                 for i in 0..self.children.len() {
                     let pos = Self::child_pos_info(&tree.children[i]);
                     if outer_z == 0 {
@@ -805,22 +936,22 @@ where
                             Some(st) if st.z_explicit => {
                                 if st.z_index == 0 {
                                     let _guard = ZPassGuard::set(None);
-                                    draw_child(i, renderer);
+                                    draw_sibling(i, &mut drawn, renderer);
                                 }
                             }
-                            _ => draw_child(i, renderer),
+                            _ => draw_sibling(i, &mut drawn, renderer),
                         }
                     } else {
                         match pos {
                             Some(st) if st.z_explicit => {
                                 if st.z_index == outer_z {
                                     let _guard = ZPassGuard::set(None);
-                                    draw_child(i, renderer);
+                                    draw_sibling(i, &mut drawn, renderer);
                                 }
                             }
                             _ => {
                                 if subtree_has_escaping_z(&tree.children[i], outer_z) {
-                                    draw_child(i, renderer);
+                                    draw_sibling(i, &mut drawn, renderer);
                                 }
                             }
                         }
@@ -831,6 +962,32 @@ where
             if outer_z != 0 {
                 return;
             }
+        }
+
+        let stack_st = tree.state.downcast_ref::<StackState>();
+        let any_explicit_z = if stack_st.subtree_flags.is_populated() {
+            stack_st.subtree_flags.has_explicit_z()
+        } else {
+            tree.children
+                .iter()
+                .any(|c| crate::iss_box::read_subtree_flags(c).has_explicit_z())
+        };
+        if !any_explicit_z {
+            let _pass = ZPassGuard::set(Some(0));
+            let mut drawn = false;
+            for i in 0..self.children.len() {
+                let pos = Self::child_pos_info(&tree.children[i]);
+                match pos {
+                    Some(st) if st.z_explicit => {
+                        if st.z_index == 0 {
+                            let _local = ZPassGuard::set(None);
+                            draw_sibling(i, &mut drawn, renderer);
+                        }
+                    }
+                    _ => draw_sibling(i, &mut drawn, renderer),
+                }
+            }
+            return;
         }
 
         let mut layers: Vec<i16> = vec![0];
@@ -844,6 +1001,7 @@ where
         for layer_z in layers {
             let draw_layer = |renderer: &mut Renderer| {
                 let _pass = ZPassGuard::set(Some(layer_z));
+                let mut drawn = false;
                 for i in 0..self.children.len() {
                     let pos = Self::child_pos_info(&tree.children[i]);
                     if layer_z == 0 {
@@ -851,22 +1009,22 @@ where
                             Some(st) if st.z_explicit => {
                                 if st.z_index == 0 {
                                     let _local = ZPassGuard::set(None);
-                                    draw_child(i, renderer);
+                                    draw_sibling(i, &mut drawn, renderer);
                                 }
                             }
-                            _ => draw_child(i, renderer),
+                            _ => draw_sibling(i, &mut drawn, renderer),
                         }
                     } else {
                         match pos {
                             Some(st) if st.z_explicit => {
                                 if st.z_index == layer_z {
                                     let _local = ZPassGuard::set(None);
-                                    draw_child(i, renderer);
+                                    draw_sibling(i, &mut drawn, renderer);
                                 }
                             }
                             _ => {
                                 if subtree_has_escaping_z(&tree.children[i], layer_z) {
-                                    draw_child(i, renderer);
+                                    draw_sibling(i, &mut drawn, renderer);
                                 }
                             }
                         }
@@ -874,6 +1032,8 @@ where
                 }
             };
             if use_layers {
+                #[cfg(feature = "wgpu")]
+                let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
                 renderer.with_layer(*viewport, draw_layer);
             } else {
                 draw_layer(renderer);
@@ -889,12 +1049,41 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let st = tree.state.downcast_ref::<StackState>();
+        let has_explicit_z = if st.subtree_flags.is_populated() {
+            st.has_explicit_z || st.subtree_flags.has_explicit_z()
+        } else {
+            tree.children.iter().any(|c| {
+                Self::child_pos_info(c).is_some_and(|p| p.z_index != 0)
+                    || crate::iss_box::read_subtree_flags(c).has_explicit_z()
+            })
+        };
+        if !has_explicit_z {
+            for ((child, child_tree), child_layout) in self
+                .children
+                .iter()
+                .zip(&tree.children)
+                .zip(layout.children())
+                .rev()
+            {
+                let interaction = child.as_widget().mouse_interaction(
+                    child_tree,
+                    child_layout,
+                    cursor,
+                    viewport,
+                    renderer,
+                );
+                if interaction != mouse::Interaction::None {
+                    return interaction;
+                }
+            }
+            return mouse::Interaction::None;
+        }
         let order = self.z_sorted_indices(tree);
         for i in order.into_iter().rev() {
             let interaction = self.children[i].as_widget().mouse_interaction(
                 &tree.children[i],
-                layouts[i],
+                layout.child(i),
                 cursor,
                 viewport,
                 renderer,

@@ -77,7 +77,29 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let aa = clamp(0.5 - d, 0.0, 1.0);
 
     // Sample unconditionally in uniform control flow for strict WebGPU/WGSL compliance.
-    let sampled = textureSample(u_src, u_sampler, input.uv);
+    // Clamp per-fragment to valid texel centers inside `params.uv_rect` so upscaled bucketed
+    // textures (e.g. downscaled blurs) never bleed into bucket padding without zooming UVs.
+    let src_dims = vec2<f32>(textureDimensions(u_src));
+    let half_tex = vec2<f32>(0.5, 0.5) / max(src_dims, vec2<f32>(1.0, 1.0));
+    let rect_lo = min(params.uv_rect.xy, params.uv_rect.zw);
+    let rect_hi = max(params.uv_rect.xy, params.uv_rect.zw);
+    let uv_lo = rect_lo + half_tex;
+    let uv_hi = max(rect_hi - half_tex, uv_lo);
+    let sample_uv = clamp(input.uv, uv_lo, uv_hi);
+    let sampled = textureSample(u_src, u_sampler, sample_uv);
+
+    if (mode >= 1.25) {
+        // Premultiplied-alpha textured blit with SDF rounded clip anchored to an offset box:
+        // `tint_color` packs `(sdf_off_x, sdf_off_y, sdf_w, sdf_h)` in physical pixels relative
+        // to this quad's top-left corner (`inner_bounds.xy - clip_bounds.xy`).
+        let sdf_size = max(params.tint_color.zw, vec2<f32>(1.0, 1.0));
+        let sdf_half = sdf_size * 0.5;
+        let sdf_p = (input.local_px - params.tint_color.xy) - sdf_half;
+        let sdf_d = rounded_box_sdf(sdf_p, sdf_half, params.border_radius);
+        let sdf_aa = clamp(0.5 - sdf_d, 0.0, 1.0);
+        let factor = opacity * sdf_aa;
+        return vec4<f32>(sampled.rgb * factor, sampled.a * factor);
+    }
 
     if (mode >= 0.75) {
         // Solid analytical rounded-rect SDF fill.
@@ -233,8 +255,20 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let src_uv = mix(params.src_uv_rect.xy, params.src_uv_rect.zw, input.uv);
-    let mask_uv = mix(params.mask_uv_rect.xy, params.mask_uv_rect.zw, input.uv);
+    let src_dims = vec2<f32>(textureDimensions(u_src));
+    let src_half_tex = vec2<f32>(0.5, 0.5) / max(src_dims, vec2<f32>(1.0, 1.0));
+    let raw_src_uv = mix(params.src_uv_rect.xy, params.src_uv_rect.zw, input.uv);
+    let src_uv_lo = params.src_uv_rect.xy + src_half_tex;
+    let src_uv_hi = max(params.src_uv_rect.zw - src_half_tex, src_uv_lo);
+    let src_uv = clamp(raw_src_uv, src_uv_lo, src_uv_hi);
+
+    let mask_dims = vec2<f32>(textureDimensions(u_mask));
+    let mask_half_tex = vec2<f32>(0.5, 0.5) / max(mask_dims, vec2<f32>(1.0, 1.0));
+    let raw_mask_uv = mix(params.mask_uv_rect.xy, params.mask_uv_rect.zw, input.uv);
+    let mask_uv_lo = params.mask_uv_rect.xy + mask_half_tex;
+    let mask_uv_hi = max(params.mask_uv_rect.zw - mask_half_tex, mask_uv_lo);
+    let mask_uv = clamp(raw_mask_uv, mask_uv_lo, mask_uv_hi);
+
     let src = textureSample(u_src, u_sampler, src_uv);
     let mask_a = textureSample(u_mask, u_sampler, mask_uv).r;
     let factor = clamp(params.opacity_premul.x, 0.0, 1.0) * mask_a;
@@ -458,7 +492,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let as_ = clamp(src_raw.a, 0.0, 1.0);
     if (as_ <= 1e-5) {
-        return dst_raw;
+        if (abs(params.mode_flags.w - params.mode_flags.y) < 0.5) {
+            return dst_raw;
+        }
+        let ab0 = clamp(dst_raw.a, 0.0, 1.0);
+        if (ab0 <= 1e-5) {
+            return vec4<f32>(0.0);
+        }
+        let d_lin = clamp(dst_raw.rgb / max(ab0, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0));
+        let d_srgb = select(d_lin, lin_to_srgb(d_lin), params.mode_flags.w >= 0.5);
+        let d_out = select(d_srgb, srgb_to_lin(d_srgb), params.mode_flags.y >= 0.5);
+        return vec4<f32>(d_out * ab0, ab0);
     }
     let ab = clamp(dst_raw.a, 0.0, 1.0);
 
@@ -525,7 +569,7 @@ struct GaussianBlurUniforms {
     dir_sigma_radius: vec4<f32>,
     // Shadow tint color (r, g, b, a) in target color space when tint_mode >= 0.5
     tint_color: vec4<f32>,
-    // (tint_mode, clamp_edge, 0.0, 0.0)
+    // (tint_mode, clamp_edge, shift_u, shift_v)
     mode_flags: vec4<f32>,
 }
 
@@ -569,44 +613,271 @@ fn mirror_coord(v: f32, lo: f32, hi: f32) -> f32 {
     return clamp(lo + reflected, lo, hi);
 }
 
+fn sample_blur_1d(
+    coord: f32,
+    fixed_other: f32,
+    horiz: bool,
+    lo_rect: f32,
+    hi_rect: f32,
+    lo_safe: f32,
+    hi_safe: f32,
+    edge_mode: f32,
+) -> vec4<f32> {
+    var s_coord: f32;
+    if (edge_mode >= 1.5) {
+        // Skia `SkTileMode::kMirror` reflection about outer rect edges `[lo_rect, hi_rect]`,
+        // clamped to `[lo_safe, hi_safe]` so bucket padding never bleeds in.
+        s_coord = clamp(mirror_coord(coord, lo_rect, hi_rect), lo_safe, hi_safe);
+    } else if (edge_mode >= 0.5) {
+        s_coord = clamp(coord, lo_safe, hi_safe);
+    } else {
+        if (coord < lo_rect || coord > hi_rect) {
+            return vec4<f32>(0.0);
+        }
+        s_coord = clamp(coord, lo_safe, hi_safe);
+    }
+    let uv = select(vec2<f32>(fixed_other, s_coord), vec2<f32>(s_coord, fixed_other), horiz);
+    return textureSampleLevel(u_src, u_sampler, uv, 0.0);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let base_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
+    let src_dims = vec2<f32>(textureDimensions(u_src));
+    let half_tex = vec2<f32>(0.5, 0.5) / max(src_dims, vec2<f32>(1.0, 1.0));
+    let uv_min_safe = params.uv_rect.xy + half_tex;
+    let uv_max_safe = max(params.uv_rect.zw - half_tex, uv_min_safe);
+
+    // 4-tap bilinear quad box-downsample mode (exact 2x2 / 4x4 prefilter before separable blur).
+    if (params.dir_sigma_radius.w < -0.5) {
+        let center = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
+        let off = abs(params.dir_sigma_radius.xy);
+        let s0 = textureSampleLevel(
+            u_src,
+            u_sampler,
+            clamp(center + vec2<f32>(-off.x, -off.y), uv_min_safe, uv_max_safe),
+            0.0,
+        );
+        let s1 = textureSampleLevel(
+            u_src,
+            u_sampler,
+            clamp(center + vec2<f32>(off.x, -off.y), uv_min_safe, uv_max_safe),
+            0.0,
+        );
+        let s2 = textureSampleLevel(
+            u_src,
+            u_sampler,
+            clamp(center + vec2<f32>(-off.x, off.y), uv_min_safe, uv_max_safe),
+            0.0,
+        );
+        let s3 = textureSampleLevel(
+            u_src,
+            u_sampler,
+            clamp(center + vec2<f32>(off.x, off.y), uv_min_safe, uv_max_safe),
+            0.0,
+        );
+        return (s0 + s1 + s2 + s3) * 0.25;
+    }
+
+    let base_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv) - params.mode_flags.zw;
     let step_uv = params.dir_sigma_radius.xy;
     let sigma = max(params.dir_sigma_radius.z, 0.05);
     let radius = clamp(i32(ceil(params.dir_sigma_radius.w)), 0, 64);
-    let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
     let edge_mode = params.mode_flags.y;
-    let half_step = abs(step_uv) * 0.5;
-    let uv_min_safe = params.uv_rect.xy + half_step;
-    let uv_max_safe = max(params.uv_rect.zw - half_step, uv_min_safe);
 
-    var acc = vec4<f32>(0.0);
-    var weight_sum = 0.0;
+    // Determine active blur axis once so `mirror_coord` and bounds checks apply only to it.
+    let horiz = abs(step_uv.x) >= abs(step_uv.y);
+    let other_raw = select(base_uv.x, base_uv.y, horiz);
+    let other_lo_rect = select(params.uv_rect.x, params.uv_rect.y, horiz);
+    let other_hi_rect = select(params.uv_rect.z, params.uv_rect.w, horiz);
+    let other_lo_safe = select(uv_min_safe.x, uv_min_safe.y, horiz);
+    let other_hi_safe = select(uv_max_safe.x, uv_max_safe.y, horiz);
+    if (edge_mode < 0.5 && (other_raw < other_lo_rect || other_raw > other_hi_rect)) {
+        return vec4<f32>(0.0);
+    }
+    let fixed_other = select(
+        clamp(other_raw, other_lo_safe, other_hi_safe),
+        clamp(
+            mirror_coord(other_raw, other_lo_rect, other_hi_rect),
+            other_lo_safe,
+            other_hi_safe,
+        ),
+        edge_mode >= 1.5,
+    );
 
-    for (var i = -radius; i <= radius; i = i + 1) {
-        let fi = f32(i);
-        let w = select(exp(-(fi * fi) * inv_2s2), 1.0, radius == 0);
-        let sample_uv = base_uv + step_uv * fi;
-        if (edge_mode >= 1.5) {
-            // Skia `SkTileMode::kMirror` reflection for frosted-glass `backdrop-blur-*`
-            let mx = mirror_coord(sample_uv.x, uv_min_safe.x, uv_max_safe.x);
-            let my = mirror_coord(sample_uv.y, uv_min_safe.y, uv_max_safe.y);
-            acc = acc + textureSampleLevel(u_src, u_sampler, vec2<f32>(mx, my), 0.0) * w;
-        } else if (edge_mode >= 0.5) {
-            let clamped = clamp(sample_uv, uv_min_safe, uv_max_safe);
-            acc = acc + textureSampleLevel(u_src, u_sampler, clamped, 0.0) * w;
+    let base_axis = select(base_uv.y, base_uv.x, horiz);
+    let step_axis = abs(select(step_uv.y, step_uv.x, horiz));
+    let lo_rect = select(params.uv_rect.y, params.uv_rect.x, horiz);
+    let hi_rect = select(params.uv_rect.w, params.uv_rect.z, horiz);
+    let lo_safe = select(uv_min_safe.y, uv_min_safe.x, horiz);
+    let hi_safe = select(uv_max_safe.y, uv_max_safe.x, horiz);
+
+    // Center tap (i = 0, weight = 1.0).
+    var acc = sample_blur_1d(
+        base_axis,
+        fixed_other,
+        horiz,
+        lo_rect,
+        hi_rect,
+        lo_safe,
+        hi_safe,
+        edge_mode,
+    );
+    var weight_sum = 1.0;
+
+    // Incremental Gaussian weights (0 per-tap exp()).
+    // Bilinear tap-halving is only mathematically exact at 1-texel steps (`step_px ~= 1.0`)
+    // and when both taps of a pair lie strictly inside `[lo_safe, hi_safe]`.
+    if (radius > 0) {
+        let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
+        var g = 1.0;
+        var g_step = exp(-inv_2s2);
+        let g_step2 = g_step * g_step;
+        let axis_dim = select(src_dims.y, src_dims.x, horiz);
+        let step_px = step_axis * axis_dim;
+        let base_texel = base_axis * axis_dim - 0.5;
+        let texel_aligned = abs(base_texel - round(base_texel)) <= 0.01;
+
+        if (abs(step_px - 1.0) <= 0.01 && texel_aligned) {
+            for (var i = 1; i <= radius; i = i + 2) {
+                g = g * g_step;
+                g_step = g_step * g_step2;
+                let w1 = g;
+                if (i + 1 <= radius) {
+                    g = g * g_step;
+                    g_step = g_step * g_step2;
+                    let w2 = g;
+                    let w_pair = w1 + w2;
+                    let off = f32(i) + select(0.0, w2 / max(w_pair, 1e-20), w_pair > 1e-20);
+                    let d1 = step_axis * f32(i);
+                    let d2 = step_axis * f32(i + 1);
+                    let d_pair = step_axis * off;
+
+                    let pos1 = base_axis + d1;
+                    let pos2 = base_axis + d2;
+                    if (pos1 >= lo_safe && pos2 <= hi_safe) {
+                        acc = acc + sample_blur_1d(
+                            base_axis + d_pair,
+                            fixed_other,
+                            horiz,
+                            lo_rect,
+                            hi_rect,
+                            lo_safe,
+                            hi_safe,
+                            edge_mode,
+                        ) * w_pair;
+                    } else {
+                        acc = acc + sample_blur_1d(
+                            pos1,
+                            fixed_other,
+                            horiz,
+                            lo_rect,
+                            hi_rect,
+                            lo_safe,
+                            hi_safe,
+                            edge_mode,
+                        ) * w1 + sample_blur_1d(
+                            pos2,
+                            fixed_other,
+                            horiz,
+                            lo_rect,
+                            hi_rect,
+                            lo_safe,
+                            hi_safe,
+                            edge_mode,
+                        ) * w2;
+                    }
+
+                    let neg1 = base_axis - d1;
+                    let neg2 = base_axis - d2;
+                    if (neg2 >= lo_safe && neg1 <= hi_safe) {
+                        acc = acc + sample_blur_1d(
+                            base_axis - d_pair,
+                            fixed_other,
+                            horiz,
+                            lo_rect,
+                            hi_rect,
+                            lo_safe,
+                            hi_safe,
+                            edge_mode,
+                        ) * w_pair;
+                    } else {
+                        acc = acc + sample_blur_1d(
+                            neg1,
+                            fixed_other,
+                            horiz,
+                            lo_rect,
+                            hi_rect,
+                            lo_safe,
+                            hi_safe,
+                            edge_mode,
+                        ) * w1 + sample_blur_1d(
+                            neg2,
+                            fixed_other,
+                            horiz,
+                            lo_rect,
+                            hi_rect,
+                            lo_safe,
+                            hi_safe,
+                            edge_mode,
+                        ) * w2;
+                    }
+                    weight_sum = weight_sum + 2.0 * w_pair;
+                } else {
+                    let delta = step_axis * f32(i);
+                    let s_pos = sample_blur_1d(
+                        base_axis + delta,
+                        fixed_other,
+                        horiz,
+                        lo_rect,
+                        hi_rect,
+                        lo_safe,
+                        hi_safe,
+                        edge_mode,
+                    );
+                    let s_neg = sample_blur_1d(
+                        base_axis - delta,
+                        fixed_other,
+                        horiz,
+                        lo_rect,
+                        hi_rect,
+                        lo_safe,
+                        hi_safe,
+                        edge_mode,
+                    );
+                    acc = acc + (s_pos + s_neg) * w1;
+                    weight_sum = weight_sum + 2.0 * w1;
+                }
+            }
         } else {
-            let in_bounds = sample_uv.x >= params.uv_rect.x
-                && sample_uv.x <= params.uv_rect.z
-                && sample_uv.y >= params.uv_rect.y
-                && sample_uv.y <= params.uv_rect.w;
-            if (in_bounds) {
-                let clamped = clamp(sample_uv, uv_min_safe, uv_max_safe);
-                acc = acc + textureSampleLevel(u_src, u_sampler, clamped, 0.0) * w;
+            for (var i = 1; i <= radius; i = i + 1) {
+                g = g * g_step;
+                g_step = g_step * g_step2;
+                let w = g;
+                let delta = step_axis * f32(i);
+                let s_pos = sample_blur_1d(
+                    base_axis + delta,
+                    fixed_other,
+                    horiz,
+                    lo_rect,
+                    hi_rect,
+                    lo_safe,
+                    hi_safe,
+                    edge_mode,
+                );
+                let s_neg = sample_blur_1d(
+                    base_axis - delta,
+                    fixed_other,
+                    horiz,
+                    lo_rect,
+                    hi_rect,
+                    lo_safe,
+                    hi_safe,
+                    edge_mode,
+                );
+                acc = acc + (s_pos + s_neg) * w;
+                weight_sum = weight_sum + 2.0 * w;
             }
         }
-        weight_sum = weight_sum + w;
     }
 
     let blurred = acc / max(weight_sum, 1e-6);
@@ -623,7 +894,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 /// (strictly 2 bind groups).
 ///
 /// Bind groups:
-/// - `@group(0) @binding(0)`: `ColorFilterUniforms` (112 bytes, 16-byte aligned)
+/// - `@group(0) @binding(0)`: `ColorFilterUniforms` (128 bytes, 16-byte aligned)
 /// - `@group(0) @binding(1)`: linear `sampler`
 /// - `@group(1) @binding(0)`: `u_src` (`texture_2d<f32>`, source or blurred RGBA8)
 /// - `@group(1) @binding(1)`: `u_mask` (`texture_2d<f32>`, pooled `R8Unorm` mask or 1x1 white)
@@ -713,7 +984,12 @@ fn rounded_rect_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let src_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
+    let src_dims = vec2<f32>(textureDimensions(u_src));
+    let half_tex = vec2<f32>(0.5, 0.5) / max(src_dims, vec2<f32>(1.0, 1.0));
+    let raw_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
+    let uv_lo = params.uv_rect.xy + half_tex;
+    let uv_hi = max(params.uv_rect.zw - half_tex, uv_lo);
+    let src_uv = clamp(raw_uv, uv_lo, uv_hi);
     let src_raw = textureSample(u_src, u_sampler, src_uv);
     let a0 = clamp(src_raw.a, 0.0, 1.0);
     if (a0 <= 1e-5) {
@@ -722,15 +998,92 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let straight_in = clamp(src_raw.rgb / max(a0, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0));
     let cs = select(straight_in, lin_to_srgb(straight_in), params.flags.x >= 0.5);
-    let out_srgb = clamp(
-        vec3<f32>(
-            dot(params.row0.xyz, cs) + params.row0.w,
-            dot(params.row1.xyz, cs) + params.row1.w,
-            dot(params.row2.xyz, cs) + params.row2.w,
-        ),
-        vec3<f32>(0.0),
-        vec3<f32>(1.0),
-    );
+    var out_srgb = cs;
+    if (params.mask_extra.y >= 0.5) {
+        let br = params.row0.x;
+        if (abs(br - 1.0) > 1e-4) {
+            out_srgb = clamp(out_srgb * br, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let co = params.row0.y;
+        if (abs(co - 1.0) > 1e-4) {
+            out_srgb = clamp(
+                out_srgb * co + vec3<f32>(0.5 * (1.0 - co)),
+                vec3<f32>(0.0),
+                vec3<f32>(1.0),
+            );
+        }
+        let g = params.row0.z;
+        if (g > 1e-4) {
+            let s = 1.0 - clamp(g, 0.0, 1.0);
+            let r = (0.2126 + 0.7874 * s) * out_srgb.r
+                + (0.7152 - 0.7152 * s) * out_srgb.g
+                + (0.0722 - 0.0722 * s) * out_srgb.b;
+            let gg = (0.2126 - 0.2126 * s) * out_srgb.r
+                + (0.7152 + 0.2848 * s) * out_srgb.g
+                + (0.0722 - 0.0722 * s) * out_srgb.b;
+            let b = (0.2126 - 0.2126 * s) * out_srgb.r
+                + (0.7152 - 0.7152 * s) * out_srgb.g
+                + (0.0722 + 0.9278 * s) * out_srgb.b;
+            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        if (params.row2.x >= 0.5) {
+            let hc = params.row1.z;
+            let hs = params.row1.w;
+            let r = (0.213 + 0.787 * hc - 0.213 * hs) * out_srgb.r
+                + (0.715 - 0.715 * hc - 0.715 * hs) * out_srgb.g
+                + (0.072 - 0.072 * hc + 0.928 * hs) * out_srgb.b;
+            let gg = (0.213 - 0.213 * hc + 0.143 * hs) * out_srgb.r
+                + (0.715 + 0.285 * hc + 0.140 * hs) * out_srgb.g
+                + (0.072 - 0.072 * hc - 0.283 * hs) * out_srgb.b;
+            let b = (0.213 - 0.213 * hc - 0.787 * hs) * out_srgb.r
+                + (0.715 - 0.715 * hc + 0.715 * hs) * out_srgb.g
+                + (0.072 + 0.928 * hc + 0.072 * hs) * out_srgb.b;
+            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let inv = params.row0.w;
+        if (inv > 1e-4) {
+            let k = 1.0 - 2.0 * inv;
+            out_srgb = clamp(out_srgb * k + vec3<f32>(inv), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let sat = params.row1.x;
+        if (abs(sat - 1.0) > 1e-4) {
+            let s = max(sat, 0.0);
+            let r = (0.213 + 0.787 * s) * out_srgb.r
+                + (0.715 - 0.715 * s) * out_srgb.g
+                + (0.072 - 0.072 * s) * out_srgb.b;
+            let gg = (0.213 - 0.213 * s) * out_srgb.r
+                + (0.715 + 0.285 * s) * out_srgb.g
+                + (0.072 - 0.072 * s) * out_srgb.b;
+            let b = (0.213 - 0.213 * s) * out_srgb.r
+                + (0.715 - 0.715 * s) * out_srgb.g
+                + (0.072 + 0.928 * s) * out_srgb.b;
+            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let sep = params.row1.y;
+        if (sep > 1e-4) {
+            let s = 1.0 - clamp(sep, 0.0, 1.0);
+            let r = (0.393 + 0.607 * s) * out_srgb.r
+                + (0.769 - 0.769 * s) * out_srgb.g
+                + (0.189 - 0.189 * s) * out_srgb.b;
+            let gg = (0.349 - 0.349 * s) * out_srgb.r
+                + (0.686 + 0.314 * s) * out_srgb.g
+                + (0.168 - 0.168 * s) * out_srgb.b;
+            let b = (0.272 - 0.272 * s) * out_srgb.r
+                + (0.534 - 0.534 * s) * out_srgb.g
+                + (0.131 + 0.869 * s) * out_srgb.b;
+            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+    } else {
+        out_srgb = clamp(
+            vec3<f32>(
+                dot(params.row0.xyz, cs) + params.row0.w,
+                dot(params.row1.xyz, cs) + params.row1.w,
+                dot(params.row2.xyz, cs) + params.row2.w,
+            ),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+    }
     let out_rgb = select(out_srgb, srgb_to_lin(out_srgb), params.flags.y >= 0.5);
 
     var cov = 1.0;
@@ -744,8 +1097,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     var mask_a = 1.0;
     if (params.flags.z >= 0.5) {
-        let m_uv = vec2<f32>(input.uv.x * params.flags.w, input.uv.y * params.mask_extra.x);
-        mask_a = textureSample(u_mask, u_sampler, m_uv).r;
+        let mask_dims = vec2<f32>(textureDimensions(u_mask));
+        let mask_half_tex = vec2<f32>(0.5, 0.5) / max(mask_dims, vec2<f32>(1.0, 1.0));
+        let raw_m_uv = vec2<f32>(input.uv.x * params.flags.w, input.uv.y * params.mask_extra.x);
+        let m_uv_hi = max(vec2<f32>(params.flags.w, params.mask_extra.x) - mask_half_tex, mask_half_tex);
+        let m_uv = clamp(raw_m_uv, mask_half_tex, m_uv_hi);
+        mask_a = textureSampleLevel(u_mask, u_sampler, m_uv, 0.0).r;
     }
 
     let out_a = clamp(
@@ -766,6 +1123,9 @@ pub enum BlitMode {
     PremultipliedTexture,
     /// Analytical rounded-rect SDF fill using `tint_color` (`mode = 1.0`).
     SolidSdf,
+    /// Premultiplied-alpha textured blit with SDF rounded clip anchored to an offset box
+    /// packed into `tint_color = [off_x, off_y, box_w, box_h]` (`mode = 1.5`).
+    PremultipliedOffsetSdf,
 }
 
 impl BlitMode {
@@ -775,6 +1135,7 @@ impl BlitMode {
             Self::StraightTexture => 0.0,
             Self::PremultipliedTexture => 0.5,
             Self::SolidSdf => 1.0,
+            Self::PremultipliedOffsetSdf => 1.5,
         }
     }
 }
@@ -820,6 +1181,26 @@ impl BlitUniforms {
                 BlitMode::StraightTexture
             },
             tint_color: [1.0, 1.0, 1.0, 1.0],
+        }
+    }
+
+    /// Constructs a premultiplied-alpha textured blit uniform block whose rounded-rect SDF clip
+    /// is anchored to `sdf_box_phys = [off_x, off_y, box_w, box_h]` relative to the quad origin.
+    #[inline]
+    pub const fn textured_offset_sdf(
+        uv_rect: [f32; 4],
+        border_radius: [f32; 4],
+        phys_size: [f32; 2],
+        opacity: f32,
+        sdf_box_phys: [f32; 4],
+    ) -> Self {
+        Self {
+            uv_rect,
+            border_radius,
+            phys_size,
+            opacity,
+            mode: BlitMode::PremultipliedOffsetSdf,
+            tint_color: sdf_box_phys,
         }
     }
 
@@ -1059,9 +1440,35 @@ impl GaussianBlurUniforms {
     /// Exact byte size in WGSL `var<uniform>` layout (`4 * 16 = 64 B`).
     pub const BYTE_SIZE: usize = 64;
 
+    /// Constructs a 4-tap bilinear quad box-downsample uniform block (`radius_px = -1.0`)
+    /// that prefilters `uv_rect` into an `(out_w, out_h)` target before separable Gaussian passes.
+    #[inline]
+    pub fn box_downsample(uv_rect: [f32; 4], out_w: u32, out_h: u32) -> Self {
+        let ow = out_w.max(1) as f32;
+        let oh = out_h.max(1) as f32;
+        let du = 0.25 * (uv_rect[2] - uv_rect[0]).max(0.0) / ow;
+        let dv = 0.25 * (uv_rect[3] - uv_rect[1]).max(0.0) / oh;
+        Self {
+            uv_rect,
+            step_uv: [du, dv],
+            sigma: 1.0,
+            radius_px: -1.0,
+            tint_color: [1.0, 1.0, 1.0, 1.0],
+            tint_mode: false,
+            edge_mode: 1,
+        }
+    }
+
     /// Packs this uniform block into little-endian bytes with zero `unsafe`.
     #[inline]
     pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        self.to_bytes_shifted([0.0, 0.0])
+    }
+
+    /// Packs this uniform block with an explicit UV sample shift `[shift_u, shift_v]` (used by
+    /// shifted `drop-shadow` blur passes).
+    #[inline]
+    pub fn to_bytes_shifted(&self, shift_uv: [f32; 2]) -> [u8; Self::BYTE_SIZE] {
         pack_f32x16([
             self.uv_rect[0],
             self.uv_rect[1],
@@ -1077,8 +1484,8 @@ impl GaussianBlurUniforms {
             self.tint_color[3],
             if self.tint_mode { 1.0 } else { 0.0 },
             f32::from(self.edge_mode),
-            0.0,
-            0.0,
+            shift_uv[0],
+            shift_uv[1],
         ])
     }
 }
@@ -1120,6 +1527,14 @@ impl ColorFilterUniforms {
     /// Packs this uniform block into little-endian bytes with zero `unsafe`.
     #[inline]
     pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        self.to_bytes_with_mode(false)
+    }
+
+    /// Packs this uniform block with an explicit staged-clamping flag (`staged = true` interprets
+    /// `color_matrix` as packed W3C Filter Effects Level 1 per-stage parameters clamped to `[0, 1]`
+    /// after each stage).
+    #[inline]
+    pub fn to_bytes_with_mode(&self, staged: bool) -> [u8; Self::BYTE_SIZE] {
         let m = self.color_matrix;
         let words: [f32; 32] = [
             m[0],
@@ -1151,7 +1566,7 @@ impl ColorFilterUniforms {
             if self.has_mask { 1.0 } else { 0.0 },
             self.mask_uv_max[0],
             self.mask_uv_max[1],
-            0.0,
+            if staged { 1.0 } else { 0.0 },
             0.0,
             0.0,
         ];

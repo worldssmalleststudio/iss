@@ -231,16 +231,16 @@ use crate::*;
 
         let css = compiled.to_inline_css();
         for expected in [
-            "accent-color: #0ea5e9",
+            "accent-color: #00a6f4",
             "appearance: none",
-            "caret-color: #f43f5e",
+            "caret-color: #ff2056",
             "color-scheme: dark",
             "cursor: pointer",
             "field-sizing: content",
             "pointer-events: none",
             "resize: vertical",
             "scroll-behavior: smooth",
-            "scrollbar-color: #0ea5e9 #27272a",
+            "scrollbar-color: #00a6f4 #27272a",
             "scrollbar-width: thin",
             "scrollbar-gutter: stable",
             "scroll-margin-top: -8px",
@@ -324,7 +324,7 @@ use crate::*;
             (Cursor::Move, Interaction::Move),
             (Cursor::Help, Interaction::Help),
             (Cursor::NotAllowed, Interaction::NotAllowed),
-            (Cursor::None, Interaction::None),
+            (Cursor::None, Interaction::Hidden),
             (Cursor::ContextMenu, Interaction::Pointer),
             (Cursor::Progress, Interaction::Progress),
             (Cursor::Cell, Interaction::Cell),
@@ -542,6 +542,8 @@ use crate::*;
         assert!(sib_msgs.is_empty(), "plain sibling inside pointer-events-none must stay blocked");
 
         // Over child_enabled (x=90, y=16): opted back in via pointer-events-auto!
+        // Authored `cursor-zoom-in` on the `pointer-events-auto` wrapper inherits over
+        // the native Button's default `Pointer` cursor while still allowing clicks through.
         let over_enabled = mouse::Cursor::Available(Point::new(90.0, 16.0));
         assert_eq!(
             layered.as_widget().mouse_interaction(
@@ -551,8 +553,8 @@ use crate::*;
                 &viewport,
                 &renderer,
             ),
-            mouse::Interaction::Pointer,
-            "nested pointer-events-auto button must restore interaction"
+            mouse::Interaction::ZoomIn,
+            "nested pointer-events-auto wrapper must restore interaction and honor authored cursor-zoom-in"
         );
         let mut ok_msgs = Vec::new();
         let st_p = {

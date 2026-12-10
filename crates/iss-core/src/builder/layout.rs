@@ -45,16 +45,16 @@ macro_rules! impl_layout_builders {
             #[inline] pub fn my_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00101, px: px.to_px_raw() }); self }
             #[inline] pub fn mt(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b00001, px: u.to_px() }); self }
             #[inline] pub fn mt_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00001, px: px.to_px_raw() }); self }
-            #[inline] pub fn mr(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b10010, px: u.to_px() }); self }
-            #[inline] pub fn mr_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b10010, px: px.to_px_raw() }); self }
-            #[inline] pub fn mb(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b00100, px: u.to_px() }); self }
-            #[inline] pub fn mb_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00100, px: px.to_px_raw() }); self }
-            #[inline] pub fn ml(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: u.to_px() }); self }
-            #[inline] pub fn ml_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: px.to_px_raw() }); self }
-            #[inline] pub fn ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10001, px: u.to_px() }); self }
-            #[inline] pub fn ms_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10001, px: px.to_px_raw() }); self }
-            #[inline] pub fn me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10010, px: u.to_px() }); self }
-            #[inline] pub fn me_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10010, px: px.to_px_raw() }); self }
+            #[inline] pub fn mr(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn mr_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b0010, px: px.to_px_raw() }); self }
+            #[inline] pub fn mb(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b0100, px: u.to_px() }); self }
+            #[inline] pub fn mb_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b0100, px: px.to_px_raw() }); self }
+            #[inline] pub fn ml(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn ml_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b1000, px: px.to_px_raw() }); self }
+            #[inline] pub fn ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b01, px: u.to_px() }); self }
+            #[inline] pub fn ms_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b01, px: px.to_px_raw() }); self }
+            #[inline] pub fn me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10, px: u.to_px() }); self }
+            #[inline] pub fn me_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10, px: px.to_px_raw() }); self }
             #[inline] pub fn space_x(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::SpaceX(u.to_px())); self }
             #[inline] pub fn space_x_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::SpaceX(px.to_px_raw())); self }
             #[inline] pub fn space_y(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::SpaceY(u.to_px())); self }
@@ -79,9 +79,9 @@ macro_rules! impl_layout_builders {
             #[inline] pub fn h_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::Height(len)); self }
             #[inline] pub fn h_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Height(IssLength::Px(px.to_px_raw()))); self }
             #[inline] pub fn h_frac(mut self, n: u16, d: u16) -> Self { self.push_op(StyleOp::Height(IssLength::Fraction(n, d))); self }
-            #[inline] pub fn size(mut self, u: impl TwUnit) -> Self { let l = IssLength::Px(u.to_px()); self.push_op(StyleOp::Width(l)); self.push_op(StyleOp::Height(l)); self }
-            #[inline] pub fn size_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::Width(len)); self.push_op(StyleOp::Height(len)); self }
-            #[inline] pub fn size_px(mut self, px: impl Px) -> Self { let l = IssLength::Px(px.to_px_raw()); self.push_op(StyleOp::Width(l)); self.push_op(StyleOp::Height(l)); self }
+            #[inline] pub fn size(mut self, u: impl TwUnit) -> Self { let l = IssLength::Px(u.to_px()); self.push_op_with_order(StyleOp::Width(l), PropertyOrder::SIZE_SHORTHAND); self.push_op_with_order(StyleOp::Height(l), PropertyOrder::SIZE_SHORTHAND); self }
+            #[inline] pub fn size_len(mut self, len: IssLength) -> Self { self.push_op_with_order(StyleOp::Width(len), PropertyOrder::SIZE_SHORTHAND); self.push_op_with_order(StyleOp::Height(len), PropertyOrder::SIZE_SHORTHAND); self }
+            #[inline] pub fn size_px(mut self, px: impl Px) -> Self { let l = IssLength::Px(px.to_px_raw()); self.push_op_with_order(StyleOp::Width(l), PropertyOrder::SIZE_SHORTHAND); self.push_op_with_order(StyleOp::Height(l), PropertyOrder::SIZE_SHORTHAND); self }
             #[inline] pub fn min_w(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MinWidth(IssLength::Px(u.to_px()))); self }
             #[inline] pub fn min_w_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MinWidth(len)); self }
             #[inline] pub fn min_w_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MinWidth(IssLength::Px(px.to_px_raw()))); self }
@@ -478,8 +478,8 @@ macro_rules! impl_layout_builders {
                 bottom_auto => StyleOp::PosBottom(IssOffset::Auto);
                 left_half => StyleOp::PosLeft(IssOffset::Fraction(1, 2));
                 left_auto => StyleOp::PosLeft(IssOffset::Auto);
-                start_auto => StyleOp::PosLeft(IssOffset::Auto);
-                end_auto => StyleOp::PosRight(IssOffset::Auto);
+                start_auto => StyleOp::InsetInlineStart(IssOffset::Auto);
+                end_auto => StyleOp::InsetInlineEnd(IssOffset::Auto);
                 z_auto => StyleOp::ZIndex(ZIndex::Auto);
                 z_0 => StyleOp::ZIndex(ZIndex::Value(0));
                 z_10 => StyleOp::ZIndex(ZIndex::Value(10));

@@ -643,15 +643,18 @@ pub(super) fn parse_css_angle_deg(s: &str) -> Option<f32> {
     }
     if let Some(n) = s.strip_suffix("turn") {
         let v: f32 = n.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 360.0);
+        let deg = v * 360.0;
+        return deg.is_finite().then_some(deg);
     }
     if let Some(n) = s.strip_suffix("grad") {
         let v: f32 = n.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 0.9);
+        let deg = v * 0.9;
+        return deg.is_finite().then_some(deg);
     }
     if let Some(n) = s.strip_suffix("rad") {
         let v: f32 = n.trim().parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
+        let deg = v.to_degrees();
+        return deg.is_finite().then_some(deg);
     }
     let v: f32 = s.trim().parse().ok()?;
     v.is_finite().then_some(v)
@@ -833,7 +836,8 @@ fn parse_ring_width(token: &str) -> Option<f32> {
         return Some(px);
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some(rem * 16.0);
+        let px = rem * 16.0;
+        return px.is_finite().then_some(px);
     }
     if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
         let n: u16 = token.parse().ok()?;
@@ -847,7 +851,19 @@ fn parse_border_radius(token: &str) -> Option<f32> {
         return Some(px);
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some(rem * 16.0);
+        let px = rem * 16.0;
+        return px.is_finite().then_some(px);
+    }
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let s = inner.trim();
+        if let Some(pct_str) = s.strip_suffix('%') {
+            let pct: f32 = pct_str.trim().parse().ok()?;
+            if pct.is_finite() && pct >= 0.0 {
+                // Negative values encode percentage border radii (resolved against `min(w, h)` at draw time).
+                return Some(if pct == 0.0 { 0.0 } else { -pct.min(100.0) });
+            }
+            return None;
+        }
     }
     match token {
         "none" => Some(0.0),
@@ -1273,11 +1289,19 @@ fn apply_mask_stop<T: StyleSink>(
         return Ok(());
     }
     if let Some(rem) = parse_arbitrary_rem(rest) {
-        sink.set_mask_stop_pos(mask, is_to, true, rem * 16.0);
+        let px = rem * 16.0;
+        if !px.is_finite() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        sink.set_mask_stop_pos(mask, is_to, true, px);
         return Ok(());
     }
     if let Some(units) = parse_nonneg_decimal_token(rest) {
-        sink.set_mask_stop_pos(mask, is_to, true, units * 4.0);
+        let px = units * 4.0;
+        if !px.is_finite() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        sink.set_mask_stop_pos(mask, is_to, true, px);
         return Ok(());
     }
     if let Some(color) = parse_color_token(rest) {

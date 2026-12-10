@@ -18,7 +18,7 @@ use super::shadows::{f32_q, fnv1a_u64, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIE
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
     BgCoord, BgSize, BgSizeDim, ColdEffects, IssColor, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskType, RadialExtent, RadialShape,
+    MaskOrigin, MaskRepeat, MaskType, RadialExtent, RadialShape, ResolvedCorners,
 };
 
 // ============================================================================
@@ -132,7 +132,7 @@ pub(crate) fn eval_mask_field(
     effects: &ColdEffects,
     bounds: Rectangle,
     border_widths: [f32; 4],
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     user_pad: Padding,
     origin_x: f32,
     origin_y: f32,
@@ -160,21 +160,16 @@ pub(crate) fn eval_mask_field(
     };
 
     let [bt, br, bb, bl] = border_widths;
-    let pad_radii = [
-        (border_radius[0] - bt.max(bl)).max(0.0),
-        (border_radius[1] - bt.max(br)).max(0.0),
-        (border_radius[2] - bb.max(br)).max(0.0),
-        (border_radius[3] - bb.max(bl)).max(0.0),
-    ];
-    let content_radii = [
-        (border_radius[0] - (bt + user_pad.top).max(bl + user_pad.left)).max(0.0),
-        (border_radius[1] - (bt + user_pad.top).max(br + user_pad.right)).max(0.0),
-        (border_radius[2] - (bb + user_pad.bottom).max(br + user_pad.right)).max(0.0),
-        (border_radius[3] - (bb + user_pad.bottom).max(bl + user_pad.left)).max(0.0),
-    ];
+    let pad_radii = border_radius.inset_edges(bt, br, bb, bl);
+    let content_radii = border_radius.inset_edges(
+        bt + user_pad.top,
+        br + user_pad.right,
+        bb + user_pad.bottom,
+        bl + user_pad.left,
+    );
 
     let clip_mode = effects.mask_clip().unwrap_or(MaskClip::Border);
-    let clip_box: Option<(Rectangle, [f32; 4])> = match clip_mode {
+    let clip_box: Option<(Rectangle, ResolvedCorners)> = match clip_mode {
         MaskClip::Padding => Some((
             snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1)),
             pad_radii,
@@ -404,7 +399,7 @@ pub(crate) fn eval_mask_field(
                     field[row + px] = 0.0;
                     continue;
                 }
-                if cr_radii.iter().any(|&r| r > 0.0) {
+                if !cr_radii.is_zero() {
                     let d = rounded_rect_sdf(
                         page_x - cr.x,
                         page_y - cr.y,
@@ -534,7 +529,7 @@ fn hash_gpu_mask_key(
     effects: &ColdEffects,
     bounds: Rectangle,
     border_widths: [f32; 4],
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     user_pad: Padding,
     origin_x: f32,
     origin_y: f32,
@@ -595,7 +590,7 @@ fn hash_gpu_mask_key(
     for v in border_widths {
         fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
     }
-    for v in border_radius {
+    for v in border_radius.to_array() {
         fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
     }
     for v in [user_pad.top, user_pad.right, user_pad.bottom, user_pad.left] {
@@ -615,7 +610,7 @@ pub(crate) fn cached_gpu_mask_r8(
     effects: &ColdEffects,
     bounds: Rectangle,
     border_widths: [f32; 4],
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     user_pad: Padding,
     origin_x: f32,
     origin_y: f32,

@@ -966,4 +966,87 @@ impl ColdInteractivity {
         };
         self.flags = (self.flags & !Self::WILL_CHANGE_MASK) | (code << Self::WILL_CHANGE_SHIFT);
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if let Some(v) = src.accent_color() {
+            self.set_accent_color(Some(v));
+        }
+        if let Some(v) = src.appearance() {
+            self.set_appearance(Some(v));
+        }
+        if let Some(v) = src.caret_color() {
+            self.set_caret_color(Some(v));
+        }
+        if let Some(v) = src.color_scheme() {
+            self.set_color_scheme(Some(v));
+        }
+        if let Some(v) = src.cursor() {
+            self.set_cursor(Some(v));
+        }
+        if let Some(v) = src.field_sizing() {
+            self.set_field_sizing(Some(v));
+        }
+        if let Some(v) = src.pointer_events() {
+            self.set_pointer_events(Some(v));
+        }
+        if let Some(v) = src.resize() {
+            self.set_resize(Some(v));
+        }
+        if let Some(v) = src.scroll_behavior() {
+            self.set_scroll_behavior(Some(v));
+        }
+        if let Some(v) = src.scrollbar_thumb() {
+            self.set_scrollbar_thumb(Some(v));
+        }
+        if let Some(v) = src.scrollbar_track() {
+            self.set_scrollbar_track(Some(v));
+        }
+        if let Some(v) = src.scrollbar_width() {
+            self.set_scrollbar_width(Some(v));
+        }
+        if let Some(v) = src.scrollbar_gutter() {
+            self.set_scrollbar_gutter(Some(v));
+        }
+        if let Some(v) = src.scroll_snap_align() {
+            self.set_scroll_snap_align(Some(v));
+        }
+        if let Some(v) = src.scroll_snap_stop() {
+            self.set_scroll_snap_stop(Some(v));
+        }
+        if let Some(v) = src.scroll_snap_type() {
+            self.set_scroll_snap_type(Some(v));
+        }
+        if let Some(v) = src.scroll_snap_strictness() {
+            self.set_scroll_snap_strictness(Some(v));
+        }
+        if !src.touch_action().is_empty() {
+            self.apply_touch_action(src.touch_action());
+        }
+        if let Some(v) = src.user_select() {
+            self.set_user_select(Some(v));
+        }
+        if let Some(v) = src.will_change() {
+            self.set_will_change(Some(v));
+        }
+        if src.has_scroll_margin() {
+            for i in 0..4 {
+                if src.scroll_margin_q[i] != Self::SCROLL_Q_NONE {
+                    self.scroll_margin_q[i] = src.scroll_margin_q[i];
+                    self.flags |= Self::HAS_SCROLL_MARGIN;
+                }
+            }
+        }
+        if src.has_scroll_padding() {
+            for i in 0..4 {
+                if src.scroll_padding_q[i] != Self::SCROLL_Q_NONE {
+                    self.scroll_padding_q[i] = src.scroll_padding_q[i];
+                    self.flags |= Self::HAS_SCROLL_PADDING;
+                }
+            }
+        }
+    }
 }

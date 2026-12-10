@@ -7,7 +7,7 @@ use iced::Element;
 
 use crate::{
     box_tw, box_tw_state, col_tw, dir_ltr, dir_rtl, input_tw, list_item_tw, list_tw, palette,
-    row_tw, text_tw, text_tw_state, tw, with_direction, with_media_prefs, AnimationPreset,
+    row_tw, text_tw, text_tw_state, with_direction, with_media_prefs, AnimationPreset,
     FlexDirection, IntoIss, IssContrast, IssDirection, IssNodeState, IssViewport, NodeAttr,
     PseudoElement, SelectorEvalContext, TextAlign,
 };
@@ -35,7 +35,7 @@ fn milestone18_viewport_rtl_and_media_preferences() {
 
     let rtl_r = vp_rtl.resolve(s);
     assert_eq!(rtl_r.resolved_padding(), [0.0, 24.0, 0.0, 8.0]);
-    assert_eq!(rtl_r.resolved_border_radius(), [0.0, 12.0, 12.0, 0.0]);
+    assert_eq!(rtl_r.authored_border_radius().as_authored_raw(), [0.0, 12.0, 12.0, 0.0]);
     assert_eq!(rtl_r.resolved_border_widths(), [2.0, 2.0, 2.0, 2.0]);
     assert_eq!(rtl_r.bg(), Some(palette::INDIGO_700));
     assert_eq!(rtl_r.text_color(), Some(palette::AMBER_300));

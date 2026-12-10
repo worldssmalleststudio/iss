@@ -76,6 +76,9 @@ impl<'a, Message, Theme, Renderer> IssAspectRatio<'a, Message, Theme, Renderer> 
             IssLength::Percent(p) if parent_max.is_finite() => {
                 Some(parent_max * (p / 100.0) + extra)
             }
+            IssLength::CalcLinear(p, x) if parent_max.is_finite() => {
+                Some(IssLength::eval_calc_linear(p, x, parent_max) + extra)
+            }
             _ => None,
         }
     }
@@ -126,26 +129,30 @@ where
         let mut max_h = parent_max.height;
 
         if let Some(mw) =
-            Self::resolve_axis(self.min_width, parent_max.width, self.content_extra.width)
-        {
-            min_w = min_w.max(mw).min(max_w);
-        }
-        if let Some(mw) =
             Self::resolve_axis(self.max_width, parent_max.width, self.content_extra.width)
         {
-            max_w = max_w.min(mw);
+            max_w = max_w.min(mw.max(0.0));
             min_w = min_w.min(max_w);
         }
-        if let Some(mh) =
-            Self::resolve_axis(self.min_height, parent_max.height, self.content_extra.height)
+        if let Some(mw) =
+            Self::resolve_axis(self.min_width, parent_max.width, self.content_extra.width)
         {
-            min_h = min_h.max(mh).min(max_h);
+            // CSS Sizing Level 3: `min-width` wins over `max-width` within parent bounds.
+            min_w = min_w.max(mw.max(0.0)).min(parent_max.width);
+            max_w = max_w.max(min_w);
         }
         if let Some(mh) =
             Self::resolve_axis(self.max_height, parent_max.height, self.content_extra.height)
         {
-            max_h = max_h.min(mh);
+            max_h = max_h.min(mh.max(0.0));
             min_h = min_h.min(max_h);
+        }
+        if let Some(mh) =
+            Self::resolve_axis(self.min_height, parent_max.height, self.content_extra.height)
+        {
+            // CSS Sizing Level 3: `min-height` wins over `max-height` within parent bounds.
+            min_h = min_h.max(mh.max(0.0)).min(parent_max.height);
+            max_h = max_h.max(min_h);
         }
 
         let tight_w = max_w.is_finite() && (max_w - min_w).abs() < 1e-3 && max_w > 0.0;

@@ -1,8 +1,8 @@
-//! Media-scoped (`MediaScope`) HTML serialization and pinned font/keyframe stylesheet constants
-//! for [`ParityNode`] fixtures.
+//! Pinned `@font-face` stylesheet constants and synthetic viewport/media scope class filtering
+//! for [`ParityNode`] real Tailwind CSS v4 reference rendering.
 
-use super::ParityNode;
-
+/// Exact `@font-face` declarations pinning `Inter`, `Liberation Mono`, and `Liberation Serif`
+/// to the identical embedded SIL OFL font bytes loaded into Iced's `FontSystem`.
 pub(super) const PINNED_FONTS_CSS: &str = r#"@font-face {
   font-family: 'Inter';
   src: url('Inter-Regular.otf') format('opentype');
@@ -62,144 +62,109 @@ pub(super) const PINNED_FONTS_CSS: &str = r#"@font-face {
   src: url('LiberationSerif-Italic.ttf') format('truetype');
   font-weight: 400;
   font-style: italic;
-}
-*, *::before, *::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
 }"#;
 
-pub(super) const BUILTIN_KEYFRAMES_CSS: &str = r#"@keyframes spin {
-  to { transform: rotate(360deg); }
+/// Active synthetic viewport scope (used ONLY inside `ViewportScope` subtrees where a single
+/// 480px Chromium screenshot renders two different viewport widths side-by-side). Standard
+/// responsive fixtures like `page_13_responsive` leave this `None` so Chromium evaluates native `@media`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SyntheticScope {
+    pub(super) viewport_width: Option<f32>,
 }
-@keyframes ping {
-  75%, 100% { transform: scale(2); opacity: 0; }
-}
-@keyframes pulse {
-  50% { opacity: 0.5; }
-}
-@keyframes bounce {
-  0%, 100% { transform: translateY(-25%); animation-timing-function: cubic-bezier(0.8, 0, 1, 1); }
-  50% { transform: none; animation-timing-function: cubic-bezier(0, 0, 0.2, 1); }
-}"#;
 
-pub(super) fn render_media_scoped_html(
-    node: &ParityNode,
-    vp: &iss::ViewportResolveCtx,
-    parent_stretch_x: bool,
-    parent_stretch_y: bool,
-) -> String {
-    match node {
-        ParityNode::Box { classes, child } => {
-            let style = iss_core::parse_classes(classes)
-                .expect("valid fixture classes")
-                .resolve_viewport(vp);
-            let mut css = String::from(
-                "display: flex; align-items: flex-start; justify-content: flex-start;",
-            );
-            if style.effective_width().is_none() && !parent_stretch_x && !style.is_flex_grow() {
-                css.push_str(" width: fit-content;");
+fn parse_px_value(s: &str) -> Option<f32> {
+    let s = s.trim();
+    if let Some(px) = s.strip_suffix("px") {
+        px.parse::<f32>().ok()
+    } else if let Some(rem) = s.strip_suffix("rem") {
+        rem.parse::<f32>().ok().map(|v| v * 16.0)
+    } else {
+        None
+    }
+}
+
+fn split_variant_prefixes(token: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in token.char_indices() {
+        match ch {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => {
+                parts.push(&token[start..idx]);
+                start = idx + 1;
             }
-            if style.effective_height().is_none() && !parent_stretch_y {
-                css.push_str(" height: fit-content;");
-            }
-            let inline = style.to_inline_css();
-            if !inline.is_empty() {
-                css.push(' ');
-                css.push_str(&inline);
-                css.push(';');
-            }
-            let inner = child
-                .as_deref()
-                .map_or_else(String::new, |c| render_media_scoped_html(c, vp, false, false));
-            format!(r#"<div style="{css}">{inner}</div>"#)
+            _ => {}
         }
-        ParityNode::Row { classes, children } => {
-            let style = iss_core::parse_classes(classes)
-                .expect("valid fixture classes")
-                .resolve_viewport(vp);
-            let mut css =
-                String::from("display: flex; flex-direction: row; align-items: flex-start;");
-            if style.effective_width().is_none() && !parent_stretch_x && !style.is_flex_grow() {
-                css.push_str(" width: fit-content;");
+    }
+    parts.push(&token[start..]);
+    parts
+}
+
+/// Evaluates synthetic `ViewportScope` breakpoint prefixes against `scope`, rewriting matched
+/// viewport-prefixed utilities to `iss-vp-lo:` or `iss-vp-hi:` Tailwind CSS v4 custom variants so
+/// they stay in Tailwind v4's variant cascade section (AFTER unprefixed utilities) instead of
+/// being demoted to base utilities.
+pub(super) fn filter_token_for_synthetic_scope(token: &str, scope: &SyntheticScope) -> Option<String> {
+    let parts = split_variant_prefixes(token);
+    if parts.len() <= 1 {
+        return Some(token.to_owned());
+    }
+    let utility = *parts.last()?;
+    let variants = &parts[..parts.len() - 1];
+    let mut kept_variants: Vec<&str> = Vec::with_capacity(variants.len());
+    let mut matched_vp_tier: u8 = 0;
+
+    for &v in variants {
+        if let Some(w) = scope.viewport_width {
+            let vp_match = match v {
+                "sm" => Some((w >= 640.0, 2u8)),
+                "md" => Some((w >= 768.0, 2u8)),
+                "lg" => Some((w >= 1024.0, 2u8)),
+                "xl" => Some((w >= 1280.0, 2u8)),
+                "2xl" => Some((w >= 1536.0, 2u8)),
+                "max-sm" => Some((w < 640.0, 2u8)),
+                "max-md" => Some((w < 768.0, 2u8)),
+                "max-lg" => Some((w < 1024.0, 2u8)),
+                "max-xl" => Some((w < 1280.0, 2u8)),
+                "max-2xl" => Some((w < 1536.0, 2u8)),
+                _ if v.starts_with("min-[") && v.ends_with(']') => {
+                    parse_px_value(&v[5..v.len() - 1])
+                        .map(|min_w| (w >= min_w, if min_w >= 640.0 { 2u8 } else { 1u8 }))
+                }
+                _ if v.starts_with("max-[") && v.ends_with(']') => {
+                    parse_px_value(&v[5..v.len() - 1]).map(|max_w| (w < max_w, 2u8))
+                }
+                _ => None,
+            };
+            if let Some((matched, tier)) = vp_match {
+                if !matched {
+                    return None;
+                }
+                matched_vp_tier = matched_vp_tier.max(tier);
+                continue;
             }
-            let inline = style.to_inline_css();
-            if !inline.is_empty() {
-                css.push(' ');
-                css.push_str(&inline);
-                css.push(';');
-            }
-            let inner: String = children
-                .iter()
-                .map(|c| render_media_scoped_html(c, vp, false, false))
-                .collect();
-            format!(r#"<div style="{css}">{inner}</div>"#)
         }
-        ParityNode::Col { classes, children } => {
-            let style = iss_core::parse_classes(classes)
-                .expect("valid fixture classes")
-                .resolve_viewport(vp);
-            let mut css =
-                String::from("display: flex; flex-direction: column; align-items: flex-start;");
-            if style.effective_width().is_none() && !parent_stretch_x && !style.is_flex_grow() {
-                css.push_str(" width: fit-content;");
-            }
-            let inline = style.to_inline_css();
-            if !inline.is_empty() {
-                css.push(' ');
-                css.push_str(&inline);
-                css.push(';');
-            }
-            let inner: String = children
-                .iter()
-                .map(|c| render_media_scoped_html(c, vp, false, false))
-                .collect();
-            format!(r#"<div style="{css}">{inner}</div>"#)
-        }
-        ParityNode::Text { content, classes } => {
-            let style = iss_core::parse_classes(classes)
-                .expect("valid fixture classes")
-                .resolve_viewport(vp);
-            let mut css = String::from("display: block;");
-            let inline = style.to_inline_css();
-            if !inline.is_empty() {
-                css.push(' ');
-                css.push_str(&inline);
-                css.push(';');
-            }
-            format!(r#"<span style="{css}">{content}</span>"#)
-        }
-        ParityNode::AnimatedBox {
-            classes,
-            time_secs,
-            child,
-        } => {
-            let style = iss_core::parse_classes(classes)
-                .expect("valid fixture classes")
-                .resolve_viewport(vp);
-            let mut css = String::from(
-                "display: flex; align-items: flex-start; justify-content: flex-start;",
-            );
-            if style.effective_width().is_none() {
-                css.push_str(" width: fit-content;");
-            }
-            if style.effective_height().is_none() {
-                css.push_str(" height: fit-content;");
-            }
-            let inline = style.to_inline_css();
-            if !inline.is_empty() {
-                css.push(' ');
-                css.push_str(&inline);
-                css.push(';');
-            }
-            css.push_str(&format!(
-                " animation-delay: -{time_secs}s; animation-play-state: paused;"
-            ));
-            let inner = child
-                .as_deref()
-                .map_or_else(String::new, |c| render_media_scoped_html(c, vp, false, false));
-            format!(r#"<div style="{css}">{inner}</div>"#)
-        }
-        other => other.to_html_ctx(vp.width, vp.is_dark, parent_stretch_x, parent_stretch_y, false),
+
+        kept_variants.push(v);
+    }
+
+    if matched_vp_tier > 0 {
+        let pfx = if matched_vp_tier >= 2 {
+            "iss-vp-hi"
+        } else {
+            "iss-vp-lo"
+        };
+        kept_variants.insert(0, pfx);
+    }
+
+    if kept_variants.is_empty() {
+        Some(utility.to_owned())
+    } else {
+        let mut out = kept_variants.join(":");
+        out.push(':');
+        out.push_str(utility);
+        Some(out)
     }
 }

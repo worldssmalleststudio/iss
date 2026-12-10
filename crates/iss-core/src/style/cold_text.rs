@@ -400,10 +400,11 @@ pub enum TextStrSlot {
     CursorCustom = 17,
     ScrollbarColorCustom = 18,
     WillChangeCustom = 19,
+    ContainerName = 20,
 }
 
 impl TextStrSlot {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::FontFamilyCustom,
         Self::FontFeatureSettings,
         Self::ListStyleTypeCustom,
@@ -424,7 +425,69 @@ impl TextStrSlot {
         Self::CursorCustom,
         Self::ScrollbarColorCustom,
         Self::WillChangeCustom,
+        Self::ContainerName,
     ];
+
+    /// Canonical Tailwind CSS v4 [`PropertyOrder`](super::PropertyOrder) matching each slot's
+    /// corresponding preset property so arbitrary values (`mask-[...]`, `animate-[...]`,
+    /// `font-[...]`, `filter-[...]`, etc.) participate in exact source-order cascade alongside
+    /// their preset counterparts.
+    #[inline]
+    pub const fn property_order(self) -> super::PropertyOrder {
+        use super::PropertyOrder as P;
+        match self {
+            Self::FontFamilyCustom
+            | Self::FontFeatureSettings
+            | Self::ListStyleTypeCustom
+            | Self::ListStyleImage
+            | Self::Content => P::TYPO_PROP,
+            Self::MaskImageCustom => P::MASK_STOP_AXIS,
+            Self::FilterCustom => P::FILTER,
+            Self::BackdropFilterCustom => P::BACKDROP_FILTER,
+            Self::BgImageCustom => P::BG_IMAGE,
+            Self::TransformCustom => P::TRANSFORM_FN,
+            Self::TransitionPropertyCustom
+            | Self::DurationCustom
+            | Self::EaseCustom
+            | Self::DelayCustom
+            | Self::AnimationCustom => P::MOTION,
+            Self::AccentColorCustom
+            | Self::CaretColorCustom
+            | Self::CursorCustom
+            | Self::ScrollbarColorCustom
+            | Self::WillChangeCustom => P::INTERACTIVITY,
+            Self::ContainerName => P::CONTAINER,
+        }
+    }
+
+    /// Implied [`FeatureFlags`](super::FeatureFlags) for each arbitrary string slot.
+    #[inline]
+    pub const fn implied_features(self) -> super::FeatureFlags {
+        use super::FeatureFlags as F;
+        match self {
+            Self::FontFamilyCustom | Self::FontFeatureSettings | Self::Content => {
+                F::HAS_EXTENDED_TYPOGRAPHY
+            }
+            Self::ListStyleTypeCustom | Self::ListStyleImage => {
+                F::HAS_EXTENDED_TYPOGRAPHY.union(F::HAS_LIST_STYLE)
+            }
+            Self::MaskImageCustom => F::HAS_EFFECTS,
+            Self::FilterCustom | Self::BackdropFilterCustom => F::HAS_FILTERS,
+            Self::BgImageCustom => F::HAS_BG_EFFECTS,
+            Self::TransformCustom => F::HAS_TRANSFORMS,
+            Self::TransitionPropertyCustom
+            | Self::DurationCustom
+            | Self::EaseCustom
+            | Self::DelayCustom
+            | Self::AnimationCustom => F::HAS_ANIMATION,
+            Self::AccentColorCustom
+            | Self::CaretColorCustom
+            | Self::CursorCustom
+            | Self::ScrollbarColorCustom
+            | Self::WillChangeCustom => F::HAS_INTERACTIVITY,
+            Self::ContainerName => F::HAS_SELECTOR_STATE,
+        }
+    }
 }
 
 /// Fixed-capacity `Copy` & `const`-constructible inline UTF-8 string stored inside [`ColdTypography`].
@@ -617,6 +680,42 @@ impl ColdTypography {
             || matches!(self.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
             || matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
             || matches!(self.content, Some(ContentValue::None | ContentValue::Text))
+    }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if src.font_weight_custom.is_some() { self.font_weight_custom = src.font_weight_custom; }
+        if src.font_smoothing.is_some() { self.font_smoothing = src.font_smoothing; }
+        if src.font_stretch.is_some() { self.font_stretch = src.font_stretch; }
+        if !src.font_variant_numeric.is_empty() {
+            self.font_variant_numeric = self.font_variant_numeric.apply(src.font_variant_numeric);
+        }
+        if src.letter_spacing.is_some() { self.letter_spacing = src.letter_spacing; }
+        if src.line_clamp.is_some() { self.line_clamp = src.line_clamp; }
+        if src.list_style_type.is_some() { self.list_style_type = src.list_style_type; }
+        if src.list_style_position.is_some() { self.list_style_position = src.list_style_position; }
+        if src.list_style_image.is_some() { self.list_style_image = src.list_style_image; }
+        if src.text_color_keyword.is_some() { self.text_color_keyword = src.text_color_keyword; }
+        if !src.decoration_line.is_empty() {
+            self.decoration_line = src.decoration_line;
+        }
+        if src.decoration_color.is_some() { self.decoration_color = src.decoration_color; }
+        if src.decoration_style.is_some() { self.decoration_style = src.decoration_style; }
+        if src.decoration_thickness.is_some() { self.decoration_thickness = src.decoration_thickness; }
+        if src.underline_offset.is_some() { self.underline_offset = src.underline_offset; }
+        if src.text_transform.is_some() { self.text_transform = src.text_transform; }
+        if src.text_overflow.is_some() { self.text_overflow = src.text_overflow; }
+        if src.text_wrap.is_some() { self.text_wrap = src.text_wrap; }
+        if src.text_indent.is_some() { self.text_indent = src.text_indent; }
+        if src.tab_size.is_some() { self.tab_size = src.tab_size; }
+        if src.vertical_align.is_some() { self.vertical_align = src.vertical_align; }
+        if src.word_break.is_some() { self.word_break = src.word_break; }
+        if src.overflow_wrap.is_some() { self.overflow_wrap = src.overflow_wrap; }
+        if src.hyphens.is_some() { self.hyphens = src.hyphens; }
+        if src.content.is_some() { self.content = src.content; }
     }
 }
 

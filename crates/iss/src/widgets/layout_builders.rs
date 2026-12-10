@@ -1,15 +1,14 @@
 //! Styled layout widget constructors (`row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`,
 //! `flow_tw`, `image_tw`, `columns_tw`, and `inline_box_tw`).
 
-use iced::alignment;
 use iced::font::Font;
-use iced::widget::{container, image as iced_widget_image, scrollable, text, Column, Row, Space};
+use iced::widget::{container, image as iced_widget_image, scrollable, text};
 use iced::{Color, Element, Length, Padding, Shadow, Size};
 
 use iss_core::*;
 
-use crate::decorators::{IssClipRadiusHook, IssStack};
-use crate::flex_grid::{FlexGridItemMeta, IssFlex, IssGrid};
+use crate::decorators::IssStack;
+use crate::flex_grid::{FlexGridItemMeta, IssFlex, IssFlexDivider, IssGrid};
 use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssDynamicBoxTag, IssItemMeta, PosMode};
 use crate::layout_m5::{is_hidden_element, IssFloatFlow, IssHidden, IssImage};
 use crate::layout_widgets::{IssBoxDecoration, IssColumns};
@@ -17,9 +16,8 @@ use crate::selector_ctx::IssNodeState;
 use crate::{to_iced_color, to_iced_shadow, IntoIss};
 use super::text_and_controls::text_tw;
 use super::container::{
-    build_flex_grid_meta, is_out_of_flow_position, make_divider, resolve_border_color,
-    resolve_box_lengths, user_padding, wrap_in_styled_container,
-    wrap_in_styled_container_with_state,
+    build_flex_grid_meta, is_out_of_flow_position, resolve_border_color, resolve_box_lengths,
+    user_padding, wrap_in_styled_container_with_state,
 };
 
 fn wrap_direct_children_if_needed<'a, Message, Theme, Renderer>(
@@ -89,7 +87,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec = wrap_direct_children_if_needed(children, style);
@@ -108,77 +106,22 @@ where
             && style.pos_top().is_some_and(IssOffset::is_definite)
             && style.pos_bottom().is_some_and(IssOffset::is_definite));
 
-    let gap_x = style.gap_x().unwrap_or(0.0) + style.space_x().unwrap_or(0.0);
+    let gap_x = style.gap_x().unwrap_or(0.0);
     let gap_y = style.gap_y().unwrap_or(0.0);
+    let space_x = style.space_x().unwrap_or(0.0);
+    let space_x_rev = style.space_x_reverse();
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
     let divide_style = style.divide_style().unwrap_or(BorderStyle::Solid);
-    let divide_w = if matches!(divide_style, BorderStyle::None | BorderStyle::Hidden) {
+    let divider = if matches!(divide_style, BorderStyle::None | BorderStyle::Hidden) {
         None
     } else {
-        style.divide_x().filter(|&w| w > 0.0)
+        style.divide_x().filter(|&w| w > 0.0).map(|w| IssFlexDivider {
+            width: w,
+            color: style.divide_color().map(to_iced_color),
+            style: divide_style,
+            reverse: style.divide_x_reverse(),
+        })
     };
-
-    if let Some(dw) = divide_w {
-        let clip_hook = style.is_clipped() && style.has_border_radius();
-        let (row_children, effective_spacing) = if children_vec.len() >= 2 {
-            let dcol = to_iced_color(style.resolved_divide_color());
-            let mut out = Vec::with_capacity(children_vec.len() * 3);
-            let last_idx = children_vec.len() - 1;
-            for (idx, child) in children_vec.into_iter().enumerate() {
-                out.push(if clip_hook {
-                    IssClipRadiusHook::new(child).into()
-                } else {
-                    child
-                });
-                if idx < last_idx {
-                    if justify == JustifyContent::Between {
-                        out.push(Space::new().width(Length::Fill).into());
-                    } else if gap_x > 0.0 {
-                        out.push(Space::new().width(Length::Fixed(gap_x)).into());
-                    }
-                    out.push(make_divider(
-                        Length::Fixed(dw),
-                        Length::Fill,
-                        dw,
-                        false,
-                        dcol,
-                        divide_style,
-                    ));
-                }
-            }
-            (out, 0.0)
-        } else {
-            (children_vec, gap_x)
-        };
-
-        let inner_width = match justify {
-            JustifyContent::Between if outer_has_width => Length::Fill,
-            JustifyContent::Start if outer_has_width && has_fill_child => Length::Fill,
-            _ if has_fill_child => Length::Fill,
-            _ => Length::Shrink,
-        };
-        let inner_height = if outer_has_height {
-            Length::Fill
-        } else {
-            Length::Shrink
-        };
-        let align_y = match style.align_items() {
-            Some(AlignItems::Center) => alignment::Vertical::Center,
-            Some(AlignItems::End) => alignment::Vertical::Bottom,
-            _ => alignment::Vertical::Top,
-        };
-        let row = Row::with_children(row_children)
-            .spacing(effective_spacing)
-            .align_y(align_y)
-            .width(inner_width)
-            .height(inner_height);
-        let ctr_align_x = match justify {
-            JustifyContent::Center if !has_fill_child => Some(alignment::Horizontal::Center),
-            JustifyContent::End if !has_fill_child => Some(alignment::Horizontal::Right),
-            _ => None,
-        };
-        return wrap_in_styled_container(row.into(), style, ctr_align_x, None, false, force_iss_box);
-    }
 
     let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
     let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll));
@@ -202,7 +145,7 @@ where
     };
     let wrap = style.flex_wrap().unwrap_or(FlexWrap::Nowrap);
     let align_content = style.align_content().unwrap_or(AlignContent::Normal);
-    let align_items = style.align_items().unwrap_or(AlignItems::Start);
+    let align_items = style.align_items().unwrap_or(AlignItems::Stretch);
 
     let flex = IssFlex::new(
         children_vec,
@@ -216,7 +159,10 @@ where
         inner_width,
         inner_height,
     )
-    .with_rtl_flipped(style.rtl_flipped());
+    .with_rtl_flipped(style.rtl_flipped())
+    .with_space_main(space_x, space_x_rev)
+    .with_divider(divider)
+    .with_surface_visual_hash(delegate_surface_visual_hash(style));
     wrap_in_styled_container_with_state(
         flex.into(),
         style,
@@ -227,6 +173,55 @@ where
         forced_state,
         true,
     )
+}
+
+/// Computes a compact 64-bit visual fingerprint of the surface chrome (`bg-*`, `border-*`,
+/// `rounded-*`, `shadow-*`, `text-*`, `opacity-*`, padding) painted by a styled `Container`
+/// wrapping an `IssFlex` / `IssGrid` delegate (`row_tw` / `col_tw` / `flex_tw` / `grid_tw`),
+/// because Iced 0.14's `Container` forwards `Widget::tag()`/`state()` directly to its inner
+/// child.
+#[inline]
+fn delegate_surface_visual_hash(style: &StyleRef<'_>) -> u64 {
+    let bg = style.resolved_bg(None);
+    let bw = style.uniform_border_width().unwrap_or(0.0);
+    let bc = (bw > 0.0).then(|| style.resolved_border_color(None));
+    let tc = style.resolved_text_color(None);
+    let sh = style.shadow();
+    let rad = style.authored_border_radius().resolve_px_only().to_array();
+    let op = style.opacity();
+    if bg.is_none() && bw <= 0.0 && tc.is_none() && sh.is_none() && op.is_none() {
+        return 0;
+    }
+    let mix = |acc: u64, v: u64| {
+        acc.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(v ^ (v >> 30))
+    };
+    let mut h: u64 = 0xDE1E_6A7E_u64;
+    if let Some(c) = bg {
+        h = mix(h, 1);
+        h = mix(h, u64::from(u32::from_le_bytes([c.r, c.g, c.b, c.a])));
+    } else {
+        h = mix(h, 0);
+    }
+    h = mix(h, u64::from(bw.to_bits()));
+    if let Some(Some(c)) = bc {
+        h = mix(h, 2);
+        h = mix(h, u64::from(u32::from_le_bytes([c.r, c.g, c.b, c.a])));
+    } else {
+        h = mix(h, u64::from(bc.is_some()));
+    }
+    if let Some(c) = tc {
+        h = mix(h, 3);
+        h = mix(h, u64::from(u32::from_le_bytes([c.r, c.g, c.b, c.a])));
+    } else {
+        h = mix(h, 0);
+    }
+    h = mix(h, sh.map_or(0, |p| (p as u64) + 1));
+    for r in rad {
+        h = mix(h, u64::from(r.to_bits()));
+    }
+    h = mix(h, op.map_or(0, |o| u64::from(o.to_bits()) | (1u64 << 32)));
+    if h == 0 { 1 } else { h }
 }
 
 /// Creates a Tailwind-styled horizontal flex container (`flex-row` / `flex-row-reverse`).
@@ -296,7 +291,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec = wrap_direct_children_if_needed(children, style);
@@ -316,80 +311,21 @@ where
             && style.pos_bottom().is_some_and(IssOffset::is_definite));
 
     let gap_x = style.gap_x().unwrap_or(0.0);
-    let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
+    let gap_y = style.gap_y().unwrap_or(0.0);
+    let space_y = style.space_y().unwrap_or(0.0);
+    let space_y_rev = style.space_y_reverse();
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
     let divide_style = style.divide_style().unwrap_or(BorderStyle::Solid);
-    let divide_w = if matches!(divide_style, BorderStyle::None | BorderStyle::Hidden) {
+    let divider = if matches!(divide_style, BorderStyle::None | BorderStyle::Hidden) {
         None
     } else {
-        style.divide_y().filter(|&w| w > 0.0)
+        style.divide_y().filter(|&w| w > 0.0).map(|w| IssFlexDivider {
+            width: w,
+            color: style.divide_color().map(to_iced_color),
+            style: divide_style,
+            reverse: style.divide_y_reverse(),
+        })
     };
-
-    if let Some(dw) = divide_w {
-        let clip_hook = style.is_clipped() && style.has_border_radius();
-        let (col_children, effective_spacing) = if children_vec.len() >= 2 {
-            let dcol = to_iced_color(style.resolved_divide_color());
-            let mut out = Vec::with_capacity(children_vec.len() * 3);
-            let last_idx = children_vec.len() - 1;
-            for (idx, child) in children_vec.into_iter().enumerate() {
-                out.push(if clip_hook {
-                    IssClipRadiusHook::new(child).into()
-                } else {
-                    child
-                });
-                if idx < last_idx {
-                    if justify == JustifyContent::Between {
-                        out.push(Space::new().height(Length::Fill).into());
-                    } else if gap_y > 0.0 {
-                        out.push(Space::new().height(Length::Fixed(gap_y)).into());
-                    }
-                    out.push(make_divider(
-                        Length::Fill,
-                        Length::Fixed(dw),
-                        dw,
-                        true,
-                        dcol,
-                        divide_style,
-                    ));
-                }
-            }
-            (out, 0.0)
-        } else {
-            (children_vec, gap_y)
-        };
-
-        let inner_width = if outer_has_width {
-            Length::Fill
-        } else {
-            Length::Shrink
-        };
-        let inner_height = if style.is_scrollable() {
-            Length::Shrink
-        } else {
-            match justify {
-                JustifyContent::Between if outer_has_height => Length::Fill,
-                JustifyContent::Start if outer_has_height && has_fill_child => Length::Fill,
-                _ if has_fill_child => Length::Fill,
-                _ => Length::Shrink,
-            }
-        };
-        let align_x = match style.align_items() {
-            Some(AlignItems::Center) => alignment::Horizontal::Center,
-            Some(AlignItems::End) => alignment::Horizontal::Right,
-            _ => alignment::Horizontal::Left,
-        };
-        let col = Column::with_children(col_children)
-            .spacing(effective_spacing)
-            .align_x(align_x)
-            .width(inner_width)
-            .height(inner_height);
-        let ctr_align_y = match justify {
-            JustifyContent::Center if !has_fill_child => Some(alignment::Vertical::Center),
-            JustifyContent::End if !has_fill_child => Some(alignment::Vertical::Bottom),
-            _ => None,
-        };
-        return wrap_in_styled_container(col.into(), style, None, ctr_align_y, false, force_iss_box);
-    }
 
     let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
     let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll));
@@ -413,7 +349,24 @@ where
     };
     let wrap = style.flex_wrap().unwrap_or(FlexWrap::Nowrap);
     let align_content = style.align_content().unwrap_or(AlignContent::Normal);
-    let align_items = style.align_items().unwrap_or(AlignItems::Start);
+    let align_items = style.align_items().unwrap_or(AlignItems::Stretch);
+
+    let is_block_auto_width = matches!(style.effective_width(), None | Some(IssLength::Auto))
+        && !matches!(
+            style.display(),
+            Some(
+                Display::InlineFlex
+                    | Display::Inline
+                    | Display::InlineBlock
+                    | Display::InlineGrid
+            )
+        )
+        && !matches!(
+            style.float(),
+            Some(Float::Left | Float::Right | Float::Start | Float::End)
+        )
+        && !is_out_of_flow_position(pos)
+        && !scroll_x;
 
     let flex = IssFlex::new(
         children_vec,
@@ -427,7 +380,11 @@ where
         inner_width,
         inner_height,
     )
-    .with_rtl_flipped(style.rtl_flipped());
+    .with_rtl_flipped(style.rtl_flipped())
+    .with_block_auto_width(is_block_auto_width)
+    .with_space_main(space_y, space_y_rev)
+    .with_divider(divider)
+    .with_surface_visual_hash(delegate_surface_visual_hash(style));
     wrap_in_styled_container_with_state(
         flex.into(),
         style,
@@ -509,10 +466,10 @@ where
 {
     let style = classes.into_iss();
     match style.flex_direction() {
-        Some(FlexDirection::Row | FlexDirection::RowReverse) => {
-            row_tw_impl_state(children, &style, false, state)
+        Some(FlexDirection::Col | FlexDirection::ColReverse) => {
+            col_tw_impl_state(children, &style, false, state)
         }
-        _ => col_tw_impl_state(children, &style, false, state),
+        _ => row_tw_impl_state(children, &style, false, state),
     }
 }
 
@@ -532,7 +489,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let layers_vec: Vec<Element<'a, Message, Theme, Renderer>> = layers
@@ -581,7 +538,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -622,7 +579,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let (box_w, box_h, _) = resolve_box_lengths(&style);
@@ -640,14 +597,12 @@ where
 
     let fit = style.object_fit().unwrap_or(ObjectFit::Fill);
     let pos = style.object_position().unwrap_or(ObjectPosition::Center);
-    // Avoid double-multiplying opacity when `IssBox` composites the subtree via `tiny-skia`.
-    let img_opacity = if cfg!(feature = "tiny-skia") {
-        1.0
-    } else {
-        style.opacity().unwrap_or(1.0)
-    };
-    let img = IssImage::new(handle.into(), fit, pos, img_opacity, inner_w, inner_h)
-        .with_border_radius(style.resolved_border_radius());
+    // `wrap_in_styled_container_with_state` always routes `opacity < 1.0` through `IssBox`,
+    // which composites the subtree at `style.opacity()` once on both `wgpu` and `tiny-skia`
+    // (and propagates `FallbackOpacityGuard` on fallback renderers, which `IssImage::draw` reads).
+    // Passing `1.0` here prevents squaring opacity (`0.5 * 0.5 = 0.25`) in pure-`wgpu` builds.
+    let img = IssImage::new(handle.into(), fit, pos, 1.0, inner_w, inner_h)
+        .with_border_radius(style.authored_border_radius());
     wrap_in_styled_container_with_state(
         img.into(),
         &style,
@@ -693,7 +648,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec = wrap_direct_children_if_needed(children, &style);
@@ -735,10 +690,11 @@ where
         style.justify_content().unwrap_or(JustifyContent::Normal),
         style.align_content().unwrap_or(AlignContent::Normal),
         style.justify_items().unwrap_or(JustifyItems::Stretch),
-        style.align_items().unwrap_or(AlignItems::Start),
+        style.align_items().unwrap_or(AlignItems::Stretch),
         inner_w,
         inner_h,
-    );
+    )
+    .with_surface_visual_hash(delegate_surface_visual_hash(&style));
 
     wrap_in_styled_container_with_state(
         grid.into(),
@@ -767,7 +723,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -811,7 +767,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
     let mode = style
@@ -839,7 +795,7 @@ where
     let bg = style.resolved_bg(None).map(to_iced_color);
     let border_widths = style.resolved_border_widths();
     let border_color = resolve_border_color(&style);
-    let border_radius = style.resolved_border_radius();
+    let border_radius = style.authored_border_radius();
     let shadow = style
         .shadow()
         .map(|sh| to_iced_shadow(sh, style.opacity()))
@@ -852,6 +808,7 @@ where
             IssLength::Full
             | IssLength::Fraction(_, _)
             | IssLength::Percent(_)
+            | IssLength::CalcLinear(_, _)
             | IssLength::Screen
             | IssLength::Svw
             | IssLength::Lvw
@@ -910,7 +867,9 @@ where
         align_x: None,
         align_y: None,
         content_is_layout_delegate: true,
+        is_explicit_row_flex: false,
         background: None,
+        bg_is_current: false,
         cold_bg: None,
         cold_effects: None,
         cold_filters: style.cold_filters().copied(),
@@ -918,9 +877,9 @@ where
         shadow_preset: None,
         opacity: 1.0,
         border_widths: [0.0; 4],
-        border_colors: [Color::TRANSPARENT; 4],
+        border_colors: [Some(Color::TRANSPARENT); 4],
         border_style: BorderStyle::Solid,
-        border_radius: [0.0; 4],
+        border_radius: iss_core::AuthoredCorners::ZERO,
         shadow: Shadow::default(),
         text_color: None,
         outline: None,
@@ -947,11 +906,13 @@ where
         abs_stretch_x: false,
         abs_stretch_y: false,
         ring_width: 0.0,
-        ring_color: Color::TRANSPARENT,
+        ring_color: Some(Color::TRANSPARENT),
         ring_inset: false,
         inset_ring_width: 0.0,
         inset_ring_color: Some(Color::TRANSPARENT),
         visibility: Visibility::Visible,
+        sr_only: style.is_sr_only(),
+        is_contents: style.display() == Some(Display::Contents),
         margin,
         has_margin: style.has_margin(),
         margin_auto_mask: style.margin_auto_mask(),
@@ -967,22 +928,11 @@ where
         user_select: style.user_select(),
         will_change: style.will_change(),
         forced_color_adjust: style.forced_color_adjust(),
-        extras: {
-            let hs = (!style.variants().is_empty()
-                && style
-                    .variants()
-                    .iter()
-                    .any(|v| v.key.contains(VariantKey::HOVER)))
-            .then(|| style.hover_state())
-            .filter(|hs| !hs.is_empty());
-            IssBoxExtras::pack(
-                style.transform_arbitrary().map(str::to_owned),
-                style.bg_arbitrary_image().map(str::to_owned),
-                style.cursor_custom().map(str::to_owned),
-                hs.and_then(|s| s.cursor),
-                hs,
-            )
-        },
+        extras: IssBoxExtras::pack(
+            style.transform_arbitrary().map(str::to_owned),
+            style.bg_arbitrary_image().map(str::to_owned),
+            style.cursor_custom().map(str::to_owned),
+        ),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,
             is_relative: false,
@@ -1019,6 +969,8 @@ where
                     sm[3].unwrap_or(0.0),
                 ]
             },
+            block_auto_width: false,
+            is_sr_only: style.is_sr_only(),
         },
     };
     IssBox::new(elem, cfg).into()

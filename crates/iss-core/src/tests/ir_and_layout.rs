@@ -158,7 +158,7 @@ use super::assert_tw_eq;
     #[test]
     fn parses_per_corner_radii_and_per_side_borders() {
         let r = parse_classes("rounded-t-2xl rounded-br-lg rounded-bl-[10px]").unwrap();
-        assert_eq!(r.border_radius(), Some([16.0, 16.0, 8.0, 10.0]));
+        assert_eq!(r.border_radius(), Some(AuthoredCorners::from_px([16.0, 16.0, 8.0, 10.0])));
         let css = r.to_inline_css();
         assert!(css.contains("border-top-left-radius: 16px"));
         assert!(css.contains("border-top-right-radius: 16px"));
@@ -372,7 +372,7 @@ use super::assert_tw_eq;
         )
         .unwrap();
         assert_eq!(s.uniform_border_width(), Some(1.5));
-        assert_eq!(s.border_radius(), Some([10.0; 4]));
+        assert_eq!(s.border_radius(), Some(AuthoredCorners::from_px([10.0; 4])));
         assert_eq!(s.font_size(), Some(13.5));
         assert_eq!(s.font_weight(), Some(FontWeight::Semibold));
         assert_eq!(s.text_align(), Some(TextAlign::Center));
@@ -669,12 +669,12 @@ use super::assert_tw_eq;
     #[test]
     fn parses_milestone6_flexbox_and_grid_complete_and_matches_typed_builders() {
         assert_tw_eq(
-            "flex-row-reverse flex-wrap-reverse basis-1/3 flex-auto grow-2 shrink-0 order-first",
+            "flex-row-reverse flex-wrap-reverse flex-auto basis-1/3 grow-2 shrink-0 order-first",
             IssStyle::new()
                 .flex_row_reverse()
                 .flex_wrap_reverse()
-                .basis_third()
                 .flex_auto()
+                .basis_third()
                 .grow_n(2)
                 .shrink_0()
                 .order_first(),
@@ -824,14 +824,17 @@ use super::assert_tw_eq;
         assert_eq!(merged.get_bg(), Some(palette::AMBER_400));
         assert_eq!(merged.uniform_border_width(), Some(1.0));
         assert_eq!(merged.get_border_color(), Some(palette::ZINC_700));
-        assert_eq!(merged.border_radius(), Some([12.0; 4]));
+        assert_eq!(merged.border_radius(), Some(AuthoredCorners::from_px([12.0; 4])));
     }
 
     #[test]
     fn parses_milestone8_spacing_sizing_and_typography_and_matches_typed_builders() {
         // Section 3: Spacing audit (#44..#45)
         assert_tw_eq("ps-4 pe-2 ps-[10px] pe-[6px]", IssStyle::new().ps(4).pe(2).ps_px(10).pe_px(6));
-        assert_tw_eq("ms-3 me-2 -mt-2 -ml-4 -mx-1 -m-[6px]", IssStyle::new().ms(3).me(2).mt(-2).ml(-4).mx(-1).m_px(-6));
+        assert_tw_eq(
+            "-m-[6px] -mx-1 ms-3 me-2 -mt-2 -ml-4",
+            IssStyle::new().m_px(-6).mx(-1).ms(3).me(2).mt(-2).ml(-4),
+        );
         assert_tw_eq("m-auto", IssStyle::new().m_auto());
         assert_tw_eq("my-auto", IssStyle::new().my_auto());
         assert_tw_eq("ms-auto me-auto", IssStyle::new().ms_auto().me_auto());

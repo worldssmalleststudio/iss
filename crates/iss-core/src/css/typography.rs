@@ -211,7 +211,9 @@ impl<'a> StyleRef<'a> {
             });
         }
         if self.truncate() {
-            decls.push(String::from("overflow: hidden"));
+            if self.overflow_x().is_none() && self.overflow_y().is_none() {
+                decls.push(String::from("overflow: hidden"));
+            }
             decls.push(String::from("text-overflow: ellipsis"));
             decls.push(String::from("white-space: nowrap"));
         } else {

@@ -676,3 +676,14 @@ where
         self.as_ref().and_then(IntoOptionalStyle::into_optional_style)
     }
 }
+
+impl<'a, T: IntoOptionalStyle<'a>> IntoOptionalStyle<'a> for (bool, T) {
+    #[inline]
+    fn into_optional_style(self) -> Option<StyleRef<'a>> {
+        if self.0 {
+            self.1.into_optional_style()
+        } else {
+            None
+        }
+    }
+}

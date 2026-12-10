@@ -1177,7 +1177,7 @@ impl App {
                             "w-[46px] h-[46px] rounded-xl items-center justify-center \
                              bg-[#FFFFFF] dark:bg-[#18181B] \
                              border border-[#E4E4E7] dark:border-[#27272A] \
-                             border-t-2 border-t-[#F59E0B] \
+                             border-t-2 border-t-[#F59E0B] dark:border-t-[#F59E0B] \
                              animate-spin motion-reduce:animate-none"
                         ),
                     ),
@@ -1240,7 +1240,7 @@ impl App {
                     tw!("gap-1"),
                 ),
                 tint.merge(tw!(
-                    "w-full h-[112px] p-4 rounded-xl border justify-center snap-start"
+                    "w-full h-[112px] p-4 rounded-xl border flex-col justify-center snap-start"
                 )),
             )
         })
@@ -1278,20 +1278,10 @@ impl App {
                     tw!("text-xs text-[#52525B] dark:text-[#A1A1AA]"),
                 )
                 .into(),
-                row_tw(
+                flex_tw(
                     [
                         box_tw(
-                            col_tw(
-                                [
-                                    text_tw(
-                                        "resize (both axes)",
-                                        tw!("text-[11px] font-mono text-[#52525B] dark:text-[#A1A1AA]"),
-                                    )
-                                    .into(),
-                                    Element::new(LiveSizeReadout),
-                                ],
-                                tw!("w-full h-full gap-1"),
-                            ),
+                            Element::new(LiveSizeReadout::new("resize (both axes)")),
                             tw!(
                                 "w-[220px] h-[108px] min-w-[140px] max-w-[340px] \
                                  min-h-[72px] max-h-[160px] p-3 rounded-xl resize overflow-hidden \
@@ -1300,17 +1290,7 @@ impl App {
                             ),
                         ),
                         box_tw(
-                            col_tw(
-                                [
-                                    text_tw(
-                                        "resize-x (horizontal)",
-                                        tw!("text-[11px] font-mono text-[#52525B] dark:text-[#A1A1AA]"),
-                                    )
-                                    .into(),
-                                    Element::new(LiveSizeReadout),
-                                ],
-                                tw!("w-full h-full gap-1"),
-                            ),
+                            Element::new(LiveSizeReadout::new("resize-x (horizontal)")),
                             tw!(
                                 "w-[200px] h-[108px] min-w-[140px] max-w-[300px] \
                                  p-3 rounded-xl resize-x overflow-hidden \
@@ -1319,7 +1299,7 @@ impl App {
                             ),
                         ),
                     ],
-                    tw!("w-full gap-3 items-start"),
+                    tw!("w-full flex-wrap gap-3 items-start"),
                 ),
             ],
             tw!("w-full gap-3"),
@@ -1927,7 +1907,15 @@ fn amber_diamond_png_data_uri() -> &'static str {
 // Live Size Readout Widget (Reads Live Parent Layout Size During Draw)
 // ============================================================================
 
-struct LiveSizeReadout;
+struct LiveSizeReadout {
+    title: &'static str,
+}
+
+impl LiveSizeReadout {
+    fn new(title: &'static str) -> Self {
+        Self { title }
+    }
+}
 
 impl<M, Theme, Renderer> Widget<M, Theme, Renderer> for LiveSizeReadout
 where
@@ -1950,9 +1938,9 @@ where
             160.0
         };
         let h = if max.height.is_finite() {
-            max.height.max(22.0)
+            max.height.max(40.0)
         } else {
-            40.0
+            60.0
         };
         layout::Node::new(Size::new(w, h))
     }
@@ -1968,17 +1956,36 @@ where
         viewport: &Rectangle,
     ) {
         let b = layout.bounds();
-        // Add outer p-3 padding (24px) + 1px border each side (2px) and title line + gap (~20px)
-        // for live outer box size.
+        // Outer box has p-3 (24px) + 1px border each side (2px) = 26px on each axis.
         let label = format!(
             "{:.0} x {:.0} px",
             (b.width + 26.0).round(),
-            (b.height + 46.0).round()
+            (b.height + 26.0).round()
+        );
+        let subtitle_color = iced::Color {
+            a: style.text_color.a * 0.72,
+            ..style.text_color
+        };
+        renderer.fill_text(
+            adv_text::Text {
+                content: self.title.to_owned(),
+                bounds: Size::new(b.width, 18.0),
+                size: Pixels(11.0),
+                line_height: adv_text::LineHeight::Absolute(Pixels(16.0)),
+                font: Font::MONOSPACE,
+                align_x: adv_text::Alignment::Left,
+                align_y: alignment::Vertical::Top,
+                shaping: adv_text::Shaping::Basic,
+                wrapping: adv_text::Wrapping::None,
+            },
+            b.position(),
+            subtitle_color,
+            *viewport,
         );
         renderer.fill_text(
             adv_text::Text {
                 content: label,
-                bounds: b.size(),
+                bounds: Size::new(b.width, (b.height - 22.0).max(20.0)),
                 size: Pixels(13.0),
                 line_height: adv_text::LineHeight::Absolute(Pixels(20.0)),
                 font: Font::DEFAULT,
@@ -1987,7 +1994,7 @@ where
                 shaping: adv_text::Shaping::Basic,
                 wrapping: adv_text::Wrapping::None,
             },
-            b.position(),
+            Point::new(b.x, b.y + 22.0),
             style.text_color,
             *viewport,
         );
@@ -2522,7 +2529,7 @@ mod perf_profile {
         println!("{}", "-".repeat(134));
 
         let mut run_step = |label: &str, app: &App| {
-            iss::gpu::reset_gpu_perf_stats();
+            iss::__testing::gpu::reset_gpu_perf_stats();
             iss::_reset_raw_text_shape_stats();
             let t_total = Instant::now();
 
@@ -2602,7 +2609,7 @@ mod perf_profile {
             let pres_ms = t5.elapsed().as_secs_f64() * 1e3;
             let total_ms = t_total.elapsed().as_secs_f64() * 1e3;
 
-            let stats = iss::gpu::gpu_perf_stats();
+            let stats = iss::__testing::gpu::gpu_perf_stats();
             let (rtxt_calls, _rtxt_us) = iss::_raw_text_shape_stats();
             println!(
                 "{:<36} | {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>6.2} | {:>7.2} | {:>3} {:>6.2} | {:>3} {:>5.2} | {:>2}/{:<2} | {:>6.0} | {:>5}",
@@ -2806,7 +2813,7 @@ mod perf_profile {
         let mut cb = iced::advanced::clipboard::Null;
 
         let mut step = |label: &str, app: &App, tick_anim: bool| {
-            iss::gpu::reset_gpu_perf_stats();
+            iss::__testing::gpu::reset_gpu_perf_stats();
             let t0 = Instant::now();
             let mut el = app.view();
             let tv = t0.elapsed().as_secs_f64() * 1e3;
@@ -2859,7 +2866,7 @@ mod perf_profile {
             let t_pr = Instant::now();
             let _sub = renderer.present(Some(Color::BLACK), surface_format, &target_view, &gvp);
             let pr_ms = t_pr.elapsed().as_secs_f64() * 1e3;
-            let st = iss::gpu::gpu_perf_stats();
+            let st = iss::__testing::gpu::gpu_perf_stats();
             println!(
                 "{label:<36} | view={tv:5.2} lay={lay_ms:6.2} draw={dr_ms:6.2} pres={pr_ms:6.2} | TOTAL={:6.2}ms | ss#={} gp#={}",
                 t0.elapsed().as_secs_f64() * 1e3,

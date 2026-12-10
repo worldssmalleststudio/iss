@@ -421,7 +421,7 @@ impl IssStyle {
     /// Marks this element as an unnamed Tailwind `group` container.
     #[inline]
     pub fn group(mut self) -> Self {
-        self.variants.markers_mut().add_group();
+        self.decls.markers_mut().add_group();
         self.recompute_features();
         self
     }
@@ -429,7 +429,7 @@ impl IssStyle {
     /// Marks this element as a named Tailwind `group/<name>` container (e.g. `.group_named("card")`).
     #[inline]
     pub fn group_named(mut self, name: &str) -> Self {
-        self.variants.markers_mut().add_group_name(name);
+        self.decls.markers_mut().add_group_name(name);
         self.recompute_features();
         self
     }
@@ -437,7 +437,7 @@ impl IssStyle {
     /// Marks this element as an unnamed Tailwind `peer` sibling.
     #[inline]
     pub fn peer(mut self) -> Self {
-        self.variants.markers_mut().add_peer();
+        self.decls.markers_mut().add_peer();
         self.recompute_features();
         self
     }
@@ -445,7 +445,7 @@ impl IssStyle {
     /// Marks this element as a named Tailwind `peer/<name>` sibling (e.g. `.peer_named("toggle")`).
     #[inline]
     pub fn peer_named(mut self, name: &str) -> Self {
-        self.variants.markers_mut().add_peer_name(name);
+        self.decls.markers_mut().add_peer_name(name);
         self.recompute_features();
         self
     }
@@ -453,51 +453,22 @@ impl IssStyle {
     /// Marks this element as an unnamed Tailwind v4 `@container` (`container-type: inline-size`).
     #[inline]
     pub fn container_query(mut self) -> Self {
-        if self
-            .cold
-            .as_ref()
-            .is_some_and(|c| c.container_type_override() != ContainerType::None)
-        {
-            self.cold
-                .make_mut()
-                .set_container_type_override(ContainerType::None);
-        }
-        self.variants.markers_mut().set_container(ContainerType::InlineSize);
-        self.recompute_features();
+        self.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
         self
     }
 
     /// Marks this element as a named Tailwind v4 `@container/<name>` (`container-type: inline-size; container-name: <name>`).
     #[inline]
     pub fn container_named(mut self, name: &str) -> Self {
-        if self
-            .cold
-            .as_ref()
-            .is_some_and(|c| c.container_type_override() != ContainerType::None)
-        {
-            self.cold
-                .make_mut()
-                .set_container_type_override(ContainerType::None);
-        }
-        self.variants.markers_mut().set_container_named(name);
-        self.recompute_features();
+        self.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
+        self.set_text_str(crate::style::TextStrSlot::ContainerName, name);
         self
     }
 
     /// Marks this element as `@container-normal` (`container-type: normal`).
     #[inline]
     pub fn container_normal(mut self) -> Self {
-        if self
-            .cold
-            .as_ref()
-            .is_some_and(|c| c.container_type_override() != ContainerType::None)
-        {
-            self.cold
-                .make_mut()
-                .set_container_type_override(ContainerType::None);
-        }
-        self.variants.markers_mut().set_container(ContainerType::Normal);
-        self.recompute_features();
+        self.push_op(StyleOp::ContainerType(ContainerType::Normal));
         self
     }
 
@@ -513,9 +484,7 @@ impl IssStyle {
             SelectorChain::single(atom),
         ));
         let (entries, extended, bindings) = built.into_parts();
-        self.variants.extend_from_slice(&entries);
-        self.variants.extend_extended(&extended);
-        self.variants.extend_theme_bindings(&bindings);
+        self.push_variant_parts(&entries, &extended, &bindings);
         self.recompute_features();
         self
     }

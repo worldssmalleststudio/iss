@@ -4,6 +4,7 @@
 //! `glass-sidebar`, `glass-pane-dark/light`, `glass-card-dark/light`, `glass-input-dark/light`)
 //! calibrated for `wgpu` linear-sRGB compositing.
 
+mod cursor;
 mod filters;
 mod helpers;
 mod interactivity;
@@ -21,10 +22,15 @@ pub use helpers::{parse_spacing_value, ParseError};
 
 use crate::color::IssColor;
 use crate::style::*;
+use cursor::{ParseBudget, MAX_VARIANT_STEPS};
 use helpers::split_variant_colon;
 
 pub(crate) trait StyleSink {
     fn push_op(&mut self, op: StyleOp);
+    #[inline]
+    fn push_op_with_order(&mut self, op: StyleOp, _prop_order: PropertyOrder) {
+        self.push_op(op);
+    }
     fn push_variant_op(&mut self, key: VariantKey, op: StyleOp);
     fn push_theme_binding(&mut self, binding: ThemeVarBinding);
 
@@ -67,41 +73,39 @@ pub(crate) trait StyleSink {
         r: Option<f32>,
         b: Option<f32>,
         l: Option<f32>,
-        clear_x_auto: bool,
+        _clear_x_auto: bool,
     ) {
-        let clr = if clear_x_auto { 0b10000 } else { 0 };
         if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
             if tv == rv && rv == bv && bv == lv {
-                self.push_op(StyleOp::Margin { mask: 0b01111 | clr, px: tv });
+                self.push_op(StyleOp::Margin { mask: 0b1111, px: tv });
                 return;
             }
         }
         if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
             if tv == bv {
-                self.push_op(StyleOp::Margin { mask: 0b00101 | clr, px: tv });
+                self.push_op(StyleOp::Margin { mask: 0b0101, px: tv });
                 return;
             }
         }
         if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
             if rv == lv {
-                self.push_op(StyleOp::Margin { mask: 0b01010 | clr, px: rv });
+                self.push_op(StyleOp::Margin { mask: 0b1010, px: rv });
                 return;
             }
         }
-        if let Some(v) = t { self.push_op(StyleOp::Margin { mask: 0b00001, px: v }); }
-        if let Some(v) = r { self.push_op(StyleOp::Margin { mask: 0b00010 | clr, px: v }); }
-        if let Some(v) = b { self.push_op(StyleOp::Margin { mask: 0b00100, px: v }); }
-        if let Some(v) = l { self.push_op(StyleOp::Margin { mask: 0b01000 | clr, px: v }); }
+        if let Some(v) = t { self.push_op(StyleOp::Margin { mask: 0b0001, px: v }); }
+        if let Some(v) = r { self.push_op(StyleOp::Margin { mask: 0b0010, px: v }); }
+        if let Some(v) = b { self.push_op(StyleOp::Margin { mask: 0b0100, px: v }); }
+        if let Some(v) = l { self.push_op(StyleOp::Margin { mask: 0b1000, px: v }); }
     }
 
     #[inline] fn set_margin_x_auto(&mut self) { self.push_op(StyleOp::MarginXAuto); }
     #[inline] fn set_margin_auto(&mut self, mask: u8) { self.push_op(StyleOp::MarginAuto(mask)); }
     #[inline] fn set_margin_auto_logical(&mut self, mask: u8) { self.push_op(StyleOp::MarginAutoLogical(mask)); }
     #[inline]
-    fn set_margin_logical(&mut self, start: Option<f32>, end: Option<f32>, clear_x_auto: bool) {
-        let clr = if clear_x_auto { 0b10000 } else { 0 };
-        if let Some(v) = start { self.push_op(StyleOp::MarginLogical { mask: 0b00001 | clr, px: v }); }
-        if let Some(v) = end { self.push_op(StyleOp::MarginLogical { mask: 0b00010 | clr, px: v }); }
+    fn set_margin_logical(&mut self, start: Option<f32>, end: Option<f32>, _clear_x_auto: bool) {
+        if let Some(v) = start { self.push_op(StyleOp::MarginLogical { mask: 0b01, px: v }); }
+        if let Some(v) = end { self.push_op(StyleOp::MarginLogical { mask: 0b10, px: v }); }
     }
     #[inline] fn set_space_x(&mut self, px: f32) { self.push_op(StyleOp::SpaceX(px)); }
     #[inline] fn set_space_y(&mut self, px: f32) { self.push_op(StyleOp::SpaceY(px)); }
@@ -288,6 +292,18 @@ pub(crate) trait StyleSink {
                 return;
             }
         }
+        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
+            if tv == bv {
+                self.push_op(StyleOp::BorderWidth { mask: 0b0101, px: tv });
+                return;
+            }
+        }
+        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
+            if rv == lv {
+                self.push_op(StyleOp::BorderWidth { mask: 0b1010, px: rv });
+                return;
+            }
+        }
         if let Some(v) = t { self.push_op(StyleOp::BorderWidth { mask: 0b0001, px: v }); }
         if let Some(v) = r { self.push_op(StyleOp::BorderWidth { mask: 0b0010, px: v }); }
         if let Some(v) = b { self.push_op(StyleOp::BorderWidth { mask: 0b0100, px: v }); }
@@ -421,7 +437,12 @@ pub(crate) trait StyleSink {
     #[inline] fn set_tab_size(&mut self, n: u8) { self.push_op(StyleOp::TabSize(n)); }
     #[inline] fn set_vertical_align(&mut self, va: VerticalAlign) { self.push_op(StyleOp::VerticalAlign(va)); }
     #[inline] fn set_white_space(&mut self, ws: WhiteSpace) { self.push_op(StyleOp::WhiteSpace(ws)); }
-    #[inline] fn set_truncate(&mut self) { self.push_op(StyleOp::Truncate); }
+    #[inline]
+    fn set_truncate(&mut self) {
+        self.push_op_with_order(StyleOp::OverflowX(Overflow::Hidden), PropertyOrder::OVERFLOW_ALL);
+        self.push_op_with_order(StyleOp::OverflowY(Overflow::Hidden), PropertyOrder::OVERFLOW_ALL);
+        self.push_op(StyleOp::Truncate);
+    }
     #[inline] fn set_word_break(&mut self, wb: WordBreak) { self.push_op(StyleOp::WordBreak(wb)); }
     #[inline] fn set_overflow_wrap(&mut self, ow: OverflowWrap) { self.push_op(StyleOp::OverflowWrap(ow)); }
     #[inline] fn set_hyphens(&mut self, h: Hyphens) { self.push_op(StyleOp::Hyphens(h)); }
@@ -523,179 +544,194 @@ pub(crate) trait StyleSink {
 impl StyleSink for IssStyle {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
-        if self.variants.has_theme_bindings() {
-            crate::style::clear_shadowed_base_binding_for_op(&mut self.variants, op);
-            if !self.variants.has_theme_bindings() {
-                self.hot.features = self.hot.features.without(FeatureFlags::HAS_THEME_TOKENS);
-            }
+        self.push_op_with_order(op, op.property_order());
+    }
+
+    #[inline]
+    fn push_op_with_order(&mut self, op: StyleOp, po: PropertyOrder) {
+        self.decls
+            .push_op_fluent(VariantKey::BASE, SelectorChain::EMPTY, op, Some(po));
+        let eff_dir = if self.decls.resolved_rtl() {
+            crate::style::IssDirection::Rtl
+        } else {
+            crate::style::IssDirection::Ltr
+        };
+        if self.decls.has_base_important_decls() {
+            crate::style::evaluate_base_from_decls(self, eff_dir);
+            self.recompute_features();
+        } else {
+            self.apply_op_dir(op, eff_dir);
+            self.recompute_features();
         }
-        self.apply_op(op);
     }
 
     #[inline]
     fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
-        self.variants.push(VariantEntry { key, op });
+        self.decls.push_op_fluent(key, SelectorChain::EMPTY, op, None);
+        self.recompute_features();
     }
 
     #[inline]
     fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        self.variants.push_theme_binding(binding);
-        self.hot.features = self.hot.features.union(FeatureFlags::HAS_THEME_TOKENS);
+        let payload = crate::style::ThemeVarPayload::from_binding(&binding);
+        self.decls
+            .push_theme_var_fluent(binding.key, binding.chain, payload);
+        self.recompute_features();
     }
 }
 
-/// Batch sink used by [`parse_classes`] to defer `recompute_features()` until all tokens finish.
-struct BatchSink<'a>(&'a mut IssStyle);
+/// Reusable per-token op collector so `parse_classes` derives canonical [`PropertyOrder`]
+/// directly from emitted [`StyleOp`] / [`ThemeVarBinding`] IR (zero string-prefix heuristics).
+struct TokenCollector {
+    ops: Vec<StyleOp>,
+    sub_variants: Vec<(VariantKey, StyleOp)>,
+    theme_bindings: Vec<ThemeVarBinding>,
+}
 
-impl<'a> StyleSink for BatchSink<'a> {
+impl TokenCollector {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            ops: Vec::with_capacity(4),
+            sub_variants: Vec::new(),
+            theme_bindings: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.ops.clear();
+        self.sub_variants.clear();
+        self.theme_bindings.clear();
+    }
+}
+
+impl StyleSink for TokenCollector {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
-        if self.0.variants.has_theme_bindings() {
-            crate::style::clear_shadowed_base_binding_for_op(&mut self.0.variants, op);
-        }
-        self.0.apply_op_raw(op);
+        self.ops.push(op);
     }
 
     #[inline]
     fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
-        self.0.variants.push(VariantEntry { key, op });
+        self.sub_variants.push((key, op));
     }
 
     #[inline]
     fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        self.0.variants.push_theme_binding(binding);
-    }
-}
-
-/// Dual sink for base `!important` tokens when conditional variants are also present:
-/// updates base storage AND records a `VariantKey::IMPORTANT` override so `p-4!` beats `md:p-8`.
-struct BaseImportantSink<'a>(&'a mut IssStyle);
-
-impl<'a> StyleSink for BaseImportantSink<'a> {
-    #[inline]
-    fn push_op(&mut self, op: StyleOp) {
-        self.0.apply_op_raw(op);
-        self.0.variants.push(VariantEntry {
-            key: VariantKey::IMPORTANT,
-            op,
-        });
-    }
-
-    #[inline]
-    fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
-        self.0.variants.push(VariantEntry {
-            key: sub_key.union(VariantKey::IMPORTANT),
-            op,
-        });
-    }
-
-    #[inline]
-    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        self.0
-            .variants
-            .push_theme_binding(binding.with_variant(VariantKey::IMPORTANT, SelectorChain::EMPTY));
-    }
-}
-
-struct VariantSink<'a> {
-    key: VariantKey,
-    style: &'a mut IssStyle,
-}
-
-impl<'a> StyleSink for VariantSink<'a> {
-    #[inline]
-    fn push_op(&mut self, op: StyleOp) {
-        self.style.variants.push(VariantEntry { key: self.key, op });
-    }
-
-    #[inline]
-    fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
-        self.style.variants.push(VariantEntry {
-            key: self.key.union(sub_key),
-            op,
-        });
-    }
-
-    #[inline]
-    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        self.style
-            .variants
-            .push_theme_binding(binding.with_variant(self.key, SelectorChain::EMPTY));
-    }
-}
-
-struct ExtendedVariantSink<'a> {
-    key: VariantKey,
-    chain: SelectorChain,
-    style: &'a mut IssStyle,
-}
-
-impl<'a> StyleSink for ExtendedVariantSink<'a> {
-    #[inline]
-    fn push_op(&mut self, op: StyleOp) {
-        self.style.variants.push_extended(ExtendedVariantEntry {
-            key: self.key,
-            chain: self.chain,
-            op,
-        });
-    }
-
-    #[inline]
-    fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
-        self.style.variants.push_extended(ExtendedVariantEntry {
-            key: self.key.union(sub_key),
-            chain: self.chain,
-            op,
-        });
-    }
-
-    #[inline]
-    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        self.style
-            .variants
-            .push_theme_binding(binding.with_variant(self.key, self.chain));
+        self.theme_bindings.push(binding);
     }
 }
 
 /// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`IssStyle`].
 ///
 /// Supports both Tailwind v4 trailing `!` (`bg-red-500!`, `md:p-4!`) and Tailwind v3 leading `!`
-/// (`!bg-red-500`, `md:!p-4`) important modifiers, stacked responsive/dark/interactive/group/peer/
+/// (`!bg-red-500`, `md:!p-4`) important modifiers, canonical Tailwind v4 [`PropertyOrder`]
+/// shorthand-before-longhand cascade ordering, stacked responsive/dark/interactive/group/peer/
 /// structural/child/relational variants across all 15 Tailwind CSS v4 sections, and bracket-safe
 /// arbitrary values.
 pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
     let mut style = IssStyle::EMPTY;
+    let mut set = crate::style::OwnedDeclSet::default();
+    let mut collector = TokenCollector::new();
 
-    if !input.contains('!') {
-        for token in input.split_whitespace() {
-            let (key, chain, util, _) = parse_token_header(token)?;
-            apply_parsed_token(&mut style, key, chain, util, token, false, false)?;
-        }
-        style.recompute_features();
-        return Ok(style);
-    }
-
-    let mut parsed: Vec<(VariantKey, SelectorChain, &str, bool, &str)> = Vec::new();
-    let mut has_any_variant = false;
     for token in input.split_whitespace() {
         let (key, chain, util, important) = parse_token_header(token)?;
-        if key != VariantKey::BASE || !chain.is_empty() {
-            has_any_variant = true;
+
+        if key == VariantKey::BASE && chain.is_empty() && !important {
+            let mut probe = SelectorMarkers::EMPTY;
+            if selectors::try_apply_selector_marker(&mut probe, util) {
+                set.markers.merge(&probe);
+                continue;
+            }
         }
-        parsed.push((key, chain, util, important, token));
+
+        collector.clear();
+        if let Some(name) = util.strip_prefix("@container/") {
+            if !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                collector.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
+                collector.set_text_str(TextStrSlot::ContainerName, name);
+            } else {
+                return Err(ParseError::unknown(token));
+            }
+        } else {
+            apply_base_token(&mut collector, util, token)?;
+        }
+
+        let shorthand_override = PropertyOrder::shorthand_override_for_token_ops(&collector.ops);
+        let eff_key = if important {
+            key.union(VariantKey::IMPORTANT)
+        } else {
+            key
+        };
+        let chain_idx = set.intern_chain(chain);
+
+        let is_truncate_bundle = matches!(
+            collector.ops.as_slice(),
+            [
+                StyleOp::OverflowX(Overflow::Hidden),
+                StyleOp::OverflowY(Overflow::Hidden),
+                StyleOp::Truncate,
+            ]
+        );
+        for &op in &collector.ops {
+            let po = if is_truncate_bundle && !matches!(op, StyleOp::Truncate) {
+                PropertyOrder::OVERFLOW_ALL
+            } else {
+                shorthand_override.unwrap_or_else(|| op.property_order())
+            };
+            let src = set.next_source_order;
+            set.next_source_order = src.saturating_add(1);
+            let cascade = crate::style::CascadeKey::from_variant(eff_key, &chain, po, src);
+            set.decls
+                .push(crate::style::Decl::concrete(eff_key, chain_idx, cascade, op));
+        }
+        for &(sub_key, op) in &collector.sub_variants {
+            let combined_key = eff_key.union(sub_key);
+            let src = set.next_source_order;
+            set.next_source_order = src.saturating_add(1);
+            let cascade = crate::style::CascadeKey::from_variant(
+                combined_key,
+                &chain,
+                op.property_order(),
+                src,
+            );
+            set.decls
+                .push(crate::style::Decl::concrete(combined_key, chain_idx, cascade, op));
+        }
+        let theme_shorthand_override =
+            PropertyOrder::shorthand_override_for_theme_bindings(&collector.theme_bindings);
+        for &binding in &collector.theme_bindings {
+            let payload = crate::style::ThemeVarPayload::from_binding(&binding);
+            let theme_idx = set.intern_theme_var(payload);
+            let po = theme_shorthand_override.unwrap_or_else(|| payload.property_order());
+            let src = set.next_source_order;
+            set.next_source_order = src.saturating_add(1);
+            let cascade = crate::style::CascadeKey::from_variant(
+                eff_key,
+                &chain,
+                po,
+                src,
+            );
+            set.decls
+                .push(crate::style::Decl::theme_var(eff_key, chain_idx, theme_idx, cascade));
+        }
     }
 
-    // Pass 1: apply non-important tokens in source order.
-    for &(key, chain, util, important, raw) in &parsed {
-        if !important {
-            apply_parsed_token(&mut style, key, chain, util, raw, false, has_any_variant)?;
+    set.sort_canonical();
+
+    for d in &set.decls {
+        if d.is_base() && !d.is_theme_var() {
+            style.apply_op_dir(d.op, crate::style::IssDirection::Ltr);
         }
     }
-    // Pass 2: apply `!important` tokens so they take cascade precedence over non-important utilities.
-    for &(key, chain, util, important, raw) in &parsed {
-        if important {
-            apply_parsed_token(&mut style, key, chain, util, raw, true, has_any_variant)?;
-        }
+
+    if !set.decls.is_empty() || !set.markers.is_empty() {
+        style.decls = crate::style::DeclStorage::Owned(Box::new(set));
     }
 
     style.recompute_features();
@@ -730,17 +766,24 @@ fn parse_token_header(
     let mut key = VariantKey::BASE;
     let mut chain = SelectorChain::EMPTY;
     let mut rest = raw_token;
+    let mut variant_budget = ParseBudget::with_fuel(MAX_VARIANT_STEPS);
 
     while let Some((prefix, next)) = split_variant_colon(rest) {
+        if variant_budget.tick().is_none() {
+            return Err(ParseError::invalid(
+                raw_token,
+                "too many stacked variant prefixes",
+            ));
+        }
         if next.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
         if let Some(flag) = parse_variant_prefix(prefix) {
-            // Interactive state variants AFTER `*:` or `**:` target the child/descendant element
-            // (e.g. `*:hover:text-white` -> `:where(.p) > *:hover`), whereas before `*:` they target
-            // the parent (`hover:*:text-white` -> `:where(.p:hover) > *`).
+            // Interactive state variants and `dark:` AFTER `*:` or `**:` target the child/descendant
+            // element (e.g. `*:hover:text-white`, `*:dark:bg-slate-900`), whereas before `*:` they
+            // target the parent (`hover:*:text-white`, `dark:*:bg-slate-900`).
             if (chain.contains_direct_child() || chain.contains_all_descendants())
-                && (flag.0 & VariantKey::STATE_MASK) != 0
+                && ((flag.0 & VariantKey::STATE_MASK) != 0 || flag == VariantKey::DARK)
             {
                 let st = match prefix {
                     "hover" => crate::style::SimpleState::Hover,
@@ -748,6 +791,7 @@ fn parse_token_header(
                     "focus" => crate::style::SimpleState::Focus,
                     "focus-visible" => crate::style::SimpleState::FocusVisible,
                     "disabled" => crate::style::SimpleState::Disabled,
+                    "dark" => crate::style::SimpleState::Dark,
                     _ => return Err(ParseError::unknown(raw_token)),
                 };
                 let Some(next_chain) = chain.push(crate::style::SelectorAtom::SelfState(st)) else {
@@ -793,48 +837,6 @@ fn parse_token_header(
     };
 
     Ok((key, chain, util, important))
-}
-
-fn apply_parsed_token(
-    style: &mut IssStyle,
-    key: VariantKey,
-    chain: SelectorChain,
-    util: &str,
-    raw_token: &str,
-    important: bool,
-    has_any_variant: bool,
-) -> Result<(), ParseError> {
-    if key == VariantKey::BASE && chain.is_empty() {
-        if !important {
-            let mut probe = SelectorMarkers::EMPTY;
-            if selectors::try_apply_selector_marker(&mut probe, util) {
-                style.variants.merge_markers(&probe);
-                return Ok(());
-            }
-        }
-        if important && has_any_variant {
-            let mut sink = BaseImportantSink(style);
-            return apply_base_token(&mut sink, util, raw_token);
-        }
-        let mut sink = BatchSink(style);
-        return apply_base_token(&mut sink, util, raw_token);
-    }
-
-    let eff_key = if important {
-        key.union(VariantKey::IMPORTANT)
-    } else {
-        key
-    };
-    if !chain.is_empty() {
-        let mut sink = ExtendedVariantSink {
-            key: eff_key,
-            chain,
-            style,
-        };
-        return apply_base_token(&mut sink, util, raw_token);
-    }
-    let mut sink = VariantSink { key: eff_key, style };
-    apply_base_token(&mut sink, util, raw_token)
 }
 
 /// Applies ISS Desktop Extension glass presets (calibrated for `wgpu` linear-sRGB compositing).

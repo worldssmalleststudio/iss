@@ -615,8 +615,9 @@ fn parse_columns(token: &str) -> Option<Columns> {
         }
         if let Some(rem_str) = inner.strip_suffix("rem") {
             let rem: f32 = rem_str.parse().ok()?;
-            if rem.is_finite() && rem > 0.0 {
-                return Some(Columns::Width(rem * 16.0));
+            let px = rem * 16.0;
+            if px.is_finite() && px > 0.0 {
+                return Some(Columns::Width(px));
             }
             return None;
         }
@@ -667,7 +668,7 @@ pub(super) fn parse_order(token: &str, negated: bool) -> Option<i32> {
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(token);
     let v: i32 = inner.parse().ok()?;
-    Some(if negated { -v } else { v })
+    Some(super::cursor::sat_neg_i32(v, negated))
 }
 
 pub(super) fn parse_signed_grid_line(token: &str, negated: bool) -> Option<GridLine> {
@@ -682,7 +683,7 @@ pub(super) fn parse_signed_grid_line(token: &str, negated: bool) -> Option<GridL
     if v == 0 {
         return None;
     }
-    Some(GridLine::Line(if negated { -v } else { v }))
+    Some(GridLine::Line(super::cursor::sat_neg_i16(v, negated)))
 }
 
 fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
@@ -738,7 +739,8 @@ fn parse_flex_basis_arbitrary(inner: &str) -> Option<IssLength> {
     }
     if let Some(rem_str) = s.strip_suffix("rem") {
         let v: f32 = rem_str.parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(IssLength::Px(v * 16.0));
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(IssLength::Px(px));
     }
     if let Some(pct_str) = s.strip_suffix('%') {
         let v: f32 = pct_str.parse().ok()?;
@@ -864,7 +866,8 @@ fn parse_grid_track_bound(token: &str) -> Option<GridTrackBound> {
     }
     if let Some(rem_str) = s.strip_suffix("rem") {
         let v: f32 = rem_str.parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(GridTrackBound::Px(v * 16.0));
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(GridTrackBound::Px(px));
     }
     if let Some(pct_str) = s.strip_suffix('%') {
         let v: f32 = pct_str.parse().ok()?;

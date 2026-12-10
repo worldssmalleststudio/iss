@@ -101,6 +101,10 @@ pub(crate) struct DynamicLayoutOverride {
     pub(crate) flex_wrap: Option<FlexWrap>,
     pub(crate) gap_x: Option<f32>,
     pub(crate) gap_y: Option<f32>,
+    pub(crate) space_x: Option<f32>,
+    pub(crate) space_y: Option<f32>,
+    pub(crate) space_x_reverse: bool,
+    pub(crate) space_y_reverse: bool,
     pub(crate) justify_content: Option<JustifyContent>,
     pub(crate) align_content: Option<AlignContent>,
     pub(crate) align_items: Option<AlignItems>,
@@ -110,21 +114,26 @@ pub(crate) struct DynamicLayoutOverride {
     pub(crate) grid_auto_flow: Option<GridAutoFlow>,
     pub(crate) grid_auto_columns: Option<GridTrack>,
     pub(crate) grid_auto_rows: Option<GridTrack>,
+    /// `true` only when `flex_direction` was explicitly present and already flipped by RTL.
     pub(crate) rtl_flipped: bool,
+    /// `true` when the parent style was evaluated under RTL direction.
+    pub(crate) resolved_rtl: bool,
 }
 
 impl DynamicLayoutOverride {
     pub(crate) fn from_style(style: &IssStyle) -> Self {
         let sref = style.as_style_ref();
-        let gx = sref.gap_x().map(|g| g + sref.space_x().unwrap_or(0.0))
-            .or_else(|| sref.space_x());
-        let gy = sref.gap_y().map(|g| g + sref.space_y().unwrap_or(0.0))
-            .or_else(|| sref.space_y());
+        let flex_direction = sref.flex_direction();
+        let resolved_rtl = sref.rtl_flipped();
         Self {
-            flex_direction: sref.flex_direction(),
+            flex_direction,
             flex_wrap: sref.flex_wrap(),
-            gap_x: gx,
-            gap_y: gy,
+            gap_x: sref.gap_x(),
+            gap_y: sref.gap_y(),
+            space_x: sref.space_x(),
+            space_y: sref.space_y(),
+            space_x_reverse: sref.space_x_reverse(),
+            space_y_reverse: sref.space_y_reverse(),
             justify_content: sref.justify_content(),
             align_content: sref.align_content(),
             align_items: sref.align_items(),
@@ -134,7 +143,8 @@ impl DynamicLayoutOverride {
             grid_auto_flow: sref.grid_auto_flow(),
             grid_auto_columns: sref.grid_auto_columns(),
             grid_auto_rows: sref.grid_auto_rows(),
-            rtl_flipped: sref.rtl_flipped(),
+            rtl_flipped: resolved_rtl && flex_direction.is_some(),
+            resolved_rtl,
         }
     }
 }
@@ -261,6 +271,9 @@ pub(crate) fn compute_container_content_width(cfg: &IssBoxConfig, limits: &layou
         Some(IssLength::Percent(p)) if avail_surface.is_finite() => {
             avail_surface * (p / 100.0) + cfg.content_extra.width
         }
+        Some(IssLength::CalcLinear(p, x)) if avail_surface.is_finite() => {
+            IssLength::eval_calc_linear(p, x, avail_surface) + cfg.content_extra.width
+        }
         Some(IssLength::Fraction(n, d)) if avail_surface.is_finite() && d > 0 => {
             avail_surface * (f32::from(n) / f32::from(d)) + cfg.content_extra.width
         }
@@ -298,6 +311,9 @@ pub(crate) fn compute_container_content_width(cfg: &IssBoxConfig, limits: &layou
         let resolved_max = match max_l {
             IssLength::Px(px) => Some(px + cfg.content_extra.width),
             IssLength::Percent(p) if avail_surface.is_finite() => Some(avail_surface * (p / 100.0)),
+            IssLength::CalcLinear(p, x) if avail_surface.is_finite() => {
+                Some(IssLength::eval_calc_linear(p, x, avail_surface))
+            }
             IssLength::Fraction(n, d) if avail_surface.is_finite() && d > 0 => {
                 Some(avail_surface * (f32::from(n) / f32::from(d)))
             }
@@ -312,6 +328,9 @@ pub(crate) fn compute_container_content_width(cfg: &IssBoxConfig, limits: &layou
         let resolved_min = match min_l {
             IssLength::Px(px) => Some(px + cfg.content_extra.width),
             IssLength::Percent(p) if avail_surface.is_finite() => Some(avail_surface * (p / 100.0)),
+            IssLength::CalcLinear(p, x) if avail_surface.is_finite() => {
+                Some(IssLength::eval_calc_linear(p, x, avail_surface))
+            }
             IssLength::Fraction(n, d) if avail_surface.is_finite() && d > 0 => {
                 Some(avail_surface * (f32::from(n) / f32::from(d)))
             }

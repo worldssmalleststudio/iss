@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use iced::advanced::widget::tree::{self, Tree};
 
 use iss_core::{
-    AttrKind, ChildPosition, ExtendedVariantEntry, InlineStr, IssDirection, IssThemeMode,
+    AttrKind, ChildPosition, InheritedDecl, InlineStr, IssDirection, IssThemeMode,
     NodeAttr, NodeStateFlags, SelectorEvalContext, SelectorMarkers, ViewportResolveCtx,
 };
 
@@ -315,6 +315,12 @@ pub(crate) struct IssSelectorTreeState {
     pub(crate) is_empty: bool,
     pub(crate) may_be_hidden: bool,
     pub(crate) last_hidden: bool,
+    /// True when this node's visual appearance depends on cursor hover/active/group/peer state.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) hover_sensitive: bool,
+    /// True when any conditional branch on this node can set `mix-blend-*`, `isolate`,
+    /// non-zero `z-index`, or `backdrop-*` (disqualifying `single_pass` backdrop promotion).
+    pub(crate) has_single_pass_hazard: bool,
 }
 
 impl IssSelectorTreeState {
@@ -332,7 +338,20 @@ impl IssSelectorTreeState {
             is_empty,
             may_be_hidden,
             last_hidden: false,
+            hover_sensitive: true,
+            has_single_pass_hazard: false,
         }
+    }
+
+    #[inline]
+    pub(crate) fn with_hints(
+        mut self,
+        hover_sensitive: bool,
+        has_single_pass_hazard: bool,
+    ) -> Self {
+        self.hover_sensitive = hover_sensitive;
+        self.has_single_pass_hazard = has_single_pass_hazard;
+        self
     }
 
     #[inline]
@@ -360,15 +379,15 @@ pub(crate) struct PeerSnapshot {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DirectChildFrame {
     pub(crate) pos: Option<ChildPosition>,
-    pub(crate) direct_ops: Vec<ExtendedVariantEntry>,
+    pub(crate) direct_ops: Vec<InheritedDecl>,
     pub(crate) peers: Vec<PeerSnapshot>,
 }
 
 #[derive(Default)]
 struct SelectorTls {
     ancestors: Vec<AncestorFrame>,
-    descendant_ops_stack: Vec<Vec<ExtendedVariantEntry>>,
-    pending_direct_ops: Vec<ExtendedVariantEntry>,
+    descendant_ops_stack: Vec<Vec<InheritedDecl>>,
+    pending_direct_ops: Vec<InheritedDecl>,
     current_direct: Option<DirectChildFrame>,
     media_override: Option<ViewportResolveCtx>,
 }
@@ -377,8 +396,32 @@ thread_local! {
     static SELECTOR_ACTIVE_DEPTH: Cell<u32> = const { Cell::new(0) };
     static CURRENT_DIR_RTL: Cell<bool> = const { Cell::new(false) };
     static HAS_MEDIA_OVERRIDE: Cell<bool> = const { Cell::new(false) };
+    static DESCENDANT_HOVER_OBSERVERS: Cell<u32> = const { Cell::new(0) };
     static SELECTOR_TLS: RefCell<SelectorTls> = RefCell::new(SelectorTls::default());
     static SUPPRESS_NATIVE_CHILD_SURFACE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Zero-overhead RAII guard set during `update()` on ancestors carrying `has-*` selectors so
+/// descendants still request redraw on hover transitions while non-`has-*` subtrees stay silent.
+pub(crate) struct DescendantHoverObserverGuard(bool);
+
+impl DescendantHoverObserverGuard {
+    #[inline]
+    pub(crate) fn enter(active: bool) -> Self {
+        if active {
+            DESCENDANT_HOVER_OBSERVERS.with(|c| c.set(c.get() + 1));
+        }
+        Self(active)
+    }
+}
+
+impl Drop for DescendantHoverObserverGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.0 {
+            DESCENDANT_HOVER_OBSERVERS.with(|c| c.set(c.get().saturating_sub(1)));
+        }
+    }
 }
 
 /// Compact 20-byte `Copy` surface hint stored in `Tree::state` on fast-path native containers
@@ -393,6 +436,9 @@ pub(crate) struct IssNativeStyleHint {
     /// Bitflags: 0=has_bg, 1=has_border_color, 2=has_bw, 3=has_radius, 4=has_text_color,
     /// bits 8..11 = pad_mask (top, right, bottom, left).
     pub(crate) flags: u16,
+    /// Compact 32-bit fingerprint of shadow preset, exact authored radii, and opacity.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) extra_hash: u32,
 }
 
 const _: () = assert!(core::mem::size_of::<IssNativeStyleHint>() <= 24);
@@ -405,11 +451,16 @@ impl IssNativeStyleHint {
     const HAS_TC: u16 = 1 << 4;
 
     #[inline]
+    pub(crate) const fn has_visual(&self) -> bool {
+        (self.flags & (Self::HAS_BG | Self::HAS_BW | Self::HAS_TC)) != 0
+    }
+
+    #[inline]
     pub(crate) fn from_parts(
         bg: Option<iss_core::IssColor>,
         border_color: Option<iss_core::IssColor>,
         border_width: Option<f32>,
-        border_radius: Option<[f32; 4]>,
+        border_radius: Option<iss_core::AuthoredCorners>,
         text_color: Option<iss_core::IssColor>,
         pad_mask: u8,
     ) -> Self {
@@ -431,7 +482,8 @@ impl IssNativeStyleHint {
             None => 0,
         };
         let radius_q2 = match border_radius {
-            Some([tl, tr, br, bl]) => {
+            Some(corners) => {
+                let [tl, tr, br, bl] = corners.resolve_px_only().to_array();
                 flags |= Self::HAS_RAD;
                 [
                     (tl.clamp(0.0, 127.0) * 2.0).round() as u8,
@@ -449,38 +501,118 @@ impl IssNativeStyleHint {
             bw_q4,
             radius_q2,
             flags,
+            extra_hash: 0,
         }
     }
 
-    pub(crate) fn apply_onto(&self, target: &mut iss_core::IssStyle) {
+    #[inline]
+    pub(crate) const fn with_extra_hash(mut self, extra_hash: u32) -> Self {
+        self.extra_hash = extra_hash;
+        self
+    }
+
+    #[cfg(feature = "wgpu")]
+    #[inline]
+    pub(crate) fn visual_hash(&self) -> u64 {
+        let mix = |acc: u64, v: u64| {
+            acc.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(v ^ (v >> 30))
+        };
+        let mut h: u64 = 0x4A71_C047_u64;
+        h = mix(h, u64::from(self.flags));
+        h = mix(h, u64::from(u32::from_le_bytes([self.bg.r, self.bg.g, self.bg.b, self.bg.a])));
+        h = mix(
+            h,
+            u64::from(u32::from_le_bytes([
+                self.border_color.r,
+                self.border_color.g,
+                self.border_color.b,
+                self.border_color.a,
+            ])),
+        );
+        h = mix(
+            h,
+            u64::from(u32::from_le_bytes([
+                self.text_color.r,
+                self.text_color.g,
+                self.text_color.b,
+                self.text_color.a,
+            ])),
+        );
+        h = mix(h, u64::from(self.bw_q4));
+        h = mix(h, u64::from(u32::from_le_bytes(self.radius_q2)));
+        h = mix(h, u64::from(self.extra_hash));
+        h
+    }
+
+    /// Materializes this static native child's own base declarations into an [`iss_core::IssStyle`]
+    /// so an enclosing `*:*` host resolves inherited `direct_ops` + `desc_ops` against the child's
+    /// own style in ONE unified cascade pass (respecting `!important`, specificity, and `origin`).
+    pub(crate) fn to_child_base_style(self) -> iss_core::IssStyle {
+        let mut s = iss_core::IssStyle::EMPTY;
         if (self.flags & Self::HAS_BG) != 0 {
-            target.apply_op(iss_core::StyleOp::Bg(self.bg));
+            s.push_base_op(iss_core::StyleOp::Bg(self.bg));
         }
         if (self.flags & Self::HAS_BC) != 0 {
-            target.apply_op(iss_core::StyleOp::BorderColor(self.border_color));
+            s.push_base_op(iss_core::StyleOp::BorderColor(self.border_color));
         }
         if (self.flags & Self::HAS_BW) != 0 {
-            target.apply_op(iss_core::StyleOp::BorderWidth {
+            s.push_base_op(iss_core::StyleOp::BorderWidth {
                 mask: 0b1111,
                 px: f32::from(self.bw_q4) / 16.0,
             });
         }
         if (self.flags & Self::HAS_RAD) != 0 {
-            target.hot.border_radius = [
-                iss_core::OptF32::some(f32::from(self.radius_q2[0]) / 2.0),
-                iss_core::OptF32::some(f32::from(self.radius_q2[1]) / 2.0),
-                iss_core::OptF32::some(f32::from(self.radius_q2[2]) / 2.0),
-                iss_core::OptF32::some(f32::from(self.radius_q2[3]) / 2.0),
-            ];
+            let [tl, tr, br, bl] = self.radius_q2;
+            if tl == tr && tr == br && br == bl {
+                s.push_base_op(iss_core::StyleOp::BorderRadius {
+                    mask: 0b1111,
+                    px: f32::from(tl) / 2.0,
+                });
+            } else {
+                s.push_base_op(iss_core::StyleOp::BorderRadius {
+                    mask: 0b0001,
+                    px: f32::from(tl) / 2.0,
+                });
+                s.push_base_op(iss_core::StyleOp::BorderRadius {
+                    mask: 0b0010,
+                    px: f32::from(tr) / 2.0,
+                });
+                s.push_base_op(iss_core::StyleOp::BorderRadius {
+                    mask: 0b0100,
+                    px: f32::from(br) / 2.0,
+                });
+                s.push_base_op(iss_core::StyleOp::BorderRadius {
+                    mask: 0b1000,
+                    px: f32::from(bl) / 2.0,
+                });
+            }
         }
         if (self.flags & Self::HAS_TC) != 0 {
-            target.apply_op(iss_core::StyleOp::TextColor(self.text_color));
+            s.push_base_op(iss_core::StyleOp::TextColor(self.text_color));
         }
+        s
+    }
+
+    /// Clears inherited padding on sides where the inner native `Container` already applies its
+    /// own padding, preventing double-padding on the outer `*:*` host.
+    pub(crate) fn clear_child_padded_sides(&self, target: &mut iss_core::IssStyle) {
         let pad_mask = ((self.flags >> 8) & 0x0f) as u8;
-        if (pad_mask & 1) != 0 { target.hot.pad[0] = iss_core::OptF32::NONE; }
-        if (pad_mask & 2) != 0 { target.hot.pad[1] = iss_core::OptF32::NONE; }
-        if (pad_mask & 4) != 0 { target.hot.pad[2] = iss_core::OptF32::NONE; }
-        if (pad_mask & 8) != 0 { target.hot.pad[3] = iss_core::OptF32::NONE; }
+        if pad_mask == 0 {
+            return;
+        }
+        if (pad_mask & 1) != 0 {
+            target.hot.pad[0] = iss_core::OptF32::NONE;
+        }
+        if (pad_mask & 2) != 0 {
+            target.hot.pad[1] = iss_core::OptF32::NONE;
+        }
+        if (pad_mask & 4) != 0 {
+            target.hot.pad[2] = iss_core::OptF32::NONE;
+        }
+        if (pad_mask & 8) != 0 {
+            target.hot.pad[3] = iss_core::OptF32::NONE;
+        }
         target.recompute_features();
     }
 }
@@ -513,10 +645,139 @@ pub(crate) fn is_suppressing_native_child_surface() -> bool {
     SUPPRESS_NATIVE_CHILD_SURFACE.with(Cell::get)
 }
 
+/// Consumes a one-shot native child surface suppression flag inside a direct child's
+/// `Container::style` closure so deeper `IssNativeContainer` descendants are never suppressed.
+#[inline]
+pub(crate) fn take_suppress_native_child_surface() -> bool {
+    SUPPRESS_NATIVE_CHILD_SURFACE.with(|c| c.replace(false))
+}
+
 /// Fast O(1) check returning `true` only when a selector scope is active on the current thread.
 #[inline]
 pub(crate) fn has_active_selector_context() -> bool {
     SELECTOR_ACTIVE_DEPTH.with(Cell::get) > 0
+}
+
+/// Returns `true` when an enclosing ancestor pushed `*:*` direct-child or `**:*` descendant ops.
+/// Costs a single thread-local `Cell::get()` when no selector scope is active.
+#[inline]
+pub(crate) fn has_active_inherited_ops() -> bool {
+    if !has_active_selector_context() {
+        return false;
+    }
+    SELECTOR_TLS.with(|tls| {
+        let st = tls.borrow();
+        !st.descendant_ops_stack.is_empty()
+            || st
+                .current_direct
+                .as_ref()
+                .is_some_and(|d| !d.direct_ops.is_empty())
+    })
+}
+
+/// Returns `true` if `chain` depends on `:hover` or `:active` (or an arbitrary relational selector).
+pub(crate) fn is_hover_or_active_chain(chain: &iss_core::SelectorChain) -> bool {
+    use iss_core::{SelectorAtom, SimpleState};
+    chain.iter().any(|atom| match atom {
+        SelectorAtom::SelfState(s)
+        | SelectorAtom::NotState(s)
+        | SelectorAtom::HasState(s)
+        | SelectorAtom::NotHas(s)
+        | SelectorAtom::InState(s)
+        | SelectorAtom::NotIn(s)
+        | SelectorAtom::Group { state: s, .. }
+        | SelectorAtom::GroupHas { state: s, .. }
+        | SelectorAtom::GroupNot { state: s, .. }
+        | SelectorAtom::NotGroup { state: s, .. }
+        | SelectorAtom::Peer { state: s, .. }
+        | SelectorAtom::PeerHas { state: s, .. }
+        | SelectorAtom::PeerNot { state: s, .. }
+        | SelectorAtom::NotPeer { state: s, .. } => {
+            matches!(s, SimpleState::Hover | SimpleState::Active)
+        }
+        SelectorAtom::HasArbitrary(_)
+        | SelectorAtom::GroupHasArbitrary { .. }
+        | SelectorAtom::PeerHasArbitrary { .. }
+        | SelectorAtom::NotArbitrary(_)
+        | SelectorAtom::InArbitrary(_) => true,
+        _ => false,
+    })
+}
+
+/// Returns `true` if `style` has any hover/active variant key, group/peer marker, or hover/active
+/// selector chain.
+#[inline]
+pub(crate) fn style_has_hover_or_active_dependency(style: &iss_core::IssStyle) -> bool {
+    let vku = style.variant_key_union();
+    if (vku & (iss_core::VariantKey::HOVER.0 | iss_core::VariantKey::ACTIVE.0)) != 0 {
+        return true;
+    }
+    let markers = style.selector_markers();
+    if markers.has_any_group() || markers.has_any_peer() {
+        return true;
+    }
+    style.has_selector_chains() && style.chains().iter().any(is_hover_or_active_chain)
+}
+
+/// Returns `true` if `style` has any `focus-within` selector chain.
+#[inline]
+pub(crate) fn style_has_focus_within(style: &iss_core::IssStyle) -> bool {
+    use iss_core::{SelectorAtom, SimpleState};
+    style.has_selector_chains()
+        && style.chains().iter().any(|ch| {
+            ch.iter().any(|atom| {
+                matches!(
+                    atom,
+                    SelectorAtom::SelfState(SimpleState::FocusWithin)
+                        | SelectorAtom::NotState(SimpleState::FocusWithin)
+                        | SelectorAtom::InState(SimpleState::FocusWithin)
+                        | SelectorAtom::NotIn(SimpleState::FocusWithin)
+                )
+            })
+        })
+}
+
+/// Returns `true` when an enclosing ancestor pushed `*:*`/`**:*` ops sensitive to hover/active,
+/// or an enclosing `has-*` ancestor is observing descendant states.
+#[inline]
+pub(crate) fn has_active_inherited_hover_ops() -> bool {
+    if DESCENDANT_HOVER_OBSERVERS.with(Cell::get) > 0 {
+        return true;
+    }
+    if !has_active_selector_context() {
+        return false;
+    }
+    SELECTOR_TLS.with(|tls| {
+        let st = tls.borrow();
+        let decl_has_hover = |d: &InheritedDecl| -> bool {
+            (d.key.0 & (iss_core::VariantKey::HOVER.0 | iss_core::VariantKey::ACTIVE.0)) != 0
+                || is_hover_or_active_chain(&d.chain)
+        };
+        st.descendant_ops_stack
+            .iter()
+            .any(|ops| ops.iter().any(decl_has_hover))
+            || st
+                .current_direct
+                .as_ref()
+                .is_some_and(|frame| frame.direct_ops.iter().any(decl_has_hover))
+    })
+}
+
+/// Resolves the ambient dark-mode state honoring `dark_scope()`/`light_scope()` first,
+/// then falling back to `IssViewport::is_dark` (`System` mode from `with_media_prefs`).
+#[inline]
+pub(crate) fn current_effective_dark() -> bool {
+    if let Some(explicit) = crate::theme_scope::current_theme_scope() {
+        return explicit;
+    }
+    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+        return false;
+    }
+    SELECTOR_TLS.with(|tls| {
+        tls.borrow()
+            .media_override
+            .is_some_and(|vp| matches!(vp.theme_mode, IssThemeMode::System) && vp.is_dark)
+    })
 }
 
 #[inline]
@@ -670,34 +931,52 @@ pub(crate) fn sibling_peer_snapshot(tree: &Tree) -> Option<PeerSnapshot> {
     None
 }
 
+/// Flat O(P + N) preceding-peer storage avoiding O(P * N) `Vec<Vec<PeerSnapshot>>` cloning.
+#[derive(Debug, Clone)]
+pub(crate) struct PrecedingPeers {
+    peers: Vec<PeerSnapshot>,
+    prefix_lens: Vec<usize>,
+}
+
+impl PrecedingPeers {
+    #[inline]
+    pub(crate) fn for_child(&self, idx: usize) -> &[PeerSnapshot] {
+        let len = self.prefix_lens.get(idx).copied().unwrap_or(0);
+        &self.peers[..len]
+    }
+}
+
+/// Precomputes preceding peer snapshots for each child index `0..n` in flat O(P + N) space.
+/// Returns `None` with zero allocations when no sibling is marked as a `peer`.
+pub(crate) fn collect_preceding_peers_flat(child_trees: &[Tree]) -> Option<PrecedingPeers> {
+    let mut peers: Vec<PeerSnapshot> = Vec::new();
+    let mut prefix_lens: Vec<usize> = Vec::new();
+    for (i, t) in child_trees.iter().enumerate() {
+        if !peers.is_empty() {
+            prefix_lens.push(peers.len());
+        }
+        if let Some(p) = sibling_peer_snapshot(t) {
+            if prefix_lens.is_empty() {
+                prefix_lens.resize(i + 1, 0);
+            }
+            peers.push(p);
+        }
+    }
+    if peers.is_empty() {
+        return None;
+    }
+    Some(PrecedingPeers { peers, prefix_lens })
+}
+
 /// Precomputes preceding peer snapshots for each child index `0..n`.
 /// Returns `None` with zero allocations when no sibling is marked as a `peer`.
 pub(crate) fn collect_preceding_peers(child_trees: &[Tree]) -> Option<Vec<Vec<PeerSnapshot>>> {
-    let mut any_peer = false;
-    let mut snapshots: Vec<Option<PeerSnapshot>> = Vec::new();
-    for (i, t) in child_trees.iter().enumerate() {
-        if let Some(p) = sibling_peer_snapshot(t) {
-            if !any_peer {
-                any_peer = true;
-                snapshots.resize(i, None);
-            }
-            snapshots.push(Some(p));
-        } else if any_peer {
-            snapshots.push(None);
-        }
-    }
-    if !any_peer {
-        return None;
-    }
-    let mut result = Vec::with_capacity(child_trees.len());
-    let mut running: Vec<PeerSnapshot> = Vec::new();
-    for snap in snapshots {
-        result.push(running.clone());
-        if let Some(p) = snap {
-            running.push(p);
-        }
-    }
-    Some(result)
+    let flat = collect_preceding_peers_flat(child_trees)?;
+    Some(
+        (0..child_trees.len())
+            .map(|i| flat.for_child(i).to_vec())
+            .collect(),
+    )
 }
 
 /// Returns `true` if a child tree (unwrapping transparent theme/dir scopes) is a dynamic [`crate::IssBox`].
@@ -708,7 +987,7 @@ pub(crate) fn is_selector_tree(tree: &Tree) -> bool {
 }
 
 /// Takes any pending `*:*` direct-child entries handed off by an enclosing container box.
-pub(crate) fn take_pending_direct_ops() -> Vec<ExtendedVariantEntry> {
+pub(crate) fn take_pending_direct_ops() -> Vec<InheritedDecl> {
     if !has_active_selector_context() {
         return Vec::new();
     }
@@ -721,7 +1000,7 @@ pub(crate) struct AncestorScopeGuard {
     pushed_desc_ops: bool,
     prev_dir_rtl: Option<bool>,
     _theme_guard: crate::theme_scope::ThemeScopeGuard,
-    prev_pending_direct: Vec<ExtendedVariantEntry>,
+    prev_pending_direct: Vec<InheritedDecl>,
     prev_current_direct: Option<DirectChildFrame>,
 }
 
@@ -733,8 +1012,8 @@ impl AncestorScopeGuard {
         desc_states: NodeStateFlags,
         self_attrs: Vec<NodeAttr>,
         desc_attrs: Vec<NodeAttr>,
-        descendant_ops: Vec<ExtendedVariantEntry>,
-        direct_ops: Vec<ExtendedVariantEntry>,
+        descendant_ops: Vec<InheritedDecl>,
+        direct_ops: Vec<InheritedDecl>,
         content_is_layout_delegate: bool,
         theme_scope_raw: u8,
     ) -> Self {
@@ -830,16 +1109,100 @@ impl Drop for AncestorScopeGuard {
     }
 }
 
+/// Zero-overhead RAII guard used by static intermediate containers (`IssNativeContainer`,
+/// `IssBoxMode::Static`, `IssBoxMode::StaticLogical`) to forward nested inherited combinators
+/// (e.g. `**:*:bg-red-500` or `*:*:bg-red-500`) down to children when an ancestor pushed them.
+///
+/// Costs a single thread-local `Cell::get()` when no selector scope is active.
+pub(crate) struct StaticForwardGuard(#[allow(dead_code)] Option<AncestorScopeGuard>);
+
+impl StaticForwardGuard {
+    #[inline]
+    pub(crate) const fn none() -> Self {
+        Self(None)
+    }
+
+    #[inline]
+    pub(crate) fn enter_if_needed(content_is_layout_delegate: bool) -> Self {
+        if !has_active_selector_context() {
+            return Self(None);
+        }
+        Self::enter_slow(content_is_layout_delegate, NodeStateFlags::EMPTY)
+    }
+
+    #[inline]
+    pub(crate) fn enter_if_needed_with_states(
+        content_is_layout_delegate: bool,
+        self_states: NodeStateFlags,
+    ) -> Self {
+        if self_states.is_empty() && !has_active_selector_context() {
+            return Self(None);
+        }
+        Self::enter_slow(content_is_layout_delegate, self_states)
+    }
+
+    #[cold]
+    fn enter_slow(content_is_layout_delegate: bool, self_states: NodeStateFlags) -> Self {
+        let has_nested = has_active_selector_context()
+            && SELECTOR_TLS.with(|tls| {
+                let st = tls.borrow();
+                st.descendant_ops_stack.iter().any(|ops| {
+                    ops.iter().any(|d| {
+                        d.chain.contains_direct_child() || d.chain.contains_all_descendants()
+                    })
+                }) || st.current_direct.as_ref().is_some_and(|frame| {
+                    frame.direct_ops.iter().any(|d| {
+                        d.chain.contains_direct_child() || d.chain.contains_all_descendants()
+                    })
+                })
+            });
+        let mut desc_entries = Vec::new();
+        let mut direct_entries = Vec::new();
+        if has_nested {
+            let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
+                self_states,
+                &[],
+                NodeStateFlags::EMPTY,
+                &[],
+                false,
+                0,
+            );
+            if !desc_ops.is_empty() {
+                iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
+                iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+            }
+            if !direct_ops.is_empty() {
+                iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
+                iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+            }
+        }
+        if self_states.is_empty() && desc_entries.is_empty() && direct_entries.is_empty() {
+            return Self(None);
+        }
+        Self(Some(AncestorScopeGuard::enter(
+            SelectorMarkers::EMPTY,
+            self_states,
+            NodeStateFlags::EMPTY,
+            Vec::new(),
+            Vec::new(),
+            desc_entries,
+            direct_entries,
+            content_is_layout_delegate,
+            0,
+        )))
+    }
+}
+
 /// RAII guard pushing a direct child's structural position, parent `*:*` ops, and preceding peers.
 pub(crate) struct ChildSelectorGuard {
     prev_direct: Option<DirectChildFrame>,
-    prev_pending: Vec<ExtendedVariantEntry>,
+    prev_pending: Vec<InheritedDecl>,
 }
 
 impl ChildSelectorGuard {
     pub(crate) fn enter(
         pos: ChildPosition,
-        direct_ops: &[ExtendedVariantEntry],
+        direct_ops: &[InheritedDecl],
         peers: &[PeerSnapshot],
     ) -> Self {
         SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
@@ -882,8 +1245,8 @@ pub(crate) fn snapshot_current_selector_env(
     is_empty: bool,
 ) -> (
     SelectorEvalContext,
-    Vec<ExtendedVariantEntry>,
-    Vec<ExtendedVariantEntry>,
+    Vec<InheritedDecl>,
+    Vec<InheritedDecl>,
 ) {
     snapshot_current_selector_env_with_theme(
         self_states,
@@ -905,8 +1268,8 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
     theme_scope_raw: u8,
 ) -> (
     SelectorEvalContext,
-    Vec<ExtendedVariantEntry>,
-    Vec<ExtendedVariantEntry>,
+    Vec<InheritedDecl>,
+    Vec<InheritedDecl>,
 ) {
     let dir = if self_states.contains(NodeStateFlags::RTL) {
         IssDirection::Rtl
@@ -984,6 +1347,7 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
                 ctx.ancestor_attrs.extend_from_slice(&anc.self_attrs);
             }
             if anc.markers.is_group {
+                ctx.has_group = true;
                 ctx.group_states = ctx.group_states.union(anc.self_states);
                 ctx.group_descendant_states = ctx.group_descendant_states.union(anc.desc_states);
                 if !anc.self_attrs.is_empty() {
@@ -996,8 +1360,14 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
             }
         }
         let mut desc_ops = Vec::new();
-        for layer in &st.descendant_ops_stack {
-            desc_ops.extend_from_slice(layer);
+        for (layer_idx, layer) in st.descendant_ops_stack.iter().enumerate() {
+            let depth = (layer_idx + 1).min(usize::from(u16::MAX - 2)) as u16;
+            for &inh in layer {
+                desc_ops.push(InheritedDecl {
+                    ancestor_depth: depth,
+                    ..inh
+                });
+            }
         }
         let mut direct_ops = Vec::new();
         if let Some(cur) = &st.current_direct {
@@ -1008,6 +1378,7 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
             direct_ops.extend_from_slice(&cur.direct_ops);
             for peer in &cur.peers {
                 if peer.markers.is_peer {
+                    ctx.has_peer = true;
                     ctx.peer_states = ctx.peer_states.union(peer.self_states);
                     ctx.peer_descendant_states = ctx.peer_descendant_states.union(peer.desc_states);
                     if !peer.self_attrs.is_empty() {
@@ -1024,91 +1395,261 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
     })
 }
 
-/// Evaluates inherited `**:*` + `*:*` + node's own style against `ctx` in CSS cascade order
-/// (respecting `!important` precedence and RTL logical flipping).
+/// Evaluates inherited `**:*` + `*:*` + node's own style against `ctx` in ONE unified
+/// [`iss_core::evaluate`] pass (respecting `!important`, viewport/dark/state/chain conditions,
+/// active `@theme` tokens on both own and inherited declarations, and RTL logical flipping).
 pub(crate) fn resolve_cascaded_style(
     base_style: &iss_core::IssStyle,
     ctx: &SelectorEvalContext,
-    desc_ops: &[ExtendedVariantEntry],
-    direct_ops: &[ExtendedVariantEntry],
+    desc_ops: &[InheritedDecl],
+    direct_ops: &[InheritedDecl],
 ) -> iss_core::IssStyle {
-    let mut acc = iss_core::IssStyle::EMPTY;
-    let states_key = ctx.self_states.to_variant_key();
-    let mut has_important_inherited = false;
+    resolve_cascaded_style_inner(base_style, ctx, desc_ops, direct_ops, true)
+}
 
-    // 1. Non-important all-descendant `**:*` defaults (lowest cascade priority).
-    for entry in desc_ops {
-        if entry.chain.contains_pseudo() {
-            continue;
+/// Computes a fast deterministic 64-bit fingerprint of all ambient selector, media, dark/dir,
+/// `@theme`, `@container`, ancestor, peer, and inherited-op inputs for env-keyed resolve caching.
+///
+/// Costs zero TLS borrows and zero heap allocations when no enclosing selector/media/theme/container
+/// scope is active.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_resolve_env_key(
+    diff_epoch: u64,
+    self_states: NodeStateFlags,
+    self_attrs: &[NodeAttr],
+    desc_states: NodeStateFlags,
+    desc_attrs: &[NodeAttr],
+    is_empty: bool,
+    theme_scope_raw: u8,
+    child_scope_rtl: Option<bool>,
+    child_hint: Option<IssNativeStyleHint>,
+) -> u64 {
+    use std::fmt::Write as _;
+    use std::hash::Hash as _;
+
+    struct Fnv(u64);
+    impl Fnv {
+        #[inline]
+        fn u64(&mut self, v: u64) {
+            self.0 ^= v;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        if entry.key.has_important() {
-            has_important_inherited = true;
-            continue;
-        }
-        if entry.key.matches_states(states_key) && ctx.matches_chain(&entry.chain) {
-            acc.apply_op(entry.op);
-        }
-    }
-    // 2. Non-important direct-child `*:*` defaults.
-    for entry in direct_ops {
-        if entry.chain.contains_pseudo() {
-            continue;
-        }
-        if entry.key.has_important() {
-            has_important_inherited = true;
-            continue;
-        }
-        if entry.key.matches_states(states_key) && ctx.matches_chain(&entry.chain) {
-            acc.apply_op(entry.op);
-        }
-    }
-    // 3. Element's own base + conditional + extended styles beat non-important inherited defaults.
-    let themed_base;
-    let eff_base = if base_style.has_theme_tokens() {
-        themed_base = crate::theme_scope::resolve_with_active_theme(base_style);
-        &themed_base
-    } else {
-        base_style
-    };
-    let own = eff_base.resolve_with_selector_ctx(ctx);
-    let mut merged = if acc.hot == iss_core::HotStyle::EMPTY
-        && matches!(acc.cold, iss_core::ColdStorage::None)
-        && matches!(acc.typo, iss_core::ColdTypoStorage::None)
-    {
-        own
-    } else {
-        if ctx.direction.is_rtl() {
-            acc.flip_logical_for_rtl();
-        }
-        acc.recompute_features();
-        acc.mix(own)
-    };
-    // 4. `!important` inherited `**:*` / `*:*` entries beat non-important child styles.
-    if has_important_inherited {
-        for entry in desc_ops.iter().chain(direct_ops.iter()) {
-            if !entry.chain.contains_pseudo()
-                && entry.key.has_important()
-                && entry.key.matches_states(states_key)
-                && ctx.matches_chain(&entry.chain)
-            {
-                merged.apply_op(entry.op);
+        #[inline]
+        fn bytes(&mut self, bs: &[u8]) {
+            for &b in bs {
+                self.0 ^= u64::from(b);
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
             }
         }
-        for entry in base_style.as_style_ref().extended_variants() {
-            if !entry.chain.contains_pseudo()
-                && entry.key.has_important()
-                && entry.key.matches_states(states_key)
-                && ctx.matches_chain(&entry.chain)
-            {
-                merged.apply_op(entry.op);
+        #[inline]
+        fn attrs(&mut self, attrs: &[NodeAttr]) {
+            self.u64(attrs.len() as u64);
+            for a in attrs {
+                self.u64((a.kind as u64) | (u64::from(a.has_value) << 8));
+                self.bytes(a.key.as_str().as_bytes());
+                self.u64(0xFF);
+                self.bytes(a.value.as_str().as_bytes());
             }
         }
-        if ctx.direction.is_rtl() {
-            merged.flip_logical_for_rtl();
+        #[inline]
+        fn markers(&mut self, m: &SelectorMarkers) {
+            self.u64(u64::from(m.is_group) | (u64::from(m.is_peer) << 1));
+            for n in m.group_names_slice() {
+                self.bytes(n.as_str().as_bytes());
+                self.u64(0xFE);
+            }
+            for n in m.peer_names_slice() {
+                self.bytes(n.as_str().as_bytes());
+                self.u64(0xFD);
+            }
         }
-        merged.recompute_features();
     }
-    merged
+    impl std::hash::Hasher for Fnv {
+        #[inline]
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        #[inline]
+        fn write(&mut self, bytes: &[u8]) {
+            self.bytes(bytes);
+        }
+    }
+    impl std::fmt::Write for Fnv {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            self.bytes(s.as_bytes());
+            Ok(())
+        }
+    }
+
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    h.u64(diff_epoch);
+    h.u64(u64::from(self_states.0) | (u64::from(desc_states.0) << 32));
+    h.u64(
+        u64::from(is_empty)
+            | (u64::from(theme_scope_raw) << 1)
+            | (match child_scope_rtl {
+                None => 0u64,
+                Some(false) => 1u64,
+                Some(true) => 2u64,
+            } << 3)
+            | (u64::from(is_current_direction_rtl()) << 5)
+            | (match crate::theme_scope::current_theme_scope() {
+                None => 0u64,
+                Some(false) => 1u64,
+                Some(true) => 2u64,
+            } << 6),
+    );
+    if !self_attrs.is_empty() {
+        h.attrs(self_attrs);
+    }
+    if !desc_attrs.is_empty() {
+        h.u64(0xDA7A);
+        h.attrs(desc_attrs);
+    }
+    if let Some(hint) = child_hint {
+        h.u64(0x4147);
+        h.u64(u64::from(hint.flags) | (u64::from(hint.bw_q4) << 16));
+        h.u64(u64::from(u32::from_le_bytes(hint.radius_q2)));
+        h.u64(
+            u64::from(hint.bg.r)
+                | (u64::from(hint.bg.g) << 8)
+                | (u64::from(hint.bg.b) << 16)
+                | (u64::from(hint.bg.a) << 24)
+                | (u64::from(hint.border_color.r) << 32)
+                | (u64::from(hint.border_color.g) << 40)
+                | (u64::from(hint.border_color.b) << 48)
+                | (u64::from(hint.border_color.a) << 56),
+        );
+        h.u64(
+            u64::from(hint.text_color.r)
+                | (u64::from(hint.text_color.g) << 8)
+                | (u64::from(hint.text_color.b) << 16)
+                | (u64::from(hint.text_color.a) << 24),
+        );
+    }
+    let theme_h = crate::theme_scope::current_theme_stack_hash();
+    if theme_h != 0 {
+        h.u64(theme_h);
+    }
+
+    if !has_active_selector_context() && !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+        return h.0;
+    }
+
+    if crate::container_query::has_active_container_query() {
+        let cq = crate::container_query::ContainerQueryStack::current();
+        h.u64(0xC047);
+        h.u64(cq.len() as u64);
+        for f in cq.frames() {
+            h.u64(u64::from(f.width.to_bits()));
+            if let Some(name) = f.name_str() {
+                h.bytes(name.as_bytes());
+                h.u64(0xFC);
+            }
+        }
+    }
+
+    SELECTOR_TLS.with(|tls| {
+        let st = tls.borrow();
+        if let Some(vp) = st.media_override {
+            h.u64(0x4ED1);
+            h.u64(u64::from(vp.width.to_bits()) | (u64::from(vp.height.to_bits()) << 32));
+            h.u64(
+                u64::from(vp.is_dark)
+                    | (u64::from(vp.reduced_motion) << 1)
+                    | (u64::from(vp.forced_colors) << 2)
+                    | (u64::from(vp.is_print) << 3)
+                    | (u64::from(vp.is_noscript) << 4)
+                    | ((vp.contrast as u64) << 5),
+            );
+            vp.theme_mode.hash(&mut h);
+        }
+        if !st.ancestors.is_empty() {
+            h.u64(0xA4CE);
+            h.u64(st.ancestors.len() as u64);
+            for anc in &st.ancestors {
+                h.markers(&anc.markers);
+                h.u64(u64::from(anc.self_states.0) | (u64::from(anc.desc_states.0) << 32));
+                if !anc.self_attrs.is_empty() {
+                    h.attrs(&anc.self_attrs);
+                }
+            }
+        }
+        if !st.descendant_ops_stack.is_empty() {
+            h.u64(0xDE5C);
+            h.u64(st.descendant_ops_stack.len() as u64);
+            for layer in &st.descendant_ops_stack {
+                h.u64(layer.len() as u64);
+                for d in layer {
+                    let _ = write!(&mut h, "{d:?}");
+                }
+            }
+        }
+        if let Some(cur) = &st.current_direct {
+            h.u64(0xD1EC);
+            if let Some(pos) = cur.pos {
+                h.u64(pos.index as u64);
+                h.u64(pos.count as u64);
+                h.u64(pos.type_index as u64);
+                h.u64(pos.type_count as u64);
+                h.u64(u64::from(pos.is_empty));
+            }
+            if !cur.direct_ops.is_empty() {
+                h.u64(cur.direct_ops.len() as u64);
+                for d in &cur.direct_ops {
+                    let _ = write!(&mut h, "{d:?}");
+                }
+            }
+            if !cur.peers.is_empty() {
+                h.u64(0x9EE2);
+                h.u64(cur.peers.len() as u64);
+                for peer in &cur.peers {
+                    h.markers(&peer.markers);
+                    h.u64(u64::from(peer.self_states.0) | (u64::from(peer.desc_states.0) << 32));
+                    if !peer.self_attrs.is_empty() {
+                        h.attrs(&peer.self_attrs);
+                    }
+                }
+            }
+        }
+    });
+
+    h.0
+}
+
+fn resolve_cascaded_style_inner(
+    base_style: &iss_core::IssStyle,
+    ctx: &SelectorEvalContext,
+    desc_ops: &[InheritedDecl],
+    direct_ops: &[InheritedDecl],
+    drop_resolved_decls: bool,
+) -> iss_core::IssStyle {
+    let no_inherited = desc_ops.is_empty() && direct_ops.is_empty();
+    let needs_themes = base_style.has_theme_tokens()
+        || desc_ops.iter().any(|d| d.theme_var.is_some())
+        || direct_ops.iter().any(|d| d.theme_var.is_some());
+    if needs_themes {
+        crate::theme_scope::with_active_theme_refs(|themes| {
+            let eval_ctx = iss_core::EvalCtx::from_selector_ctx(ctx)
+                .with_themes(themes)
+                .with_inherited(desc_ops, direct_ops)
+                .with_drop_resolved_decls(drop_resolved_decls);
+            if no_inherited {
+                iss_core::evaluate_ref(base_style.as_style_ref(), &eval_ctx).into_owned()
+            } else {
+                iss_core::evaluate(&base_style.as_style_ref(), &eval_ctx)
+            }
+        })
+    } else {
+        let eval_ctx = iss_core::EvalCtx::from_selector_ctx(ctx)
+            .with_inherited(desc_ops, direct_ops)
+            .with_drop_resolved_decls(drop_resolved_decls);
+        if no_inherited {
+            iss_core::evaluate_ref(base_style.as_style_ref(), &eval_ctx).into_owned()
+        } else {
+            iss_core::evaluate(&base_style.as_style_ref(), &eval_ctx)
+        }
+    }
 }
 
 /// Resolves `classes` and explicit node `state` (`IssNodeState`) against the currently active
@@ -1132,7 +1673,7 @@ pub fn resolve_style_in_scope<'s>(
         is_empty,
         state.theme_scope_raw(),
     );
-    resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops)
+    resolve_cascaded_style_inner(&owned, &ctx, &desc_ops, &direct_ops, false)
 }
 
 /// Snapshot of active selector ancestor frames, `**:*` descendant ops, and media overrides
@@ -1140,7 +1681,7 @@ pub fn resolve_style_in_scope<'s>(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CapturedSelectorSnapshot {
     pub(crate) ancestors: Vec<AncestorFrame>,
-    pub(crate) descendant_ops_stack: Vec<Vec<ExtendedVariantEntry>>,
+    pub(crate) descendant_ops_stack: Vec<Vec<InheritedDecl>>,
     pub(crate) media_override: Option<ViewportResolveCtx>,
 }
 
@@ -1256,6 +1797,14 @@ impl Drop for CapturedSelectorGuard {
     }
 }
 
+struct RevGuards<T>(Vec<T>);
+
+impl<T> Drop for RevGuards<T> {
+    fn drop(&mut self) {
+        while self.0.pop().is_some() {}
+    }
+}
+
 /// Runs a closure with a deterministic [`IssGroupState`] active on the current thread.
 pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
     let _dir_g = state.direction.map(DirectionGuard::enter);
@@ -1278,7 +1827,7 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
         false,
         0,
     );
-    let mut named_guards = Vec::with_capacity(state.named_groups.len());
+    let mut named_guards = RevGuards(Vec::with_capacity(state.named_groups.len()));
     for (name, flags) in &state.named_groups {
         let mut nm = SelectorMarkers::EMPTY;
         nm.add_group_name(name.as_str());
@@ -1287,7 +1836,7 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
             .iter()
             .find(|(n, _)| n == name)
             .map_or_else(Vec::new, |(_, a)| a.clone());
-        named_guards.push(AncestorScopeGuard::enter(
+        named_guards.0.push(AncestorScopeGuard::enter(
             nm,
             *flags,
             NodeStateFlags::NONE,

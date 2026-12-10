@@ -118,7 +118,8 @@ fn parse_stroke_width_rest(rest: &str) -> Option<(f32, bool)> {
         }
         if let Some(rem_s) = t.strip_suffix("rem") {
             let v: f32 = rem_s.trim().parse().ok()?;
-            return (v.is_finite() && v >= 0.0).then_some((v * 16.0, true));
+            let px = v * 16.0;
+            return (px.is_finite() && px >= 0.0).then_some((px, true));
         }
         if let Ok(v) = t.parse::<f32>() {
             if v.is_finite() && v >= 0.0 {

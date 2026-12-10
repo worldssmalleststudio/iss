@@ -1,6 +1,8 @@
 //! Extracted pseudo-element metadata and lightweight leaf widgets for [`super::IssPseudoBox`]
 //! and [`crate::IssText`].
 
+use std::cell::RefCell;
+
 use iced::advanced::image as adv_image;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -13,8 +15,9 @@ use iced::widget::{image as widget_image, Space};
 use iced::{mouse, Color, Element, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
-    AlignItems, ContentValue, Display, Float, IssOffset, IssStyle, LetterSpacing, LineHeight,
-    Position, PseudoElement, SelectorEvalContext, StyleRef, TextTransform, ZIndex,
+    AlignItems, AuthoredCorners, ContentValue, Display, Float, IssOffset, IssStyle, LetterSpacing,
+    LineHeight, Position, PseudoElement, ResolvedCorners, SelectorEvalContext, StyleRef,
+    TextTransform, ZIndex,
 };
 
 use crate::iss_box::IssBox;
@@ -44,7 +47,7 @@ pub(crate) struct FirstLetterStyle {
     pub(crate) margin: [f32; 4],
     pub(crate) pad: [f32; 4],
     pub(crate) bg: Option<Color>,
-    pub(crate) radius: [f32; 4],
+    pub(crate) radius: AuthoredCorners,
 }
 
 /// Combined `::first-line` / `::first-letter` configuration boxed onto `ExtendedConfig`.
@@ -64,7 +67,7 @@ pub(crate) struct InlinePseudoRun {
     pub(crate) bg: Option<Color>,
     pub(crate) pad: [f32; 4],
     pub(crate) margin: [f32; 4],
-    pub(crate) radius: [f32; 4],
+    pub(crate) radius: AuthoredCorners,
 }
 
 /// Extracts `::first-line` and `::first-letter` overrides from `style` if present.
@@ -98,7 +101,7 @@ pub(crate) fn extract_first_pseudo_config(
                 margin: sr.resolved_margin(),
                 pad: sr.resolved_padding(),
                 bg: sr.resolved_bg(None).map(to_iced_color),
-                radius: sr.resolved_border_radius(),
+                radius: sr.authored_border_radius(),
             }
         });
     if fl.is_none() && flet.is_none() {
@@ -143,7 +146,7 @@ pub(crate) fn extract_inline_pseudo_run(
         bg,
         pad,
         margin: sr.resolved_margin(),
-        radius: sr.resolved_border_radius(),
+        radius: sr.authored_border_radius(),
     })
 }
 
@@ -340,8 +343,81 @@ where
         Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
         _ => None,
     };
-    let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, None, false);
+    let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, false);
     IssBox::new(inner, cfg)
+}
+
+const MAX_PSEUDO_SOLID_CACHE_ENTRIES: usize = 64;
+const MAX_PSEUDO_SOLID_CACHE_BYTES: usize = 4 * 1024 * 1024;
+
+#[inline]
+fn f32_norm_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PseudoSolidCacheKey {
+    w: u32,
+    h: u32,
+    inner_rel: [u32; 4],
+    al_rel: [u32; 4],
+    inner_r: [u32; 4],
+    self_r: [u32; 4],
+    rgb: [u8; 3],
+    base_a_bits: u32,
+}
+
+struct CachedPseudoSolidEntry {
+    key: PseudoSolidCacheKey,
+    handle: widget_image::Handle,
+    byte_size: usize,
+}
+
+struct PseudoSolidCache {
+    entries: Vec<CachedPseudoSolidEntry>,
+    total_bytes: usize,
+}
+
+impl PseudoSolidCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn get(&mut self, key: PseudoSolidCacheKey) -> Option<widget_image::Handle> {
+        let pos = self.entries.iter().position(|e| e.key == key)?;
+        let last = self.entries.len() - 1;
+        if pos != last {
+            self.entries[pos..].rotate_left(1);
+        }
+        Some(self.entries[last].handle.clone())
+    }
+
+    fn insert(&mut self, entry: CachedPseudoSolidEntry) {
+        if entry.byte_size > MAX_PSEUDO_SOLID_CACHE_BYTES {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= MAX_PSEUDO_SOLID_CACHE_ENTRIES
+                || self.total_bytes.saturating_add(entry.byte_size)
+                    > MAX_PSEUDO_SOLID_CACHE_BYTES)
+        {
+            let evicted = self.entries.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(entry.byte_size);
+        self.entries.push(entry);
+    }
+}
+
+thread_local! {
+    static PSEUDO_SOLID_CACHE: RefCell<PseudoSolidCache> = const { RefCell::new(PseudoSolidCache::new()) };
 }
 
 /// Rasterizes a solid-color decorative absolute `::before`/`::after` pseudo-element clipped
@@ -355,7 +431,7 @@ pub(crate) fn try_draw_rounded_clipped_solid_pseudo<Renderer>(
     ps: &IssStyle,
     al_bounds: Rectangle,
     inner_bounds: Rectangle,
-    inner_r: [f32; 4],
+    inner_r: ResolvedCorners,
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
@@ -393,47 +469,93 @@ where
     if base_a <= 0.0 {
         return true;
     }
-    let self_r = sref.resolved_border_radius();
-    let has_self_r = self_r.iter().any(|&r| r > 0.0);
-    let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
-    for iy in 0..h {
-        let py = y0 + iy as f32 + 0.5;
-        let gy = py - inner_bounds.y;
-        let ly = py - al_bounds.y;
-        for ix in 0..w {
-            let px = x0 + ix as f32 + 0.5;
-            let gx = px - inner_bounds.x;
-            let clip_d = crate::effects::rounded_rect_sdf(
-                gx,
-                gy,
-                inner_bounds.width,
-                inner_bounds.height,
-                inner_r,
-            );
-            let box_d = if has_self_r {
-                crate::effects::rounded_rect_sdf(
-                    px - al_bounds.x,
-                    ly,
-                    al_bounds.width,
-                    al_bounds.height,
-                    self_r,
-                )
-            } else {
-                let dx = (al_bounds.x - px).max(px - (al_bounds.x + al_bounds.width));
-                let dy = (al_bounds.y - py).max(py - (al_bounds.y + al_bounds.height));
-                dx.max(dy)
-            };
-            let cov = (0.5 - clip_d.max(box_d)).clamp(0.0, 1.0);
-            if cov > 0.0 {
-                let off = ((iy * w + ix) as usize) * 4;
-                rgba[off] = bg_c.r;
-                rgba[off + 1] = bg_c.g;
-                rgba[off + 2] = bg_c.b;
-                rgba[off + 3] = (base_a * cov * 255.0).round().clamp(0.0, 255.0) as u8;
+    let self_r = sref.resolve_border_radius(al_bounds.width, al_bounds.height);
+    let inner_r_arr = inner_r.to_array();
+    let self_r_arr = self_r.to_array();
+    let cache_key = PseudoSolidCacheKey {
+        w,
+        h,
+        inner_rel: [
+            f32_norm_bits(inner_bounds.x - x0),
+            f32_norm_bits(inner_bounds.y - y0),
+            f32_norm_bits(inner_bounds.width),
+            f32_norm_bits(inner_bounds.height),
+        ],
+        al_rel: [
+            f32_norm_bits(al_bounds.x - x0),
+            f32_norm_bits(al_bounds.y - y0),
+            f32_norm_bits(al_bounds.width),
+            f32_norm_bits(al_bounds.height),
+        ],
+        inner_r: [
+            f32_norm_bits(inner_r_arr[0]),
+            f32_norm_bits(inner_r_arr[1]),
+            f32_norm_bits(inner_r_arr[2]),
+            f32_norm_bits(inner_r_arr[3]),
+        ],
+        self_r: [
+            f32_norm_bits(self_r_arr[0]),
+            f32_norm_bits(self_r_arr[1]),
+            f32_norm_bits(self_r_arr[2]),
+            f32_norm_bits(self_r_arr[3]),
+        ],
+        rgb: [bg_c.r, bg_c.g, bg_c.b],
+        base_a_bits: f32_norm_bits(base_a),
+    };
+
+    let handle = PSEUDO_SOLID_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(cached) = cache.get(cache_key) {
+            return cached;
+        }
+        let has_self_r = !self_r.is_zero();
+        let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+        for iy in 0..h {
+            let py = y0 + iy as f32 + 0.5;
+            let gy = py - inner_bounds.y;
+            let ly = py - al_bounds.y;
+            for ix in 0..w {
+                let px = x0 + ix as f32 + 0.5;
+                let gx = px - inner_bounds.x;
+                let clip_d = crate::effects::rounded_rect_sdf(
+                    gx,
+                    gy,
+                    inner_bounds.width,
+                    inner_bounds.height,
+                    inner_r,
+                );
+                let box_d = if has_self_r {
+                    crate::effects::rounded_rect_sdf(
+                        px - al_bounds.x,
+                        ly,
+                        al_bounds.width,
+                        al_bounds.height,
+                        self_r,
+                    )
+                } else {
+                    let dx = (al_bounds.x - px).max(px - (al_bounds.x + al_bounds.width));
+                    let dy = (al_bounds.y - py).max(py - (al_bounds.y + al_bounds.height));
+                    dx.max(dy)
+                };
+                let cov = (0.5 - clip_d.max(box_d)).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    let off = ((iy * w + ix) as usize) * 4;
+                    rgba[off] = bg_c.r;
+                    rgba[off + 1] = bg_c.g;
+                    rgba[off + 2] = bg_c.b;
+                    rgba[off + 3] = (base_a * cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
             }
         }
-    }
-    let handle = widget_image::Handle::from_rgba(w, h, rgba);
+        let byte_size = rgba.len();
+        let handle = widget_image::Handle::from_rgba(w, h, rgba);
+        cache.insert(CachedPseudoSolidEntry {
+            key: cache_key,
+            handle: handle.clone(),
+            byte_size,
+        });
+        handle
+    });
     let dst = Rectangle {
         x: x0,
         y: y0,

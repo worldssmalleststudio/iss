@@ -88,7 +88,8 @@ impl<'a> PathParser<'a> {
             }
         }
         let s = core::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
-        s.parse::<f32>().ok()
+        let v = s.parse::<f32>().ok()?;
+        v.is_finite().then_some(v)
     }
 
     /// Parses a single SVG 2 elliptical arc flag (`0` or `1`), supporting compact SVG grammar
@@ -439,11 +440,21 @@ pub(super) fn shape_to_verbs(shape: &SvgShape) -> Vec<PathVerb> {
     match shape {
         SvgShape::Path(d) => parse_svg_path_verbs(d),
         SvgShape::Rect { x, y, w, h, rx, ry } => {
-            if *w <= 0.0 || *h <= 0.0 {
+            if !x.is_finite()
+                || !y.is_finite()
+                || !w.is_finite()
+                || !h.is_finite()
+                || *w <= 0.0
+                || *h <= 0.0
+            {
                 return Vec::new();
             }
-            let rx = rx.clamp(0.0, w * 0.5);
-            let ry = if *ry > 0.0 {
+            let rx = if rx.is_finite() {
+                rx.clamp(0.0, w * 0.5)
+            } else {
+                0.0
+            };
+            let ry = if ry.is_finite() && *ry > 0.0 {
                 ry.clamp(0.0, h * 0.5)
             } else {
                 rx.min(h * 0.5)
@@ -478,7 +489,7 @@ pub(super) fn shape_to_verbs(shape: &SvgShape) -> Vec<PathVerb> {
             }
         }
         SvgShape::Circle { cx, cy, r } => {
-            if *r <= 0.0 {
+            if !cx.is_finite() || !cy.is_finite() || !r.is_finite() || *r <= 0.0 {
                 return Vec::new();
             }
             let k = *r * K;
@@ -492,7 +503,13 @@ pub(super) fn shape_to_verbs(shape: &SvgShape) -> Vec<PathVerb> {
             ]
         }
         SvgShape::Ellipse { cx, cy, rx, ry } => {
-            if *rx <= 0.0 || *ry <= 0.0 {
+            if !cx.is_finite()
+                || !cy.is_finite()
+                || !rx.is_finite()
+                || !ry.is_finite()
+                || *rx <= 0.0
+                || *ry <= 0.0
+            {
                 return Vec::new();
             }
             let kx = *rx * K;
@@ -549,11 +566,21 @@ pub(super) fn build_shape_path(shape: &SvgShape) -> Option<tiny_skia::Path> {
             }
         }
         SvgShape::Rect { x, y, w, h, rx, ry } => {
-            if *w <= 0.0 || *h <= 0.0 {
+            if !x.is_finite()
+                || !y.is_finite()
+                || !w.is_finite()
+                || !h.is_finite()
+                || *w <= 0.0
+                || *h <= 0.0
+            {
                 return None;
             }
-            let rx = rx.clamp(0.0, w * 0.5);
-            let ry = if *ry > 0.0 {
+            let rx = if rx.is_finite() {
+                rx.clamp(0.0, w * 0.5)
+            } else {
+                0.0
+            };
+            let ry = if ry.is_finite() && *ry > 0.0 {
                 ry.clamp(0.0, h * 0.5)
             } else {
                 rx.min(h * 0.5)
@@ -583,13 +610,19 @@ pub(super) fn build_shape_path(shape: &SvgShape) -> Option<tiny_skia::Path> {
             }
         }
         SvgShape::Circle { cx, cy, r } => {
-            if *r <= 0.0 {
+            if !cx.is_finite() || !cy.is_finite() || !r.is_finite() || *r <= 0.0 {
                 return None;
             }
             pb.push_circle(*cx, *cy, *r);
         }
         SvgShape::Ellipse { cx, cy, rx, ry } => {
-            if *rx <= 0.0 || *ry <= 0.0 {
+            if !cx.is_finite()
+                || !cy.is_finite()
+                || !rx.is_finite()
+                || !ry.is_finite()
+                || *rx <= 0.0
+                || *ry <= 0.0
+            {
                 return None;
             }
             const K: f32 = 0.552_284_8;

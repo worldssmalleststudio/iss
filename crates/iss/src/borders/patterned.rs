@@ -8,6 +8,7 @@ use iced::advanced::renderer;
 use iced::border::{Border, Radius};
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
+use iss_core::ResolvedCorners;
 
 use super::{blink_dash_and_gap, uniform_color, uniform_width};
 
@@ -257,7 +258,7 @@ pub(super) fn draw_dashed_borders<Renderer>(
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
@@ -269,7 +270,7 @@ pub(super) fn draw_dotted_borders<Renderer>(
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
@@ -277,17 +278,17 @@ pub(super) fn draw_dotted_borders<Renderer>(
 }
 
 #[inline]
-fn sdf_rrect(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]) -> f32 {
+fn sdf_rrect(px: f32, py: f32, w: f32, h: f32, radii: ResolvedCorners) -> f32 {
     let hw = w * 0.5;
     let hh = h * 0.5;
     let dx = px - hw;
     let dy = py - hh;
     let r = if dx < 0.0 {
-        if dy < 0.0 { radii[0] } else { radii[3] }
+        if dy < 0.0 { radii.top_left() } else { radii.bottom_left() }
     } else if dy < 0.0 {
-        radii[1]
+        radii.top_right()
     } else {
-        radii[2]
+        radii.bottom_right()
     };
     let r = r.min(hw).min(hh).max(0.0);
     let qx = dx.abs() - (hw - r);
@@ -297,14 +298,24 @@ fn sdf_rrect(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]) -> f32 {
     outside + inside - r
 }
 
+const MAX_RASTER_DIM: u32 = 4096;
+
 fn get_or_rasterize_patterned_border(
     w: u32,
     h: u32,
     bw: f32,
-    radii: [f32; 4],
+    radii: ResolvedCorners,
     color: Color,
     is_dotted: bool,
-) -> widget_image::Handle {
+) -> Option<widget_image::Handle> {
+    let w = w.clamp(1, MAX_RASTER_DIM);
+    let h = h.clamp(1, MAX_RASTER_DIM);
+    let wf = w as f32;
+    let hf = h as f32;
+    if !bw.is_finite() || bw <= 0.0 {
+        return None;
+    }
+    let bw = bw.min(wf.max(hf));
     let rgba = [
         (color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
         (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -315,7 +326,7 @@ fn get_or_rasterize_patterned_border(
         w,
         h,
         bw_bits: (bw * 16.0).round().to_bits(),
-        radii_bits: radii.map(|r| (r * 16.0).round().to_bits()),
+        radii_bits: radii.to_array().map(|r| (r * 16.0).round().to_bits()),
         rgba,
         is_dotted,
     };
@@ -331,19 +342,13 @@ fn get_or_rasterize_patterned_border(
         }
         None
     }) {
-        return hit;
+        return Some(hit);
     }
 
-    let wf = w as f32;
-    let hf = h as f32;
     let max_r = (wf.min(hf) * 0.5).max(0.0);
-    let [tl, tr, br_r, bl_r] = radii.map(|r| r.min(max_r).max(0.0));
-    let inner_radii = [
-        (tl - bw).max(0.0),
-        (tr - bw).max(0.0),
-        (br_r - bw).max(0.0),
-        (bl_r - bw).max(0.0),
-    ];
+    let outer_radii = ResolvedCorners::from_px(radii.to_array().map(|r| r.min(max_r)));
+    let [tl, tr, br_r, bl_r] = outer_radii.to_array();
+    let inner_radii = outer_radii.inset(bw);
 
     // Centerline corner radii (for exact continuous perimeter arc length matching Skia SkDashPathEffect)
     let r_tl = (tl - bw * 0.5).max(0.0);
@@ -385,12 +390,17 @@ fn get_or_rasterize_patterned_border(
         }
     };
 
-    let skip_x0 = (bw.max(tl).max(bl_r).ceil() as u32 + 1).min(w);
-    let skip_x1 = w.saturating_sub(bw.max(tr).max(br_r).ceil() as u32 + 1);
-    let skip_y0 = (bw.max(tl).max(tr).ceil() as u32 + 1).min(h);
-    let skip_y1 = h.saturating_sub(bw.max(bl_r).max(br_r).ceil() as u32 + 1);
+    let skip_x0 = (bw.max(tl).max(bl_r).ceil() as u32)
+        .saturating_add(1)
+        .min(w);
+    let skip_x1 = w.saturating_sub((bw.max(tr).max(br_r).ceil() as u32).saturating_add(1));
+    let skip_y0 = (bw.max(tl).max(tr).ceil() as u32)
+        .saturating_add(1)
+        .min(h);
+    let skip_y1 = h.saturating_sub((bw.max(bl_r).max(br_r).ceil() as u32).saturating_add(1));
 
-    let mut data = vec![0u8; (w as usize) * (h as usize) * 4];
+    let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    let mut data = vec![0u8; byte_len];
     let iw = (wf - 2.0 * bw).max(0.0);
     let ih = (hf - 2.0 * bw).max(0.0);
 
@@ -402,7 +412,7 @@ fn get_or_rasterize_patterned_border(
                 continue;
             }
             let x = px as f32 + 0.5;
-            let d_out = sdf_rrect(x, y, wf, hf, [tl, tr, br_r, bl_r]);
+            let d_out = sdf_rrect(x, y, wf, hf, outer_radii);
             if d_out > 0.75 {
                 continue;
             }
@@ -491,7 +501,7 @@ fn get_or_rasterize_patterned_border(
             handle: handle.clone(),
         });
     });
-    handle
+    Some(handle)
 }
 
 fn draw_patterned_borders<Renderer>(
@@ -499,7 +509,7 @@ fn draw_patterned_borders<Renderer>(
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
     is_dotted: bool,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
@@ -507,23 +517,32 @@ fn draw_patterned_borders<Renderer>(
     let [bt, br, bb, bl] = widths;
     let [ct, cr, cb, cl] = colors;
     let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-    let [tl, tr, br_r, bl_r] = eff_radius.map(|r| r.min(max_r).max(0.0));
-    let has_radius = tl > 0.0 || tr > 0.0 || br_r > 0.0 || bl_r > 0.0;
+    let clamped = ResolvedCorners::from_px(eff_radius.to_array().map(|r| r.min(max_r)));
+    let [tl, tr, br_r, bl_r] = clamped.to_array();
+    let has_radius = !clamped.is_zero();
 
     // Continuous-perimeter SDF path for uniform rounded dashed/dotted borders (matches Chromium SkDashPathEffect)
     if let (Some(bw), Some(col)) = (uniform_width(widths), uniform_color(colors)) {
-        if bw > 0.0 && col.a > 0.0 && (has_radius || col.a < 0.999) {
-            let w = bounds.width.round().max(1.0) as u32;
-            let h = bounds.height.round().max(1.0) as u32;
-            let handle =
-                get_or_rasterize_patterned_border(w, h, bw, [tl, tr, br_r, bl_r], col, is_dotted);
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                bounds,
-                bounds,
-            );
+        if bw.is_finite()
+            && bw > 0.0
+            && col.a > 0.0
+            && bounds.width.is_finite()
+            && bounds.height.is_finite()
+            && (has_radius || col.a < 0.999)
+        {
+            let w = bounds.width.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+            let h = bounds.height.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+            if let Some(handle) =
+                get_or_rasterize_patterned_border(w, h, bw, clamped, col, is_dotted)
+            {
+                renderer.draw_image(
+                    adv_image::Image::new(handle)
+                        .filter_method(adv_image::FilterMethod::Nearest)
+                        .snap(true),
+                    bounds,
+                    bounds,
+                );
+            }
             return;
         }
     }

@@ -52,36 +52,108 @@ impl<'a> StyleRef<'a> {
     pub fn min_height(&self) -> Option<IssLength> { self.cold().and_then(|c| c.min_height) }
     #[inline]
     pub fn max_height(&self) -> Option<IssLength> { self.cold().and_then(|c| c.max_height) }
+    /// Returns `Some(len)` when the winning horizontal sizing declaration is logical `inline-*`.
+    pub fn inline_size(&self) -> Option<IssLength> {
+        for d in self.non_pseudo_decls().iter().rev() {
+            if !d.is_base() || d.is_theme_var() {
+                continue;
+            }
+            match d.op {
+                StyleOp::InlineSize(l) => return Some(l),
+                StyleOp::Width(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Returns `Some(len)` when the winning min-horizontal sizing declaration is `min-inline-*`.
+    pub fn min_inline_size(&self) -> Option<IssLength> {
+        for d in self.non_pseudo_decls().iter().rev() {
+            if !d.is_base() || d.is_theme_var() {
+                continue;
+            }
+            match d.op {
+                StyleOp::MinInlineSize(l) => return Some(l),
+                StyleOp::MinWidth(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Returns `Some(len)` when the winning max-horizontal sizing declaration is `max-inline-*`.
+    pub fn max_inline_size(&self) -> Option<IssLength> {
+        for d in self.non_pseudo_decls().iter().rev() {
+            if !d.is_base() || d.is_theme_var() {
+                continue;
+            }
+            match d.op {
+                StyleOp::MaxInlineSize(l) => return Some(l),
+                StyleOp::MaxWidth(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Returns `Some(len)` when the winning vertical sizing declaration is logical `block-*`.
+    pub fn block_size(&self) -> Option<IssLength> {
+        for d in self.non_pseudo_decls().iter().rev() {
+            if !d.is_base() || d.is_theme_var() {
+                continue;
+            }
+            match d.op {
+                StyleOp::BlockSize(l) => return Some(l),
+                StyleOp::Height(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Returns `Some(len)` when the winning min-vertical sizing declaration is `min-block-*`.
+    pub fn min_block_size(&self) -> Option<IssLength> {
+        for d in self.non_pseudo_decls().iter().rev() {
+            if !d.is_base() || d.is_theme_var() {
+                continue;
+            }
+            match d.op {
+                StyleOp::MinBlockSize(l) => return Some(l),
+                StyleOp::MinHeight(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Returns `Some(len)` when the winning max-vertical sizing declaration is `max-block-*`.
+    pub fn max_block_size(&self) -> Option<IssLength> {
+        for d in self.non_pseudo_decls().iter().rev() {
+            if !d.is_base() || d.is_theme_var() {
+                continue;
+            }
+            match d.op {
+                StyleOp::MaxBlockSize(l) => return Some(l),
+                StyleOp::MaxHeight(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Effective horizontal size (`width` and `inline-size` unify in exact cascade order into `hot.width`).
     #[inline]
-    pub fn inline_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.inline_size) }
+    pub fn effective_width(&self) -> Option<IssLength> { self.width() }
+    /// Effective minimum horizontal size (`min-width` and `min-inline-size` unify into `cold.min_width`).
     #[inline]
-    pub fn min_inline_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.min_inline_size) }
+    pub fn effective_min_width(&self) -> Option<IssLength> { self.min_width() }
+    /// Effective maximum horizontal size (`max-width` and `max-inline-size` unify into `cold.max_width`).
     #[inline]
-    pub fn max_inline_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.max_inline_size) }
+    pub fn effective_max_width(&self) -> Option<IssLength> { self.max_width() }
+    /// Effective vertical size (`height` and `block-size` unify in exact cascade order into `hot.height`).
     #[inline]
-    pub fn block_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.block_size) }
+    pub fn effective_height(&self) -> Option<IssLength> { self.height() }
+    /// Effective minimum vertical size (`min-height` and `min-block-size` unify into `cold.min_height`).
     #[inline]
-    pub fn min_block_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.min_block_size) }
+    pub fn effective_min_height(&self) -> Option<IssLength> { self.min_height() }
+    /// Effective maximum vertical size (`max-height` and `max-block-size` unify into `cold.max_height`).
     #[inline]
-    pub fn max_block_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.max_block_size) }
-    /// Effective horizontal size (logical `inline-size` falls back to physical `width`).
-    #[inline]
-    pub fn effective_width(&self) -> Option<IssLength> { self.inline_size().or_else(|| self.width()) }
-    /// Effective minimum horizontal size (`min-inline-size` falls back to `min-width`).
-    #[inline]
-    pub fn effective_min_width(&self) -> Option<IssLength> { self.min_inline_size().or_else(|| self.min_width()) }
-    /// Effective maximum horizontal size (`max-inline-size` falls back to `max-width`).
-    #[inline]
-    pub fn effective_max_width(&self) -> Option<IssLength> { self.max_inline_size().or_else(|| self.max_width()) }
-    /// Effective vertical size (logical `block-size` falls back to physical `height`).
-    #[inline]
-    pub fn effective_height(&self) -> Option<IssLength> { self.block_size().or_else(|| self.height()) }
-    /// Effective minimum vertical size (`min-block-size` falls back to `min-height`).
-    #[inline]
-    pub fn effective_min_height(&self) -> Option<IssLength> { self.min_block_size().or_else(|| self.min_height()) }
-    /// Effective maximum vertical size (`max-block-size` falls back to `max-height`).
-    #[inline]
-    pub fn effective_max_height(&self) -> Option<IssLength> { self.max_block_size().or_else(|| self.max_height()) }
+    pub fn effective_max_height(&self) -> Option<IssLength> { self.max_height() }
     #[inline]
     pub fn aspect_ratio(&self) -> Option<AspectRatio> { self.cold().and_then(|c| c.aspect_ratio) }
     #[inline]
@@ -117,9 +189,25 @@ impl<'a> StyleRef<'a> {
         }
         self.selector_markers().container_type
     }
-    /// Optional container query name from `@container/<name>`.
+    /// Optional container query name from `@container/<name>` (returns `None` when
+    /// `@container-normal` or non-inline-size overrides disable the query container).
     #[inline]
     pub fn container_name(&self) -> Option<&str> {
+        if self.container_type() != ContainerType::InlineSize {
+            return None;
+        }
+        if let Some(name) = self
+            .text_strings()
+            .and_then(|s| s.get(TextStrSlot::ContainerName))
+        {
+            return Some(name);
+        }
+        if self
+            .cold()
+            .is_some_and(|c| c.container_type_override() != ContainerType::None)
+        {
+            return None;
+        }
         self.selector_markers().container_name_opt()
     }
     /// Returns `true` when this element establishes an `inline-size` container query context.
@@ -251,7 +339,7 @@ impl<'a> StyleRef<'a> {
         self.cold_border().and_then(|b| b.border_style)
     }
     #[inline]
-    pub fn border_radius(&self) -> Option<[f32; 4]> { self.hot().border_radius_opt() }
+    pub fn border_radius(&self) -> Option<AuthoredCorners> { self.hot().border_radius_opt() }
     #[inline]
     pub fn ring_width(&self) -> Option<f32> { self.cold().and_then(|c| c.ring_width.get()) }
     #[inline]
@@ -487,6 +575,11 @@ impl<'a> StyleRef<'a> {
             py.unwrap_or(BgCoord::Percent(50.0)),
         ))
     }
+    /// Arbitrary `mask-[url(...)]` / custom gradient mask string.
+    ///
+    /// Preserved for CSS emission (`to_inline_css`). Built-in edge, linear, radial, and conic
+    /// masks rasterize on both `wgpu` and `tiny-skia`; arbitrary custom mask strings are not
+    /// executed at runtime.
     #[inline]
     pub fn mask_arbitrary_image(&self) -> Option<&str> {
         self.text_strings().and_then(|s| s.get(TextStrSlot::MaskImageCustom))
@@ -509,9 +602,15 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn uniform_border_width(&self) -> Option<f32> { self.hot().uniform_border_width() }
     #[inline]
-    pub fn resolved_border_radius(&self) -> [f32; 4] { self.hot().resolved_border_radius() }
+    pub fn authored_border_radius(&self) -> AuthoredCorners { self.hot().authored_border_radius() }
+    #[inline]
+    pub fn resolve_border_radius(&self, width: f32, height: f32) -> ResolvedCorners {
+        self.hot().resolve_border_radius(width, height)
+    }
     #[inline]
     pub fn has_border_radius(&self) -> bool { self.hot().has_border_radius() }
+    #[inline]
+    pub fn has_percent_border_radius(&self) -> bool { self.hot().has_percent_border_radius() }
     #[inline]
     pub fn is_scrollable(&self) -> bool { self.hot().is_scrollable() }
     #[inline]
@@ -525,27 +624,33 @@ impl<'a> StyleRef<'a> {
         self.features().contains(FeatureFlags::HAS_FLEX_GRID_META)
     }
 
-    /// Extracts an interactive [`StateStyle`] matching `key` (e.g. `VariantKey::HOVER`),
-    /// respecting `!important` precedence (`!important` entries replay after normal entries).
+    /// Compatibility shim extracting a [`StateStyle`] matching `key` (e.g. `VariantKey::HOVER`),
+    /// backed directly by [`IssStyle::apply_op_dir`] in exact `CascadeKey` order (zero duplicate
+    /// `StateStyle::apply_op` table).
     pub fn state_style(&self, key: VariantKey) -> StateStyle {
-        let mut st = StateStyle::EMPTY;
-        let mut has_imp = false;
-        for entry in self.variants() {
-            if entry.key == key {
-                st.apply_op(entry.op);
-            } else if entry.key == key.union(VariantKey::IMPORTANT) {
-                has_imp = true;
+        let decls = self.non_pseudo_decls();
+        let imp_key = key.union(VariantKey::IMPORTANT);
+        if !decls
+            .iter()
+            .any(|d| d.chain_idx == 0 && d.theme_idx == 0 && (d.key == key || d.key == imp_key))
+        {
+            return StateStyle::EMPTY;
+        }
+        let dir = if self.rtl_flipped() {
+            IssDirection::Rtl
+        } else {
+            IssDirection::Ltr
+        };
+        let mut tmp = IssStyle::EMPTY;
+        for d in decls {
+            if d.chain_idx == 0
+                && d.theme_idx == 0
+                && (d.key == key || d.key == VariantKey::IMPORTANT || d.key == imp_key)
+            {
+                tmp.apply_op_dir(d.op, dir);
             }
         }
-        if has_imp {
-            let imp_key = key.union(VariantKey::IMPORTANT);
-            for entry in self.variants() {
-                if entry.key == imp_key {
-                    st.apply_op(entry.op);
-                }
-            }
-        }
-        st
+        StateStyle::from_style(&tmp.as_style_ref())
     }
 
     #[inline]
@@ -560,7 +665,18 @@ impl<'a> StyleRef<'a> {
     pub fn disabled_state(&self) -> StateStyle { self.state_style(VariantKey::DISABLED) }
 
     pub fn resolved_bg(&self, state: Option<&StateStyle>) -> Option<IssColor> {
-        let base = state.and_then(|s| s.bg).or_else(|| self.bg())?;
+        let eff_text = || state.and_then(|s| s.text_color).or_else(|| self.text_color());
+        let base = if let Some(c) = state.and_then(|s| s.bg) {
+            c
+        } else if state.and_then(|s| s.bg_color_keyword).is_some() {
+            eff_text()?
+        } else if let Some(c) = self.bg() {
+            c
+        } else if self.bg_color_keyword().is_some() {
+            eff_text()?
+        } else {
+            return None;
+        };
         let op = state.and_then(|s| s.opacity).or_else(|| self.opacity());
         Some(match op {
             Some(o) => base.with_opacity(o),
@@ -578,7 +694,18 @@ impl<'a> StyleRef<'a> {
     }
 
     pub fn resolved_border_color(&self, state: Option<&StateStyle>) -> Option<IssColor> {
-        let base = state.and_then(|s| s.border_color).or_else(|| self.border_color())?;
+        let eff_text = || state.and_then(|s| s.text_color).or_else(|| self.text_color());
+        let base = if let Some(c) = state.and_then(|s| s.border_color) {
+            c
+        } else if state.and_then(|s| s.border_color_keyword).is_some() {
+            eff_text()?
+        } else if let Some(c) = self.border_color() {
+            c
+        } else if self.border_color_keyword().is_some() {
+            eff_text()?
+        } else {
+            return None;
+        };
         let op = state.and_then(|s| s.opacity).or_else(|| self.opacity());
         Some(match op {
             Some(o) => base.with_opacity(o),
@@ -587,10 +714,17 @@ impl<'a> StyleRef<'a> {
     }
 
     pub fn resolved_ring_color(&self, state: Option<&StateStyle>) -> IssColor {
-        let base = state
-            .and_then(|s| s.ring_color)
-            .or_else(|| self.ring_color())
-            .unwrap_or(DEFAULT_RING_COLOR);
+        let eff_text = || state.and_then(|s| s.text_color).or_else(|| self.text_color());
+        let base = if let Some(c) = state.and_then(|s| s.ring_color) {
+            c
+        } else if state.and_then(|s| s.ring_color_keyword).is_some() {
+            eff_text().unwrap_or(DEFAULT_RING_COLOR)
+        } else if let Some(c) = self.ring_color() {
+            c
+        } else {
+            // Tailwind CSS v4 default: bare `ring` and `ring-current` use `currentColor`.
+            eff_text().unwrap_or(DEFAULT_RING_COLOR)
+        };
         let op = state.and_then(|s| s.opacity).or_else(|| self.opacity());
         match op {
             Some(o) => base.with_opacity(o),
@@ -599,7 +733,11 @@ impl<'a> StyleRef<'a> {
     }
 
     pub fn resolved_divide_color(&self) -> IssColor {
-        let base = self.divide_color().unwrap_or(DEFAULT_BORDER_COLOR);
+        // Tailwind CSS v4 default: bare `divide-*` and `divide-current` use `currentColor`.
+        let base = self
+            .divide_color()
+            .or_else(|| self.text_color())
+            .unwrap_or(DEFAULT_BORDER_COLOR);
         match self.opacity() {
             Some(o) => base.with_opacity(o),
             None => base,
@@ -618,18 +756,30 @@ impl<'a> StyleRef<'a> {
 
     /// Resolves per-side border colors `[top, right, bottom, left]` applying uniform fallback + opacity.
     pub fn resolved_border_side_colors(&self) -> [IssColor; 4] {
-        let fallback = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+        let current = self.text_color().unwrap_or(DEFAULT_BORDER_COLOR);
+        let fallback = self.border_color().unwrap_or(current);
         let sides = self.border_side_colors();
+        let side_kws = self.border_side_color_keywords();
         let op = self.opacity();
         let apply_op = |c: IssColor| match op {
             Some(o) => c.with_opacity(o),
             None => c,
         };
+        let resolve_side = |idx: usize| {
+            let c = if let Some(sc) = sides[idx] {
+                sc
+            } else if side_kws[idx].is_some() {
+                current
+            } else {
+                fallback
+            };
+            apply_op(c)
+        };
         [
-            apply_op(sides[0].unwrap_or(fallback)),
-            apply_op(sides[1].unwrap_or(fallback)),
-            apply_op(sides[2].unwrap_or(fallback)),
-            apply_op(sides[3].unwrap_or(fallback)),
+            resolve_side(0),
+            resolve_side(1),
+            resolve_side(2),
+            resolve_side(3),
         ]
     }
 
@@ -682,6 +832,11 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn filter_invert(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::invert) }
     #[inline] pub fn filter_saturate(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::saturate) }
     #[inline] pub fn filter_sepia(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::sepia) }
+    /// Unrecognized arbitrary `filter-[...]` string (e.g. `url(#svg-filter)`).
+    ///
+    /// Structured filter functions (`blur`, `brightness`, `contrast`, `drop-shadow`, `grayscale`,
+    /// `hue-rotate`, `invert`, `saturate`, `sepia`) execute on both `wgpu` and `tiny-skia`;
+    /// arbitrary SVG/CSS filter URL strings are CSS-only metadata.
     #[inline] pub fn filter_arbitrary(&self) -> Option<&str> {
         let fi = self.cold_filters()?;
         if (fi.filter_flags & ColdFilters::HAS_ARBITRARY_FILTER) != 0 {
@@ -700,6 +855,8 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn backdrop_opacity(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_opacity) }
     #[inline] pub fn backdrop_saturate(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_saturate) }
     #[inline] pub fn backdrop_sepia(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_sepia) }
+    /// Unrecognized arbitrary `backdrop-filter-[...]` string (CSS-only metadata; structured
+    /// backdrop filter functions execute on both `wgpu` and `tiny-skia`).
     #[inline] pub fn backdrop_filter_arbitrary(&self) -> Option<&str> {
         let fi = self.cold_filters()?;
         if (fi.backdrop_flags & ColdFilters::HAS_ARBITRARY_BACKDROP) != 0 {
@@ -735,7 +892,11 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn skew_x(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::skew_x) }
     #[inline] pub fn skew_y(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::skew_y) }
     #[inline] pub fn transform_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::transform_none) }
+    /// CSS compositing layer hint (`transform-gpu`). Preserved for CSS emission; on `wgpu` all
+    /// ISS transforms already execute on the GPU shader pipeline.
     #[inline] pub fn transform_gpu(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::transform_gpu) }
+    /// CSS compositing layer hint (`transform-cpu`). Preserved for CSS emission; runtime backend
+    /// selection is controlled by the active Iced renderer (`wgpu` vs `tiny-skia`).
     #[inline] pub fn transform_cpu(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::transform_cpu) }
     #[inline] pub fn transform_arbitrary(&self) -> Option<&str> {
         let tr = self.cold_transforms()?;
@@ -763,14 +924,20 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn transition_behavior(&self) -> Option<TransitionBehavior> { self.cold_motion().and_then(ColdMotionSvg::transition_behavior) }
     #[inline] pub fn transition_duration_ms(&self) -> Option<f32> { self.cold_motion().and_then(ColdMotionSvg::duration_ms) }
     #[inline] pub fn transition_duration_initial(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::duration_initial) }
+    /// Arbitrary non-numeric `duration-[...]` string (CSS-only metadata; numeric ms/s durations
+    /// execute in `IssBox` live transitions).
     #[inline] pub fn transition_duration_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::DurationCustom)) }
     #[inline] pub fn transition_delay_ms(&self) -> Option<f32> { self.cold_motion().and_then(ColdMotionSvg::delay_ms) }
+    /// Arbitrary non-numeric `delay-[...]` string (CSS-only metadata; numeric ms/s delays
+    /// execute in `IssBox` live transitions).
     #[inline] pub fn transition_delay_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::DelayCustom)) }
     #[inline] pub fn transition_timing(&self) -> Option<TransitionTiming> { self.cold_motion().and_then(ColdMotionSvg::timing) }
     #[inline] pub fn transition_bezier(&self) -> Option<[f32; 4]> { self.cold_motion().and_then(ColdMotionSvg::timing_bezier) }
     #[inline] pub fn transition_steps(&self) -> Option<(u16, StepPosition)> { self.cold_motion().and_then(ColdMotionSvg::timing_steps) }
     #[inline] pub fn transition_timing_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::EaseCustom)) }
     #[inline] pub fn animation(&self) -> Option<AnimationPreset> { self.cold_motion().and_then(ColdMotionSvg::animation) }
+    /// Arbitrary `animate-[...]` custom keyframe string (CSS-only metadata; built-in
+    /// `animate-spin`, `animate-ping`, `animate-pulse`, and `animate-bounce` execute live).
     #[inline] pub fn animation_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::AnimationCustom)) }
 
     // Section 14: SVG (#181..#183)
@@ -787,9 +954,13 @@ impl<'a> StyleRef<'a> {
 
     // Section 13: Interactivity (#161..#180)
     #[inline] pub fn accent_color(&self) -> Option<AccentColor> { self.cold_interactivity().and_then(ColdInteractivity::accent_color) }
+    /// Fallback arbitrary `accent-[...]` CSS string (CSS-only metadata; parsed colors and
+    /// `accent-current` execute on controls).
     #[inline] pub fn accent_color_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::AccentColorCustom)) }
     #[inline] pub fn appearance(&self) -> Option<Appearance> { self.cold_interactivity().and_then(ColdInteractivity::appearance) }
     #[inline] pub fn caret_color(&self) -> Option<CaretColor> { self.cold_interactivity().and_then(ColdInteractivity::caret_color) }
+    /// Fallback arbitrary `caret-[...]` CSS string (CSS-only metadata; parsed colors execute on
+    /// `TextInput`).
     #[inline] pub fn caret_color_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::CaretColorCustom)) }
     #[inline] pub fn color_scheme(&self) -> Option<ColorScheme> { self.cold_interactivity().and_then(ColdInteractivity::color_scheme) }
     #[inline] pub fn cursor(&self) -> Option<Cursor> { self.cold_interactivity().and_then(ColdInteractivity::cursor) }
@@ -800,6 +971,8 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn scroll_behavior(&self) -> Option<ScrollBehavior> { self.cold_interactivity().and_then(ColdInteractivity::scroll_behavior) }
     #[inline] pub fn scrollbar_thumb(&self) -> Option<ScrollbarColorPart> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_thumb) }
     #[inline] pub fn scrollbar_track(&self) -> Option<ScrollbarColorPart> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_track) }
+    /// Fallback arbitrary `scrollbar-[...]` CSS string (CSS-only metadata; parsed thumb/track
+    /// colors execute on `Scrollable`).
     #[inline] pub fn scrollbar_color_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::ScrollbarColorCustom)) }
     #[inline] pub fn scrollbar_width(&self) -> Option<ScrollbarWidth> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_width) }
     #[inline] pub fn scrollbar_gutter(&self) -> Option<ScrollbarGutter> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_gutter) }
@@ -816,13 +989,18 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn touch_action(&self) -> TouchAction { self.cold_interactivity().map_or(TouchAction::EMPTY, ColdInteractivity::touch_action) }
     #[inline] pub fn user_select(&self) -> Option<UserSelect> { self.cold_interactivity().and_then(ColdInteractivity::user_select) }
     #[inline] pub fn will_change(&self) -> Option<WillChange> { self.cold_interactivity().and_then(ColdInteractivity::will_change) }
+    /// Fallback arbitrary `will-change-[...]` CSS string (CSS-only metadata; built-in
+    /// `will-change-transform` / `will-change-contents` / `will-change-scroll` pin GPU textures).
     #[inline] pub fn will_change_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::WillChangeCustom)) }
 }
 
 impl IssStyle {
     #[inline]
     pub fn has_variants(&self) -> bool {
-        !self.variants.is_empty()
+        self.decls.has_conditional_decls()
+            || self.decls.has_base_important_decls()
+            || self.decls.has_theme_bindings()
+            || !self.decls.markers().is_empty()
     }
 
     // Convenience forwarding accessors delegating to `StyleRef` (using `get_*` where a fluent builder shares the name)
@@ -862,7 +1040,27 @@ impl IssStyle {
     #[inline] pub fn visibility(&self) -> Option<Visibility> { self.as_style_ref().visibility() }
     #[inline] pub fn isolation(&self) -> Option<Isolation> { self.as_style_ref().isolation() }
     #[inline] pub fn container_type(&self) -> ContainerType { self.as_style_ref().container_type() }
-    #[inline] pub fn container_name(&self) -> Option<&str> { self.variants.markers().container_name_opt() }
+    #[inline]
+    pub fn container_name(&self) -> Option<&str> {
+        if self.container_type() != ContainerType::InlineSize {
+            return None;
+        }
+        if let Some(name) = self
+            .typo
+            .strings_ref()
+            .and_then(|s| s.get(TextStrSlot::ContainerName))
+        {
+            return Some(name);
+        }
+        if self
+            .cold
+            .as_ref()
+            .is_some_and(|c| c.container_type_override() != ContainerType::None)
+        {
+            return None;
+        }
+        self.decls.markers().container_name_opt()
+    }
     #[inline] pub fn is_query_container(&self) -> bool { self.as_style_ref().is_query_container() }
     #[inline] pub fn has_unresolved_dark(&self) -> bool { self.as_style_ref().has_unresolved_dark() }
     #[inline] pub fn has_container_query_variants(&self) -> bool { self.as_style_ref().has_container_query_variants() }
@@ -886,7 +1084,7 @@ impl IssStyle {
     #[inline] pub fn get_bg(&self) -> Option<IssColor> { self.as_style_ref().bg() }
     #[inline] pub fn get_opacity(&self) -> Option<f32> { self.as_style_ref().opacity() }
     #[inline] pub fn get_border_color(&self) -> Option<IssColor> { self.as_style_ref().border_color() }
-    #[inline] pub fn border_radius(&self) -> Option<[f32; 4]> { self.as_style_ref().border_radius() }
+    #[inline] pub fn border_radius(&self) -> Option<AuthoredCorners> { self.as_style_ref().border_radius() }
     #[inline] pub fn ring_width(&self) -> Option<f32> { self.as_style_ref().ring_width() }
     #[inline] pub fn get_ring_color(&self) -> Option<IssColor> { self.as_style_ref().ring_color() }
     #[inline] pub fn get_divide_x(&self) -> Option<f32> { self.as_style_ref().divide_x() }
@@ -945,7 +1143,10 @@ impl IssStyle {
     #[inline] pub fn has_any_border_width_set(&self) -> bool { self.hot.has_any_border_width_set() }
     #[inline] pub fn has_border(&self) -> bool { self.hot.has_border() }
     #[inline] pub fn uniform_border_width(&self) -> Option<f32> { self.hot.uniform_border_width() }
-    #[inline] pub fn resolved_border_radius(&self) -> [f32; 4] { self.hot.resolved_border_radius() }
+    #[inline] pub fn authored_border_radius(&self) -> AuthoredCorners { self.hot.authored_border_radius() }
+    #[inline] pub fn resolve_border_radius(&self, width: f32, height: f32) -> ResolvedCorners {
+        self.hot.resolve_border_radius(width, height)
+    }
     #[inline] pub fn has_border_radius(&self) -> bool { self.hot.has_border_radius() }
     #[inline] pub fn is_scrollable(&self) -> bool { self.hot.is_scrollable() }
     #[inline] pub fn is_clipped(&self) -> bool { self.hot.is_clipped() }

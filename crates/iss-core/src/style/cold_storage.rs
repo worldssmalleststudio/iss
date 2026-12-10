@@ -3,17 +3,44 @@
 use super::{
     AlignItems, BgClip, BoxSizing, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters,
     ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdTransforms, ColdTypography,
-    FeatureFlags, HotStyle, Isolation, IssLength, JustifyContent, Overflow, Position, ShadowPreset,
-    TextAlign, Visibility, WhiteSpace,
+    FeatureFlags, HotStyle, Isolation, IssLength, JustifyContent, JustifyItems, Overflow, Position,
+    ShadowPreset, TextAlign, Visibility, WhiteSpace,
 };
+
+/// Presence bitmask wrapper on [`ColdFull`] whose `PartialEq` always returns `true` so
+/// [`ColdFull`] derives `PartialEq` automatically over its 9 semantic cold slabs.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Eq, Default)]
+pub struct ColdPresentMask(pub u16);
+
+impl ColdPresentMask {
+    #[inline]
+    pub const fn has(self, mask: u16) -> bool {
+        (self.0 & mask) != 0
+    }
+}
+
+impl PartialEq for ColdPresentMask {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl core::ops::BitOrAssign<u16> for ColdPresentMask {
+    #[inline]
+    fn bitor_assign(&mut self, rhs: u16) {
+        self.0 |= rhs;
+    }
+}
 
 /// Combined cold bundle allocated only when a widget combines multiple cold families
 /// (e.g. cold layout + grid + gradient background + custom border/outline + effects + filters + transforms + motion/svg).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdFull {
     /// Bitmask of populated sub-structs (`LAYOUT..=INTERACTIVITY`) so `*_ref()` and
     /// `recompute_features()` skip untouched cold families in O(1).
-    pub present: u16,
+    pub present: ColdPresentMask,
     pub layout: ColdLayout,
     pub grid: ColdGrid,
     pub bg: ColdBackground,
@@ -23,20 +50,6 @@ pub struct ColdFull {
     pub transforms: ColdTransforms,
     pub motion: ColdMotionSvg,
     pub interactivity: ColdInteractivity,
-}
-
-impl PartialEq for ColdFull {
-    fn eq(&self, other: &Self) -> bool {
-        self.layout == other.layout
-            && self.grid == other.grid
-            && self.bg == other.bg
-            && self.border == other.border
-            && self.effects == other.effects
-            && self.filters == other.filters
-            && self.transforms == other.transforms
-            && self.motion == other.motion
-            && self.interactivity == other.interactivity
-    }
 }
 
 impl Default for ColdFull {
@@ -58,7 +71,7 @@ impl ColdFull {
     pub const INTERACTIVITY: u16 = 1 << 8;
 
     pub const EMPTY: Self = Self {
-        present: 0,
+        present: ColdPresentMask(0),
         layout: ColdLayout::EMPTY,
         grid: ColdGrid::EMPTY,
         bg: ColdBackground::EMPTY,
@@ -92,7 +105,7 @@ impl StaticCold {
     pub const fn layout(self) -> Option<&'static ColdLayout> {
         match self {
             Self::Layout(l) => Some(l),
-            Self::Full(f) if (f.present & ColdFull::LAYOUT) != 0 => Some(&f.layout),
+            Self::Full(f) if f.present.has(ColdFull::LAYOUT) => Some(&f.layout),
             _ => None,
         }
     }
@@ -101,7 +114,7 @@ impl StaticCold {
     pub const fn grid(self) -> Option<&'static ColdGrid> {
         match self {
             Self::Grid(g) => Some(g),
-            Self::Full(f) if (f.present & ColdFull::GRID) != 0 => Some(&f.grid),
+            Self::Full(f) if f.present.has(ColdFull::GRID) => Some(&f.grid),
             _ => None,
         }
     }
@@ -110,7 +123,7 @@ impl StaticCold {
     pub const fn bg(self) -> Option<&'static ColdBackground> {
         match self {
             Self::Bg(b) => Some(b),
-            Self::Full(f) if (f.present & ColdFull::BG) != 0 => Some(&f.bg),
+            Self::Full(f) if f.present.has(ColdFull::BG) => Some(&f.bg),
             _ => None,
         }
     }
@@ -119,7 +132,7 @@ impl StaticCold {
     pub const fn border(self) -> Option<&'static ColdBorderOutline> {
         match self {
             Self::Border(bo) => Some(bo),
-            Self::Full(f) if (f.present & ColdFull::BORDER) != 0 => Some(&f.border),
+            Self::Full(f) if f.present.has(ColdFull::BORDER) => Some(&f.border),
             _ => None,
         }
     }
@@ -128,7 +141,7 @@ impl StaticCold {
     pub const fn effects(self) -> Option<&'static ColdEffects> {
         match self {
             Self::Effects(e) => Some(e),
-            Self::Full(f) if (f.present & ColdFull::EFFECTS) != 0 => Some(&f.effects),
+            Self::Full(f) if f.present.has(ColdFull::EFFECTS) => Some(&f.effects),
             _ => None,
         }
     }
@@ -137,7 +150,7 @@ impl StaticCold {
     pub const fn filters(self) -> Option<&'static ColdFilters> {
         match self {
             Self::Filters(fi) => Some(fi),
-            Self::Full(f) if (f.present & ColdFull::FILTERS) != 0 => Some(&f.filters),
+            Self::Full(f) if f.present.has(ColdFull::FILTERS) => Some(&f.filters),
             _ => None,
         }
     }
@@ -146,7 +159,7 @@ impl StaticCold {
     pub const fn transforms(self) -> Option<&'static ColdTransforms> {
         match self {
             Self::Transforms(tr) => Some(tr),
-            Self::Full(f) if (f.present & ColdFull::TRANSFORMS) != 0 => Some(&f.transforms),
+            Self::Full(f) if f.present.has(ColdFull::TRANSFORMS) => Some(&f.transforms),
             _ => None,
         }
     }
@@ -155,7 +168,7 @@ impl StaticCold {
     pub const fn motion(self) -> Option<&'static ColdMotionSvg> {
         match self {
             Self::Motion(m) => Some(m),
-            Self::Full(f) if (f.present & ColdFull::MOTION) != 0 => Some(&f.motion),
+            Self::Full(f) if f.present.has(ColdFull::MOTION) => Some(&f.motion),
             _ => None,
         }
     }
@@ -164,7 +177,7 @@ impl StaticCold {
     pub const fn interactivity(self) -> Option<&'static ColdInteractivity> {
         match self {
             Self::Interactivity(ia) => Some(ia),
-            Self::Full(f) if (f.present & ColdFull::INTERACTIVITY) != 0 => Some(&f.interactivity),
+            Self::Full(f) if f.present.has(ColdFull::INTERACTIVITY) => Some(&f.interactivity),
             _ => None,
         }
     }
@@ -213,10 +226,10 @@ pub const fn compute_features_hot_layout(hot: &HotStyle, cold: Option<&ColdLayou
 
     let hot_sized = matches!(
         hot.width,
-        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_) | IssLength::CalcLinear(_, _))
     ) || matches!(
         hot.height,
-        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_) | IssLength::CalcLinear(_, _))
     );
 
     if let Some(c) = cold {
@@ -225,16 +238,15 @@ pub const fn compute_features_hot_layout(hot: &HotStyle, cold: Option<&ColdLayou
             || c.min_width.is_some()
             || c.min_height.is_some()
             || c.max_height.is_some()
-            || c.inline_size.is_some()
-            || c.min_inline_size.is_some()
-            || c.max_inline_size.is_some()
-            || c.block_size.is_some()
-            || c.min_block_size.is_some()
-            || c.max_block_size.is_some()
             || matches!(c.box_sizing(), Some(BoxSizing::Content))
             || matches!(
                 c.max_width,
-                Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_))
+                Some(
+                    IssLength::Full
+                        | IssLength::Fraction(_, _)
+                        | IssLength::Percent(_)
+                        | IssLength::CalcLinear(_, _)
+                )
             )
         {
             bits |= FeatureFlags::HAS_ASPECT_OR_SIZED.0;
@@ -272,17 +284,12 @@ pub const fn compute_features_hot_layout(hot: &HotStyle, cold: Option<&ColdLayou
             || c.min_width.is_some()
             || c.min_height.is_some()
             || c.max_height.is_some()
-            || c.min_inline_size.is_some()
-            || c.max_inline_size.is_some()
-            || c.min_block_size.is_some()
-            || c.max_block_size.is_some()
             || hot.flags.align_self().is_some()
             || hot.flags.justify_self().is_some()
         {
             bits |= FeatureFlags::HAS_FLEX_GRID_META.0;
         }
-        if c.has_logical_bits()
-            || matches!(c.float(), Some(super::Float::Start | super::Float::End))
+        if matches!(c.float(), Some(super::Float::Start | super::Float::End))
             || matches!(c.clear(), Some(super::Clear::Start | super::Clear::End))
             || matches!(
                 hot.flags.text_align(),
@@ -339,10 +346,18 @@ pub const fn compute_features_hot_layout(hot: &HotStyle, cold: Option<&ColdLayou
 
     if matches!(
         hot.flags.justify_content(),
-        Some(JustifyContent::Center | JustifyContent::End)
+        Some(
+            JustifyContent::Center
+                | JustifyContent::End
+                | JustifyContent::Around
+                | JustifyContent::Evenly
+        )
     ) || matches!(
         hot.flags.align_items(),
         Some(AlignItems::Center | AlignItems::End)
+    ) || matches!(
+        hot.flags.justify_items(),
+        Some(JustifyItems::Center | JustifyItems::End)
     ) {
         bits |= FeatureFlags::HAS_ALIGN_SNAP.0;
     }
@@ -413,10 +428,10 @@ pub const fn compute_features_all(
 
     let hot_sized = matches!(
         hot.width,
-        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_) | IssLength::CalcLinear(_, _))
     ) || matches!(
         hot.height,
-        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_) | IssLength::CalcLinear(_, _))
     );
 
     let cold_sized = match cold {
@@ -425,16 +440,15 @@ pub const fn compute_features_all(
                 || c.min_width.is_some()
                 || c.min_height.is_some()
                 || c.max_height.is_some()
-                || c.inline_size.is_some()
-                || c.min_inline_size.is_some()
-                || c.max_inline_size.is_some()
-                || c.block_size.is_some()
-                || c.min_block_size.is_some()
-                || c.max_block_size.is_some()
                 || matches!(c.box_sizing(), Some(BoxSizing::Content))
                 || matches!(
                     c.max_width,
-                    Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_))
+                    Some(
+                        IssLength::Full
+                            | IssLength::Fraction(_, _)
+                            | IssLength::Percent(_)
+                            | IssLength::CalcLinear(_, _)
+                    )
                 )
         }
         None => false,
@@ -497,10 +511,6 @@ pub const fn compute_features_all(
                 || c.min_width.is_some()
                 || c.min_height.is_some()
                 || c.max_height.is_some()
-                || c.min_inline_size.is_some()
-                || c.max_inline_size.is_some()
-                || c.min_block_size.is_some()
-                || c.max_block_size.is_some()
         }
         None => false,
     };
@@ -552,10 +562,18 @@ pub const fn compute_features_all(
 
     if matches!(
         hot.flags.justify_content(),
-        Some(JustifyContent::Center | JustifyContent::End)
+        Some(
+            JustifyContent::Center
+                | JustifyContent::End
+                | JustifyContent::Around
+                | JustifyContent::Evenly
+        )
     ) || matches!(
         hot.flags.align_items(),
         Some(AlignItems::Center | AlignItems::End)
+    ) || matches!(
+        hot.flags.justify_items(),
+        Some(JustifyItems::Center | JustifyItems::End)
     ) {
         bits |= FeatureFlags::HAS_ALIGN_SNAP.0;
     }
@@ -648,8 +666,7 @@ pub const fn compute_features_all(
     );
     let has_logical_cold = match cold {
         Some(c) => {
-            c.has_logical_bits()
-                || matches!(c.float(), Some(super::Float::Start | super::Float::End))
+            matches!(c.float(), Some(super::Float::Start | super::Float::End))
                 || matches!(c.clear(), Some(super::Clear::Start | super::Clear::End))
         }
         None => false,
@@ -696,8 +713,8 @@ impl ColdStorage {
         match self {
             Self::Static(s) => Some(s),
             Self::Owned(b) => Some(b),
-            Self::StaticFull(f) if (f.present & ColdFull::LAYOUT) != 0 => Some(&f.layout),
-            Self::OwnedFull(f) if (f.present & ColdFull::LAYOUT) != 0 => Some(&f.layout),
+            Self::StaticFull(f) if f.present.has(ColdFull::LAYOUT) => Some(&f.layout),
+            Self::OwnedFull(f) if f.present.has(ColdFull::LAYOUT) => Some(&f.layout),
             _ => None,
         }
     }
@@ -707,8 +724,8 @@ impl ColdStorage {
         match self {
             Self::StaticGrid(g) => Some(g),
             Self::OwnedGrid(g) => Some(g),
-            Self::StaticFull(f) if (f.present & ColdFull::GRID) != 0 => Some(&f.grid),
-            Self::OwnedFull(f) if (f.present & ColdFull::GRID) != 0 => Some(&f.grid),
+            Self::StaticFull(f) if f.present.has(ColdFull::GRID) => Some(&f.grid),
+            Self::OwnedFull(f) if f.present.has(ColdFull::GRID) => Some(&f.grid),
             _ => None,
         }
     }
@@ -718,8 +735,8 @@ impl ColdStorage {
         match self {
             Self::StaticBg(b) => Some(b),
             Self::OwnedBg(b) => Some(b),
-            Self::StaticFull(f) if (f.present & ColdFull::BG) != 0 => Some(&f.bg),
-            Self::OwnedFull(f) if (f.present & ColdFull::BG) != 0 => Some(&f.bg),
+            Self::StaticFull(f) if f.present.has(ColdFull::BG) => Some(&f.bg),
+            Self::OwnedFull(f) if f.present.has(ColdFull::BG) => Some(&f.bg),
             _ => None,
         }
     }
@@ -729,8 +746,8 @@ impl ColdStorage {
         match self {
             Self::StaticBorder(bo) => Some(bo),
             Self::OwnedBorder(bo) => Some(bo),
-            Self::StaticFull(f) if (f.present & ColdFull::BORDER) != 0 => Some(&f.border),
-            Self::OwnedFull(f) if (f.present & ColdFull::BORDER) != 0 => Some(&f.border),
+            Self::StaticFull(f) if f.present.has(ColdFull::BORDER) => Some(&f.border),
+            Self::OwnedFull(f) if f.present.has(ColdFull::BORDER) => Some(&f.border),
             _ => None,
         }
     }
@@ -740,8 +757,8 @@ impl ColdStorage {
         match self {
             Self::StaticEffects(e) => Some(e),
             Self::OwnedEffects(e) => Some(e),
-            Self::StaticFull(f) if (f.present & ColdFull::EFFECTS) != 0 => Some(&f.effects),
-            Self::OwnedFull(f) if (f.present & ColdFull::EFFECTS) != 0 => Some(&f.effects),
+            Self::StaticFull(f) if f.present.has(ColdFull::EFFECTS) => Some(&f.effects),
+            Self::OwnedFull(f) if f.present.has(ColdFull::EFFECTS) => Some(&f.effects),
             _ => None,
         }
     }
@@ -751,8 +768,8 @@ impl ColdStorage {
         match self {
             Self::StaticFilters(fi) => Some(fi),
             Self::OwnedFilters(fi) => Some(fi),
-            Self::StaticFull(f) if (f.present & ColdFull::FILTERS) != 0 => Some(&f.filters),
-            Self::OwnedFull(f) if (f.present & ColdFull::FILTERS) != 0 => Some(&f.filters),
+            Self::StaticFull(f) if f.present.has(ColdFull::FILTERS) => Some(&f.filters),
+            Self::OwnedFull(f) if f.present.has(ColdFull::FILTERS) => Some(&f.filters),
             _ => None,
         }
     }
@@ -762,8 +779,8 @@ impl ColdStorage {
         match self {
             Self::StaticTransforms(tr) => Some(tr),
             Self::OwnedTransforms(tr) => Some(tr),
-            Self::StaticFull(f) if (f.present & ColdFull::TRANSFORMS) != 0 => Some(&f.transforms),
-            Self::OwnedFull(f) if (f.present & ColdFull::TRANSFORMS) != 0 => Some(&f.transforms),
+            Self::StaticFull(f) if f.present.has(ColdFull::TRANSFORMS) => Some(&f.transforms),
+            Self::OwnedFull(f) if f.present.has(ColdFull::TRANSFORMS) => Some(&f.transforms),
             _ => None,
         }
     }
@@ -773,8 +790,8 @@ impl ColdStorage {
         match self {
             Self::StaticMotion(m) => Some(m),
             Self::OwnedMotion(m) => Some(m),
-            Self::StaticFull(f) if (f.present & ColdFull::MOTION) != 0 => Some(&f.motion),
-            Self::OwnedFull(f) if (f.present & ColdFull::MOTION) != 0 => Some(&f.motion),
+            Self::StaticFull(f) if f.present.has(ColdFull::MOTION) => Some(&f.motion),
+            Self::OwnedFull(f) if f.present.has(ColdFull::MOTION) => Some(&f.motion),
             _ => None,
         }
     }
@@ -784,10 +801,10 @@ impl ColdStorage {
         match self {
             Self::StaticInteractivity(ia) => Some(ia),
             Self::OwnedInteractivity(ia) => Some(ia),
-            Self::StaticFull(f) if (f.present & ColdFull::INTERACTIVITY) != 0 => {
+            Self::StaticFull(f) if f.present.has(ColdFull::INTERACTIVITY) => {
                 Some(&f.interactivity)
             }
-            Self::OwnedFull(f) if (f.present & ColdFull::INTERACTIVITY) != 0 => {
+            Self::OwnedFull(f) if f.present.has(ColdFull::INTERACTIVITY) => {
                 Some(&f.interactivity)
             }
             _ => None,
@@ -842,7 +859,7 @@ impl ColdStorage {
             None => ColdInteractivity::EMPTY,
         };
         let full = ColdFull {
-            present,
+            present: ColdPresentMask(present),
             layout,
             grid,
             bg,
@@ -1104,34 +1121,42 @@ impl ColdStorage {
     }
 }
 
+/// Derived-`PartialEq` normalized view over all 9 cold slabs, shared by [`ColdStorage::eq`]
+/// and `snapshots_equal`.
+#[derive(PartialEq)]
+pub(crate) struct ColdSlabRefs<'a> {
+    pub(crate) layout: &'a ColdLayout,
+    pub(crate) grid: &'a ColdGrid,
+    pub(crate) bg: &'a ColdBackground,
+    pub(crate) border: &'a ColdBorderOutline,
+    pub(crate) effects: &'a ColdEffects,
+    pub(crate) filters: &'a ColdFilters,
+    pub(crate) transforms: &'a ColdTransforms,
+    pub(crate) motion: &'a ColdMotionSvg,
+    pub(crate) interactivity: &'a ColdInteractivity,
+}
+
+impl ColdStorage {
+    /// Canonical normalized 9-slab view used for derived semantic equality.
+    #[inline]
+    pub(crate) fn normalized_slabs(&self) -> ColdSlabRefs<'_> {
+        ColdSlabRefs {
+            layout: self.as_ref().unwrap_or(&ColdLayout::EMPTY),
+            grid: self.grid_ref().unwrap_or(&ColdGrid::EMPTY),
+            bg: self.bg_ref().unwrap_or(&ColdBackground::EMPTY),
+            border: self.border_ref().unwrap_or(&ColdBorderOutline::EMPTY),
+            effects: self.effects_ref().unwrap_or(&ColdEffects::EMPTY),
+            filters: self.filters_ref().unwrap_or(&ColdFilters::EMPTY),
+            transforms: self.transforms_ref().unwrap_or(&ColdTransforms::EMPTY),
+            motion: self.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY),
+            interactivity: self.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY),
+        }
+    }
+}
+
 impl PartialEq for ColdStorage {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        let la = self.as_ref().unwrap_or(&ColdLayout::EMPTY);
-        let lb = other.as_ref().unwrap_or(&ColdLayout::EMPTY);
-        let ga = self.grid_ref().unwrap_or(&ColdGrid::EMPTY);
-        let gb = other.grid_ref().unwrap_or(&ColdGrid::EMPTY);
-        let ba = self.bg_ref().unwrap_or(&ColdBackground::EMPTY);
-        let bb = other.bg_ref().unwrap_or(&ColdBackground::EMPTY);
-        let boa = self.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
-        let bob = other.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
-        let ea = self.effects_ref().unwrap_or(&ColdEffects::EMPTY);
-        let eb = other.effects_ref().unwrap_or(&ColdEffects::EMPTY);
-        let fa = self.filters_ref().unwrap_or(&ColdFilters::EMPTY);
-        let fb = other.filters_ref().unwrap_or(&ColdFilters::EMPTY);
-        let ta = self.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
-        let tb = other.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
-        let ma = self.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY);
-        let mb = other.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY);
-        let iaa = self.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY);
-        let iab = other.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY);
-        la == lb
-            && ga == gb
-            && ba == bb
-            && boa == bob
-            && ea == eb
-            && fa == fb
-            && ta == tb
-            && ma == mb
-            && iaa == iab
+        self.normalized_slabs() == other.normalized_slabs()
     }
 }

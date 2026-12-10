@@ -230,6 +230,10 @@ pub enum GridTemplate {
     /// `grid-cols-none` / `grid-rows-none`.
     None,
     /// `grid-cols-subgrid` / `grid-rows-subgrid`.
+    ///
+    /// Parsed and emitted for CSS serialization (`to_inline_css`); Iced's isolated widget
+    /// layout tree does not share ancestor track lists across nested widgets, so `IssGrid`
+    /// falls back to implicit auto tracks at runtime.
     Subgrid,
     /// `grid-cols-1..12` / `grid-rows-1..12` (`repeat(N, minmax(0, 1fr))`).
     RepeatEqual(u8),
@@ -668,6 +672,40 @@ impl ColdGrid {
             && self.grid_auto_flow.is_none()
             && self.flags == 0
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if src.grid_template_columns.is_some() {
+            self.grid_template_columns = src.grid_template_columns;
+        }
+        if src.grid_template_rows.is_some() {
+            self.grid_template_rows = src.grid_template_rows;
+        }
+        if (src.flags & Self::HAS_AUTO_COLS) != 0 {
+            self.set_grid_auto_columns(Some(src.grid_auto_columns_raw));
+        }
+        if (src.flags & Self::HAS_AUTO_ROWS) != 0 {
+            self.set_grid_auto_rows(Some(src.grid_auto_rows_raw));
+        }
+        if src.grid_col_start.is_some() {
+            self.grid_col_start = src.grid_col_start;
+        }
+        if src.grid_col_end.is_some() {
+            self.grid_col_end = src.grid_col_end;
+        }
+        if src.grid_row_start.is_some() {
+            self.grid_row_start = src.grid_row_start;
+        }
+        if src.grid_row_end.is_some() {
+            self.grid_row_end = src.grid_row_end;
+        }
+        if src.grid_auto_flow.is_some() {
+            self.grid_auto_flow = src.grid_auto_flow;
+        }
+    }
 }
 
 /// Out-of-line cold layout & decoration storage (`<= 256 bytes`, 0 bytes on simple or typography-only widgets).
@@ -678,12 +716,6 @@ pub struct ColdLayout {
     pub max_width: Option<IssLength>,
     pub min_height: Option<IssLength>,
     pub max_height: Option<IssLength>,
-    pub inline_size: Option<IssLength>,
-    pub min_inline_size: Option<IssLength>,
-    pub max_inline_size: Option<IssLength>,
-    pub block_size: Option<IssLength>,
-    pub min_block_size: Option<IssLength>,
-    pub max_block_size: Option<IssLength>,
     pub flex_basis: Option<IssLength>,
     pub pos_top: Option<IssOffset>,
     pub pos_right: Option<IssOffset>,
@@ -756,12 +788,6 @@ impl ColdLayout {
         max_width: None,
         min_height: None,
         max_height: None,
-        inline_size: None,
-        min_inline_size: None,
-        max_inline_size: None,
-        block_size: None,
-        min_block_size: None,
-        max_block_size: None,
         flex_basis: None,
         pos_top: None,
         pos_right: None,
@@ -1174,12 +1200,6 @@ impl ColdLayout {
             && self.max_width.is_none()
             && self.min_height.is_none()
             && self.max_height.is_none()
-            && self.inline_size.is_none()
-            && self.min_inline_size.is_none()
-            && self.max_inline_size.is_none()
-            && self.block_size.is_none()
-            && self.min_block_size.is_none()
-            && self.max_block_size.is_none()
             && self.flex_basis.is_none()
             && self.pos_top.is_none()
             && self.pos_right.is_none()

@@ -7,7 +7,7 @@ mod layout_tests {
     use iced::widget::Space;
     use iced::{Element, Font, Pixels, Rectangle, Size, Theme};
 
-    use crate::{box_tw, columns_tw, tw};
+    use crate::{box_tw, columns_tw};
 
     type TestElem = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
 
@@ -224,5 +224,31 @@ mod layout_tests {
             .as_widget_mut()
             .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, Size::new(200.0, 500.0)));
         assert!(root.size().height >= 70.0 && root.size().height <= 90.0);
+    }
+
+    #[test]
+    fn columns_tiny_width_1e_30_layout_stays_finite_and_bounded() {
+        let style = iss_core::parse_classes("w-full columns-[1e-30px] gap-2")
+            .expect("columns-[1e-30px] parses");
+        let children: Vec<TestElem> = (0..12)
+            .map(|_| box_tw(Space::new(), tw!("w-full h-6 bg-sky-500")))
+            .collect();
+        let mut elem: TestElem = columns_tw(children, style);
+        let mut tree = Tree::new(&elem);
+        let renderer = test_renderer();
+        let root = elem
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, Size::new(600.0, 400.0)));
+        assert!(root.size().width.is_finite() && root.size().height.is_finite());
+        let mut xs = Vec::new();
+        for child in root.children() {
+            let b = child.bounds();
+            assert!(b.x.is_finite() && b.y.is_finite() && b.width.is_finite() && b.height.is_finite());
+            let qx = b.x.round() as i32;
+            if !xs.contains(&qx) {
+                xs.push(qx);
+            }
+        }
+        assert!(!xs.is_empty() && xs.len() <= 256, "columns must be bounded <= 256, got {}", xs.len());
     }
 }

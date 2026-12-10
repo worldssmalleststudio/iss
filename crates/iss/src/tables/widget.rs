@@ -80,6 +80,8 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        self.resolve_live_styles();
+        let is_rtl = crate::selector_ctx::is_current_direction_rtl();
         let num_rows = self.rows.len();
         let num_cols = self.num_cols();
         let max_size = limits.max();
@@ -173,13 +175,13 @@ where
                     prev_end = end;
                 }
             } else {
-                // `table-auto`: measure natural max-content & min-content width of every column.
+                // `table-auto`: measure natural max-content width first; only run min-content
+                // probing when `sum_max > avail_cols_w` on a definite-width table.
                 st.scratch_max_w.clear();
                 st.scratch_max_w.resize(num_cols, 0.0);
-                st.scratch_min_w.clear();
-                st.scratch_min_w.resize(num_cols, 0.0);
                 st.scratch_explicit.clear();
                 st.scratch_explicit.resize(num_cols, None);
+                let probe_max = layout::Limits::new(Size::ZERO, Size::new(10000.0, 10000.0));
                 let mut idx = base_idx;
                 for row in &mut self.rows {
                     for (c, cell) in row.cells.iter_mut().enumerate() {
@@ -189,7 +191,6 @@ where
                         } else {
                             cell.cfg.border_widths[3] + cell.cfg.border_widths[1]
                         };
-                        let probe_max = layout::Limits::new(Size::ZERO, Size::new(10000.0, 10000.0));
                         let n_max = cell.content.as_widget_mut().layout(
                             &mut tree.children[idx],
                             renderer,
@@ -198,16 +199,6 @@ where
                         let nat = n_max.size().width.ceil() + cell_pad_x + cell_bw_x;
                         if nat > st.scratch_max_w[c] {
                             st.scratch_max_w[c] = nat;
-                        }
-                        let probe_min = layout::Limits::new(Size::ZERO, Size::new(1.0, 10000.0));
-                        let n_min = cell.content.as_widget_mut().layout(
-                            &mut tree.children[idx],
-                            renderer,
-                            &probe_min,
-                        );
-                        let mn = n_min.size().width.ceil() + cell_pad_x + cell_bw_x;
-                        if mn > st.scratch_min_w[c] {
-                            st.scratch_min_w[c] = mn;
                         }
                         if st.scratch_explicit[c].is_none() {
                             if let Some(ew) =
@@ -222,23 +213,74 @@ where
                 for c in 0..num_cols {
                     if let Some(ew) = st.scratch_explicit[c] {
                         st.scratch_max_w[c] = st.scratch_max_w[c].max(ew);
-                        st.scratch_min_w[c] = st.scratch_min_w[c].min(st.scratch_max_w[c]);
                     }
                 }
 
                 let sum_max: f32 = st.scratch_max_w.iter().sum();
-                let sum_min: f32 = st.scratch_min_w.iter().sum();
 
                 if definite_table_w.is_some() && avail_cols_w.is_finite() {
                     if sum_max <= avail_cols_w && sum_max > 0.0 {
-                        // Distribute extra space proportionally to natural column max-content width
-                        // (matching Blink AutoTableLayout).
+                        // CSS auto table layout: distribute extra width across auto-sized
+                        // columns first; only expand explicit fixed-width columns if all columns
+                        // have explicit widths.
                         let extra = avail_cols_w - sum_max;
-                        for c in 0..num_cols {
-                            st.col_widths[c] =
-                                st.scratch_max_w[c] + extra * (st.scratch_max_w[c] / sum_max);
+                        let auto_count = (0..num_cols)
+                            .filter(|&c| st.scratch_explicit[c].is_none())
+                            .count();
+                        if auto_count > 0 {
+                            let auto_sum: f32 = (0..num_cols)
+                                .filter(|&c| st.scratch_explicit[c].is_none())
+                                .map(|c| st.scratch_max_w[c])
+                                .sum();
+                            for c in 0..num_cols {
+                                if st.scratch_explicit[c].is_none() {
+                                    let share = if auto_sum > 0.0 {
+                                        st.scratch_max_w[c] / auto_sum
+                                    } else {
+                                        1.0 / (auto_count as f32)
+                                    };
+                                    st.col_widths[c] = st.scratch_max_w[c] + extra * share;
+                                } else {
+                                    st.col_widths[c] = st.scratch_max_w[c];
+                                }
+                            }
+                        } else {
+                            for c in 0..num_cols {
+                                st.col_widths[c] =
+                                    st.scratch_max_w[c] + extra * (st.scratch_max_w[c] / sum_max);
+                            }
                         }
                     } else if sum_max > avail_cols_w {
+                        st.scratch_min_w.clear();
+                        st.scratch_min_w.resize(num_cols, 0.0);
+                        let probe_min = layout::Limits::new(Size::ZERO, Size::new(1.0, 10000.0));
+                        let mut idx = base_idx;
+                        for row in &mut self.rows {
+                            for (c, cell) in row.cells.iter_mut().enumerate() {
+                                let cell_pad_x = cell.cfg.pad[3] + cell.cfg.pad[1];
+                                let cell_bw_x = if collapse {
+                                    0.0
+                                } else {
+                                    cell.cfg.border_widths[3] + cell.cfg.border_widths[1]
+                                };
+                                let n_min = cell.content.as_widget_mut().layout(
+                                    &mut tree.children[idx],
+                                    renderer,
+                                    &probe_min,
+                                );
+                                let mn = n_min.size().width.ceil() + cell_pad_x + cell_bw_x;
+                                if mn > st.scratch_min_w[c] {
+                                    st.scratch_min_w[c] = mn;
+                                }
+                                idx += 1;
+                            }
+                        }
+                        for c in 0..num_cols {
+                            if st.scratch_explicit[c].is_some() {
+                                st.scratch_min_w[c] = st.scratch_min_w[c].min(st.scratch_max_w[c]);
+                            }
+                        }
+                        let sum_min: f32 = st.scratch_min_w.iter().sum();
                         if sum_min < avail_cols_w && sum_max > sum_min {
                             let ratio = (avail_cols_w - sum_min) / (sum_max - sum_min);
                             for c in 0..num_cols {
@@ -372,19 +414,37 @@ where
         // Precompute & cache grid-relative column/row origins in `TableLayoutState` (zero-alloc `draw()`).
         st.col_x.clear();
         st.col_x.resize(num_cols, 0.0);
-        let mut cx_acc = if collapse {
-            0.0
-        } else {
-            self.border_widths[3] + self.spacing_x
-        };
-        for c in 0..num_cols {
-            if collapse {
-                cx_acc += st.v_borders[c].width;
-                st.col_x[c] = cx_acc;
-                cx_acc += st.col_widths[c];
+        if is_rtl {
+            let mut cur_right = if collapse {
+                grid_w
             } else {
-                st.col_x[c] = cx_acc;
-                cx_acc += st.col_widths[c] + self.spacing_x;
+                grid_w - self.border_widths[1] - self.spacing_x
+            };
+            for c in 0..num_cols {
+                if collapse {
+                    cur_right -= st.v_borders[c].width + st.col_widths[c];
+                    st.col_x[c] = cur_right;
+                } else {
+                    cur_right -= st.col_widths[c];
+                    st.col_x[c] = cur_right;
+                    cur_right -= self.spacing_x;
+                }
+            }
+        } else {
+            let mut cx_acc = if collapse {
+                0.0
+            } else {
+                self.border_widths[3] + self.spacing_x
+            };
+            for c in 0..num_cols {
+                if collapse {
+                    cx_acc += st.v_borders[c].width;
+                    st.col_x[c] = cx_acc;
+                    cx_acc += st.col_widths[c];
+                } else {
+                    st.col_x[c] = cx_acc;
+                    cx_acc += st.col_widths[c] + self.spacing_x;
+                }
             }
         }
 
@@ -424,11 +484,26 @@ where
                 let align = cell.cfg.text_align.unwrap_or(if cell.cfg.is_header {
                     TextAlign::Center
                 } else {
-                    TextAlign::Left
+                    TextAlign::Start
                 });
                 let ox = match align {
                     TextAlign::Center => ((inner_w - ns.width) * 0.5).max(0.0),
-                    TextAlign::Right | TextAlign::End => (inner_w - ns.width).max(0.0),
+                    TextAlign::Right => (inner_w - ns.width).max(0.0),
+                    TextAlign::Left => 0.0,
+                    TextAlign::Start => {
+                        if is_rtl {
+                            (inner_w - ns.width).max(0.0)
+                        } else {
+                            0.0
+                        }
+                    }
+                    TextAlign::End => {
+                        if is_rtl {
+                            0.0
+                        } else {
+                            (inner_w - ns.width).max(0.0)
+                        }
+                    }
                     _ => 0.0,
                 };
                 let oy = match cell.cfg.vertical_align {
@@ -450,6 +525,7 @@ where
         st.grid_w = grid_w;
         st.grid_h = grid_h;
         st.caption_rect = caption_rect;
+        st.is_rtl = is_rtl;
         *tree.state.downcast_mut::<TableLayoutState>() = st;
 
         layout::Node::with_children(Size::new(grid_w, total_h), positioned)
@@ -462,26 +538,28 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let mut layouts = layout.children();
-        let mut idx = 0;
-        if let Some(cap) = &mut self.caption {
-            if let Some(cl) = layouts.next() {
-                cap.content
-                    .as_widget_mut()
-                    .operate(&mut tree.children[idx], cl, renderer, operation);
-            }
-            idx += 1;
-        }
-        for row in &mut self.rows {
-            for cell in &mut row.cells {
+        operation.traverse(&mut |operation| {
+            let mut layouts = layout.children();
+            let mut idx = 0;
+            if let Some(cap) = &mut self.caption {
                 if let Some(cl) = layouts.next() {
-                    cell.content
+                    cap.content
                         .as_widget_mut()
                         .operate(&mut tree.children[idx], cl, renderer, operation);
                 }
                 idx += 1;
             }
-        }
+            for row in &mut self.rows {
+                for cell in &mut row.cells {
+                    if let Some(cl) = layouts.next() {
+                        cell.content
+                            .as_widget_mut()
+                            .operate(&mut tree.children[idx], cl, renderer, operation);
+                    }
+                    idx += 1;
+                }
+            }
+        });
     }
 
     fn update(
@@ -495,6 +573,45 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if self.has_hover_styles() {
+            let bounds = layout.bounds();
+            let st = tree.state.downcast_mut::<TableLayoutState>();
+            let mut next_row = None;
+            let mut next_cell = None;
+            if !matches!(event, Event::Mouse(mouse::Event::CursorLeft)) {
+                let gx = bounds.x + st.grid_x;
+                let gy = bounds.y + st.grid_y;
+                for r_idx in 0..st.num_rows.min(self.rows.len()) {
+                    let row_rect = Rectangle {
+                        x: gx,
+                        y: gy + st.row_y[r_idx],
+                        width: st.grid_w,
+                        height: st.row_heights[r_idx],
+                    };
+                    if cursor.is_over(row_rect) {
+                        next_row = Some(r_idx);
+                        for c_idx in 0..st.num_cols.min(self.rows[r_idx].cells.len()) {
+                            let cell_rect = Rectangle {
+                                x: gx + st.col_x[c_idx],
+                                y: row_rect.y,
+                                width: st.col_widths[c_idx],
+                                height: row_rect.height,
+                            };
+                            if cursor.is_over(cell_rect) {
+                                next_cell = Some((r_idx, c_idx));
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            if st.hovered_row != next_row || st.hovered_cell != next_cell {
+                st.hovered_row = next_row;
+                st.hovered_cell = next_cell;
+                shell.request_redraw();
+            }
+        }
         let mut layouts = layout.children();
         let mut idx = 0;
         if let Some(cap) = &mut self.caption {
@@ -509,9 +626,6 @@ where
                     shell,
                     viewport,
                 );
-                if shell.is_event_captured() {
-                    return;
-                }
             }
             idx += 1;
         }
@@ -528,9 +642,6 @@ where
                         shell,
                         viewport,
                     );
-                    if shell.is_event_captured() {
-                        return;
-                    }
                 }
                 idx += 1;
             }
@@ -560,6 +671,9 @@ where
         };
 
         // 1. Table background & (in separate mode) outer table border.
+        let table_r = self
+            .border_radius
+            .resolve(grid_bounds.width, grid_bounds.height);
         if let Some(bg) = self.bg {
             renderer.fill_quad(
                 renderer::Quad {
@@ -567,7 +681,7 @@ where
                     border: Border {
                         color: Color::TRANSPARENT,
                         width: 0.0,
-                        radius: corners_to_radius(self.border_radius),
+                        radius: corners_to_radius(table_r),
                     },
                     shadow: Shadow::default(),
                     snap: false,
@@ -581,7 +695,7 @@ where
                 grid_bounds,
                 self.border_widths,
                 self.border_colors,
-                self.border_radius,
+                table_r,
                 self.border_style,
                 viewport,
             );
@@ -629,10 +743,48 @@ where
         }
 
         // 3. Cells (background, separate border, and content) using cached zero-alloc coordinates.
+        let has_hover = self.has_hover_styles();
+        let live_draw_env = has_hover.then(|| {
+            crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                iss_core::NodeStateFlags::NONE,
+                &[],
+                iss_core::NodeStateFlags::NONE,
+                &[],
+                false,
+                0,
+            )
+        });
+        let row_count = self.rows.len();
         for (r_idx, row) in self.rows.iter().enumerate() {
-            let row_tc = row.text_color.unwrap_or(table_text_color);
             let ry = grid_bounds.y + st.row_y[r_idx];
             let rh = st.row_heights[r_idx];
+            let row_rect = Rectangle {
+                x: grid_bounds.x,
+                y: ry,
+                width: grid_bounds.width,
+                height: rh,
+            };
+            let row_over = has_hover && cursor.is_over(row_rect);
+            let (eff_row_bg, eff_row_tc) = if row_over {
+                if let (Some(rs), Some((bctx, dops, _))) = (&row.selector_style, &live_draw_env) {
+                    let mut rctx = bctx.clone();
+                    rctx.child_pos = Some(iss_core::ChildPosition::new(r_idx, row_count));
+                    rctx.self_states = rctx.self_states.union(iss_core::NodeStateFlags::HOVER);
+                    let res = crate::selector_ctx::resolve_cascaded_style(rs, &rctx, dops, &[]);
+                    let sr = res.as_style_ref();
+                    (
+                        sr.bg()
+                            .or_else(|| sr.bg_color_keyword().and_then(|_| sr.text_color()))
+                            .map(crate::to_iced_color),
+                        sr.text_color().map(crate::to_iced_color).unwrap_or(table_text_color),
+                    )
+                } else {
+                    (row.bg, row.text_color.unwrap_or(table_text_color))
+                }
+            } else {
+                (row.bg, row.text_color.unwrap_or(table_text_color))
+            };
+            let cell_count = row.cells.len();
             for (c_idx, cell) in row.cells.iter().enumerate() {
                 let cell_rect = Rectangle {
                     x: grid_bounds.x + st.col_x[c_idx],
@@ -640,20 +792,45 @@ where
                     width: st.col_widths[c_idx],
                     height: rh,
                 };
-                let cell_bg = cell.cfg.bg.or(row.bg);
-                if let Some(bg) = cell_bg {
-                    let rad = if collapse {
-                        [0.0; 4]
+                let cell_r = if collapse {
+                    iss_core::ResolvedCorners::ZERO
+                } else {
+                    cell.cfg
+                        .border_radius
+                        .resolve(cell_rect.width, cell_rect.height)
+                };
+                let (eff_cell_bg, eff_cell_tc) = if has_hover && cursor.is_over(cell_rect) {
+                    if let (Some(cs), Some((bctx, dops, _))) =
+                        (&cell.selector_style, &live_draw_env)
+                    {
+                        let mut cctx = bctx.clone();
+                        cctx.child_pos = Some(iss_core::ChildPosition::new(c_idx, cell_count));
+                        cctx.self_states =
+                            cctx.self_states.union(iss_core::NodeStateFlags::HOVER);
+                        let res =
+                            crate::selector_ctx::resolve_cascaded_style(cs, &cctx, dops, &[]);
+                        let sr = res.as_style_ref();
+                        (
+                            sr.bg()
+                                .or_else(|| sr.bg_color_keyword().and_then(|_| sr.text_color()))
+                                .map(crate::to_iced_color),
+                            sr.text_color().map(crate::to_iced_color),
+                        )
                     } else {
-                        cell.cfg.border_radius
-                    };
+                        (cell.cfg.bg, cell.cfg.text_color)
+                    }
+                } else {
+                    (cell.cfg.bg, cell.cfg.text_color)
+                };
+                let cell_bg = eff_cell_bg.or(eff_row_bg);
+                if let Some(bg) = cell_bg {
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: cell_rect,
                             border: Border {
                                 color: Color::TRANSPARENT,
                                 width: 0.0,
-                                radius: corners_to_radius(rad),
+                                radius: corners_to_radius(cell_r),
                             },
                             shadow: Shadow::default(),
                             snap: false,
@@ -664,7 +841,7 @@ where
 
                 if let Some(cl) = layouts.next() {
                     let cstyle = renderer::Style {
-                        text_color: cell.cfg.text_color.unwrap_or(row_tc),
+                        text_color: eff_cell_tc.unwrap_or(eff_row_tc),
                     };
                     cell.content.as_widget().draw(
                         &tree.children[child_idx],
@@ -684,7 +861,7 @@ where
                         cell_rect,
                         cell.cfg.border_widths,
                         cell.cfg.border_colors,
-                        cell.cfg.border_radius,
+                        cell_r,
                         cell.cfg.border_style,
                         viewport,
                     );
@@ -801,23 +978,45 @@ where
             }
 
             // Vertical grid lines (`0..=num_cols`)
-            let mut vx = grid_bounds.x;
-            for c in 0..=st.num_cols {
-                let b = st.v_borders[c];
-                paint_collapsed_line(
-                    renderer,
-                    Rectangle {
-                        x: vx,
-                        y: grid_bounds.y,
-                        width: b.width,
-                        height: grid_bounds.height,
-                    },
-                    false,
-                    b,
-                );
-                vx += b.width;
-                if c < st.num_cols {
-                    vx += st.col_widths[c];
+            if st.is_rtl {
+                let mut vx = grid_bounds.x + grid_bounds.width;
+                for c in 0..=st.num_cols {
+                    let b = st.v_borders[c];
+                    vx -= b.width;
+                    paint_collapsed_line(
+                        renderer,
+                        Rectangle {
+                            x: vx,
+                            y: grid_bounds.y,
+                            width: b.width,
+                            height: grid_bounds.height,
+                        },
+                        false,
+                        b,
+                    );
+                    if c < st.num_cols {
+                        vx -= st.col_widths[c];
+                    }
+                }
+            } else {
+                let mut vx = grid_bounds.x;
+                for c in 0..=st.num_cols {
+                    let b = st.v_borders[c];
+                    paint_collapsed_line(
+                        renderer,
+                        Rectangle {
+                            x: vx,
+                            y: grid_bounds.y,
+                            width: b.width,
+                            height: grid_bounds.height,
+                        },
+                        false,
+                        b,
+                    );
+                    vx += b.width;
+                    if c < st.num_cols {
+                        vx += st.col_widths[c];
+                    }
                 }
             }
         }

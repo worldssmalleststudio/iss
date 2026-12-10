@@ -5,29 +5,34 @@
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
-use iced::Rectangle;
+use iced::{Color, Rectangle};
 
-use iss_core::{BgCoord, BgRepeat, BgSize, BgSizeDim, ColdBackground};
+use iss_core::{BgBlendMode, BgCoord, BgRepeat, BgSize, BgSizeDim, ColdBackground, ResolvedCorners};
 
 use crate::decorators::corners_to_radius;
 
 const MAX_URL_IMAGE_CACHE_ENTRIES: usize = 64;
+const MAX_BLENDED_URL_CACHE_ENTRIES: usize = 64;
 const MAX_TILES_PER_DRAW: usize = 256;
 
 #[derive(Clone)]
 pub(crate) struct CachedUrlImage {
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) rgba: Arc<[u8]>,
     pub(crate) handle: widget_image::Handle,
 }
 
 type UrlImageCache = Mutex<Vec<(String, Option<CachedUrlImage>)>>;
+type BlendedUrlKey = (adv_image::Id, [u8; 4], u8);
+type BlendedUrlCache = Mutex<Vec<(BlendedUrlKey, widget_image::Handle)>>;
 
 static URL_IMAGE_CACHE: OnceLock<UrlImageCache> = OnceLock::new();
+static BLENDED_URL_CACHE: OnceLock<BlendedUrlCache> = OnceLock::new();
 static URL_IMAGE_DECODE_COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Returns total number of `bg-[url(...)]` decodes performed (for cache-hit verification in tests).
@@ -84,40 +89,61 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
 
 /// Decodes PNG bytes into straight RGBA8 `(width, height, rgba)`.
 fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    const MAX_PNG_DIM: u32 = 4096;
+    const MAX_PNG_BYTES: usize = 64 * 1024 * 1024;
+    let limits = png::Limits {
+        bytes: MAX_PNG_BYTES,
+    };
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
     decoder.set_transformations(
         png::Transformations::EXPAND
             | png::Transformations::STRIP_16
             | png::Transformations::ALPHA,
     );
     let mut reader = decoder.read_info().ok()?;
+    let header_info = reader.info();
+    if header_info.width == 0
+        || header_info.height == 0
+        || header_info.width > MAX_PNG_DIM
+        || header_info.height > MAX_PNG_DIM
+    {
+        return None;
+    }
     let buf_size = reader.output_buffer_size();
-    if buf_size == 0 {
+    if buf_size == 0 || buf_size > MAX_PNG_BYTES {
         return None;
     }
     let mut buf = vec![0u8; buf_size];
     let info = reader.next_frame(&mut buf).ok()?;
+    if info.width == 0
+        || info.height == 0
+        || info.width > MAX_PNG_DIM
+        || info.height > MAX_PNG_DIM
+    {
+        return None;
+    }
     let slice = &buf[..info.buffer_size()];
     let pixel_count = (info.width as usize).checked_mul(info.height as usize)?;
+    let rgba_len = pixel_count.checked_mul(4)?;
 
     let rgba = match info.color_type {
         png::ColorType::Rgba => slice.to_vec(),
         png::ColorType::Rgb => {
-            let mut out = Vec::with_capacity(pixel_count * 4);
+            let mut out = Vec::with_capacity(rgba_len);
             for px in slice.chunks_exact(3) {
                 out.extend_from_slice(&[px[0], px[1], px[2], 255]);
             }
             out
         }
         png::ColorType::GrayscaleAlpha => {
-            let mut out = Vec::with_capacity(pixel_count * 4);
+            let mut out = Vec::with_capacity(rgba_len);
             for px in slice.chunks_exact(2) {
                 out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
             }
             out
         }
         png::ColorType::Grayscale => {
-            let mut out = Vec::with_capacity(pixel_count * 4);
+            let mut out = Vec::with_capacity(rgba_len);
             for &g in slice {
                 out.extend_from_slice(&[g, g, g, 255]);
             }
@@ -126,7 +152,7 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         png::ColorType::Indexed => return None,
     };
 
-    if rgba.len() != pixel_count * 4 || info.width == 0 || info.height == 0 {
+    if rgba.len() != rgba_len {
         return None;
     }
     Some((info.width, info.height, rgba))
@@ -160,11 +186,69 @@ fn load_url_image_uncached(spec: &str) -> Option<CachedUrlImage> {
 
     let (width, height, rgba) = decode_png_rgba(&bytes)?;
     URL_IMAGE_DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
+    let handle = widget_image::Handle::from_rgba(width, height, rgba.clone());
     Some(CachedUrlImage {
         width,
         height,
-        handle: widget_image::Handle::from_rgba(width, height, rgba),
+        rgba: Arc::from(rgba),
+        handle,
     })
+}
+
+/// Returns a bounded LRU-cached handle with CSS `background-blend-mode` applied between
+/// `bg_color` (backdrop) and `img` (source), working identically on `wgpu` and `tiny-skia`.
+fn blended_url_image_handle(
+    img: &CachedUrlImage,
+    bg_color: Color,
+    blend_mode: BgBlendMode,
+) -> widget_image::Handle {
+    let bc_u8 = [
+        (bg_color.r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (bg_color.g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (bg_color.b * 255.0).round().clamp(0.0, 255.0) as u8,
+        (bg_color.a * 255.0).round().clamp(0.0, 255.0) as u8,
+    ];
+    let key: BlendedUrlKey = (img.handle.id(), bc_u8, blend_mode as u8);
+    let mutex = BLENDED_URL_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut cache) = mutex.lock() {
+        if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+            let last = cache.len() - 1;
+            if pos != last {
+                cache[pos..].rotate_left(1);
+            }
+            return cache[last].1.clone();
+        }
+    }
+
+    let mix_mode = crate::effects::bg_to_mix_blend(blend_mode);
+    let dst = [bg_color.r, bg_color.g, bg_color.b, bg_color.a];
+    let mut out = vec![0u8; img.rgba.len()];
+    for (src_px, dst_px) in img.rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        if src_px[3] == 0 {
+            dst_px.copy_from_slice(&bc_u8);
+            continue;
+        }
+        let src = [
+            f32::from(src_px[0]) * (1.0 / 255.0),
+            f32::from(src_px[1]) * (1.0 / 255.0),
+            f32::from(src_px[2]) * (1.0 / 255.0),
+            f32::from(src_px[3]) * (1.0 / 255.0),
+        ];
+        let res = crate::effects::blend_rgba(mix_mode, dst, src);
+        dst_px[0] = (res[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+        dst_px[1] = (res[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+        dst_px[2] = (res[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+        dst_px[3] = (res[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    let handle = widget_image::Handle::from_rgba(img.width, img.height, out);
+    if let Ok(mut cache) = mutex.lock() {
+        if cache.len() >= MAX_BLENDED_URL_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push((key, handle.clone()));
+    }
+    handle
 }
 
 /// Looks up or decodes a `bg-[url(...)]` image using a bounded 64-entry LRU cache (zero disk I/O
@@ -248,8 +332,9 @@ pub(crate) fn draw_url_background<Renderer>(
     raw_bg_image: &str,
     cold_bg: Option<&ColdBackground>,
     clip_rect: Rectangle,
-    clip_radii: [f32; 4],
+    clip_radii: ResolvedCorners,
     origin_rect: Rectangle,
+    blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) -> bool
 where
@@ -257,6 +342,12 @@ where
 {
     let Some(img) = load_url_image_cached(raw_bg_image) else {
         return false;
+    };
+    let draw_handle = match blend_base {
+        Some((bc, bm)) if bm != BgBlendMode::Normal && bc.a > 0.0 => {
+            blended_url_image_handle(&img, bc, bm)
+        }
+        _ => img.handle.clone(),
     };
     let ow = origin_rect.width.max(1.0);
     let oh = origin_rect.height.max(1.0);
@@ -323,6 +414,90 @@ where
     };
 
     let radius = corners_to_radius(clip_radii);
+    // When `bg-blend-*` skipped the solid pre-fill quad (to prevent double-painting translucent
+    // `bg-*`), fill any uncovered complement strips of `clip_rect` around non-tiling URL images
+    // (`bg-no-repeat`, `bg-repeat-x`, `bg-repeat-y`, `bg-space`) so the solid `bg-*` still shows
+    // outside the image tile without double-blending inside the tile.
+    if let Some((bc, bm)) = blend_base {
+        if bm != BgBlendMode::Normal && bc.a > 0.0 {
+            let full_tile_cover = repeat_x && repeat_y && gap_x <= 0.0 && gap_y <= 0.0;
+            if !full_tile_cover {
+                use iced::advanced::renderer as adv_renderer;
+                let cov_x0 = if repeat_x && gap_x <= 0.0 {
+                    clip_rect.x
+                } else {
+                    anchor_x.max(clip_rect.x)
+                };
+                let cov_x1 = if repeat_x && gap_x <= 0.0 {
+                    clip_rect.x + clip_rect.width
+                } else {
+                    (anchor_x + tw).min(clip_rect.x + clip_rect.width)
+                };
+                let cov_y0 = if repeat_y && gap_y <= 0.0 {
+                    clip_rect.y
+                } else {
+                    anchor_y.max(clip_rect.y)
+                };
+                let cov_y1 = if repeat_y && gap_y <= 0.0 {
+                    clip_rect.y + clip_rect.height
+                } else {
+                    (anchor_y + th).min(clip_rect.y + clip_rect.height)
+                };
+                let quad = adv_renderer::Quad {
+                    bounds: clip_rect,
+                    border: iced::border::Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius,
+                    },
+                    shadow: iced::Shadow::default(),
+                    snap: false,
+                };
+                let bg = iced::Background::Color(bc);
+                if cov_x0 >= cov_x1 || cov_y0 >= cov_y1 {
+                    renderer.fill_quad(quad, bg);
+                } else {
+                    let strips = [
+                        // Top strip
+                        Rectangle {
+                            x: clip_rect.x,
+                            y: clip_rect.y,
+                            width: clip_rect.width,
+                            height: (cov_y0 - clip_rect.y).max(0.0),
+                        },
+                        // Bottom strip
+                        Rectangle {
+                            x: clip_rect.x,
+                            y: cov_y1,
+                            width: clip_rect.width,
+                            height: (clip_rect.y + clip_rect.height - cov_y1).max(0.0),
+                        },
+                        // Left strip (between cov_y0 and cov_y1)
+                        Rectangle {
+                            x: clip_rect.x,
+                            y: cov_y0,
+                            width: (cov_x0 - clip_rect.x).max(0.0),
+                            height: (cov_y1 - cov_y0).max(0.0),
+                        },
+                        // Right strip (between cov_y0 and cov_y1)
+                        Rectangle {
+                            x: cov_x1,
+                            y: cov_y0,
+                            width: (clip_rect.x + clip_rect.width - cov_x1).max(0.0),
+                            height: (cov_y1 - cov_y0).max(0.0),
+                        },
+                    ];
+                    for s in strips {
+                        if s.width > 0.0 && s.height > 0.0 {
+                            renderer.with_layer(s, |r| {
+                                r.fill_quad(quad, bg);
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut drawn = 0usize;
     'outer: for iy in iy_min..iy_max {
         let ty = anchor_y + (iy as f32) * stride_y;
@@ -342,7 +517,7 @@ where
             };
             renderer.draw_image(
                 adv_image::Image {
-                    handle: img.handle.clone(),
+                    handle: draw_handle.clone(),
                     filter_method: adv_image::FilterMethod::Linear,
                     rotation: iced::Radians(0.0),
                     border_radius: radius,

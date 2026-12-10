@@ -17,7 +17,11 @@ use iced::{mouse, Event, Length, Rectangle, Size, Vector};
 use iss_core::{IssStyle, StyleOp, Visibility};
 
 use crate::iss_box::IssBoxConfig;
-use crate::selector_ctx::IssNativeStyleHint;
+use crate::selector_ctx::{
+    has_active_inherited_ops, is_suppressing_native_child_surface, resolve_cascaded_style,
+    snapshot_current_selector_env_with_theme, IssNativeStyleHint, StaticForwardGuard,
+    SuppressNativeChildSurfaceGuard,
+};
 use crate::widgets::build_iss_box_config_and_inner;
 
 /// Backwards-compatible type alias for unified [`crate::IssBox`].
@@ -29,25 +33,19 @@ pub(crate) fn style_may_be_hidden(style: &IssStyle) -> bool {
     let sref = style.as_style_ref();
     sref.is_hidden()
         || sref.is_sr_only()
-        || sref.variants().iter().any(|e| {
-            matches!(
-                e.op,
-                StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(true)
-            )
-        })
-        || sref.extended_variants().iter().any(|e| {
-            matches!(
-                e.op,
-                StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(true)
-            )
+        || sref.decls().iter().any(|d| {
+            d.theme_idx == 0
+                && matches!(
+                    d.op,
+                    StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(_)
+                )
         })
 }
 
 /// Shared [`IssBoxConfig`] builder for dynamic [`crate::IssBox`] resolution.
 ///
-/// Interactive states (including `hover:*` and `dark:hover:*`) are already resolved onto
-/// `effective` by `resolve_cascaded_style`, so `hover_state` is passed as `None` to avoid
-/// double-applying or clobbering dark-mode hover overrides.
+/// Interactive states (including `hover:*`, `active:*`, `focus:*`, `dark:hover:*`, and RTL
+/// logical variants) are already resolved onto `effective` by `resolve_cascaded_style`.
 pub(crate) fn build_selector_box_cfg(
     effective: &IssStyle,
     align_x_override: Option<alignment::Horizontal>,
@@ -67,7 +65,6 @@ pub(crate) fn build_selector_box_cfg(
         eff_align_x,
         align_y_override,
         skip_user_padding,
-        None,
         content_is_layout_delegate,
     )
 }
@@ -241,6 +238,7 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let _fwd = StaticForwardGuard::enter_if_needed(false);
         <container::Container<'a, Message, Theme, Renderer> as Widget<
             Message,
             Theme,
@@ -256,6 +254,7 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        let _fwd = StaticForwardGuard::enter_if_needed(false);
         <container::Container<'a, Message, Theme, Renderer> as Widget<
             Message,
             Theme,
@@ -275,6 +274,7 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let _fwd = StaticForwardGuard::enter_if_needed(false);
         <container::Container<'a, Message, Theme, Renderer> as Widget<
             Message,
             Theme,
@@ -303,6 +303,73 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let mut eff_style = *style;
+        let parent_suppressed = is_suppressing_native_child_surface();
+        let _suppress = if has_active_inherited_ops() && !parent_suppressed {
+            let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
+                iss_core::NodeStateFlags::EMPTY,
+                &[],
+                iss_core::NodeStateFlags::EMPTY,
+                &[],
+                false,
+                0,
+            );
+            let base = self.hint.to_child_base_style();
+            let eff = resolve_cascaded_style(&base, &ctx, &desc_ops, &direct_ops);
+            let base_ref = base.as_style_ref();
+            let eff_ref = eff.as_style_ref();
+            if eff_ref.text_color() != base_ref.text_color() {
+                if let Some(tc) = eff_ref.text_color() {
+                    eff_style.text_color = crate::to_iced_color(tc);
+                }
+            }
+            let bg_changed = eff_ref.bg() != base_ref.bg();
+            let bw_changed =
+                eff_ref.uniform_border_width() != base_ref.uniform_border_width();
+            let bc_changed = eff_ref.resolved_border_color(None)
+                != base_ref.resolved_border_color(None);
+            if bg_changed || bw_changed || bc_changed {
+                let bg = eff_ref
+                    .bg()
+                    .map(|c| iced::Background::Color(crate::to_iced_color(c)))
+                    .unwrap_or(iced::Background::Color(iced::Color::TRANSPARENT));
+                let bw = eff_ref.uniform_border_width().unwrap_or(0.0);
+                let bc = if bw > 0.0 {
+                    crate::to_iced_color(
+                        eff_ref
+                            .resolved_border_color(None)
+                            .unwrap_or(iss_core::DEFAULT_BORDER_COLOR),
+                    )
+                } else {
+                    iced::Color::TRANSPARENT
+                };
+                let quad_bounds = layout.bounds();
+                let r = eff_ref.resolve_border_radius(quad_bounds.width, quad_bounds.height);
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: quad_bounds,
+                        border: iced::Border {
+                            color: bc,
+                            width: bw,
+                            radius: crate::decorators::corners_to_radius(r),
+                        },
+                        shadow: iced::Shadow::default(),
+                        snap: false,
+                    },
+                    bg,
+                );
+                self.hint
+                    .has_visual()
+                    .then(|| SuppressNativeChildSurfaceGuard::enter(true))
+            } else {
+                None
+            }
+        } else if parent_suppressed && !self.hint.has_visual() {
+            Some(SuppressNativeChildSurfaceGuard::enter(false))
+        } else {
+            None
+        };
+        let _fwd = StaticForwardGuard::enter_if_needed(false);
         <container::Container<'a, Message, Theme, Renderer> as Widget<
             Message,
             Theme,
@@ -312,7 +379,7 @@ where
             &tree.children[0],
             renderer,
             theme,
-            style,
+            &eff_style,
             layout,
             cursor,
             viewport,
@@ -328,6 +395,7 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        let _fwd = StaticForwardGuard::enter_if_needed(false);
         <container::Container<'a, Message, Theme, Renderer> as Widget<
             Message,
             Theme,
@@ -376,5 +444,102 @@ where
     #[inline]
     fn from(c: IssNativeContainer<'a, Message, Theme, Renderer>) -> Self {
         iced::Element::new(c)
+    }
+}
+
+/// Tree marker tag for a known visually inert [`iced::widget::Space`] child wrapped by
+/// [`crate::box_tw`] / [`crate::box_tw_state`], allowing GPU subtree caching to deduplicate
+/// `box_tw(Space::new(), ...)` geometric shapes without whitelisting arbitrary `Tag::stateless()`
+/// Iced controls (`ProgressBar`, `Image`, `Rule`, custom stateless widgets).
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+pub(crate) struct IssInertSpaceTag;
+
+/// Zero-overhead transparent wrapper tagging an `iced::widget::Space` element with
+/// [`IssInertSpaceTag`].
+pub(crate) struct IssInertSpace<'a, Message, Theme, Renderer> {
+    inner: iced::Element<'a, Message, Theme, Renderer>,
+}
+
+impl<'a, Message, Theme, Renderer> IssInertSpace<'a, Message, Theme, Renderer> {
+    #[inline]
+    pub(crate) fn new(inner: iced::Element<'a, Message, Theme, Renderer>) -> Self {
+        Self { inner }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssInertSpace<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    #[inline]
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<IssInertSpaceTag>()
+    }
+
+    #[inline]
+    fn state(&self) -> tree::State {
+        tree::State::None
+    }
+
+    #[inline]
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.inner)]
+    }
+
+    #[inline]
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.inner));
+    }
+
+    #[inline]
+    fn size(&self) -> Size<Length> {
+        self.inner.as_widget().size()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> Size<Length> {
+        self.inner.as_widget().size_hint()
+    }
+
+    #[inline]
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.inner
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    #[inline]
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.inner
+            .as_widget()
+            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssInertSpace<'a, Message, Theme, Renderer>>
+    for iced::Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    #[inline]
+    fn from(s: IssInertSpace<'a, Message, Theme, Renderer>) -> Self {
+        iced::Element::new(s)
     }
 }

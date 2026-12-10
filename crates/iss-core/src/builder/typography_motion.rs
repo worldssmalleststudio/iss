@@ -144,8 +144,6 @@ macro_rules! impl_typography_motion_builders {
                 whitespace_pre_line => StyleOp::WhiteSpace(WhiteSpace::PreLine);
                 whitespace_pre_wrap => StyleOp::WhiteSpace(WhiteSpace::PreWrap);
                 whitespace_break_spaces => StyleOp::WhiteSpace(WhiteSpace::BreakSpaces);
-                truncate => StyleOp::Truncate;
-                text_truncate => StyleOp::Truncate;
                 break_normal => StyleOp::WordBreak(WordBreak::Normal);
                 break_all => StyleOp::WordBreak(WordBreak::All);
                 break_keep => StyleOp::WordBreak(WordBreak::Keep);
@@ -213,8 +211,8 @@ macro_rules! impl_typography_motion_builders {
 
             #[inline]
             pub fn outline(mut self) -> Self {
-                self.push_op(StyleOp::OutlineStyle(OutlineStyle::Solid));
-                self.push_op(StyleOp::OutlineWidth(1.0));
+                self.push_op_with_order(StyleOp::OutlineStyle(OutlineStyle::Solid), PropertyOrder::OUTLINE_SHORTHAND);
+                self.push_op_with_order(StyleOp::OutlineWidth(1.0), PropertyOrder::OUTLINE_SHORTHAND);
                 self
             }
             #[inline] pub fn outline_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::OutlineWidth(px.to_px_raw())); self }
@@ -463,6 +461,23 @@ macro_rules! impl_typography_motion_builders {
                     self.set_text_str(TextStrSlot::Content, s);
                 }
                 self
+            }
+            #[inline]
+            pub fn truncate(mut self) -> Self {
+                self.push_op_with_order(
+                    StyleOp::OverflowX(Overflow::Hidden),
+                    crate::style::PropertyOrder::OVERFLOW_ALL,
+                );
+                self.push_op_with_order(
+                    StyleOp::OverflowY(Overflow::Hidden),
+                    crate::style::PropertyOrder::OVERFLOW_ALL,
+                );
+                self.push_op(StyleOp::Truncate);
+                self
+            }
+            #[inline]
+            pub fn text_truncate(self) -> Self {
+                self.truncate()
             }
             #[inline] pub fn content(self, s: &str) -> Self { self.content_str(s) }
 

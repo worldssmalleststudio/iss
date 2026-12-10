@@ -246,8 +246,8 @@ fn selector_eval_context_named_isolation_mix_and_css_emission() {
     assert!(rules.iter().any(|r| r.contains(":not(:first-child)") && r.contains("margin") && r.contains("8px")));
 
     let star_rules = parse_classes("*:px-3 **:text-sky-300").unwrap().to_css_rules(".n1");
-    assert!(star_rules.iter().any(|r| r.starts_with(":where(.n1) > *")));
-    assert!(star_rules.iter().any(|r| r.starts_with(":where(.n1) *")));
+    assert!(star_rules.iter().any(|r| r.starts_with(":is(.n1 > *)")));
+    assert!(star_rules.iter().any(|r| r.starts_with(":is(.n1 *)")));
 
     // 6. Invalid syntax rejected strictly
     assert!(parse_classes("nth-0:bg-red-500").is_err());
@@ -303,10 +303,17 @@ fn milestone17_opt_stacked_variants_important_and_w3c_an_plus_b_edge_cases() {
         .with_ancestor_states(NodeStateFlags::FOCUS);
     assert_eq!(md_dark.resolve_with_selector_ctx(&ctx_gh).as_style_ref().text_color(), Some(palette::WHITE));
     assert_ne!(md_light.resolve_with_selector_ctx(&ctx_gh).as_style_ref().text_color(), Some(palette::WHITE));
-    // Without ancestor focus, `not-in-focus:text-zinc-500` overrides cleanly
+    // Without ancestor focus, `md:dark:group-hover:text-white` (specificity +1 from `:hover`)
+    // beats `not-in-focus:text-zinc-500` (specificity 0 via `:not(:where(:focus) *)`), while on
+    // unhovered group `not-in-focus:text-zinc-500` applies cleanly!
     let ctx_gh_unfocused = SelectorEvalContext::new().with_group_states(NodeStateFlags::HOVER);
     assert_eq!(
         md_dark.resolve_with_selector_ctx(&ctx_gh_unfocused).as_style_ref().text_color(),
+        Some(palette::WHITE)
+    );
+    let ctx_unhovered_unfocused = SelectorEvalContext::new();
+    assert_eq!(
+        md_dark.resolve_with_selector_ctx(&ctx_unhovered_unfocused).as_style_ref().text_color(),
         Some(palette::ZINC_500)
     );
 
@@ -333,19 +340,19 @@ fn milestone17_opt_stacked_variants_important_and_w3c_an_plus_b_edge_cases() {
         Some(palette::ZINC_800)
     );
 
-    // `*:hover:text-white` targets hovered child (`:where(.n0) > *:is(:hover, .iss-hover)`),
-    // whereas `hover:*:bg-zinc-900` targets children of hovered parent (`:where(.n0:is(:hover, .iss-hover)) > *`)!
+    // `*:hover:text-white` targets hovered child (`:is(.n0 > *):is(:hover, .iss-hover)`),
+    // whereas `hover:*:bg-zinc-900` targets children of hovered parent (`:is(.n0:is(:hover, .iss-hover) > *)`)!
     let child_hover_rules = parse_classes("*:hover:text-white").unwrap().to_css_rules(".n0");
     assert_eq!(child_hover_rules.len(), 1);
     assert!(
-        child_hover_rules[0].starts_with(":where(.n0) > *:is(:hover, .iss-hover)"),
+        child_hover_rules[0].starts_with(":is(.n0 > *):is(:hover, .iss-hover)"),
         "unexpected *:hover CSS: {}",
         child_hover_rules[0]
     );
     let parent_hover_rules = parse_classes("hover:*:bg-zinc-900").unwrap().to_css_rules(".n0");
     assert_eq!(parent_hover_rules.len(), 1);
     assert!(
-        parent_hover_rules[0].starts_with(":where(.n0:is(:hover, .iss-hover)) > *"),
+        parent_hover_rules[0].starts_with(":is(.n0:is(:hover, .iss-hover) > *)"),
         "unexpected hover:* CSS: {}",
         parent_hover_rules[0]
     );

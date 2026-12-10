@@ -706,4 +706,147 @@ impl ColdFilters {
             && self.drop_shadow_custom.blur_q == 0
             && self.drop_shadow_custom.color.a == 0
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        // Element filters
+        if src.filter_none() {
+            self.set_filter_none();
+        } else if (src.filter_flags & Self::HAS_ARBITRARY_FILTER) != 0 {
+            self.filter_flags =
+                (self.filter_flags & !Self::FILTER_NONE) | Self::HAS_ARBITRARY_FILTER;
+        } else {
+            if (src.filter_flags & Self::HAS_BLUR) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER | Self::FILTER_BLUR_NONE))
+                    | Self::HAS_BLUR;
+                self.blur_q = src.blur_q;
+            } else if (src.filter_flags & Self::FILTER_BLUR_NONE) != 0 {
+                self.set_blur_none();
+            }
+            if (src.filter_flags & Self::HAS_BRIGHTNESS) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_BRIGHTNESS;
+                self.brightness_q = src.brightness_q;
+            }
+            if (src.filter_flags & Self::HAS_CONTRAST) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_CONTRAST;
+                self.contrast_q = src.contrast_q;
+            }
+            if (src.filter_flags & Self::HAS_GRAYSCALE) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_GRAYSCALE;
+                self.grayscale_q = src.grayscale_q;
+            }
+            if (src.filter_flags & Self::HAS_HUE_ROTATE) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_HUE_ROTATE;
+                self.hue_rotate_q = src.hue_rotate_q;
+            }
+            if (src.filter_flags & Self::HAS_INVERT) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_INVERT;
+                self.invert_q = src.invert_q;
+            }
+            if (src.filter_flags & Self::HAS_SATURATE) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_SATURATE;
+                self.saturate_q = src.saturate_q;
+            }
+            if (src.filter_flags & Self::HAS_SEPIA) != 0 {
+                self.filter_flags = (self.filter_flags
+                    & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                    | Self::HAS_SEPIA;
+                self.sepia_q = src.sepia_q;
+            }
+            if let Some(ds) = src.drop_shadow() {
+                self.set_drop_shadow(Some(ds));
+                if ds == DropShadowPreset::Custom {
+                    self.drop_shadow_custom = src.drop_shadow_custom;
+                }
+            }
+            if let Some(dsc) = src.drop_shadow_color() {
+                self.set_drop_shadow_color(Some(dsc));
+            }
+            if src.drop_shadow_alpha_q != Self::ALPHA_UNSET {
+                self.drop_shadow_alpha_q = src.drop_shadow_alpha_q;
+            }
+        }
+        // Backdrop filters
+        if src.backdrop_filter_none() {
+            self.set_backdrop_filter_none();
+        } else if (src.backdrop_flags & Self::HAS_ARBITRARY_BACKDROP) != 0 {
+            self.backdrop_flags =
+                (self.backdrop_flags & !Self::BACKDROP_NONE) | Self::HAS_ARBITRARY_BACKDROP;
+        } else {
+            if (src.backdrop_flags & Self::HAS_BACKDROP_BLUR) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE
+                        | Self::HAS_ARBITRARY_BACKDROP
+                        | Self::BACKDROP_BLUR_NONE))
+                    | Self::HAS_BACKDROP_BLUR;
+                self.backdrop_blur_q = src.backdrop_blur_q;
+            } else if (src.backdrop_flags & Self::BACKDROP_BLUR_NONE) != 0 {
+                self.set_backdrop_blur_none();
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_BRIGHTNESS) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_BRIGHTNESS;
+                self.backdrop_brightness_q = src.backdrop_brightness_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_CONTRAST) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_CONTRAST;
+                self.backdrop_contrast_q = src.backdrop_contrast_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_GRAYSCALE) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_GRAYSCALE;
+                self.backdrop_grayscale_q = src.backdrop_grayscale_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_HUE_ROTATE) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_HUE_ROTATE;
+                self.backdrop_hue_rotate_q = src.backdrop_hue_rotate_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_INVERT) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_INVERT;
+                self.backdrop_invert_q = src.backdrop_invert_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_OPACITY) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_OPACITY;
+                self.backdrop_opacity_q = src.backdrop_opacity_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_SATURATE) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_SATURATE;
+                self.backdrop_saturate_q = src.backdrop_saturate_q;
+            }
+            if (src.backdrop_flags & Self::HAS_BACKDROP_SEPIA) != 0 {
+                self.backdrop_flags = (self.backdrop_flags
+                    & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                    | Self::HAS_BACKDROP_SEPIA;
+                self.backdrop_sepia_q = src.backdrop_sepia_q;
+            }
+        }
+    }
 }

@@ -62,14 +62,16 @@ impl<'a, Message, Theme, Renderer> IssColumns<'a, Message, Theme, Renderer> {
     }
 
     fn resolve_col_count(&self, inner_w: f32) -> usize {
+        const MAX_COLUMNS: usize = 256;
         match self.columns {
             Columns::Auto => 1,
-            Columns::Count(n) => usize::from(n.max(1)),
+            Columns::Count(n) => usize::from(n).clamp(1, MAX_COLUMNS),
             Columns::Width(target_w) => {
-                if !inner_w.is_finite() || target_w <= 0.0 {
+                if !inner_w.is_finite() || !target_w.is_finite() || target_w <= 0.0 {
                     1
                 } else {
-                    (((inner_w + self.col_gap) / (target_w + self.col_gap)).floor() as usize).max(1)
+                    let denom = (target_w.max(1.0) + self.col_gap).max(1.0);
+                    (((inner_w + self.col_gap) / denom).floor() as usize).clamp(1, MAX_COLUMNS)
                 }
             }
         }
@@ -317,16 +319,18 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        for ((child, child_tree), child_layout) in self
-            .children
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-        {
-            child
-                .as_widget_mut()
-                .operate(child_tree, child_layout, renderer, operation);
-        }
+        operation.traverse(&mut |operation| {
+            for ((child, child_tree), child_layout) in self
+                .children
+                .iter_mut()
+                .zip(&mut tree.children)
+                .zip(layout.children())
+            {
+                child
+                    .as_widget_mut()
+                    .operate(child_tree, child_layout, renderer, operation);
+            }
+        });
     }
 
     fn update(
@@ -356,9 +360,6 @@ where
                 shell,
                 viewport,
             );
-            if shell.is_event_captured() {
-                return;
-            }
         }
     }
 

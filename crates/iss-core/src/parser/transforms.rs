@@ -18,7 +18,9 @@ fn parse_nonneg_spacing_or_arbitrary_px(rest: &str) -> Option<f32> {
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         return parse_css_nonneg_px(inner);
     }
-    parse_nonneg_decimal_token(rest).map(|u| u * 4.0)
+    let u = parse_nonneg_decimal_token(rest)?;
+    let px = u * 4.0;
+    px.is_finite().then_some(px)
 }
 
 fn parse_origin_preset(rest: &str) -> Option<BgPositionPreset> {
@@ -101,7 +103,9 @@ fn parse_translate_coord(rest: &str, neg: bool) -> Option<BgCoord> {
             let d: f32 = den_s.parse().ok()?;
             if n.is_finite() && d.is_finite() && d > 0.0 {
                 let pct = (n / d) * 100.0;
-                return Some(BgCoord::Percent(if neg { -pct } else { pct }));
+                if pct.is_finite() {
+                    return Some(BgCoord::Percent(if neg { -pct } else { pct }));
+                }
             }
             return None;
         }
@@ -123,7 +127,8 @@ fn parse_translate_coord(rest: &str, neg: bool) -> Option<BgCoord> {
     }
     let u = parse_nonneg_decimal_token(rest)?;
     let px = u * 4.0;
-    Some(BgCoord::Px(if neg { -px } else { px }))
+    px.is_finite()
+        .then_some(BgCoord::Px(if neg { -px } else { px }))
 }
 
 fn parse_translate_z_px(rest: &str, neg: bool) -> Option<f32> {
@@ -136,7 +141,7 @@ fn parse_translate_z_px(rest: &str, neg: bool) -> Option<f32> {
     }
     let u = parse_nonneg_decimal_token(rest)?;
     let px = u * 4.0;
-    Some(if neg { -px } else { px })
+    px.is_finite().then_some(if neg { -px } else { px })
 }
 
 fn parse_perspective_px(rest: &str) -> Option<f32> {

@@ -66,6 +66,7 @@ pub(super) struct WrapConfig {
     pub(super) break_word: bool,
     pub(super) hyphens_manual: bool,
     pub(super) preserve_spaces: bool,
+    pub(super) break_spaces: bool,
     pub(super) font: Font,
     pub(super) size: f32,
     pub(super) line_height: adv_text::LineHeight,
@@ -88,7 +89,7 @@ pub(super) fn measure_str_plain<P: Paragraph<Font = Font>>(
         font,
         align_x: adv_text::Alignment::Left,
         align_y: alignment::Vertical::Top,
-        shaping: adv_text::Shaping::Auto,
+        shaping: adv_text::Shaping::Advanced,
         wrapping: adv_text::Wrapping::None,
     });
     let w = p.min_width();
@@ -271,19 +272,19 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
     if cfg.break_all {
         let clean = strip_soft_hyphens(raw);
         for ch in clean.chars() {
-            let mut candidate = cur_line.clone();
-            candidate.push(ch);
+            let prev_len = cur_line.len();
+            cur_line.push(ch);
             let avail = avail_for(line_idx);
-            if !cur_line.is_empty() && measure(&candidate) > avail + 0.25 {
+            if prev_len > 0 && measure(&cur_line) > avail + 0.25 {
+                cur_line.truncate(prev_len);
                 let w = measure(&cur_line);
                 let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                out.push((std::mem::take(&mut cur_line), w, ind));
+                out.push((cur_line.clone(), w, ind));
+                cur_line.clear();
                 line_idx += 1;
                 if ch != ' ' || cfg.preserve_spaces {
                     cur_line.push(ch);
                 }
-            } else {
-                cur_line.push(ch);
             }
         }
         let w = measure(&cur_line);
@@ -292,47 +293,62 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
         return out;
     }
 
-    // Tokenize into alternating word and space tokens.
-    let mut tokens: Vec<String> = Vec::new();
-    let mut buf = String::new();
+    // Tokenize into alternating borrowed word and space slices (zero per-word `String` allocs).
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut tok_start: Option<usize> = None;
     let mut in_space = false;
-    for ch in raw.chars() {
+    for (idx, ch) in raw.char_indices() {
         let is_sp = ch == ' ';
-        if buf.is_empty() {
-            in_space = is_sp;
-            buf.push(ch);
-        } else if is_sp == in_space {
-            buf.push(ch);
-        } else {
-            tokens.push(std::mem::take(&mut buf));
-            in_space = is_sp;
-            buf.push(ch);
+        match tok_start {
+            None => {
+                tok_start = Some(idx);
+                in_space = is_sp;
+            }
+            Some(start) if is_sp != in_space => {
+                tokens.push(&raw[start..idx]);
+                tok_start = Some(idx);
+                in_space = is_sp;
+            }
+            Some(_) => {}
         }
     }
-    if !buf.is_empty() {
-        tokens.push(buf);
+    if let Some(start) = tok_start {
+        tokens.push(&raw[start..]);
     }
     if tokens.is_empty() {
         return vec![(String::new(), 0.0, first_indent)];
     }
 
     let mut i = 0usize;
-    while i < tokens.len() {
-        let tok = tokens[i].clone();
-        i += 1;
+    let mut pending_tok: Option<&str> = None;
+    while pending_tok.is_some() || i < tokens.len() {
+        let from_pending = pending_tok.is_some();
+        let tok = match pending_tok.take() {
+            Some(p) => p,
+            None => {
+                let t = tokens[i];
+                i += 1;
+                t
+            }
+        };
         let is_sp = tok.starts_with(' ');
         if is_sp && cur_line.is_empty() && !cfg.preserve_spaces {
             continue;
         }
-        let clean_tok = strip_soft_hyphens(&tok);
-        let mut candidate = cur_line.clone();
-        candidate.push_str(&clean_tok);
+        let prev_len = cur_line.len();
+        if tok.contains('\u{00AD}') {
+            for part in tok.split('\u{00AD}') {
+                cur_line.push_str(part);
+            }
+        } else {
+            cur_line.push_str(tok);
+        }
         let avail = avail_for(line_idx);
 
-        if measure(&candidate) <= avail + 0.25 {
-            cur_line = candidate;
+        if measure(&cur_line) <= avail + 0.25 {
             continue;
         }
+        cur_line.truncate(prev_len);
 
         if is_sp {
             if !cfg.preserve_spaces {
@@ -344,56 +360,100 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                 line_idx += 1;
                 continue;
             }
-            // In pre-wrap/break-spaces, flush and drop or keep spaces on next line.
-            let w = measure(&cur_line);
-            let ind = if line_idx == 0 { first_indent } else { 0.0 };
-            out.push((std::mem::take(&mut cur_line), w, ind));
-            line_idx += 1;
+            if cfg.break_spaces {
+                // CSS `white-space: break-spaces`: fit as many spaces as possible on the current
+                // line and wrap remaining preserved spaces onto subsequent lines without deleting them.
+                let mut rem = tok;
+                while !rem.is_empty() {
+                    let cur_avail = avail_for(line_idx);
+                    let mut fit_bytes = 0usize;
+                    for (b_idx, ch) in rem.char_indices() {
+                        let next_end = b_idx + ch.len_utf8();
+                        let trial_len = cur_line.len();
+                        cur_line.push_str(&rem[..next_end]);
+                        let fits = measure(&cur_line) <= cur_avail + 0.25;
+                        cur_line.truncate(trial_len);
+                        if fits {
+                            fit_bytes = next_end;
+                        } else {
+                            break;
+                        }
+                    }
+                    if fit_bytes == 0 && cur_line.is_empty() {
+                        fit_bytes = rem.chars().next().map_or(rem.len(), char::len_utf8);
+                    }
+                    if fit_bytes > 0 {
+                        cur_line.push_str(&rem[..fit_bytes]);
+                        rem = &rem[fit_bytes..];
+                    }
+                    if !rem.is_empty() {
+                        let w = measure(&cur_line);
+                        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                        out.push((cur_line.clone(), w, ind));
+                        cur_line.clear();
+                        line_idx += 1;
+                    }
+                }
+                continue;
+            }
+            // In `pre-wrap`, flush current line; preserve leading indentation if `cur_line` was empty.
+            if !cur_line.is_empty() {
+                let w = measure(&cur_line);
+                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                out.push((cur_line.clone(), w, ind));
+                cur_line.clear();
+                line_idx += 1;
+            } else {
+                let w = measure(tok);
+                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                out.push((tok.to_owned(), w, ind));
+                line_idx += 1;
+            }
             continue;
         }
 
         // Try manual soft-hyphen breaking before pushing to next line!
         if cfg.hyphens_manual && tok.contains('\u{00AD}') {
-            let parts: Vec<&str> = tok.split('\u{00AD}').collect();
-            let mut best_k: Option<usize> = None;
-            let mut prefix_clean = String::new();
-            for (k, part) in parts.iter().enumerate() {
-                if k + 1 == parts.len() {
-                    break;
-                }
-                prefix_clean.push_str(part);
-                let mut test = cur_line.clone();
-                test.push_str(&prefix_clean);
-                test.push('-');
-                if measure(&test) <= avail + 0.25 {
-                    best_k = Some(k);
+            let mut best_split: Option<usize> = None;
+            let mut prev_seg_start = 0usize;
+            let base_len = cur_line.len();
+            for (shy_pos, _) in tok.match_indices('\u{00AD}') {
+                cur_line.push_str(&tok[prev_seg_start..shy_pos]);
+                prev_seg_start = shy_pos + '\u{00AD}'.len_utf8();
+                let len_before_hyphen = cur_line.len();
+                cur_line.push('-');
+                if measure(&cur_line) <= avail + 0.25 {
+                    best_split = Some(shy_pos);
+                    cur_line.truncate(len_before_hyphen);
                 } else {
                     break;
                 }
             }
-            if let Some(k) = best_k {
-                let mut left_str = cur_line.clone();
-                for part in &parts[..=k] {
-                    left_str.push_str(part);
+            cur_line.truncate(base_len);
+            if let Some(split_pos) = best_split {
+                for part in tok[..split_pos].split('\u{00AD}') {
+                    cur_line.push_str(part);
                 }
-                left_str.push('-');
-                let w = measure(&left_str);
+                cur_line.push('-');
+                let w = measure(&cur_line);
                 let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                out.push((left_str, w, ind));
+                out.push((cur_line.clone(), w, ind));
                 cur_line.clear();
                 line_idx += 1;
-                let remainder = parts[k + 1..].join("\u{00AD}");
+                let remainder = &tok[split_pos + '\u{00AD}'.len_utf8()..];
                 if !remainder.is_empty() {
-                    tokens.insert(i, remainder);
+                    pending_tok = Some(remainder);
                 }
                 continue;
             }
         }
 
-        // Flush current line if non-empty, then retry token on fresh line.
+        // Flush current line if non-empty, then retry token on fresh line without Vec::insert shift.
         if !cur_line.is_empty() {
             let flushed = if cfg.preserve_spaces {
-                std::mem::take(&mut cur_line)
+                let s = cur_line.clone();
+                cur_line.clear();
+                s
             } else {
                 let t = cur_line.trim_end_matches(' ').to_owned();
                 cur_line.clear();
@@ -403,28 +463,38 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             let ind = if line_idx == 0 { first_indent } else { 0.0 };
             out.push((flushed, w, ind));
             line_idx += 1;
-            tokens.insert(i, tok);
+            if from_pending {
+                pending_tok = Some(tok);
+            } else {
+                i -= 1;
+            }
             continue;
         }
 
         // Token itself is wider than an empty line.
         if cfg.break_word {
-            let mut piece = String::new();
-            for ch in clean_tok.chars() {
-                let mut test = piece.clone();
-                test.push(ch);
-                let av = avail_for(line_idx);
-                if !piece.is_empty() && measure(&test) > av + 0.25 {
-                    let w = measure(&piece);
-                    let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                    out.push((std::mem::take(&mut piece), w, ind));
-                    line_idx += 1;
+            for part in tok.split('\u{00AD}') {
+                for ch in part.chars() {
+                    let prev_char_len = cur_line.len();
+                    cur_line.push(ch);
+                    let av = avail_for(line_idx);
+                    if prev_char_len > 0 && measure(&cur_line) > av + 0.25 {
+                        cur_line.truncate(prev_char_len);
+                        let w = measure(&cur_line);
+                        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                        out.push((cur_line.clone(), w, ind));
+                        cur_line.clear();
+                        line_idx += 1;
+                        cur_line.push(ch);
+                    }
                 }
-                piece.push(ch);
             }
-            cur_line = piece;
+        } else if tok.contains('\u{00AD}') {
+            for part in tok.split('\u{00AD}') {
+                cur_line.push_str(part);
+            }
         } else {
-            cur_line = clean_tok;
+            cur_line.push_str(tok);
         }
     }
 

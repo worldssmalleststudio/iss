@@ -504,4 +504,55 @@ impl ColdMotionSvg {
         };
         self.flags = (self.flags & !Self::SR_ONLY_MASK) | (code << Self::SR_ONLY_SHIFT);
     }
+
+    pub(crate) fn overlay_from(&mut self, src: &Self) {
+        if *self == Self::EMPTY {
+            *self = *src;
+            return;
+        }
+        if let Some(v) = src.transition_property() {
+            self.set_transition_property(Some(v));
+        }
+        if let Some(v) = src.transition_behavior() {
+            self.set_transition_behavior(Some(v));
+        }
+        match src.duration_mode() {
+            1 => self.set_duration_ms(src.duration_ms),
+            2 => self.set_duration_initial(),
+            3 => self.set_duration_custom(),
+            _ => {}
+        }
+        match src.delay_mode() {
+            1 => self.set_delay_ms(src.delay_ms),
+            2 => self.set_delay_custom(),
+            _ => {}
+        }
+        if let Some(t) = src.timing() {
+            self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
+                | (src.flags & (Self::TIMING_MODE_MASK | Self::STEP_POS_MASK));
+            if matches!(t, TransitionTiming::CubicBezier | TransitionTiming::Steps) {
+                self.bezier = src.bezier;
+            } else {
+                self.bezier = [0.0; 4];
+            }
+        }
+        if let Some(v) = src.animation() {
+            self.set_animation(Some(v));
+        }
+        if let Some(v) = src.fill() {
+            self.set_fill(Some(v));
+        }
+        if let Some(v) = src.stroke() {
+            self.set_stroke(Some(v));
+        }
+        if (src.flags & Self::HAS_STROKE_WIDTH) != 0 {
+            self.set_stroke_width(src.stroke_width, src.stroke_width_is_px());
+        }
+        if let Some(v) = src.forced_color_adjust() {
+            self.set_forced_color_adjust(Some(v));
+        }
+        if let Some(v) = src.sr_only_opt() {
+            self.set_sr_only(Some(v));
+        }
+    }
 }

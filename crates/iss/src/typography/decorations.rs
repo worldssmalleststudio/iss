@@ -44,6 +44,16 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
     style: TextDecorationStyle,
     color: Color,
 ) {
+    const MAX_DECORATION_STEPS: usize = 4096;
+    if !x.is_finite()
+        || !y.is_finite()
+        || !width.is_finite()
+        || !thickness.is_finite()
+        || width <= 0.0
+        || thickness <= 0.0
+    {
+        return;
+    }
     let fill_rect = |renderer: &mut Renderer, rx: f32, ry: f32, rw: f32, rh: f32| {
         if rw <= 0.0 || rh <= 0.0 {
             return;
@@ -76,35 +86,52 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
         TextDecorationStyle::Dotted => {
             let dot = thickness.max(1.0);
             let step = (dot * 2.0).max(2.5);
-            let mut cx = x;
-            while cx < x + width {
-                let dw = dot.min(x + width - cx);
-                fill_rect(renderer, cx, y, dw, thickness);
-                cx += step;
+            if !step.is_finite() || step <= 0.0 {
+                fill_rect(renderer, x, y, width, thickness);
+                return;
+            }
+            let count = ((width / step).ceil() as usize).min(MAX_DECORATION_STEPS);
+            for i in 0..count {
+                let offset = (i as f32) * step;
+                if offset >= width {
+                    break;
+                }
+                let dw = dot.min(width - offset);
+                fill_rect(renderer, x + offset, y, dw, thickness);
             }
         }
         TextDecorationStyle::Dashed => {
             let dash = (thickness * 3.0).max(4.0);
             let gap = (thickness * 2.0).max(3.0);
             let step = dash + gap;
-            let mut cx = x;
-            while cx < x + width {
-                let dw = dash.min(x + width - cx);
-                fill_rect(renderer, cx, y, dw, thickness);
-                cx += step;
+            if !step.is_finite() || step <= 0.0 {
+                fill_rect(renderer, x, y, width, thickness);
+                return;
+            }
+            let count = ((width / step).ceil() as usize).min(MAX_DECORATION_STEPS);
+            for i in 0..count {
+                let offset = (i as f32) * step;
+                if offset >= width {
+                    break;
+                }
+                let dw = dash.min(width - offset);
+                fill_rect(renderer, x + offset, y, dw, thickness);
             }
         }
         TextDecorationStyle::Wavy => {
             let amp = (thickness * 0.95).clamp(1.2, 2.5);
             let period = (amp * 4.5).max(6.0);
             let center_y = y + amp + 0.5;
-            let mut offset = 0.0_f32;
-            while offset < width {
+            let count = (width.ceil() as usize).min(MAX_DECORATION_STEPS);
+            for i in 0..count {
+                let offset = i as f32;
+                if offset >= width {
+                    break;
+                }
                 let phase = (offset / period) * core::f32::consts::TAU;
                 let dy = phase.sin() * amp;
                 let sw = 1.0_f32.min(width - offset);
                 fill_rect(renderer, x + offset, center_y + dy, sw, thickness.max(1.0));
-                offset += 1.0;
             }
         }
     }
@@ -118,7 +145,7 @@ struct DynamicTextSource {
 }
 
 impl DynamicTextSource {
-    fn resolve_config(&self) -> Option<TextConfig<'static>> {
+    fn resolve_config(&self) -> Option<TextConfig<'_>> {
         let is_empty = self.raw_content.is_empty();
         let (ctx, desc_ops, direct_ops) =
             crate::selector_ctx::snapshot_current_selector_env_with_theme(
@@ -143,11 +170,11 @@ impl DynamicTextSource {
             &direct_ops,
         );
         let sref = resolved.as_style_ref();
-        if sref.is_hidden() || sref.is_sr_only() {
+        if sref.is_hidden() {
             return None;
         }
         Some(build_text_config(
-            Cow::Owned(self.raw_content.clone()),
+            Cow::Borrowed(self.raw_content.as_str()),
             &sref,
             &base_src.as_style_ref(),
             Some(&ctx),
@@ -206,23 +233,29 @@ fn build_text_config<'a>(
         Some(LineClamp::Lines(n)) if n >= 1 => Some(n),
         _ => None,
     };
-    let width = match style.effective_width() {
+    let style_width = style.effective_width();
+    let style_height = style.effective_height();
+    let width = match style_width {
         Some(w) => length_for_text(w),
         None => Length::Shrink,
     };
-    let fast_width = if fast_wrapping == text::Wrapping::None {
+    let fast_width = if fast_wrapping == text::Wrapping::None && style_width.is_none() {
         Length::Shrink
     } else {
         width
     };
-    let height = match style.effective_height() {
+    let height = match style_height {
         Some(h) => length_for_text(h),
         None => Length::Shrink,
     };
 
     let is_bg_clip_text = style.bg_clip() == Some(BgClip::Text);
     let bg_clip_gradient = if is_bg_clip_text {
-        style.cold_bg().filter(|b| b.has_gradient()).copied()
+        style
+            .cold_bg()
+            .filter(|b| b.has_gradient())
+            .copied()
+            .map(Box::new)
     } else {
         None
     };
@@ -260,6 +293,8 @@ fn build_text_config<'a>(
 
     TextConfig {
         content: transformed,
+        style_width,
+        style_height,
         width,
         fast_width,
         height,
@@ -295,7 +330,6 @@ fn build_text_config<'a>(
                 Some(TextOverflow::Clip | TextOverflow::Ellipsis)
             ),
         fast_wrapping,
-        force_extended,
         bg_clip_gradient,
         text_shadow_effects: style
             .cold_effects()
@@ -310,6 +344,7 @@ fn build_text_config<'a>(
         font_smoothing: style.font_smoothing(),
         font_features,
         forced_color_adjust: style.forced_color_adjust(),
+        sr_only: style.is_sr_only(),
     }
 }
 
@@ -431,7 +466,9 @@ fn draw_text_config<Theme, Renderer>(
                         border: Border {
                             color: Color::TRANSPARENT,
                             width: 0.0,
-                            radius: corners_to_radius(dc.radius),
+                            radius: corners_to_radius(
+                                dc.radius.resolve(dc.box_rect.width, dc.box_rect.height),
+                            ),
                         },
                         shadow: Shadow::default(),
                         snap: false,
@@ -470,7 +507,7 @@ fn draw_text_config<Theme, Renderer>(
                             border: Border {
                                 color: Color::TRANSPARENT,
                                 width: 0.0,
-                                radius: corners_to_radius(rad),
+                                radius: corners_to_radius(rad.resolve(bw, bh)),
                             },
                             shadow: Shadow::default(),
                             snap: false,
@@ -486,7 +523,7 @@ fn draw_text_config<Theme, Renderer>(
                         .unwrap_or(color)
                 };
                 let span_color = if forced_pal.is_none() {
-                    if let Some(ref cb) = cfg.bg_clip_gradient {
+                    if let Some(cb) = cfg.bg_clip_gradient.as_deref() {
                         if base_span_color.a < 0.999 {
                             let sx = lx + span.x_offset + span.para.min_width() * 0.5;
                             let sy = ly + state.line_h_px * 0.5;
@@ -495,6 +532,7 @@ fn draw_text_config<Theme, Renderer>(
                                 bounds,
                                 sx,
                                 sy,
+                                color,
                                 eff_opacity,
                             );
                             if base_span_color.a < 0.001 {
@@ -713,7 +751,7 @@ where
         style: &StyleRef<'_>,
         force_extended: bool,
     ) -> Self {
-        if style.is_hidden() || style.is_sr_only() {
+        if style.is_hidden() {
             return Self {
                 source: TextSource::Hidden,
                 is_fast_path: false,
@@ -757,8 +795,6 @@ fn length_for_text(len: IssLength) -> Length {
     match len {
         IssLength::Px(px) => Length::Fixed(px),
         IssLength::Full
-        | IssLength::Fraction(_, _)
-        | IssLength::Percent(_)
         | IssLength::Screen
         | IssLength::Svw
         | IssLength::Lvw
@@ -767,10 +803,124 @@ fn length_for_text(len: IssLength) -> Length {
         | IssLength::Lvh
         | IssLength::Dvh => Length::Fill,
         IssLength::Ch(c) => Length::Fixed(c * 8.0),
-        IssLength::Auto | IssLength::MinContent | IssLength::MaxContent | IssLength::FitContent => {
-            Length::Shrink
+        IssLength::Fraction(_, _)
+        | IssLength::Percent(_)
+        | IssLength::CalcLinear(_, _)
+        | IssLength::Auto
+        | IssLength::MinContent
+        | IssLength::MaxContent
+        | IssLength::FitContent => Length::Shrink,
+    }
+}
+
+/// Resolves a static [`TextConfig`] against active ancestor `**:*` / `*:*` inherited ops when
+/// `has_active_inherited_ops()` is true (zero overhead on the common static path).
+#[cold]
+#[inline(never)]
+fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<TextConfig<'a>> {
+    use iced::font::{Family, Style as FontIcedStyle, Weight};
+    use iss_core::{FontFamily, FontStyle, FontWeight, IssColor, IssStyle, StyleOp};
+
+    let mut base = IssStyle::EMPTY;
+    if let Some(w) = cfg.style_width {
+        base.push_base_op(StyleOp::Width(w));
+    }
+    if let Some(h) = cfg.style_height {
+        base.push_base_op(StyleOp::Height(h));
+    }
+    if let Some(sz) = cfg.font_size {
+        base.push_base_op(StyleOp::FontSize {
+            px: sz,
+            paired_lh_idx: 0,
+        });
+    }
+    if let Some(lh) = cfg.line_height {
+        base.push_base_op(StyleOp::LineHeight(lh));
+    }
+    if let Some(fam) = cfg.font_override.family {
+        match fam {
+            Family::SansSerif => base.push_base_op(StyleOp::FontFamily(FontFamily::Sans)),
+            Family::Serif => base.push_base_op(StyleOp::FontFamily(FontFamily::Serif)),
+            Family::Monospace => base.push_base_op(StyleOp::FontFamily(FontFamily::Mono)),
+            _ => {}
         }
     }
+    if let Some(w) = cfg.font_override.weight {
+        let fw = match w {
+            Weight::Thin => FontWeight::Thin,
+            Weight::ExtraLight => FontWeight::ExtraLight,
+            Weight::Light => FontWeight::Light,
+            Weight::Normal => FontWeight::Normal,
+            Weight::Medium => FontWeight::Medium,
+            Weight::Semibold => FontWeight::Semibold,
+            Weight::Bold => FontWeight::Bold,
+            Weight::ExtraBold => FontWeight::ExtraBold,
+            Weight::Black => FontWeight::Black,
+        };
+        base.push_base_op(StyleOp::FontWeight(fw));
+    }
+    if let Some(st) = cfg.font_override.style {
+        if st == FontIcedStyle::Italic {
+            base.push_base_op(StyleOp::FontStyle(FontStyle::Italic));
+        }
+    }
+    if let Some(c) = cfg.color {
+        base.push_base_op(StyleOp::TextColor(IssColor::rgba(
+            (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )));
+    }
+    if cfg.text_align != TextAlign::Left {
+        base.push_base_op(StyleOp::TextAlign(cfg.text_align));
+    }
+    if cfg.white_space != WhiteSpace::Normal {
+        base.push_base_op(StyleOp::WhiteSpace(cfg.white_space));
+    }
+    if cfg.truncate {
+        base.push_base_op(StyleOp::Truncate);
+    }
+    if cfg.decoration_line.has_any_line() {
+        base.push_base_op(StyleOp::TextDecorationLine(cfg.decoration_line));
+    }
+    if let Some(dc) = cfg.decoration_color {
+        base.push_base_op(StyleOp::TextDecorationColor(dc));
+    }
+    if cfg.decoration_style != TextDecorationStyle::Solid {
+        base.push_base_op(StyleOp::TextDecorationStyle(cfg.decoration_style));
+    }
+    if let Some(ls) = cfg.letter_spacing {
+        base.push_base_op(StyleOp::LetterSpacing(ls));
+    }
+    if (cfg.opacity - 1.0).abs() > 1e-4 {
+        base.push_base_op(StyleOp::Opacity(cfg.opacity));
+    }
+    if cfg.sr_only {
+        base.push_base_op(StyleOp::SrOnly(true));
+    }
+
+    let is_empty = cfg.content.is_empty();
+    let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env_with_theme(
+        iss_core::NodeStateFlags::NONE,
+        &[],
+        iss_core::NodeStateFlags::NONE,
+        &[],
+        is_empty,
+        0,
+    );
+    let resolved = crate::selector_ctx::resolve_cascaded_style(&base, &ctx, &desc_ops, &direct_ops);
+    let sref = resolved.as_style_ref();
+    if sref.is_hidden() {
+        return None;
+    }
+    Some(build_text_config(
+        Cow::Borrowed(cfg.content.as_ref()),
+        &sref,
+        &sref,
+        Some(&ctx),
+        false,
+    ))
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -787,6 +937,7 @@ where
                     &crate::layout_m5::IssHidden::new(),
                 )
             }
+            TextSource::Static(cfg) if cfg.sr_only => tree::Tag::of::<crate::iss_box::IssSrOnlyTag>(),
             TextSource::Static(_) | TextSource::Dynamic(_) => {
                 tree::Tag::of::<IssTextState<Renderer::Paragraph>>()
             }
@@ -796,6 +947,7 @@ where
     fn state(&self) -> tree::State {
         match &self.source {
             TextSource::Hidden => tree::State::None,
+            TextSource::Static(cfg) if cfg.sr_only => tree::State::None,
             TextSource::Static(_) | TextSource::Dynamic(_) => {
                 tree::State::new(IssTextState::<Renderer::Paragraph>::default())
             }
@@ -838,6 +990,29 @@ where
         match &self.source {
             TextSource::Hidden => layout::Node::new(Size::ZERO),
             TextSource::Static(cfg) => {
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    let Some(live_cfg) = resolve_static_text_with_inherited(cfg) else {
+                        return layout::Node::new(Size::ZERO);
+                    };
+                    if live_cfg.sr_only {
+                        return layout::Node::new(limits.resolve(
+                            Length::Fixed(1.0),
+                            Length::Fixed(1.0),
+                            Size::new(1.0, 1.0),
+                        ));
+                    }
+                    let state = tree
+                        .state
+                        .downcast_mut::<IssTextState<Renderer::Paragraph>>();
+                    return live_cfg.layout_lines(state, renderer, limits, inside_indent);
+                }
+                if cfg.sr_only {
+                    return layout::Node::new(limits.resolve(
+                        Length::Fixed(1.0),
+                        Length::Fixed(1.0),
+                        Size::new(1.0, 1.0),
+                    ));
+                }
                 let state = tree
                     .state
                     .downcast_mut::<IssTextState<Renderer::Paragraph>>();
@@ -847,6 +1022,13 @@ where
                 let Some(cfg) = dyn_src.resolve_config() else {
                     return layout::Node::new(Size::ZERO);
                 };
+                if cfg.sr_only {
+                    return layout::Node::new(limits.resolve(
+                        Length::Fixed(1.0),
+                        Length::Fixed(1.0),
+                        Size::new(1.0, 1.0),
+                    ));
+                }
                 let state = tree
                     .state
                     .downcast_mut::<IssTextState<Renderer::Paragraph>>();
@@ -869,6 +1051,31 @@ where
         match &self.source {
             TextSource::Hidden => {}
             TextSource::Static(cfg) => {
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    let Some(live_cfg) = resolve_static_text_with_inherited(cfg) else {
+                        return;
+                    };
+                    if live_cfg.sr_only {
+                        return;
+                    }
+                    let state = tree
+                        .state
+                        .downcast_ref::<IssTextState<Renderer::Paragraph>>();
+                    draw_text_config(
+                        &live_cfg,
+                        state,
+                        &self.class,
+                        renderer,
+                        theme,
+                        defaults,
+                        bounds,
+                        viewport,
+                    );
+                    return;
+                }
+                if cfg.sr_only {
+                    return;
+                }
                 let state = tree
                     .state
                     .downcast_ref::<IssTextState<Renderer::Paragraph>>();
@@ -887,6 +1094,9 @@ where
                 let Some(cfg) = dyn_src.resolve_config() else {
                     return;
                 };
+                if cfg.sr_only {
+                    return;
+                }
                 let state = tree
                     .state
                     .downcast_ref::<IssTextState<Renderer::Paragraph>>();

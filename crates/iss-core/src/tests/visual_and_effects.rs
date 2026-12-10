@@ -55,7 +55,7 @@ use crate::*;
         )
         .unwrap();
         let bref = b.as_style_ref();
-        assert_eq!(bref.resolved_border_radius(), [8.0, 32.0, 32.0, 8.0]);
+        assert_eq!(bref.authored_border_radius().as_authored_raw(), [8.0, 32.0, 32.0, 8.0]);
         assert_eq!(bref.effective_border_widths(), [0.0, 2.0, 0.0, 4.0]);
         assert_eq!(bref.border_style(), Some(BorderStyle::Double));
         assert_eq!(bref.divide_style(), Some(BorderStyle::Dotted));
@@ -563,13 +563,19 @@ use crate::*;
         assert_eq!(md_light.as_style_ref().filter_blur(), None);
         assert_eq!(md_light.as_style_ref().filter_grayscale(), Some(1.0));
 
-        let dark_r = resets.resolve(800.0, true);
+        // In Tailwind CSS v4 `dark:` sorts before `md:`, so test `dark:filter-none` below `md:`
+        // and verify `md:blur-none` overrides `dark:filter-none` at `>= 768px`.
+        let dark_r = resets.resolve(400.0, true);
         assert!(dark_r.as_style_ref().filter_none());
         assert!(dark_r.as_style_ref().backdrop_filter_none());
         assert!(!dark_r.hot.features.contains(FeatureFlags::HAS_FILTERS));
         let dark_css = dark_r.to_inline_css();
         assert!(dark_css.contains("filter: none"));
         assert!(dark_css.contains("backdrop-filter: none"));
+
+        let md_dark_r = resets.resolve(800.0, true);
+        assert!(md_dark_r.as_style_ref().backdrop_filter_none());
+        assert_eq!(md_dark_r.as_style_ref().filter_blur(), None);
     }
 
     #[test]
@@ -850,9 +856,13 @@ use crate::*;
         assert_eq!(orig_md.as_style_ref().origin_x(), Some(BgCoord::Percent(33.0)));
         assert_eq!(orig_md.as_style_ref().origin_y(), Some(BgCoord::Percent(75.0)));
         assert_eq!(orig_md.as_style_ref().origin_z(), None, "2-value origin must clear prior Z");
-        let orig_dark = orig_override.resolve(800.0, true);
-        assert_eq!(orig_dark.as_style_ref().origin_x(), Some(BgCoord::Percent(50.0)));
-        assert_eq!(orig_dark.as_style_ref().origin_z(), None, "preset origin must clear prior Z");
+        let orig_dark_sm = orig_override.resolve(480.0, true);
+        assert_eq!(orig_dark_sm.as_style_ref().origin_x(), Some(BgCoord::Percent(50.0)));
+        assert_eq!(orig_dark_sm.as_style_ref().origin_z(), None, "preset origin must clear prior Z");
+        // Tailwind CSS v4: responsive `md:` sorts AFTER `dark:`, so `md:origin-[33%_75%]` wins at 800px dark.
+        let orig_dark_md = orig_override.resolve(800.0, true);
+        assert_eq!(orig_dark_md.as_style_ref().origin_x(), Some(BgCoord::Percent(33.0)));
+        assert_eq!(orig_dark_md.as_style_ref().origin_z(), None, "2-value origin must clear prior Z");
         let orig_mixed = orig3d.mix(IssStyle::new().origin(BgCoord::Percent(33.0), BgCoord::Percent(75.0)));
         assert_eq!(orig_mixed.as_style_ref().origin_z(), None, "mix 2D origin must clear prior Z");
 

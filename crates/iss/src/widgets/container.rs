@@ -2,7 +2,7 @@
 
 use iced::alignment;
 use iced::border::Border;
-use iced::widget::{container, image as iced_widget_image, scrollable, Container, Scrollable, Space};
+use iced::widget::{container, image as iced_widget_image, scrollable, Container, Scrollable};
 use iced::{Background, Color, Element, Length, Padding, Shadow, Size};
 
 use iss_core::*;
@@ -62,9 +62,13 @@ pub(super) fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool
     let extra = content_box_extra(style);
     let w_opt = style.effective_width();
     let h_opt = style.effective_height();
-    let needs_sized_wrapper = matches!(w_opt, Some(IssLength::Fraction(_, _) | IssLength::Percent(_)))
-        || matches!(h_opt, Some(IssLength::Fraction(_, _) | IssLength::Percent(_)))
-        || style.effective_min_width().is_some()
+    let needs_sized_wrapper = matches!(
+        w_opt,
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_) | IssLength::CalcLinear(_, _))
+    ) || matches!(
+        h_opt,
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_) | IssLength::CalcLinear(_, _))
+    ) || style.effective_min_width().is_some()
         || style.effective_min_height().is_some()
         || style.effective_max_width().is_some()
         || style.effective_max_height().is_some();
@@ -84,6 +88,7 @@ pub(super) fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool
             IssLength::Full
             | IssLength::Fraction(_, _)
             | IssLength::Percent(_)
+            | IssLength::CalcLinear(_, _)
             | IssLength::Screen
             | IssLength::Svw
             | IssLength::Lvw
@@ -115,6 +120,7 @@ pub(super) fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool
             IssLength::Full
             | IssLength::Fraction(_, _)
             | IssLength::Percent(_)
+            | IssLength::CalcLinear(_, _)
             | IssLength::Screen
             | IssLength::Svw
             | IssLength::Lvw
@@ -149,9 +155,10 @@ pub(super) fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool
 pub(super) fn resolve_border_color(style: &StyleRef<'_>) -> Color {
     if style.has_border() {
         let c = style.resolved_border_color(None).unwrap_or_else(|| {
+            let base = style.text_color().unwrap_or(DEFAULT_BORDER_COLOR);
             match style.opacity() {
-                Some(op) => DEFAULT_BORDER_COLOR.with_opacity(op),
-                None => DEFAULT_BORDER_COLOR,
+                Some(op) => base.with_opacity(op),
+                None => base,
             }
         });
         to_iced_color(c)
@@ -193,8 +200,8 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         grid_row_end: style.grid_row_end(),
         align_self: style.align_self(),
         justify_self: style.justify_self(),
-        has_explicit_width: style.effective_width().is_some(),
-        has_explicit_height: style.effective_height().is_some(),
+        has_explicit_width: matches!(style.effective_width(), Some(l) if !matches!(l, IssLength::Auto)),
+        has_explicit_height: matches!(style.effective_height(), Some(l) if !matches!(l, IssLength::Auto)),
         min_width: style.effective_min_width(),
         max_width: style.effective_max_width(),
         min_height: style.effective_min_height(),
@@ -239,6 +246,7 @@ pub(crate) fn resolve_box_alignment(
     .or_else(|| match style.justify_items() {
         Some(JustifyItems::Center) => Some(alignment::Horizontal::Center),
         Some(JustifyItems::End) => Some(alignment::Horizontal::Right),
+        Some(JustifyItems::Start) => Some(alignment::Horizontal::Left),
         _ => None,
     })
     .or_else(|| {
@@ -261,6 +269,14 @@ pub(crate) fn resolve_box_alignment(
             Some(JustifyContent::Start) => Some(alignment::Vertical::Top),
             _ => None,
         }
+        .or_else(|| {
+            style.justify_items().and_then(|_| match style.align_items() {
+                Some(AlignItems::Center) => Some(alignment::Vertical::Center),
+                Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+                Some(AlignItems::Start) => Some(alignment::Vertical::Top),
+                _ => None,
+            })
+        })
     } else {
         match style.align_items() {
             Some(AlignItems::Center) => Some(alignment::Vertical::Center),
@@ -324,6 +340,19 @@ fn style_is_scrollable_host(style: &StyleRef<'_>) -> bool {
 pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
     style.bg_arbitrary_image().is_some()
         || style.bg_attachment().is_some()
+        || style.bg_color_keyword().is_some()
+        || style.border_color_keyword().is_some()
+        || style.border_side_color_keywords().iter().any(Option::is_some)
+        || (style.has_border() && style.border_color().is_none())
+        || style.has_percent_border_radius()
+        || matches!(
+            style.effective_width(),
+            Some(IssLength::FitContent | IssLength::MinContent | IssLength::MaxContent)
+        )
+        || matches!(
+            style.effective_height(),
+            Some(IssLength::FitContent | IssLength::MinContent | IssLength::MaxContent)
+        )
         || style.resize().is_some_and(|r| r != iss_core::Resize::None)
         || style.user_select().is_some()
         || !style.touch_action().is_empty()
@@ -346,6 +375,7 @@ fn wrap_scrollable_if_needed<'a, Message, Theme, Renderer>(
     align_x_override: Option<alignment::Horizontal>,
     align_y_override: Option<alignment::Vertical>,
     skip_user_padding: bool,
+    forced_state: &IssNodeState,
 ) -> (Element<'a, Message, Theme, Renderer>, bool)
 where
     Message: 'a,
@@ -388,8 +418,16 @@ where
     } else {
         Length::Shrink
     };
+    let has_unflipped_logical =
+        style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped();
+    let has_dyn_pad = super::text_and_controls::style_has_dynamic_padding(style);
+    let wrap_live_pad = (has_unflipped_logical || has_dyn_pad) && !skip_user_padding;
     let mut padded_inner = Container::new(content)
-        .padding(u_pad)
+        .padding(if skip_user_padding || wrap_live_pad {
+            Padding::ZERO
+        } else {
+            u_pad
+        })
         .width(inner_w)
         .height(inner_h);
     if let Some(ax) = align_x_override {
@@ -398,7 +436,39 @@ where
     if let Some(ay) = align_y_override {
         padded_inner = padded_inner.align_y(ay);
     }
-    let raw_scroller: Element<'a, Message, Theme, Renderer> = Scrollable::new(padded_inner)
+    let scroll_content: Element<'a, Message, Theme, Renderer> = if wrap_live_pad {
+        let rtl_ctx = iss_core::EvalCtx {
+            direction: Some(iss_core::IssDirection::Rtl),
+            ..iss_core::EvalCtx::default()
+        };
+        let rtl_pad = user_padding(&iss_core::evaluate(style, &rtl_ctx).as_style_ref());
+        let needs_dyn_eval = has_dyn_pad
+            || style.has_unresolved_dark()
+            || style.has_theme_tokens()
+            || style.has_selector_features()
+            || style.has_conditional_decls()
+            || !forced_state.is_empty();
+        if needs_dyn_eval {
+            super::text_and_controls::IssRtlPadInner::new_dynamic_user_pad(
+                padded_inner.into(),
+                u_pad,
+                rtl_pad,
+                style.clone().into_owned(),
+                forced_state.clone(),
+            )
+            .into()
+        } else {
+            super::text_and_controls::IssRtlPadInner::new_static_rtl(
+                padded_inner.into(),
+                u_pad,
+                rtl_pad,
+            )
+            .into()
+        }
+    } else {
+        padded_inner.into()
+    };
+    let raw_scroller: Element<'a, Message, Theme, Renderer> = Scrollable::new(scroll_content)
         .direction(dir)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -449,6 +519,7 @@ where
         align_x_override,
         align_y_override,
         skip_user_padding,
+        &forced_state,
     );
     IssBox::new_dynamic(
         inner_elem,
@@ -480,14 +551,22 @@ where
     Theme: container::Catalog + 'a,
     Renderer: iced::advanced::Renderer + 'a,
 {
+    let mut extra: u32 = style.shadow().map_or(0, |p| (p as u32) + 1);
+    for r in style.authored_border_radius().resolve_px_only().to_array() {
+        extra = extra.wrapping_mul(0x0100_0193) ^ r.to_bits();
+    }
+    if let Some(op) = style.opacity() {
+        extra = extra.wrapping_mul(0x0100_0193) ^ op.to_bits();
+    }
     let hint = crate::selector_ctx::IssNativeStyleHint::from_parts(
         bg_iss,
         style.resolved_border_color(None),
         bw_opt,
-        style.has_border_radius().then(|| style.resolved_border_radius()),
+        style.has_border_radius().then(|| style.authored_border_radius()),
         tc_iss,
         pad_mask,
-    );
+    )
+    .with_extra_hash(extra);
     crate::selector_box::IssNativeContainer::new(c, hint).into()
 }
 
@@ -581,30 +660,64 @@ where
         || shadow.color.a > 0.0
         || text_color.is_some();
     if has_visual {
-        let border_radius = [
-            hot.border_radius[0].unwrap_or(0.0),
-            hot.border_radius[1].unwrap_or(0.0),
-            hot.border_radius[2].unwrap_or(0.0),
-            hot.border_radius[3].unwrap_or(0.0),
-        ];
+        let border_radius = hot.authored_border_radius().resolve_px_only();
+        let bc_iss = if bw > 0.0 {
+            Some(if hot.flags.has_border_color() {
+                hot.border_color
+            } else {
+                DEFAULT_BORDER_COLOR
+            })
+        } else {
+            None
+        };
+        let rad_authored = hot.authored_border_radius();
         c = c.style(move |_theme: &Theme| {
             if current_z_pass().is_some_and(|z| z != 0) {
                 return container::Style::default();
             }
-            if crate::selector_ctx::is_suppressing_native_child_surface() {
+            if crate::selector_ctx::take_suppress_native_child_surface() {
                 return container::Style {
                     text_color,
                     ..container::Style::default()
                 };
             }
+            let (mut eff_bg, mut eff_bw, mut eff_bc, mut eff_tc, mut eff_rad) =
+                (bg, bw, border_color, text_color, border_radius);
+            if crate::selector_ctx::has_active_inherited_ops() {
+                let hint = crate::selector_ctx::IssNativeStyleHint::from_parts(
+                    bg_iss,
+                    bc_iss,
+                    bw_opt,
+                    Some(rad_authored),
+                    tc_iss,
+                    0,
+                );
+                let base = hint.to_child_base_style();
+                let (ctx, desc_ops, direct_ops) =
+                    crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                        NodeStateFlags::NONE,
+                        &[],
+                        NodeStateFlags::NONE,
+                        &[],
+                        false,
+                        0,
+                    );
+                let cascaded = crate::selector_ctx::resolve_cascaded_style(
+                    &base,
+                    &ctx,
+                    &desc_ops,
+                    &direct_ops,
+                );
+                let csref = cascaded.as_style_ref();
+                eff_bg = csref.resolved_bg(None).map(to_iced_color);
+                eff_bw = csref.effective_border_widths()[0];
+                eff_bc = resolve_border_color(&csref);
+                eff_tc = csref.resolved_text_color(None).map(to_iced_color);
+                eff_rad = csref.authored_border_radius().resolve_px_only();
+            }
             let eff_r = match current_child_clamp_radius() {
-                Some(clamped) => [
-                    border_radius[0].max(clamped[0]),
-                    border_radius[1].max(clamped[1]),
-                    border_radius[2].max(clamped[2]),
-                    border_radius[3].max(clamped[3]),
-                ],
-                None => border_radius,
+                Some(clamped) => eff_rad.max_with(clamped),
+                None => eff_rad,
             };
             let inh_op = crate::effects::current_inherited_fallback_opacity();
             let scale_a = |mut c: Color| -> Color {
@@ -613,12 +726,33 @@ where
                 }
                 c
             };
+            if let Some(pal) = crate::selector_ctx::effective_forced_colors_palette(None) {
+                let fc_bg = eff_bg
+                    .filter(|c| c.a > 0.001)
+                    .map(|_| Background::Color(scale_a(pal.canvas)));
+                let fc_border_col = if eff_bw > 0.0 && eff_bc.a > 0.001 {
+                    scale_a(pal.canvas_text)
+                } else {
+                    Color::TRANSPARENT
+                };
+                return container::Style {
+                    text_color: Some(scale_a(pal.canvas_text)),
+                    background: fc_bg,
+                    border: Border {
+                        color: fc_border_col,
+                        width: eff_bw,
+                        radius: corners_to_radius(eff_r),
+                    },
+                    shadow: Shadow::default(),
+                    snap: false,
+                };
+            }
             container::Style {
-                text_color: text_color.map(scale_a),
-                background: bg.map(|c| Background::Color(scale_a(c))),
+                text_color: eff_tc.map(scale_a),
+                background: eff_bg.map(|c| Background::Color(scale_a(c))),
                 border: Border {
-                    color: scale_a(border_color),
-                    width: bw,
+                    color: scale_a(eff_bc),
+                    width: eff_bw,
                     radius: corners_to_radius(eff_r),
                 },
                 shadow: Shadow {
@@ -628,16 +762,15 @@ where
                 snap: false,
             }
         });
-        if !content_is_layout_delegate {
-            let mut pad_mask = 0u8;
-            if hot.pad[0].is_some() { pad_mask |= 1; }
-            if hot.pad[1].is_some() { pad_mask |= 2; }
-            if hot.pad[2].is_some() { pad_mask |= 4; }
-            if hot.pad[3].is_some() { pad_mask |= 8; }
-            let fully_self_sized = hot.width.is_some() && hot.height.is_some();
-            if style.has_border_radius() || (pad_mask != 0b1111 && !fully_self_sized) {
-                return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
-            }
+    }
+    if !content_is_layout_delegate {
+        let mut pad_mask = 0u8;
+        if hot.pad[0].is_some() { pad_mask |= 1; }
+        if hot.pad[1].is_some() { pad_mask |= 2; }
+        if hot.pad[2].is_some() { pad_mask |= 4; }
+        if hot.pad[3].is_some() { pad_mask |= 8; }
+        if has_visual || pad_mask != 0 {
+            return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
         }
     }
     c.into()
@@ -700,25 +833,60 @@ where
         || shadow.color.a > 0.0
         || text_color.is_some();
     if has_visual {
-        let border_radius = style.resolved_border_radius();
+        let border_radius = style.authored_border_radius().resolve_px_only();
+        let bc_iss = (bw > 0.0).then(|| {
+            style
+                .resolved_border_color(None)
+                .unwrap_or(DEFAULT_BORDER_COLOR)
+        });
+        let rad_authored = style.authored_border_radius();
         c = c.style(move |_theme: &Theme| {
             if current_z_pass().is_some_and(|z| z != 0) {
                 return container::Style::default();
             }
-            if crate::selector_ctx::is_suppressing_native_child_surface() {
+            if crate::selector_ctx::take_suppress_native_child_surface() {
                 return container::Style {
                     text_color,
                     ..container::Style::default()
                 };
             }
+            let (mut eff_bg, mut eff_bw, mut eff_bc, mut eff_tc, mut eff_rad) =
+                (bg, bw, border_color, text_color, border_radius);
+            if crate::selector_ctx::has_active_inherited_ops() {
+                let hint = crate::selector_ctx::IssNativeStyleHint::from_parts(
+                    bg_iss,
+                    bc_iss,
+                    bw_opt,
+                    Some(rad_authored),
+                    tc_iss,
+                    0,
+                );
+                let base = hint.to_child_base_style();
+                let (ctx, desc_ops, direct_ops) =
+                    crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                        NodeStateFlags::NONE,
+                        &[],
+                        NodeStateFlags::NONE,
+                        &[],
+                        false,
+                        0,
+                    );
+                let cascaded = crate::selector_ctx::resolve_cascaded_style(
+                    &base,
+                    &ctx,
+                    &desc_ops,
+                    &direct_ops,
+                );
+                let csref = cascaded.as_style_ref();
+                eff_bg = csref.resolved_bg(None).map(to_iced_color);
+                eff_bw = csref.effective_border_widths()[0];
+                eff_bc = resolve_border_color(&csref);
+                eff_tc = csref.resolved_text_color(None).map(to_iced_color);
+                eff_rad = csref.authored_border_radius().resolve_px_only();
+            }
             let eff_r = match current_child_clamp_radius() {
-                Some(clamped) => [
-                    border_radius[0].max(clamped[0]),
-                    border_radius[1].max(clamped[1]),
-                    border_radius[2].max(clamped[2]),
-                    border_radius[3].max(clamped[3]),
-                ],
-                None => border_radius,
+                Some(clamped) => eff_rad.max_with(clamped),
+                None => eff_rad,
             };
             let inh_op = crate::effects::current_inherited_fallback_opacity();
             let scale_a = |mut c: Color| -> Color {
@@ -727,12 +895,33 @@ where
                 }
                 c
             };
+            if let Some(pal) = crate::selector_ctx::effective_forced_colors_palette(None) {
+                let fc_bg = eff_bg
+                    .filter(|c| c.a > 0.001)
+                    .map(|_| Background::Color(scale_a(pal.canvas)));
+                let fc_border_col = if eff_bw > 0.0 && eff_bc.a > 0.001 {
+                    scale_a(pal.canvas_text)
+                } else {
+                    Color::TRANSPARENT
+                };
+                return container::Style {
+                    text_color: Some(scale_a(pal.canvas_text)),
+                    background: fc_bg,
+                    border: Border {
+                        color: fc_border_col,
+                        width: eff_bw,
+                        radius: corners_to_radius(eff_r),
+                    },
+                    shadow: Shadow::default(),
+                    snap: false,
+                };
+            }
             container::Style {
-                text_color: text_color.map(scale_a),
-                background: bg.map(|c| Background::Color(scale_a(c))),
+                text_color: eff_tc.map(scale_a),
+                background: eff_bg.map(|c| Background::Color(scale_a(c))),
                 border: Border {
-                    color: scale_a(border_color),
-                    width: bw,
+                    color: scale_a(eff_bc),
+                    width: eff_bw,
                     radius: corners_to_radius(eff_r),
                 },
                 shadow: Shadow {
@@ -743,19 +932,17 @@ where
             }
         });
     }
-    // Zero-overhead M16 native `Container` fast path: only attach a compact `IssNativeContainer`
-    // surface hint for unpadded / auto-sized leaf boxes (e.g. `box_tw(txt, tw!("bg-sky-600"))`)
-    // that could be wrapped by a parent Tailwind v4 `*:*` direct-child host. Fully padded or
-    // explicitly sized boxes return raw `Container` with zero wrapper overhead.
-    if allow_surface_hint && !content_is_layout_delegate && has_visual {
+    // Attach a compact inline `Copy` `IssNativeContainer` surface/padding hint on styled or padded
+    // leaf containers so an enclosing Tailwind v4 `*:*` host resolves `!important` cascade and
+    // skips double-padding without heap allocations.
+    if allow_surface_hint && !content_is_layout_delegate {
         let hot = style.hot();
         let mut pad_mask = 0u8;
         if hot.pad[0].is_some() { pad_mask |= 1; }
         if hot.pad[1].is_some() { pad_mask |= 2; }
         if hot.pad[2].is_some() { pad_mask |= 4; }
         if hot.pad[3].is_some() { pad_mask |= 8; }
-        let fully_self_sized = hot.width.is_some() && hot.height.is_some();
-        if style.has_border_radius() || (pad_mask != 0b1111 && !fully_self_sized) {
+        if has_visual || pad_mask != 0 {
             return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
         }
     }
@@ -783,17 +970,11 @@ pub(crate) fn style_has_active_animation(style: &StyleRef<'_>) -> bool {
     if style.animation().is_some_and(is_live_animation_preset) {
         return true;
     }
-    if style
-        .variants()
-        .iter()
-        .any(|v| matches!(v.op, StyleOp::Animation(p) if is_live_animation_preset(p)))
-    {
-        return true;
-    }
-    style
-        .extended_variants()
-        .iter()
-        .any(|e| matches!(e.op, StyleOp::Animation(p) if is_live_animation_preset(p)))
+    style.decls().iter().any(|d| {
+        !d.is_base()
+            && d.theme_idx == 0
+            && matches!(d.op, StyleOp::Animation(p) if is_live_animation_preset(p))
+    })
 }
 
 /// Returns `true` if `style` configures an active CSS transition (`transition-*` other than
@@ -807,68 +988,74 @@ pub(crate) fn style_has_transition(style: &StyleRef<'_>) -> bool {
             return true;
         }
     }
-    style.variants().iter().any(|v| {
-        matches!(
-            v.op,
-            StyleOp::TransitionProperty(tp) if tp != iss_core::TransitionProperty::None
-        ) || matches!(v.op, StyleOp::TransitionDuration(ms) if ms > 0.0)
-    })
-}
-
-/// Returns `true` if `style.variants()` contains interactive state overrides that require live
-/// `IssSelectorBox` evaluation (`active:*`, `focus:*`, `disabled:*`, or `hover:*` ops outside
-/// `IssBox`'s `StateStyle` fast path such as transforms, padding, filters, or visibility).
-#[inline]
-pub(crate) fn has_dynamic_box_variants(style: &StyleRef<'_>) -> bool {
-    let vars = style.variants();
-    if vars.is_empty() {
-        return false;
-    }
-    vars.iter().any(|v| {
-        if !v.key.has_states() {
-            return false;
-        }
-        // Non-hover interactive states (`active:`, `focus:`, `focus-visible:`, `disabled:`)
-        if (v.key.0 & VariantKey::STATE_MASK & !VariantKey::HOVER.0) != 0 {
-            return true;
-        }
-        // `hover:*` ops outside `StateStyle` (e.g. `hover:scale-105`, `hover:translate-y-1`, `hover:p-4`)
-        !matches!(
-            v.op,
-            StyleOp::Bg(_)
-                | StyleOp::BgColorKeyword(_)
-                | StyleOp::TextColor(_)
-                | StyleOp::BorderColor(_)
-                | StyleOp::BorderColorKeyword(_)
-                | StyleOp::BorderWidth { .. }
-                | StyleOp::BorderWidthLogical { .. }
-                | StyleOp::BorderRadius { .. }
-                | StyleOp::BorderRadiusLogical { .. }
-                | StyleOp::RingWidth(_)
-                | StyleOp::RingColor(_)
-                | StyleOp::OutlineWidth(_)
-                | StyleOp::OutlineColor(_)
-                | StyleOp::OutlineStyle(_)
-                | StyleOp::OutlineOffset(_)
-                | StyleOp::Shadow(_)
-                | StyleOp::Opacity(_)
-                | StyleOp::Cursor(_)
-                | StyleOp::AccentColor(_)
-                | StyleOp::CaretColor(_)
-        )
+    style.decls().iter().any(|d| {
+        d.theme_idx == 0
+            && (matches!(
+                d.op,
+                StyleOp::TransitionProperty(tp) if tp != iss_core::TransitionProperty::None
+            ) || matches!(d.op, StyleOp::TransitionDuration(ms) if ms > 0.0))
     })
 }
 
 /// O(1) `TypeId` check detecting when a direct child is an [`IssBox`] (which may carry
-/// `mix-blend-*`, `backdrop-filter`, or `isolate`), so an enclosing hot-only `box_tw` routes
-/// through `IssBox` to host the backdrop group instead of a plain `iced::widget::Container`.
+/// `mix-blend-*`, `backdrop-filter`, `isolate`, or `block_auto_width`), a block-level auto-width
+/// `IssFlex` (`col_tw`), or a transparent scope wrapper (`dark_scope`, `theme_provider`, etc.),
+/// so an enclosing hot-only `box_tw` routes through `IssBox` instead of a plain native `Container`.
 #[inline]
-fn child_may_need_backdrop<Message, Theme, Renderer: iced::advanced::Renderer>(
+fn child_needs_iss_box_host<Message, Theme, Renderer: iced::advanced::Renderer>(
     el: &Element<'_, Message, Theme, Renderer>,
 ) -> bool {
     let t = el.as_widget().tag();
     t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssBoxTreeState>()
         || t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssDynamicBoxTag>()
+        || t == iced::advanced::widget::tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+        || t == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
+}
+
+/// Returns `true` when a layout-delegate style (`col_tw`, `row_tw`, `flex_tw`, `grid_tw`) carries
+/// zero outer box properties (no sizing, padding, border, background, shadow, text color, or
+/// container features), allowing the inner layout widget to be returned directly without a
+/// redundant `Container` wrapper that would strip tight parent `limits.min()` constraints.
+#[inline]
+fn is_transparent_delegate_style(style: &StyleRef<'_>) -> bool {
+    let hot = style.hot();
+    hot.width.is_none()
+        && hot.height.is_none()
+        && style.effective_max_width().is_none()
+        && hot.pad.iter().all(|p| p.is_none())
+        && hot.border_width.iter().all(|b| b.is_none())
+        && !hot.flags.has_bg()
+        && !hot.flags.has_border_color()
+        && hot.flags.shadow().is_none()
+        && !hot.flags.has_text_color()
+        && hot.flags.display() != Some(Display::Block)
+        && !style.has_conditional_decls()
+        && style.cold_motion().is_none()
+        && style.cold_interactivity().is_none()
+        && style.bg_arbitrary_image().is_none()
+        && !style.has_selector_features()
+        && !style.has_unresolved_dark()
+        && !style.has_theme_tokens()
+        && !style.has_before_or_after()
+        && !style.is_hidden()
+        && !style.is_sr_only()
+        && FeatureFlags(style.features().0 & FeatureFlags::CONTAINER_MASK)
+            .without(FeatureFlags::HAS_ALIGN_SNAP)
+            .is_none()
+        && !style_needs_iss_box_g7(style)
+        && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
+}
+
+/// Returns `true` when a layout delegate (`col_tw`, `row_tw`, `flex_tw`, `grid_tw`) relies on
+/// parent tight `limits.min()` propagation (e.g. stretched by `grid_tw`, `items-stretch`, or a
+/// definite-width `box_tw`) that native `iced::widget::Container::layout` (`&limits.loose()`)
+/// would erase.
+#[inline]
+fn delegate_needs_tight_min_propagation(style: &StyleRef<'_>) -> bool {
+    let (box_w, box_h, _) = resolve_box_lengths(style);
+    matches!(box_w, Length::Shrink)
+        || (matches!(box_h, Length::Shrink)
+            && (style.justify_content().is_some() || style.align_items().is_some()))
 }
 
 #[inline]
@@ -892,22 +1079,58 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    // Ultra-fast single-check path for plain `FeatureFlags::NONE` static boxes:
-    // skips selector checks, hidden/sr-only checks, cold layout lookups, and hover scans.
+    // Zero-wrapper path for unstyled layout delegates (`col_tw(..., tw!("gap-2.5 items-center"))`):
+    // avoids a redundant native `Container` whose `limits.loose()` would strip tight parent mins.
+    if content_is_layout_delegate
+        && forced_state.is_empty()
+        && align_x_override.is_none()
+        && align_y_override.is_none()
+        && !force_iss_box
+        && !skip_user_padding
+        && is_transparent_delegate_style(style)
+    {
+        return content;
+    }
+
+    // CSS `display: contents` pass-through for static containers: omit box wrapper/chrome/insets.
+    if style.display() == Some(Display::Contents)
+        && !style.is_hidden()
+        && !style.is_sr_only()
+        && !style.has_conditional_decls()
+        && !style.has_selector_features()
+        && !style.has_unresolved_dark()
+        && !style.has_theme_tokens()
+        && !style.has_before_or_after()
+        && forced_state.is_empty()
+    {
+        return content;
+    }
+
+    // Ultra-fast single-check path for plain `FeatureFlags::NONE` static boxes (strictly excluding
+    // unflipped `HAS_LOGICAL_PROPS`, which route through `IssBoxMode::StaticLogical` so `dir_rtl`
+    // flips live at layout/draw time without view-time TLS branching).
     // Note: multi-layer/large shadows (`shadow-lg/xl/2xl`) route through `IssBox` so they hit
     // `SHADOW_CACHE` instead of `iced_tiny_skia`'s uncached per-frame `quad.shadow` blur.
+    let has_unflipped_logical =
+        style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped();
     if style.features().is_none()
-        && style.variants().is_empty()
+        && style.display() != Some(Display::Contents)
+        && !style.has_conditional_decls()
         && style.cold_motion().is_none()
         && style.cold_interactivity().is_none()
         && style.bg_arbitrary_image().is_none()
+        && !style_needs_iss_box_g7(style)
         && forced_state.is_empty()
         && align_x_override.is_none()
         && align_y_override.is_none()
         && !force_iss_box
         && !skip_user_padding
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
-        && !child_may_need_backdrop(&content)
+        && if content_is_layout_delegate {
+            !delegate_needs_tight_min_propagation(style)
+        } else {
+            !child_needs_iss_box_host(&content)
+        }
     {
         return build_hot_native_container(content, style, content_is_layout_delegate);
     }
@@ -928,14 +1151,14 @@ where
 
     let has_pseudo = style.has_before_or_after();
     if has_pseudo
+        || style.has_conditional_decls()
         || style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || !forced_state.is_empty()
-        || has_dynamic_box_variants(style)
+        || style.has_state_variants()
         || style_has_transition(style)
         || style_has_active_animation(style)
-        || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {
         return wrap_in_dynamic_iss_box(
             content,
@@ -949,13 +1172,12 @@ where
         );
     }
 
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
 
     // Zero-overhead native Iced `Container` fast path when no custom container ISS features
-    // and no `hover:` variants are active. Checking `VariantKey::HOVER` before computing
-    // `StateStyle` keeps non-hover responsive/dark cards completely free of hover overhead.
+    // or unflipped logical properties are active.
     let container_features = FeatureFlags(style.features().0 & FeatureFlags::CONTAINER_MASK);
     let eff_features = if align_x_override.is_none() && align_y_override.is_none() {
         container_features.without(FeatureFlags::HAS_ALIGN_SNAP)
@@ -963,26 +1185,17 @@ where
         container_features
     };
 
-    let has_hover_variant = !style.variants().is_empty()
-        && style
-            .variants()
-            .iter()
-            .any(|v| v.key.contains(VariantKey::HOVER));
-
-    let hover_state = if has_hover_variant {
-        let hs = style.hover_state();
-        if hs.is_empty() { None } else { Some(hs) }
-    } else {
-        None
-    };
-
     if !force_iss_box
         && !skip_user_padding
+        && !has_unflipped_logical
         && eff_features.is_none()
-        && hover_state.is_none()
         && !style_needs_iss_box_g7(style)
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
-        && !child_may_need_backdrop(&content)
+        && if content_is_layout_delegate {
+            !delegate_needs_tight_min_propagation(style)
+        } else {
+            !child_needs_iss_box_host(&content)
+        }
     {
         return apply_native_container_fast(
             Container::new(content),
@@ -1000,7 +1213,6 @@ where
         align_x_override,
         align_y_override,
         skip_user_padding,
-        hover_state,
         content_is_layout_delegate,
     )
 }
@@ -1013,7 +1225,6 @@ fn wrap_in_iss_box<'a, Message, Theme, Renderer>(
     align_x_override: Option<alignment::Horizontal>,
     align_y_override: Option<alignment::Vertical>,
     skip_user_padding: bool,
-    hover_state: Option<StateStyle>,
     content_is_layout_delegate: bool,
 ) -> Element<'a, Message, Theme, Renderer>
 where
@@ -1030,7 +1241,6 @@ where
         align_x_override,
         align_y_override,
         skip_user_padding,
-        hover_state,
         content_is_layout_delegate,
     );
     let (inner_elem, has_wrapped_scrollable) = wrap_scrollable_if_needed(
@@ -1039,36 +1249,36 @@ where
         align_x_override,
         align_y_override,
         skip_user_padding,
+        &IssNodeState::NONE,
     );
-    IssBox::new_static(inner_elem, cfg, has_wrapped_scrollable).into()
-}
-
-pub(super) fn make_divider<'a, Message, Theme, Renderer>(
-    width: Length,
-    height: Length,
-    thickness: f32,
-    horizontal: bool,
-    color: Color,
-    style: BorderStyle,
-) -> Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: container::Catalog + 'a,
-    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    if style == BorderStyle::Solid {
-        Container::new(Space::new())
-            .width(width)
-            .height(height)
-            .style(move |_theme: &Theme| container::Style {
-                background: Some(Background::Color(color)),
-                ..Default::default()
-            })
-            .into()
-    } else {
-        crate::borders::IssDivider::new(width, height, thickness, horizontal, color, style).into()
+    if style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped() {
+        let rtl_ctx = iss_core::EvalCtx {
+            direction: Some(iss_core::IssDirection::Rtl),
+            ..iss_core::EvalCtx::default()
+        };
+        let rtl_style = iss_core::evaluate(style, &rtl_ctx);
+        let rtl_sref = rtl_style.as_style_ref();
+        let rtl_align_x = if matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
+            && resolve_box_alignment(style, false).0.is_none()
+        {
+            match rtl_sref.text_align() {
+                Some(TextAlign::Right) => Some(alignment::Horizontal::Right),
+                Some(TextAlign::Left) => Some(alignment::Horizontal::Left),
+                _ => align_x_override,
+            }
+        } else {
+            align_x_override
+        };
+        let rtl_cfg = build_iss_box_config_and_inner(
+            &rtl_sref,
+            rtl_align_x,
+            align_y_override,
+            skip_user_padding,
+            content_is_layout_delegate,
+        );
+        return IssBox::new_static_logical(inner_elem, cfg, rtl_cfg, has_wrapped_scrollable).into();
     }
+    IssBox::new_static(inner_elem, cfg, has_wrapped_scrollable).into()
 }
 
 /// Builds a complete [`IssBoxConfig`] from a resolved style (shared by [`IssBox`] and [`IssSelectorBox`]).
@@ -1077,13 +1287,12 @@ pub(crate) fn build_iss_box_config_and_inner(
     align_x_override: Option<alignment::Horizontal>,
     align_y_override: Option<alignment::Vertical>,
     skip_user_padding: bool,
-    hover_state: Option<StateStyle>,
     content_is_layout_delegate: bool,
 ) -> IssBoxConfig {
     let extra = content_box_extra(style);
     let (width, height, needs_sized) = resolve_box_lengths(style);
     let border_widths = style.effective_border_widths();
-    let border_radius = style.resolved_border_radius();
+    let border_radius = style.authored_border_radius();
     let has_radius = style.has_border_radius();
     let max_width = match style.effective_max_width() {
         Some(IssLength::Px(mw)) => mw + extra.width,
@@ -1158,24 +1367,19 @@ pub(crate) fn build_iss_box_config_and_inner(
     let ring_width = style.ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
     let ring_inset = style.ring_inset();
     let ring_color = if ring_width > 0.0 {
-        let base_rc = style.ring_color().unwrap_or_else(|| {
-            if style.ring_color_keyword() == Some(BorderColorKeyword::Current) {
-                style.text_color().unwrap_or(DEFAULT_RING_COLOR)
-            } else {
-                DEFAULT_RING_COLOR
-            }
-        });
-        to_iced_color(base_rc)
+        if style.ring_color_keyword().is_some() {
+            None
+        } else {
+            style.ring_color().map(to_iced_color)
+        }
     } else {
-        Color::TRANSPARENT
+        Some(Color::TRANSPARENT)
     };
     let inset_ring_width = style.inset_ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
     let inset_ring_color = if inset_ring_width > 0.0 {
         match style.inset_ring_color() {
             Some(ShadowColor::Color(c)) => Some(to_iced_color(c)),
-            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) | None => {
-                style.text_color().map(to_iced_color)
-            }
+            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) | None => None,
         }
     } else {
         Some(Color::TRANSPARENT)
@@ -1184,30 +1388,47 @@ pub(crate) fn build_iss_box_config_and_inner(
     let flex_grid = if has_flex_grid {
         build_flex_grid_meta(style)
     } else {
-        FlexGridItemMeta::default()
+        FlexGridItemMeta {
+            has_explicit_width: matches!(style.effective_width(), Some(l) if !matches!(l, IssLength::Auto)),
+            has_explicit_height: matches!(style.effective_height(), Some(l) if !matches!(l, IssLength::Auto)),
+            ..FlexGridItemMeta::default()
+        }
     };
     let border_style = style.border_style().unwrap_or(BorderStyle::Solid);
     let border_colors = if border_widths.iter().any(|&w| w > 0.0)
         && !matches!(border_style, BorderStyle::None | BorderStyle::Hidden)
     {
-        let fallback = style.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+        let fallback = if style.border_color_keyword().is_some() {
+            None
+        } else {
+            style.border_color().map(to_iced_color)
+        };
         let sides = style.border_side_colors();
+        let side_kws = style.border_side_color_keywords();
+        let resolve_side = |idx: usize| {
+            if let Some(c) = sides[idx] {
+                Some(to_iced_color(c))
+            } else if side_kws[idx].is_some() {
+                None
+            } else {
+                fallback
+            }
+        };
         [
-            to_iced_color(sides[0].unwrap_or(fallback)),
-            to_iced_color(sides[1].unwrap_or(fallback)),
-            to_iced_color(sides[2].unwrap_or(fallback)),
-            to_iced_color(sides[3].unwrap_or(fallback)),
+            resolve_side(0),
+            resolve_side(1),
+            resolve_side(2),
+            resolve_side(3),
         ]
     } else {
-        [Color::TRANSPARENT; 4]
+        [Some(Color::TRANSPARENT); 4]
     };
-    let outline = style.resolved_outline().map(|(ow, ost, ocol, ooff)| {
-        let raw_col = match style.outline_color() {
-            Some(OutlineColor::Color(c)) => c,
-            Some(OutlineColor::Current) => style.text_color().unwrap_or(ocol),
-            _ => style.text_color().unwrap_or(ocol),
+    let outline = style.resolved_outline().map(|(ow, ost, _ocol, ooff)| {
+        let opt_col = match style.outline_color() {
+            Some(OutlineColor::Color(c)) => Some(to_iced_color(c)),
+            Some(OutlineColor::Current | OutlineColor::Inherit) | None => None,
         };
-        (ow, ost, to_iced_color(raw_col), ooff)
+        (ow, ost, opt_col, ooff)
     });
     let cold_bg = style.cold_bg().copied();
     let cold_effects = style.cold_effects().copied();
@@ -1216,6 +1437,7 @@ pub(crate) fn build_iss_box_config_and_inner(
     let transform_arbitrary = style.transform_arbitrary().map(str::to_owned);
     let opacity = style.opacity().unwrap_or(1.0);
     let raw_bg = style.bg().map(to_iced_color);
+    let bg_is_current = raw_bg.is_none() && style.bg_color_keyword().is_some();
     let raw_text_color = style.text_color().map(to_iced_color);
     let raw_shadow = style
         .shadow()
@@ -1239,7 +1461,16 @@ pub(crate) fn build_iss_box_config_and_inner(
         align_x: align_x_override,
         align_y: align_y_override,
         content_is_layout_delegate,
+        is_explicit_row_flex: matches!(
+            style.flex_direction(),
+            Some(FlexDirection::Row | FlexDirection::RowReverse)
+        ) || (matches!(style.display(), Some(Display::Flex | Display::InlineFlex))
+            && !matches!(
+                style.flex_direction(),
+                Some(FlexDirection::Col | FlexDirection::ColReverse)
+            )),
         background: raw_bg,
+        bg_is_current,
         cold_bg,
         cold_effects,
         cold_filters,
@@ -1285,6 +1516,8 @@ pub(crate) fn build_iss_box_config_and_inner(
         inset_ring_width,
         inset_ring_color,
         visibility: style.visibility().unwrap_or(Visibility::Visible),
+        sr_only: style.is_sr_only(),
+        is_contents: style.display() == Some(Display::Contents),
         margin,
         has_margin: style.has_margin(),
         margin_auto_mask: style.margin_auto_mask(),
@@ -1304,8 +1537,6 @@ pub(crate) fn build_iss_box_config_and_inner(
             transform_arbitrary,
             style.bg_arbitrary_image().map(str::to_owned),
             style.cursor_custom().map(str::to_owned),
-            hover_state.and_then(|hs| hs.cursor),
-            hover_state,
         ),
         meta: IssItemMeta {
             has_position,
@@ -1343,7 +1574,32 @@ pub(crate) fn build_iss_box_config_and_inner(
                     sm[3].unwrap_or(0.0),
                 ]
             },
+            block_auto_width: false,
+            is_sr_only: style.is_sr_only(),
         },
+    }
+}
+
+#[inline]
+fn wrap_inert_space_if_needed<'a, T, Message, Theme, Renderer>(
+    content: T,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    T: Into<Element<'a, Message, Theme, Renderer>>,
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let is_space = std::mem::size_of::<T>() == std::mem::size_of::<iced::widget::Space>()
+        && std::any::type_name::<T>() == std::any::type_name::<iced::widget::Space>();
+    let el = content.into();
+    if is_space
+        && el.as_widget().tag() == iced::advanced::widget::tree::Tag::stateless()
+        && el.as_widget().children().is_empty()
+    {
+        crate::selector_box::IssInertSpace::new(el).into()
+    } else {
+        el
     }
 }
 
@@ -1364,14 +1620,16 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    let content_el = content.into();
+    let content_el = wrap_inert_space_if_needed(content);
     if style.features().is_none()
-        && style.variants().is_empty()
+        && style.display() != Some(Display::Contents)
+        && !style.has_conditional_decls()
         && style.cold_motion().is_none()
         && style.cold_interactivity().is_none()
         && style.bg_arbitrary_image().is_none()
+        && !style_needs_iss_box_g7(&style)
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
-        && !child_may_need_backdrop(&content_el)
+        && !child_needs_iss_box_host(&content_el)
     {
         return build_hot_native_container(content_el, &style, false);
     }
@@ -1396,15 +1654,17 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    let content_el = content.into();
+    let content_el = wrap_inert_space_if_needed(content);
     if style.features().is_none()
-        && style.variants().is_empty()
+        && style.display() != Some(Display::Contents)
+        && !style.has_conditional_decls()
         && style.cold_motion().is_none()
         && style.cold_interactivity().is_none()
         && style.bg_arbitrary_image().is_none()
+        && !style_needs_iss_box_g7(&style)
         && state.is_empty()
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
-        && !child_may_need_backdrop(&content_el)
+        && !child_needs_iss_box_host(&content_el)
     {
         return build_hot_native_container(content_el, &style, false);
     }

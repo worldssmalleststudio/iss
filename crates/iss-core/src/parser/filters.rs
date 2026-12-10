@@ -41,11 +41,13 @@ pub(super) fn parse_css_nonneg_px(s: &str) -> Option<f32> {
     }
     if let Some(rem_str) = s.strip_suffix("rem") {
         let v: f32 = rem_str.trim().parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(px);
     }
     if let Some(em_str) = s.strip_suffix("em") {
         let v: f32 = em_str.trim().parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(px);
     }
     None
 }
@@ -83,15 +85,18 @@ pub(super) fn parse_filter_angle_deg(s: &str) -> Option<f32> {
     }
     if let Some(turn_str) = s.strip_suffix("turn") {
         let v: f32 = turn_str.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 360.0);
+        let deg = v * 360.0;
+        return deg.is_finite().then_some(deg);
     }
     if let Some(grad_str) = s.strip_suffix("grad") {
         let v: f32 = grad_str.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 0.9);
+        let deg = v * 0.9;
+        return deg.is_finite().then_some(deg);
     }
     if let Some(rad_str) = s.strip_suffix("rad") {
         let v: f32 = rad_str.trim().parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
+        let deg = v.to_degrees();
+        return deg.is_finite().then_some(deg);
     }
     None
 }
@@ -229,7 +234,7 @@ fn try_parse_arbitrary_filter_ops(inner: &str, is_backdrop: bool) -> Option<Vec<
     let mut ops = Vec::with_capacity(parts.len());
     for part in parts {
         let lp = part.find('(')?;
-        if !part.ends_with(')') {
+        if !part.ends_with(')') || lp + 1 >= part.len() {
             return None;
         }
         let name = part[..lp].trim();

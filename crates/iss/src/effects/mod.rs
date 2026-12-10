@@ -8,14 +8,18 @@
 mod blend;
 mod compositor;
 mod masks;
+#[cfg(any(feature = "wgpu", feature = "tiny-skia", test))]
+mod pixel_rect;
 mod shadows;
 mod text_shadow;
 
 pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+pub(crate) use pixel_rect::PixelRect;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
-    active_backdrop_flush_key, downcast_skia_mut, hash_skia_layers, with_active_backdrop,
-    with_overlay_skia_backdrop, OffscreenBuffer,
+    active_backdrop_flush_key, clear_active_backdrop_rounded, downcast_skia_mut, hash_skia_layers,
+    with_active_backdrop, with_overlay_skia_backdrop, OffscreenBuffer,
 };
 #[cfg(feature = "wgpu")]
 pub(crate) use compositor::current_overlay_confirmed_device_epoch;
@@ -23,10 +27,11 @@ pub(crate) use compositor::current_overlay_confirmed_device_epoch;
 pub(crate) use compositor::{current_overlay_draw_bounds, flush_active_backdrop};
 pub(crate) use compositor::{
     current_inherited_fallback_opacity, draw_subtree_rounded_clip,
-    draw_subtree_with_opacity_and_mask, draw_with_mix_blend, has_active_backdrop,
-    is_in_overlay_draw, run_backdrop_group_clipped, FallbackOpacityGuard, OverlayDrawGuard,
-    RenderScaleGuard,
+    draw_subtree_with_opacity_and_mask_with_pad,
+    draw_with_mix_blend, has_active_backdrop, is_in_overlay_draw, run_backdrop_group_clipped,
+    FallbackOpacityGuard, OverlayDrawGuard, RenderScaleGuard,
 };
+pub(crate) use crate::filters::decorations_outer_bleed_pad;
 pub use compositor::{current_render_scale, with_fallback_opacity_mode, with_render_scale};
 #[cfg(feature = "wgpu")]
 pub(crate) use masks::cached_gpu_mask_r8;

@@ -18,16 +18,16 @@ fn state_style_partial_corner_radius_and_border_width_inheritance() {
     // Partial corner override on hover must inherit all untouched base corners.
     let s = parse_classes("rounded-xl hover:rounded-tl-none active:rounded-br-sm").unwrap();
     let sr = s.as_style_ref();
-    let base_r = sr.resolved_border_radius();
-    assert_eq!(base_r, [12.0, 12.0, 12.0, 12.0]);
+    let base_r = sr.authored_border_radius();
+    assert_eq!(base_r.as_authored_raw(), [12.0, 12.0, 12.0, 12.0]);
 
     let hover = sr.hover_state();
-    assert_eq!(hover.resolve_border_radius(base_r), [0.0, 12.0, 12.0, 12.0]);
+    assert_eq!(hover.resolve_border_radius(base_r).as_authored_raw(), [0.0, 12.0, 12.0, 12.0]);
 
     let active = sr.active_state();
     let merged = hover.merge(&active);
     // Tailwind v4: `rounded-sm` = 0.25rem = 4px, `rounded-xl` = 0.75rem = 12px.
-    assert_eq!(merged.resolve_border_radius(base_r), [0.0, 12.0, 4.0, 12.0]);
+    assert_eq!(merged.resolve_border_radius(base_r).as_authored_raw(), [0.0, 12.0, 4.0, 12.0]);
 
     // Partial side border-width override must inherit untouched base sides.
     let sb = parse_classes("border-2 hover:border-b-4").unwrap();
@@ -62,7 +62,7 @@ fn strip_control_surface_for_outer_preserves_radius_and_strips_all_surface_varia
     assert_eq!(oref.resolved_padding(), [0.0; 4]);
 
     // `border_radius` MUST be preserved so outer outline/ring/backdrop-blur match rounded corners.
-    assert_eq!(oref.resolved_border_radius(), [12.0; 4]);
+    assert_eq!(oref.authored_border_radius().as_authored_raw(), [12.0; 4]);
 
     // ALL variant surface ops (`hover:bg-*`, `active:bg-*`, `hover:border-*`, `hover:shadow-*`,
     // `disabled:opacity-*`) MUST be stripped from outer so it NEVER paints a ghost square quad.
@@ -90,7 +90,7 @@ fn strip_control_surface_for_outer_preserves_radius_and_strips_all_surface_varia
     .unwrap();
     let outer_themed = strip_control_surface_for_outer(&themed.as_style_ref(), false);
     let ot = outer_themed.as_style_ref();
-    assert_eq!(ot.resolved_border_radius(), [9999.0; 4]);
+    assert_eq!(ot.authored_border_radius().as_authored_raw(), [9999.0; 4]);
     assert!(ot.selector_markers().is_group);
     assert!(ot.extended_variants().is_empty());
     assert!(ot.variants().is_empty());
@@ -105,7 +105,7 @@ fn strip_control_surface_for_outer_preserves_radius_and_strips_all_surface_varia
     assert_eq!(outer_cb.as_style_ref().resolved_padding(), [8.0; 4]);
     assert_eq!(outer_cb.as_style_ref().bg(), None);
     assert_eq!(outer_cb.as_style_ref().hover_state().bg, None);
-    assert_eq!(outer_cb.as_style_ref().resolved_border_radius(), [8.0; 4]);
+    assert_eq!(outer_cb.as_style_ref().authored_border_radius().as_authored_raw(), [8.0; 4]);
 }
 
 #[test]

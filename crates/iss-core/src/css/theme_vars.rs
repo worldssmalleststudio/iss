@@ -2,16 +2,19 @@
 //! (`var(--token)`, `var(--token, fallback)`, and `color-mix(in oklab, var(--token) <pct>%, transparent)`).
 
 use crate::style::{
-    BgImageKind, BorderStyle, ColdBackground, StyleRef, ThemeVarBinding, ThemeVarTarget,
-    VariantKey,
+    BgImageKind, BorderStyle, ColdBackground, StyleRef, ThemeVarPayload, ThemeVarTarget,
 };
 use super::{fmt_bg_coord, fmt_border_style, fmt_num};
 
-pub(super) fn base_theme_bindings<'a>(style: &'a StyleRef<'a>) -> impl Iterator<Item = &'a ThemeVarBinding> {
+pub(super) fn base_theme_bindings<'a>(
+    style: &'a StyleRef<'a>,
+) -> impl Iterator<Item = &'a ThemeVarPayload> {
+    let themes = style.theme_vars();
     style
-        .theme_bindings()
+        .non_pseudo_decls()
         .iter()
-        .filter(|b| b.key == VariantKey::BASE && b.chain.is_empty())
+        .filter(|d| d.is_base() && d.theme_idx != 0)
+        .filter_map(move |d| themes.get((d.theme_idx - 1) as usize))
 }
 
 pub(super) fn has_base_binding(style: &StyleRef<'_>, target: ThemeVarTarget) -> bool {
@@ -25,7 +28,7 @@ pub(super) fn last_base_binding_expr(
     base_theme_bindings(style)
         .filter(|b| b.target == target)
         .last()
-        .map(ThemeVarBinding::to_css_expr)
+        .map(ThemeVarPayload::to_css_expr)
 }
 
 /// Emits a `background-image` gradient string substituting any live `from-(--*)` / `via-(--*)` /
@@ -126,146 +129,477 @@ pub(super) fn fmt_gradient_with_theme_vars(
     }
 }
 
+/// Returns the bitmask of `target` overridden by a later base concrete `StyleOp`
+/// (`0xFF` for scalar targets, or side/corner bitmask for masked targets).
+fn concrete_op_override_mask(op: crate::style::StyleOp, target: ThemeVarTarget) -> u8 {
+    use crate::style::{StyleOp, TextStrSlot};
+    match target {
+        ThemeVarTarget::Bg => match op {
+            StyleOp::Bg(_) | StyleOp::BgColorKeyword(_) => 0xFF,
+            _ => 0,
+        },
+        ThemeVarTarget::TextColor => match op {
+            StyleOp::TextColor(_) | StyleOp::TextColorKeyword(_) => 0xFF,
+            _ => 0,
+        },
+        ThemeVarTarget::BorderColor => match op {
+            StyleOp::BorderColor(_) | StyleOp::BorderColorKeyword(_) => 0xFF,
+            _ => 0,
+        },
+        ThemeVarTarget::BorderSideColor => match op {
+            StyleOp::BorderColor(_) | StyleOp::BorderColorKeyword(_) => 0x0F,
+            StyleOp::BorderSideColor { mask, .. }
+            | StyleOp::BorderSideColorKeyword { mask, .. } => mask & 0x0F,
+            _ => 0,
+        },
+        ThemeVarTarget::BorderSideColorLogical => match op {
+            StyleOp::BorderSideColorLogical { mask, .. }
+            | StyleOp::BorderSideColorKeywordLogical { mask, .. } => mask & 0b11,
+            _ => 0,
+        },
+        ThemeVarTarget::OutlineColor => u8::from(matches!(op, StyleOp::OutlineColor(_))) * 0xFF,
+        ThemeVarTarget::RingColor => {
+            u8::from(matches!(op, StyleOp::RingColor(_) | StyleOp::RingColorKeyword(_))) * 0xFF
+        }
+        ThemeVarTarget::InsetRingColor => u8::from(matches!(op, StyleOp::InsetRingColor(_))) * 0xFF,
+        ThemeVarTarget::DecorationColor => {
+            u8::from(matches!(op, StyleOp::TextDecorationColor(_))) * 0xFF
+        }
+        ThemeVarTarget::ShadowColor => u8::from(matches!(op, StyleOp::ShadowColor(_))) * 0xFF,
+        ThemeVarTarget::InsetShadowColor => {
+            u8::from(matches!(op, StyleOp::InsetShadowColor(_))) * 0xFF
+        }
+        ThemeVarTarget::TextShadowColor => {
+            u8::from(matches!(op, StyleOp::TextShadowColor(_))) * 0xFF
+        }
+        ThemeVarTarget::DropShadowColor => {
+            u8::from(matches!(op, StyleOp::FilterDropShadowColor(_))) * 0xFF
+        }
+        ThemeVarTarget::SvgFill => u8::from(matches!(op, StyleOp::SvgFill(_))) * 0xFF,
+        ThemeVarTarget::SvgStroke => u8::from(matches!(op, StyleOp::SvgStroke(_))) * 0xFF,
+        ThemeVarTarget::AccentColor => u8::from(matches!(
+            op,
+            StyleOp::AccentColor(_) | StyleOp::TextStrReset(TextStrSlot::AccentColorCustom)
+        )) * 0xFF,
+        ThemeVarTarget::CaretColor => u8::from(matches!(
+            op,
+            StyleOp::CaretColor(_) | StyleOp::TextStrReset(TextStrSlot::CaretColorCustom)
+        )) * 0xFF,
+        ThemeVarTarget::ScrollbarThumb => u8::from(matches!(op, StyleOp::ScrollbarThumb(_))) * 0xFF,
+        ThemeVarTarget::ScrollbarTrack => u8::from(matches!(op, StyleOp::ScrollbarTrack(_))) * 0xFF,
+        ThemeVarTarget::DivideColor => u8::from(matches!(
+            op,
+            StyleOp::DivideColor(_) | StyleOp::DivideColorKeyword(_)
+        )) * 0xFF,
+        ThemeVarTarget::Pad => match op {
+            StyleOp::Pad { mask, .. } => mask & 0x0F,
+            _ => 0,
+        },
+        ThemeVarTarget::PadLogical => match op {
+            StyleOp::PadLogical { mask, .. } => mask & 0b11,
+            _ => 0,
+        },
+        ThemeVarTarget::Margin => match op {
+            StyleOp::Margin { mask, .. } | StyleOp::MarginAuto(mask) => mask & 0x0F,
+            StyleOp::MarginXAuto => 0b1010,
+            _ => 0,
+        },
+        ThemeVarTarget::MarginLogical => match op {
+            StyleOp::MarginLogical { mask, .. } | StyleOp::MarginAutoLogical(mask) => mask & 0b11,
+            _ => 0,
+        },
+        ThemeVarTarget::Gap => match op {
+            StyleOp::Gap { mask, .. } => mask & 0b11,
+            _ => 0,
+        },
+        ThemeVarTarget::Width => u8::from(matches!(op, StyleOp::Width(_))) * 0xFF,
+        ThemeVarTarget::Height => u8::from(matches!(op, StyleOp::Height(_))) * 0xFF,
+        ThemeVarTarget::MinWidth => u8::from(matches!(op, StyleOp::MinWidth(_))) * 0xFF,
+        ThemeVarTarget::MaxWidth => u8::from(matches!(op, StyleOp::MaxWidth(_))) * 0xFF,
+        ThemeVarTarget::MinHeight => u8::from(matches!(op, StyleOp::MinHeight(_))) * 0xFF,
+        ThemeVarTarget::MaxHeight => u8::from(matches!(op, StyleOp::MaxHeight(_))) * 0xFF,
+        ThemeVarTarget::InlineSize => u8::from(matches!(op, StyleOp::InlineSize(_))) * 0xFF,
+        ThemeVarTarget::MinInlineSize => u8::from(matches!(op, StyleOp::MinInlineSize(_))) * 0xFF,
+        ThemeVarTarget::MaxInlineSize => u8::from(matches!(op, StyleOp::MaxInlineSize(_))) * 0xFF,
+        ThemeVarTarget::BlockSize => u8::from(matches!(op, StyleOp::BlockSize(_))) * 0xFF,
+        ThemeVarTarget::MinBlockSize => u8::from(matches!(op, StyleOp::MinBlockSize(_))) * 0xFF,
+        ThemeVarTarget::MaxBlockSize => u8::from(matches!(op, StyleOp::MaxBlockSize(_))) * 0xFF,
+        ThemeVarTarget::BorderRadius => match op {
+            StyleOp::BorderRadius { mask, .. } => mask & 0x0F,
+            _ => 0,
+        },
+        ThemeVarTarget::BorderRadiusLogical => match op {
+            StyleOp::BorderRadiusLogical { mask, .. } => mask & 0x0F,
+            _ => 0,
+        },
+        ThemeVarTarget::BorderWidth => match op {
+            StyleOp::BorderWidth { mask, .. } => mask & 0x0F,
+            _ => 0,
+        },
+        ThemeVarTarget::BorderWidthLogical => match op {
+            StyleOp::BorderWidthLogical { mask, .. } => mask & 0b11,
+            _ => 0,
+        },
+        ThemeVarTarget::FontFamily => u8::from(matches!(
+            op,
+            StyleOp::FontFamily(_) | StyleOp::TextStrReset(TextStrSlot::FontFamilyCustom)
+        )) * 0xFF,
+        ThemeVarTarget::FontSize => u8::from(matches!(op, StyleOp::FontSize { .. })) * 0xFF,
+        ThemeVarTarget::LineHeight => u8::from(matches!(op, StyleOp::LineHeight(_))) * 0xFF,
+        ThemeVarTarget::LetterSpacing => u8::from(matches!(op, StyleOp::LetterSpacing(_))) * 0xFF,
+        ThemeVarTarget::BoxShadow => {
+            u8::from(matches!(op, StyleOp::Shadow(_) | StyleOp::ShadowCustom(_))) * 0xFF
+        }
+        ThemeVarTarget::TransitionTiming => u8::from(matches!(
+            op,
+            StyleOp::TransitionTiming(_) | StyleOp::TextStrReset(TextStrSlot::EaseCustom)
+        )) * 0xFF,
+        ThemeVarTarget::BgFromColor | ThemeVarTarget::BgViaColor | ThemeVarTarget::BgToColor => 0,
+    }
+}
+
+/// Returns the bitmask of `target` overridden by a later base `ThemeVarPayload`.
+fn theme_var_override_mask(later: &ThemeVarPayload, target: ThemeVarTarget) -> u8 {
+    if later.target == target {
+        return match target {
+            ThemeVarTarget::Pad
+            | ThemeVarTarget::Margin
+            | ThemeVarTarget::BorderRadius
+            | ThemeVarTarget::BorderRadiusLogical
+            | ThemeVarTarget::BorderWidth
+            | ThemeVarTarget::BorderSideColor => later.mask & 0x0F,
+            ThemeVarTarget::PadLogical
+            | ThemeVarTarget::MarginLogical
+            | ThemeVarTarget::Gap
+            | ThemeVarTarget::BorderWidthLogical
+            | ThemeVarTarget::BorderSideColorLogical => later.mask & 0b11,
+            _ => 0xFF,
+        };
+    }
+    match (later.target, target) {
+        (ThemeVarTarget::BorderColor, ThemeVarTarget::BorderSideColor) => 0x0F,
+        (ThemeVarTarget::BorderColor, ThemeVarTarget::BorderSideColorLogical) => 0b11,
+        (ThemeVarTarget::Pad, ThemeVarTarget::PadLogical)
+            if (later.mask & 0b1010) == 0b1010 =>
+        {
+            0b11
+        }
+        (ThemeVarTarget::Margin, ThemeVarTarget::MarginLogical)
+            if (later.mask & 0b1010) == 0b1010 =>
+        {
+            0b11
+        }
+        (ThemeVarTarget::BorderWidth, ThemeVarTarget::BorderWidthLogical)
+            if (later.mask & 0b1010) == 0b1010 =>
+        {
+            0b11
+        }
+        (ThemeVarTarget::BorderRadius, ThemeVarTarget::BorderRadiusLogical)
+            if (later.mask & 0x0F) == 0x0F =>
+        {
+            0x0F
+        }
+        _ => 0,
+    }
+}
+
+/// Returns `true` when `later_op` is a concrete logical longhand of physical `target`,
+/// meaning the physical `ThemeVar` shorthand must be placed BEFORE that logical property in CSS
+/// rather than appended after it.
+fn is_later_logical_op_for(later_op: crate::style::StyleOp, target: ThemeVarTarget) -> bool {
+    use crate::style::StyleOp;
+    match target {
+        ThemeVarTarget::Pad => matches!(later_op, StyleOp::PadLogical { .. }),
+        ThemeVarTarget::Margin => {
+            matches!(later_op, StyleOp::MarginLogical { .. } | StyleOp::MarginAutoLogical(_))
+        }
+        ThemeVarTarget::BorderWidth => matches!(later_op, StyleOp::BorderWidthLogical { .. }),
+        ThemeVarTarget::BorderRadius => matches!(later_op, StyleOp::BorderRadiusLogical { .. }),
+        ThemeVarTarget::BorderColor | ThemeVarTarget::BorderSideColor => matches!(
+            later_op,
+            StyleOp::BorderSideColorLogical { .. } | StyleOp::BorderSideColorKeywordLogical { .. }
+        ),
+        _ => false,
+    }
+}
+
+fn logical_css_prop_matches_target(decl: &str, target: ThemeVarTarget) -> bool {
+    let prop = decl.split(':').next().unwrap_or("").trim();
+    match target {
+        ThemeVarTarget::Pad => matches!(prop, "padding-inline-start" | "padding-inline-end"),
+        ThemeVarTarget::Margin => matches!(prop, "margin-inline-start" | "margin-inline-end"),
+        ThemeVarTarget::BorderWidth => {
+            matches!(prop, "border-inline-start-width" | "border-inline-end-width")
+        }
+        ThemeVarTarget::BorderRadius => matches!(
+            prop,
+            "border-start-start-radius"
+                | "border-start-end-radius"
+                | "border-end-end-radius"
+                | "border-end-start-radius"
+        ),
+        ThemeVarTarget::BorderColor | ThemeVarTarget::BorderSideColor => {
+            matches!(prop, "border-inline-start-color" | "border-inline-end-color")
+        }
+        _ => false,
+    }
+}
+
+fn dead_prior_physical_prop(decl: &str, target: ThemeVarTarget, keep_mask: u8) -> bool {
+    let prop = decl.split(':').next().unwrap_or("").trim();
+    match target {
+        ThemeVarTarget::Pad => match prop {
+            "padding" => keep_mask == 0,
+            "padding-top" => (keep_mask & 1) == 0,
+            "padding-right" => (keep_mask & 2) == 0,
+            "padding-bottom" => (keep_mask & 4) == 0,
+            "padding-left" => (keep_mask & 8) == 0,
+            _ => false,
+        },
+        ThemeVarTarget::Margin => match prop {
+            "margin" => keep_mask == 0,
+            "margin-top" => (keep_mask & 1) == 0,
+            "margin-right" => (keep_mask & 2) == 0,
+            "margin-bottom" => (keep_mask & 4) == 0,
+            "margin-left" => (keep_mask & 8) == 0,
+            _ => false,
+        },
+        ThemeVarTarget::BorderWidth => match prop {
+            "border-width" => keep_mask == 0,
+            "border-top-width" => (keep_mask & 1) == 0,
+            "border-right-width" => (keep_mask & 2) == 0,
+            "border-bottom-width" => (keep_mask & 4) == 0,
+            "border-left-width" => (keep_mask & 8) == 0,
+            _ => false,
+        },
+        ThemeVarTarget::BorderRadius => match prop {
+            "border-radius" => keep_mask == 0,
+            "border-top-left-radius" => (keep_mask & 1) == 0,
+            "border-top-right-radius" => (keep_mask & 2) == 0,
+            "border-bottom-right-radius" => (keep_mask & 4) == 0,
+            "border-bottom-left-radius" => (keep_mask & 8) == 0,
+            _ => false,
+        },
+        ThemeVarTarget::BorderColor => matches!(
+            prop,
+            "border-color"
+                | "border-top-color"
+                | "border-right-color"
+                | "border-bottom-color"
+                | "border-left-color"
+        ),
+        _ => false,
+    }
+}
+
 impl<'a> StyleRef<'a> {
-    /// Emits CSS declarations for all unconditional base [`ThemeVarBinding`] entries.
+    /// Emits CSS declarations for all active unconditional base [`ThemeVarBinding`] entries,
+    /// suppressing any binding (or masked side) overridden by a later base concrete [`StyleOp`]
+    /// or later base [`ThemeVarPayload`] in canonical [`CascadeKey`] order.
     pub(super) fn emit_theme_var_css(&self, decls: &mut Vec<String>) {
         if !self.has_theme_tokens() {
             return;
         }
-        let mut emitted_border_style = self.has_any_border_width_set() || self.border_style().is_some();
-        for b in base_theme_bindings(self) {
+        let non_pseudo = self.non_pseudo_decls();
+        let themes = self.theme_vars();
+        let mut emitted_border_style =
+            self.has_any_border_width_set() || self.border_style().is_some();
+        for (idx, d) in non_pseudo.iter().enumerate() {
+            if !d.is_base() || d.theme_idx == 0 {
+                continue;
+            }
+            let Some(orig_b) = themes.get((d.theme_idx - 1) as usize).copied() else {
+                continue;
+            };
+            let mut b = orig_b;
+            let mut covered: u8 = 0;
+            let mut has_later_logical = false;
+            for later in &non_pseudo[(idx + 1)..] {
+                if !later.is_base() {
+                    continue;
+                }
+                if later.is_theme_var() {
+                    if let Some(lb) = themes.get((later.theme_idx - 1) as usize) {
+                        covered |= theme_var_override_mask(lb, b.target);
+                    }
+                } else {
+                    covered |= concrete_op_override_mask(later.op, b.target);
+                    if is_later_logical_op_for(later.op, b.target) {
+                        has_later_logical = true;
+                    }
+                }
+            }
+            let is_masked = matches!(
+                b.target,
+                ThemeVarTarget::Pad
+                    | ThemeVarTarget::PadLogical
+                    | ThemeVarTarget::Margin
+                    | ThemeVarTarget::MarginLogical
+                    | ThemeVarTarget::Gap
+                    | ThemeVarTarget::BorderRadius
+                    | ThemeVarTarget::BorderRadiusLogical
+                    | ThemeVarTarget::BorderWidth
+                    | ThemeVarTarget::BorderWidthLogical
+                    | ThemeVarTarget::BorderSideColor
+                    | ThemeVarTarget::BorderSideColorLogical
+            );
+            if is_masked {
+                b.mask &= !covered;
+                if b.mask == 0 {
+                    continue;
+                }
+            } else if covered != 0 {
+                continue;
+            }
             let expr = b.to_css_expr();
+            let mut emitted: Vec<String> = Vec::with_capacity(4);
             match b.target {
-                ThemeVarTarget::Bg => decls.push(format!("background-color: {expr}")),
-                ThemeVarTarget::TextColor => decls.push(format!("color: {expr}")),
-                ThemeVarTarget::BorderColor => decls.push(format!("border-color: {expr}")),
+                ThemeVarTarget::Bg => emitted.push(format!("background-color: {expr}")),
+                ThemeVarTarget::TextColor => emitted.push(format!("color: {expr}")),
+                ThemeVarTarget::BorderColor => emitted.push(format!("border-color: {expr}")),
                 ThemeVarTarget::BorderSideColor => {
-                    if (b.mask & 1) != 0 { decls.push(format!("border-top-color: {expr}")); }
-                    if (b.mask & 2) != 0 { decls.push(format!("border-right-color: {expr}")); }
-                    if (b.mask & 4) != 0 { decls.push(format!("border-bottom-color: {expr}")); }
-                    if (b.mask & 8) != 0 { decls.push(format!("border-left-color: {expr}")); }
+                    if (b.mask & 1) != 0 { emitted.push(format!("border-top-color: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("border-right-color: {expr}")); }
+                    if (b.mask & 4) != 0 { emitted.push(format!("border-bottom-color: {expr}")); }
+                    if (b.mask & 8) != 0 { emitted.push(format!("border-left-color: {expr}")); }
                 }
                 ThemeVarTarget::BorderSideColorLogical => {
-                    if (b.mask & 1) != 0 { decls.push(format!("border-inline-start-color: {expr}")); }
-                    if (b.mask & 2) != 0 { decls.push(format!("border-inline-end-color: {expr}")); }
+                    if (b.mask & 1) != 0 { emitted.push(format!("border-inline-start-color: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("border-inline-end-color: {expr}")); }
                 }
-                ThemeVarTarget::OutlineColor => decls.push(format!("outline-color: {expr}")),
-                ThemeVarTarget::RingColor => decls.push(format!("--tw-ring-color: {expr}")),
-                ThemeVarTarget::InsetRingColor => decls.push(format!("--tw-inset-ring-color: {expr}")),
-                ThemeVarTarget::DecorationColor => decls.push(format!("text-decoration-color: {expr}")),
+                ThemeVarTarget::OutlineColor => emitted.push(format!("outline-color: {expr}")),
+                ThemeVarTarget::RingColor => emitted.push(format!("--tw-ring-color: {expr}")),
+                ThemeVarTarget::InsetRingColor => emitted.push(format!("--tw-inset-ring-color: {expr}")),
+                ThemeVarTarget::DecorationColor => emitted.push(format!("text-decoration-color: {expr}")),
                 ThemeVarTarget::BgFromColor
                 | ThemeVarTarget::BgViaColor
                 | ThemeVarTarget::BgToColor => {
                     // Handled inline inside `fmt_gradient_with_theme_vars` when a gradient is active.
                 }
-                ThemeVarTarget::ShadowColor => decls.push(format!("--tw-shadow-color: {expr}")),
-                ThemeVarTarget::InsetShadowColor => decls.push(format!("--tw-inset-shadow-color: {expr}")),
-                ThemeVarTarget::TextShadowColor => decls.push(format!("--tw-text-shadow-color: {expr}")),
-                ThemeVarTarget::DropShadowColor => decls.push(format!("--tw-drop-shadow-color: {expr}")),
-                ThemeVarTarget::SvgFill => decls.push(format!("fill: {expr}")),
-                ThemeVarTarget::SvgStroke => decls.push(format!("stroke: {expr}")),
-                ThemeVarTarget::AccentColor => decls.push(format!("accent-color: {expr}")),
-                ThemeVarTarget::CaretColor => decls.push(format!("caret-color: {expr}")),
-                ThemeVarTarget::ScrollbarThumb => decls.push(format!("--iss-scrollbar-thumb: {expr}")),
-                ThemeVarTarget::ScrollbarTrack => decls.push(format!("--iss-scrollbar-track: {expr}")),
-                ThemeVarTarget::DivideColor => decls.push(format!("--iss-divide-color: {expr}")),
+                ThemeVarTarget::ShadowColor => emitted.push(format!("--tw-shadow-color: {expr}")),
+                ThemeVarTarget::InsetShadowColor => emitted.push(format!("--tw-inset-shadow-color: {expr}")),
+                ThemeVarTarget::TextShadowColor => emitted.push(format!("--tw-text-shadow-color: {expr}")),
+                ThemeVarTarget::DropShadowColor => emitted.push(format!("--tw-drop-shadow-color: {expr}")),
+                ThemeVarTarget::SvgFill => emitted.push(format!("fill: {expr}")),
+                ThemeVarTarget::SvgStroke => emitted.push(format!("stroke: {expr}")),
+                ThemeVarTarget::AccentColor => emitted.push(format!("accent-color: {expr}")),
+                ThemeVarTarget::CaretColor => emitted.push(format!("caret-color: {expr}")),
+                ThemeVarTarget::ScrollbarThumb => emitted.push(format!("--iss-scrollbar-thumb: {expr}")),
+                ThemeVarTarget::ScrollbarTrack => emitted.push(format!("--iss-scrollbar-track: {expr}")),
+                ThemeVarTarget::DivideColor => emitted.push(format!("--iss-divide-color: {expr}")),
                 ThemeVarTarget::Pad => {
                     if b.mask == 0b1111 {
-                        decls.push(format!("padding: {expr}"));
+                        emitted.push(format!("padding: {expr}"));
                     } else {
-                        if (b.mask & 1) != 0 { decls.push(format!("padding-top: {expr}")); }
-                        if (b.mask & 2) != 0 { decls.push(format!("padding-right: {expr}")); }
-                        if (b.mask & 4) != 0 { decls.push(format!("padding-bottom: {expr}")); }
-                        if (b.mask & 8) != 0 { decls.push(format!("padding-left: {expr}")); }
+                        if (b.mask & 1) != 0 { emitted.push(format!("padding-top: {expr}")); }
+                        if (b.mask & 2) != 0 { emitted.push(format!("padding-right: {expr}")); }
+                        if (b.mask & 4) != 0 { emitted.push(format!("padding-bottom: {expr}")); }
+                        if (b.mask & 8) != 0 { emitted.push(format!("padding-left: {expr}")); }
                     }
                 }
                 ThemeVarTarget::PadLogical => {
-                    if (b.mask & 1) != 0 { decls.push(format!("padding-inline-start: {expr}")); }
-                    if (b.mask & 2) != 0 { decls.push(format!("padding-inline-end: {expr}")); }
+                    if (b.mask & 1) != 0 { emitted.push(format!("padding-inline-start: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("padding-inline-end: {expr}")); }
                 }
                 ThemeVarTarget::Margin => {
                     let sides = b.mask & 0b1111;
                     if sides == 0b1111 {
-                        decls.push(format!("margin: {expr}"));
+                        emitted.push(format!("margin: {expr}"));
                     } else {
-                        if (sides & 1) != 0 { decls.push(format!("margin-top: {expr}")); }
-                        if (sides & 2) != 0 { decls.push(format!("margin-right: {expr}")); }
-                        if (sides & 4) != 0 { decls.push(format!("margin-bottom: {expr}")); }
-                        if (sides & 8) != 0 { decls.push(format!("margin-left: {expr}")); }
+                        if (sides & 1) != 0 { emitted.push(format!("margin-top: {expr}")); }
+                        if (sides & 2) != 0 { emitted.push(format!("margin-right: {expr}")); }
+                        if (sides & 4) != 0 { emitted.push(format!("margin-bottom: {expr}")); }
+                        if (sides & 8) != 0 { emitted.push(format!("margin-left: {expr}")); }
                     }
                 }
                 ThemeVarTarget::MarginLogical => {
-                    if (b.mask & 1) != 0 { decls.push(format!("margin-inline-start: {expr}")); }
-                    if (b.mask & 2) != 0 { decls.push(format!("margin-inline-end: {expr}")); }
+                    if (b.mask & 1) != 0 { emitted.push(format!("margin-inline-start: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("margin-inline-end: {expr}")); }
                 }
                 ThemeVarTarget::Gap => {
                     if b.mask == 0b11 {
-                        decls.push(format!("gap: {expr}"));
+                        emitted.push(format!("gap: {expr}"));
                     } else {
-                        if (b.mask & 1) != 0 { decls.push(format!("column-gap: {expr}")); }
-                        if (b.mask & 2) != 0 { decls.push(format!("row-gap: {expr}")); }
+                        if (b.mask & 1) != 0 { emitted.push(format!("column-gap: {expr}")); }
+                        if (b.mask & 2) != 0 { emitted.push(format!("row-gap: {expr}")); }
                     }
                 }
-                ThemeVarTarget::Width => decls.push(format!("width: {expr}")),
-                ThemeVarTarget::Height => decls.push(format!("height: {expr}")),
-                ThemeVarTarget::MinWidth => decls.push(format!("min-width: {expr}")),
-                ThemeVarTarget::MaxWidth => decls.push(format!("max-width: {expr}")),
-                ThemeVarTarget::MinHeight => decls.push(format!("min-height: {expr}")),
-                ThemeVarTarget::MaxHeight => decls.push(format!("max-height: {expr}")),
-                ThemeVarTarget::InlineSize => decls.push(format!("inline-size: {expr}")),
-                ThemeVarTarget::MinInlineSize => decls.push(format!("min-inline-size: {expr}")),
-                ThemeVarTarget::MaxInlineSize => decls.push(format!("max-inline-size: {expr}")),
-                ThemeVarTarget::BlockSize => decls.push(format!("block-size: {expr}")),
-                ThemeVarTarget::MinBlockSize => decls.push(format!("min-block-size: {expr}")),
-                ThemeVarTarget::MaxBlockSize => decls.push(format!("max-block-size: {expr}")),
+                ThemeVarTarget::Width => emitted.push(format!("width: {expr}")),
+                ThemeVarTarget::Height => emitted.push(format!("height: {expr}")),
+                ThemeVarTarget::MinWidth => emitted.push(format!("min-width: {expr}")),
+                ThemeVarTarget::MaxWidth => emitted.push(format!("max-width: {expr}")),
+                ThemeVarTarget::MinHeight => emitted.push(format!("min-height: {expr}")),
+                ThemeVarTarget::MaxHeight => emitted.push(format!("max-height: {expr}")),
+                ThemeVarTarget::InlineSize => emitted.push(format!("inline-size: {expr}")),
+                ThemeVarTarget::MinInlineSize => emitted.push(format!("min-inline-size: {expr}")),
+                ThemeVarTarget::MaxInlineSize => emitted.push(format!("max-inline-size: {expr}")),
+                ThemeVarTarget::BlockSize => emitted.push(format!("block-size: {expr}")),
+                ThemeVarTarget::MinBlockSize => emitted.push(format!("min-block-size: {expr}")),
+                ThemeVarTarget::MaxBlockSize => emitted.push(format!("max-block-size: {expr}")),
                 ThemeVarTarget::BorderRadius => {
                     if b.mask == 0b1111 {
-                        decls.push(format!("border-radius: {expr}"));
+                        emitted.push(format!("border-radius: {expr}"));
                     } else {
-                        if (b.mask & 1) != 0 { decls.push(format!("border-top-left-radius: {expr}")); }
-                        if (b.mask & 2) != 0 { decls.push(format!("border-top-right-radius: {expr}")); }
-                        if (b.mask & 4) != 0 { decls.push(format!("border-bottom-right-radius: {expr}")); }
-                        if (b.mask & 8) != 0 { decls.push(format!("border-bottom-left-radius: {expr}")); }
+                        if (b.mask & 1) != 0 { emitted.push(format!("border-top-left-radius: {expr}")); }
+                        if (b.mask & 2) != 0 { emitted.push(format!("border-top-right-radius: {expr}")); }
+                        if (b.mask & 4) != 0 { emitted.push(format!("border-bottom-right-radius: {expr}")); }
+                        if (b.mask & 8) != 0 { emitted.push(format!("border-bottom-left-radius: {expr}")); }
                     }
                 }
                 ThemeVarTarget::BorderRadiusLogical => {
-                    if (b.mask & 1) != 0 { decls.push(format!("border-start-start-radius: {expr}")); }
-                    if (b.mask & 2) != 0 { decls.push(format!("border-start-end-radius: {expr}")); }
-                    if (b.mask & 4) != 0 { decls.push(format!("border-end-end-radius: {expr}")); }
-                    if (b.mask & 8) != 0 { decls.push(format!("border-end-start-radius: {expr}")); }
+                    if (b.mask & 1) != 0 { emitted.push(format!("border-start-start-radius: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("border-start-end-radius: {expr}")); }
+                    if (b.mask & 4) != 0 { emitted.push(format!("border-end-end-radius: {expr}")); }
+                    if (b.mask & 8) != 0 { emitted.push(format!("border-end-start-radius: {expr}")); }
                 }
                 ThemeVarTarget::BorderWidth => {
                     if b.mask == 0b1111 {
-                        decls.push(format!("border-width: {expr}"));
+                        emitted.push(format!("border-width: {expr}"));
                     } else {
-                        if (b.mask & 1) != 0 { decls.push(format!("border-top-width: {expr}")); }
-                        if (b.mask & 2) != 0 { decls.push(format!("border-right-width: {expr}")); }
-                        if (b.mask & 4) != 0 { decls.push(format!("border-bottom-width: {expr}")); }
-                        if (b.mask & 8) != 0 { decls.push(format!("border-left-width: {expr}")); }
+                        if (b.mask & 1) != 0 { emitted.push(format!("border-top-width: {expr}")); }
+                        if (b.mask & 2) != 0 { emitted.push(format!("border-right-width: {expr}")); }
+                        if (b.mask & 4) != 0 { emitted.push(format!("border-bottom-width: {expr}")); }
+                        if (b.mask & 8) != 0 { emitted.push(format!("border-left-width: {expr}")); }
                     }
                     if !emitted_border_style {
                         let bs = self.border_style().unwrap_or(BorderStyle::Solid);
-                        decls.push(format!("border-style: {}", fmt_border_style(bs)));
+                        emitted.push(format!("border-style: {}", fmt_border_style(bs)));
                         emitted_border_style = true;
                     }
                 }
                 ThemeVarTarget::BorderWidthLogical => {
-                    if (b.mask & 1) != 0 { decls.push(format!("border-inline-start-width: {expr}")); }
-                    if (b.mask & 2) != 0 { decls.push(format!("border-inline-end-width: {expr}")); }
+                    if (b.mask & 1) != 0 { emitted.push(format!("border-inline-start-width: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("border-inline-end-width: {expr}")); }
                     if !emitted_border_style {
                         let bs = self.border_style().unwrap_or(BorderStyle::Solid);
-                        decls.push(format!("border-style: {}", fmt_border_style(bs)));
+                        emitted.push(format!("border-style: {}", fmt_border_style(bs)));
                         emitted_border_style = true;
                     }
                 }
-                ThemeVarTarget::FontFamily => decls.push(format!("font-family: {expr}")),
-                ThemeVarTarget::FontSize => decls.push(format!("font-size: {expr}")),
-                ThemeVarTarget::LineHeight => decls.push(format!("line-height: {expr}")),
-                ThemeVarTarget::LetterSpacing => decls.push(format!("letter-spacing: {expr}")),
-                ThemeVarTarget::BoxShadow => decls.push(format!("box-shadow: {expr}")),
+                ThemeVarTarget::FontFamily => emitted.push(format!("font-family: {expr}")),
+                ThemeVarTarget::FontSize => emitted.push(format!("font-size: {expr}")),
+                ThemeVarTarget::LineHeight => emitted.push(format!("line-height: {expr}")),
+                ThemeVarTarget::LetterSpacing => emitted.push(format!("letter-spacing: {expr}")),
+                ThemeVarTarget::BoxShadow => emitted.push(format!("box-shadow: {expr}")),
                 ThemeVarTarget::TransitionTiming => {
-                    decls.push(format!("transition-timing-function: {expr}"));
+                    emitted.push(format!("transition-timing-function: {expr}"));
                 }
+            }
+            if has_later_logical && !emitted.is_empty() {
+                // Remove dead earlier physical declarations overridden by this ThemeVar, then
+                // insert the shorthand ThemeVar BEFORE the later concrete logical longhand so
+                // CSS cascade order matches runtime (e.g. `padding: var(--gap); padding-inline-start: 16px`).
+                decls.retain(|existing| !dead_prior_physical_prop(existing, b.target, covered));
+                if let Some(pos) = decls
+                    .iter()
+                    .position(|existing| logical_css_prop_matches_target(existing, b.target))
+                {
+                    decls.splice(pos..pos, emitted);
+                } else {
+                    decls.extend(emitted);
+                }
+            } else {
+                decls.extend(emitted);
             }
         }
     }

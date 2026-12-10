@@ -80,6 +80,9 @@ fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
 }
 
 fn suggest_class_fix(raw_token: &str) -> Option<String> {
+    if raw_token.len() > 256 {
+        return None;
+    }
     const VARIANTS: &[&str] = &[
         "sm", "md", "lg", "xl", "2xl", "max-sm", "max-md", "max-lg", "max-xl", "max-2xl",
         "@3xs", "@2xs", "@xs", "@sm", "@md", "@lg", "@xl", "@2xl", "@3xl", "@4xl", "@5xl",
@@ -144,7 +147,12 @@ fn suggest_class_fix(raw_token: &str) -> Option<String> {
     // 1. Check variant prefix typo (e.g. `hovr:p-4`, `drak:bg-zinc-900`, `focus-visble:outline-2`).
     let mut prefix_acc = String::new();
     let mut rest = raw_token;
+    let mut steps: u16 = 0;
     while let Some((p, next)) = split_variant_colon(rest) {
+        if steps >= super::cursor::MAX_VARIANT_STEPS {
+            return None;
+        }
+        steps += 1;
         if !is_known_variant_prefix(p) {
             let mut best: Option<(&str, usize)> = None;
             for &v in VARIANTS {
@@ -269,10 +277,10 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 pub(super) fn split_variant_colon(s: &str) -> Option<(&str, &str)> {
-    let mut depth: i32 = 0;
+    let mut depth: u32 = 0;
     for (idx, b) in s.bytes().enumerate() {
         match b {
-            b'[' | b'(' => depth += 1,
+            b'[' | b'(' => depth = depth.saturating_add(1),
             b']' | b')' => depth = depth.saturating_sub(1),
             b':' if depth == 0 => return Some((&s[..idx], &s[idx + 1..])),
             _ => {}
@@ -327,127 +335,304 @@ pub(super) fn eval_css_calc(raw: &str, unit: CalcUnit) -> Option<f32> {
     if inner.is_empty() {
         return None;
     }
-    let bytes = inner.as_bytes();
-    let mut pos = 0usize;
-    let res = parse_calc_add_sub(bytes, &mut pos, unit, 0)?;
-    skip_ws(bytes, &mut pos);
-    if pos != bytes.len() || !res.v.is_finite() || (!res.has_unit && res.v != 0.0) {
+    let mut cur = super::cursor::ParseCursor::new(inner);
+    let res = parse_calc_add_sub(&mut cur, unit)?;
+    cur.skip_ws();
+    if !cur.is_eof() || !res.v.is_finite() || (!res.has_unit && res.v != 0.0) {
         return None;
     }
     Some(res.v)
 }
 
-pub(super) fn skip_ws(b: &[u8], pos: &mut usize) {
-    while *pos < b.len() && b[*pos].is_ascii_whitespace() {
-        *pos += 1;
-    }
-}
-
-pub(super) fn parse_calc_add_sub(b: &[u8], pos: &mut usize, unit: CalcUnit, depth: u8) -> Option<CalcVal> {
-    if depth > 16 {
-        return None;
-    }
-    let mut lhs = parse_calc_mul_div(b, pos, unit, depth + 1)?;
-    loop {
-        skip_ws(b, pos);
-        if *pos >= b.len() {
-            break;
-        }
-        let op = b[*pos];
-        if op != b'+' && op != b'-' {
-            break;
-        }
-        *pos += 1;
-        let rhs = parse_calc_mul_div(b, pos, unit, depth + 1)?;
-        lhs.v = if op == b'+' { lhs.v + rhs.v } else { lhs.v - rhs.v };
-        lhs.has_unit = lhs.has_unit || rhs.has_unit;
-    }
-    Some(lhs)
-}
-
-pub(super) fn parse_calc_mul_div(b: &[u8], pos: &mut usize, unit: CalcUnit, depth: u8) -> Option<CalcVal> {
-    let mut lhs = parse_calc_unary(b, pos, unit, depth + 1)?;
-    loop {
-        skip_ws(b, pos);
-        if *pos >= b.len() {
-            break;
-        }
-        let op = b[*pos];
-        if op != b'*' && op != b'/' {
-            break;
-        }
-        *pos += 1;
-        let rhs = parse_calc_unary(b, pos, unit, depth + 1)?;
-        if op == b'*' {
-            lhs.v *= rhs.v;
+fn parse_calc_add_sub(cur: &mut super::cursor::ParseCursor<'_>, unit: CalcUnit) -> Option<CalcVal> {
+    cur.with_depth(|cur| {
+        let mut lhs = parse_calc_mul_div(cur, unit)?;
+        loop {
+            cur.skip_ws();
+            let Some(op) = cur.peek() else {
+                break;
+            };
+            if op != b'+' && op != b'-' {
+                break;
+            }
+            cur.bump()?;
+            let rhs = parse_calc_mul_div(cur, unit)?;
+            lhs.v = if op == b'+' { lhs.v + rhs.v } else { lhs.v - rhs.v };
             lhs.has_unit = lhs.has_unit || rhs.has_unit;
-        } else {
-            if rhs.v.abs() < 1e-12 {
+        }
+        Some(lhs)
+    })
+}
+
+fn parse_calc_mul_div(cur: &mut super::cursor::ParseCursor<'_>, unit: CalcUnit) -> Option<CalcVal> {
+    cur.with_depth(|cur| {
+        let mut lhs = parse_calc_unary(cur, unit)?;
+        loop {
+            cur.skip_ws();
+            let Some(op) = cur.peek() else {
+                break;
+            };
+            if op != b'*' && op != b'/' {
+                break;
+            }
+            cur.bump()?;
+            let rhs = parse_calc_unary(cur, unit)?;
+            if op == b'*' {
+                lhs.v *= rhs.v;
+                lhs.has_unit = lhs.has_unit || rhs.has_unit;
+            } else {
+                if rhs.v.abs() < 1e-12 {
+                    return None;
+                }
+                lhs.v /= rhs.v;
+            }
+        }
+        Some(lhs)
+    })
+}
+
+fn parse_calc_unary(cur: &mut super::cursor::ParseCursor<'_>, unit: CalcUnit) -> Option<CalcVal> {
+    cur.with_depth(|cur| {
+        cur.skip_ws();
+        let next = cur.peek()?;
+        if next == b'+' {
+            cur.bump()?;
+            return parse_calc_unary(cur, unit);
+        }
+        if next == b'-' {
+            cur.bump()?;
+            let mut inner = parse_calc_unary(cur, unit)?;
+            inner.v = -inner.v;
+            return Some(inner);
+        }
+        if next == b'(' {
+            cur.bump()?;
+            let inner = parse_calc_add_sub(cur, unit)?;
+            cur.skip_ws();
+            if !cur.eat(b')') {
                 return None;
             }
-            lhs.v /= rhs.v;
+            return Some(inner);
         }
-    }
-    Some(lhs)
-}
-
-pub(super) fn parse_calc_unary(b: &[u8], pos: &mut usize, unit: CalcUnit, depth: u8) -> Option<CalcVal> {
-    skip_ws(b, pos);
-    if *pos >= b.len() {
-        return None;
-    }
-    if b[*pos] == b'+' {
-        *pos += 1;
-        return parse_calc_unary(b, pos, unit, depth + 1);
-    }
-    if b[*pos] == b'-' {
-        *pos += 1;
-        let mut inner = parse_calc_unary(b, pos, unit, depth + 1)?;
-        inner.v = -inner.v;
-        return Some(inner);
-    }
-    if b[*pos] == b'(' {
-        *pos += 1;
-        let inner = parse_calc_add_sub(b, pos, unit, depth + 1)?;
-        skip_ws(b, pos);
-        if *pos >= b.len() || b[*pos] != b')' {
+        let mut has_digit = false;
+        let num_str = cur.take_while(|b| {
+            if b.is_ascii_digit() {
+                has_digit = true;
+                true
+            } else {
+                b == b'.'
+            }
+        })?;
+        if !has_digit {
             return None;
         }
-        *pos += 1;
-        return Some(inner);
-    }
-    let num_start = *pos;
-    let mut has_digit = false;
-    while *pos < b.len() && (b[*pos].is_ascii_digit() || b[*pos] == b'.') {
-        if b[*pos].is_ascii_digit() {
-            has_digit = true;
+        let n: f32 = num_str.parse().ok()?;
+        if !n.is_finite() {
+            return None;
         }
-        *pos += 1;
-    }
-    if !has_digit {
+        let suffix = cur.take_while(|b| b.is_ascii_alphabetic() || b == b'%')?;
+        match (unit, suffix) {
+            (_, "") => Some(CalcVal { v: n, has_unit: false }),
+            (CalcUnit::Px, "px") => Some(CalcVal { v: n, has_unit: true }),
+            (CalcUnit::Px, "rem" | "em") => Some(CalcVal { v: n * 16.0, has_unit: true }),
+            (CalcUnit::Percent, "%") => Some(CalcVal { v: n, has_unit: true }),
+            (CalcUnit::Deg, "deg") => Some(CalcVal { v: n, has_unit: true }),
+            (CalcUnit::Deg, "turn") => Some(CalcVal { v: n * 360.0, has_unit: true }),
+            (CalcUnit::Deg, "grad") => Some(CalcVal { v: n * 0.9, has_unit: true }),
+            (CalcUnit::Deg, "rad") => Some(CalcVal { v: n.to_degrees(), has_unit: true }),
+            _ => None,
+        }
+    })
+}
+
+#[derive(Clone, Copy)]
+struct LinearCalcVal {
+    pct: f32,
+    px: f32,
+    scalar: f32,
+    is_dim: bool,
+}
+
+/// Evaluates a linear mixed-unit CSS `calc(...)` expression combining `%` and `px`/`rem`/`em`
+/// (e.g. `calc(100% - 2rem)`, `calc(50% + 12px)`, `calc((100% - 32px) / 2)`).
+pub(super) fn eval_css_calc_linear(raw: &str) -> Option<IssLength> {
+    let decoded = decode_tailwind_arbitrary_str(raw);
+    let trimmed = decoded.trim();
+    let inner = trimmed.strip_prefix("calc(")?.strip_suffix(')')?.trim();
+    if inner.is_empty() {
         return None;
     }
-    let num_str = core::str::from_utf8(&b[num_start..*pos]).ok()?;
-    let n: f32 = num_str.parse().ok()?;
-    if !n.is_finite() {
+    let mut cur = super::cursor::ParseCursor::new(inner);
+    let res = parse_lin_add_sub(&mut cur)?;
+    cur.skip_ws();
+    if !cur.is_eof() {
         return None;
     }
-    let unit_start = *pos;
-    while *pos < b.len() && (b[*pos].is_ascii_alphabetic() || b[*pos] == b'%') {
-        *pos += 1;
+    if res.is_dim {
+        IssLength::calc_linear(res.pct, res.px)
+    } else if res.scalar == 0.0 {
+        Some(IssLength::Px(0.0))
+    } else {
+        None
     }
-    let suffix = core::str::from_utf8(&b[unit_start..*pos]).ok()?;
-    match (unit, suffix) {
-        (_, "") => Some(CalcVal { v: n, has_unit: false }),
-        (CalcUnit::Px, "px") => Some(CalcVal { v: n, has_unit: true }),
-        (CalcUnit::Px, "rem" | "em") => Some(CalcVal { v: n * 16.0, has_unit: true }),
-        (CalcUnit::Percent, "%") => Some(CalcVal { v: n, has_unit: true }),
-        (CalcUnit::Deg, "deg") => Some(CalcVal { v: n, has_unit: true }),
-        (CalcUnit::Deg, "turn") => Some(CalcVal { v: n * 360.0, has_unit: true }),
-        (CalcUnit::Deg, "grad") => Some(CalcVal { v: n * 0.9, has_unit: true }),
-        (CalcUnit::Deg, "rad") => Some(CalcVal { v: n.to_degrees(), has_unit: true }),
-        _ => None,
-    }
+}
+
+fn parse_lin_add_sub(cur: &mut super::cursor::ParseCursor<'_>) -> Option<LinearCalcVal> {
+    cur.with_depth(|cur| {
+        let mut lhs = parse_lin_mul_div(cur)?;
+        loop {
+            cur.skip_ws();
+            let Some(op) = cur.peek() else {
+                break;
+            };
+            if op != b'+' && op != b'-' {
+                break;
+            }
+            cur.bump()?;
+            let rhs = parse_lin_mul_div(cur)?;
+            let sign = if op == b'+' { 1.0 } else { -1.0 };
+            match (lhs.is_dim, rhs.is_dim) {
+                (true, true) => {
+                    lhs.pct += sign * rhs.pct;
+                    lhs.px += sign * rhs.px;
+                }
+                (true, false) if rhs.scalar == 0.0 => {}
+                (false, true) if lhs.scalar == 0.0 => {
+                    lhs = LinearCalcVal {
+                        pct: sign * rhs.pct,
+                        px: sign * rhs.px,
+                        scalar: 0.0,
+                        is_dim: true,
+                    };
+                }
+                (false, false) => {
+                    lhs.scalar += sign * rhs.scalar;
+                }
+                _ => return None,
+            }
+        }
+        Some(lhs)
+    })
+}
+
+fn parse_lin_mul_div(cur: &mut super::cursor::ParseCursor<'_>) -> Option<LinearCalcVal> {
+    cur.with_depth(|cur| {
+        let mut lhs = parse_lin_unary(cur)?;
+        loop {
+            cur.skip_ws();
+            let Some(op) = cur.peek() else {
+                break;
+            };
+            if op != b'*' && op != b'/' {
+                break;
+            }
+            cur.bump()?;
+            let rhs = parse_lin_unary(cur)?;
+            if op == b'*' {
+                match (lhs.is_dim, rhs.is_dim) {
+                    (true, false) => {
+                        lhs.pct *= rhs.scalar;
+                        lhs.px *= rhs.scalar;
+                    }
+                    (false, true) => {
+                        lhs = LinearCalcVal {
+                            pct: lhs.scalar * rhs.pct,
+                            px: lhs.scalar * rhs.px,
+                            scalar: 0.0,
+                            is_dim: true,
+                        };
+                    }
+                    (false, false) => {
+                        lhs.scalar *= rhs.scalar;
+                    }
+                    (true, true) => return None,
+                }
+            } else {
+                if rhs.is_dim || rhs.scalar.abs() < 1e-12 {
+                    return None;
+                }
+                if lhs.is_dim {
+                    lhs.pct /= rhs.scalar;
+                    lhs.px /= rhs.scalar;
+                } else {
+                    lhs.scalar /= rhs.scalar;
+                }
+            }
+        }
+        Some(lhs)
+    })
+}
+
+fn parse_lin_unary(cur: &mut super::cursor::ParseCursor<'_>) -> Option<LinearCalcVal> {
+    cur.with_depth(|cur| {
+        cur.skip_ws();
+        let next = cur.peek()?;
+        if next == b'+' {
+            cur.bump()?;
+            return parse_lin_unary(cur);
+        }
+        if next == b'-' {
+            cur.bump()?;
+            let mut inner = parse_lin_unary(cur)?;
+            inner.pct = -inner.pct;
+            inner.px = -inner.px;
+            inner.scalar = -inner.scalar;
+            return Some(inner);
+        }
+        if next == b'(' {
+            cur.bump()?;
+            let inner = parse_lin_add_sub(cur)?;
+            cur.skip_ws();
+            if !cur.eat(b')') {
+                return None;
+            }
+            return Some(inner);
+        }
+        let mut has_digit = false;
+        let num_str = cur.take_while(|b| {
+            if b.is_ascii_digit() {
+                has_digit = true;
+                true
+            } else {
+                b == b'.'
+            }
+        })?;
+        if !has_digit {
+            return None;
+        }
+        let n: f32 = num_str.parse().ok()?;
+        if !n.is_finite() {
+            return None;
+        }
+        let suffix = cur.take_while(|b| b.is_ascii_alphabetic() || b == b'%')?;
+        match suffix {
+            "" => Some(LinearCalcVal {
+                pct: 0.0,
+                px: 0.0,
+                scalar: n,
+                is_dim: false,
+            }),
+            "px" => Some(LinearCalcVal {
+                pct: 0.0,
+                px: n,
+                scalar: 0.0,
+                is_dim: true,
+            }),
+            "rem" | "em" => Some(LinearCalcVal {
+                pct: 0.0,
+                px: n * 16.0,
+                scalar: 0.0,
+                is_dim: true,
+            }),
+            "%" => Some(LinearCalcVal {
+                pct: n,
+                px: 0.0,
+                scalar: 0.0,
+                is_dim: true,
+            }),
+            _ => None,
+        }
+    })
 }
 
 /// Parses a signed positioning offset (`0`, `1.5`, `4`, `1/2`, `2/3`, `full`, `auto`, `[10px]`, `[1rem]`, `[50%]`, `[calc(...)]`) with optional negation.
@@ -463,7 +648,7 @@ pub(super) fn parse_signed_offset(token: &str, negated: bool) -> Option<IssOffse
             let n: i16 = n_str.parse().ok()?;
             let d: u16 = d_str.parse().ok()?;
             if n > 0 && d > 0 {
-                return Some(IssOffset::Fraction(if negated { -n } else { n }, d));
+                return Some(IssOffset::Fraction(super::cursor::sat_neg_i16(n, negated), d));
             }
             return None;
         }
@@ -491,19 +676,27 @@ pub(super) fn parse_z_index(token: &str, negated: bool) -> Option<ZIndex> {
         return Some(ZIndex::Auto);
     }
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let v = inner.parse::<i16>().ok()?;
-        return Some(ZIndex::Value(if negated { -v } else { v }));
+        let v = inner.trim().parse::<i32>().ok()?;
+        let signed = super::cursor::sat_neg_i32(v, negated);
+        return Some(ZIndex::Value(
+            signed.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+        ));
     }
-    let base: i16 = match token {
-        "0" => 0,
-        "10" => 10,
-        "20" => 20,
-        "30" => 30,
-        "40" => 40,
-        "50" => 50,
-        _ => return None,
-    };
-    Some(ZIndex::Value(if negated { -base } else { base }))
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+        let base = token.parse::<i32>().ok()?;
+        let signed = super::cursor::sat_neg_i32(base, negated);
+        return Some(ZIndex::Value(
+            signed.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+        ));
+    }
+    None
+}
+
+/// Strips an optional Tailwind v4 `length:` type-hint prefix inside an arbitrary bracket value.
+#[inline]
+fn strip_length_hint(inner: &str) -> &str {
+    let s = inner.trim();
+    s.strip_prefix("length:").map_or(s, str::trim)
 }
 
 /// Parses a Tailwind v4 spacing scale token (`px`, numeric multiplier `0`, `0.5`, `4`, `17`, ..., or arbitrary `[Npx]` / `[Nrem]` / `[calc(...)]`) into pixels (`1 = 4px`).
@@ -515,15 +708,18 @@ pub fn parse_spacing_value(token: &str) -> Option<f32> {
         return Some(px);
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some(rem * 16.0);
+        let px = rem * 16.0;
+        return px.is_finite().then_some(px);
     }
-    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+    if let Some(raw_inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let inner = strip_length_hint(raw_inner);
         if let Some(px) = eval_css_calc(inner, CalcUnit::Px) {
             return (px.is_finite() && px >= 0.0).then_some(px);
         }
     }
     let units = parse_nonneg_decimal_token(token)?;
-    Some(units * 4.0)
+    let px = units * 4.0;
+    px.is_finite().then_some(px)
 }
 
 pub(super) fn parse_signed_spacing_value(token: &str, negated: bool) -> Option<f32> {
@@ -560,19 +756,20 @@ pub(super) fn parse_nonneg_decimal_token(token: &str) -> Option<f32> {
 }
 
 pub(super) fn parse_arbitrary_rem(token: &str) -> Option<f32> {
-    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    let raw_inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    let inner = strip_length_hint(raw_inner);
     let num_str = inner.strip_suffix("rem")?;
     let v: f32 = num_str.parse().ok()?;
     (v.is_finite() && v >= 0.0).then_some(v)
 }
 
 pub(super) fn parse_signed_arbitrary_length_px(token: &str) -> Option<f32> {
-    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
-    parse_signed_css_px(inner)
+    let raw_inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    parse_signed_css_px(raw_inner)
 }
 
 pub(super) fn parse_signed_css_px(inner: &str) -> Option<f32> {
-    let s = inner.trim();
+    let s = strip_length_hint(inner);
     if let Some(px) = eval_css_calc(s, CalcUnit::Px) {
         return Some(px);
     }
@@ -582,7 +779,8 @@ pub(super) fn parse_signed_css_px(inner: &str) -> Option<f32> {
     }
     if let Some(num_str) = s.strip_suffix("rem") {
         let v: f32 = num_str.parse().ok()?;
-        return v.is_finite().then_some(v * 16.0);
+        let px = v * 16.0;
+        return px.is_finite().then_some(px);
     }
     if s == "0" {
         return Some(0.0);
@@ -633,9 +831,10 @@ pub(super) fn parse_size_length(token: &str, allow_none: bool) -> Option<IssLeng
         }
     }
 
-    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        if let Some(pct) = eval_css_calc(inner, CalcUnit::Percent) {
-            return (pct.is_finite() && pct >= 0.0).then_some(IssLength::Percent(pct));
+    if let Some(raw_inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let inner = strip_length_hint(raw_inner);
+        if let Some(calc_len) = eval_css_calc_linear(inner) {
+            return Some(calc_len);
         }
         if let Some(pct_str) = inner.strip_suffix('%') {
             let v: f32 = pct_str.parse().ok()?;
@@ -663,7 +862,8 @@ pub(super) fn parse_size_length(token: &str, allow_none: bool) -> Option<IssLeng
 }
 
 pub(super) fn parse_arbitrary_px(token: &str) -> Option<f32> {
-    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    let raw_inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    let inner = strip_length_hint(raw_inner);
     let num_str = inner.strip_suffix("px")?;
     let v: f32 = num_str.parse().ok()?;
     if v.is_finite() && v >= 0.0 {
@@ -688,7 +888,8 @@ pub(super) fn parse_border_width(token: &str) -> Option<f32> {
         return Some(px);
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some(rem * 16.0);
+        let px = rem * 16.0;
+        return px.is_finite().then_some(px);
     }
     if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
         let n: u16 = token.parse().ok()?;

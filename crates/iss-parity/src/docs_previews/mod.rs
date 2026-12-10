@@ -213,7 +213,7 @@ pub fn render_all_to_dir(out_dir: &Path, scale: u32) -> usize {
 pub fn render_filtered_to_dir(out_dir: &Path, scale: u32, prefix: Option<&str>) -> usize {
     fs::create_dir_all(out_dir).expect("create renders output directory");
 
-    let tmp_png_dir = PathBuf::from(format!("/tmp/iss-docs-pngs-{}", std::process::id()));
+    let tmp_png_dir = std::env::temp_dir().join(format!("iss-docs-pngs-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_png_dir);
     fs::create_dir_all(&tmp_png_dir).expect("create temp png dir");
 

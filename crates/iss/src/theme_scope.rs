@@ -86,6 +86,20 @@ pub fn with_theme_scope<R>(is_dark: bool, f: impl FnOnce() -> R) -> R {
 /// `IssItemMeta` (`absolute`, `flex-1`, `order-*`, `col-span-*`, `self-*`) just like CSS `display: contents`.
 pub(crate) struct IssTransparentScopeTag;
 
+/// Compact scope metadata stored on `IssTransparentScopeTag` tree nodes so a wrapping
+/// `IssBox::direct_child_host` sees child-scoped `dark_scope`/`light_scope`/`dir_rtl`/`dir_ltr`
+/// when evaluating parent `*:` selectors (e.g. `*:dark:bg-slate-900`, `*:rtl:ps-4`), and GPU
+/// subtree cache keys incorporate theme, direction, token provider, and scale scope changes.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IssTransparentScopeState {
+    pub(crate) theme_dark: Option<bool>,
+    pub(crate) dir_rtl: Option<bool>,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) scope_hash: u64,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) has_override: bool,
+}
+
 /// Boxed ancestor selector + container-query payload for [`OverlayScope::Ancestor`], keeping
 /// common `ThemeDark` / `Direction` / `ThemeTokens` scopes compact (16 bytes).
 #[derive(Clone)]
@@ -95,8 +109,8 @@ pub(crate) struct AncestorOverlayScope {
     pub(crate) desc_states: iss_core::NodeStateFlags,
     pub(crate) self_attrs: Vec<iss_core::NodeAttr>,
     pub(crate) desc_attrs: Vec<iss_core::NodeAttr>,
-    pub(crate) descendant_ops: Vec<iss_core::ExtendedVariantEntry>,
-    pub(crate) direct_ops: Vec<iss_core::ExtendedVariantEntry>,
+    pub(crate) descendant_ops: Vec<iss_core::InheritedDecl>,
+    pub(crate) direct_ops: Vec<iss_core::InheritedDecl>,
     pub(crate) content_is_layout_delegate: bool,
     pub(crate) theme_scope_raw: u8,
     pub(crate) container_query: Option<(f32, Option<iss_core::InlineStr<24>>)>,
@@ -370,9 +384,18 @@ where
         cursor: mouse::Cursor,
     ) {
         let _g = self.scope.enter();
+        let device_epoch = self.scope.confirmed_device_epoch();
+        #[cfg(feature = "wgpu")]
+        let _gpu_scope = if device_epoch != 0 {
+            Some(crate::gpu::ActiveGpuScopeGuard::enter(
+                crate::gpu::GpuDeviceContext::lookup_by_epoch(device_epoch),
+            ))
+        } else {
+            None
+        };
         let _ov_guard = crate::effects::OverlayDrawGuard::enter_with_device_epoch(
             layout.bounds(),
-            self.scope.confirmed_device_epoch(),
+            device_epoch,
         );
         self.inner
             .as_overlay()
@@ -473,6 +496,15 @@ where
         tree::Tag::of::<IssTransparentScopeTag>()
     }
 
+    fn state(&self) -> tree::State {
+        tree::State::new(IssTransparentScopeState {
+            theme_dark: Some(self.is_dark),
+            dir_rtl: None,
+            scope_hash: 0,
+            has_override: false,
+        })
+    }
+
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
@@ -486,6 +518,11 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let st = tree.state.downcast_mut::<IssTransparentScopeState>();
+        st.theme_dark = Some(self.is_dark);
+        st.dir_rtl = None;
+        st.scope_hash = 0;
+        st.has_override = false;
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -678,6 +715,15 @@ where
         tree::Tag::of::<IssTransparentScopeTag>()
     }
 
+    fn state(&self) -> tree::State {
+        tree::State::new(IssTransparentScopeState {
+            theme_dark: None,
+            dir_rtl: Some(self.direction.is_rtl()),
+            scope_hash: 0,
+            has_override: false,
+        })
+    }
+
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
@@ -691,6 +737,11 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let st = tree.state.downcast_mut::<IssTransparentScopeState>();
+        st.theme_dark = None;
+        st.dir_rtl = Some(self.direction.is_rtl());
+        st.scope_hash = 0;
+        st.has_override = false;
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -851,20 +902,89 @@ pub(crate) fn has_active_iss_theme() -> bool {
     THEME_TOKEN_DEPTH.with(Cell::get) > 0
 }
 
+/// Computes a fast deterministic 64-bit fingerprint of the currently active `@theme` stack
+/// (`0` in one TLS `Cell::get()` when no theme provider is active).
+#[inline]
+pub(crate) fn current_theme_stack_hash() -> u64 {
+    if !has_active_iss_theme() {
+        return 0;
+    }
+    THEME_TOKEN_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for t in borrow.iter() {
+            h ^= Arc::as_ptr(t) as usize as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            h ^= t.len() as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    })
+}
+
+/// ABA-free liveness guard keeping `Weak<IssTheme>` handles for cached style resolutions so
+/// `Arc::as_ptr` addresses cannot be reused by a newly allocated `IssTheme` while cached.
+#[derive(Clone, Default)]
+pub(crate) struct ThemeCacheGuard {
+    first: Option<std::sync::Weak<IssTheme>>,
+    rest: Vec<std::sync::Weak<IssTheme>>,
+}
+
+impl ThemeCacheGuard {
+    #[inline]
+    pub(crate) fn capture() -> Self {
+        if !has_active_iss_theme() {
+            return Self::default();
+        }
+        THEME_TOKEN_STACK.with(|stack| {
+            let borrow = stack.borrow();
+            let mut iter = borrow.iter();
+            let first = iter.next().map(Arc::downgrade);
+            let rest = if borrow.len() > 1 {
+                iter.map(Arc::downgrade).collect()
+            } else {
+                Vec::new()
+            };
+            Self { first, rest }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn is_valid(&self) -> bool {
+        if let Some(ref w) = self.first {
+            if w.strong_count() == 0 {
+                return false;
+            }
+        }
+        for w in &self.rest {
+            if w.strong_count() == 0 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Passes a slice of currently active scoped [`IssTheme`] references to `f`
+/// (zero allocation when no theme provider is active).
+pub(crate) fn with_active_theme_refs<R>(f: impl FnOnce(&[&IssTheme]) -> R) -> R {
+    if !has_active_iss_theme() {
+        return f(&[]);
+    }
+    THEME_TOKEN_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let refs: Vec<&IssTheme> = borrow.iter().map(Arc::as_ref).collect();
+        f(&refs)
+    })
+}
+
 /// Resolves theme-variable bindings on `style` against the currently active thread-local
 /// [`IssTheme`] inheritance stack (plus CSS `var(--x, fallback)` literals).
 pub(crate) fn resolve_with_active_theme(style: &IssStyle) -> IssStyle {
     if !style.has_theme_tokens() {
         return style.clone();
     }
-    if !has_active_iss_theme() {
-        return style.resolve_theme_stack(&[]);
-    }
-    THEME_TOKEN_STACK.with(|stack| {
-        let borrow = stack.borrow();
-        let refs: Vec<&IssTheme> = borrow.iter().map(Arc::as_ref).collect();
-        style.resolve_theme_stack(&refs)
-    })
+    with_active_theme_refs(|refs| style.resolve_theme_stack(refs))
 }
 
 /// RAII guard pushing a scoped [`IssTheme`] onto the current thread's token inheritance stack.
@@ -940,6 +1060,15 @@ where
         tree::Tag::of::<IssTransparentScopeTag>()
     }
 
+    fn state(&self) -> tree::State {
+        tree::State::new(IssTransparentScopeState {
+            theme_dark: None,
+            dir_rtl: None,
+            scope_hash: (Arc::as_ptr(&self.theme) as usize as u64) ^ 0x5448_454D_u64,
+            has_override: true,
+        })
+    }
+
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
@@ -953,6 +1082,12 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        *tree.state.downcast_mut::<IssTransparentScopeState>() = IssTransparentScopeState {
+            theme_dark: None,
+            dir_rtl: None,
+            scope_hash: (Arc::as_ptr(&self.theme) as usize as u64) ^ 0x5448_454D_u64,
+            has_override: true,
+        };
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -1132,6 +1267,15 @@ where
         tree::Tag::of::<IssTransparentScopeTag>()
     }
 
+    fn state(&self) -> tree::State {
+        tree::State::new(IssTransparentScopeState {
+            theme_dark: None,
+            dir_rtl: None,
+            scope_hash: u64::from(self.scale.to_bits()) ^ 0x5343_414C_0000_0000_u64,
+            has_override: true,
+        })
+    }
+
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
@@ -1145,6 +1289,12 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        *tree.state.downcast_mut::<IssTransparentScopeState>() = IssTransparentScopeState {
+            theme_dark: None,
+            dir_rtl: None,
+            scope_hash: u64::from(self.scale.to_bits()) ^ 0x5343_414C_0000_0000_u64,
+            has_override: true,
+        };
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -1287,7 +1437,7 @@ where
 /// Transparent host wrapper ensuring every descendant Iced `Overlay` (`Dialog`, `Popover`,
 /// `Command`, `Sheet`, `Select`, `Tooltip`) automatically enters `ScopedOverlay` so
 /// `backdrop-blur-*` / `backdrop-*` frosted-glass scrims sample the live rendered base scene
-/// across overlays on both `wgpu` and `tiny-skia` (UI SDK Gap 8).
+/// across overlays on both `wgpu` and `tiny-skia`.
 pub struct IssBackdropHost<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
 }
@@ -1304,7 +1454,9 @@ impl<'a, Message, Theme, Renderer> IssBackdropHost<'a, Message, Theme, Renderer>
 pub(crate) struct IssBackdropHostState {
     confirmed_device: Arc<std::sync::atomic::AtomicU64>,
     needs_handshake_redraw: std::cell::Cell<bool>,
+    overlay_active: std::cell::Cell<bool>,
     base_event_epoch: u64,
+    anim_frame_tick: std::cell::Cell<u64>,
 }
 
 #[cfg(feature = "wgpu")]
@@ -1313,7 +1465,9 @@ impl Default for IssBackdropHostState {
         Self {
             confirmed_device: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             needs_handshake_redraw: std::cell::Cell::new(true),
+            overlay_active: std::cell::Cell::new(false),
             base_event_epoch: 0,
+            anim_frame_tick: std::cell::Cell::new(0),
         }
     }
 }
@@ -1349,7 +1503,7 @@ where
         }
         #[cfg(not(feature = "wgpu"))]
         {
-            tree::State::None
+            tree::State::new(IssTransparentScopeState::default())
         }
     }
 
@@ -1366,6 +1520,11 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        #[cfg(feature = "wgpu")]
+        {
+            let st = tree.state.downcast_mut::<IssBackdropHostState>();
+            st.base_event_epoch = st.base_event_epoch.wrapping_add(1);
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -1406,6 +1565,8 @@ where
         viewport: &Rectangle,
     ) {
         #[cfg(feature = "wgpu")]
+        let mut is_input_event = false;
+        #[cfg(feature = "wgpu")]
         {
             let st = tree.state.downcast_mut::<IssBackdropHostState>();
             if matches!(event, Event::Window(iced::window::Event::RedrawRequested(_))) {
@@ -1420,12 +1581,18 @@ where
                     mouse::Event::WheelScrolled { .. }
                         | mouse::Event::ButtonPressed(_)
                         | mouse::Event::ButtonReleased(_)
-                ) | Event::Keyboard(_)
+                        | mouse::Event::CursorMoved { .. }
+                        | mouse::Event::CursorLeft
+                ) | Event::Keyboard(iced::keyboard::Event::KeyPressed { .. })
                     | Event::Window(iced::window::Event::Resized(_))
             ) {
-                st.base_event_epoch = st.base_event_epoch.wrapping_add(1);
+                is_input_event = true;
             }
         }
+        #[cfg(feature = "wgpu")]
+        let was_captured_before = shell.is_event_captured();
+        #[cfg(feature = "wgpu")]
+        let prev_redraw = shell.redraw_request();
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -1436,6 +1603,16 @@ where
             shell,
             viewport,
         );
+        #[cfg(feature = "wgpu")]
+        {
+            let base_consumed_or_dirtied = (!was_captured_before && shell.is_event_captured())
+                || shell.redraw_request() != prev_redraw
+                || matches!(event, Event::Window(iced::window::Event::Resized(_)));
+            let st = tree.state.downcast_mut::<IssBackdropHostState>();
+            if base_consumed_or_dirtied || (is_input_event && !st.overlay_active.get()) {
+                st.base_event_epoch = st.base_event_epoch.wrapping_add(1);
+            }
+        }
     }
 
     fn draw(
@@ -1448,6 +1625,21 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        #[cfg(feature = "wgpu")]
+        let _gpu_scope = {
+            let cur_epoch = tree
+                .state
+                .downcast_ref::<IssBackdropHostState>()
+                .confirmed_device
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if cur_epoch != 0 {
+                crate::gpu::ActiveGpuScopeGuard::enter(
+                    crate::gpu::GpuDeviceContext::lookup_by_epoch(cur_epoch),
+                )
+            } else {
+                crate::gpu::ActiveGpuScopeGuard::enter_current()
+            }
+        };
         #[cfg(feature = "wgpu")]
         let _f0_handshake_guard = {
             let st = tree.state.downcast_ref::<IssBackdropHostState>();
@@ -1474,19 +1666,66 @@ where
             mix(&mut sig, live_epoch);
             mix(&mut sig, st.base_event_epoch);
             mix(&mut sig, theme_code);
+            mix(&mut sig, u64::from(crate::selector_ctx::current_effective_dark()));
+            mix(&mut sig, current_theme_stack_hash());
             mix(&mut sig, u64::from(crate::selector_ctx::is_current_direction_rtl()));
             mix(&mut sig, u64::from(crate::selector_ctx::is_current_forced_colors()));
             mix(&mut sig, u64::from(b.width.round().to_bits()));
             mix(&mut sig, u64::from(b.height.round().to_bits()));
             mix(&mut sig, u64::from(viewport.width.round().to_bits()));
             mix(&mut sig, u64::from(viewport.height.round().to_bits()));
+            let mut has_active_anim = false;
             if let Some(root_c) = tree.children.first() {
-                mix(&mut sig, root_c.children.len() as u64);
-                if let Some(bst) = crate::iss_box::downcast_box_tree_state(
-                    crate::iss_box::unwrap_transparent_scopes(root_c),
-                ) {
-                    mix(&mut sig, bst.visual_hash);
+                let mut stack: Vec<&Tree> = Vec::with_capacity(32);
+                stack.push(root_c);
+                let mut visited: usize = 0;
+                const MAX_WALK_NODES: usize = 512;
+                while let Some(node) = stack.pop() {
+                    visited += 1;
+                    if visited > MAX_WALK_NODES {
+                        has_active_anim = true;
+                        break;
+                    }
+                    mix(&mut sig, node.children.len() as u64);
+                    if let Some(bst) = crate::iss_box::downcast_box_tree_state(node) {
+                        let vhash = bst
+                            .resolve_cache
+                            .borrow()
+                            .as_ref()
+                            .map_or(bst.visual_hash, |c| c.visual_hash);
+                        mix(&mut sig, vhash);
+                        let live_bits = u64::from(bst.live_hover)
+                            | (u64::from(bst.live_pressed) << 1)
+                            | (u64::from(bst.live_focused) << 2)
+                            | (u64::from(bst.live_focus_visible) << 3)
+                            | (u64::from(bst.live_focus_within) << 4);
+                        mix(&mut sig, live_bits);
+                        if let Some(ref sel) = bst.selector {
+                            mix(
+                                &mut sig,
+                                u64::from(sel.forced_states.0) | (u64::from(sel.last_hidden) << 32),
+                            );
+                        }
+                        if let Some(ref tr) = bst.transition {
+                            mix(&mut sig, tr.frame_epoch);
+                            if tr.active.is_some() {
+                                has_active_anim = true;
+                            }
+                        }
+                        if let Some(ref anim) = bst.animation {
+                            mix(&mut sig, anim.frame_epoch);
+                            has_active_anim = true;
+                        }
+                    }
+                    for child in &node.children {
+                        stack.push(child);
+                    }
                 }
+            }
+            if has_active_anim {
+                let tick = st.anim_frame_tick.get().wrapping_add(1);
+                st.anim_frame_tick.set(tick);
+                mix(&mut sig, tick);
             }
             crate::gpu::set_overlay_base_scene_sig(sig);
             crate::gpu::FrameZeroHandshakeGuard::enter(cur_epoch == 0 && live_epoch == 0)
@@ -1541,8 +1780,14 @@ where
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
             .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Backdrop(device_epoch)));
         #[cfg(feature = "wgpu")]
-        if ov.is_none() {
-            crate::gpu::clear_overlay_gpu_backdrop_cache();
+        {
+            tree.state
+                .downcast_ref::<IssBackdropHostState>()
+                .overlay_active
+                .set(ov.is_some());
+            if ov.is_none() {
+                crate::gpu::GpuDeviceContext::clear_overlay_backdrop_cache_for_epoch(device_epoch);
+            }
         }
         ov
     }
@@ -1562,7 +1807,7 @@ where
 
 /// Wraps a subtree so any descendant Iced `Overlay` (`Dialog`, `Popover`, `Command`, `Sheet`)
 /// automatically enables cross-overlay frosted-glass `backdrop-blur-*` / `backdrop-*` on both
-/// `wgpu` and `tiny-skia` (UI SDK Gap 8).
+/// `wgpu` and `tiny-skia`.
 pub fn backdrop_host<'a, Message, Theme, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> Element<'a, Message, Theme, Renderer>

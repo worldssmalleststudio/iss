@@ -4,8 +4,8 @@
 //! and media preferences).
 
 use crate::style::{
-    px_to_le_bytes, AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, ContainerType,
-    InlineStr, MediaPref, PseudoElement, SelectorAtom, SelectorMarkers, SimpleState,
+    px_to_le_bytes, AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, InlineStr,
+    MediaPref, PseudoElement, SelectorAtom, SelectorMarkers, SimpleState,
 };
 
 fn is_valid_ident(name: &str) -> bool {
@@ -16,8 +16,10 @@ fn is_valid_ident(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Parses marker-only utility tokens (`group`, `group/<name>`, `peer`, `peer/<name>`,
-/// `@container`, `@container/<name>`, `@container-normal`).
+/// Parses marker-only utility tokens (`group`, `group/<name>`, `peer`, `peer/<name>`).
+/// Container query tokens (`@container`, `@container/<name>`, `@container-normal`) are parsed
+/// as regular [`StyleOp::ContainerType`] declarations so conditional and `!important` overrides
+/// participate in the unified cascade.
 pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &str) -> bool {
     if token == "group" {
         markers.add_group();
@@ -26,20 +28,6 @@ pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &s
     if token == "peer" {
         markers.add_peer();
         return true;
-    }
-    if token == "@container" {
-        markers.set_container(ContainerType::InlineSize);
-        return true;
-    }
-    if token == "@container-normal" {
-        markers.set_container(ContainerType::Normal);
-        return true;
-    }
-    if let Some(name) = token.strip_prefix("@container/") {
-        if is_valid_ident(name) {
-            markers.set_container_named(name);
-            return true;
-        }
     }
     if let Some(name) = token.strip_prefix("group/") {
         if is_valid_ident(name) {
@@ -68,11 +56,13 @@ fn parse_query_length_px(raw: &str) -> Option<f32> {
     }
     if let Some(num) = inner.strip_suffix("rem") {
         let v: f32 = num.trim().parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(px);
     }
     if let Some(num) = inner.strip_suffix("em") {
         let v: f32 = num.trim().parse().ok()?;
-        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(px);
     }
     None
 }

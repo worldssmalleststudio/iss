@@ -6,8 +6,8 @@
 
 use crate::parser::StyleSink;
 use crate::style::{
-    ExtendedVariantEntry, IssStyle, SelectorAtom, SelectorChain, StyleOp, ThemeVarBinding,
-    VariantEntry, VariantKey,
+    ExtendedVariantEntry, IssStyle, PropertyOrder, SelectorAtom, SelectorChain, StyleOp,
+    ThemeVarBinding, VariantEntry, VariantKey,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -74,8 +74,8 @@ impl Px for f64 {
 pub struct VariantBuilder {
     key: VariantKey,
     chain: SelectorChain,
-    entries: Vec<VariantEntry>,
-    extended: Vec<ExtendedVariantEntry>,
+    entries: Vec<(VariantEntry, Option<PropertyOrder>)>,
+    extended: Vec<(ExtendedVariantEntry, Option<PropertyOrder>)>,
     theme_bindings: Vec<ThemeVarBinding>,
 }
 
@@ -103,9 +103,14 @@ impl VariantBuilder {
     }
 
     #[inline]
+    #[allow(clippy::type_complexity)]
     pub(crate) fn into_parts(
         self,
-    ) -> (Vec<VariantEntry>, Vec<ExtendedVariantEntry>, Vec<ThemeVarBinding>) {
+    ) -> (
+        Vec<(VariantEntry, Option<PropertyOrder>)>,
+        Vec<(ExtendedVariantEntry, Option<PropertyOrder>)>,
+        Vec<ThemeVarBinding>,
+    ) {
         (self.entries, self.extended, self.theme_bindings)
     }
 }
@@ -114,13 +119,33 @@ impl StyleSink for VariantBuilder {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
         if self.chain.is_empty() {
-            self.entries.push(VariantEntry { key: self.key, op });
+            self.entries.push((VariantEntry { key: self.key, op }, None));
         } else {
-            self.extended.push(ExtendedVariantEntry {
-                key: self.key,
-                chain: self.chain,
-                op,
-            });
+            self.extended.push((
+                ExtendedVariantEntry {
+                    key: self.key,
+                    chain: self.chain,
+                    op,
+                },
+                None,
+            ));
+        }
+    }
+
+    #[inline]
+    fn push_op_with_order(&mut self, op: StyleOp, prop_order: PropertyOrder) {
+        if self.chain.is_empty() {
+            self.entries
+                .push((VariantEntry { key: self.key, op }, Some(prop_order)));
+        } else {
+            self.extended.push((
+                ExtendedVariantEntry {
+                    key: self.key,
+                    chain: self.chain,
+                    op,
+                },
+                Some(prop_order),
+            ));
         }
     }
 
@@ -128,13 +153,16 @@ impl StyleSink for VariantBuilder {
     fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
         let key = self.key.union(sub_key);
         if self.chain.is_empty() {
-            self.entries.push(VariantEntry { key, op });
+            self.entries.push((VariantEntry { key, op }, None));
         } else {
-            self.extended.push(ExtendedVariantEntry {
-                key,
-                chain: self.chain,
-                op,
-            });
+            self.extended.push((
+                ExtendedVariantEntry {
+                    key,
+                    chain: self.chain,
+                    op,
+                },
+                None,
+            ));
         }
     }
 
@@ -162,8 +190,14 @@ macro_rules! op2_fns {
         $(
             #[inline]
             pub fn $name(mut self) -> Self {
-                self.push_op($op1);
-                self.push_op($op2);
+                let ops = [$op1, $op2];
+                if let Some(po) = crate::style::PropertyOrder::shorthand_override_for_token_ops(&ops) {
+                    self.push_op_with_order(ops[0], po);
+                    self.push_op_with_order(ops[1], po);
+                } else {
+                    self.push_op(ops[0]);
+                    self.push_op(ops[1]);
+                }
                 self
             }
         )*
@@ -300,17 +334,70 @@ impl VariantBuilder {
         self
     }
 
-    #[inline] pub fn hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::HOVER, f) }
-    #[inline] pub fn active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::ACTIVE, f) }
-    #[inline] pub fn focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::FOCUS, f) }
-    #[inline] pub fn focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::FOCUS_VISIBLE, f) }
-    #[inline] pub fn disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DISABLED, f) }
+    #[inline]
+    fn has_child_combinator(&self) -> bool {
+        self.chain.contains_direct_child() || self.chain.contains_all_descendants()
+    }
+
+    #[inline]
+    pub fn hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        if self.has_child_combinator() {
+            self.selector(SelectorAtom::SelfState(crate::style::SimpleState::Hover), f)
+        } else {
+            self.variant(VariantKey::HOVER, f)
+        }
+    }
+    #[inline]
+    pub fn active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        if self.has_child_combinator() {
+            self.selector(SelectorAtom::SelfState(crate::style::SimpleState::Active), f)
+        } else {
+            self.variant(VariantKey::ACTIVE, f)
+        }
+    }
+    #[inline]
+    pub fn focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        if self.has_child_combinator() {
+            self.selector(SelectorAtom::SelfState(crate::style::SimpleState::Focus), f)
+        } else {
+            self.variant(VariantKey::FOCUS, f)
+        }
+    }
+    #[inline]
+    pub fn focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        if self.has_child_combinator() {
+            self.selector(
+                SelectorAtom::SelfState(crate::style::SimpleState::FocusVisible),
+                f,
+            )
+        } else {
+            self.variant(VariantKey::FOCUS_VISIBLE, f)
+        }
+    }
+    #[inline]
+    pub fn disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        if self.has_child_combinator() {
+            self.selector(
+                SelectorAtom::SelfState(crate::style::SimpleState::Disabled),
+                f,
+            )
+        } else {
+            self.variant(VariantKey::DISABLED, f)
+        }
+    }
     #[inline] pub fn sm(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::SM, f) }
     #[inline] pub fn md(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::MD, f) }
     #[inline] pub fn lg(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::LG, f) }
     #[inline] pub fn xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::XL, f) }
     #[inline] pub fn xxl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::XXL, f) }
-    #[inline] pub fn dark(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK, f) }
+    #[inline]
+    pub fn dark(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        if self.has_child_combinator() {
+            self.selector(SelectorAtom::SelfState(crate::style::SimpleState::Dark), f)
+        } else {
+            self.variant(VariantKey::DARK, f)
+        }
+    }
     #[inline] pub fn important(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::IMPORTANT, f) }
 }
 
@@ -321,19 +408,34 @@ impl IssStyle {
         Self::EMPTY
     }
 
+    pub(crate) fn push_variant_parts(
+        &mut self,
+        entries: &[(VariantEntry, Option<PropertyOrder>)],
+        extended: &[(ExtendedVariantEntry, Option<PropertyOrder>)],
+        bindings: &[ThemeVarBinding],
+    ) {
+        for (e, po) in entries {
+            self.decls
+                .push_op_fluent(e.key, SelectorChain::EMPTY, e.op, *po);
+        }
+        for (e, po) in extended {
+            self.decls.push_op_fluent(e.key, e.chain, e.op, *po);
+        }
+        for b in bindings {
+            self.decls.push_theme_var_fluent(
+                b.key,
+                b.chain,
+                crate::style::ThemeVarPayload::from_binding(b),
+            );
+        }
+    }
+
     /// Applies conditional overrides for any [`VariantKey`] combination (e.g. `VariantKey::SM.union(VariantKey::DARK)`).
     #[inline]
     pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
         let (entries, extended, bindings) = f(VariantBuilder::new(key)).into_parts();
-        let has_dark = key.has_dark()
-            || entries.iter().any(|e| e.key.has_dark())
-            || bindings.iter().any(|b| b.key.has_dark());
-        self.variants.extend_from_slice(&entries);
-        self.variants.extend_extended(&extended);
-        self.variants.extend_theme_bindings(&bindings);
-        if !extended.is_empty() || !bindings.is_empty() || has_dark {
-            self.recompute_features();
-        }
+        self.push_variant_parts(&entries, &extended, &bindings);
+        self.recompute_features();
         self
     }
 
@@ -355,18 +457,27 @@ impl IssStyle {
     #[inline] pub fn dark_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::FOCUS), f) }
     #[inline] pub fn dark_focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::FOCUS_VISIBLE), f) }
     #[inline] pub fn dark_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::DISABLED), f) }
-    /// Applies unconditional Tailwind v4 `!important` utilities both to the immediate base style
-    /// (matching `tw!("bg-zinc-900!")` even without calling `.resolve()`) and into `VariantKey::IMPORTANT`
-    /// so important declarations still outrank subsequent non-important variant overrides on `.resolve()`.
+    /// Applies unconditional Tailwind v4 `!important` utilities into `VariantKey::IMPORTANT`
+    /// and materializes the base snapshot through [`evaluate_base_from_decls`] so immediate
+    /// snapshot fields and `.resolve()` always follow identical canonical [`CascadeKey`] order.
     #[inline]
     pub fn important(mut self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
         let (entries, extended, bindings) = f(VariantBuilder::new(VariantKey::IMPORTANT)).into_parts();
-        for entry in &entries {
-            self.apply_op_raw(entry.op);
+        self.push_variant_parts(&entries, &extended, &bindings);
+        let dir = if self.decls.resolved_rtl() {
+            crate::style::IssDirection::Rtl
+        } else {
+            crate::style::IssDirection::Ltr
+        };
+        if self.decls.has_unbacked_snapshot() {
+            for (entry, _) in &entries {
+                if entry.key == VariantKey::IMPORTANT {
+                    self.apply_op_dir(entry.op, dir);
+                }
+            }
+        } else {
+            crate::style::evaluate_base_from_decls(&mut self, dir);
         }
-        self.variants.extend_from_slice(&entries);
-        self.variants.extend_extended(&extended);
-        self.variants.extend_theme_bindings(&bindings);
         self.recompute_features();
         self
     }

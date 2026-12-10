@@ -4,7 +4,7 @@ use crate::style::{BgColorKeyword, BgCoord};
 use crate::style::{
     BgAttachment, BgClip, BgOrigin, BgRepeat, BgSize, BorderColorKeyword, BorderStyle,
     DropShadowPreset, InsetShadowPreset, OutlineColor, OutlineStyle, ShadowColor, ShadowPreset,
-    StyleRef, TextShadowPreset, DEFAULT_BORDER_COLOR,
+    StyleRef, TextShadowPreset,
 };
 use super::{
     fmt_background_image, fmt_bg_coord, fmt_bg_size_dim, fmt_border_style,
@@ -108,28 +108,84 @@ impl<'a> StyleRef<'a> {
                 fallback.map(str::to_owned)
             }
         };
-        let lbits = self
-            .cold()
-            .filter(|c| !c.rtl_flipped())
-            .map_or(0, crate::style::ColdLayout::logical_bits);
+        let lbits = super::base_logical_css_mask(self);
+        let mixed = super::base_mixed_logical_css(self);
         if self.has_any_border_width_set() {
-            let [bt, br, bb, bl] = self.resolved_border_widths();
-            let bw_logical = (lbits
-                & (crate::style::ColdLayout::LOGICAL_BORDER_START_BIT
-                    | crate::style::ColdLayout::LOGICAL_BORDER_END_BIT))
-                != 0;
-            if let Some(bw) = self.uniform_border_width() {
-                decls.push(format!("border-width: {}", fmt_px(bw)));
-            } else if bw_logical {
-                decls.push(format!("border-top-width: {}", fmt_px(bt)));
-                decls.push(format!("border-bottom-width: {}", fmt_px(bb)));
-                decls.push(format!("border-inline-start-width: {}", fmt_px(bl)));
-                decls.push(format!("border-inline-end-width: {}", fmt_px(br)));
+            let bw_raw = self.hot().border_width;
+            let bw_logical = (lbits & (super::CSS_LOG_BORDER_START | super::CSS_LOG_BORDER_END))
+                != 0
+                || mixed.bw_start.is_some()
+                || mixed.bw_end.is_some();
+            if !bw_logical {
+                if let Some(bw) = self.uniform_border_width() {
+                    decls.push(format!("border-width: {}", fmt_px(bw)));
+                } else {
+                    if let Some(bt) = bw_raw[0].get() {
+                        decls.push(format!("border-top-width: {}", fmt_px(bt)));
+                    }
+                    if let Some(br) = bw_raw[1].get() {
+                        decls.push(format!("border-right-width: {}", fmt_px(br)));
+                    }
+                    if let Some(bb) = bw_raw[2].get() {
+                        decls.push(format!("border-bottom-width: {}", fmt_px(bb)));
+                    }
+                    if let Some(bl) = bw_raw[3].get() {
+                        decls.push(format!("border-left-width: {}", fmt_px(bl)));
+                    }
+                }
             } else {
-                decls.push(format!("border-top-width: {}", fmt_px(bt)));
-                decls.push(format!("border-right-width: {}", fmt_px(br)));
-                decls.push(format!("border-bottom-width: {}", fmt_px(bb)));
-                decls.push(format!("border-left-width: {}", fmt_px(bl)));
+                if let Some(bt) = bw_raw[0].get() {
+                    decls.push(format!("border-top-width: {}", fmt_px(bt)));
+                }
+                if let Some(bb) = bw_raw[2].get() {
+                    decls.push(format!("border-bottom-width: {}", fmt_px(bb)));
+                }
+                match (mixed.bw_start, mixed.bw_left) {
+                    (Some((ss, vs)), Some((sl, vl))) => {
+                        if ss <= sl {
+                            decls.push(format!("border-inline-start-width: {}", fmt_px(vs)));
+                            decls.push(format!("border-left-width: {}", fmt_px(vl)));
+                        } else {
+                            decls.push(format!("border-left-width: {}", fmt_px(vl)));
+                            decls.push(format!("border-inline-start-width: {}", fmt_px(vs)));
+                        }
+                    }
+                    (Some((_, vs)), None) => {
+                        decls.push(format!("border-inline-start-width: {}", fmt_px(vs)));
+                    }
+                    _ => {
+                        if let Some(bl) = bw_raw[3].get() {
+                            if (lbits & super::CSS_LOG_BORDER_START) != 0 {
+                                decls.push(format!("border-inline-start-width: {}", fmt_px(bl)));
+                            } else {
+                                decls.push(format!("border-left-width: {}", fmt_px(bl)));
+                            }
+                        }
+                    }
+                }
+                match (mixed.bw_end, mixed.bw_right) {
+                    (Some((se, ve)), Some((sr, vr))) => {
+                        if se <= sr {
+                            decls.push(format!("border-inline-end-width: {}", fmt_px(ve)));
+                            decls.push(format!("border-right-width: {}", fmt_px(vr)));
+                        } else {
+                            decls.push(format!("border-right-width: {}", fmt_px(vr)));
+                            decls.push(format!("border-inline-end-width: {}", fmt_px(ve)));
+                        }
+                    }
+                    (Some((_, ve)), None) => {
+                        decls.push(format!("border-inline-end-width: {}", fmt_px(ve)));
+                    }
+                    _ => {
+                        if let Some(br) = bw_raw[1].get() {
+                            if (lbits & super::CSS_LOG_BORDER_END) != 0 {
+                                decls.push(format!("border-inline-end-width: {}", fmt_px(br)));
+                            } else {
+                                decls.push(format!("border-right-width: {}", fmt_px(br)));
+                            }
+                        }
+                    }
+                }
             }
             let bs = self.border_style().unwrap_or(BorderStyle::Solid);
             decls.push(format!("border-style: {}", fmt_border_style(bs)));
@@ -139,13 +195,15 @@ impl<'a> StyleRef<'a> {
                         BorderColorKeyword::Inherit => "inherit",
                         BorderColorKeyword::Current => "currentColor",
                     })
+                } else if let Some(bc) = self.border_color() {
+                    bc.to_css()
                 } else {
-                    self.border_color().unwrap_or(DEFAULT_BORDER_COLOR).to_css()
+                    String::from("currentColor")
                 };
-                let bc_logical = (lbits
-                    & (crate::style::ColdLayout::LOGICAL_BORDER_COLOR_START_BIT
-                        | crate::style::ColdLayout::LOGICAL_BORDER_COLOR_END_BIT))
-                    != 0;
+                let bc_logical =
+                    (lbits & (super::CSS_LOG_BCOLOR_START | super::CSS_LOG_BCOLOR_END)) != 0
+                        || mixed.bc_start.is_some()
+                        || mixed.bc_end.is_some();
                 decls.push(format!(
                     "border-top-color: {}",
                     fmt_side_color(0, Some(&fallback_css)).unwrap()
@@ -155,14 +213,56 @@ impl<'a> StyleRef<'a> {
                     fmt_side_color(2, Some(&fallback_css)).unwrap()
                 ));
                 if bc_logical {
-                    decls.push(format!(
-                        "border-inline-start-color: {}",
-                        fmt_side_color(3, Some(&fallback_css)).unwrap()
-                    ));
-                    decls.push(format!(
-                        "border-inline-end-color: {}",
-                        fmt_side_color(1, Some(&fallback_css)).unwrap()
-                    ));
+                    match (mixed.bc_start, mixed.bc_left) {
+                        (Some((ss, vs)), Some((sl, vl))) => {
+                            if ss <= sl {
+                                decls.push(format!("border-inline-start-color: {}", vs.to_css()));
+                                decls.push(format!("border-left-color: {}", vl.to_css()));
+                            } else {
+                                decls.push(format!("border-left-color: {}", vl.to_css()));
+                                decls.push(format!("border-inline-start-color: {}", vs.to_css()));
+                            }
+                        }
+                        (Some((_, vs)), None) => {
+                            decls.push(format!("border-inline-start-color: {}", vs.to_css()));
+                        }
+                        _ => {
+                            let l_prop = if (lbits & super::CSS_LOG_BCOLOR_START) != 0 {
+                                "border-inline-start-color"
+                            } else {
+                                "border-left-color"
+                            };
+                            decls.push(format!(
+                                "{l_prop}: {}",
+                                fmt_side_color(3, Some(&fallback_css)).unwrap()
+                            ));
+                        }
+                    }
+                    match (mixed.bc_end, mixed.bc_right) {
+                        (Some((se, ve)), Some((sr, vr))) => {
+                            if se <= sr {
+                                decls.push(format!("border-inline-end-color: {}", ve.to_css()));
+                                decls.push(format!("border-right-color: {}", vr.to_css()));
+                            } else {
+                                decls.push(format!("border-right-color: {}", vr.to_css()));
+                                decls.push(format!("border-inline-end-color: {}", ve.to_css()));
+                            }
+                        }
+                        (Some((_, ve)), None) => {
+                            decls.push(format!("border-inline-end-color: {}", ve.to_css()));
+                        }
+                        _ => {
+                            let r_prop = if (lbits & super::CSS_LOG_BCOLOR_END) != 0 {
+                                "border-inline-end-color"
+                            } else {
+                                "border-right-color"
+                            };
+                            decls.push(format!(
+                                "{r_prop}: {}",
+                                fmt_side_color(1, Some(&fallback_css)).unwrap()
+                            ));
+                        }
+                    }
                 } else {
                     decls.push(format!(
                         "border-right-color: {}",
@@ -182,30 +282,66 @@ impl<'a> StyleRef<'a> {
                 self,
                 crate::style::ThemeVarTarget::BorderColor,
             ) {
-                let bc = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
-                decls.push(format!("border-color: {}", bc.to_css()));
+                match self.border_color() {
+                    Some(bc) => decls.push(format!("border-color: {}", bc.to_css())),
+                    None => decls.push(String::from("border-color: currentColor")),
+                }
             }
         } else {
             if let Some(bs) = self.border_style() {
                 decls.push(format!("border-style: {}", fmt_border_style(bs)));
             }
             if has_side_colors {
+                if let Some(bc) = self.border_color() {
+                    decls.push(format!("border-color: {}", bc.to_css()));
+                } else if let Some(kw) = self.border_color_keyword() {
+                    decls.push(match kw {
+                        BorderColorKeyword::Inherit => String::from("border-color: inherit"),
+                        BorderColorKeyword::Current => String::from("border-color: currentColor"),
+                    });
+                }
                 if let Some(c) = fmt_side_color(0, None) { decls.push(format!("border-top-color: {c}")); }
-                let r_prop = if (lbits & crate::style::ColdLayout::LOGICAL_BORDER_COLOR_END_BIT) != 0
-                {
-                    "border-inline-end-color"
-                } else {
-                    "border-right-color"
-                };
-                if let Some(c) = fmt_side_color(1, None) { decls.push(format!("{r_prop}: {c}")); }
+                match (mixed.bc_end, mixed.bc_right) {
+                    (Some((se, ve)), Some((sr, vr))) => {
+                        if se <= sr {
+                            decls.push(format!("border-inline-end-color: {}", ve.to_css()));
+                            decls.push(format!("border-right-color: {}", vr.to_css()));
+                        } else {
+                            decls.push(format!("border-right-color: {}", vr.to_css()));
+                            decls.push(format!("border-inline-end-color: {}", ve.to_css()));
+                        }
+                    }
+                    (Some((_, ve)), None) => decls.push(format!("border-inline-end-color: {}", ve.to_css())),
+                    _ => {
+                        let r_prop = if (lbits & super::CSS_LOG_BCOLOR_END) != 0 {
+                            "border-inline-end-color"
+                        } else {
+                            "border-right-color"
+                        };
+                        if let Some(c) = fmt_side_color(1, None) { decls.push(format!("{r_prop}: {c}")); }
+                    }
+                }
                 if let Some(c) = fmt_side_color(2, None) { decls.push(format!("border-bottom-color: {c}")); }
-                let l_prop =
-                    if (lbits & crate::style::ColdLayout::LOGICAL_BORDER_COLOR_START_BIT) != 0 {
-                        "border-inline-start-color"
-                    } else {
-                        "border-left-color"
-                    };
-                if let Some(c) = fmt_side_color(3, None) { decls.push(format!("{l_prop}: {c}")); }
+                match (mixed.bc_start, mixed.bc_left) {
+                    (Some((ss, vs)), Some((sl, vl))) => {
+                        if ss <= sl {
+                            decls.push(format!("border-inline-start-color: {}", vs.to_css()));
+                            decls.push(format!("border-left-color: {}", vl.to_css()));
+                        } else {
+                            decls.push(format!("border-left-color: {}", vl.to_css()));
+                            decls.push(format!("border-inline-start-color: {}", vs.to_css()));
+                        }
+                    }
+                    (Some((_, vs)), None) => decls.push(format!("border-inline-start-color: {}", vs.to_css())),
+                    _ => {
+                        let l_prop = if (lbits & super::CSS_LOG_BCOLOR_START) != 0 {
+                            "border-inline-start-color"
+                        } else {
+                            "border-left-color"
+                        };
+                        if let Some(c) = fmt_side_color(3, None) { decls.push(format!("{l_prop}: {c}")); }
+                    }
+                }
             } else if let Some(bc) = self.border_color() {
                 decls.push(format!("border-color: {}", bc.to_css()));
             } else if let Some(kw) = self.border_color_keyword() {
@@ -260,30 +396,125 @@ impl<'a> StyleRef<'a> {
             }
         }
 
-        // Per-Corner Border Radius (physical or W3C logical corners)
-        if let Some([tl, tr, br, bl]) = self.border_radius() {
+        // Per-Corner Border Radius (physical or W3C logical corners, partial-safe, including `0px` resets)
+        if self.hot().border_radius.iter().any(|v| v.is_some()) {
+            let fmt_rad = |r: f32| {
+                if r < 0.0 {
+                    format!("{}%", fmt_num(-r))
+                } else {
+                    fmt_px(r)
+                }
+            };
+            let rad_raw = self.hot().border_radius;
             let rad_logical = (lbits
-                & (crate::style::ColdLayout::LOGICAL_RADIUS_SS_BIT
-                    | crate::style::ColdLayout::LOGICAL_RADIUS_SE_BIT
-                    | crate::style::ColdLayout::LOGICAL_RADIUS_EE_BIT
-                    | crate::style::ColdLayout::LOGICAL_RADIUS_ES_BIT))
-                != 0;
-            if !rad_logical
-                && (tl - tr).abs() < 1e-4
-                && (tr - br).abs() < 1e-4
-                && (br - bl).abs() < 1e-4
-            {
-                decls.push(format!("border-radius: {}", fmt_px(tl)));
-            } else if rad_logical {
-                decls.push(format!("border-start-start-radius: {}", fmt_px(tl)));
-                decls.push(format!("border-start-end-radius: {}", fmt_px(tr)));
-                decls.push(format!("border-end-end-radius: {}", fmt_px(br)));
-                decls.push(format!("border-end-start-radius: {}", fmt_px(bl)));
+                & (super::CSS_LOG_RAD_SS
+                    | super::CSS_LOG_RAD_SE
+                    | super::CSS_LOG_RAD_EE
+                    | super::CSS_LOG_RAD_ES))
+                != 0
+                || mixed.rad_ss.is_some()
+                || mixed.rad_se.is_some()
+                || mixed.rad_ee.is_some()
+                || mixed.rad_es.is_some();
+            if !rad_logical {
+                if let (Some(tl), Some(tr), Some(br), Some(bl)) = (
+                    rad_raw[0].get(),
+                    rad_raw[1].get(),
+                    rad_raw[2].get(),
+                    rad_raw[3].get(),
+                ) {
+                    if (tl - tr).abs() < 1e-4
+                        && (tr - br).abs() < 1e-4
+                        && (br - bl).abs() < 1e-4
+                    {
+                        decls.push(format!("border-radius: {}", fmt_rad(tl)));
+                    } else {
+                        decls.push(format!("border-top-left-radius: {}", fmt_rad(tl)));
+                        decls.push(format!("border-top-right-radius: {}", fmt_rad(tr)));
+                        decls.push(format!("border-bottom-right-radius: {}", fmt_rad(br)));
+                        decls.push(format!("border-bottom-left-radius: {}", fmt_rad(bl)));
+                    }
+                } else {
+                    if let Some(tl) = rad_raw[0].get() {
+                        decls.push(format!("border-top-left-radius: {}", fmt_rad(tl)));
+                    }
+                    if let Some(tr) = rad_raw[1].get() {
+                        decls.push(format!("border-top-right-radius: {}", fmt_rad(tr)));
+                    }
+                    if let Some(br) = rad_raw[2].get() {
+                        decls.push(format!("border-bottom-right-radius: {}", fmt_rad(br)));
+                    }
+                    if let Some(bl) = rad_raw[3].get() {
+                        decls.push(format!("border-bottom-left-radius: {}", fmt_rad(bl)));
+                    }
+                }
             } else {
-                decls.push(format!("border-top-left-radius: {}", fmt_px(tl)));
-                decls.push(format!("border-top-right-radius: {}", fmt_px(tr)));
-                decls.push(format!("border-bottom-right-radius: {}", fmt_px(br)));
-                decls.push(format!("border-bottom-left-radius: {}", fmt_px(bl)));
+                let emit_corner_pair = |decls: &mut Vec<String>,
+                                        log_val: Option<(u32, f32)>,
+                                        phys_val: Option<(u32, f32)>,
+                                        raw_opt: Option<f32>,
+                                        log_bit: u32,
+                                        log_name: &str,
+                                        phys_name: &str| {
+                    match (log_val, phys_val) {
+                        (Some((sl, vl)), Some((sp, vp))) => {
+                            if sl <= sp {
+                                decls.push(format!("{log_name}: {}", fmt_rad(vl)));
+                                decls.push(format!("{phys_name}: {}", fmt_rad(vp)));
+                            } else {
+                                decls.push(format!("{phys_name}: {}", fmt_rad(vp)));
+                                decls.push(format!("{log_name}: {}", fmt_rad(vl)));
+                            }
+                        }
+                        (Some((_, vl)), None) => decls.push(format!("{log_name}: {}", fmt_rad(vl))),
+                        (None, Some((_, vp))) => decls.push(format!("{phys_name}: {}", fmt_rad(vp))),
+                        (None, None) => {
+                            if let Some(v) = raw_opt {
+                                if (lbits & log_bit) != 0 {
+                                    decls.push(format!("{log_name}: {}", fmt_rad(v)));
+                                } else {
+                                    decls.push(format!("{phys_name}: {}", fmt_rad(v)));
+                                }
+                            }
+                        }
+                    }
+                };
+                emit_corner_pair(
+                    decls,
+                    mixed.rad_ss,
+                    mixed.rad_tl,
+                    rad_raw[0].get(),
+                    super::CSS_LOG_RAD_SS,
+                    "border-start-start-radius",
+                    "border-top-left-radius",
+                );
+                emit_corner_pair(
+                    decls,
+                    mixed.rad_se,
+                    mixed.rad_tr,
+                    rad_raw[1].get(),
+                    super::CSS_LOG_RAD_SE,
+                    "border-start-end-radius",
+                    "border-top-right-radius",
+                );
+                emit_corner_pair(
+                    decls,
+                    mixed.rad_ee,
+                    mixed.rad_br,
+                    rad_raw[2].get(),
+                    super::CSS_LOG_RAD_EE,
+                    "border-end-end-radius",
+                    "border-bottom-right-radius",
+                );
+                emit_corner_pair(
+                    decls,
+                    mixed.rad_es,
+                    mixed.rad_bl,
+                    rad_raw[3].get(),
+                    super::CSS_LOG_RAD_ES,
+                    "border-end-start-radius",
+                    "border-bottom-left-radius",
+                );
             }
         }
     }
@@ -357,7 +588,7 @@ impl<'a> StyleRef<'a> {
                         BorderColorKeyword::Current => String::from("currentColor"),
                     }
                 } else {
-                    crate::style::DEFAULT_RING_COLOR.to_css()
+                    String::from("currentColor")
                 };
                 shadows.push(format!("{inset_prefix}0 0 0 {} {rc}", fmt_px(rw)));
             }

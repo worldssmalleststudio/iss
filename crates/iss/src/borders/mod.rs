@@ -3,7 +3,7 @@
 mod divider;
 mod patterned;
 
-pub(crate) use divider::IssDivider;
+pub(crate) use divider::draw_divider_rect;
 
 use iced::advanced::image as adv_image;
 use iced::advanced::renderer;
@@ -11,7 +11,7 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
 
-use iss_core::{BorderStyle, OutlineStyle};
+use iss_core::{BorderStyle, OutlineStyle, ResolvedCorners};
 
 use crate::decorators::corners_to_radius;
 use patterned::{draw_dashed_borders, draw_dotted_borders};
@@ -81,7 +81,7 @@ pub(crate) fn draw_borders<Renderer>(
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
     style: BorderStyle,
     viewport: &Rectangle,
 ) where
@@ -113,7 +113,7 @@ pub(crate) fn draw_borders<Renderer>(
 pub(crate) fn draw_outline<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     width: f32,
     style: OutlineStyle,
     color: Color,
@@ -146,7 +146,7 @@ pub(crate) fn draw_outline<Renderer>(
 
     let max_box_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
     let max_out_r = (out_bounds.width.min(out_bounds.height) * 0.5).max(0.0);
-    let out_radius = border_radius.map(|r| {
+    let out_radius = ResolvedCorners::from_px(border_radius.to_array().map(|r| {
         let eff = r.min(max_box_r);
         if eff > 0.0 {
             let inner = eff + offset;
@@ -158,7 +158,7 @@ pub(crate) fn draw_outline<Renderer>(
         } else {
             0.0
         }
-    });
+    }));
 
     draw_borders(
         renderer,
@@ -176,7 +176,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
     viewport: &Rectangle,
 ) {
     if let (Some(bw), Some(col)) = (uniform_width(widths), uniform_color(colors)) {
@@ -200,8 +200,8 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
 
     let [bt, br, bb, bl] = widths;
     let [ct, cr, cb, cl] = colors;
-    let [tl, tr, br_r, bl_r] = eff_radius;
-    let has_any_radius = tl > 0.0 || tr > 0.0 || br_r > 0.0 || bl_r > 0.0;
+    let [tl, tr, br_r, bl_r] = eff_radius.to_array();
+    let has_any_radius = !eff_radius.is_zero();
 
     if !has_any_radius {
         // Crisp per-side solid edges with stepped 45-degree corner joins when adjacent colors differ.
@@ -347,7 +347,33 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
         return;
     }
 
-    // Rounded box with per-side widths or per-side colors: clip each side's region cleanly.
+    // Rounded box with per-side widths or per-side colors: partition all 4 sides cleanly along
+    // pixel-snapped 45-degree inner-arc corner splits so every rounded corner arc is 100% intact
+    // (including when adjacent sides share a color, e.g. Forced Colors or `border border-t-2`)
+    // with zero gaps and zero double-blended overlap.
+    let half_w = bounds.width * 0.5;
+    let half_h = bounds.height * 0.5;
+    let tl_e = tl.min(half_w).min(half_h).max(0.0);
+    let tr_e = tr.min(half_w).min(half_h).max(0.0);
+    let br_e = br_r.min(half_w).min(half_h).max(0.0);
+    let bl_e = bl_r.min(half_w).min(half_h).max(0.0);
+
+    let corner_split_y = |r: f32, bh: f32, bv: f32| -> f32 {
+        if bh <= 0.0 {
+            0.0
+        } else if r > 0.0 {
+            let diag = r * 0.292_893_22 + bh.max(bv) * 0.707_106_77;
+            bh.max(diag).round().min(half_h)
+        } else {
+            bh.min(half_h)
+        }
+    };
+
+    let top_l = corner_split_y(tl_e, bt, bl);
+    let top_r = corner_split_y(tr_e, bt, br);
+    let bot_l = corner_split_y(bl_e, bb, bl);
+    let bot_r = corner_split_y(br_e, bb, br);
+
     let draw_clipped_edge = |renderer: &mut Renderer, clip_rect: Rectangle, bw: f32, col: Color| {
         if bw <= 0.0 || col.a <= 0.0 || clip_rect.width <= 0.0 || clip_rect.height <= 0.0 {
             return;
@@ -372,56 +398,89 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
     };
 
     if bt > 0.0 {
-        let clip_h = if !colors_equal(ct, cl) || !colors_equal(ct, cr) {
-            bt.max(tl.min(bounds.height * 0.5).max(tr.min(bounds.height * 0.5)) * 0.5)
+        if (top_l - top_r).abs() < 0.5 {
+            draw_clipped_edge(
+                renderer,
+                Rectangle {
+                    x: bounds.x,
+                    y: bounds.y,
+                    width: bounds.width,
+                    height: top_l,
+                },
+                bt,
+                ct,
+            );
         } else {
-            bt
-        };
-        draw_clipped_edge(
-            renderer,
-            Rectangle { x: bounds.x, y: bounds.y, width: bounds.width, height: clip_h },
-            bt,
-            ct,
-        );
+            let mid_x = half_w.round();
+            draw_clipped_edge(
+                renderer,
+                Rectangle {
+                    x: bounds.x,
+                    y: bounds.y,
+                    width: mid_x,
+                    height: top_l,
+                },
+                bt,
+                ct,
+            );
+            draw_clipped_edge(
+                renderer,
+                Rectangle {
+                    x: bounds.x + mid_x,
+                    y: bounds.y,
+                    width: (bounds.width - mid_x).max(0.0),
+                    height: top_r,
+                },
+                bt,
+                ct,
+            );
+        }
     }
     if bb > 0.0 {
-        let clip_h = if !colors_equal(cb, cl) || !colors_equal(cb, cr) {
-            bb.max(bl_r.min(bounds.height * 0.5).max(br_r.min(bounds.height * 0.5)) * 0.5)
+        if (bot_l - bot_r).abs() < 0.5 {
+            draw_clipped_edge(
+                renderer,
+                Rectangle {
+                    x: bounds.x,
+                    y: bounds.y + bounds.height - bot_l,
+                    width: bounds.width,
+                    height: bot_l,
+                },
+                bb,
+                cb,
+            );
         } else {
-            bb
-        };
-        draw_clipped_edge(
-            renderer,
-            Rectangle {
-                x: bounds.x,
-                y: bounds.y + bounds.height - clip_h,
-                width: bounds.width,
-                height: clip_h,
-            },
-            bb,
-            cb,
-        );
+            let mid_x = half_w.round();
+            draw_clipped_edge(
+                renderer,
+                Rectangle {
+                    x: bounds.x,
+                    y: bounds.y + bounds.height - bot_l,
+                    width: mid_x,
+                    height: bot_l,
+                },
+                bb,
+                cb,
+            );
+            draw_clipped_edge(
+                renderer,
+                Rectangle {
+                    x: bounds.x + mid_x,
+                    y: bounds.y + bounds.height - bot_r,
+                    width: (bounds.width - mid_x).max(0.0),
+                    height: bot_r,
+                },
+                bb,
+                cb,
+            );
+        }
     }
     if bl > 0.0 {
-        let clip_w = if (bt > 0.0 && !colors_equal(cl, ct)) || (bb > 0.0 && !colors_equal(cl, cb)) {
-            bl.max(tl.min(bounds.width * 0.5).max(bl_r.min(bounds.width * 0.5)) * 0.5)
-        } else {
-            bl
-        };
-        let top_y = if tl > 0.0 && (bt <= 0.0 || colors_equal(cl, ct)) {
-            bounds.y
-        } else if tl > 0.0 {
-            bounds.y + (tl * 0.5).min(bounds.height * 0.5)
-        } else {
-            bounds.y + bt
-        };
-        let bot_y = if bl_r > 0.0 && (bb <= 0.0 || colors_equal(cl, cb)) {
-            bounds.y + bounds.height
-        } else if bl_r > 0.0 {
-            bounds.y + bounds.height - (bl_r * 0.5).min(bounds.height * 0.5)
-        } else {
-            bounds.y + bounds.height - bb
-        };
+        let top_y = bounds.y + top_l;
+        let bot_y = bounds.y + bounds.height - bot_l;
+        let tl_cov = if bt > 0.0 && top_l >= bl - 0.5 { tl_e } else { 0.0 };
+        let bl_cov = if bb > 0.0 && bot_l >= bl - 0.5 { bl_e } else { 0.0 };
+        let clip_w = bl.max(tl_cov).max(bl_cov).ceil().min(half_w);
         draw_clipped_edge(
             renderer,
             Rectangle {
@@ -435,25 +494,11 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
         );
     }
     if br > 0.0 {
-        let clip_w = if (bt > 0.0 && !colors_equal(cr, ct)) || (bb > 0.0 && !colors_equal(cr, cb)) {
-            br.max(tr.min(bounds.width * 0.5).max(br_r.min(bounds.width * 0.5)) * 0.5)
-        } else {
-            br
-        };
-        let top_y = if tr > 0.0 && (bt <= 0.0 || colors_equal(cr, ct)) {
-            bounds.y
-        } else if tr > 0.0 {
-            bounds.y + (tr * 0.5).min(bounds.height * 0.5)
-        } else {
-            bounds.y + bt
-        };
-        let bot_y = if br_r > 0.0 && (bb <= 0.0 || colors_equal(cr, cb)) {
-            bounds.y + bounds.height
-        } else if br_r > 0.0 {
-            bounds.y + bounds.height - (br_r * 0.5).min(bounds.height * 0.5)
-        } else {
-            bounds.y + bounds.height - bb
-        };
+        let top_y = bounds.y + top_r;
+        let bot_y = bounds.y + bounds.height - bot_r;
+        let tr_cov = if bt > 0.0 && top_r >= br - 0.5 { tr_e } else { 0.0 };
+        let br_cov = if bb > 0.0 && bot_r >= br - 0.5 { br_e } else { 0.0 };
+        let clip_w = br.max(tr_cov).max(br_cov).ceil().min(half_w);
         draw_clipped_edge(
             renderer,
             Rectangle {
@@ -473,7 +518,7 @@ fn draw_double_borders<Renderer: iced::advanced::Renderer>(
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: [f32; 4],
+    eff_radius: ResolvedCorners,
     viewport: &Rectangle,
 ) {
     let outer_w = widths.map(|w| if w >= 3.0 { double_stripe_width(w) } else { w });
@@ -499,12 +544,7 @@ fn draw_double_borders<Renderer: iced::advanced::Renderer>(
     if inner_bounds.width <= 0.0 || inner_bounds.height <= 0.0 {
         return;
     }
-    let inner_radius = [
-        (eff_radius[0] - inset[0].max(inset[3])).max(0.0),
-        (eff_radius[1] - inset[0].max(inset[1])).max(0.0),
-        (eff_radius[2] - inset[2].max(inset[1])).max(0.0),
-        (eff_radius[3] - inset[2].max(inset[3])).max(0.0),
-    ];
+    let inner_radius = eff_radius.inset_edges(inset[0], inset[1], inset[2], inset[3]);
     let inner_w = widths.map(|w| if w >= 3.0 { double_stripe_width(w) } else { 0.0 });
     draw_solid_borders(renderer, inner_bounds, inner_w, colors, inner_radius, viewport);
 }

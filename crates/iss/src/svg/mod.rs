@@ -279,10 +279,12 @@ pub struct IssSvg {
     pub(super) fill: ResolvedPaint,
     pub(super) stroke: ResolvedPaint,
     pub(super) stroke_width: f32,
+    pub(super) box_handles_opacity: bool,
     pub(super) dynamic_style: Option<Box<iss_core::IssStyle>>,
 }
 
 impl IssSvg {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         scene: SvgScene,
         width: Length,
@@ -290,6 +292,7 @@ impl IssSvg {
         fill: ResolvedPaint,
         stroke: ResolvedPaint,
         stroke_width: f32,
+        box_handles_opacity: bool,
         dynamic_style: Option<Box<iss_core::IssStyle>>,
     ) -> Self {
         #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
@@ -303,13 +306,22 @@ impl IssSvg {
             fill,
             stroke,
             stroke_width,
+            box_handles_opacity,
             dynamic_style,
         }
     }
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(any(feature = "tiny-skia", all(feature = "wgpu", test)))]
 pub(super) const MAX_SVG_CACHE_ENTRIES: usize = 64;
+
+#[cfg(feature = "wgpu")]
+const MAX_SVG_WGPU_IMAGE_CACHE_ENTRIES: usize = 512;
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+pub(super) const MAX_RASTER_DIM: u32 = 4096;
+
+#[cfg(feature = "wgpu")]
+const MAX_SVG_WGPU_IMAGE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[cfg(feature = "wgpu")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -326,6 +338,23 @@ struct SvgWgpuImageCacheKey {
 struct CachedSvgWgpuImageEntry {
     key: SvgWgpuImageCacheKey,
     handle: widget_image::Handle,
+    byte_size: usize,
+}
+
+#[cfg(feature = "wgpu")]
+struct SvgWgpuImageCache {
+    entries: Vec<CachedSvgWgpuImageEntry>,
+    total_bytes: usize,
+}
+
+#[cfg(feature = "wgpu")]
+impl SvgWgpuImageCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+        }
+    }
 }
 
 #[cfg(all(test, feature = "wgpu"))]
@@ -345,7 +374,7 @@ struct CachedSvgWgpuEntry {
 
 #[cfg(feature = "wgpu")]
 thread_local! {
-    static SVG_WGPU_IMAGE_CACHE: RefCell<Vec<CachedSvgWgpuImageEntry>> = const { RefCell::new(Vec::new()) };
+    static SVG_WGPU_IMAGE_CACHE: RefCell<SvgWgpuImageCache> = const { RefCell::new(SvgWgpuImageCache::new()) };
     #[cfg(test)]
     static SVG_WGPU_HANDLE_CACHE: RefCell<Vec<CachedSvgWgpuEntry>> = const { RefCell::new(Vec::new()) };
     static SVG_WGPU_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
@@ -372,10 +401,20 @@ fn rasterize_svg_wgpu_cached(
     stroke: Option<Color>,
     stroke_width: f32,
 ) -> Option<widget_image::Handle> {
-    let (_, _, vw, vh) = scene.view_box;
-    if vw <= 1e-6 || vh <= 1e-6 || w_px == 0 || h_px == 0 {
+    let (vx, vy, vw, vh) = scene.view_box;
+    if !vx.is_finite()
+        || !vy.is_finite()
+        || !vw.is_finite()
+        || !vh.is_finite()
+        || vw <= 1e-6
+        || vh <= 1e-6
+        || w_px == 0
+        || h_px == 0
+    {
         return None;
     }
+    let w_px = w_px.min(MAX_RASTER_DIM);
+    let h_px = h_px.min(MAX_RASTER_DIM);
     let eff_sw = if stroke.is_some() && stroke_width > 0.0 {
         stroke_width
     } else {
@@ -392,24 +431,36 @@ fn rasterize_svg_wgpu_cached(
 
     SVG_WGPU_IMAGE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(pos) = cache.iter().position(|e| e.key == key) {
-            let last = cache.len() - 1;
+        if let Some(pos) = cache.entries.iter().position(|e| e.key == key) {
+            let last = cache.entries.len() - 1;
             if pos != last {
-                cache[pos..].rotate_left(1);
+                cache.entries[pos..].rotate_left(1);
             }
             SVG_WGPU_CACHE_HITS.with(|c| c.set(c.get() + 1));
-            return Some(cache[last].handle.clone());
+            return Some(cache.entries[last].handle.clone());
         }
 
         SVG_WGPU_CACHE_MISSES.with(|c| c.set(c.get() + 1));
         let handle = rasterize_svg_scene_pure(scene, w_px, h_px, fill, stroke, eff_sw)?;
-        if cache.len() >= MAX_SVG_CACHE_ENTRIES {
-            cache.remove(0);
+        let byte_size = (w_px as usize)
+            .saturating_mul(h_px as usize)
+            .saturating_mul(4);
+        if byte_size <= MAX_SVG_WGPU_IMAGE_CACHE_BYTES {
+            while !cache.entries.is_empty()
+                && (cache.entries.len() >= MAX_SVG_WGPU_IMAGE_CACHE_ENTRIES
+                    || cache.total_bytes.saturating_add(byte_size)
+                        > MAX_SVG_WGPU_IMAGE_CACHE_BYTES)
+            {
+                let evicted = cache.entries.remove(0);
+                cache.total_bytes = cache.total_bytes.saturating_sub(evicted.byte_size);
+            }
+            cache.total_bytes = cache.total_bytes.saturating_add(byte_size);
+            cache.entries.push(CachedSvgWgpuImageEntry {
+                key,
+                handle: handle.clone(),
+                byte_size,
+            });
         }
-        cache.push(CachedSvgWgpuImageEntry {
-            key,
-            handle: handle.clone(),
-        });
         Some(handle)
     })
 }
@@ -644,20 +695,39 @@ pub(super) fn color_to_rgba8(c: Color) -> [u8; 4] {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct IssSvgTreeState {
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub(crate) visual_hash: u64,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) is_dynamic: bool,
+    pub(crate) hovered: bool,
+    pub(crate) pressed: bool,
 }
 
 #[cfg(feature = "wgpu")]
 #[inline]
 pub(crate) fn iss_svg_visual_hash(tree: &Tree) -> Option<u64> {
     if tree.tag == iced::advanced::widget::tree::Tag::of::<IssSvgTreeState>() {
-        Some(tree.state.downcast_ref::<IssSvgTreeState>().visual_hash)
+        let st = tree.state.downcast_ref::<IssSvgTreeState>();
+        let mut h = st.visual_hash;
+        if st.is_dynamic {
+            h ^= u64::from(crate::selector_ctx::current_effective_dark())
+                | (u64::from(st.hovered) << 1)
+                | (u64::from(st.pressed) << 2);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            h ^= crate::theme_scope::current_theme_stack_hash();
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Some(h)
     } else {
         None
     }
 }
 
-struct IssSvgHandleTreeTag;
+#[derive(Debug, Clone, Copy, Default)]
+struct IssSvgHandleState {
+    hovered: bool,
+    pressed: bool,
+}
 
 impl IssSvg {
     fn compute_visual_hash(&self) -> u64 {
@@ -690,6 +760,8 @@ impl IssSvg {
                 Some(true) => 2,
             };
             mix(&mut h, tc);
+            mix(&mut h, u64::from(crate::selector_ctx::current_effective_dark()));
+            mix(&mut h, crate::theme_scope::current_theme_stack_hash());
         }
         h
     }
@@ -708,11 +780,16 @@ where
     fn state(&self) -> iced::advanced::widget::tree::State {
         iced::advanced::widget::tree::State::new(IssSvgTreeState {
             visual_hash: self.compute_visual_hash(),
+            is_dynamic: self.dynamic_style.is_some(),
+            hovered: false,
+            pressed: false,
         })
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.state.downcast_mut::<IssSvgTreeState>().visual_hash = self.compute_visual_hash();
+        let st = tree.state.downcast_mut::<IssSvgTreeState>();
+        st.visual_hash = self.compute_visual_hash();
+        st.is_dynamic = self.dynamic_style.is_some();
     }
 
     fn size(&self) -> Size<Length> {
@@ -725,7 +802,9 @@ where
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        tree.state.downcast_mut::<IssSvgTreeState>().visual_hash = self.compute_visual_hash();
+        let st = tree.state.downcast_mut::<IssSvgTreeState>();
+        st.visual_hash = self.compute_visual_hash();
+        st.is_dynamic = self.dynamic_style.is_some();
         let intrinsic = Size::new(self.scene.view_box.2, self.scene.view_box.3);
         // Never stretch an explicitly sized (`Length::Fixed`) SVG upward to a parent's tight
         // minimum constraint (e.g. a `w-10 h-10` button or box): clamp only to `limits.max()`.
@@ -740,14 +819,50 @@ where
         layout::Node::new(Size::new(w, h))
     }
 
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &iced::Event,
+        layout: Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        if self.dynamic_style.is_none() {
+            return;
+        }
+        let st = tree.state.downcast_mut::<IssSvgTreeState>();
+        let hovered = cursor.is_over(layout.bounds());
+        let mut pressed = st.pressed;
+        match event {
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left))
+                if hovered =>
+            {
+                pressed = true;
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))
+            | iced::Event::Mouse(iced::mouse::Event::CursorLeft) => {
+                pressed = false;
+            }
+            _ => {}
+        }
+        if st.hovered != hovered || st.pressed != pressed {
+            st.hovered = hovered;
+            st.pressed = pressed;
+            shell.request_redraw();
+        }
+    }
+
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         style: &renderer::Style,
         layout: Layout<'_>,
-        _cursor: iced::mouse::Cursor,
+        cursor: iced::mouse::Cursor,
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
@@ -756,9 +871,19 @@ where
         }
         let inh_op = crate::effects::current_inherited_fallback_opacity();
         let (fill, stroke, stroke_width) = if let Some(ref base) = self.dynamic_style {
+            let st = tree.state.downcast_ref::<IssSvgTreeState>();
+            let pe_suppressed = crate::interactivity::is_pointer_events_suppressed();
+            let hovered = !pe_suppressed && (st.hovered || cursor.is_over(bounds));
+            let mut self_f = iss_core::NodeStateFlags::ENABLED;
+            if hovered {
+                self_f = self_f.union(iss_core::NodeStateFlags::HOVER);
+            }
+            if !pe_suppressed && st.pressed {
+                self_f = self_f.union(iss_core::NodeStateFlags::ACTIVE);
+            }
             let (ctx, desc_ops, direct_ops) =
                 crate::selector_ctx::snapshot_current_selector_env_with_theme(
-                    iss_core::NodeStateFlags::NONE,
+                    self_f,
                     &[],
                     iss_core::NodeStateFlags::NONE,
                     &[],
@@ -768,15 +893,21 @@ where
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(base, &ctx, &desc_ops, &direct_ops);
             let sref = eff.as_style_ref();
-            if sref.is_hidden() || sref.is_sr_only() {
+            if sref.is_hidden() {
                 return;
             }
-            let text_col = sref.resolved_text_color(None).map(to_iced_color);
+            let text_col = sref.text_color().map(to_iced_color);
+            let own_op = if self.box_handles_opacity {
+                1.0
+            } else {
+                sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0)
+            };
+            let eff_op = (inh_op * own_op).clamp(0.0, 1.0);
             (
                 ResolvedPaint::from_style(sref.svg_fill(), true, text_col)
-                    .resolve(style.text_color, inh_op),
+                    .resolve(style.text_color, eff_op),
                 ResolvedPaint::from_style(sref.svg_stroke(), false, text_col)
-                    .resolve(style.text_color, inh_op),
+                    .resolve(style.text_color, eff_op),
                 sref.svg_stroke_width().unwrap_or(1.0),
             )
         } else {
@@ -797,9 +928,16 @@ where
         // SVG draw (and its duplicate scan in `sub_engine`), with zero `tiny-skia` dependency!
         #[cfg(feature = "wgpu")]
         if let Some(wgpu_r) = crate::gpu::downcast_wgpu_mut(renderer) {
+            if !bounds.width.is_finite() || !bounds.height.is_finite() {
+                return;
+            }
             let dpr = crate::effects::current_render_scale().clamp(1.0, 3.0);
-            let w_px = (bounds.width * dpr).round().max(1.0) as u32;
-            let h_px = (bounds.height * dpr).round().max(1.0) as u32;
+            let w_px = (bounds.width * dpr)
+                .round()
+                .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+            let h_px = (bounds.height * dpr)
+                .round()
+                .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
             if let Some(handle) = rasterize_svg_wgpu_cached(
                 &self.scene,
                 self.scene_hash,
@@ -837,9 +975,16 @@ where
         #[cfg(feature = "tiny-skia")]
         {
             let _ = viewport;
+            if !bounds.width.is_finite() || !bounds.height.is_finite() {
+                return;
+            }
             let dpr = crate::effects::current_render_scale().clamp(1.0, 3.0);
-            let w_px = (bounds.width * dpr).round().max(1.0) as u32;
-            let h_px = (bounds.height * dpr).round().max(1.0) as u32;
+            let w_px = (bounds.width * dpr)
+                .round()
+                .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+            let h_px = (bounds.height * dpr)
+                .round()
+                .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
             if let Some(handle) = rasterize_svg_scene_cached(
                 &self.scene,
                 self.scene_hash,
@@ -933,13 +1078,15 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
 
-    let is_dynamic =
-        style.has_unresolved_dark() || style.has_selector_features() || style.has_theme_tokens();
-    let text_col = style.resolved_text_color(None).map(to_iced_color);
+    let is_dynamic = style.has_unresolved_dark()
+        || style.has_selector_features()
+        || style.has_theme_tokens()
+        || style.has_state_variants();
+    let text_col = style.text_color().map(to_iced_color);
     let fill = ResolvedPaint::from_style(style.svg_fill(), true, text_col);
     let stroke = ResolvedPaint::from_style(style.svg_stroke(), false, text_col);
     let stroke_width = style.svg_stroke_width().unwrap_or(1.0);
@@ -957,6 +1104,8 @@ where
         || style.cold_effects().is_some()
         || style.position().is_some()
         || style.has_flex_grid_item_meta()
+        || style.is_sr_only()
+        || style.has_conditional_decls()
         || crate::widgets::style_has_active_animation(&style);
 
     let w = if needs_box && style.effective_width().is_some() {
@@ -978,8 +1127,17 @@ where
         }
     };
 
-    let svg_elem: Element<'a, Message, Theme, Renderer> =
-        IssSvg::new(scene, w, h, fill, stroke, stroke_width, dynamic_style).into();
+    let svg_elem: Element<'a, Message, Theme, Renderer> = IssSvg::new(
+        scene,
+        w,
+        h,
+        fill,
+        stroke,
+        stroke_width,
+        needs_box,
+        dynamic_style,
+    )
+    .into();
 
     if needs_box {
         wrap_in_styled_container(svg_elem, &style, None, None, false, false)
@@ -991,7 +1149,7 @@ where
 /// Resolves the SVG handle tint mode (`fill-*` / `stroke-*` / `text-*` / `currentColor`).
 #[inline]
 fn resolve_svg_handle_tint(style: &iss_core::StyleRef<'_>) -> ResolvedPaint {
-    let text_col = style.resolved_text_color(None).map(to_iced_color);
+    let text_col = style.text_color().map(to_iced_color);
     match style.svg_fill() {
         Some(SvgPaint::Color(c)) => ResolvedPaint::Color(to_iced_color(c)),
         Some(SvgPaint::Current | SvgPaint::Inherit) => match text_col {
@@ -1020,6 +1178,7 @@ struct IssSvgHandle {
     width: Length,
     height: Length,
     opacity: f32,
+    box_handles_opacity: bool,
     tint: ResolvedPaint,
     dynamic_style: Option<Box<iss_core::IssStyle>>,
 }
@@ -1029,7 +1188,11 @@ where
     Renderer: adv_svg::Renderer + 'static,
 {
     fn tag(&self) -> iced::advanced::widget::tree::Tag {
-        iced::advanced::widget::tree::Tag::of::<IssSvgHandleTreeTag>()
+        iced::advanced::widget::tree::Tag::of::<IssSvgHandleState>()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(IssSvgHandleState::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -1048,14 +1211,50 @@ where
         layout::Node::new(resolved)
     }
 
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &iced::Event,
+        layout: Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        if self.dynamic_style.is_none() {
+            return;
+        }
+        let st = tree.state.downcast_mut::<IssSvgHandleState>();
+        let hovered = cursor.is_over(layout.bounds());
+        let mut pressed = st.pressed;
+        match event {
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left))
+                if hovered =>
+            {
+                pressed = true;
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))
+            | iced::Event::Mouse(iced::mouse::Event::CursorLeft) => {
+                pressed = false;
+            }
+            _ => {}
+        }
+        if st.hovered != hovered || st.pressed != pressed {
+            st.hovered = hovered;
+            st.pressed = pressed;
+            shell.request_redraw();
+        }
+    }
+
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         style: &renderer::Style,
         layout: Layout<'_>,
-        _cursor: iced::mouse::Cursor,
+        cursor: iced::mouse::Cursor,
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
@@ -1064,9 +1263,19 @@ where
         }
         let inh_op = crate::effects::current_inherited_fallback_opacity();
         let (color, opacity) = if let Some(ref base) = self.dynamic_style {
+            let st = tree.state.downcast_ref::<IssSvgHandleState>();
+            let pe_suppressed = crate::interactivity::is_pointer_events_suppressed();
+            let hovered = !pe_suppressed && (st.hovered || cursor.is_over(bounds));
+            let mut self_f = iss_core::NodeStateFlags::ENABLED;
+            if hovered {
+                self_f = self_f.union(iss_core::NodeStateFlags::HOVER);
+            }
+            if !pe_suppressed && st.pressed {
+                self_f = self_f.union(iss_core::NodeStateFlags::ACTIVE);
+            }
             let (ctx, desc_ops, direct_ops) =
                 crate::selector_ctx::snapshot_current_selector_env_with_theme(
-                    iss_core::NodeStateFlags::NONE,
+                    self_f,
                     &[],
                     iss_core::NodeStateFlags::NONE,
                     &[],
@@ -1076,10 +1285,14 @@ where
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(base, &ctx, &desc_ops, &direct_ops);
             let sref = eff.as_style_ref();
-            if sref.is_hidden() || sref.is_sr_only() {
+            if sref.is_hidden() {
                 return;
             }
-            let base_op = sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+            let base_op = if self.box_handles_opacity {
+                1.0
+            } else {
+                sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0)
+            };
             let tint = resolve_svg_handle_tint(&sref);
             match tint {
                 ResolvedPaint::None => (None, (base_op * inh_op).clamp(0.0, 1.0)),
@@ -1137,12 +1350,14 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() || style.is_sr_only() {
+    if style.is_hidden() {
         return IssHidden::new().into();
     }
 
-    let is_dynamic =
-        style.has_unresolved_dark() || style.has_selector_features() || style.has_theme_tokens();
+    let is_dynamic = style.has_unresolved_dark()
+        || style.has_selector_features()
+        || style.has_theme_tokens()
+        || style.has_state_variants();
     let tint = resolve_svg_handle_tint(&style);
     let dynamic_style = is_dynamic.then(|| Box::new(style.clone().into_owned()));
 
@@ -1156,16 +1371,6 @@ where
         Some(IssLength::Full) => Length::Fill,
         _ => Length::Shrink,
     };
-    let opacity = style.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
-
-    let svg_elem: Element<'a, Message, Theme, Renderer> = Element::new(IssSvgHandle {
-        handle,
-        width: w,
-        height: h,
-        opacity,
-        tint,
-        dynamic_style,
-    });
     let needs_box = style.has_padding()
         || style.has_margin()
         || style.bg().is_some()
@@ -1177,7 +1382,24 @@ where
         || style.cold_effects().is_some()
         || style.position().is_some()
         || style.has_flex_grid_item_meta()
+        || style.is_sr_only()
+        || style.has_conditional_decls()
         || crate::widgets::style_has_active_animation(&style);
+    let opacity = if needs_box {
+        1.0
+    } else {
+        style.opacity().unwrap_or(1.0).clamp(0.0, 1.0)
+    };
+
+    let svg_elem: Element<'a, Message, Theme, Renderer> = Element::new(IssSvgHandle {
+        handle,
+        width: w,
+        height: h,
+        opacity,
+        box_handles_opacity: needs_box,
+        tint,
+        dynamic_style,
+    });
 
     if needs_box {
         wrap_in_styled_container(svg_elem, &style, None, None, false, false)

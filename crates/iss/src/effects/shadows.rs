@@ -8,12 +8,13 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
 
-use iss_core::{ColdEffects, InsetShadowPreset, ShadowColor, ShadowPreset};
+use iss_core::{ColdEffects, InsetShadowPreset, ResolvedCorners, ShadowColor, ShadowPreset};
 
 use crate::decorators::corners_to_radius;
 use crate::to_iced_color;
 
 pub(super) const MAX_EFFECTS_CACHE_ENTRIES: usize = 64;
+const MAX_SHADOW_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 // ============================================================================
 // 2. Bounded LRU Gaussian Box Shadows (Outer + Inset) & Inset Rings
@@ -36,16 +37,56 @@ struct CachedShadowEntry {
     pub(super) pad_top: f32,
     pub(super) out_w: f32,
     pub(super) out_h: f32,
+    pub(super) byte_size: usize,
+}
+
+struct ShadowCache {
+    entries: Vec<CachedShadowEntry>,
+    total_bytes: usize,
+}
+
+impl ShadowCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn get(&mut self, key: ShadowCacheKey) -> Option<(widget_image::Handle, f32, f32, f32, f32)> {
+        let pos = self.entries.iter().position(|e| e.key == key)?;
+        let last = self.entries.len() - 1;
+        if pos != last {
+            self.entries[pos..].rotate_left(1);
+        }
+        let e = &self.entries[last];
+        Some((e.handle.clone(), e.pad_left, e.pad_top, e.out_w, e.out_h))
+    }
+
+    fn insert(&mut self, entry: CachedShadowEntry) {
+        if entry.byte_size > MAX_SHADOW_CACHE_BYTES {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= MAX_EFFECTS_CACHE_ENTRIES
+                || self.total_bytes.saturating_add(entry.byte_size) > MAX_SHADOW_CACHE_BYTES)
+        {
+            let evicted = self.entries.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(entry.byte_size);
+        self.entries.push(entry);
+    }
 }
 
 thread_local! {
-    static SHADOW_CACHE: RefCell<Vec<CachedShadowEntry>> = const { RefCell::new(Vec::new()) };
+    static SHADOW_CACHE: RefCell<ShadowCache> = const { RefCell::new(ShadowCache::new()) };
     #[cfg(feature = "tiny-skia")]
     pub(super) static TEXT_SHADOW_CACHE: RefCell<Vec<CachedTextShadowEntry>> = const { RefCell::new(Vec::new()) };
     pub(super) static EFFECTS_SCRATCH: RefCell<EffectsScratch> = RefCell::new(EffectsScratch::default());
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "tiny-skia")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TextShadowCacheKey {
     pub(super) text_hash: u64,
@@ -233,7 +274,7 @@ pub(crate) fn fnv1a_u64(hash: &mut u64, bytes: &[u8]) {
 }
 
 #[inline]
-pub(crate) fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]) -> f32 {
+pub(crate) fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: ResolvedCorners) -> f32 {
     let half_w = w * 0.5;
     let half_h = h * 0.5;
     let max_r = half_w.min(half_h).max(0.0);
@@ -241,14 +282,14 @@ pub(crate) fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]
     let qy = py - half_h;
     let r = if qx < 0.0 {
         if qy < 0.0 {
-            radii[0]
+            radii.top_left()
         } else {
-            radii[3]
+            radii.bottom_left()
         }
     } else if qy < 0.0 {
-        radii[1]
+        radii.top_right()
     } else {
-        radii[2]
+        radii.bottom_right()
     }
     .min(max_r)
     .max(0.0);
@@ -296,40 +337,68 @@ pub(crate) fn gaussian_blur_alpha(
         return;
     }
 
-    // Only downsample when `(w, h)` divide cleanly by `factor` so decimation + bilinear
-    // upsampling preserves exact left/right and top/bottom mirror symmetry.
-    let factor = if sigma >= 20.0 && w >= 128 && h >= 128 && w.is_multiple_of(8) && h.is_multiple_of(8) {
+    // Pad `(w, h)` symmetrically up to the next multiple of `factor` using `edge_fill` so
+    // 8x/4x/2x decimation hits 100% of the time (even on arbitrary unaligned pixel dimensions)
+    // while preserving exact left/right and top/bottom mirror symmetry.
+    let factor = if sigma >= 20.0 && w >= 128 && h >= 128 {
         8usize
-    } else if sigma >= 14.0 && w >= 64 && h >= 64 && w.is_multiple_of(4) && h.is_multiple_of(4) {
+    } else if sigma >= 14.0 && w >= 64 && h >= 64 {
         4usize
-    } else if sigma >= 8.0 && w >= 32 && h >= 32 && w.is_multiple_of(2) && h.is_multiple_of(2) {
+    } else if sigma >= 8.0 && w >= 32 && h >= 32 {
         2usize
     } else {
         1usize
     };
 
     if factor > 1 {
-        let dw = w.div_ceil(factor);
-        let dh = h.div_ceil(factor);
+        let pw = w.div_ceil(factor) * factor;
+        let ph = h.div_ceil(factor) * factor;
+        let pad_x = ((pw - w) / 2) as isize;
+        let pad_y = ((ph - h) / 2) as isize;
+        let dw = pw / factor;
+        let dh = ph / factor;
         let dn = dw * dh;
         let mut ds_buf = vec![0.0f32; dn];
+        let inv_area = 1.0 / ((factor * factor) as f32);
+        let wi = w as isize;
+        let hi = h as isize;
+        let fi = factor as isize;
 
         for dy in 0..dh {
-            let y0 = dy * factor;
-            let y1 = (y0 + factor).min(h);
+            let py0 = (dy * factor) as isize - pad_y;
+            let py1 = py0 + fi;
+            let y_inside = py0 >= 0 && py1 <= hi;
+            let dst_row = dy * dw;
             for dx in 0..dw {
-                let x0 = dx * factor;
-                let x1 = (x0 + factor).min(w);
+                let px0 = (dx * factor) as isize - pad_x;
+                let px1 = px0 + fi;
                 let mut acc = 0.0f32;
-                let mut cnt = 0.0f32;
-                for sy in y0..y1 {
-                    let row = sy * w;
-                    for sx in x0..x1 {
-                        acc += buf[row + sx];
-                        cnt += 1.0;
+                if y_inside && px0 >= 0 && px1 <= wi {
+                    let y0u = py0 as usize;
+                    let x0u = px0 as usize;
+                    for sy in y0u..(y0u + factor) {
+                        let row = sy * w + x0u;
+                        for &v in &buf[row..row + factor] {
+                            acc += v;
+                        }
+                    }
+                } else {
+                    for sy in py0..py1 {
+                        if sy >= 0 && sy < hi {
+                            let row = (sy as usize) * w;
+                            for sx in px0..px1 {
+                                acc += if sx >= 0 && sx < wi {
+                                    buf[row + sx as usize]
+                                } else {
+                                    edge_fill
+                                };
+                            }
+                        } else {
+                            acc += edge_fill * (factor as f32);
+                        }
                     }
                 }
-                ds_buf[dy * dw + dx] = acc / cnt;
+                ds_buf[dst_row + dx] = acc * inv_area;
             }
         }
 
@@ -339,8 +408,10 @@ pub(crate) fn gaussian_blur_alpha(
         let inv_f = 1.0 / (factor as f32);
         let max_dx = (dw - 1) as isize;
         let max_dy = (dh - 1) as isize;
+        let pad_xf = pad_x as f32;
+        let pad_yf = pad_y as f32;
         for y in 0..h {
-            let fy = (y as f32 + 0.5) * inv_f - 0.5;
+            let fy = (y as f32 + pad_yf + 0.5) * inv_f - 0.5;
             let iy0 = fy.floor() as isize;
             let ty = fy - iy0 as f32;
             let sy0 = iy0.clamp(0, max_dy) as usize;
@@ -350,7 +421,7 @@ pub(crate) fn gaussian_blur_alpha(
             let dst_row = y * w;
             let ity = 1.0 - ty;
             for x in 0..w {
-                let fx = (x as f32 + 0.5) * inv_f - 0.5;
+                let fx = (x as f32 + pad_xf + 0.5) * inv_f - 0.5;
                 let ix0 = fx.floor() as isize;
                 let tx = fx - ix0 as f32;
                 let sx0 = ix0.clamp(0, max_dx) as usize;
@@ -408,10 +479,34 @@ fn gaussian_blur_alpha_full(
     let w_isize = w as isize;
     let h_isize = h as isize;
 
-    // Horizontal pass
+    // Horizontal pass: split branchless interior from left/right edge strips.
+    let interior_x_start = radius.min(w);
+    let interior_x_end = w.saturating_sub(radius).max(interior_x_start);
     for y in 0..h {
         let row = y * w;
-        for x in 0..w {
+        for x in 0..interior_x_start {
+            let mut acc = 0.0f32;
+            let xi = x as isize;
+            for (ki, &kv) in kernel.iter().enumerate() {
+                let sx = xi + (ki as isize) - r_isize;
+                let sample = if sx >= 0 && sx < w_isize {
+                    buf[row + sx as usize]
+                } else {
+                    edge_fill
+                };
+                acc += sample * kv;
+            }
+            tmp_slice[row + x] = acc;
+        }
+        for x in interior_x_start..interior_x_end {
+            let base = row + x - radius;
+            let mut acc = 0.0f32;
+            for (&s, &kv) in buf[base..base + klen].iter().zip(kernel.iter()) {
+                acc += s * kv;
+            }
+            tmp_slice[row + x] = acc;
+        }
+        for x in interior_x_end..w {
             let mut acc = 0.0f32;
             let xi = x as isize;
             for (ki, &kv) in kernel.iter().enumerate() {
@@ -427,22 +522,44 @@ fn gaussian_blur_alpha_full(
         }
     }
 
-    // Vertical pass
+    // Vertical pass: split branchless interior rows from top/bottom edge rows, accumulating
+    // unit-stride contiguous slices (`ki` outer, `x` inner) for cache locality & SIMD.
+    let interior_y_start = radius.min(h);
+    let interior_y_end = h.saturating_sub(radius).max(interior_y_start);
     for y in 0..h {
-        let yi = y as isize;
         let row = y * w;
-        for x in 0..w {
-            let mut acc = 0.0f32;
+        let dst_row = &mut buf[row..row + w];
+        dst_row.fill(0.0);
+        if y >= interior_y_start && y < interior_y_end {
+            let base_y = y - radius;
+            for (ki, &kv) in kernel.iter().enumerate() {
+                let src_base = (base_y + ki) * w;
+                let src_row = &tmp_slice[src_base..src_base + w];
+                for (d, &s) in dst_row.iter_mut().zip(src_row.iter()) {
+                    *d += s * kv;
+                }
+            }
+        } else {
+            let yi = y as isize;
+            let mut edge_weight = 0.0f32;
             for (ki, &kv) in kernel.iter().enumerate() {
                 let sy = yi + (ki as isize) - r_isize;
-                let sample = if sy >= 0 && sy < h_isize {
-                    tmp_slice[(sy as usize) * w + x]
+                if sy >= 0 && sy < h_isize {
+                    let src_base = (sy as usize) * w;
+                    let src_row = &tmp_slice[src_base..src_base + w];
+                    for (d, &s) in dst_row.iter_mut().zip(src_row.iter()) {
+                        *d += s * kv;
+                    }
                 } else {
-                    edge_fill
-                };
-                acc += sample * kv;
+                    edge_weight += kv;
+                }
             }
-            buf[row + x] = acc;
+            if edge_fill != 0.0 && edge_weight != 0.0 {
+                let add = edge_fill * edge_weight;
+                for d in dst_row.iter_mut() {
+                    *d += add;
+                }
+            }
         }
     }
 }
@@ -623,52 +740,54 @@ fn hash_shadow_layers(layers: &[ResolvedShadowLayer]) -> u64 {
     h
 }
 
+const MAX_RASTER_DIM: u32 = 4096;
+
 /// Draws multi-layer Gaussian outer drop shadows behind `bounds` at physical display scale
 /// (`current_render_scale()`), eliminating `@2x` 1-phys-px bilinear punch-out seams while keeping
 /// the element border-box interior strictly punched out for translucent backgrounds.
 pub(crate) fn draw_outer_shadows<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    radii: [f32; 4],
+    radii: ResolvedCorners,
     layers: &[ResolvedShadowLayer],
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
-    if layers.is_empty() || bounds.width <= 0.0 || bounds.height <= 0.0 {
+    if layers.is_empty()
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+        || bounds.width <= 0.0
+        || bounds.height <= 0.0
+    {
         return;
     }
     let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
-    let bw = (bounds.width * scale).round().max(1.0) as u32;
-    let bh = (bounds.height * scale).round().max(1.0) as u32;
-    let radii_phys = [
-        radii[0] * scale,
-        radii[1] * scale,
-        radii[2] * scale,
-        radii[3] * scale,
-    ];
+    let bw = (bounds.width * scale)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let bh = (bounds.height * scale)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let radii_phys = radii.scale(scale);
+    let radii_phys_arr = radii_phys.to_array();
     let key = ShadowCacheKey {
         is_inset: false,
         w: bw,
         h: bh,
         scale_q: f32_q(scale),
         radii_q: [
-            f32_q(radii_phys[0]),
-            f32_q(radii_phys[1]),
-            f32_q(radii_phys[2]),
-            f32_q(radii_phys[3]),
+            f32_q(radii_phys_arr[0]),
+            f32_q(radii_phys_arr[1]),
+            f32_q(radii_phys_arr[2]),
+            f32_q(radii_phys_arr[3]),
         ],
         spec_hash: hash_shadow_layers(layers),
     };
 
-    let (handle, pad_left, pad_top, out_w, out_h) = SHADOW_CACHE.with(|cache| {
+    let Some((handle, pad_left, pad_top, out_w, out_h)) = SHADOW_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(pos) = cache.iter().position(|e| e.key == key) {
-            let last = cache.len() - 1;
-            if pos != last {
-                cache[pos..].rotate_left(1);
-            }
-            let e = &cache[last];
-            return (e.handle.clone(), e.pad_left, e.pad_top, e.out_w, e.out_h);
+        if let Some(hit) = cache.get(key) {
+            return Some(hit);
         }
 
         // Compute tight physical-pixel padding needed for all outer shadow layers.
@@ -694,9 +813,14 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         let pt = pad_t.ceil().clamp(0.0, max_pad);
         let pb = pad_b.ceil().clamp(0.0, max_pad);
 
-        let cw = (bw as f32 + pl + pr).ceil().max(1.0) as usize;
-        let ch = (bh as f32 + pt + pb).ceil().max(1.0) as usize;
-        let n = cw * ch;
+        let cw = (bw as f32 + pl + pr)
+            .ceil()
+            .clamp(1.0, MAX_RASTER_DIM as f32) as usize;
+        let ch = (bh as f32 + pt + pb)
+            .ceil()
+            .clamp(1.0, MAX_RASTER_DIM as f32) as usize;
+        let n = cw.checked_mul(ch)?;
+        let rgba_len = n.checked_mul(4)?;
 
         let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
             let mut sc = sc_cell.borrow_mut();
@@ -716,18 +840,19 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                 if sw <= 0.0 || sh <= 0.0 {
                     continue;
                 }
-                let sr = [
-                    adjust_radius_for_spread(radii_phys[0], spread_p),
-                    adjust_radius_for_spread(radii_phys[1], spread_p),
-                    adjust_radius_for_spread(radii_phys[2], spread_p),
-                    adjust_radius_for_spread(radii_phys[3], spread_p),
-                ];
+                let sr = ResolvedCorners::from_px([
+                    adjust_radius_for_spread(radii_phys_arr[0], spread_p),
+                    adjust_radius_for_spread(radii_phys_arr[1], spread_p),
+                    adjust_radius_for_spread(radii_phys_arr[2], spread_p),
+                    adjust_radius_for_spread(radii_phys_arr[3], spread_p),
+                ]);
+                let sr_arr = sr.to_array();
                 let ox = pl + dx_p - spread_p;
                 let oy = pt + dy_p - spread_p;
-                let sr_top = sr[0].max(sr[1]) + 1.5;
-                let sr_bot = sr[2].max(sr[3]) + 1.5;
-                let sr_left = sr[0].max(sr[3]) + 1.5;
-                let sr_right = sr[1].max(sr[2]) + 1.5;
+                let sr_top = sr_arr[0].max(sr_arr[1]) + 1.5;
+                let sr_bot = sr_arr[2].max(sr_arr[3]) + 1.5;
+                let sr_left = sr_arr[0].max(sr_arr[3]) + 1.5;
+                let sr_right = sr_arr[1].max(sr_arr[2]) + 1.5;
 
                 for y in 0..ch {
                     let py = (y as f32 + 0.5) - oy;
@@ -779,13 +904,13 @@ pub(crate) fn draw_outer_shadows<Renderer>(
 
             // Punch out element border-box interior at physical pixel resolution so outer shadow
             // never tints translucent backgrounds AND never leaves a 1-phys-px bilinear gap at @2x.
-            let mut rgba = vec![0u8; n * 4];
+            let mut rgba = vec![0u8; rgba_len];
             let bwf = bw as f32;
             let bhf = bh as f32;
-            let r_top = radii_phys[0].max(radii_phys[1]) + 1.5;
-            let r_bot = radii_phys[2].max(radii_phys[3]) + 1.5;
-            let r_left = radii_phys[0].max(radii_phys[3]) + 1.5;
-            let r_right = radii_phys[1].max(radii_phys[2]) + 1.5;
+            let r_top = radii_phys_arr[0].max(radii_phys_arr[1]) + 1.5;
+            let r_bot = radii_phys_arr[2].max(radii_phys_arr[3]) + 1.5;
+            let r_left = radii_phys_arr[0].max(radii_phys_arr[3]) + 1.5;
+            let r_right = radii_phys_arr[1].max(radii_phys_arr[2]) + 1.5;
             for y in 0..ch {
                 let py = (y as f32 + 0.5) - pt;
                 let row = y * cw;
@@ -823,22 +948,23 @@ pub(crate) fn draw_outer_shadows<Renderer>(
             rgba
         });
 
+        let byte_size = rgba.len();
         let handle = widget_image::Handle::from_rgba(cw as u32, ch as u32, rgba);
         let out_w = cw as f32;
         let out_h = ch as f32;
-        if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
-            cache.remove(0);
-        }
-        cache.push(CachedShadowEntry {
+        cache.insert(CachedShadowEntry {
             key,
             handle: handle.clone(),
             pad_left: pl,
             pad_top: pt,
             out_w,
             out_h,
+            byte_size,
         });
-        (handle, pl, pt, out_w, out_h)
-    });
+        Some((handle, pl, pt, out_w, out_h))
+    }) else {
+        return;
+    };
 
     let inv_scale = 1.0 / scale;
     let draw_x = (bounds.x * scale).round() * inv_scale - pad_left * inv_scale;
@@ -874,52 +1000,54 @@ pub(crate) fn draw_outer_shadows<Renderer>(
 pub(crate) fn draw_inset_shadows<Renderer>(
     renderer: &mut Renderer,
     inner_bounds: Rectangle,
-    inner_radii: [f32; 4],
+    inner_radii: ResolvedCorners,
     layers: &[ResolvedShadowLayer],
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
-    if layers.is_empty() || inner_bounds.width <= 0.0 || inner_bounds.height <= 0.0 {
+    if layers.is_empty()
+        || !inner_bounds.width.is_finite()
+        || !inner_bounds.height.is_finite()
+        || inner_bounds.width <= 0.0
+        || inner_bounds.height <= 0.0
+    {
         return;
     }
     let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
-    let bw = (inner_bounds.width * scale).round().max(1.0) as u32;
-    let bh = (inner_bounds.height * scale).round().max(1.0) as u32;
-    let inner_radii_phys = [
-        inner_radii[0] * scale,
-        inner_radii[1] * scale,
-        inner_radii[2] * scale,
-        inner_radii[3] * scale,
-    ];
+    let bw = (inner_bounds.width * scale)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let bh = (inner_bounds.height * scale)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let inner_radii_phys = inner_radii.scale(scale);
+    let inner_radii_phys_arr = inner_radii_phys.to_array();
     let key = ShadowCacheKey {
         is_inset: true,
         w: bw,
         h: bh,
         scale_q: f32_q(scale),
         radii_q: [
-            f32_q(inner_radii_phys[0]),
-            f32_q(inner_radii_phys[1]),
-            f32_q(inner_radii_phys[2]),
-            f32_q(inner_radii_phys[3]),
+            f32_q(inner_radii_phys_arr[0]),
+            f32_q(inner_radii_phys_arr[1]),
+            f32_q(inner_radii_phys_arr[2]),
+            f32_q(inner_radii_phys_arr[3]),
         ],
         spec_hash: hash_shadow_layers(layers),
     };
 
-    let handle = SHADOW_CACHE.with(|cache| {
+    let Some(handle) = SHADOW_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(pos) = cache.iter().position(|e| e.key == key) {
-            let last = cache.len() - 1;
-            if pos != last {
-                cache[pos..].rotate_left(1);
-            }
-            return cache[last].handle.clone();
+        if let Some((h, _, _, _, _)) = cache.get(key) {
+            return Some(h);
         }
 
         let cw = bw as usize;
         let ch = bh as usize;
         let bwf = bw as f32;
         let bhf = bh as f32;
-        let n = cw * ch;
+        let n = cw.checked_mul(ch)?;
+        let rgba_len = n.checked_mul(4)?;
 
         let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
             let mut sc = sc_cell.borrow_mut();
@@ -933,21 +1061,27 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                 let blur_p = l.blur * scale;
                 let hw = (bwf - 2.0 * spread_p).max(0.0);
                 let hh = (bhf - 2.0 * spread_p).max(0.0);
-                let hr = [
-                    adjust_radius_for_spread(inner_radii_phys[0], -spread_p),
-                    adjust_radius_for_spread(inner_radii_phys[1], -spread_p),
-                    adjust_radius_for_spread(inner_radii_phys[2], -spread_p),
-                    adjust_radius_for_spread(inner_radii_phys[3], -spread_p),
-                ];
+                let hr = ResolvedCorners::from_px([
+                    adjust_radius_for_spread(inner_radii_phys_arr[0], -spread_p),
+                    adjust_radius_for_spread(inner_radii_phys_arr[1], -spread_p),
+                    adjust_radius_for_spread(inner_radii_phys_arr[2], -spread_p),
+                    adjust_radius_for_spread(inner_radii_phys_arr[3], -spread_p),
+                ]);
                 let max_pad = (96.0 * scale).min(256.0);
                 let pad = ((blur_p * 1.5).ceil()
                     + dx_p.abs().ceil()
                     + dy_p.abs().ceil()
                     + (2.0 * scale).ceil())
                 .clamp(2.0, max_pad) as usize;
-                let pw = cw + pad * 2;
-                let ph = ch + pad * 2;
-                let pn = pw * ph;
+                let Some(pw) = cw.checked_add(pad.saturating_mul(2)) else {
+                    continue;
+                };
+                let Some(ph) = ch.checked_add(pad.saturating_mul(2)) else {
+                    continue;
+                };
+                let Some(pn) = pw.checked_mul(ph) else {
+                    continue;
+                };
                 let pad_f = pad as f32;
                 let ox = dx_p + spread_p;
                 let oy = dy_p + spread_p;
@@ -998,7 +1132,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                 }
             }
 
-            let mut rgba = vec![0u8; n * 4];
+            let mut rgba = vec![0u8; rgba_len];
             for y in 0..ch {
                 let py = y as f32 + 0.5;
                 let row = y * cw;
@@ -1024,20 +1158,21 @@ pub(crate) fn draw_inset_shadows<Renderer>(
             rgba
         });
 
+        let byte_size = rgba.len();
         let handle = widget_image::Handle::from_rgba(bw, bh, rgba);
-        if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
-            cache.remove(0);
-        }
-        cache.push(CachedShadowEntry {
+        cache.insert(CachedShadowEntry {
             key,
             handle: handle.clone(),
             pad_left: 0.0,
             pad_top: 0.0,
             out_w: bwf,
             out_h: bhf,
+            byte_size,
         });
-        handle
-    });
+        Some(handle)
+    }) else {
+        return;
+    };
 
     let inv_scale = 1.0 / scale;
     let draw_x = (inner_bounds.x * scale).round() * inv_scale;
@@ -1072,7 +1207,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
 pub(crate) fn draw_inset_ring<Renderer>(
     renderer: &mut Renderer,
     inner_bounds: Rectangle,
-    inner_radii: [f32; 4],
+    inner_radii: ResolvedCorners,
     width: f32,
     color: Color,
 ) where

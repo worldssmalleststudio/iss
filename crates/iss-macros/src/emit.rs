@@ -1,7 +1,16 @@
 //! Codegen helpers emitting `.rodata` `HotStyle`, cold slabs, variants, and `CompiledStyle` statics.
 
 use iss_core::*;
+use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 use super::emit_op::emit_op;
+
+pub(super) fn emit_f32(v: f32) -> String {
+    if v.is_finite() {
+        format!("{v:?}")
+    } else {
+        String::from("0.0_f32")
+    }
+}
 
 fn emit_opt_f32(v: OptF32) -> String {
     if v.is_none() {
@@ -39,11 +48,11 @@ pub(super) fn emit_color(c: IssColor) -> String {
 
 pub(super) fn emit_length(len: IssLength) -> String {
     match len {
-        IssLength::Px(px) => format!("_i::IssLength::Px({px:?})"),
+        IssLength::Px(px) => format!("_i::IssLength::Px({})", emit_f32(px)),
         IssLength::Full => String::from("_i::IssLength::Full"),
         IssLength::Auto => String::from("_i::IssLength::Auto"),
         IssLength::Fraction(n, d) => format!("_i::IssLength::Fraction({n},{d})"),
-        IssLength::Percent(p) => format!("_i::IssLength::Percent({p:?})"),
+        IssLength::Percent(p) => format!("_i::IssLength::Percent({})", emit_f32(p)),
         IssLength::MinContent => String::from("_i::IssLength::MinContent"),
         IssLength::MaxContent => String::from("_i::IssLength::MaxContent"),
         IssLength::FitContent => String::from("_i::IssLength::FitContent"),
@@ -54,7 +63,8 @@ pub(super) fn emit_length(len: IssLength) -> String {
         IssLength::Svh => String::from("_i::IssLength::Svh"),
         IssLength::Lvh => String::from("_i::IssLength::Lvh"),
         IssLength::Dvh => String::from("_i::IssLength::Dvh"),
-        IssLength::Ch(c) => format!("_i::IssLength::Ch({c:?})"),
+        IssLength::Ch(c) => format!("_i::IssLength::Ch({})", emit_f32(c)),
+        IssLength::CalcLinear(p, x) => format!("_i::IssLength::CalcLinear({p},{x})"),
     }
 }
 
@@ -74,8 +84,8 @@ pub(super) fn emit_font_stretch(fs: FontStretch) -> String {
 
 pub(super) fn emit_letter_spacing(ls: LetterSpacing) -> String {
     match ls {
-        LetterSpacing::Em(e) => format!("_i::LetterSpacing::Em({e:?})"),
-        LetterSpacing::Px(px) => format!("_i::LetterSpacing::Px({px:?})"),
+        LetterSpacing::Em(e) => format!("_i::LetterSpacing::Em({})", emit_f32(e)),
+        LetterSpacing::Px(px) => format!("_i::LetterSpacing::Px({})", emit_f32(px)),
     }
 }
 
@@ -98,27 +108,29 @@ pub(super) fn emit_decoration_thickness(dt: TextDecorationThickness) -> String {
     match dt {
         TextDecorationThickness::Auto => String::from("_i::TextDecorationThickness::Auto"),
         TextDecorationThickness::FromFont => String::from("_i::TextDecorationThickness::FromFont"),
-        TextDecorationThickness::Px(px) => format!("_i::TextDecorationThickness::Px({px:?})"),
+        TextDecorationThickness::Px(px) => {
+            format!("_i::TextDecorationThickness::Px({})", emit_f32(px))
+        }
     }
 }
 
 pub(super) fn emit_underline_offset(uo: TextUnderlineOffset) -> String {
     match uo {
         TextUnderlineOffset::Auto => String::from("_i::TextUnderlineOffset::Auto"),
-        TextUnderlineOffset::Px(px) => format!("_i::TextUnderlineOffset::Px({px:?})"),
+        TextUnderlineOffset::Px(px) => format!("_i::TextUnderlineOffset::Px({})", emit_f32(px)),
     }
 }
 
 pub(super) fn emit_vertical_align(va: VerticalAlign) -> String {
     match va {
-        VerticalAlign::Px(px) => format!("_i::VerticalAlign::Px({px:?})"),
+        VerticalAlign::Px(px) => format!("_i::VerticalAlign::Px({})", emit_f32(px)),
         other => format!("_i::VerticalAlign::{other:?}"),
     }
 }
 
 pub(super) fn emit_offset(o: IssOffset) -> String {
     match o {
-        IssOffset::Px(px) => format!("_i::IssOffset::Px({px:?})"),
+        IssOffset::Px(px) => format!("_i::IssOffset::Px({})", emit_f32(px)),
         IssOffset::Fraction(n, d) => format!("_i::IssOffset::Fraction({n},{d})"),
         IssOffset::Auto => String::from("_i::IssOffset::Auto"),
     }
@@ -134,7 +146,9 @@ pub(super) fn emit_z_index(z: ZIndex) -> String {
 pub(super) fn emit_aspect_ratio(ar: AspectRatio) -> String {
     match ar {
         AspectRatio::Auto => String::from("_i::AspectRatio::Auto"),
-        AspectRatio::Ratio(w, h) => format!("_i::AspectRatio::Ratio({w:?},{h:?})"),
+        AspectRatio::Ratio(w, h) => {
+            format!("_i::AspectRatio::Ratio({},{})", emit_f32(w), emit_f32(h))
+        }
     }
 }
 
@@ -142,7 +156,7 @@ pub(super) fn emit_columns(c: Columns) -> String {
     match c {
         Columns::Auto => String::from("_i::Columns::Auto"),
         Columns::Count(n) => format!("_i::Columns::Count({n})"),
-        Columns::Width(px) => format!("_i::Columns::Width({px:?})"),
+        Columns::Width(px) => format!("_i::Columns::Width({})", emit_f32(px)),
     }
 }
 
@@ -159,9 +173,9 @@ fn emit_grid_track_bound(b: GridTrackBound) -> String {
         GridTrackBound::Auto => String::from("_i::GridTrackBound::Auto"),
         GridTrackBound::MinContent => String::from("_i::GridTrackBound::MinContent"),
         GridTrackBound::MaxContent => String::from("_i::GridTrackBound::MaxContent"),
-        GridTrackBound::Px(v) => format!("_i::GridTrackBound::Px({v:?})"),
-        GridTrackBound::Percent(p) => format!("_i::GridTrackBound::Percent({p:?})"),
-        GridTrackBound::Fr(f) => format!("_i::GridTrackBound::Fr({f:?})"),
+        GridTrackBound::Px(v) => format!("_i::GridTrackBound::Px({})", emit_f32(v)),
+        GridTrackBound::Percent(p) => format!("_i::GridTrackBound::Percent({})", emit_f32(p)),
+        GridTrackBound::Fr(f) => format!("_i::GridTrackBound::Fr({})", emit_f32(f)),
     }
 }
 
@@ -170,9 +184,9 @@ pub(super) fn emit_grid_track(t: GridTrack) -> String {
         GridTrack::Auto => String::from("_i::GridTrack::Auto"),
         GridTrack::MinContent => String::from("_i::GridTrack::MinContent"),
         GridTrack::MaxContent => String::from("_i::GridTrack::MaxContent"),
-        GridTrack::Px(v) => format!("_i::GridTrack::Px({v:?})"),
-        GridTrack::Percent(p) => format!("_i::GridTrack::Percent({p:?})"),
-        GridTrack::Fr(f) => format!("_i::GridTrack::Fr({f:?})"),
+        GridTrack::Px(v) => format!("_i::GridTrack::Px({})", emit_f32(v)),
+        GridTrack::Percent(p) => format!("_i::GridTrack::Percent({})", emit_f32(p)),
+        GridTrack::Fr(f) => format!("_i::GridTrack::Fr({})", emit_f32(f)),
         GridTrack::MinMax(a, b) => format!(
             "_i::GridTrack::MinMax({},{})",
             emit_grid_track_bound(a),
@@ -183,8 +197,11 @@ pub(super) fn emit_grid_track(t: GridTrack) -> String {
 
 pub(super) fn emit_compact_track(t: CompactGridTrack) -> String {
     format!(
-        "_i::CompactGridTrack{{tag_a:{},tag_b:{},val_a:{:?},val_b:{:?}}}",
-        t.tag_a, t.tag_b, t.val_a, t.val_b
+        "_i::CompactGridTrack{{tag_a:{},tag_b:{},val_a:{},val_b:{}}}",
+        t.tag_a,
+        t.tag_b,
+        emit_f32(t.val_a),
+        emit_f32(t.val_b)
     )
 }
 
@@ -205,8 +222,8 @@ pub(super) fn emit_grid_template(tpl: GridTemplate) -> String {
 
 pub(super) fn emit_line_height(lh: LineHeight) -> String {
     match lh {
-        LineHeight::Relative(r) => format!("_i::LineHeight::Relative({r:?})"),
-        LineHeight::Absolute(px) => format!("_i::LineHeight::Absolute({px:?})"),
+        LineHeight::Relative(r) => format!("_i::LineHeight::Relative({})", emit_f32(r)),
+        LineHeight::Absolute(px) => format!("_i::LineHeight::Absolute({})", emit_f32(px)),
     }
 }
 
@@ -222,10 +239,10 @@ fn emit_hot(hot: &HotStyle) -> String {
         fields.push(format!("gap:{}", emit_opt_f32_arr2(hot.gap)));
     }
     if let Some(w) = hot.width {
-        fields.push(format!("width:Some({})", emit_length(w)));
+        fields.push(format!("width: ::core::option::Option::Some({})", emit_length(w)));
     }
     if let Some(h) = hot.height {
-        fields.push(format!("height:Some({})", emit_length(h)));
+        fields.push(format!("height: ::core::option::Option::Some({})", emit_length(h)));
     }
     if hot.border_width != [OptF32::NONE; 4] {
         fields.push(format!("border_width:{}", emit_opt_f32_arr4(hot.border_width)));
@@ -270,31 +287,31 @@ fn emit_hot(hot: &HotStyle) -> String {
 
 fn emit_cold_typo(t: &ColdTypography) -> String {
     let mut f: Vec<String> = Vec::new();
-    if let Some(v) = t.font_weight_custom { f.push(format!("font_weight_custom:Some({v})")); }
-    if let Some(v) = t.font_smoothing { f.push(format!("font_smoothing:Some(_i::FontSmoothing::{v:?})")); }
-    if let Some(v) = t.font_stretch { f.push(format!("font_stretch:Some({})", emit_font_stretch(v))); }
+    if let Some(v) = t.font_weight_custom { f.push(format!("font_weight_custom: ::core::option::Option::Some({v})")); }
+    if let Some(v) = t.font_smoothing { f.push(format!("font_smoothing: ::core::option::Option::Some(_i::FontSmoothing::{v:?})")); }
+    if let Some(v) = t.font_stretch { f.push(format!("font_stretch: ::core::option::Option::Some({})", emit_font_stretch(v))); }
     if !t.font_variant_numeric.is_empty() { f.push(format!("font_variant_numeric:_i::FontVariantNumeric({})", t.font_variant_numeric.0)); }
-    if let Some(v) = t.letter_spacing { f.push(format!("letter_spacing:Some({})", emit_letter_spacing(v))); }
-    if let Some(v) = t.line_clamp { f.push(format!("line_clamp:Some({})", emit_line_clamp(v))); }
-    if let Some(v) = t.list_style_type { f.push(format!("list_style_type:Some(_i::ListStyleType::{v:?})")); }
-    if let Some(v) = t.list_style_position { f.push(format!("list_style_position:Some(_i::ListStylePosition::{v:?})")); }
-    if let Some(v) = t.list_style_image { f.push(format!("list_style_image:Some(_i::ListStyleImage::{v:?})")); }
-    if let Some(v) = t.text_color_keyword { f.push(format!("text_color_keyword:Some(_i::TextColorKeyword::{v:?})")); }
+    if let Some(v) = t.letter_spacing { f.push(format!("letter_spacing: ::core::option::Option::Some({})", emit_letter_spacing(v))); }
+    if let Some(v) = t.line_clamp { f.push(format!("line_clamp: ::core::option::Option::Some({})", emit_line_clamp(v))); }
+    if let Some(v) = t.list_style_type { f.push(format!("list_style_type: ::core::option::Option::Some(_i::ListStyleType::{v:?})")); }
+    if let Some(v) = t.list_style_position { f.push(format!("list_style_position: ::core::option::Option::Some(_i::ListStylePosition::{v:?})")); }
+    if let Some(v) = t.list_style_image { f.push(format!("list_style_image: ::core::option::Option::Some(_i::ListStyleImage::{v:?})")); }
+    if let Some(v) = t.text_color_keyword { f.push(format!("text_color_keyword: ::core::option::Option::Some(_i::TextColorKeyword::{v:?})")); }
     if !t.decoration_line.is_empty() { f.push(format!("decoration_line:_i::TextDecorationLine({})", t.decoration_line.0)); }
-    if let Some(v) = t.decoration_color { f.push(format!("decoration_color:Some({})", emit_decoration_color(v))); }
-    if let Some(v) = t.decoration_style { f.push(format!("decoration_style:Some(_i::TextDecorationStyle::{v:?})")); }
-    if let Some(v) = t.decoration_thickness { f.push(format!("decoration_thickness:Some({})", emit_decoration_thickness(v))); }
-    if let Some(v) = t.underline_offset { f.push(format!("underline_offset:Some({})", emit_underline_offset(v))); }
-    if let Some(v) = t.text_transform { f.push(format!("text_transform:Some(_i::TextTransform::{v:?})")); }
-    if let Some(v) = t.text_overflow { f.push(format!("text_overflow:Some(_i::TextOverflow::{v:?})")); }
-    if let Some(v) = t.text_wrap { f.push(format!("text_wrap:Some(_i::TextWrap::{v:?})")); }
+    if let Some(v) = t.decoration_color { f.push(format!("decoration_color: ::core::option::Option::Some({})", emit_decoration_color(v))); }
+    if let Some(v) = t.decoration_style { f.push(format!("decoration_style: ::core::option::Option::Some(_i::TextDecorationStyle::{v:?})")); }
+    if let Some(v) = t.decoration_thickness { f.push(format!("decoration_thickness: ::core::option::Option::Some({})", emit_decoration_thickness(v))); }
+    if let Some(v) = t.underline_offset { f.push(format!("underline_offset: ::core::option::Option::Some({})", emit_underline_offset(v))); }
+    if let Some(v) = t.text_transform { f.push(format!("text_transform: ::core::option::Option::Some(_i::TextTransform::{v:?})")); }
+    if let Some(v) = t.text_overflow { f.push(format!("text_overflow: ::core::option::Option::Some(_i::TextOverflow::{v:?})")); }
+    if let Some(v) = t.text_wrap { f.push(format!("text_wrap: ::core::option::Option::Some(_i::TextWrap::{v:?})")); }
     if t.text_indent.is_some() { f.push(format!("text_indent:{}", emit_opt_f32(t.text_indent))); }
-    if let Some(v) = t.tab_size { f.push(format!("tab_size:Some({v})")); }
-    if let Some(v) = t.vertical_align { f.push(format!("vertical_align:Some({})", emit_vertical_align(v))); }
-    if let Some(v) = t.word_break { f.push(format!("word_break:Some(_i::WordBreak::{v:?})")); }
-    if let Some(v) = t.overflow_wrap { f.push(format!("overflow_wrap:Some(_i::OverflowWrap::{v:?})")); }
-    if let Some(v) = t.hyphens { f.push(format!("hyphens:Some(_i::Hyphens::{v:?})")); }
-    if let Some(v) = t.content { f.push(format!("content:Some(_i::ContentValue::{v:?})")); }
+    if let Some(v) = t.tab_size { f.push(format!("tab_size: ::core::option::Option::Some({v})")); }
+    if let Some(v) = t.vertical_align { f.push(format!("vertical_align: ::core::option::Option::Some({})", emit_vertical_align(v))); }
+    if let Some(v) = t.word_break { f.push(format!("word_break: ::core::option::Option::Some(_i::WordBreak::{v:?})")); }
+    if let Some(v) = t.overflow_wrap { f.push(format!("overflow_wrap: ::core::option::Option::Some(_i::OverflowWrap::{v:?})")); }
+    if let Some(v) = t.hyphens { f.push(format!("hyphens: ::core::option::Option::Some(_i::Hyphens::{v:?})")); }
+    if let Some(v) = t.content { f.push(format!("content: ::core::option::Option::Some(_i::ContentValue::{v:?})")); }
 
     if f.is_empty() {
         String::from("_i::ColdTypography::EMPTY")
@@ -443,13 +460,13 @@ fn emit_cold_transforms(tr: &ColdTransforms) -> String {
     let mut f: Vec<String> = Vec::new();
     if tr.flags != 0 { f.push(format!("flags:{}", tr.flags)); }
     if tr.flags2 != 0 { f.push(format!("flags2:{}", tr.flags2)); }
-    if tr.translate_x != 0.0 { f.push(format!("translate_x:{:?}", tr.translate_x)); }
-    if tr.translate_y != 0.0 { f.push(format!("translate_y:{:?}", tr.translate_y)); }
-    if tr.translate_z != 0.0 { f.push(format!("translate_z:{:?}", tr.translate_z)); }
-    if tr.origin_x != 50.0 { f.push(format!("origin_x:{:?}", tr.origin_x)); }
-    if tr.origin_y != 50.0 { f.push(format!("origin_y:{:?}", tr.origin_y)); }
-    if tr.persp_origin_x != 50.0 { f.push(format!("persp_origin_x:{:?}", tr.persp_origin_x)); }
-    if tr.persp_origin_y != 50.0 { f.push(format!("persp_origin_y:{:?}", tr.persp_origin_y)); }
+    if tr.translate_x != 0.0 { f.push(format!("translate_x:{}", emit_f32(tr.translate_x))); }
+    if tr.translate_y != 0.0 { f.push(format!("translate_y:{}", emit_f32(tr.translate_y))); }
+    if tr.translate_z != 0.0 { f.push(format!("translate_z:{}", emit_f32(tr.translate_z))); }
+    if tr.origin_x != 50.0 { f.push(format!("origin_x:{}", emit_f32(tr.origin_x))); }
+    if tr.origin_y != 50.0 { f.push(format!("origin_y:{}", emit_f32(tr.origin_y))); }
+    if tr.persp_origin_x != 50.0 { f.push(format!("persp_origin_x:{}", emit_f32(tr.persp_origin_x))); }
+    if tr.persp_origin_y != 50.0 { f.push(format!("persp_origin_y:{}", emit_f32(tr.persp_origin_y))); }
     if tr.rotate_q != 0 { f.push(format!("rotate_q:{}", tr.rotate_q)); }
     if tr.rotate_x_q != 0 { f.push(format!("rotate_x_q:{}", tr.rotate_x_q)); }
     if tr.rotate_y_q != 0 { f.push(format!("rotate_y_q:{}", tr.rotate_y_q)); }
@@ -545,12 +562,15 @@ fn emit_cold_interactivity(ia: &ColdInteractivity) -> String {
 fn emit_cold_motion(m: &ColdMotionSvg) -> String {
     let mut f: Vec<String> = Vec::new();
     if m.flags != 0 { f.push(format!("flags:{}", m.flags)); }
-    if m.duration_ms != 0.0 { f.push(format!("duration_ms:{:?}", m.duration_ms)); }
-    if m.delay_ms != 0.0 { f.push(format!("delay_ms:{:?}", m.delay_ms)); }
+    if m.duration_ms != 0.0 { f.push(format!("duration_ms:{}", emit_f32(m.duration_ms))); }
+    if m.delay_ms != 0.0 { f.push(format!("delay_ms:{}", emit_f32(m.delay_ms))); }
     if m.bezier != [0.0; 4] {
         f.push(format!(
-            "bezier:[{:?},{:?},{:?},{:?}]",
-            m.bezier[0], m.bezier[1], m.bezier[2], m.bezier[3]
+            "bezier:[{},{},{},{}]",
+            emit_f32(m.bezier[0]),
+            emit_f32(m.bezier[1]),
+            emit_f32(m.bezier[2]),
+            emit_f32(m.bezier[3])
         ));
     }
     if m.fill_color != IssColor::TRANSPARENT {
@@ -559,7 +579,7 @@ fn emit_cold_motion(m: &ColdMotionSvg) -> String {
     if m.stroke_color != IssColor::TRANSPARENT {
         f.push(format!("stroke_color:{}", emit_color(m.stroke_color)));
     }
-    if m.stroke_width != 0.0 { f.push(format!("stroke_width:{:?}", m.stroke_width)); }
+    if m.stroke_width != 0.0 { f.push(format!("stroke_width:{}", emit_f32(m.stroke_width))); }
     if f.is_empty() {
         String::from("_i::ColdMotionSvg::EMPTY")
     } else {
@@ -569,16 +589,16 @@ fn emit_cold_motion(m: &ColdMotionSvg) -> String {
 
 pub(super) fn emit_bg_coord(c: BgCoord) -> String {
     match c {
-        BgCoord::Percent(p) => format!("_i::BgCoord::Percent({p:?})"),
-        BgCoord::Px(px) => format!("_i::BgCoord::Px({px:?})"),
+        BgCoord::Percent(p) => format!("_i::BgCoord::Percent({})", emit_f32(p)),
+        BgCoord::Px(px) => format!("_i::BgCoord::Px({})", emit_f32(px)),
     }
 }
 
 pub(super) fn emit_bg_size_dim(d: BgSizeDim) -> String {
     match d {
         BgSizeDim::Auto => String::from("_i::BgSizeDim::Auto"),
-        BgSizeDim::Percent(p) => format!("_i::BgSizeDim::Percent({p:?})"),
-        BgSizeDim::Px(px) => format!("_i::BgSizeDim::Px({px:?})"),
+        BgSizeDim::Percent(p) => format!("_i::BgSizeDim::Percent({})", emit_f32(p)),
+        BgSizeDim::Px(px) => format!("_i::BgSizeDim::Px({})", emit_f32(px)),
     }
 }
 
@@ -605,16 +625,16 @@ fn emit_cold_bg(b: &ColdBackground) -> String {
     if b.from_color().is_some() { f.push(format!("from_color_raw:{}", emit_color(b.from_color_raw))); }
     if b.via_color().is_some() { f.push(format!("via_color_raw:{}", emit_color(b.via_color_raw))); }
     if b.to_color().is_some() { f.push(format!("to_color_raw:{}", emit_color(b.to_color_raw))); }
-    if let Some(v) = b.attachment { f.push(format!("attachment:Some(_i::BgAttachment::{v:?})")); }
-    if let Some(v) = b.clip { f.push(format!("clip:Some(_i::BgClip::{v:?})")); }
-    if let Some(v) = b.origin { f.push(format!("origin:Some(_i::BgOrigin::{v:?})")); }
-    if let Some(v) = b.color_keyword { f.push(format!("color_keyword:Some(_i::BgColorKeyword::{v:?})")); }
-    if let Some(v) = b.repeat { f.push(format!("repeat:Some(_i::BgRepeat::{v:?})")); }
-    if let Some(v) = b.image_kind { f.push(format!("image_kind:Some(_i::BgImageKind::{v:?})")); }
-    if let Some(v) = b.linear_dir { f.push(format!("linear_dir:Some(_i::GradientDirection::{v:?})")); }
-    if let Some(v) = b.radial_shape { f.push(format!("radial_shape:Some(_i::RadialShape::{v:?})")); }
-    if let Some(v) = b.radial_extent { f.push(format!("radial_extent:Some(_i::RadialExtent::{v:?})")); }
-    if let Some(v) = b.interp { f.push(format!("interp:Some(_i::GradientInterp::{v:?})")); }
+    if let Some(v) = b.attachment { f.push(format!("attachment: ::core::option::Option::Some(_i::BgAttachment::{v:?})")); }
+    if let Some(v) = b.clip { f.push(format!("clip: ::core::option::Option::Some(_i::BgClip::{v:?})")); }
+    if let Some(v) = b.origin { f.push(format!("origin: ::core::option::Option::Some(_i::BgOrigin::{v:?})")); }
+    if let Some(v) = b.color_keyword { f.push(format!("color_keyword: ::core::option::Option::Some(_i::BgColorKeyword::{v:?})")); }
+    if let Some(v) = b.repeat { f.push(format!("repeat: ::core::option::Option::Some(_i::BgRepeat::{v:?})")); }
+    if let Some(v) = b.image_kind { f.push(format!("image_kind: ::core::option::Option::Some(_i::BgImageKind::{v:?})")); }
+    if let Some(v) = b.linear_dir { f.push(format!("linear_dir: ::core::option::Option::Some(_i::GradientDirection::{v:?})")); }
+    if let Some(v) = b.radial_shape { f.push(format!("radial_shape: ::core::option::Option::Some(_i::RadialShape::{v:?})")); }
+    if let Some(v) = b.radial_extent { f.push(format!("radial_extent: ::core::option::Option::Some(_i::RadialExtent::{v:?})")); }
+    if let Some(v) = b.interp { f.push(format!("interp: ::core::option::Option::Some(_i::GradientInterp::{v:?})")); }
     if b.coord_units != 0 { f.push(format!("coord_units:{}", b.coord_units)); }
     if b.size_meta != 0 { f.push(format!("size_meta:{}", b.size_meta)); }
     if b.color_mask != 0 { f.push(format!("color_mask:{}", b.color_mask)); }
@@ -634,16 +654,16 @@ fn emit_cold_border(b: &ColdBorderOutline) -> String {
         f.push(format!("side_color_meta:{}", b.side_color_meta));
     }
     if let Some(v) = b.border_color_keyword {
-        f.push(format!("border_color_keyword:Some(_i::BorderColorKeyword::{v:?})"));
+        f.push(format!("border_color_keyword: ::core::option::Option::Some(_i::BorderColorKeyword::{v:?})"));
     }
     if let Some(v) = b.border_style {
-        f.push(format!("border_style:Some(_i::BorderStyle::{v:?})"));
+        f.push(format!("border_style: ::core::option::Option::Some(_i::BorderStyle::{v:?})"));
     }
     if let Some(v) = b.divide_style {
-        f.push(format!("divide_style:Some(_i::BorderStyle::{v:?})"));
+        f.push(format!("divide_style: ::core::option::Option::Some(_i::BorderStyle::{v:?})"));
     }
     if let Some(v) = b.divide_color_keyword {
-        f.push(format!("divide_color_keyword:Some(_i::BorderColorKeyword::{v:?})"));
+        f.push(format!("divide_color_keyword: ::core::option::Option::Some(_i::BorderColorKeyword::{v:?})"));
     }
     if b.divide_x_reverse {
         f.push(String::from("divide_x_reverse:true"));
@@ -655,10 +675,10 @@ fn emit_cold_border(b: &ColdBorderOutline) -> String {
         f.push(format!("outline_width:{}", emit_opt_f32(b.outline_width)));
     }
     if let Some(v) = b.outline_color {
-        f.push(format!("outline_color:Some({})", emit_outline_color(v)));
+        f.push(format!("outline_color: ::core::option::Option::Some({})", emit_outline_color(v)));
     }
     if let Some(v) = b.outline_style {
-        f.push(format!("outline_style:Some(_i::OutlineStyle::{v:?})"));
+        f.push(format!("outline_style: ::core::option::Option::Some(_i::OutlineStyle::{v:?})"));
     }
     if b.outline_offset.is_some() {
         f.push(format!("outline_offset:{}", emit_opt_f32(b.outline_offset)));
@@ -676,10 +696,10 @@ fn emit_cold_border(b: &ColdBorderOutline) -> String {
 fn emit_cold_grid(g: &ColdGrid) -> String {
     let mut f: Vec<String> = Vec::new();
     if let Some(v) = g.grid_template_columns {
-        f.push(format!("grid_template_columns:Some({})", emit_grid_template(v)));
+        f.push(format!("grid_template_columns: ::core::option::Option::Some({})", emit_grid_template(v)));
     }
     if let Some(v) = g.grid_template_rows {
-        f.push(format!("grid_template_rows:Some({})", emit_grid_template(v)));
+        f.push(format!("grid_template_rows: ::core::option::Option::Some({})", emit_grid_template(v)));
     }
     if (g.flags & ColdGrid::HAS_AUTO_COLS) != 0 {
         f.push(format!("grid_auto_columns_raw:{}", emit_compact_track(g.grid_auto_columns_raw)));
@@ -688,19 +708,19 @@ fn emit_cold_grid(g: &ColdGrid) -> String {
         f.push(format!("grid_auto_rows_raw:{}", emit_compact_track(g.grid_auto_rows_raw)));
     }
     if let Some(v) = g.grid_col_start {
-        f.push(format!("grid_col_start:Some({})", emit_grid_line(v)));
+        f.push(format!("grid_col_start: ::core::option::Option::Some({})", emit_grid_line(v)));
     }
     if let Some(v) = g.grid_col_end {
-        f.push(format!("grid_col_end:Some({})", emit_grid_line(v)));
+        f.push(format!("grid_col_end: ::core::option::Option::Some({})", emit_grid_line(v)));
     }
     if let Some(v) = g.grid_row_start {
-        f.push(format!("grid_row_start:Some({})", emit_grid_line(v)));
+        f.push(format!("grid_row_start: ::core::option::Option::Some({})", emit_grid_line(v)));
     }
     if let Some(v) = g.grid_row_end {
-        f.push(format!("grid_row_end:Some({})", emit_grid_line(v)));
+        f.push(format!("grid_row_end: ::core::option::Option::Some({})", emit_grid_line(v)));
     }
     if let Some(v) = g.grid_auto_flow {
-        f.push(format!("grid_auto_flow:Some(_i::GridAutoFlow::{v:?})"));
+        f.push(format!("grid_auto_flow: ::core::option::Option::Some(_i::GridAutoFlow::{v:?})"));
     }
     if g.flags != 0 {
         f.push(format!("flags:{}", g.flags));
@@ -716,21 +736,15 @@ fn emit_cold_grid(g: &ColdGrid) -> String {
 
 fn emit_cold_layout_val(c: &ColdLayout) -> String {
     let mut f: Vec<String> = Vec::new();
-    if let Some(v) = c.min_width { f.push(format!("min_width:Some({})", emit_length(v))); }
-    if let Some(v) = c.max_width { f.push(format!("max_width:Some({})", emit_length(v))); }
-    if let Some(v) = c.min_height { f.push(format!("min_height:Some({})", emit_length(v))); }
-    if let Some(v) = c.max_height { f.push(format!("max_height:Some({})", emit_length(v))); }
-    if let Some(v) = c.inline_size { f.push(format!("inline_size:Some({})", emit_length(v))); }
-    if let Some(v) = c.min_inline_size { f.push(format!("min_inline_size:Some({})", emit_length(v))); }
-    if let Some(v) = c.max_inline_size { f.push(format!("max_inline_size:Some({})", emit_length(v))); }
-    if let Some(v) = c.block_size { f.push(format!("block_size:Some({})", emit_length(v))); }
-    if let Some(v) = c.min_block_size { f.push(format!("min_block_size:Some({})", emit_length(v))); }
-    if let Some(v) = c.max_block_size { f.push(format!("max_block_size:Some({})", emit_length(v))); }
-    if let Some(v) = c.flex_basis { f.push(format!("flex_basis:Some({})", emit_length(v))); }
-    if let Some(v) = c.pos_top { f.push(format!("pos_top:Some({})", emit_offset(v))); }
-    if let Some(v) = c.pos_right { f.push(format!("pos_right:Some({})", emit_offset(v))); }
-    if let Some(v) = c.pos_bottom { f.push(format!("pos_bottom:Some({})", emit_offset(v))); }
-    if let Some(v) = c.pos_left { f.push(format!("pos_left:Some({})", emit_offset(v))); }
+    if let Some(v) = c.min_width { f.push(format!("min_width: ::core::option::Option::Some({})", emit_length(v))); }
+    if let Some(v) = c.max_width { f.push(format!("max_width: ::core::option::Option::Some({})", emit_length(v))); }
+    if let Some(v) = c.min_height { f.push(format!("min_height: ::core::option::Option::Some({})", emit_length(v))); }
+    if let Some(v) = c.max_height { f.push(format!("max_height: ::core::option::Option::Some({})", emit_length(v))); }
+    if let Some(v) = c.flex_basis { f.push(format!("flex_basis: ::core::option::Option::Some({})", emit_length(v))); }
+    if let Some(v) = c.pos_top { f.push(format!("pos_top: ::core::option::Option::Some({})", emit_offset(v))); }
+    if let Some(v) = c.pos_right { f.push(format!("pos_right: ::core::option::Option::Some({})", emit_offset(v))); }
+    if let Some(v) = c.pos_bottom { f.push(format!("pos_bottom: ::core::option::Option::Some({})", emit_offset(v))); }
+    if let Some(v) = c.pos_left { f.push(format!("pos_left: ::core::option::Option::Some({})", emit_offset(v))); }
     if c.space_x.is_some() { f.push(format!("space_x:{}", emit_opt_f32(c.space_x))); }
     if c.space_y.is_some() { f.push(format!("space_y:{}", emit_opt_f32(c.space_y))); }
     if c.flex_grow.is_some() { f.push(format!("flex_grow:{}", emit_opt_f32(c.flex_grow))); }
@@ -738,12 +752,12 @@ fn emit_cold_layout_val(c: &ColdLayout) -> String {
     if c.ring_width.is_some() { f.push(format!("ring_width:{}", emit_opt_f32(c.ring_width))); }
     if c.divide_x.is_some() { f.push(format!("divide_x:{}", emit_opt_f32(c.divide_x))); }
     if c.divide_y.is_some() { f.push(format!("divide_y:{}", emit_opt_f32(c.divide_y))); }
-    if let Some(v) = c.aspect_ratio { f.push(format!("aspect_ratio:Some({})", emit_aspect_ratio(v))); }
-    if let Some(v) = c.columns { f.push(format!("columns:Some({})", emit_columns(v))); }
+    if let Some(v) = c.aspect_ratio { f.push(format!("aspect_ratio: ::core::option::Option::Some({})", emit_aspect_ratio(v))); }
+    if let Some(v) = c.columns { f.push(format!("columns: ::core::option::Option::Some({})", emit_columns(v))); }
     if c.flags != 0 { f.push(format!("flags:{:#x}", c.flags)); }
     if c.ring_color().is_some() { f.push(format!("ring_color_raw:{}", emit_color(c.ring_color_raw))); }
     if c.divide_color().is_some() { f.push(format!("divide_color_raw:{}", emit_color(c.divide_color_raw))); }
-    if let Some(v) = c.z_index { f.push(format!("z_index:Some({})", emit_z_index(v))); }
+    if let Some(v) = c.z_index { f.push(format!("z_index: ::core::option::Option::Some({})", emit_z_index(v))); }
     if c.order().is_some() { f.push(format!("order_raw:{}", c.order_raw)); }
 
     if f.is_empty() {
@@ -753,10 +767,93 @@ fn emit_cold_layout_val(c: &ColdLayout) -> String {
     }
 }
 
-fn emit_variants(entries: &[VariantEntry]) -> String {
-    let items: Vec<String> = entries
+fn emit_cascade_key(k: CascadeKey) -> String {
+    if k.merge_layer == 0 {
+        format!(
+            "_i::CascadeKey::raw({},{},{},{},{})",
+            k.head, k.vp_rank, k.cq_rank, k.prop_order.0, k.source_order,
+        )
+    } else {
+        format!(
+            "_i::CascadeKey{{head:{},vp_rank:{},cq_rank:{},merge_layer:{},prop_order:_i::PropertyOrder({}),source_order:{}}}",
+            k.head,
+            k.vp_rank,
+            k.cq_rank,
+            k.merge_layer,
+            k.prop_order.0,
+            k.source_order,
+        )
+    }
+}
+
+fn emit_decls(decls: &[Decl]) -> String {
+    if decls.is_empty() {
+        return String::from("&[]");
+    }
+    let items: Vec<String> = decls
         .iter()
-        .map(|e| format!("_i::VariantEntry{{key:_i::VariantKey({}),op:{}}}", e.key.0, emit_op(e.op)))
+        .map(|d| {
+            let ck = d.cascade;
+            if d.theme_idx != 0 {
+                format!(
+                    "_i::Decl::theme_var(_i::VariantKey({}),{},{},{})",
+                    d.key.0,
+                    d.chain_idx,
+                    d.theme_idx,
+                    emit_cascade_key(ck),
+                )
+            } else if ck.merge_layer == 0 {
+                let op_str = emit_op(d.op);
+                let default_po = ck.prop_order == d.op.property_order();
+                if d.key.0 == 0
+                    && d.chain_idx == 0
+                    && ck.head == 0
+                    && ck.vp_rank == 0
+                    && ck.cq_rank == 0
+                {
+                    if default_po {
+                        format!("_i::Decl::base({op_str},{})", ck.source_order)
+                    } else {
+                        format!(
+                            "_i::Decl::base_po({op_str},{},{})",
+                            ck.prop_order.0, ck.source_order
+                        )
+                    }
+                } else if default_po {
+                    if d.chain_idx == 0 {
+                        format!(
+                            "_i::Decl::var({},{},{},{},{},{op_str})",
+                            d.key.0, ck.head, ck.vp_rank, ck.cq_rank, ck.source_order
+                        )
+                    } else {
+                        format!(
+                            "_i::Decl::var_chain({},{},{},{},{},{},{op_str})",
+                            d.key.0,
+                            d.chain_idx,
+                            ck.head,
+                            ck.vp_rank,
+                            ck.cq_rank,
+                            ck.source_order
+                        )
+                    }
+                } else {
+                    format!(
+                        "_i::Decl::concrete(_i::VariantKey({}),{},{},{op_str})",
+                        d.key.0,
+                        d.chain_idx,
+                        emit_cascade_key(ck),
+                    )
+                }
+            } else {
+                format!(
+                    "_i::Decl::concrete(_i::VariantKey({}),{},{},{})",
+                    d.key.0,
+                    d.chain_idx,
+                    emit_cascade_key(ck),
+                    emit_op(d.op),
+                )
+            }
+        })
         .collect();
     format!("&[{}]", items.join(","))
 }
@@ -875,16 +972,16 @@ fn emit_selector_chain(chain: SelectorChain) -> String {
         .atoms
         .iter()
         .map(|opt| match opt {
-            Some(a) => format!("Some({})", emit_selector_atom(*a)),
-            None => String::from("None"),
+            Some(a) => format!("::core::option::Option::Some({})", emit_selector_atom(*a)),
+            None => String::from("::core::option::Option::None"),
         })
         .collect();
     let pseudo = match chain.pseudo {
-        Some(p) => format!("Some(_i::PseudoElement::{p:?})"),
-        None => String::from("None"),
+        Some(p) => format!("::core::option::Option::Some(_i::PseudoElement::{p:?})"),
+        None => String::from("::core::option::Option::None"),
     };
     format!(
-        "_i::SelectorChain{{atoms:[{}],len:{},pseudo:{}}}",
+        "_i::SelectorChain{{atoms:[{}],len:{},pseudo: {}}}",
         atoms.join(","),
         chain.len,
         pseudo
@@ -910,17 +1007,15 @@ fn emit_selector_markers(m: &SelectorMarkers) -> String {
     )
 }
 
-fn emit_theme_bindings(bindings: &[ThemeVarBinding]) -> String {
-    if bindings.is_empty() {
+fn emit_theme_var_payloads(vars: &[ThemeVarPayload]) -> String {
+    if vars.is_empty() {
         return String::from("&[]");
     }
-    let items: Vec<String> = bindings
+    let items: Vec<String> = vars
         .iter()
         .map(|b| {
             format!(
-                "_i::ThemeVarBinding{{key:_i::VariantKey({}),chain:{},target:_i::ThemeVarTarget::{:?},mask:{},negate:{},alpha:{},var_hash:{}u32,var_name:_i::InlineStr::<40>::from_str({:?}),fallback:_i::InlineStr::<52>::from_str({:?})}}",
-                b.key.0,
-                emit_selector_chain(b.chain),
+                "_i::ThemeVarPayload{{target:_i::ThemeVarTarget::{:?},mask:{},negate:{},alpha:{},var_hash:{}u32,var_name:_i::InlineStr::<40>::from_str({:?}),fallback:_i::InlineStr::<52>::from_str({:?})}}",
                 b.target,
                 b.mask,
                 b.negate,
@@ -934,22 +1029,18 @@ fn emit_theme_bindings(bindings: &[ThemeVarBinding]) -> String {
     format!("&[{}]", items.join(","))
 }
 
-fn emit_extended_variants(entries: &[ExtendedVariantEntry]) -> String {
-    let items: Vec<String> = entries
-        .iter()
-        .map(|e| {
-            format!(
-                "_i::ExtendedVariantEntry{{key:_i::VariantKey({}),chain:{},op:{}}}",
-                e.key.0,
-                emit_selector_chain(e.chain),
-                emit_op(e.op)
-            )
-        })
-        .collect();
+fn emit_selector_chains(chains: &[SelectorChain]) -> String {
+    if chains.is_empty() {
+        return String::from("&[]");
+    }
+    let items: Vec<String> = chains.iter().map(|c| emit_selector_chain(*c)).collect();
     format!("&[{}]", items.join(","))
 }
 
-pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
+pub(super) fn emit_compiled_style_tokens(
+    s: &IssStyle,
+    root_tokens: &[TokenTree],
+) -> TokenStream {
     let cold_opt = s.cold.as_ref().filter(|c| !c.is_empty());
     let grid_opt = s.cold.grid_ref().filter(|g| !g.is_empty());
     let bg_opt = s.cold.bg_ref().filter(|b| !b.is_empty());
@@ -961,8 +1052,11 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
     let interactivity_opt = s.cold.interactivity_ref().filter(|ia| !ia.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
-    let variants = s.variants.as_slice();
-    let has_ext = s.variants.has_extended_or_markers();
+    let decls = s.decls.decls();
+    let chains = s.decls.chains();
+    let theme_vars = s.decls.theme_vars();
+    let markers = s.decls.markers();
+    let has_ext = !chains.is_empty() || !theme_vars.is_empty() || !markers.is_empty();
     if s.hot == HotStyle::EMPTY
         && cold_opt.is_none()
         && grid_opt.is_none()
@@ -975,10 +1069,17 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         && interactivity_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
-        && variants.is_empty()
+        && decls.is_empty()
         && !has_ext
     {
-        return String::from("::iss::__private_core::TwStyle::EMPTY");
+        let mut out = TokenStream::new();
+        out.extend(root_tokens.iter().cloned());
+        out.extend(
+            "::__private_core::TwStyle::EMPTY"
+                .parse::<TokenStream>()
+                .expect("valid empty TwStyle tokens"),
+        );
+        return out;
     }
 
     let mut fields: Vec<String> = Vec::new();
@@ -1063,7 +1164,7 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
                 present |= ColdFull::INTERACTIVITY;
                 full_fields.push(format!("interactivity:{}", emit_cold_interactivity(v)));
             }
-            full_fields.insert(0, format!("present:{present}"));
+            full_fields.insert(0, format!("present:_i::ColdPresentMask({present})"));
             if full_fields.len() == 10 {
                 fields.push(format!(
                     "cold:_i::StaticCold::Full(&_i::ColdFull{{{}}})",
@@ -1093,30 +1194,20 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         }
         (None, None) => {}
     }
-    let mut sorted_variants: Vec<VariantEntry> = variants.to_vec();
-    if sorted_variants.len() > 1 {
-        sorted_variants.sort_by_key(|e| {
-            iss_core::query_cascade_key(e.key, &iss_core::SelectorChain::EMPTY)
-        });
-    }
-    if !sorted_variants.is_empty() {
-        fields.push(format!("variants:{}", emit_variants(&sorted_variants)));
+    if !decls.is_empty() {
+        fields.push(format!("decls:{}", emit_decls(decls)));
     }
     if has_ext {
-        let mut ext_sorted: Vec<ExtendedVariantEntry> = s.variants.extended_slice().to_vec();
-        if ext_sorted.len() > 1 {
-            ext_sorted.sort_by_key(|e| {
-                (
-                    e.chain.contains_pseudo(),
-                    iss_core::query_cascade_key(e.key, &e.chain),
-                )
-            });
-        }
         let mut pseudo_mask: u16 = 0;
-        let mut first_pseudo: usize = ext_sorted.len();
+        let mut first_pseudo: usize = decls.len();
         let mut last_non_pseudo: usize = 0;
-        for (idx, e) in ext_sorted.iter().enumerate() {
-            if let Some(p) = e.chain.pseudo {
+        for (idx, d) in decls.iter().enumerate() {
+            let pseudo = if d.chain_idx != 0 {
+                chains.get((d.chain_idx - 1) as usize).and_then(|c| c.pseudo)
+            } else {
+                None
+            };
+            if let Some(p) = pseudo {
                 pseudo_mask |= 1u16 << (p as u8);
                 if idx < first_pseudo {
                     first_pseudo = idx;
@@ -1126,23 +1217,40 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
             }
         }
         fields.push(format!(
-            "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{},theme_bindings:{},pseudo_mask:{pseudo_mask},first_pseudo:{first_pseudo},last_non_pseudo:{last_non_pseudo}}})",
-            emit_variants(&sorted_variants),
-            emit_extended_variants(&ext_sorted),
-            emit_selector_markers(s.variants.markers()),
-            emit_theme_bindings(s.variants.theme_bindings_slice()),
+            "ext: ::core::option::Option::Some(&_i::StaticDeclBundle{{chains:{},theme_vars:{},markers:{},pseudo_mask:{pseudo_mask},first_pseudo:{first_pseudo},last_non_pseudo:{last_non_pseudo}}})",
+            emit_selector_chains(chains),
+            emit_theme_var_payloads(theme_vars),
+            emit_selector_markers(markers),
         ));
     }
     if !s.hot.features.is_none() {
         fields.push(format!("features:_i::FeatureFlags({})", s.hot.features.0));
     }
+    let variant_key_union = s.variant_key_union();
+    if variant_key_union != 0 {
+        fields.push(format!("variant_key_union:{variant_key_union}"));
+    }
+    let decl_flags = s.decl_flags();
+    if decl_flags != 0 {
+        fields.push(format!("decl_flags:{decl_flags}"));
+    }
 
-    let body = if fields.len() == 6 {
+    let body = if fields.len() == 8 {
         format!("_i::CompiledStyle{{{}}}", fields.join(","))
     } else {
         format!("_i::CompiledStyle{{{},.._i::CompiledStyle::EMPTY}}", fields.join(","))
     };
-    format!(
-        "{{use ::iss::__private_core as _i;const S:_i::CompiledStyle={body};_i::TwStyle(&S)}}"
-    )
+    let mut inner = TokenStream::new();
+    inner.extend(
+        "use "
+            .parse::<TokenStream>()
+            .expect("valid use keyword"),
+    );
+    inner.extend(root_tokens.iter().cloned());
+    inner.extend(
+        format!("::__private_core as _i;const S:_i::CompiledStyle={body};_i::TwStyle(&S)")
+            .parse::<TokenStream>()
+            .expect("generated TwStyle tokens must be valid Rust"),
+    );
+    TokenStream::from(TokenTree::Group(Group::new(Delimiter::Brace, inner)))
 }

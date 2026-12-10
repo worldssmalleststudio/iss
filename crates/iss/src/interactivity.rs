@@ -34,7 +34,8 @@ use crate::{resolve_iced_font, to_iced_color, to_iced_line_height, IntoIss};
 #[inline]
 pub fn cursor_to_iced_interaction(cursor: Cursor) -> mouse::Interaction {
     match cursor {
-        Cursor::Auto | Cursor::None => mouse::Interaction::None,
+        Cursor::Auto => mouse::Interaction::None,
+        Cursor::None => mouse::Interaction::Hidden,
         Cursor::Default => mouse::Interaction::Idle,
         Cursor::Pointer | Cursor::ContextMenu => mouse::Interaction::Pointer,
         Cursor::Wait => mouse::Interaction::Wait,
@@ -79,7 +80,8 @@ pub fn cursor_with_custom_to_iced_interaction(
     };
     let fallback = raw.rsplit(',').next().map(str::trim).unwrap_or("");
     match fallback {
-        "auto" | "none" => mouse::Interaction::None,
+        "auto" => mouse::Interaction::None,
+        "none" => mouse::Interaction::Hidden,
         "default" => mouse::Interaction::Idle,
         "pointer" | "context-menu" => mouse::Interaction::Pointer,
         "wait" => mouse::Interaction::Wait,
@@ -661,208 +663,305 @@ where
             .unwrap_or(default_accent),
         _ => default_accent,
     };
-    let hover_accent = match style.hover_state().accent_color {
-        Some(AccentColor::Color(c)) => Some(to_iced_color(c)),
-        _ => None,
-    };
     let is_dark_scheme = matches!(
         style.color_scheme(),
         Some(ColorScheme::Dark | ColorScheme::OnlyDark)
     );
     let is_appearance_none = style.appearance() == Some(Appearance::None);
-    let unchecked_bg = style.bg().map(to_iced_color).unwrap_or_else(|| {
-        if is_appearance_none {
-            Color::TRANSPARENT
-        } else if is_dark_scheme {
-            to_iced_color(IssColor::hex(0x18181b))
-        } else {
-            Color::WHITE
-        }
-    });
-    let border_color = style.border_color().map(to_iced_color).unwrap_or_else(|| {
-        if is_dark_scheme {
-            to_iced_color(IssColor::hex(0x52525b))
-        } else {
-            to_iced_color(DEFAULT_BORDER_COLOR)
-        }
-    });
-    let bw = style.uniform_border_width().unwrap_or(1.5);
-    let radius_arr = if style.has_border_radius() {
-        style.resolved_border_radius()
+    let explicit_unchecked_bg = style
+        .bg()
+        .or_else(|| style.bg_color_keyword().and_then(|_| style.text_color()))
+        .map(to_iced_color);
+    let explicit_border_color = style
+        .border_color()
+        .or_else(|| style.text_color())
+        .map(to_iced_color);
+    let bw = if style.has_any_border_width_set() {
+        style.uniform_border_width().unwrap_or(1.0)
     } else {
-        [4.0; 4]
+        1.0
     };
-    let base_opacity = style.opacity();
-    let text_color = style.text_color().map(to_iced_color);
     let size = match style.effective_width() {
         Some(iss_core::IssLength::Px(px)) if px > 0.0 => px,
         _ => 16.0,
+    };
+    let radius_arr = if style.has_border_radius() {
+        style.resolve_border_radius(size, size)
+    } else {
+        iss_core::ResolvedCorners::uniform(4.0)
+    };
+    let base_opacity = style.opacity();
+    let text_color = style.text_color().map(to_iced_color);
+    let base_fca = style.forced_color_adjust();
+
+    let eval_dyn_checkbox = move |owned: &iss_core::IssStyle,
+                                  closure_state: &IssNodeState,
+                                  status: checkbox::Status| {
+        let (checked, hovered, disabled) = match status {
+            checkbox::Status::Active { is_checked } => (is_checked, false, false),
+            checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
+            checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
+        };
+        let mut self_f = closure_state.flags();
+        if checked {
+            self_f = self_f.union(NodeStateFlags::CHECKED);
+        }
+        if hovered {
+            self_f = self_f.union(NodeStateFlags::HOVER);
+        }
+        if disabled {
+            self_f = self_f.union(NodeStateFlags::DISABLED);
+        } else if !self_f.contains(NodeStateFlags::DISABLED) {
+            self_f = self_f.union(NodeStateFlags::ENABLED);
+        }
+        let (ctx, desc_ops, direct_ops) =
+            crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                self_f,
+                closure_state.attrs(),
+                NodeStateFlags::NONE,
+                &[],
+                false,
+                closure_state.theme_scope_raw(),
+            );
+        let eff = crate::selector_ctx::resolve_cascaded_style(owned, &ctx, &desc_ops, &direct_ops);
+        let er = eff.as_style_ref();
+        let eff_appearance_none = er.appearance() == Some(Appearance::None);
+        let has_explicit_bw = er.has_any_border_width_set();
+        let eff_bw = if has_explicit_bw {
+            er.uniform_border_width().unwrap_or(bw)
+        } else if checked && !eff_appearance_none {
+            0.0
+        } else {
+            bw
+        };
+        let mut eff_rad_arr = if er.has_border_radius() {
+            er.resolve_border_radius(size, size)
+        } else {
+            radius_arr
+        };
+        if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
+            eff_rad_arr = eff_rad_arr.max_with(clamped);
+        }
+        let eff_rad = corners_to_radius(eff_rad_arr);
+        if let Some(pal) =
+            crate::selector_ctx::effective_forced_colors_palette(er.forced_color_adjust())
+        {
+            return checkbox::Style {
+                background: Background::Color(if checked { pal.highlight } else { pal.canvas }),
+                icon_color: pal.canvas,
+                border: Border {
+                    radius: eff_rad,
+                    width: eff_bw.max(1.0),
+                    color: if checked {
+                        pal.highlight
+                    } else {
+                        pal.canvas_text
+                    },
+                },
+                text_color: Some(pal.canvas_text),
+            };
+        }
+        let eff_op = er.opacity();
+        let scale_alpha = |mut c: Color| -> Color {
+            if let Some(op) = eff_op {
+                c.a = (c.a * op).clamp(0.0, 1.0);
+            }
+            c
+        };
+        let eff_dark = matches!(
+            er.color_scheme(),
+            Some(ColorScheme::Dark | ColorScheme::OnlyDark)
+        ) || crate::selector_ctx::current_effective_dark();
+        let dyn_unchecked_bg = if eff_appearance_none {
+            Color::TRANSPARENT
+        } else if eff_dark {
+            to_iced_color(IssColor::hex(0x3b3b3b))
+        } else {
+            Color::WHITE
+        };
+        let dyn_default_border = if let Some(tc) = er.text_color() {
+            to_iced_color(tc)
+        } else if eff_dark {
+            to_iced_color(IssColor::hex(0x858585))
+        } else {
+            to_iced_color(DEFAULT_BORDER_COLOR)
+        };
+        let eff_accent = match er.accent_color() {
+            Some(AccentColor::Color(c)) => to_iced_color(c),
+            Some(AccentColor::Current) => er
+                .text_color()
+                .map(to_iced_color)
+                .unwrap_or(accent),
+            _ => accent,
+        };
+        let eff_bg = er.resolved_bg(None).map(to_iced_color);
+        let has_explicit_accent = er.accent_color().is_some();
+        let bg = if checked {
+            let base = if has_explicit_accent && !eff_appearance_none {
+                scale_alpha(eff_accent)
+            } else {
+                eff_bg.unwrap_or_else(|| scale_alpha(eff_accent))
+            };
+            if disabled && eff_op.is_none() {
+                Color {
+                    a: base.a * 0.5,
+                    ..base
+                }
+            } else {
+                base
+            }
+        } else {
+            eff_bg.unwrap_or_else(|| scale_alpha(dyn_unchecked_bg))
+        };
+        let bcol = if checked && !eff_appearance_none && !has_explicit_bw {
+            scale_alpha(eff_accent)
+        } else {
+            er.resolved_border_color(None)
+                .map(to_iced_color)
+                .unwrap_or_else(|| {
+                    scale_alpha(if checked {
+                        eff_accent
+                    } else {
+                        dyn_default_border
+                    })
+                })
+        };
+        let eff_tc = er
+            .resolved_text_color(None)
+            .map(to_iced_color)
+            .or_else(|| text_color.map(scale_alpha));
+        let icon_color = scale_alpha(Color::WHITE);
+        checkbox::Style {
+            background: Background::Color(bg),
+            icon_color,
+            border: Border {
+                radius: eff_rad,
+                width: eff_bw,
+                color: bcol,
+            },
+            text_color: eff_tc,
+        }
     };
 
     let mut styled = if style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
+        || (style.features().contains(iss_core::FeatureFlags::HAS_LOGICAL_PROPS)
+            && !style.rtl_flipped())
         || !state.is_empty()
     {
         let owned = style.clone().into_owned();
         let closure_state = state.clone();
         cb.size(size)
             .text_shaping(text::Shaping::Advanced)
+            .style(move |_theme: &Theme, status| eval_dyn_checkbox(&owned, &closure_state, status))
+    } else {
+        let base_ctx = iss_core::SelectorEvalContext::new();
+        let (base_vis, hover_vis, disabled_vis) = if style.has_state_variants() {
+            (
+                crate::widgets::ControlVisuals::eval_for_states(
+                    style,
+                    &base_ctx,
+                    iss_core::NodeStateFlags::ENABLED,
+                ),
+                crate::widgets::ControlVisuals::eval_for_states(
+                    style,
+                    &base_ctx,
+                    iss_core::NodeStateFlags::HOVER.union(iss_core::NodeStateFlags::ENABLED),
+                ),
+                crate::widgets::ControlVisuals::eval_for_states(
+                    style,
+                    &base_ctx,
+                    iss_core::NodeStateFlags::DISABLED,
+                ),
+            )
+        } else {
+            let b = crate::widgets::ControlVisuals::from_style(style);
+            (b, b, b)
+        };
+        let has_explicit_accent = style.accent_color().is_some();
+        let owned = style.clone().into_owned();
+        cb.size(size)
+            .text_shaping(text::Shaping::Advanced)
             .style(move |_theme: &Theme, status| {
-                let (checked, hovered, disabled) = match status {
-                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
-                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
-                };
-                let mut self_f = closure_state.flags();
-                if checked {
-                    self_f = self_f.union(NodeStateFlags::CHECKED);
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    return eval_dyn_checkbox(&owned, &IssNodeState::NONE, status);
                 }
-                if hovered {
-                    self_f = self_f.union(NodeStateFlags::HOVER);
-                }
-                if disabled {
-                    self_f = self_f.union(NodeStateFlags::DISABLED);
-                } else if !self_f.contains(NodeStateFlags::DISABLED) {
-                    self_f = self_f.union(NodeStateFlags::ENABLED);
-                }
-                let (ctx, desc_ops, direct_ops) =
-                    crate::selector_ctx::snapshot_current_selector_env_with_theme(
-                        self_f,
-                        closure_state.attrs(),
-                        NodeStateFlags::NONE,
-                        &[],
-                        false,
-                        closure_state.theme_scope_raw(),
-                    );
-                let eff = crate::selector_ctx::resolve_cascaded_style(
-                    &owned,
-                    &ctx,
-                    &desc_ops,
-                    &direct_ops,
-                );
-                let er = eff.as_style_ref();
-                let eff_op = er.opacity();
-                let scale_alpha = |mut c: Color| -> Color {
-                    if let Some(op) = eff_op {
-                        c.a = (c.a * op).clamp(0.0, 1.0);
-                    }
-                    c
+                let (checked, vis, disabled) = match status {
+                    checkbox::Status::Active { is_checked } => (is_checked, &base_vis, false),
+                    checkbox::Status::Hovered { is_checked } => (is_checked, &hover_vis, false),
+                    checkbox::Status::Disabled { is_checked } => (is_checked, &disabled_vis, true),
                 };
-                let eff_accent = match er.accent_color() {
-                    Some(AccentColor::Color(c)) => to_iced_color(c),
-                    Some(AccentColor::Current) => er
-                        .resolved_text_color(None)
-                        .map(to_iced_color)
-                        .unwrap_or(accent),
-                    _ => {
-                        if hovered {
-                            hover_accent.unwrap_or(accent)
-                        } else {
-                            accent
-                        }
-                    }
-                };
-                let eff_bg = er.resolved_bg(None).map(to_iced_color);
-                let has_explicit_accent = er.accent_color().is_some();
-                let bg = if checked {
-                    let base = if has_explicit_accent && !is_appearance_none {
-                        scale_alpha(eff_accent)
-                    } else {
-                        eff_bg.unwrap_or_else(|| scale_alpha(eff_accent))
-                    };
-                    if disabled && eff_op.is_none() {
-                        Color {
-                            a: base.a * 0.5,
-                            ..base
-                        }
-                    } else {
-                        base
-                    }
+                let eff_bw = if vis.has_border_width {
+                    vis.border_width
+                } else if checked && !is_appearance_none {
+                    0.0
                 } else {
-                    eff_bg.unwrap_or_else(|| scale_alpha(unchecked_bg))
+                    bw
                 };
-                let bcol = er
-                    .resolved_border_color(None)
-                    .map(to_iced_color)
-                    .unwrap_or_else(|| {
-                        scale_alpha(if checked { eff_accent } else { border_color })
-                    });
-                let eff_bw = er.uniform_border_width().unwrap_or(bw);
-                let mut eff_rad_arr = if er.has_border_radius() {
-                    er.resolved_border_radius()
+                let mut eff_rad_arr = if vis.has_border_radius {
+                    vis.border_radius
                 } else {
                     radius_arr
                 };
                 if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
-                    for i in 0..4 {
-                        eff_rad_arr[i] = eff_rad_arr[i].max(clamped[i]);
-                    }
+                    eff_rad_arr = eff_rad_arr.max_with(clamped);
                 }
                 let eff_rad = corners_to_radius(eff_rad_arr);
-                let eff_tc = er
-                    .resolved_text_color(None)
-                    .map(to_iced_color)
-                    .or_else(|| text_color.map(scale_alpha));
-                let icon_color = scale_alpha(Color::WHITE);
-                checkbox::Style {
-                    background: Background::Color(bg),
-                    icon_color,
-                    border: Border {
-                        radius: eff_rad,
-                        width: eff_bw,
-                        color: bcol,
-                    },
-                    text_color: eff_tc,
+                if let Some(pal) = crate::selector_ctx::effective_forced_colors_palette(base_fca) {
+                    return checkbox::Style {
+                        background: Background::Color(if checked {
+                            pal.highlight
+                        } else {
+                            pal.canvas
+                        }),
+                        icon_color: pal.canvas,
+                        border: Border {
+                            radius: eff_rad,
+                            width: eff_bw.max(1.0),
+                            color: if checked {
+                                pal.highlight
+                            } else {
+                                pal.canvas_text
+                            },
+                        },
+                        text_color: Some(pal.canvas_text),
+                    };
                 }
-            })
-    } else {
-        let hover_state = if !style.variants().is_empty() {
-            style.hover_state()
-        } else {
-            iss_core::StateStyle::EMPTY
-        };
-        let disabled_state = if !style.variants().is_empty() {
-            style.disabled_state()
-        } else {
-            iss_core::StateStyle::EMPTY
-        };
-        let has_explicit_accent = style.accent_color().is_some();
-        cb.size(size)
-            .text_shaping(text::Shaping::Advanced)
-            .style(move |_theme: &Theme, status| {
-                let (checked, state_opt, disabled) = match status {
-                    checkbox::Status::Active { is_checked } => (is_checked, None, false),
-                    checkbox::Status::Hovered { is_checked } => {
-                        (is_checked, Some(&hover_state), false)
-                    }
-                    checkbox::Status::Disabled { is_checked } => {
-                        (is_checked, Some(&disabled_state), true)
-                    }
-                };
-                let eff_op = state_opt.and_then(|s| s.opacity).or(base_opacity);
+                let eff_op = vis.opacity.or(base_opacity);
                 let scale_alpha = |mut c: Color| -> Color {
                     if let Some(op) = eff_op {
                         c.a = (c.a * op).clamp(0.0, 1.0);
                     }
                     c
                 };
-                let eff_accent = match state_opt.and_then(|s| s.accent_color) {
+                let eff_dark = is_dark_scheme || crate::selector_ctx::current_effective_dark();
+                let unchecked_bg = explicit_unchecked_bg.unwrap_or_else(|| {
+                    if is_appearance_none {
+                        Color::TRANSPARENT
+                    } else if eff_dark {
+                        to_iced_color(IssColor::hex(0x3b3b3b))
+                    } else {
+                        Color::WHITE
+                    }
+                });
+                let border_color = explicit_border_color.unwrap_or_else(|| {
+                    if eff_dark {
+                        to_iced_color(IssColor::hex(0x858585))
+                    } else {
+                        to_iced_color(DEFAULT_BORDER_COLOR)
+                    }
+                });
+                let eff_accent = match vis.accent_color {
                     Some(AccentColor::Color(c)) => to_iced_color(c),
-                    Some(AccentColor::Current) => state_opt
-                        .and_then(|s| s.text_color)
+                    Some(AccentColor::Current) => vis
+                        .text_color
                         .map(to_iced_color)
                         .or(text_color)
                         .unwrap_or(accent),
-                    _ => {
-                        if matches!(status, checkbox::Status::Hovered { .. }) {
-                            hover_accent.unwrap_or(accent)
-                        } else {
-                            accent
-                        }
-                    }
+                    _ => accent,
                 };
-                let state_bg = state_opt.and_then(|s| s.bg).map(to_iced_color);
+                let state_bg = vis.bg.map(to_iced_color);
                 let bg = if checked {
                     let base = if has_explicit_accent && !is_appearance_none {
                         scale_alpha(eff_accent)
@@ -880,23 +979,17 @@ where
                 } else {
                     scale_alpha(state_bg.unwrap_or(unchecked_bg))
                 };
-                let eff_bw = state_opt.map_or(bw, |s| s.resolve_uniform_border_width(bw));
-                let bcol = scale_alpha(
-                    state_opt
-                        .and_then(|s| s.border_color)
-                        .map(to_iced_color)
-                        .unwrap_or_else(|| if checked { eff_accent } else { border_color }),
-                );
-                let mut eff_rad_arr =
-                    state_opt.map_or(radius_arr, |s| s.resolve_border_radius(radius_arr));
-                if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
-                    for i in 0..4 {
-                        eff_rad_arr[i] = eff_rad_arr[i].max(clamped[i]);
-                    }
-                }
-                let eff_rad = corners_to_radius(eff_rad_arr);
-                let eff_tc = state_opt
-                    .and_then(|s| s.text_color)
+                let bcol = if checked && !is_appearance_none && !vis.has_border_width {
+                    scale_alpha(eff_accent)
+                } else {
+                    scale_alpha(
+                        vis.border_color
+                            .map(to_iced_color)
+                            .unwrap_or_else(|| if checked { eff_accent } else { border_color }),
+                    )
+                };
+                let eff_tc = vis
+                    .text_color
                     .map(to_iced_color)
                     .or(text_color)
                     .map(scale_alpha);
@@ -1023,6 +1116,35 @@ pub(crate) fn strip_scroll_overflow_for_outer(
         ia.set_scroll_behavior(None);
         ia.flags &= !(0x7F_u64 << 52);
     }
+    outer.decls.retain_ops(
+        |op| {
+            if strip_padding
+                && matches!(
+                    op,
+                    iss_core::StyleOp::Pad { .. } | iss_core::StyleOp::PadLogical { .. }
+                )
+            {
+                return false;
+            }
+            !matches!(
+                op,
+                iss_core::StyleOp::OverflowX(_)
+                    | iss_core::StyleOp::OverflowY(_)
+                    | iss_core::StyleOp::ScrollSnapType(_)
+                    | iss_core::StyleOp::ScrollSnapStrictness(_)
+                    | iss_core::StyleOp::ScrollBehavior(_)
+                    | iss_core::StyleOp::TouchAction(_)
+            )
+        },
+        |b| {
+            !(strip_padding
+                && matches!(
+                    b.target,
+                    iss_core::ThemeVarTarget::Pad | iss_core::ThemeVarTarget::PadLogical
+                ))
+        },
+    );
+    outer = outer.overflow_hidden();
     outer.recompute_features();
     outer
 }

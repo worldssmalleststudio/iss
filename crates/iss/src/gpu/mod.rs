@@ -8,12 +8,16 @@
 //!   `iced_wgpu::Renderer` (including `iced::Renderer::Primary(wgpu)` when both `wgpu` and
 //!   `tiny-skia` features are compiled in).
 //! - Caches all compiled `RenderPipeline`s, samplers, uniform buffers, and a 64px-bucketed,
-//!   64 MiB VRAM-capped LRU [`GpuTexturePool`] inside `iced_wgpu::primitive::Storage` via
+//!   64 MiB VRAM-capped LRU `GpuTexturePool` inside `iced_wgpu::primitive::Storage` via
 //!   [`IssGpuPipeline`].
 
+#[allow(dead_code)]
 mod pipeline;
+#[allow(dead_code)]
 mod pool;
+#[allow(dead_code)]
 mod shaders;
+#[allow(dead_code)]
 mod subtree;
 
 use std::any::{Any, TypeId};
@@ -22,13 +26,13 @@ use std::sync::Arc;
 
 use iced::{Color, Rectangle};
 use iced_wgpu::primitive::Renderer as _;
+use iss_core::ResolvedCorners;
 
 pub use iced_wgpu::wgpu;
-pub use pipeline::{GpuOp, IssGpuPipeline, IssGpuPrimitive};
+pub use pipeline::{GpuDropShadow, GpuOp, IssGpuPipeline, IssGpuPrimitive};
 pub use pool::{
-    bucket_dim, bytes_per_pixel, physical_size, GpuTexturePool, PoolAccounting, PoolStats,
-    PooledGpuTexture, PooledTextureHandle, DEFAULT_MAX_IDLE_FRAMES, DEFAULT_MAX_VRAM_BYTES,
-    MAX_TEXTURE_DIM, TEXTURE_BUCKET_QUANTUM,
+    bucket_dim, bytes_per_pixel, physical_size, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
+    DEFAULT_MAX_VRAM_BYTES, TEXTURE_BUCKET_QUANTUM,
 };
 pub use shaders::{
     BlitMode, BlitUniforms, ColorFilterUniforms, GaussianBlurUniforms, MaskCompositeUniforms,
@@ -36,12 +40,13 @@ pub use shaders::{
     GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
 };
 pub use subtree::{
-    capture_or_reuse_overlay_gpu_backdrop, clear_overlay_gpu_backdrop_cache,
+    capture_or_reuse_overlay_gpu_backdrop, current_active_gpu_context,
     current_gpu_backdrop_snapshot, current_live_gpu_device_epoch, draw_gpu_with_mix_blend,
-    flush_active_gpu_backdrop, gpu_perf_stats, has_active_gpu_backdrop, reset_gpu_perf_stats,
-    run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig, BackdropPreGlassKeyGuard,
-    CaptureCacheKeyGuard, CapturedSubtree, FrameZeroHandshakeGuard, GpuBackdropClipGuard,
-    GpuBackdropSnapshot, GpuCapturedTexture, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
+    flush_active_gpu_backdrop, flush_active_gpu_backdrop_for_cover, get_cached_text_shadow,
+    gpu_perf_stats, has_active_gpu_backdrop, insert_cached_text_shadow, reset_gpu_perf_stats,
+    run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig, ActiveGpuScopeGuard,
+    BackdropPreGlassKeyGuard, CaptureCacheKeyGuard, FrameZeroHandshakeGuard, GpuBackdropClipGuard,
+    GpuDeviceContext, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
 };
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
@@ -66,6 +71,21 @@ pub fn downcast_wgpu_mut<Renderer: 'static>(
             (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()
         {
             return Some(wgpu_renderer);
+        }
+    }
+    #[cfg(not(feature = "tiny-skia"))]
+    if TypeId::of::<Renderer>() == TypeId::of::<iced::Renderer>()
+        && TypeId::of::<iced::Renderer>() != TypeId::of::<iced_wgpu::Renderer>()
+    {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            const MSG: &str = "iss backend feature mismatch: `iced` has both `wgpu` and \
+                `tiny-skia` enabled (so `iced::Renderer` is the fallback enum), while `iss` \
+                was compiled with `wgpu` only (`default-features = false`). Keep `iss` default \
+                features enabled, or set `iced = { version = \"0.14\", default-features = false, \
+                features = [\"wgpu\"] }` so both crates agree on the renderer type.";
+            eprintln!("[iss] WARNING: {MSG}");
+            debug_assert!(false, "{MSG}");
         }
     }
     None
@@ -95,6 +115,48 @@ pub fn draw_gpu_primitive<Renderer: 'static>(
             && bounds.width > 0.0
             && bounds.height > 0.0
         {
+            match primitive.op() {
+                GpuOp::FilterChain {
+                    src_rgba,
+                    width,
+                    height,
+                    is_srgb,
+                    src_region,
+                    blur_sigma,
+                    blur_edge_mode,
+                    ..
+                } => {
+                    pipeline::enqueue_pending_blur_job(
+                        src_rgba,
+                        *width,
+                        *height,
+                        *is_srgb,
+                        *src_region,
+                        *blur_sigma,
+                        *blur_edge_mode,
+                    );
+                }
+                GpuOp::GaussianBlur {
+                    src_rgba,
+                    width,
+                    height,
+                    is_srgb,
+                    sigma,
+                    clamp_edge,
+                    ..
+                } => {
+                    pipeline::enqueue_pending_blur_job(
+                        src_rgba,
+                        *width,
+                        *height,
+                        *is_srgb,
+                        None,
+                        *sigma,
+                        if *clamp_edge { 1 } else { 0 },
+                    );
+                }
+                _ => {}
+            }
             wgpu_r.draw_primitive(bounds, primitive);
         }
         true
@@ -125,7 +187,7 @@ pub fn draw_gpu_blit_rgba<Renderer: 'static>(
     rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     opacity: f32,
     premultiplied: bool,
     nearest: bool,
@@ -180,14 +242,14 @@ pub fn draw_gpu_solid_sdf<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     color: Color,
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     opacity: f32,
 ) -> bool {
-    let linear = color.into_linear();
+    let packed = iced_graphics::color::pack(color).components();
     draw_gpu_primitive(
         renderer,
         bounds,
-        IssGpuPrimitive::solid_sdf(linear, border_radius, opacity),
+        IssGpuPrimitive::solid_sdf(packed, border_radius, opacity),
     )
 }
 
@@ -200,7 +262,7 @@ pub fn draw_gpu_blit_captured<Renderer: 'static>(
     rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     opacity: f32,
     premultiplied: bool,
     is_srgb: bool,
@@ -217,6 +279,38 @@ pub fn draw_gpu_blit_captured<Renderer: 'static>(
             premultiplied,
             is_srgb,
         ),
+    )
+}
+
+/// Enqueues a captured subtree blit with explicit sRGB format flag, SDF rounded clip anchored
+/// to `sdf_box_rect = [off_x, off_y, box_w, box_h]` relative to `bounds.xy`, and opacity.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_blit_captured_clipped<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    rgba: impl Into<GpuPixelSource>,
+    width: u32,
+    height: u32,
+    border_radius: ResolvedCorners,
+    sdf_box_rect: [f32; 4],
+    opacity: f32,
+    premultiplied: bool,
+    is_srgb: bool,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::blit_captured(
+            rgba,
+            width,
+            height,
+            border_radius,
+            opacity,
+            premultiplied,
+            is_srgb,
+        )
+        .with_sdf_box_rect(Some(sdf_box_rect)),
     )
 }
 
@@ -309,7 +403,7 @@ pub fn draw_gpu_gaussian_blur<Renderer: 'static>(
 
 /// Enqueues a full W3C filter / backdrop-filter chain (optional H+V GPU Gaussian blur +
 /// single-pass pre-folded sRGB color matrix + SDF rounded clip + optional mask) onto `wgpu`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 #[inline]
 pub fn draw_gpu_filter_chain<Renderer: 'static>(
     renderer: &mut Renderer,
@@ -324,16 +418,14 @@ pub fn draw_gpu_filter_chain<Renderer: 'static>(
     color_matrix: [f32; 12],
     color_opacity: f32,
     opacity: f32,
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     mask_r8: Option<Arc<[u8]>>,
 ) -> bool {
-    let src: GpuPixelSource = src_rgba.into();
-    pipeline::enqueue_pending_blur_job(&src, width, height, is_srgb, None, blur_sigma, blur_edge_mode);
     draw_gpu_primitive(
         renderer,
         bounds,
         IssGpuPrimitive::filter_chain(
-            src,
+            src_rgba,
             width,
             height,
             is_srgb,
@@ -346,6 +438,52 @@ pub fn draw_gpu_filter_chain<Renderer: 'static>(
             border_radius,
             mask_r8,
         ),
+    )
+}
+
+/// Enqueues a full W3C filter / backdrop-filter chain over a zero-copy GPU physical pixel
+/// sub-rect `src_region` (`[rx, ry, rw, rh]`) inside `src_rgba`, with optional per-stage `[0, 1]`
+/// color clamping and shape-following `drop-shadow` composited after blur and before mask/opacity.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_filter_chain_staged<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: impl Into<GpuPixelSource>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    src_region: Option<[u32; 4]>,
+    crop_rect: [f32; 4],
+    blur_sigma: f32,
+    blur_edge_mode: u8,
+    staged_params: [f32; 12],
+    drop_shadow: Option<GpuDropShadow>,
+    color_opacity: f32,
+    opacity: f32,
+    border_radius: ResolvedCorners,
+    mask_r8: Option<Arc<[u8]>>,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::filter_chain_region(
+            src_rgba,
+            width,
+            height,
+            is_srgb,
+            src_region,
+            crop_rect,
+            blur_sigma,
+            blur_edge_mode,
+            staged_params,
+            color_opacity,
+            opacity,
+            border_radius,
+            mask_r8,
+        )
+        .with_staged_color_filter(true)
+        .with_drop_shadow(drop_shadow),
     )
 }
 
@@ -367,24 +505,14 @@ pub fn draw_gpu_filter_chain_region<Renderer: 'static>(
     color_matrix: [f32; 12],
     color_opacity: f32,
     opacity: f32,
-    border_radius: [f32; 4],
+    border_radius: ResolvedCorners,
     mask_r8: Option<Arc<[u8]>>,
 ) -> bool {
-    let src: GpuPixelSource = src_rgba.into();
-    pipeline::enqueue_pending_blur_job(
-        &src,
-        width,
-        height,
-        is_srgb,
-        src_region,
-        blur_sigma,
-        blur_edge_mode,
-    );
     draw_gpu_primitive(
         renderer,
         bounds,
         IssGpuPrimitive::filter_chain_region(
-            src,
+            src_rgba,
             width,
             height,
             is_srgb,

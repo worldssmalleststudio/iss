@@ -3,6 +3,8 @@
 use iced::widget::image as widget_image;
 use iced::Color;
 
+#[cfg(feature = "wgpu")]
+use crate::effects::PixelRect;
 #[cfg(feature = "tiny-skia")]
 use super::path::build_shape_path;
 #[cfg(feature = "wgpu")]
@@ -10,9 +12,7 @@ use super::path::{shape_to_verbs, PathVerb};
 #[cfg(feature = "tiny-skia")]
 use super::{color_to_rgba8, CachedSvgEntry, SvgCacheKey, MAX_SVG_CACHE_ENTRIES, SVG_RASTER_CACHE};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use super::{SvgFillRule, SvgLineCap, SvgScene, SvgShape};
-#[cfg(feature = "tiny-skia")]
-use super::SvgLineJoin;
+use super::{SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape, MAX_RASTER_DIM};
 
 
 #[cfg(feature = "tiny-skia")]
@@ -28,6 +28,8 @@ pub(super) fn rasterize_svg_scene_cached(
     if width_px == 0 || height_px == 0 {
         return None;
     }
+    let width_px = width_px.min(MAX_RASTER_DIM);
+    let height_px = height_px.min(MAX_RASTER_DIM);
     let eff_sw = if stroke.is_some() && stroke_width > 0.0 {
         stroke_width
     } else {
@@ -76,11 +78,22 @@ pub(super) fn rasterize_svg_scene(
     if width_px == 0 || height_px == 0 {
         return None;
     }
-    let mut pixmap = tiny_skia::Pixmap::new(width_px, height_px)?;
+    let width_px = width_px.min(MAX_RASTER_DIM);
+    let height_px = height_px.min(MAX_RASTER_DIM);
     let (vx, vy, vw, vh) = scene.view_box;
-    if vw <= 1e-6 || vh <= 1e-6 {
+    if !vx.is_finite()
+        || !vy.is_finite()
+        || !vw.is_finite()
+        || !vh.is_finite()
+        || vw <= 1e-6
+        || vh <= 1e-6
+    {
         return None;
     }
+    let _ = (width_px as usize)
+        .checked_mul(height_px as usize)?
+        .checked_mul(4)?;
+    let mut pixmap = tiny_skia::Pixmap::new(width_px, height_px)?;
 
     // Standard SVG preserveAspectRatio="xMidYMid meet" transform.
     let sx = (width_px as f32) / vw;
@@ -385,6 +398,164 @@ fn segment_stroke_sdf(
     }
 }
 
+/// Exact signed distance from `(px, py)` to a small convex polygon (`verts` in perimeter order).
+#[cfg(feature = "wgpu")]
+#[inline]
+fn convex_poly_sdf(px: f32, py: f32, verts: &[(f32, f32)]) -> f32 {
+    let n = verts.len();
+    let mut min_d2 = f32::INFINITY;
+    let mut all_pos = true;
+    let mut all_neg = true;
+    for i in 0..n {
+        let a = verts[i];
+        let b = verts[(i + 1) % n];
+        let ex = b.0 - a.0;
+        let ey = b.1 - a.1;
+        let rx = px - a.0;
+        let ry = py - a.1;
+        let cross = ex * ry - ey * rx;
+        if cross < 0.0 {
+            all_pos = false;
+        } else if cross > 0.0 {
+            all_neg = false;
+        }
+        let len2 = ex * ex + ey * ey;
+        let d2 = if len2 <= 1e-10 {
+            rx * rx + ry * ry
+        } else {
+            let t = ((rx * ex + ry * ey) / len2).clamp(0.0, 1.0);
+            let dx = rx - t * ex;
+            let dy = ry - t * ey;
+            dx * dx + dy * dy
+        };
+        if d2 < min_d2 {
+            min_d2 = d2;
+        }
+    }
+    let dist = min_d2.sqrt();
+    if all_pos || all_neg {
+        -dist
+    } else {
+        dist
+    }
+}
+
+/// Stamps an analytical `Miter` (with standard SVG `miter_limit = 4.0` bevel fallback) or `Bevel`
+/// line join into `stroke_cov` at vertex `curr` between incoming `prev -> curr` and outgoing
+/// `curr -> next`.
+#[cfg(feature = "wgpu")]
+#[allow(clippy::too_many_arguments)]
+fn stamp_line_join(
+    prev: (f32, f32),
+    curr: (f32, f32),
+    next: (f32, f32),
+    half_w: f32,
+    join: SvgLineJoin,
+    w: usize,
+    h: usize,
+    stroke_cov: &mut [f32],
+    dirty_y0: &mut usize,
+    dirty_y1: &mut usize,
+) {
+    let d1x = curr.0 - prev.0;
+    let d1y = curr.1 - prev.1;
+    let len1 = d1x.hypot(d1y);
+    let d2x = next.0 - curr.0;
+    let d2y = next.1 - curr.1;
+    let len2 = d2x.hypot(d2y);
+    if len1 <= 1e-5 || len2 <= 1e-5 {
+        return;
+    }
+    let u1x = d1x / len1;
+    let u1y = d1y / len1;
+    let u2x = d2x / len2;
+    let u2y = d2y / len2;
+    let cross = u1x * u2y - u1y * u2x;
+    if cross.abs() <= 1e-4 {
+        return;
+    }
+    // Outer normals point away from the inside of the turn.
+    let (n1, n2) = if cross > 0.0 {
+        ((u1y, -u1x), (u2y, -u2x))
+    } else {
+        ((-u1y, u1x), (-u2y, u2x))
+    };
+    let c1 = (curr.0 + half_w * n1.0, curr.1 + half_w * n1.1);
+    let c2 = (curr.0 + half_w * n2.0, curr.1 + half_w * n2.1);
+
+    let mut verts_buf = [(0.0f32, 0.0f32); 4];
+    let v_count: usize;
+    match join {
+        SvgLineJoin::Round => return,
+        SvgLineJoin::Bevel => {
+            verts_buf[0] = curr;
+            verts_buf[1] = c1;
+            verts_buf[2] = c2;
+            v_count = 3;
+        }
+        SvgLineJoin::Miter => {
+            let denom = 1.0 + (n1.0 * n2.0 + n1.1 * n2.1);
+            // Standard SVG / tiny-skia `miter_limit = 4.0`: `|m - curr| / half_w = sqrt(2 / denom)`.
+            if denom > 1e-4 && (2.0 / denom) <= 16.0 {
+                let scale_m = half_w / denom;
+                let m = (
+                    curr.0 + scale_m * (n1.0 + n2.0),
+                    curr.1 + scale_m * (n1.1 + n2.1),
+                );
+                verts_buf[0] = curr;
+                verts_buf[1] = c1;
+                verts_buf[2] = m;
+                verts_buf[3] = c2;
+                v_count = 4;
+            } else {
+                verts_buf[0] = curr;
+                verts_buf[1] = c1;
+                verts_buf[2] = c2;
+                v_count = 3;
+            }
+        }
+    }
+    let verts = &verts_buf[..v_count];
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(vx, vy) in verts {
+        min_x = min_x.min(vx);
+        max_x = max_x.max(vx);
+        min_y = min_y.min(vy);
+        max_y = max_y.max(vy);
+    }
+    let Some(rect) = PixelRect::from_extents_clamped(
+        min_x - 1.5,
+        min_y - 1.5,
+        max_x + 1.5,
+        max_y + 1.5,
+        w as u32,
+        h as u32,
+    ) else {
+        return;
+    };
+    let x0 = rect.x0() as usize;
+    let x1 = rect.x1() as usize;
+    let y0 = rect.y0() as usize;
+    let y1 = rect.y1() as usize;
+    *dirty_y0 = (*dirty_y0).min(y0);
+    *dirty_y1 = (*dirty_y1).max(y1);
+    for py in y0..y1 {
+        let cy = (py as f32) + 0.5;
+        let row_off = py * w;
+        for px in x0..x1 {
+            let cx = (px as f32) + 0.5;
+            let sdf = convex_poly_sdf(cx, cy, verts);
+            let cov = (0.5 - sdf).clamp(0.0, 1.0);
+            if cov > stroke_cov[row_off + px] {
+                stroke_cov[row_off + px] = cov;
+            }
+        }
+    }
+}
+
 /// Pure-safe-Rust 4x4 SSAA scanline + analytical stroke rasterizer for [`SvgScene`].
 /// Runs in `< 0.15ms` per icon with ZERO `usvg`, ZERO `resvg`, and ZERO `fontdb` disk scan!
 #[cfg(feature = "wgpu")]
@@ -399,13 +570,23 @@ pub(super) fn rasterize_svg_scene_pure(
     if width_px == 0 || height_px == 0 {
         return None;
     }
+    let width_px = width_px.min(MAX_RASTER_DIM);
+    let height_px = height_px.min(MAX_RASTER_DIM);
     let (vx, vy, vw, vh) = scene.view_box;
-    if vw <= 1e-6 || vh <= 1e-6 {
+    if !vx.is_finite()
+        || !vy.is_finite()
+        || !vw.is_finite()
+        || !vh.is_finite()
+        || vw <= 1e-6
+        || vh <= 1e-6
+    {
         return None;
     }
 
     let w = width_px as usize;
     let h = height_px as usize;
+    let pixel_count = w.checked_mul(h)?;
+    let rgba_len = pixel_count.checked_mul(4)?;
     let sx = (width_px as f32) / vw;
     let sy = (height_px as f32) / vh;
     let scale = sx.min(sy);
@@ -416,7 +597,7 @@ pub(super) fn rasterize_svg_scene_pure(
     let stroke_rgba = stroke.filter(|_| stroke_width > 0.0).map(|c| [c.r, c.g, c.b, c.a]);
     let half_w = (stroke_width * scale) * 0.5;
 
-    let mut canvas = vec![[0.0_f32; 4]; w * h];
+    let mut canvas = vec![[0.0_f32; 4]; pixel_count];
     let mut row_cov = vec![0u8; w];
     let mut xings: Vec<(f32, i32)> = Vec::with_capacity(32);
     let mut stroke_cov: Vec<f32> = Vec::new();
@@ -447,6 +628,13 @@ pub(super) fn rasterize_svg_scene_pure(
                                      edges: &mut Vec<(f32, f32, f32, f32, i32)>,
                                      ymin: &mut f32,
                                      ymax: &mut f32| {
+                        if !a.0.is_finite()
+                            || !a.1.is_finite()
+                            || !b.0.is_finite()
+                            || !b.1.is_finite()
+                        {
+                            return;
+                        }
                         let dy = b.1 - a.1;
                         if dy.abs() <= 1e-6 {
                             return;
@@ -469,10 +657,20 @@ pub(super) fn rasterize_svg_scene_pure(
                         );
                     }
                 }
-                if !edges.is_empty() && y_min_f.is_finite() {
-                    let y0 = (y_min_f.floor() as isize).clamp(0, h as isize) as usize;
-                    let y1 = (y_max_f.ceil() as isize).clamp(0, h as isize) as usize;
-                    for py in y0..y1 {
+                let y_rect = if !edges.is_empty() && y_min_f.is_finite() && y_max_f.is_finite() {
+                    PixelRect::from_extents_clamped(
+                        0.0,
+                        y_min_f,
+                        width_px as f32,
+                        y_max_f,
+                        width_px,
+                        height_px,
+                    )
+                } else {
+                    None
+                };
+                if let Some(y_rect) = y_rect {
+                    for py in y_rect.y_range() {
                         row_cov.fill(0);
                         for &sy_off in &SUB {
                             let scan_y = (py as f32) + sy_off;
@@ -480,7 +678,10 @@ pub(super) fn rasterize_svg_scene_pure(
                             for &(ax, ay, bx, by, dir) in &edges {
                                 if (ay <= scan_y && by > scan_y) || (by <= scan_y && ay > scan_y) {
                                     let t = (scan_y - ay) / (by - ay);
-                                    xings.push((ax + t * (bx - ax), dir));
+                                    let x = ax + t * (bx - ax);
+                                    if x.is_finite() {
+                                        xings.push((x, dir));
+                                    }
                                 }
                             }
                             if xings.len() < 2 {
@@ -501,11 +702,19 @@ pub(super) fn rasterize_svg_scene_pure(
                                 }
                                 let xa = xings[i].0;
                                 let xb = xings[i + 1].0;
-                                if xb <= xa {
+                                if !xa.is_finite() || !xb.is_finite() || xb <= xa {
                                     continue;
                                 }
-                                let px0 = (xa.floor() as isize).clamp(0, w as isize) as usize;
-                                let px1 = (xb.ceil() as isize).clamp(0, w as isize) as usize;
+                                let Some(x_rect) = PixelRect::from_extents_clamped(
+                                    xa, 0.0, xb, 1.0, width_px, 1,
+                                ) else {
+                                    continue;
+                                };
+                                let px0 = x_rect.x0() as usize;
+                                let px1 = x_rect.x1() as usize;
+                                if px0 >= px1 {
+                                    continue;
+                                }
                                 for (px, slot) in row_cov[px0..px1].iter_mut().enumerate() {
                                     let base_x = (px0 + px) as f32;
                                     let mut c = 0u8;
@@ -536,8 +745,8 @@ pub(super) fn rasterize_svg_scene_pure(
 
         // 2. Stroke pass (exact analytical capsule / cap SDF, unioned per shape with max coverage).
         if let Some(sc) = stroke_rgba {
-            if stroke_cov.len() != w * h {
-                stroke_cov.resize(w * h, 0.0);
+            if stroke_cov.len() != pixel_count {
+                stroke_cov.resize(pixel_count, 0.0);
             } else {
                 stroke_cov.fill(0.0);
             }
@@ -549,26 +758,38 @@ pub(super) fn rasterize_svg_scene_pure(
                 if seg_count == 0 {
                     continue;
                 }
+                let interior_cap = if scene.line_join == SvgLineJoin::Round {
+                    SvgLineCap::Round
+                } else {
+                    SvgLineCap::Butt
+                };
                 for (seg_idx, pair) in pts.windows(2).enumerate() {
                     let a = pair[0];
                     let b = pair[1];
                     let start_cap = if !closed && seg_idx == 0 {
                         scene.line_cap
                     } else {
-                        SvgLineCap::Round
+                        interior_cap
                     };
                     let end_cap = if !closed && seg_idx + 1 == seg_count {
                         scene.line_cap
                     } else {
-                        SvgLineCap::Round
+                        interior_cap
                     };
-                    let x0 = ((a.0.min(b.0) - pad).floor() as isize).clamp(0, w as isize) as usize;
-                    let x1 = ((a.0.max(b.0) + pad).ceil() as isize).clamp(0, w as isize) as usize;
-                    let y0 = ((a.1.min(b.1) - pad).floor() as isize).clamp(0, h as isize) as usize;
-                    let y1 = ((a.1.max(b.1) + pad).ceil() as isize).clamp(0, h as isize) as usize;
-                    if x0 >= x1 || y0 >= y1 {
+                    let Some(rect) = PixelRect::from_extents_clamped(
+                        a.0.min(b.0) - pad,
+                        a.1.min(b.1) - pad,
+                        a.0.max(b.0) + pad,
+                        a.1.max(b.1) + pad,
+                        width_px,
+                        height_px,
+                    ) else {
                         continue;
-                    }
+                    };
+                    let x0 = rect.x0() as usize;
+                    let x1 = rect.x1() as usize;
+                    let y0 = rect.y0() as usize;
+                    let y1 = rect.y1() as usize;
                     dirty_y0 = dirty_y0.min(y0);
                     dirty_y1 = dirty_y1.max(y1);
                     for py in y0..y1 {
@@ -582,6 +803,36 @@ pub(super) fn rasterize_svg_scene_pure(
                                 stroke_cov[row_off + px] = cov;
                             }
                         }
+                    }
+                }
+                if scene.line_join != SvgLineJoin::Round && seg_count >= 2 {
+                    for i in 1..seg_count {
+                        stamp_line_join(
+                            pts[i - 1],
+                            pts[i],
+                            pts[i + 1],
+                            half_w,
+                            scene.line_join,
+                            w,
+                            h,
+                            &mut stroke_cov,
+                            &mut dirty_y0,
+                            &mut dirty_y1,
+                        );
+                    }
+                    if *closed {
+                        stamp_line_join(
+                            pts[seg_count - 1],
+                            pts[0],
+                            pts[1],
+                            half_w,
+                            scene.line_join,
+                            w,
+                            h,
+                            &mut stroke_cov,
+                            &mut dirty_y0,
+                            &mut dirty_y1,
+                        );
                     }
                 }
             }
@@ -600,7 +851,7 @@ pub(super) fn rasterize_svg_scene_pure(
     }
 
     // Un-premultiply to straight RGBA8 for `widget_image::Handle::from_rgba`.
-    let mut rgba = vec![0u8; w * h * 4];
+    let mut rgba = vec![0u8; rgba_len];
     for (i, &[pr, pg, pb, pa]) in canvas.iter().enumerate() {
         let a = pa.clamp(0.0, 1.0);
         if a <= 1e-5 {

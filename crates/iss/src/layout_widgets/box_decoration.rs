@@ -11,7 +11,7 @@ use iced::{
     mouse, Background, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector,
 };
 
-use iss_core::{BoxDecorationBreak, TextAlign};
+use iss_core::{AuthoredCorners, BoxDecorationBreak, TextAlign};
 
 use crate::decorators::corners_to_radius;
 
@@ -26,7 +26,7 @@ pub struct IssBoxDecoration<'a, Message, Theme, Renderer> {
     padding: [f32; 4],       // [top, right, bottom, left]
     border_widths: [f32; 4], // [top, right, bottom, left]
     border_color: Color,
-    border_radius: [f32; 4], // [tl, tr, br, bl]
+    border_radius: AuthoredCorners, // [tl, tr, br, bl]
     background: Option<Color>,
     shadow: Shadow,
     line_height: f32,
@@ -43,7 +43,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
         padding: [f32; 4],
         border_widths: [f32; 4],
         border_color: Color,
-        border_radius: [f32; 4],
+        border_radius: AuthoredCorners,
         background: Option<Color>,
         shadow: Shadow,
         line_height: f32,
@@ -68,13 +68,13 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
     }
 
     /// Computes `(pad_left, pad_right, bw_left, bw_right, corner_radii)` for fragment `idx` of `total`.
-    fn fragment_edges(&self, idx: usize, total: usize) -> (f32, f32, f32, f32, [f32; 4]) {
+    fn fragment_edges(&self, idx: usize, total: usize) -> (f32, f32, f32, f32, AuthoredCorners) {
         let [_pt, pr, _pb, pl] = self.padding;
         let [_bt, br, _bb, bl] = self.border_widths;
-        let [tl, tr, br_r, bl_r] = self.border_radius;
+        let [tl, tr, br_r, bl_r] = self.border_radius.as_authored_raw();
 
         if self.mode == BoxDecorationBreak::Clone || total <= 1 {
-            return (pl, pr, bl, br, [tl, tr, br_r, bl_r]);
+            return (pl, pr, bl, br, self.border_radius);
         }
 
         let is_first = idx == 0;
@@ -83,12 +83,12 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
         let eff_pr = if is_last { pr } else { 0.0 };
         let eff_bl = if is_first { bl } else { 0.0 };
         let eff_br = if is_last { br } else { 0.0 };
-        let eff_rad = [
+        let eff_rad = AuthoredCorners::from_raw_authored([
             if is_first { tl } else { 0.0 },
             if is_last { tr } else { 0.0 },
             if is_last { br_r } else { 0.0 },
             if is_first { bl_r } else { 0.0 },
-        ];
+        ]);
         (eff_pl, eff_pr, eff_bl, eff_br, eff_rad)
     }
 
@@ -97,7 +97,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
         renderer: &mut Renderer,
         bounds: Rectangle,
         bw: [f32; 4],
-        radius: [f32; 4],
+        radius: AuthoredCorners,
         viewport: &Rectangle,
     ) where
         Renderer: iced::advanced::Renderer,
@@ -105,6 +105,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
+        let radius = radius.resolve(bounds.width, bounds.height);
         let [bt, br, bb, bl] = bw;
         let uniform = (bt - br).abs() < 1e-4 && (br - bb).abs() < 1e-4 && (bb - bl).abs() < 1e-4;
         let has_shadow = self.shadow.color.a > 0.0;
@@ -336,16 +337,18 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        for ((child, child_tree), child_layout) in self
-            .lines
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-        {
-            child
-                .as_widget_mut()
-                .operate(child_tree, child_layout, renderer, operation);
-        }
+        operation.traverse(&mut |operation| {
+            for ((child, child_tree), child_layout) in self
+                .lines
+                .iter_mut()
+                .zip(&mut tree.children)
+                .zip(layout.children())
+            {
+                child
+                    .as_widget_mut()
+                    .operate(child_tree, child_layout, renderer, operation);
+            }
+        });
     }
 
     fn update(
@@ -375,9 +378,6 @@ where
                 shell,
                 viewport,
             );
-            if shell.is_event_captured() {
-                return;
-            }
         }
     }
 

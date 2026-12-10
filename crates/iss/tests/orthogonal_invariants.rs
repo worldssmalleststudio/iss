@@ -945,9 +945,9 @@ fn invariant_7_tw_merge_shorthand_longhand_per_side() {
 
     // Border radius (partial override keeps untouched corners; shorthand replaces all 4)
     let br_a = tw!("rounded-xl").merge(tw!("rounded-t-none"));
-    assert_eq!(br_a.as_style_ref().resolved_border_radius(), [0.0, 0.0, 12.0, 12.0]);
+    assert_eq!(br_a.as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 0.0, 12.0, 12.0]);
     let br_b = tw!("rounded-t-xl").merge(tw!("rounded-full"));
-    assert_eq!(br_b.as_style_ref().resolved_border_radius(), [9999.0; 4]);
+    assert_eq!(br_b.as_style_ref().authored_border_radius().as_authored_raw(), [9999.0; 4]);
 
     // Size / width / height
     let sz_a = tw!("size-8").merge(tw!("w-12"));
@@ -1031,7 +1031,7 @@ fn invariant_9_tw_merge_explicit_resets_clear_base() {
     assert!(!bd.as_style_ref().has_border());
 
     let rd = tw!("rounded-xl").merge(tw!("rounded-none"));
-    assert_eq!(rd.as_style_ref().resolved_border_radius(), [0.0; 4]);
+    assert_eq!(rd.as_style_ref().authored_border_radius().as_authored_raw(), [0.0; 4]);
     assert!(!rd.as_style_ref().has_border_radius());
 
     let rg = tw!("ring-2").merge(tw!("ring-0"));
@@ -1080,14 +1080,14 @@ fn invariant_10_tw_merge_variant_scoped_overrides_and_cn_macro() {
     let dark = merged.as_style_ref().resolve_dark(true);
     assert_eq!(dark.bg(), Some(IssColor::hex(0x27272A)));
     assert_eq!(dark.resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
-    assert_eq!(dark.resolved_border_radius(), [0.0, 0.0, 12.0, 12.0]);
+    assert_eq!(dark.authored_border_radius().as_authored_raw(), [0.0, 0.0, 12.0, 12.0]);
     assert_eq!(dark.hover_state().bg, Some(IssColor::TRANSPARENT));
 
     // ZERO stale shadowed entries leaked in `merged.variants()`!
     let merged_ref = merged.as_style_ref();
     let dark_bg_ops: Vec<_> = merged_ref
         .variants()
-        .iter()
+        .into_iter()
         .filter(|e| e.key == VariantKey::DARK && matches!(e.op, iss::ir::StyleOp::Bg(_)))
         .collect();
     assert_eq!(
@@ -1097,7 +1097,7 @@ fn invariant_10_tw_merge_variant_scoped_overrides_and_cn_macro() {
     );
     let hover_bg_ops: Vec<_> = merged_ref
         .variants()
-        .iter()
+        .into_iter()
         .filter(|e| e.key == VariantKey::HOVER && matches!(e.op, iss::ir::StyleOp::Bg(_)))
         .collect();
     assert_eq!(
@@ -1121,22 +1121,22 @@ fn invariant_10_tw_merge_variant_scoped_overrides_and_cn_macro() {
 #[test]
 fn invariant_11_bare_rounded_4px_and_subpixel_pos_mode() {
     // 11a. Bare `rounded` and directional variants == 4.0px (0.25rem) in parser & typed builder.
-    assert_eq!(tw!("rounded").as_style_ref().resolved_border_radius(), [4.0, 4.0, 4.0, 4.0]);
-    assert_eq!(tw!("rounded-t").as_style_ref().resolved_border_radius(), [4.0, 4.0, 0.0, 0.0]);
-    assert_eq!(tw!("rounded-r").as_style_ref().resolved_border_radius(), [0.0, 4.0, 4.0, 0.0]);
-    assert_eq!(tw!("rounded-b").as_style_ref().resolved_border_radius(), [0.0, 0.0, 4.0, 4.0]);
-    assert_eq!(tw!("rounded-l").as_style_ref().resolved_border_radius(), [4.0, 0.0, 0.0, 4.0]);
-    assert_eq!(tw!("rounded-tl").as_style_ref().resolved_border_radius(), [4.0, 0.0, 0.0, 0.0]);
-    assert_eq!(tw!("rounded-tr").as_style_ref().resolved_border_radius(), [0.0, 4.0, 0.0, 0.0]);
-    assert_eq!(tw!("rounded-br").as_style_ref().resolved_border_radius(), [0.0, 0.0, 4.0, 0.0]);
-    assert_eq!(tw!("rounded-bl").as_style_ref().resolved_border_radius(), [0.0, 0.0, 0.0, 4.0]);
+    assert_eq!(tw!("rounded").as_style_ref().authored_border_radius().as_authored_raw(), [4.0, 4.0, 4.0, 4.0]);
+    assert_eq!(tw!("rounded-t").as_style_ref().authored_border_radius().as_authored_raw(), [4.0, 4.0, 0.0, 0.0]);
+    assert_eq!(tw!("rounded-r").as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 4.0, 4.0, 0.0]);
+    assert_eq!(tw!("rounded-b").as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 0.0, 4.0, 4.0]);
+    assert_eq!(tw!("rounded-l").as_style_ref().authored_border_radius().as_authored_raw(), [4.0, 0.0, 0.0, 4.0]);
+    assert_eq!(tw!("rounded-tl").as_style_ref().authored_border_radius().as_authored_raw(), [4.0, 0.0, 0.0, 0.0]);
+    assert_eq!(tw!("rounded-tr").as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 4.0, 0.0, 0.0]);
+    assert_eq!(tw!("rounded-br").as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 0.0, 4.0, 0.0]);
+    assert_eq!(tw!("rounded-bl").as_style_ref().authored_border_radius().as_authored_raw(), [0.0, 0.0, 0.0, 4.0]);
     assert_eq!(
-        IssStyle::new().rounded().as_style_ref().resolved_border_radius(),
+        IssStyle::new().rounded().as_style_ref().authored_border_radius().as_authored_raw(),
         [4.0, 4.0, 4.0, 4.0]
     );
     // Partial bare `rounded-t` merged onto `rounded-xl` keeps bottom 12px and sets top 4px.
     assert_eq!(
-        tw!("rounded-xl").merge(tw!("rounded-t")).as_style_ref().resolved_border_radius(),
+        tw!("rounded-xl").merge(tw!("rounded-t")).as_style_ref().authored_border_radius().as_authored_raw(),
         [4.0, 4.0, 12.0, 12.0]
     );
 
@@ -3151,16 +3151,16 @@ fn g1_invariant_02_named_attrs_aria_invalid_node_state_and_generic_focus() {
     );
     let rgba = render_to_rgba(&mut tabs_row, &mut tree, &node, 100, 40, mouse::Cursor::Unavailable);
     // Second child starts at x = 8 (p-2) + 20 + 8 (gap-2) = 36, y = 8..28.
-    // Border at (36, 18) = rose-500 (244, 63, 94); interior at (46, 18) = sky-500 (14, 165, 233).
+    // Border at (36, 18) = rose-500 (255, 32, 86); interior at (46, 18) = sky-500 (0, 166, 244).
     assert_rgb_near(
         pixel_rgb(&rgba, 100, 46, 18),
-        (14, 165, 233),
+        (0, 166, 244),
         3,
         "group-data-[orientation=horizontal]/tabs:bg-sky-500 must render sky-500",
     );
     assert_rgb_near(
         pixel_rgb(&rgba, 100, 36, 18),
-        (244, 63, 94),
+        (255, 32, 86),
         4,
         "peer-data-[state=indeterminate]/row:border-2 + aria-invalid:border-rose-500 must render rose-500",
     );
@@ -3197,8 +3197,8 @@ fn g1_invariant_02_named_attrs_aria_invalid_node_state_and_generic_focus() {
         &mut iced::advanced::widget::operation::focusable::focus::<()>(focus_id),
     );
     let focused_rgba = render_to_rgba(&mut focus_tree_elem, &mut ftree, &fnode, 100, 60, mouse::Cursor::Unavailable);
-    assert_rgb_near(pixel_rgb(&focused_rgba, 100, 30, 20), (14, 165, 233), 3, "focused custom widget must activate focus:bg-sky-500");
-    assert_rgb_near(pixel_rgb(&focused_rgba, 100, 2, 2), (16, 185, 129), 3, "ancestor must activate focus-within:bg-emerald-500");
+    assert_rgb_near(pixel_rgb(&focused_rgba, 100, 30, 20), (0, 166, 244), 3, "focused custom widget must activate focus:bg-sky-500");
+    assert_rgb_near(pixel_rgb(&focused_rgba, 100, 2, 2), (0, 188, 125), 3, "ancestor must activate focus-within:bg-emerald-500");
 
     // Unfocus via Iced `focusable::unfocus()` -> reverts cleanly
     focus_tree_elem.as_widget_mut().operate(
@@ -3244,7 +3244,7 @@ fn g1_invariant_02_named_attrs_aria_invalid_node_state_and_generic_focus() {
     let ptr_rgba = render_to_rgba(&mut ptr_elem, &mut ptree, &pnode, 80, 40, mouse::Cursor::Unavailable);
     assert_rgb_near(
         pixel_rgb(&ptr_rgba, 80, 20, 15),
-        (14, 165, 233),
+        (0, 166, 244),
         3,
         "report_focus_visible(true, false) must activate focus:bg-sky-500 without focus-visible:bg-rose-500",
     );
@@ -3329,7 +3329,7 @@ fn g1_invariant_03_scroll_box_with_control_states_and_headless_surface() {
     let brgba = render_to_rgba(&mut btn_elem, &mut btree, &bnode, 80, 40, mouse::Cursor::Unavailable);
     assert_rgb_near(
         pixel_rgb(&brgba, 80, 20, 15),
-        (16, 185, 129),
+        (0, 188, 125),
         3,
         "button_tw_state must apply data-[state=on]:bg-emerald-500",
     );
@@ -3350,7 +3350,7 @@ fn g1_invariant_03_scroll_box_with_control_states_and_headless_surface() {
     let irgba = render_to_rgba(&mut inp_elem, &mut itree, &inode, 120, 40, mouse::Cursor::Unavailable);
     assert_rgb_near(
         pixel_rgb(&irgba, 120, 1, 10),
-        (244, 63, 94),
+        (255, 32, 86),
         4,
         "input_tw_state must apply aria-invalid:border-rose-500",
     );
@@ -3440,7 +3440,7 @@ fn g1_invariant_03_scroll_box_with_control_states_and_headless_surface() {
     let sk_rgba = render_to_rgba(&mut skia_elem, &mut sk_tree, &sk_node, 120, 100, mouse::Cursor::Unavailable);
     assert_rgb_near(
         pixel_rgb(&sk_rgba, 120, 20, 16),
-        (2, 132, 199), // SKY_600
+        (0, 132, 209), // SKY_600 (Tailwind v4 #0084d1)
         3,
         "shared surface view on SkiaRenderer must match SKY_600",
     );
@@ -4161,5 +4161,2322 @@ fn g9_invariant_01_tiny_skia_all_7_classes_dual_backend_parity() {
     assert!(
         diff_count(&plain_s, &feat_s) >= 80,
         "tiny-skia font-features-[\"smcp\",\"frac\",\"zero\"] must visibly transform glyphs"
+    );
+}
+
+/// Item #319 Orthogonal Box-Model & Alignment Invariant:
+/// Verifies CSS-faithful axis orthogonality and block-level `col_tw` width propagation across
+/// `box_tw`, `col_tw`, `row_tw`, `flex_tw`, `grid_tw`, `stack_tw`, and `surface_tw` on `tiny-skia`.
+#[test]
+fn invariant_28_orthogonal_box_model_alignment_and_block_col_sizing() {
+    use iced::widget::text;
+
+    fn collect_leaves(layout: Layout<'_>, out: &mut Vec<Rectangle>) {
+        let mut children = layout.children().peekable();
+        if children.peek().is_none() {
+            out.push(layout.bounds());
+        } else {
+            for c in children {
+                collect_leaves(c, out);
+            }
+        }
+    }
+
+    let renderer = new_renderer();
+    let vp = Size::new(800.0, 600.0);
+    let limits = layout::Limits::new(Size::ZERO, vp);
+
+    let layout_leaves = |el: &mut TestElem<'_>| -> (Rectangle, Vec<Rectangle>) {
+        let mut tree = Tree::new(&*el);
+        let node = el.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let l = Layout::new(&node);
+        let mut leaves = Vec::new();
+        collect_leaves(l, &mut leaves);
+        (l.bounds(), leaves)
+    };
+
+    // 1a. `box_tw(col_tw([short_text, button], "gap-2.5 items-center"), "w-[210px] p-4 rotate-12")`
+    //     MUST center both short children at x ≈ 105px (NOT left-aligned!).
+    for outer_cls in [
+        "w-[210px] p-4 rotate-12",
+        "w-[210px] p-4 rotate-12 items-center",
+        "w-[210px] p-4",
+        "w-[210px] p-4 overflow-hidden",
+        "w-[210px] p-4 border border-zinc-700 shadow-md items-center",
+    ] {
+        let mut card: TestElem<'_> = box_tw(
+            col_tw(
+                [
+                    text_tw("rotate-12", tw!("text-[11px] font-mono")).into(),
+                    button(text("Click target").tw(tw!("text-xs")))
+                        .on_press(())
+                        .tw(tw!("px-3 py-1.5 rounded-lg bg-zinc-900")),
+                ],
+                tw!("gap-2.5 items-center"),
+            ),
+            iss::parse_classes(outer_cls).expect("valid classes"),
+        );
+        let (outer_b, leaves) = layout_leaves(&mut card);
+        assert!(
+            (outer_b.width - 210.0).abs() <= 0.5,
+            "outer_cls=`{outer_cls}` width must be 210px, got {outer_b:?}"
+        );
+        assert_eq!(leaves.len(), 2, "outer_cls=`{outer_cls}` expected 2 leaf nodes");
+        for (i, lb) in leaves.iter().enumerate() {
+            let cx = lb.x + lb.width * 0.5;
+            assert!(
+                (cx - 105.0).abs() <= 1.5,
+                "outer_cls=`{outer_cls}` leaf[{i}] must center at x≈105px, got cx={cx} bounds={lb:?}"
+            );
+        }
+    }
+
+    // 1b. Putting `w-[210px] p-4 rotate-12 gap-2.5 items-center` directly on `col_tw` MUST match.
+    {
+        let mut direct_col: TestElem<'_> = col_tw(
+            [
+                text_tw("rotate-12", tw!("text-[11px] font-mono")).into(),
+                button(text("Click target").tw(tw!("text-xs")))
+                    .on_press(())
+                    .tw(tw!("px-3 py-1.5 rounded-lg bg-zinc-900")),
+            ],
+            tw!("w-[210px] p-4 rotate-12 gap-2.5 items-center"),
+        );
+        let (outer_b, leaves) = layout_leaves(&mut direct_col);
+        assert!((outer_b.width - 210.0).abs() <= 0.5);
+        assert_eq!(leaves.len(), 2);
+        for (i, lb) in leaves.iter().enumerate() {
+            let cx = lb.x + lb.width * 0.5;
+            assert!(
+                (cx - 105.0).abs() <= 1.5,
+                "direct col_tw leaf[{i}] must center at x≈105px, got cx={cx} bounds={lb:?}"
+            );
+        }
+    }
+
+    // 2. CSS axis orthogonality on `box_tw`:
+    //    `flex flex-col items-center justify-end` == `flex flex-row items-end justify-center`
+    //    (both place a 20x10 child at horizontal center x=95, vertical bottom y=90).
+    for cls in [
+        "w-[210px] h-[100px] flex flex-col items-center justify-end",
+        "w-[210px] h-[100px] flex flex-row items-end justify-center",
+    ] {
+        let mut b: TestElem<'_> = box_tw(
+            Space::new().width(20).height(10),
+            iss::parse_classes(cls).expect("valid classes"),
+        );
+        let (ob, leaves) = layout_leaves(&mut b);
+        assert_eq!(ob.size(), Size::new(210.0, 100.0));
+        assert_eq!(leaves.len(), 1);
+        let cb = leaves[0];
+        assert!(
+            ((cb.x + cb.width * 0.5) - 105.0).abs() <= 0.5,
+            "`{cls}` must center horizontally at 105px, got {cb:?}"
+        );
+        assert!(
+            ((cb.y + cb.height) - 100.0).abs() <= 0.5,
+            "`{cls}` must align vertically to bottom 100px, got {cb:?}"
+        );
+    }
+
+    // 2b. `place-items-center` works both standalone and alongside `flex-col`.
+    for cls in [
+        "w-[210px] h-[100px] place-items-center",
+        "w-[210px] h-[100px] flex-col place-items-center",
+    ] {
+        let mut b: TestElem<'_> = box_tw(
+            Space::new().width(20).height(10),
+            iss::parse_classes(cls).expect("valid classes"),
+        );
+        let (_, leaves) = layout_leaves(&mut b);
+        let cb = leaves[0];
+        assert!(
+            ((cb.x + cb.width * 0.5) - 105.0).abs() <= 0.5
+                && ((cb.y + cb.height * 0.5) - 50.0).abs() <= 0.5,
+            "`{cls}` must center at (105, 50), got {cb:?}"
+        );
+    }
+
+    // 3. Sibling `col_tw` inside `row_tw(..., "w-[400px] justify-between")` MUST still shrink
+    //    cleanly to content width instead of stealing 100% width!
+    {
+        let mut row: TestElem<'_> = row_tw(
+            [
+                col_tw([Space::new().width(30).height(16).into()], tw!("items-center")),
+                col_tw([Space::new().width(40).height(16).into()], tw!("items-center")),
+            ],
+            tw!("w-[400px] justify-between"),
+        );
+        let (rb, leaves) = layout_leaves(&mut row);
+        assert_eq!(rb.width, 400.0);
+        assert_eq!(leaves.len(), 2);
+        assert!(
+            leaves[0].x.abs() <= 0.5 && (leaves[0].width - 30.0).abs() <= 0.5,
+            "left col_tw in row_tw must stay shrunk at x=0, w=30, got {:?}",
+            leaves[0]
+        );
+        assert!(
+            (leaves[1].x - 360.0).abs() <= 0.5 && (leaves[1].width - 40.0).abs() <= 0.5,
+            "right col_tw in row_tw must stay shrunk at x=360, w=40, got {:?}",
+            leaves[1]
+        );
+    }
+
+    // 4. Explicit `w-fit` / `inline-flex` `col_tw` inside definite-width `box_tw` stays shrunk,
+    //    and `row_tw` pill tray inside `box_tw` stays shrunk (matching tabbar layout).
+    for inner_cls in ["w-fit gap-2 items-center", "inline-flex gap-2 items-center"] {
+        let mut b: TestElem<'_> = box_tw(
+            col_tw(
+                [Space::new().width(30).height(12).into()],
+                iss::parse_classes(inner_cls).expect("valid"),
+            ),
+            tw!("w-[210px] p-4"),
+        );
+        let (_, leaves) = layout_leaves(&mut b);
+        assert!(
+            (leaves[0].x - 16.0).abs() <= 0.5,
+            "`{inner_cls}` inside box_tw(w-[210px] p-4) must remain shrunk at x=16, got {:?}",
+            leaves[0]
+        );
+    }
+    {
+        let mut tabbar_wrap: TestElem<'_> = box_tw(
+            row_tw(
+                [
+                    box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+                    box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+                ],
+                tw!("p-1 gap-1 bg-zinc-900 rounded-xl items-center"),
+            ),
+            tw!("w-[400px] px-6 py-3"),
+        );
+        let mut tr = Tree::new(&tabbar_wrap);
+        let nd = tabbar_wrap.as_widget_mut().layout(&mut tr, &renderer, &limits);
+        // Outer box is 400px wide; inner row_tw pill tray must hug its children (~92px), not 352px!
+        let outer_l = Layout::new(&nd);
+        assert!((outer_l.bounds().width - 400.0).abs() <= 0.5);
+        let surf = outer_l.children().next().unwrap();
+        let tray = surf.children().next().unwrap();
+        assert!(
+            tray.bounds().width < 120.0,
+            "row_tw pill tray inside w-[400px] box_tw must stay shrunk around pills, got {:?}",
+            tray.bounds()
+        );
+    }
+
+    // 5. `grid_tw` 3-col centering across `box_tw(col_tw(...), "items-center")`,
+    //    styled shrink `col_tw(..., "p-4 items-center")`, and `box_tw(leaf, "flex-col items-center")`.
+    {
+        let mut g: TestElem<'_> = grid_tw(
+            [
+                box_tw(
+                    col_tw([Space::new().width(30).height(14).into()], tw!("gap-2 items-center")),
+                    tw!("items-center"),
+                ),
+                col_tw(
+                    [Space::new().width(30).height(14).into()],
+                    tw!("p-4 items-center"),
+                ),
+                box_tw(Space::new().width(30).height(14), tw!("flex-col items-center")),
+            ],
+            tw!("w-[600px] grid-cols-3 gap-4"),
+        );
+        let (gb, leaves) = layout_leaves(&mut g);
+        assert!((gb.width - 600.0).abs() <= 0.5);
+        assert_eq!(leaves.len(), 3);
+        // 3 columns across 600px with two 16px gaps => each column ≈ 189.33px; centers ≈ 94.7, 300, 505.3.
+        let expected_cx = [94.67_f32, 300.0_f32, 505.33_f32];
+        for (idx, (&exp, lb)) in expected_cx.iter().zip(leaves.iter()).enumerate() {
+            let cx = lb.x + lb.width * 0.5;
+            assert!(
+                (cx - exp).abs() <= 2.0,
+                "grid cell[{idx}] leaf must center near {exp:.1}px, got cx={cx:.1} bounds={lb:?}"
+            );
+        }
+    }
+
+    // 6. `flex_tw` defaults to CSS `flex-row` (so `flex-wrap` lays pills out horizontally!).
+    {
+        let mut f: TestElem<'_> = flex_tw(
+            [
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")),
+            ],
+            tw!("w-[300px] flex-wrap gap-2"),
+        );
+        let (_, leaves) = layout_leaves(&mut f);
+        assert_eq!(leaves.len(), 3);
+        assert!(
+            (leaves[0].y - leaves[1].y).abs() <= 0.5
+                && (leaves[1].y - leaves[2].y).abs() <= 0.5
+                && leaves[1].x > leaves[0].x,
+            "flex_tw without flex-col must default to CSS flex-row, got {leaves:?}"
+        );
+    }
+
+    // 7. `stack_tw` and renderer-agnostic `surface_tw` + `flex_col_tw` honor the same contract.
+    {
+        let mut st: TestElem<'_> = stack_tw(
+            [col_tw(
+                [Space::new().width(30).height(14).into()],
+                tw!("gap-2 items-center"),
+            )],
+            tw!("w-[210px] p-4"),
+        );
+        let (_, st_leaves) = layout_leaves(&mut st);
+        let st_cx = st_leaves[0].x + st_leaves[0].width * 0.5;
+        assert!(
+            (st_cx - 105.0).abs() <= 1.0,
+            "stack_tw base col_tw must center at x≈105px, got {st_leaves:?}"
+        );
+
+        let mut sf: TestElem<'_> = surface_tw(
+            flex_col_tw(
+                [Space::new().width(30).height(14).into()],
+                tw!("gap-2 items-center"),
+            ),
+            tw!("w-[210px] p-4"),
+        );
+        let (_, sf_leaves) = layout_leaves(&mut sf);
+        let sf_cx = sf_leaves[0].x + sf_leaves[0].width * 0.5;
+        assert!(
+            (sf_cx - 105.0).abs() <= 1.0,
+            "surface_tw(flex_col_tw) must center at x≈105px, got {sf_leaves:?}"
+        );
+    }
+}
+
+/// Tab 4 & Forced Colors orthogonal invariants:
+/// 1. Directional CSS Scroll Snap Level 1 targeting (`compute_snap_target`): small (>2px)
+///    forward/backward wheel ticks advance/retreat 1 card cleanly without locking on Card 01.
+/// 2. Rounded per-side borders (`border border-t-2 rounded-xl`) render all 4 rounded corners
+///    intact even when all 4 sides share a color (e.g. Forced Colors) or differ (`border-t-[#F59E0B]`).
+/// 3. Active white-bg dark-text buttons under Forced Colors Mode (`forced_colors=true`) render
+///    high-contrast Canvas bg + CanvasText fg + visible border (never white-on-white!), while
+///    `forced-color-adjust-none` opts out cleanly.
+#[test]
+fn invariant_tab4_directional_snap_rounded_borders_and_forced_colors_buttons() {
+    use iced::widget::text;
+
+    // 1. Directional scroll-snap targeting across 4 cards (exact v03_eye_test geometry: p-2 => 8, 128, 248, 368 clamped to 350)
+    let cards = [
+        SnapItem {
+            start: 8.0,
+            size: 112.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: false,
+            margin_start: 0.0,
+            margin_end: 0.0,
+        },
+        SnapItem {
+            start: 128.0,
+            size: 112.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: false,
+            margin_start: 0.0,
+            margin_end: 0.0,
+        },
+        SnapItem {
+            start: 248.0,
+            size: 112.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: false,
+            margin_start: 0.0,
+            margin_end: 0.0,
+        },
+        SnapItem {
+            start: 368.0,
+            size: 112.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: false,
+            margin_start: 0.0,
+            margin_end: 0.0,
+        },
+    ];
+    // Deadzone (<=2px): stays on Card 01 (8.0)
+    let dz = compute_snap_target(9.5, 8.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((dz - 8.0).abs() < 0.5, "sub-2px jitter must stay on Card 01 (8px), got {dz}");
+    // Single 1-line wheel tick from 0.0 (+60px) or small pixel scroll (+10px) advances to Card 02 (128.0)
+    let c1_to_c2_line = compute_snap_target(60.0, 0.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c1_to_c2_line - 128.0).abs() < 0.5, "1-tick down from 0px must advance to Card 02 (128px), got {c1_to_c2_line}");
+    let c1_to_c2_small = compute_snap_target(18.0, 8.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c1_to_c2_small - 128.0).abs() < 0.5, "+10px scroll from Card 01 must advance to Card 02 (128px), got {c1_to_c2_small}");
+    // Card 02 -> Card 03 -> Card 04 (clamped to 350.0)
+    let c2_to_c3 = compute_snap_target(188.0, 128.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c2_to_c3 - 248.0).abs() < 0.5, "1-tick down from Card 02 must advance to Card 03 (248px), got {c2_to_c3}");
+    let c3_to_c4 = compute_snap_target(308.0, 248.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c3_to_c4 - 350.0).abs() < 0.5, "1-tick down from Card 03 must advance to Card 04 (350px), got {c3_to_c4}");
+    // Reverse upward 1-tick: Card 04 -> Card 03 -> Card 02 -> Card 01
+    let c4_to_c3 = compute_snap_target(290.0, 350.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c4_to_c3 - 248.0).abs() < 0.5, "1-tick up from Card 04 must step to Card 03 (248px), got {c4_to_c3}");
+    let c3_to_c2 = compute_snap_target(188.0, 248.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c3_to_c2 - 128.0).abs() < 0.5, "1-tick up from Card 03 must step to Card 02 (128px), got {c3_to_c2}");
+    let c2_to_c1 = compute_snap_target(68.0, 128.0, &cards, 138.0, 350.0, 0.0, 0.0, ScrollSnapStrictness::Mandatory);
+    assert!((c2_to_c1 - 8.0).abs() < 0.5, "1-tick up from Card 02 must step to Card 01 (8px), got {c2_to_c1}");
+
+    // 2. Rounded per-side border (`border border-t-2 rounded-xl`) keeps all 4 rounded corners intact
+    //    under Forced Colors (all sides equal white, unequal widths 2/1/1/1) AND normal Dark Mode.
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(100.0, 100.0));
+    {
+        let mut tile: TestElem<'_> = dark_scope(box_tw(
+            box_tw(
+                Space::new().width(36).height(36),
+                tw!(
+                    "w-[46px] h-[46px] rounded-xl items-center justify-center \
+                     bg-[#FFFFFF] dark:bg-[#18181B] \
+                     border border-[#E4E4E7] dark:border-[#27272A] \
+                     border-t-2 border-t-[#F59E0B] dark:border-t-[#F59E0B]"
+                ),
+            ),
+            tw!("w-[100px] h-[100px] bg-[#000000] items-center justify-center"),
+        ));
+        let mut tree = Tree::new(&tile);
+        let node = tile.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        // Box sits at (27, 27)..(73, 73); radius=12 => 45-degree corner arc points lie ~3.5px inward
+        // from each corner: TL=(30..31, 30..31), TR=(69..70, 30..31), BL=(30..31, 69..70), BR=(69..70, 69..70).
+        let vp_fc = IssViewport::with_theme(100.0, true).with_forced_colors(true);
+        let rgba_fc = with_media_prefs(&vp_fc, || {
+            render_to_rgba(&mut tile, &mut tree, &node, 100, 100, mouse::Cursor::Unavailable)
+        });
+        for (name, rx, ry) in [
+            ("TL corner", 29..=32u32, 29..=32u32),
+            ("TR corner", 68..=71u32, 29..=32u32),
+            ("BL corner", 29..=32u32, 68..=71u32),
+            ("BR corner", 68..=71u32, 68..=71u32),
+        ] {
+            let mut max_lum = 0u8;
+            for y in ry {
+                for x in rx.clone() {
+                    let (r, g, b) = pixel_rgb(&rgba_fc, 100, x, y);
+                    max_lum = max_lum.max(r.min(g).min(b));
+                }
+            }
+            assert!(
+                max_lum >= 140,
+                "Forced Colors rounded-xl border border-t-2 must preserve {name} arc (no sliced corners), max_lum={max_lum}"
+            );
+        }
+    }
+
+    // 3. Forced Colors active white-bg dark-text button (`bg-[#09090B] dark:bg-[#FAFAFA]`) must
+    //    NEVER become white-on-white; renders black Canvas bg + white CanvasText border/text, while
+    //    `forced-color-adjust-none` preserves author amber fill.
+    {
+        let active_btn: TestElem<'_> = button(
+            text("Dark").tw(tw!("text-xs font-medium text-[#FAFAFA] dark:text-[#09090B]")),
+        )
+        .on_press(())
+        .tw(tw!(
+            "px-3 py-1.5 rounded-lg text-xs font-medium \
+             bg-[#09090B] dark:bg-[#FAFAFA] text-[#FAFAFA] dark:text-[#09090B] \
+             border border-[#09090B] dark:border-[#FAFAFA]"
+        ));
+        let opt_out_btn: TestElem<'_> = button(text("Keep").tw(tw!("text-xs font-medium text-[#09090B]")))
+            .on_press(())
+            .tw(tw!(
+                "px-3 py-1.5 rounded-lg bg-[#F59E0B] text-[#09090B] border border-[#38BDF8] \
+                 forced-color-adjust-none"
+            ));
+        let mut stage: TestElem<'_> = dark_scope(box_tw(
+            row_tw([active_btn, opt_out_btn], tw!("gap-4 items-center")),
+            tw!("w-[220px] h-[60px] bg-[#09090B] items-center justify-center"),
+        ));
+        let stage_limits = layout::Limits::new(Size::ZERO, Size::new(220.0, 60.0));
+        let mut tree = Tree::new(&stage);
+        let node = stage.as_widget_mut().layout(&mut tree, &renderer, &stage_limits);
+
+        let vp_fc = IssViewport::with_theme(220.0, true).with_forced_colors(true);
+        let rgba_fc = with_media_prefs(&vp_fc, || {
+            render_to_rgba(&mut stage, &mut tree, &node, 220, 60, mouse::Cursor::Unavailable)
+        });
+        // Scan left half (active_btn): must have black interior bg pixels AND white text/border pixels,
+        // NOT a solid white #FAFAFA fill!
+        let mut dark_bg_px = 0usize;
+        let mut bright_fg_px = 0usize;
+        let mut total_btn_px = 0usize;
+        for y in 16..44u32 {
+            for x in 42..106u32 {
+                let (r, g, b) = pixel_rgb(&rgba_fc, 220, x, y);
+                total_btn_px += 1;
+                if r <= 20 && g <= 20 && b <= 20 {
+                    dark_bg_px += 1;
+                } else if r >= 180 && g >= 180 && b >= 180 {
+                    bright_fg_px += 1;
+                }
+            }
+        }
+        assert!(
+            dark_bg_px > total_btn_px / 2 && bright_fg_px > 20,
+            "active white-bg button under Forced Colors must render white-on-black high contrast \
+             (never white-on-white!), dark_bg={dark_bg_px}/{total_btn_px} bright_fg={bright_fg_px}"
+        );
+
+        // Scan right half (opt_out_btn with `forced-color-adjust-none`): must preserve amber fill!
+        let mut amber_px = 0usize;
+        for y in 16..44u32 {
+            for x in 115..185u32 {
+                let (r, g, b) = pixel_rgb(&rgba_fc, 220, x, y);
+                if r > 200 && g > 120 && b < 40 {
+                    amber_px += 1;
+                }
+            }
+        }
+        assert!(
+            amber_px > 100,
+            "forced-color-adjust-none button must retain amber fill under Forced Colors, amber_px={amber_px}"
+        );
+    }
+}
+
+/// Tab 4 Round 2 real widget-level invariants:
+/// 1. Nested `IssSnapScrollable` (inside an outer scrollable) driven by live `WheelScrolled`
+///    (`Lines` and `Pixels`) + 16ms `RedrawRequested` frames moves monotonically from Card 01 ->
+///    Card 02 -> Card 03 -> Card 04 (and reverse upward) with ZERO instant 60px jump, ZERO flat
+///    stall frames, ZERO backwards bounce, and decelerating cubic ease-out steps.
+/// 2. Two resizable boxes (`220x108` max `340x160` + `200x108` max `300x108`) inside a `380px`
+///    `flex-wrap` container wrap onto 2 rows at exact `220x108` / `200x108` and dragging Box 1
+///    to `340x160` leaves Box 2 untouched at `200x108` (and Box 2 drags cleanly to `300x108`).
+/// 3. `field-sizing-content` `input_tw` matches exact `Paragraph` advance + horizontal padding +
+///    border + minimal caret width (within <= 2px, zero linear bloat) while keeping `TextInput`'s
+///    internal `text_bounds.width >= advance + 5.0` so `scroll_offset == 0.0`.
+#[test]
+fn invariant_tab4_round2_live_snap_trajectory_resize_wrap_and_field_sizing() {
+    use iced::advanced::text::Paragraph as _;
+    use iced::advanced::widget::operation;
+    use iced::advanced::widget::Operation;
+    use iced::widget::Id;
+    use std::time::Duration;
+
+    let renderer = new_renderer();
+    let mut clipboard = DummyClipboard;
+
+    // ------------------------------------------------------------------------
+    // 1. Live nested `IssSnapScrollable` wheel + frame-by-frame trajectory test
+    // ------------------------------------------------------------------------
+    {
+        struct ReadScrollOffsets {
+            offsets: Vec<iced::Vector>,
+        }
+        impl Operation<()> for ReadScrollOffsets {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+                operate(self);
+            }
+            fn scrollable(
+                &mut self,
+                _id: Option<&Id>,
+                _bounds: Rectangle,
+                _content_bounds: Rectangle,
+                translation: iced::Vector,
+                _state: &mut dyn operation::Scrollable,
+            ) {
+                self.offsets.push(translation);
+            }
+        }
+
+        let snap_items: Vec<TestElem<'_>> = (1..=4)
+            .map(|i| {
+                box_tw(
+                    text_tw(format!("Card 0{i}"), tw!("text-sm text-[#FAFAFA]")),
+                    tw!("w-full h-[112px] p-4 rounded-xl border justify-center snap-start"),
+                )
+            })
+            .collect();
+        let inner_deck: TestElem<'_> = scroll_box_tw(
+            col_tw(snap_items, tw!("w-full gap-2")),
+            tw!(
+                "w-[380px] h-[140px] p-2 rounded-xl overflow-y-auto \
+                 snap-y snap-mandatory scroll-smooth border border-[#27272A]"
+            ),
+        );
+        // Nest inside an outer scrollable page (just like `v03_eye_test.rs`) with extra height
+        // so the outer page itself is scrollable and must NOT steal inner wheel events.
+        let mut root: TestElem<'_> = scroll_box_tw(
+            col_tw(
+                vec![
+                    inner_deck,
+                    box_tw(Space::new().width(380).height(400), tw!("w-[380px] h-[400px]")),
+                ],
+                tw!("w-full p-4 gap-4"),
+            ),
+            tw!("w-[420px] h-[300px] overflow-y-auto"),
+        );
+
+        let limits = layout::Limits::new(Size::ZERO, Size::new(420.0, 300.0));
+        let vp = Rectangle::with_size(Size::new(420.0, 300.0));
+        let mut tree = Tree::new(&root);
+        let node = root.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        // Inner deck sits at x=16..396, y=16..156; hover squarely over Card 01.
+        let cursor = mouse::Cursor::Available(Point::new(120.0, 80.0));
+
+        let read_offsets = |root: &mut TestElem<'_>, tree: &mut Tree, node: &layout::Node| -> (f32, f32) {
+            let mut op = ReadScrollOffsets { offsets: Vec::new() };
+            root.as_widget_mut()
+                .operate(tree, Layout::new(node), &renderer, &mut op);
+            assert!(
+                op.offsets.len() >= 2,
+                "expected outer + inner scrollable offsets, got {:?}",
+                op.offsets
+            );
+            (op.offsets[0].y, op.offsets[1].y)
+        };
+
+        let mut now = iced::time::Instant::now();
+        let mut dispatch = |root: &mut TestElem<'_>, tree: &mut Tree, ev: &Event| -> bool {
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            root.as_widget_mut().update(
+                tree,
+                ev,
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &vp,
+            );
+            shell.redraw_request() != iced::window::RedrawRequest::Wait
+        };
+
+        // 1a. Single discrete wheel tick DOWN (`Lines { y: -1.0 }`): must NOT teleport +60px on the
+        // wheel event, and must glide monotonically with ZERO stall frames and decelerating steps
+        // from 0.0 -> 128.0 (Card 02) while outer scrollable stays at 0.0!
+        dispatch(
+            &mut root,
+            &mut tree,
+            &Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            }),
+        );
+        let (outer_after_wheel, inner_after_wheel) = read_offsets(&mut root, &mut tree, &node);
+        assert!(
+            outer_after_wheel.abs() < 0.01,
+            "outer scrollable must not steal inner deck wheel scroll, got {outer_after_wheel}"
+        );
+        assert!(
+            inner_after_wheel.abs() < 0.01,
+            "discrete Lines wheel under scroll-smooth must NOT instant-jump before frame 1, got {inner_after_wheel}"
+        );
+
+        let mut trajectory = vec![inner_after_wheel];
+        for _ in 0..25 {
+            now += Duration::from_millis(16);
+            let want_redraw = dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(now)),
+            );
+            let (outer_y, inner_y) = read_offsets(&mut root, &mut tree, &node);
+            assert!(
+                outer_y.abs() < 0.01,
+                "outer scrollable must stay at 0.0 during inner snap animation, got {outer_y}"
+            );
+            trajectory.push(inner_y);
+            if !want_redraw {
+                break;
+            }
+        }
+        let settled_c2 = *trajectory.last().unwrap();
+        assert!(
+            (settled_c2 - 128.0).abs() < 1.0,
+            "1 wheel tick down from Card 01 must settle at Card 02 (128.0), got {settled_c2}; traj={trajectory:?}"
+        );
+        assert!(
+            trajectory.len() >= 10,
+            "smooth snap trajectory should span multiple 60fps frames, got {trajectory:?}"
+        );
+        let mut steps = Vec::new();
+        for w in trajectory.windows(2) {
+            let step = w[1] - w[0];
+            assert!(
+                step > 0.0,
+                "trajectory must advance strictly monotonically with zero stalls/bounces: {trajectory:?}"
+            );
+            steps.push(step);
+        }
+        assert!(
+            steps[0] > steps[steps.len() / 2] && steps[steps.len() / 2] > *steps.last().unwrap(),
+            "cubic ease-out steps must smoothly decelerate, steps={steps:?}"
+        );
+
+        // 1b. Second tick DOWN -> Card 03 (248.0), third tick DOWN -> Card 04 (350.0, clamped).
+        for (expected, label) in [(248.0_f32, "Card 03"), (350.0_f32, "Card 04")] {
+            dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+                }),
+            );
+            let mut prev = read_offsets(&mut root, &mut tree, &node).1;
+            for _ in 0..25 {
+                now += Duration::from_millis(16);
+                let want = dispatch(
+                    &mut root,
+                    &mut tree,
+                    &Event::Window(iced::window::Event::RedrawRequested(now)),
+                );
+                let cur = read_offsets(&mut root, &mut tree, &node).1;
+                assert!(
+                    cur > prev,
+                    "downward snap toward {label} must advance monotonically ({prev} -> {cur})"
+                );
+                prev = cur;
+                if !want {
+                    break;
+                }
+            }
+            assert!(
+                (prev - expected).abs() < 1.0,
+                "wheel tick down must settle at {label} ({expected}), got {prev}"
+            );
+        }
+
+        // 1c. Reverse upward ticks: Card 04 (350) -> Card 03 (248) -> Card 02 (128) -> Card 01 (8).
+        for (expected, label) in [
+            (248.0_f32, "Card 03"),
+            (128.0_f32, "Card 02"),
+            (8.0_f32, "Card 01"),
+        ] {
+            dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+                }),
+            );
+            let mut prev = read_offsets(&mut root, &mut tree, &node).1;
+            for _ in 0..25 {
+                now += Duration::from_millis(16);
+                let want = dispatch(
+                    &mut root,
+                    &mut tree,
+                    &Event::Window(iced::window::Event::RedrawRequested(now)),
+                );
+                let cur = read_offsets(&mut root, &mut tree, &node).1;
+                assert!(
+                    cur < prev,
+                    "upward snap toward {label} must retreat monotonically ({prev} -> {cur})"
+                );
+                prev = cur;
+                if !want {
+                    break;
+                }
+            }
+            assert!(
+                (prev - expected).abs() < 1.0,
+                "wheel tick up must settle at {label} ({expected}), got {prev}"
+            );
+        }
+
+        // 1d. Rapid double-tick mid-animation (Card 01 -> tick -> 2 frames -> tick): glides
+        // straight to Card 03 (248.0) with ZERO backwards jump!
+        dispatch(
+            &mut root,
+            &mut tree,
+            &Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            }),
+        );
+        let mut prev = read_offsets(&mut root, &mut tree, &node).1;
+        for _ in 0..2 {
+            now += Duration::from_millis(16);
+            dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(now)),
+            );
+            let cur = read_offsets(&mut root, &mut tree, &node).1;
+            assert!(cur > prev);
+            prev = cur;
+        }
+        // Second tick mid-flight!
+        dispatch(
+            &mut root,
+            &mut tree,
+            &Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            }),
+        );
+        let mid_after_second = read_offsets(&mut root, &mut tree, &node).1;
+        assert!(
+            (mid_after_second - prev).abs() < 0.01,
+            "second wheel tick mid-flight must not jump or bounce ({prev} -> {mid_after_second})"
+        );
+        for _ in 0..25 {
+            now += Duration::from_millis(16);
+            let want = dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(now)),
+            );
+            let cur = read_offsets(&mut root, &mut tree, &node).1;
+            assert!(
+                cur > prev,
+                "mid-flight retargeted animation must keep advancing monotonically ({prev} -> {cur})"
+            );
+            prev = cur;
+            if !want {
+                break;
+            }
+        }
+        assert!(
+            (prev - 248.0).abs() < 1.0,
+            "rapid 2 ticks from Card 01 must settle at Card 03 (248.0), got {prev}"
+        );
+
+        // 1e. Continuous touchpad `Pixels` scroll up (3 x +15px) tracks fingers then snaps to Card 02 (128).
+        for _ in 0..3 {
+            dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 15.0 },
+                }),
+            );
+            now += Duration::from_millis(16);
+            dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(now)),
+            );
+        }
+        let after_pixels = read_offsets(&mut root, &mut tree, &node).1;
+        assert!(
+            (after_pixels - 203.0).abs() < 2.0,
+            "Pixels scroll must track fingers directly before settle, got {after_pixels}"
+        );
+        for _ in 0..35 {
+            now += Duration::from_millis(16);
+            let want = dispatch(
+                &mut root,
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(now)),
+            );
+            if !want {
+                break;
+            }
+        }
+        let settled_pixels = read_offsets(&mut root, &mut tree, &node).1;
+        assert!(
+            (settled_pixels - 128.0).abs() < 1.0,
+            "Pixels scroll upward from Card 03 must settle at Card 02 (128.0), got {settled_pixels}"
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. Flex-wrap + Interactive Drag-Resize Boxes layout invariant
+    // ------------------------------------------------------------------------
+    {
+        let mut wrap_row: TestElem<'_> = flex_tw(
+            vec![
+                box_tw(
+                    Space::new().width(Length::Fill).height(Length::Fill),
+                    tw!(
+                        "w-[220px] h-[108px] min-w-[140px] max-w-[340px] \
+                         min-h-[72px] max-h-[160px] p-3 rounded-xl resize overflow-hidden border"
+                    ),
+                ),
+                box_tw(
+                    Space::new().width(Length::Fill).height(Length::Fill),
+                    tw!(
+                        "w-[200px] h-[108px] min-w-[140px] max-w-[300px] \
+                         p-3 rounded-xl resize-x overflow-hidden border"
+                    ),
+                ),
+            ],
+            tw!("w-full flex-wrap gap-3 items-start"),
+        );
+
+        let limits = layout::Limits::new(Size::ZERO, Size::new(380.0, 600.0));
+        let vp = Rectangle::with_size(Size::new(380.0, 600.0));
+        let mut tree = Tree::new(&wrap_row);
+        let mut node = wrap_row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+
+        fn find_two_boxes(l: Layout<'_>) -> Vec<Rectangle> {
+            let kids: Vec<_> = l.children().collect();
+            if kids.len() == 2 {
+                return kids.into_iter().map(|c| c.bounds()).collect();
+            }
+            for c in kids {
+                let f = find_two_boxes(c);
+                if f.len() == 2 {
+                    return f;
+                }
+            }
+            Vec::new()
+        }
+
+        let boxes0 = find_two_boxes(Layout::new(&node));
+        assert_eq!(boxes0.len(), 2);
+        assert!(
+            (boxes0[0].width - 220.0).abs() < 0.5 && (boxes0[0].height - 108.0).abs() < 0.5,
+            "Box 1 initial size must stay exact 220x108 (never squished!), got {:?}",
+            boxes0[0]
+        );
+        assert!(
+            (boxes0[1].width - 200.0).abs() < 0.5 && (boxes0[1].height - 108.0).abs() < 0.5,
+            "Box 2 initial size must stay exact 200x108 (never squished!), got {:?}",
+            boxes0[1]
+        );
+        assert!(
+            boxes0[1].y >= boxes0[0].y + boxes0[0].height + 11.5,
+            "Box 2 must wrap onto row 2 below Box 1 at 380px container width: b0={:?}, b1={:?}",
+            boxes0[0],
+            boxes0[1]
+        );
+
+        // Drag Box 1 bottom-right grip from (216, 104) by (+120, +52) -> exact 340x160!
+        let mut send_mouse = |wrap_row: &mut TestElem<'_>,
+                              tree: &mut Tree,
+                              node: &layout::Node,
+                              pt: Point,
+                              ev: Event| {
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            wrap_row.as_widget_mut().update(
+                tree,
+                &ev,
+                Layout::new(node),
+                mouse::Cursor::Available(pt),
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &vp,
+            );
+        };
+        let grip1 = Point::new(boxes0[0].x + boxes0[0].width - 4.0, boxes0[0].y + boxes0[0].height - 4.0);
+        send_mouse(
+            &mut wrap_row,
+            &mut tree,
+            &node,
+            grip1,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        );
+        let drag1 = Point::new(grip1.x + 120.0, grip1.y + 52.0);
+        send_mouse(
+            &mut wrap_row,
+            &mut tree,
+            &node,
+            drag1,
+            Event::Mouse(mouse::Event::CursorMoved { position: drag1 }),
+        );
+        send_mouse(
+            &mut wrap_row,
+            &mut tree,
+            &node,
+            drag1,
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        );
+        node = wrap_row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let boxes1 = find_two_boxes(Layout::new(&node));
+        assert!(
+            (boxes1[0].width - 340.0).abs() < 0.5 && (boxes1[0].height - 160.0).abs() < 0.5,
+            "Box 1 must drag all the way to max 340x160, got {:?}",
+            boxes1[0]
+        );
+        assert!(
+            (boxes1[1].width - 200.0).abs() < 0.5 && (boxes1[1].height - 108.0).abs() < 0.5,
+            "Dragging Box 1 must NEVER crush Box 2 width or height, got {:?}",
+            boxes1[1]
+        );
+        assert!(
+            boxes1[1].y >= boxes1[0].y + boxes1[0].height + 11.5,
+            "Box 2 must remain wrapped cleanly below grown Box 1: b0={:?}, b1={:?}",
+            boxes1[0],
+            boxes1[1]
+        );
+
+        // Drag Box 2 right edge (`resize-x`) by +100px -> exact 300x108 while Box 1 stays 340x160!
+        let grip2 = Point::new(boxes1[1].x + boxes1[1].width - 4.0, boxes1[1].y + boxes1[1].height * 0.5);
+        send_mouse(
+            &mut wrap_row,
+            &mut tree,
+            &node,
+            grip2,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        );
+        let drag2 = Point::new(grip2.x + 100.0, grip2.y + 40.0);
+        send_mouse(
+            &mut wrap_row,
+            &mut tree,
+            &node,
+            drag2,
+            Event::Mouse(mouse::Event::CursorMoved { position: drag2 }),
+        );
+        send_mouse(
+            &mut wrap_row,
+            &mut tree,
+            &node,
+            drag2,
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        );
+        node = wrap_row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let boxes2 = find_two_boxes(Layout::new(&node));
+        assert!(
+            (boxes2[1].width - 300.0).abs() < 0.5 && (boxes2[1].height - 108.0).abs() < 0.5,
+            "Box 2 (resize-x) must reach max 300x108 without vertical resize, got {:?}",
+            boxes2[1]
+        );
+        assert!(
+            (boxes2[0].width - 340.0).abs() < 0.5 && (boxes2[0].height - 160.0).abs() < 0.5,
+            "Resizing Box 2 must leave Box 1 untouched at 340x160, got {:?}",
+            boxes2[0]
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. `field-sizing-content` exact width vs Paragraph advance invariant
+    // ------------------------------------------------------------------------
+    {
+        let measure_exact_advance = |s: &str| -> f32 {
+            let p = iced_graphics::text::Paragraph::with_text(iced::advanced::text::Text {
+                content: s,
+                bounds: Size::new(f32::INFINITY, f32::INFINITY),
+                size: Pixels(14.0),
+                line_height: iced::advanced::text::LineHeight::default(),
+                font: Font::DEFAULT,
+                align_x: iced::advanced::text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Center,
+                shaping: iced::advanced::text::Shaping::Advanced,
+                wrapping: iced::advanced::text::Wrapping::None,
+            });
+            let end_x = p.grapheme_position(0, usize::MAX).map_or(0.0, |pt| pt.x);
+            p.min_width().max(end_x)
+        };
+
+        let limits = layout::Limits::new(Size::ZERO, Size::new(600.0, 100.0));
+        // Unclamped (no min-w) tight fit for "Hi" and "Hi how are you today":
+        for sample in ["Hi", "Hi how are", "Hi how are you today"] {
+            let exact_adv = measure_exact_advance(sample);
+            assert!(exact_adv > 5.0, "cosmic-text must measure non-zero advance for {sample:?}");
+            let mut inp: TestElem<'_> = input_tw(
+                "Type...",
+                sample,
+                tw!(
+                    "field-sizing-content max-w-[420px] px-3 py-2 \
+                     rounded-lg text-sm border border-[#3F3F46]"
+                ),
+            )
+            .into();
+            let mut tree = Tree::new(&inp);
+            let node = inp.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            let box_w = node.size().width;
+            // Exact CSS border-box width = text_advance + px-3 (24) + border (2) + 1px caret.
+            let expected = (exact_adv + 26.0 + 1.0).ceil();
+            assert!(
+                (box_w - expected).abs() <= 2.0,
+                "field-sizing-content width for {sample:?} must match exact advance ({exact_adv:.2}) + chrome (26) + 1px caret = {expected:.1}, got {box_w:.1}"
+            );
+            // Verify internal `TextInput` `text_bounds.width >= exact_adv + 5.0` so Iced keeps
+            // `scroll_offset == 0.0` (zero left clipping when focused at end of text).
+            let text_bounds_w = node.children()[0].size().width;
+            assert!(
+                text_bounds_w + 0.01 >= exact_adv + 5.0,
+                "TextInput internal text_bounds ({text_bounds_w:.2}) must stay >= advance+5 ({:.2}) for scroll_offset==0",
+                exact_adv + 5.0
+            );
+        }
+
+        // With `min-w-[64px]`: "Hi" clamps cleanly to 64px, while "Hi how are you today" matches exact tight width.
+        let mut hi_min: TestElem<'_> = input_tw(
+            "Type...",
+            "Hi",
+            tw!("field-sizing-content min-w-[64px] max-w-[420px] px-3 py-2 text-sm border"),
+        )
+        .into();
+        let mut t_hi = Tree::new(&hi_min);
+        let n_hi = hi_min.as_widget_mut().layout(&mut t_hi, &renderer, &limits);
+        assert!(
+            (n_hi.size().width - 64.0).abs() <= 0.5,
+            "field-sizing-content with min-w-[64px] on \"Hi\" must be 64px, got {}",
+            n_hi.size().width
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. Tab 4 scroll-snap card `flex-col justify-center` alignment invariant:
+    //    child must be LEFT-ALIGNED at x = p-4 (16) + border (1) = 17px and
+    //    VERTICALLY CENTERED around y ~= 36..42px (matching Chrome flex-direction: column;
+    //    justify-content: center;).
+    // ------------------------------------------------------------------------
+    {
+        let mut card: TestElem<'_> = box_tw(
+            col_tw(
+                vec![
+                    text_tw(
+                        "Card 01",
+                        tw!("text-sm font-semibold tabular-nums text-[#FAFAFA]"),
+                    )
+                    .into(),
+                    text_tw(
+                        "Wheel-scroll vertically, then pause",
+                        tw!("text-xs text-[#A1A1AA]"),
+                    )
+                    .into(),
+                ],
+                tw!("gap-1"),
+            ),
+            tw!("w-[320px] h-[112px] p-4 rounded-xl border flex-col justify-center"),
+        );
+        let mut tree = Tree::new(&card);
+        let node = card.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(320.0, 112.0)),
+        );
+        // Dig through outer box / surface to the inner `col_tw` (which has 2 text children).
+        fn find_col_bounds(l: Layout<'_>) -> Option<(Rectangle, Vec<Rectangle>)> {
+            let kids: Vec<_> = l.children().collect();
+            if kids.len() == 2 {
+                return Some((l.bounds(), kids.into_iter().map(|c| c.bounds()).collect()));
+            }
+            for c in kids {
+                if let Some(found) = find_col_bounds(c) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let (col_b, text_kids) =
+            find_col_bounds(Layout::new(&node)).expect("card must contain 2-line col_tw");
+        assert!(
+            (col_b.x - 17.0).abs() <= 0.5 && (text_kids[0].x - 17.0).abs() <= 0.5,
+            "flex-col justify-center card text must be LEFT-ALIGNED at x=17 (16+1), got col={col_b:?}, title={:?}",
+            text_kids[0]
+        );
+        let expected_y = 17.0 + ((112.0 - 34.0 - col_b.height) * 0.5).round();
+        assert!(
+            (col_b.y - expected_y).abs() <= 1.0 && (33.0..=44.0).contains(&col_b.y),
+            "flex-col justify-center card text must be VERTICALLY CENTERED around y={expected_y:.1} (33..=44), got col={col_b:?}",
+        );
+    }
+}
+
+/// Wave 1 Tailwind CSS v4 Parity Invariant (tiny-skia + layout):
+/// 1. Default `align-items: stretch` on `row_tw`, `col_tw`, `flex_tw`, `grid_tw` stretches only
+///    auto-sized cross-axis children without overriding explicit `w-*`/`h-*`/`w-fit`/`self-*`.
+/// 2. `currentColor` defaults and wired keywords (`border`, `ring`, `bg-current`, `border-t-current`,
+///    `divide-x`, `from-current`, `hover:bg-current`, `hover:border-current`) inherit parent `text-*`.
+/// 3. `cursor-none` maps to `mouse::Interaction::Hidden`, `rounded-[50%]` resolves against `min(w, h)`,
+///    and `outline-solid` uses consistent 3px width in base and hover states.
+#[test]
+fn invariant_wave1_v4_stretch_current_color_cursor_and_percent_radius() {
+    let renderer = new_renderer();
+
+    // 1a. `row_tw` default `align-items: stretch`:
+    //     auto-height child stretches to match `h-[80px]` sibling, while explicit `h-[24px]` and
+    //     `self-start` children keep their own heights.
+    {
+        let mut row: TestElem<'_> = row_tw(
+            vec![
+                box_tw(Space::new().width(20).height(10), tw!("w-[30px] bg-red-500")),
+                box_tw(Space::new().width(20).height(10), tw!("w-[30px] h-[24px] bg-blue-500")),
+                box_tw(Space::new().width(20).height(10), tw!("w-[30px] self-start bg-green-500")),
+                box_tw(Space::new().width(20).height(80), tw!("w-[30px] h-[80px] bg-amber-500")),
+            ],
+            tw!("gap-2"),
+        );
+        let mut tree = Tree::new(&row);
+        let node = row.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(300.0, 200.0)),
+        );
+        let kids: Vec<Rectangle> = Layout::new(&node).children().map(|c| c.bounds()).collect();
+        assert_eq!(kids.len(), 4);
+        assert!(
+            (kids[0].height - 80.0).abs() <= 0.5,
+            "row_tw auto-height child must stretch to 80px, got {:?}",
+            kids[0]
+        );
+        assert!(
+            (kids[1].height - 24.0).abs() <= 0.5,
+            "row_tw explicit h-[24px] child must NOT stretch, got {:?}",
+            kids[1]
+        );
+        assert!(
+            (kids[2].height - 10.0).abs() <= 0.5,
+            "row_tw self-start child must NOT stretch, got {:?}",
+            kids[2]
+        );
+        assert!((kids[3].height - 80.0).abs() <= 0.5);
+    }
+
+    // 1b. `col_tw` (`w-[240px]`) default `align-items: stretch`:
+    //     auto-width child stretches to 240px; explicit `w-[80px]`, `w-fit`, and `self-start` do NOT stretch.
+    {
+        let mut col: TestElem<'_> = col_tw(
+            vec![
+                box_tw(Space::new().width(40).height(20), tw!("bg-red-500")),
+                box_tw(Space::new().width(40).height(20), tw!("w-[80px] bg-blue-500")),
+                box_tw(Space::new().width(40).height(20), tw!("w-fit bg-green-500")),
+                box_tw(Space::new().width(40).height(20), tw!("self-start bg-amber-500")),
+            ],
+            tw!("w-[240px] gap-2"),
+        );
+        let mut tree = Tree::new(&col);
+        let node = col.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(300.0, 300.0)),
+        );
+        // Dig to inner flex children (4 items)
+        fn find_4_children(l: Layout<'_>) -> Option<Vec<Rectangle>> {
+            let kids: Vec<_> = l.children().collect();
+            if kids.len() == 4 {
+                return Some(kids.into_iter().map(|c| c.bounds()).collect());
+            }
+            for c in kids {
+                if let Some(found) = find_4_children(c) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let kids = find_4_children(Layout::new(&node)).expect("col_tw must have 4 children");
+        assert!(
+            (kids[0].width - 240.0).abs() <= 0.5,
+            "col_tw auto-width child must stretch to 240px, got {:?}",
+            kids[0]
+        );
+        assert!(
+            (kids[1].width - 80.0).abs() <= 0.5,
+            "col_tw explicit w-[80px] child must NOT stretch, got {:?}",
+            kids[1]
+        );
+        assert!(
+            (kids[2].width - 40.0).abs() <= 0.5,
+            "col_tw w-fit child must NOT stretch, got {:?}",
+            kids[2]
+        );
+        assert!(
+            (kids[3].width - 40.0).abs() <= 0.5,
+            "col_tw self-start child must NOT stretch, got {:?}",
+            kids[3]
+        );
+    }
+
+    // 1c. `grid_tw` default `align-items: stretch`:
+    //     auto-height cell stretches to row height 60px; explicit `h-[20px]` and `self-start` do NOT stretch.
+    {
+        let mut grid: TestElem<'_> = grid_tw(
+            vec![
+                box_tw(Space::new().width(20).height(12), tw!("bg-red-500")),
+                box_tw(Space::new().width(20).height(12), tw!("h-[20px] bg-blue-500")),
+                box_tw(Space::new().width(20).height(12), tw!("self-start bg-green-500")),
+                box_tw(Space::new().width(20).height(60), tw!("h-[60px] bg-amber-500")),
+            ],
+            tw!("grid-cols-4 w-[200px]"),
+        );
+        let mut tree = Tree::new(&grid);
+        let node = grid.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0)),
+        );
+        fn find_4_grid_children(l: Layout<'_>) -> Option<Vec<Rectangle>> {
+            let kids: Vec<_> = l.children().collect();
+            if kids.len() == 4 {
+                return Some(kids.into_iter().map(|c| c.bounds()).collect());
+            }
+            for c in kids {
+                if let Some(found) = find_4_grid_children(c) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let kids = find_4_grid_children(Layout::new(&node)).expect("grid_tw must have 4 children");
+        assert!(
+            (kids[0].height - 60.0).abs() <= 0.5,
+            "grid_tw auto-height cell must stretch to 60px, got {:?}",
+            kids[0]
+        );
+        assert!(
+            (kids[1].height - 20.0).abs() <= 0.5,
+            "grid_tw explicit h-[20px] cell must NOT stretch, got {:?}",
+            kids[1]
+        );
+        assert!(
+            (kids[2].height - 12.0).abs() <= 0.5,
+            "grid_tw self-start cell must NOT stretch, got {:?}",
+            kids[2]
+        );
+    }
+
+    // 2. `currentColor` pixel rendering on tiny-skia (inherited from parent `text-red-500` #fb2c36):
+    //    bare `border-4`, bare `ring-4`, `bg-current`, `from-current`, `divide-x-4`,
+    //    and `hover:bg-current` + `hover:border-current`.
+    let red_v4 = (0xfb, 0x2c, 0x36);
+    {
+        // 2a. Bare `border-4` inherits parent `text-red-500`
+        let mut el: TestElem<'_> = box_tw(
+            box_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px] border-4")),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let mut tree = Tree::new(&el);
+        let node = el.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+        );
+        let buf = render_to_rgba(&mut el, &mut tree, &node, 60, 60, mouse::Cursor::Unavailable);
+        assert_rgb_near(pixel_rgb(&buf, 60, 12, 12), red_v4, 4, "bare border-4 inherits text-red-500");
+
+        // 2b. Bare `ring-4` inherits parent `text-red-500`
+        let mut ring_el: TestElem<'_> = box_tw(
+            box_tw(Space::new().width(32).height(32), tw!("w-[32px] h-[32px] bg-black ring-4")),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let mut rtree = Tree::new(&ring_el);
+        let rnode = ring_el.as_widget_mut().layout(
+            &mut rtree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+        );
+        let rbuf = render_to_rgba(&mut ring_el, &mut rtree, &rnode, 60, 60, mouse::Cursor::Unavailable);
+        // Box is at [14..46, 14..46], ring-4 spans [10..50] outside box
+        assert_rgb_near(pixel_rgb(&rbuf, 60, 12, 30), red_v4, 4, "bare ring-4 inherits text-red-500");
+
+        // 2c. `bg-current` inherits parent `text-red-500`
+        let mut bgc_el: TestElem<'_> = box_tw(
+            box_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px] bg-current")),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let mut btree = Tree::new(&bgc_el);
+        let bnode = bgc_el.as_widget_mut().layout(
+            &mut btree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+        );
+        let bbuf = render_to_rgba(&mut bgc_el, &mut btree, &bnode, 60, 60, mouse::Cursor::Unavailable);
+        assert_rgb_near(pixel_rgb(&bbuf, 60, 30, 30), red_v4, 4, "bg-current inherits text-red-500");
+
+        // 2d. `bg-linear-to-r from-current to-blue-500` uses parent `text-red-500` on left edge
+        let mut grad_el: TestElem<'_> = box_tw(
+            box_tw(
+                Space::new().width(50).height(30),
+                tw!("w-[50px] h-[30px] bg-linear-to-r from-current to-blue-500"),
+            ),
+            tw!("w-[60px] h-[40px] bg-black text-red-500 items-center justify-center"),
+        );
+        let mut gtree = Tree::new(&grad_el);
+        let gnode = grad_el.as_widget_mut().layout(
+            &mut gtree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(60.0, 40.0)),
+        );
+        let gbuf = render_to_rgba(&mut grad_el, &mut gtree, &gnode, 60, 40, mouse::Cursor::Unavailable);
+        assert_rgb_near(pixel_rgb(&gbuf, 60, 5, 20), red_v4, 12, "from-current left edge is red-500");
+        assert_rgb_near(
+            pixel_rgb(&gbuf, 60, 54, 20),
+            (0x2b, 0x7f, 0xff),
+            12,
+            "to-blue-500 right edge is v4 blue-500",
+        );
+
+        // 2e. `hover:bg-current` + `hover:border-current` in StateStyle
+        let mut hov_el: TestElem<'_> = box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-black border-4 border-blue-500 hover:bg-current hover:border-current"),
+            ),
+            tw!("w-[60px] h-[60px] bg-black text-red-500 items-center justify-center"),
+        );
+        let mut htree = Tree::new(&hov_el);
+        let hnode = hov_el.as_widget_mut().layout(
+            &mut htree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+        );
+        let hbuf = render_to_rgba(
+            &mut hov_el,
+            &mut htree,
+            &hnode,
+            60,
+            60,
+            mouse::Cursor::Available(Point::new(30.0, 30.0)),
+        );
+        assert_rgb_near(pixel_rgb(&hbuf, 60, 30, 30), red_v4, 4, "hover:bg-current fills with text-red-500");
+        assert_rgb_near(pixel_rgb(&hbuf, 60, 12, 12), red_v4, 4, "hover:border-current paints text-red-500");
+
+        // 2f. `divide-x-4` inherits parent `text-red-500`
+        let mut div_el: TestElem<'_> = box_tw(
+            row_tw(
+                vec![
+                    box_tw(Space::new().width(20).height(30), tw!("w-[20px] h-[30px] bg-black")),
+                    box_tw(Space::new().width(20).height(30), tw!("w-[20px] h-[30px] bg-black")),
+                ],
+                tw!("h-[30px] divide-x-4"),
+            ),
+            tw!("w-[60px] h-[40px] bg-black text-red-500 items-center justify-center"),
+        );
+        let mut dtree = Tree::new(&div_el);
+        let dnode = div_el.as_widget_mut().layout(
+            &mut dtree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(60.0, 40.0)),
+        );
+        let dbuf = render_to_rgba(&mut div_el, &mut dtree, &dnode, 60, 40, mouse::Cursor::Unavailable);
+        assert_rgb_near(pixel_rgb(&dbuf, 60, 30, 20), red_v4, 4, "divide-x-4 inherits text-red-500");
+    }
+
+    // 3. `cursor-none` maps to `mouse::Interaction::Hidden` via Widget::mouse_interaction
+    {
+        let mut cnone: TestElem<'_> = box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] cursor-none"),
+        );
+        let mut ctree = Tree::new(&cnone);
+        let cnode = cnone.as_widget_mut().layout(
+            &mut ctree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(40.0, 40.0)),
+        );
+        let interaction = cnone.as_widget().mouse_interaction(
+            &ctree,
+            Layout::new(&cnode),
+            mouse::Cursor::Available(Point::new(20.0, 20.0)),
+            &Rectangle::with_size(Size::new(40.0, 40.0)),
+            &renderer,
+        );
+        assert_eq!(interaction, mouse::Interaction::Hidden);
+
+        let mut ccustom: TestElem<'_> = box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] cursor-[url(x.png),_none]"),
+        );
+        let mut cctree = Tree::new(&ccustom);
+        let ccnode = ccustom.as_widget_mut().layout(
+            &mut cctree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(40.0, 40.0)),
+        );
+        let cc_interaction = ccustom.as_widget().mouse_interaction(
+            &cctree,
+            Layout::new(&ccnode),
+            mouse::Cursor::Available(Point::new(20.0, 20.0)),
+            &Rectangle::with_size(Size::new(40.0, 40.0)),
+            &renderer,
+        );
+        assert_eq!(cc_interaction, mouse::Interaction::Hidden);
+    }
+
+    // 4. `rounded-[50%]` resolves against `min(w, h) * 0.5` at draw time (clips corners on 80x40 box)
+    {
+        let mut pct_el: TestElem<'_> = box_tw(
+            Space::new().width(80).height(40),
+            tw!("w-[80px] h-[40px] bg-red-500 rounded-[50%]"),
+        );
+        let mut ptree = Tree::new(&pct_el);
+        let pnode = pct_el.as_widget_mut().layout(
+            &mut ptree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(80.0, 40.0)),
+        );
+        let pbuf = render_to_rgba(&mut pct_el, &mut ptree, &pnode, 80, 40, mouse::Cursor::Unavailable);
+        // Corner (1, 1) is strictly outside the 20px quarter-circle arc -> black canvas
+        assert_rgb_near(pixel_rgb(&pbuf, 80, 1, 1), (0, 0, 0), 4, "rounded-[50%] corner clipped");
+        // Center (40, 20) is v4 red-500
+        assert_rgb_near(pixel_rgb(&pbuf, 80, 40, 20), red_v4, 4, "rounded-[50%] center is red-500");
+    }
+}
+
+/// Wave 2 Invariants (tiny-skia & layout):
+/// 1. Zero squared `opacity^2` bugs on `image_tw`, `svg_tw`, `Slider::tw`, `ProgressBar::tw`,
+///    `Toggler::tw`, `Radio::tw`.
+/// 2. Dynamic transform capture padding keeps `rotate-6 shadow-2xl` and `scale-105 ring-8`
+///    unclipped well beyond the old 4px capture margin.
+/// 3. `divide-x/y` stays on `IssFlex` (preserving `flex-wrap`, `order-*`, `justify-evenly`,
+///    symmetric `gap-*`) and honors `divide-x/y-reverse` + `space-x/y-reverse`.
+/// 4. `sr-only focus:not-sr-only` renders a 1x1 clipped focusable/accessible box (0 painted
+///    pixels, live `Widget::operate` focusability) and reveals full box when focused.
+/// 5. `bg-blend-multiply` works on `bg-[url(...)]`, `w-[calc(100%-2rem)]` resolves exact
+///    mixed-unit width, and `contents` passes through child without box chrome.
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn v4_wave2_opacity_transforms_dividers_sr_only_bg_blend_calc_invariants() {
+    use iced::widget::{image as iced_image, progress_bar, slider, text_input};
+
+    let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let render_skia = |mut elem: TestElem<'_>, w: u32, h: u32| -> Vec<u8> {
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(w as f32, h as f32)),
+        );
+        render_to_rgba(&mut elem, &mut tree, &node, w, h, mouse::Cursor::Unavailable)
+    };
+
+    // 1. Single-applied opacity-50 (approx 128/255 over black, NEVER 64/255 = 0.25!)
+    {
+        let white_img = iced_image::Handle::from_rgba(4, 4, vec![255u8; 4 * 4 * 4]);
+        let ibuf = render_skia(
+            box_tw(
+                image_tw(white_img, tw!("w-[40px] h-[40px] opacity-50")),
+                tw!("w-[40px] h-[40px] bg-black"),
+            ),
+            40,
+            40,
+        );
+        let ipx = pixel_rgb(&ibuf, 40, 20, 20);
+        assert!(
+            (ipx.0 as i32 - 128).abs() <= 6 && (ipx.1 as i32 - 128).abs() <= 6,
+            "tiny-skia image_tw opacity-50 must be ~128 (not 64): {ipx:?}"
+        );
+
+        let rect_svg = SvgScene::new(24.0, 24.0).rect(0.0, 0.0, 24.0, 24.0);
+        let sbuf = render_skia(
+            box_tw(
+                svg_tw(rect_svg, tw!("w-[40px] h-[40px] text-white fill-current opacity-50")),
+                tw!("w-[40px] h-[40px] bg-black"),
+            ),
+            40,
+            40,
+        );
+        let spx = pixel_rgb(&sbuf, 40, 20, 20);
+        assert!(
+            (spx.0 as i32 - 128).abs() <= 6 && (spx.1 as i32 - 128).abs() <= 6,
+            "tiny-skia svg_tw opacity-50 must be ~128 (not 64): {spx:?}"
+        );
+
+        // ProgressBar::tw with `bg-white opacity-50` over black (0% fill shows track bg).
+        let pbuf = render_skia(
+            box_tw(
+                progress_bar(0.0..=100.0, 0.0).tw(tw!("w-[60px] h-[20px] bg-white opacity-50 rounded-none")),
+                tw!("w-[60px] h-[20px] bg-black"),
+            ),
+            60,
+            20,
+        );
+        let ppx = pixel_rgb(&pbuf, 60, 30, 10);
+        assert!(
+            (ppx.0 as i32 - 128).abs() <= 6,
+            "ProgressBar::tw bg-white opacity-50 must be ~128 (not 64): {ppx:?}"
+        );
+
+        // Slider::tw with `bg-white opacity-50` over black (value=0 so right half is track_bg).
+        let slbuf = render_skia(
+            box_tw(
+                slider(0.0..=100.0, 0.0, |_| ()).tw(tw!("w-[80px] h-[24px] bg-white opacity-50")),
+                tw!("w-[80px] h-[24px] bg-black items-center"),
+            ),
+            80,
+            24,
+        );
+        let slpx = pixel_rgb(&slbuf, 80, 60, 12);
+        assert!(
+            (slpx.0 as i32 - 128).abs() <= 6,
+            "Slider::tw bg-white opacity-50 track must be ~128 (not 64): {slpx:?}"
+        );
+    }
+
+    // 2. Transformed outer shadow (`rotate-6 shadow-2xl`) and outer ring (`scale-105 ring-8`)
+    //    must render unclipped well beyond the old 4px capture pad!
+    {
+        let sh_buf = render_skia(
+            box_tw(
+                box_tw(
+                    Space::new().width(60).height(40),
+                    tw!("w-[60px] h-[40px] bg-white rotate-6 shadow-2xl shadow-red-500"),
+                ),
+                tw!("w-[180px] h-[160px] bg-black items-center justify-center"),
+            ),
+            180,
+            160,
+        );
+        // Box sits centered at y=60..100; shadow-2xl has dy=25, blur=50 -> strong red shadow
+        // at y=118 (18px below the box edge, far outside the old 4px pad!).
+        let sh_px = pixel_rgb(&sh_buf, 180, 90, 118);
+        assert!(
+            sh_px.0 >= 25,
+            "tiny-skia rotate-6 shadow-2xl must not clip shadow beyond 4px: {sh_px:?}"
+        );
+
+        let rg_buf = render_skia(
+            box_tw(
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-white scale-105 ring-8 ring-red-500"),
+                ),
+                tw!("w-[100px] h-[100px] bg-black items-center justify-center"),
+            ),
+            100,
+            100,
+        );
+        // Box centered at x=30..70, scaled 1.05 -> ~29..71; ring-8 extends ~8.4px outward to ~20.6.
+        // At x=23 (6px outside scaled border box, beyond old 4px pad!), red ring must be solid!
+        let rg_px = pixel_rgb(&rg_buf, 100, 23, 50);
+        assert!(
+            rg_px.0 >= 200 && rg_px.1 <= 80,
+            "tiny-skia scale-105 ring-8 must not clip ring beyond 4px: {rg_px:?}"
+        );
+    }
+
+    // 3. `divide-x/y` stays on `IssFlex` (`flex-wrap`, `order-*`, `justify-evenly`, symmetric
+    //    `gap-4`) + `divide-x-reverse` + `space-x-reverse` + `space-y-reverse`
+    {
+        // 3a. `flex-wrap` + `order-*` + `justify-evenly` + `divide-x-2` on IssFlex:
+        // Three 40px items inside 110px wide container -> line 0 wraps 2 items, line 1 has 1 item!
+        let mut wrap_el: TestElem<'_> = row_tw(
+            vec![
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px] order-2 bg-blue-500")),
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px] order-1 bg-green-500")),
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px] order-3 bg-yellow-500")),
+            ],
+            tw!("w-[110px] flex-wrap justify-evenly divide-x-2 divide-red-500 bg-black"),
+        );
+        let mut wtree = Tree::new(&wrap_el);
+        let wnode = wrap_el.as_widget_mut().layout(
+            &mut wtree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(110.0, 100.0)),
+        );
+        // Must wrap onto 2 lines -> height == 40 (old Row bypass kept 1 line at height 20!).
+        assert!(
+            (wnode.size().height - 40.0).abs() <= 1.0,
+            "flex-wrap + divide-x-2 must wrap onto 2 lines (h=40), got {:?}",
+            wnode.size()
+        );
+        let flex_node = &wnode.children()[0].children()[0];
+        let b0 = flex_node.children()[0].bounds(); // order-2
+        let b1 = flex_node.children()[1].bounds(); // order-1
+        let b2 = flex_node.children()[2].bounds(); // order-3
+        assert!(
+            b1.x < b0.x,
+            "order-1 must lay out left of order-2 even with divide-x-2: b1={b1:?}, b0={b0:?}"
+        );
+        assert!(
+            b1.x >= 5.0,
+            "justify-evenly must add leading space before first item: b1={b1:?}"
+        );
+        assert!(
+            b2.y >= 19.0,
+            "third item must wrap to line 2: b2={b2:?}"
+        );
+
+        // 3b. Symmetric `gap-4 divide-x-2`: divider sits centered in the gap between items!
+        let gap_buf = render_skia(
+            row_tw(
+                vec![
+                    box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-blue-500")),
+                    box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-green-500")),
+                ],
+                tw!("h-[20px] gap-4 divide-x-2 divide-red-500 bg-black"),
+            ),
+            60,
+            20,
+        );
+        // Item 0: 0..20, gap(16) + dw(2) = 18 -> Item 1: 38..58. Centered divider at 28..30!
+        assert_rgb_near(pixel_rgb(&gap_buf, 60, 29, 10), (0xfb, 0x2c, 0x36), 6, "centered divider in gap-4");
+        assert_rgb_near(pixel_rgb(&gap_buf, 60, 23, 10), (0, 0, 0), 4, "left half of symmetric gap");
+        assert_rgb_near(pixel_rgb(&gap_buf, 60, 34, 10), (0, 0, 0), 4, "right half of symmetric gap");
+
+        // 3c. `flex-row-reverse divide-x-4 divide-x-reverse`: interior divider between items (not outer right edge!)
+        let drev_buf = render_skia(
+            row_tw(
+                vec![
+                    box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-blue-500")),
+                    box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-green-500")),
+                ],
+                tw!("h-[20px] flex-row-reverse divide-x-4 divide-x-reverse divide-red-500 bg-black"),
+            ),
+            44,
+            20,
+        );
+        // Visual L->R: green(0..20), red divider(20..24), blue(24..44)!
+        assert!(pixel_rgb(&drev_buf, 44, 10, 10).1 >= 150, "left item is child 1 (green)");
+        assert_rgb_near(pixel_rgb(&drev_buf, 44, 22, 10), (0xfb, 0x2c, 0x36), 6, "divide-x-reverse interior divider");
+        assert!(pixel_rgb(&drev_buf, 44, 34, 10).2 >= 180, "right item is child 0 (blue)");
+
+        // 3d. `flex-row-reverse space-x-4 space-x-reverse`: clean 16px interior gap between children!
+        let mut srev_el: TestElem<'_> = row_tw(
+            vec![
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px]")),
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px]")),
+            ],
+            tw!("flex-row-reverse space-x-4 space-x-reverse"),
+        );
+        let mut stree = Tree::new(&srev_el);
+        let snode = srev_el.as_widget_mut().layout(
+            &mut stree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(100.0, 40.0)),
+        );
+        let mut flex_ref = &snode;
+        while flex_ref.children().len() == 1 {
+            flex_ref = &flex_ref.children()[0];
+        }
+        let c0 = flex_ref.children()[0].bounds();
+        let c1 = flex_ref.children()[1].bounds();
+        assert!((c1.x - 0.0).abs() <= 0.5, "space-x-reverse left child starts at 0: {c1:?}");
+        assert!((c0.x - 36.0).abs() <= 0.5, "space-x-reverse right child starts at 36 (20+16): {c0:?}");
+
+        // 3e. `flex-col-reverse space-y-4 space-y-reverse`: clean 16px vertical gap between children!
+        let mut srev_col: TestElem<'_> = col_tw(
+            vec![
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px]")),
+                box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px]")),
+            ],
+            tw!("flex-col-reverse space-y-4 space-y-reverse"),
+        );
+        let mut sctree = Tree::new(&srev_col);
+        let scnode = srev_col.as_widget_mut().layout(
+            &mut sctree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(40.0, 100.0)),
+        );
+        let mut cflex_ref = &scnode;
+        while cflex_ref.children().len() == 1 {
+            cflex_ref = &cflex_ref.children()[0];
+        }
+        let cc0 = cflex_ref.children()[0].bounds();
+        let cc1 = cflex_ref.children()[1].bounds();
+        assert!((cc1.y - 0.0).abs() <= 0.5, "space-y-reverse top child starts at 0: {cc1:?}");
+        assert!((cc0.y - 36.0).abs() <= 0.5, "space-y-reverse bottom child starts at 36 (20+16): {cc0:?}");
+    }
+
+    // 4. `sr-only focus:not-sr-only`: 1x1 clipped focusable/accessible box when unfocused,
+    //    full visible box when focused!
+    {
+        let mut sr_unfocused: TestElem<'_> = box_tw(
+            text_input("Skip to main", "").tw(tw!("w-[120px] h-[30px]")),
+            tw!("sr-only focus:not-sr-only w-[140px] h-[36px] bg-red-500"),
+        );
+        let mut utree = Tree::new(&sr_unfocused);
+        let unode = sr_unfocused.as_widget_mut().layout(
+            &mut utree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(200.0, 100.0)),
+        );
+        assert_eq!(
+            unode.size(),
+            Size::new(1.0, 1.0),
+            "unfocused sr-only must lay out as 1x1 clipped box (NOT 0x0 stripped IssHidden)"
+        );
+        // Must still be discoverable by Iced focusable/accessibility `operate` traversal!
+        struct CountFocusables(usize);
+        impl Operation for CountFocusables {
+            fn focusable(
+                &mut self,
+                _id: Option<&iced::widget::Id>,
+                _bounds: Rectangle,
+                _state: &mut dyn iced::advanced::widget::operation::Focusable,
+            ) {
+                self.0 += 1;
+            }
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+        }
+        let mut count_op = CountFocusables(0);
+        sr_unfocused.as_widget_mut().operate(
+            &mut utree,
+            Layout::new(&unode),
+            &renderer,
+            &mut count_op,
+        );
+        assert_eq!(
+            count_op.0, 1,
+            "sr-only box must preserve inner focusable widget in Widget::operate tree!"
+        );
+        // Must paint 0 visible pixels while unfocused (clip-path: inset(50%)).
+        let ubuf = render_to_rgba(&mut sr_unfocused, &mut utree, &unode, 20, 20, mouse::Cursor::Unavailable);
+        assert_rgb_near(pixel_rgb(&ubuf, 20, 0, 0), (0, 0, 0), 2, "unfocused sr-only paints 0 pixels");
+
+        // When focused (`focus:not-sr-only`), expands to full 140x36 and paints red-500!
+        let mut sr_focused: TestElem<'_> = box_tw_state(
+            Space::new().width(140).height(36),
+            tw!("sr-only focus:not-sr-only w-[140px] h-[36px] bg-red-500"),
+            IssNodeState::new().focused(),
+        );
+        let mut ftree = Tree::new(&sr_focused);
+        let fnode = sr_focused.as_widget_mut().layout(
+            &mut ftree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(200.0, 100.0)),
+        );
+        assert_eq!(fnode.size(), Size::new(140.0, 36.0), "focused focus:not-sr-only expands to 140x36");
+        let fbuf = render_to_rgba(&mut sr_focused, &mut ftree, &fnode, 150, 50, mouse::Cursor::Unavailable);
+        assert_rgb_near(pixel_rgb(&fbuf, 150, 70, 18), (0xfb, 0x2c, 0x36), 4, "focused focus:not-sr-only paints red-500");
+    }
+
+    // 5. `bg-blend-multiply` on `bg-[url(data:image/png;base64,...)]`, `w-[calc(100%-2rem)]`,
+    //    and `contents` (`Display::Contents`)
+    {
+        // Red/blue 2x1 PNG multiplied with cyan `#00ffff` -> left red*cyan = black, right blue*cyan = blue!
+        let blend_buf = render_skia(
+            box_tw(
+                Space::new().width(80).height(40),
+                tw!("w-[80px] h-[40px] bg-[#00ffff] bg-blend-multiply bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=')] bg-cover bg-no-repeat"),
+            ),
+            80,
+            40,
+        );
+        let bl = pixel_rgb(&blend_buf, 80, 10, 20);
+        let br = pixel_rgb(&blend_buf, 80, 70, 20);
+        assert!(
+            bl.0 <= 25 && bl.1 <= 25 && bl.2 <= 25,
+            "tiny-skia bg-blend-multiply red*cyan must be black: {bl:?}"
+        );
+        assert!(
+            br.2 >= 200 && br.0 <= 25,
+            "tiny-skia bg-blend-multiply blue*cyan must stay blue: {br:?}"
+        );
+
+        // Mixed-unit `w-[calc(100%-2rem)]` inside 400px parent -> 368px; `w-[calc(50%+12px)]` -> 212px!
+        let mut calc_el: TestElem<'_> = col_tw(
+            vec![
+                box_tw(Space::new().height(10), tw!("w-[calc(100%-2rem)] h-[10px]")),
+                box_tw(Space::new().height(10), tw!("w-[calc(50%+12px)] h-[10px]")),
+            ],
+            tw!("w-[400px] items-start"),
+        );
+        let mut ctree = Tree::new(&calc_el);
+        let cnode = calc_el.as_widget_mut().layout(
+            &mut ctree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(400.0, 100.0)),
+        );
+        let flex_children = cnode.children()[0].children()[0].children();
+        assert!(
+            (flex_children[0].bounds().width - 368.0).abs() <= 0.5,
+            "w-[calc(100%-2rem)] in 400px parent must be 368px, got {}",
+            flex_children[0].bounds().width
+        );
+        assert!(
+            (flex_children[1].bounds().width - 212.0).abs() <= 0.5,
+            "w-[calc(50%+12px)] in 400px parent must be 212px, got {}",
+            flex_children[1].bounds().width
+        );
+
+        // `contents` passes through child without painting parent bg or padding.
+        let contents_buf = render_skia(
+            box_tw(
+                box_tw(
+                    box_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-blue-500")),
+                    tw!("contents p-8 bg-red-500"),
+                ),
+                tw!("w-[40px] h-[40px] bg-black"),
+            ),
+            40,
+            40,
+        );
+        assert_rgb_near(pixel_rgb(&contents_buf, 40, 10, 10), (0x2b, 0x7f, 0xff), 4, "contents child sits at (0,0) with no parent padding");
+        assert_rgb_near(pixel_rgb(&contents_buf, 40, 30, 30), (0, 0, 0), 4, "contents omits parent bg-red-500");
+    }
+}
+
+#[test]
+fn css_min_max_sizing_precedence_width_and_height() {
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, 400.0));
+
+    let measure = |classes: TwStyle| -> Size {
+        let mut el: TestElem<'_> = box_tw(Space::new().width(0).height(0), classes);
+        let mut tree = Tree::new(&el);
+        el.as_widget_mut().layout(&mut tree, &renderer, &limits).size()
+    };
+
+    // Width precedence: `min-w-*` wins over both `w-*` and `max-w-*` (CSS Sizing Level 3).
+    assert_eq!(measure(tw!("w-10 min-w-20 h-10")), Size::new(80.0, 40.0));
+    assert_eq!(measure(tw!("min-w-20 max-w-10 h-10")), Size::new(80.0, 40.0));
+    assert_eq!(measure(tw!("w-40 max-w-10 h-10")), Size::new(40.0, 40.0));
+    assert_eq!(measure(tw!("w-10 min-w-20 max-w-10 h-10")), Size::new(80.0, 40.0));
+
+    // Height precedence: `min-h-*` wins over both `h-*` and `max-h-*`.
+    assert_eq!(measure(tw!("w-10 h-10 min-h-20")), Size::new(40.0, 80.0));
+    assert_eq!(measure(tw!("w-10 min-h-20 max-h-10")), Size::new(40.0, 80.0));
+    assert_eq!(measure(tw!("w-10 h-40 max-h-10")), Size::new(40.0, 40.0));
+    assert_eq!(measure(tw!("w-10 h-10 min-h-20 max-h-10")), Size::new(40.0, 80.0));
+}
+
+#[test]
+fn inset_ring_current_resolves_dynamic_hover_text_color() {
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(40.0, 40.0));
+
+    let mut rest: TestElem<'_> = box_tw_state(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-black text-blue-500 hover:text-red-500 inset-ring-4 inset-ring-current"),
+        IssNodeState::NONE,
+    );
+    let mut rtree = Tree::new(&rest);
+    let rnode = rest.as_widget_mut().layout(&mut rtree, &renderer, &limits);
+    let rbuf = render_to_rgba(&mut rest, &mut rtree, &rnode, 40, 40, mouse::Cursor::Unavailable);
+    let rest_edge = pixel_rgb(&rbuf, 40, 1, 20);
+    assert!(
+        rest_edge.2 > 200 && rest_edge.0 < 80,
+        "at rest inset-ring-current must use text-blue-500, got {rest_edge:?}"
+    );
+
+    let mut hovered: TestElem<'_> = box_tw_state(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-black text-blue-500 hover:text-red-500 inset-ring-4 inset-ring-current"),
+        IssNodeState::new().hovered(),
+    );
+    let mut htree = Tree::new(&hovered);
+    let hnode = hovered.as_widget_mut().layout(&mut htree, &renderer, &limits);
+    let hbuf = render_to_rgba(&mut hovered, &mut htree, &hnode, 40, 40, mouse::Cursor::Unavailable);
+    let hover_edge = pixel_rgb(&hbuf, 40, 1, 20);
+    assert!(
+        hover_edge.0 > 200 && hover_edge.2 < 80,
+        "on hover inset-ring-current must follow hover:text-red-500, got {hover_edge:?}"
+    );
+}
+
+#[test]
+fn tw_macro_hygiene_shadowed_option_forwarding_and_unicode_escape() {
+    mod shadowed_prelude {
+        #[allow(dead_code)]
+        pub enum Option {
+            Some,
+            None,
+        }
+        #[allow(unused_imports)]
+        use Option::*;
+
+        macro_rules! wrap_tw {
+            ($s:literal) => {
+                ::iss::tw!($s)
+            };
+        }
+
+        pub fn direct_style() -> ::iss::TwStyle {
+            ::iss::tw!("w-4 h-4 bg-sky-500 rounded-[50%] hover:bg-sky-400 content-['\u{2713}']")
+        }
+
+        pub fn forwarded_style() -> ::iss::TwStyle {
+            wrap_tw!("w-4 h-4 bg-sky-500 rounded-[50%] hover:bg-sky-400 content-['\u{2713}']")
+        }
+    }
+
+    let direct = shadowed_prelude::direct_style();
+    let forwarded = shadowed_prelude::forwarded_style();
+    let parsed = parse_classes(
+        "w-4 h-4 bg-sky-500 rounded-[50%] hover:bg-sky-400 content-['\u{2713}']",
+    )
+    .expect("runtime parse_classes must succeed");
+
+    for (label, style) in [("direct tw!()", direct), ("forwarded wrap_tw!()", forwarded)] {
+        let sref = style.as_style_ref();
+        let pref = parsed.as_style_ref();
+        assert_eq!(sref.width(), pref.width(), "{label} width mismatch");
+        assert_eq!(sref.height(), pref.height(), "{label} height mismatch");
+        assert_eq!(sref.bg(), pref.bg(), "{label} bg mismatch");
+        assert_eq!(
+            sref.resolve_border_radius(40.0, 20.0).to_array(),
+            [10.0, 10.0, 10.0, 10.0],
+            "{label} rounded-[50%] radius mismatch"
+        );
+        assert_eq!(
+            sref.hover_state().bg,
+            pref.hover_state().bg,
+            "{label} hover:bg mismatch"
+        );
+        assert_eq!(
+            sref.content_value(),
+            Some(iss_core::ContentValue::Text),
+            "{label} content_value mismatch"
+        );
+        assert_eq!(
+            sref.content_str(),
+            pref.content_str(),
+            "{label} content_str escape mismatch"
+        );
+        assert_eq!(
+            sref.content_str(),
+            Some("\u{2713}"),
+            "{label} must decode \\u{{2713}} checkmark"
+        );
+    }
+}
+
+#[test]
+fn iss_stack_hover_z20_raises_paint_cursor_and_click_priority() {
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(80.0, 80.0));
+    let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+
+    let mut elem: TestElem<'_, u8> = stack_tw(
+        [
+            box_tw(
+                button(Space::new().width(Length::Fill).height(Length::Fill))
+                    .style(|_, _| button::Style::default())
+                    .on_press(1),
+                tw!("absolute inset-0 bg-red-500 hover:z-20 cursor-pointer"),
+            ),
+            box_tw(
+                button(Space::new().width(Length::Fill).height(Length::Fill))
+                    .style(|_, _| button::Style::default())
+                    .on_press(2),
+                tw!("absolute inset-0 bg-blue-500 cursor-not-allowed"),
+            ),
+        ],
+        tw!("relative w-[80px] h-[80px]"),
+    );
+    let mut tree = Tree::new(&elem);
+    let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+
+    // At rest, child 1 (blue) paints on top in DOM order.
+    let rest_buf = render_to_rgba(&mut elem, &mut tree, &node, 80, 80, mouse::Cursor::Unavailable);
+    let rest_px = pixel_rgb(&rest_buf, 80, 40, 40);
+    assert!(
+        rest_px.2 > 200 && rest_px.0 < 80,
+        "at rest child 1 (blue) must paint on top, got {rest_px:?}"
+    );
+
+    // Hovering the overlap activates `hover:z-20` on child 0.
+    let hover_cursor = mouse::Cursor::Available(Point::new(40.0, 40.0));
+    let mut clipboard = DummyClipboard;
+    let mut messages = Vec::new();
+    let mut shell = Shell::new(&mut messages);
+    elem.as_widget_mut().update(
+        &mut tree,
+        &Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(40.0, 40.0),
+        }),
+        Layout::new(&node),
+        hover_cursor,
+        &renderer,
+        &mut clipboard,
+        &mut shell,
+        &vp,
+    );
+
+    // 1. Paint order: child 0 (red) now renders above child 1 (blue).
+    let hover_buf = render_to_rgba(&mut elem, &mut tree, &node, 80, 80, hover_cursor);
+    let hover_px = pixel_rgb(&hover_buf, 80, 40, 40);
+    assert!(
+        hover_px.0 > 200 && hover_px.2 < 100,
+        "under hover:z-20 child 0 (red) must paint on top, got {hover_px:?}"
+    );
+
+    // 2. Cursor hit-test z-order: `mouse_interaction` must return child 0's `Pointer`, not `NotAllowed`.
+    let interaction = elem.as_widget().mouse_interaction(
+        &tree,
+        Layout::new(&node),
+        hover_cursor,
+        &vp,
+        &renderer,
+    );
+    assert_eq!(
+        interaction,
+        mouse::Interaction::Pointer,
+        "hover:z-20 must raise mouse_interaction priority above DOM-later sibling"
+    );
+
+    // 3. Click hit-test z-order: pressing & releasing at overlap must emit child 0's message (1).
+    for ev in [
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut click_shell = Shell::new(&mut messages);
+        elem.as_widget_mut().update(
+            &mut tree,
+            &ev,
+            Layout::new(&node),
+            hover_cursor,
+            &renderer,
+            &mut clipboard,
+            &mut click_shell,
+            &vp,
+        );
+    }
+    assert_eq!(
+        messages,
+        vec![1],
+        "clicking overlap under hover:z-20 must dispatch to child 0 (msg 1), not child 1 (msg 2)"
+    );
+}
+
+#[test]
+fn iss_list_interactive_update_mouse_interaction_operate_and_overlay() {
+    struct CountContainers(usize);
+    impl Operation for CountContainers {
+        fn container(&mut self, _id: Option<&iced::advanced::widget::Id>, _bounds: Rectangle) {
+            self.0 += 1;
+        }
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+    }
+
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0));
+    let vp = Rectangle::with_size(Size::new(200.0, 200.0));
+
+    let mut elem: TestElem<'_, u8> = list_tw(
+        [
+            box_tw(
+                button(Space::new().width(Length::Fill).height(Length::Fill)).on_press(10),
+                tw!("w-[80px] h-[24px] cursor-pointer"),
+            ),
+            box_tw(
+                button(Space::new().width(Length::Fill).height(Length::Fill)).on_press(20),
+                tw!("w-[80px] h-[24px] cursor-grab"),
+            ),
+            Element::new(TestOverlayHost::new(
+                box_tw(Space::new().width(80).height(24), tw!("w-[80px] h-[24px]")),
+                box_tw(Space::new().width(30).height(20), tw!("w-[30px] h-[20px] bg-sky-500")),
+            )),
+        ],
+        tw!("list-disc pl-6 space-y-2 w-[160px]"),
+    );
+    let mut tree = Tree::new(&elem);
+    let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let layout = Layout::new(&node);
+
+    let list_layout = layout.child(0).child(0);
+    let item0_bounds = list_layout.child(0).bounds();
+    let item1_bounds = list_layout.child(1).bounds();
+    let item0_center = Point::new(
+        item0_bounds.x + item0_bounds.width * 0.5,
+        item0_bounds.y + item0_bounds.height * 0.5,
+    );
+    let item1_center = Point::new(
+        item1_bounds.x + item1_bounds.width * 0.5,
+        item1_bounds.y + item1_bounds.height * 0.5,
+    );
+
+    assert_eq!(
+        elem.as_widget().mouse_interaction(
+            &tree,
+            layout,
+            mouse::Cursor::Available(item0_center),
+            &vp,
+            &renderer,
+        ),
+        mouse::Interaction::Pointer
+    );
+    assert_eq!(
+        elem.as_widget().mouse_interaction(
+            &tree,
+            layout,
+            mouse::Cursor::Available(item1_center),
+            &vp,
+            &renderer,
+        ),
+        mouse::Interaction::Grab
+    );
+
+    let mut clipboard = DummyClipboard;
+    let mut messages = Vec::new();
+    let mut captured_on_press = false;
+    for ev in [
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut shell = Shell::new(&mut messages);
+        elem.as_widget_mut().update(
+            &mut tree,
+            &ev,
+            layout,
+            mouse::Cursor::Available(item1_center),
+            &renderer,
+            &mut clipboard,
+            &mut shell,
+            &vp,
+        );
+        if matches!(ev, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) {
+            captured_on_press = shell.is_event_captured();
+        }
+    }
+    assert!(captured_on_press, "IssList must forward click capture from item 1");
+    assert_eq!(messages, vec![20], "clicking item 1 in IssList must emit msg 20");
+
+    let mut op = CountContainers(0);
+    elem.as_widget_mut().operate(&mut tree, layout, &renderer, &mut op);
+    assert!(
+        op.0 >= 3,
+        "IssList::operate must traverse all list item subtrees, visited {} containers",
+        op.0
+    );
+
+    let ov = elem.as_widget_mut().overlay(&mut tree, layout, &renderer, &vp, Vector::ZERO);
+    assert!(ov.is_some(), "IssList::overlay must surface child overlay");
+}
+
+#[test]
+fn iss_surface_paint_surface_rings_inset_rings_outlines_and_percent_radii() {
+    struct QuadRecorder {
+        quads: Vec<(renderer::Quad, iced::Background)>,
+    }
+    impl iced::advanced::Renderer for QuadRecorder {
+        fn fill_quad(&mut self, quad: renderer::Quad, background: impl Into<iced::Background>) {
+            self.quads.push((quad, background.into()));
+        }
+        fn allocate_image(
+            &mut self,
+            _handle: &iced::advanced::image::Handle,
+            callback: impl FnOnce(
+                    Result<iced::advanced::image::Allocation, iced::advanced::image::Error>,
+                ) + Send
+                + 'static,
+        ) {
+            callback(Err(iced::advanced::image::Error::Unsupported));
+        }
+        fn reset(&mut self, _new_bounds: Rectangle) {}
+        fn start_layer(&mut self, _bounds: Rectangle) {}
+        fn end_layer(&mut self) {}
+        fn start_transformation(&mut self, _transformation: iced::Transformation) {}
+        fn end_transformation(&mut self) {}
+    }
+
+    let style = tw!(
+        "bg-slate-900 text-emerald-500 rounded-[50%] ring-4 inset-ring-2 outline-2 outline-offset-4 outline-amber-400"
+    );
+    let sref = style.as_style_ref();
+    let emerald = to_iced_color(sref.text_color().expect("text-emerald-500"));
+    let amber = match sref.outline_color() {
+        Some(iss_core::OutlineColor::Color(c)) => to_iced_color(c),
+        other => panic!("expected outline-amber-400 color, got {other:?}"),
+    };
+
+    let bounds = Rectangle::new(Point::new(10.0, 20.0), Size::new(100.0, 40.0));
+    let mut rec = QuadRecorder { quads: Vec::new() };
+    let child_style = iss::surface::paint_surface(
+        &mut rec,
+        &sref,
+        bounds,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+    );
+    assert_eq!(child_style.text_color, emerald);
+    assert_eq!(
+        rec.quads.len(),
+        4,
+        "expected bg + outer ring + inset ring + outline quads, got {}",
+        rec.quads.len()
+    );
+
+    let (bg_q, _) = &rec.quads[0];
+    assert_eq!(bg_q.bounds, bounds);
+    assert_eq!(bg_q.border.radius, iced::border::Radius::from(20.0));
+
+    let (ring_q, _) = &rec.quads[1];
+    assert_eq!(ring_q.bounds, Rectangle::new(Point::new(6.0, 16.0), Size::new(108.0, 48.0)));
+    assert_eq!(ring_q.border.width, 4.0);
+    assert_eq!(ring_q.border.radius, iced::border::Radius::from(24.0));
+    assert_eq!(ring_q.border.color, emerald);
+
+    let (inset_q, _) = &rec.quads[2];
+    assert_eq!(inset_q.bounds, bounds);
+    assert_eq!(inset_q.border.width, 2.0);
+    assert_eq!(inset_q.border.radius, iced::border::Radius::from(20.0));
+    assert_eq!(inset_q.border.color, emerald);
+
+    let (outline_q, _) = &rec.quads[3];
+    assert_eq!(
+        outline_q.bounds,
+        Rectangle::new(Point::new(4.0, 14.0), Size::new(112.0, 52.0))
+    );
+    assert_eq!(outline_q.border.width, 2.0);
+    assert_eq!(outline_q.border.radius, iced::border::Radius::from(26.0));
+    assert_eq!(outline_q.border.color, amber);
+}
+
+#[test]
+fn iss_surface_wave5a_p1_2_pointer_events_translate_active_and_static_forwarding() {
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(100.0, 60.0));
+    let vp = Rectangle::with_size(Size::new(100.0, 60.0));
+
+    // 1. `pointer-events-auto translate-x-10 active:bg-rose-600` inside `pointer-events-none` parent.
+    let mut tx_elem: TestElem<'_> = surface_tw(
+        surface_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] pointer-events-auto translate-x-10 bg-sky-500 active:bg-rose-600"),
+        ),
+        tw!("w-[100px] h-[60px] pointer-events-none"),
+    );
+    let mut tx_tree = Tree::new(&tx_elem);
+    let tx_node = tx_elem.as_widget_mut().layout(&mut tx_tree, &renderer, &limits);
+    let mut clipboard = DummyClipboard;
+    let mut msgs = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    // Translated rect sits at x=[40..80], y=[0..40]; click at (60, 20) outside untranslated [0..40].
+    let translated_cursor = mouse::Cursor::Available(Point::new(60.0, 20.0));
+    tx_elem.as_widget_mut().update(
+        &mut tx_tree,
+        &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Layout::new(&tx_node),
+        translated_cursor,
+        &renderer,
+        &mut clipboard,
+        &mut shell,
+        &vp,
+    );
+    let tx_buf = render_to_rgba(&mut tx_elem, &mut tx_tree, &tx_node, 100, 60, translated_cursor);
+    let tx_px = pixel_rgb(&tx_buf, 100, 60, 20);
+    assert!(
+        tx_px.0 > 180 && tx_px.2 < 110,
+        "clicking translated pointer-events-auto IssSurface must activate active:bg-rose-600, got {tx_px:?}"
+    );
+
+    // 2. Static `IssSurface` forwards `in-hover:` ancestor state and requests redraw on hover.
+    let mut hover_elem: TestElem<'_> = surface_tw(
+        box_tw(
+            Space::new().width(20).height(20),
+            tw!("w-[20px] h-[20px] bg-slate-800 in-hover:bg-blue-500"),
+        ),
+        tw!("w-[40px] h-[40px] p-2"),
+    );
+    let mut hover_tree = Tree::new(&hover_elem);
+    let hover_node = hover_elem.as_widget_mut().layout(&mut hover_tree, &renderer, &limits);
+    let inside_cursor = mouse::Cursor::Available(Point::new(20.0, 20.0));
+    let mut hover_shell = Shell::new(&mut msgs);
+    hover_elem.as_widget_mut().update(
+        &mut hover_tree,
+        &Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(20.0, 20.0),
+        }),
+        Layout::new(&hover_node),
+        inside_cursor,
+        &renderer,
+        &mut clipboard,
+        &mut hover_shell,
+        &vp,
+    );
+    assert!(
+        hover_shell.redraw_request() == window::RedrawRequest::NextFrame,
+        "hovering static IssSurface with in-hover: descendant must request redraw"
+    );
+    let hover_buf = render_to_rgba(&mut hover_elem, &mut hover_tree, &hover_node, 40, 40, inside_cursor);
+    let hover_px = pixel_rgb(&hover_buf, 40, 18, 18);
+    assert!(
+        hover_px.2 > 200 && hover_px.0 < 100,
+        "static IssSurface must forward in-hover:bg-blue-500 to descendant, got {hover_px:?}"
+    );
+
+    // 3. Static `IssSurface` forwards `*:*:` nested combinators via `StaticForwardGuard`.
+    let mut fwd_elem: TestElem<'_> = box_tw(
+        surface_tw(
+            box_tw(
+                Space::new().width(20).height(20),
+                tw!("w-[20px] h-[20px] bg-slate-800"),
+            ),
+            tw!("w-[40px] h-[40px] p-2"),
+        ),
+        tw!("w-[40px] h-[40px] *:*:bg-red-500"),
+    );
+    let mut fwd_tree = Tree::new(&fwd_elem);
+    let fwd_node = fwd_elem.as_widget_mut().layout(&mut fwd_tree, &renderer, &limits);
+    let fwd_buf = render_to_rgba(
+        &mut fwd_elem,
+        &mut fwd_tree,
+        &fwd_node,
+        40,
+        40,
+        mouse::Cursor::Unavailable,
+    );
+    let fwd_px = pixel_rgb(&fwd_buf, 40, 18, 18);
+    assert!(
+        fwd_px.0 > 200 && fwd_px.2 < 100,
+        "static IssSurface must forward *:*:bg-red-500 combinator, got {fwd_px:?}"
     );
 }

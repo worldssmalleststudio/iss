@@ -177,11 +177,29 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
 
 /// Positive paired values encode absolute px (`16..=40`); `-1.0` encodes relative `1.0` (`5xl..9xl`).
 fn parse_font_size(token: &str) -> Option<(f32, Option<f32>)> {
-    if let Some(px) = parse_arbitrary_px(token) {
-        return Some((px, None));
-    }
-    if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some((rem * 16.0, None));
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let s = inner.trim();
+        let val_str = s.strip_prefix("length:").map_or(s, str::trim);
+        if let Some(n) = val_str.strip_suffix("px") {
+            let v: f32 = n.trim().parse().ok()?;
+            return (v.is_finite() && v >= 0.0).then_some((v, None));
+        }
+        if let Some(n) = val_str.strip_suffix("rem") {
+            let v: f32 = n.trim().parse().ok()?;
+            let px = v * 16.0;
+            return (px.is_finite() && px >= 0.0).then_some((px, None));
+        }
+        if let Some(n) = val_str.strip_suffix("em") {
+            let v: f32 = n.trim().parse().ok()?;
+            let px = v * 16.0;
+            return (px.is_finite() && px >= 0.0).then_some((px, None));
+        }
+        if let Some(n) = val_str.strip_suffix("pt") {
+            let v: f32 = n.trim().parse().ok()?;
+            let px = v * (96.0 / 72.0);
+            return (px.is_finite() && px >= 0.0).then_some((px, None));
+        }
+        return None;
     }
     match token {
         "xs" => Some((12.0, Some(16.0))),
@@ -207,7 +225,8 @@ fn parse_line_height(token: &str) -> Option<LineHeight> {
         return Some(LineHeight::Absolute(px));
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some(LineHeight::Absolute(rem * 16.0));
+        let px = rem * 16.0;
+        return px.is_finite().then_some(LineHeight::Absolute(px));
     }
     if let Some(rel) = parse_arbitrary_number(token) {
         return Some(LineHeight::Relative(rel));
@@ -219,7 +238,10 @@ fn parse_line_height(token: &str) -> Option<LineHeight> {
         "normal" => Some(LineHeight::Relative(1.5)),
         "relaxed" => Some(LineHeight::Relative(1.625)),
         "loose" => Some(LineHeight::Relative(2.0)),
-        _ => parse_nonneg_decimal_token(token).map(|u| LineHeight::Absolute(u * 4.0)),
+        _ => parse_nonneg_decimal_token(token).and_then(|u| {
+            let px = u * 4.0;
+            px.is_finite().then_some(LineHeight::Absolute(px))
+        }),
     }
 }
 
@@ -289,7 +311,8 @@ fn parse_decoration_thickness(token: &str) -> Option<TextDecorationThickness> {
         return Some(TextDecorationThickness::Px(px));
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
-        return Some(TextDecorationThickness::Px(rem * 16.0));
+        let px = rem * 16.0;
+        return px.is_finite().then_some(TextDecorationThickness::Px(px));
     }
     if token.bytes().all(|b| b.is_ascii_digit()) && !token.is_empty() {
         let n: u8 = token.parse().ok()?;

@@ -888,11 +888,13 @@ pub(crate) fn parse_theme_length_px_strict(raw: &str) -> Option<f32> {
     }
     if let Some(s) = t.strip_suffix("rem") {
         let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 16.0);
+        let px = v * 16.0;
+        return px.is_finite().then_some(px);
     }
     if let Some(s) = t.strip_suffix("em") {
         let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 16.0);
+        let px = v * 16.0;
+        return px.is_finite().then_some(px);
     }
     None
 }

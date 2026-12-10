@@ -55,7 +55,7 @@ fn push_attr_atom(
             } else {
                 format!(".group\\/{}", escape_css_class_ident(name))
             };
-            ancestor_prefixes.push(format!("{g}{attr} "));
+            ancestor_prefixes.push(format!(":where({g}){attr} "));
         }
         AttrTarget::NotGroup => {
             let g = if name.is_empty() {
@@ -71,7 +71,7 @@ fn push_attr_atom(
             } else {
                 format!(".peer\\/{}", escape_css_class_ident(name))
             };
-            ancestor_prefixes.push(format!("{p}{attr} ~ "));
+            ancestor_prefixes.push(format!(":where({p}){attr} ~ "));
         }
         AttrTarget::NotPeer => {
             let p = if name.is_empty() {
@@ -100,7 +100,8 @@ pub fn format_selector_css_with_theme_mode(
 ) -> String {
     let mut ancestor_prefixes: Vec<String> = Vec::new();
     let mut self_suffixes: Vec<String> = Vec::new();
-    let mut child_combinator: Option<&'static str> = None;
+    let mut self_has_specificity = false;
+    let mut child_combinators = String::new();
     let mut child_suffixes: Vec<String> = Vec::new();
     let mut pseudo: Option<PseudoElement> = None;
 
@@ -111,26 +112,49 @@ pub fn format_selector_css_with_theme_mode(
     }
     if key.contains(VariantKey::HOVER) {
         self_suffixes.push(SimpleState::Hover.to_css_matcher());
+        self_has_specificity = true;
     }
     if key.contains(VariantKey::ACTIVE) {
         self_suffixes.push(SimpleState::Active.to_css_matcher());
+        self_has_specificity = true;
     }
     if key.contains(VariantKey::FOCUS) {
         self_suffixes.push(SimpleState::Focus.to_css_matcher());
+        self_has_specificity = true;
     }
     if key.contains(VariantKey::FOCUS_VISIBLE) {
         self_suffixes.push(SimpleState::FocusVisible.to_css_matcher());
+        self_has_specificity = true;
     }
     if key.contains(VariantKey::DISABLED) {
         self_suffixes.push(SimpleState::Disabled.to_css_matcher());
+        self_has_specificity = true;
     }
 
     for atom in chain.iter() {
-        let target_suffixes = if child_combinator.is_some() {
+        let on_self = child_combinators.is_empty();
+        let target_suffixes = if !on_self {
             &mut child_suffixes
         } else {
             &mut self_suffixes
         };
+        let prev_self_len = target_suffixes.len();
+        let prev_anc_len = ancestor_prefixes.len();
+        let zero_spec_self_atom = matches!(
+            atom,
+            SelectorAtom::SelfState(SimpleState::Dark)
+                | SelectorAtom::Media(MediaPref::Rtl | MediaPref::Ltr)
+                | SelectorAtom::InState(_)
+                | SelectorAtom::InArbitrary(_)
+                | SelectorAtom::NotIn(_)
+                | SelectorAtom::Attr {
+                    target: AttrTarget::InAncestor | AttrTarget::NotInAncestor,
+                    ..
+                }
+        ) || matches!(atom, SelectorAtom::NamedAttr { meta, .. } if {
+            let (_, target, _, _) = SelectorAtom::named_attr_parts(meta, &[0u8; 33]);
+            matches!(target, AttrTarget::InAncestor | AttrTarget::NotInAncestor)
+        });
         match atom {
             SelectorAtom::Structural(st) => {
                 target_suffixes.push(st.to_css_matcher());
@@ -153,7 +177,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".group\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{g}{} ", state.to_css_matcher()));
+                ancestor_prefixes.push(format!(":where({g}){} ", state.to_css_matcher()));
             }
             SelectorAtom::GroupHas { state, name } => {
                 let g = if name.is_empty() {
@@ -161,7 +185,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".group\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{g}:has({}) ", state.to_css_matcher()));
+                ancestor_prefixes.push(format!(":where({g}):has({}) ", state.to_css_matcher()));
             }
             SelectorAtom::GroupHasArbitrary { raw, name } => {
                 let g = if name.is_empty() {
@@ -169,7 +193,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".group\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{g}:has({}) ", raw.as_str()));
+                ancestor_prefixes.push(format!(":where({g}):has({}) ", raw.as_str()));
             }
             SelectorAtom::GroupNot { state, name } => {
                 let g = if name.is_empty() {
@@ -177,7 +201,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".group\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{g}:not({}) ", state.to_css_matcher()));
+                ancestor_prefixes.push(format!(":where({g}):not({}) ", state.to_css_matcher()));
             }
             SelectorAtom::Peer { state, name } => {
                 let p = if name.is_empty() {
@@ -185,7 +209,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".peer\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{p}{} ~ ", state.to_css_matcher()));
+                ancestor_prefixes.push(format!(":where({p}){} ~ ", state.to_css_matcher()));
             }
             SelectorAtom::PeerHas { state, name } => {
                 let p = if name.is_empty() {
@@ -193,7 +217,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".peer\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{p}:has({}) ~ ", state.to_css_matcher()));
+                ancestor_prefixes.push(format!(":where({p}):has({}) ~ ", state.to_css_matcher()));
             }
             SelectorAtom::PeerHasArbitrary { raw, name } => {
                 let p = if name.is_empty() {
@@ -201,7 +225,7 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".peer\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{p}:has({}) ~ ", raw.as_str()));
+                ancestor_prefixes.push(format!(":where({p}):has({}) ~ ", raw.as_str()));
             }
             SelectorAtom::PeerNot { state, name } => {
                 let p = if name.is_empty() {
@@ -209,13 +233,24 @@ pub fn format_selector_css_with_theme_mode(
                 } else {
                     format!(".peer\\/{}", escape_css_class_ident(name.as_str()))
                 };
-                ancestor_prefixes.push(format!("{p}:not({}) ~ ", state.to_css_matcher()));
+                ancestor_prefixes.push(format!(":where({p}):not({}) ~ ", state.to_css_matcher()));
             }
             SelectorAtom::DirectChild => {
-                child_combinator = Some(" > *");
+                for cs in child_suffixes.drain(..) {
+                    child_combinators.push_str(&cs);
+                }
+                child_combinators.push_str(" > *");
             }
             SelectorAtom::AllDescendants => {
-                child_combinator = Some(" *");
+                for cs in child_suffixes.drain(..) {
+                    child_combinators.push_str(&cs);
+                }
+                child_combinators.push_str(" *");
+            }
+            SelectorAtom::SelfState(SimpleState::Dark) => {
+                if let Some(dark_suffix) = theme_mode.to_css_selector_suffix() {
+                    target_suffixes.push(dark_suffix);
+                }
             }
             SelectorAtom::SelfState(st) => {
                 target_suffixes.push(st.to_css_matcher());
@@ -297,10 +332,10 @@ pub fn format_selector_css_with_theme_mode(
                 );
             }
             SelectorAtom::Media(MediaPref::Rtl) => {
-                target_suffixes.push(String::from(":dir(rtl)"));
+                target_suffixes.push(String::from(":where(:dir(rtl), [dir=\"rtl\"], [dir=\"rtl\"] *)"));
             }
             SelectorAtom::Media(MediaPref::Ltr) => {
-                target_suffixes.push(String::from(":dir(ltr)"));
+                target_suffixes.push(String::from(":where(:dir(ltr), [dir=\"ltr\"], [dir=\"ltr\"] *)"));
             }
             SelectorAtom::Media(_)
             | SelectorAtom::ViewportMin(_)
@@ -310,20 +345,29 @@ pub fn format_selector_css_with_theme_mode(
                 // Emitted as wrapping `@media (...)` / `@container (...)` / `@starting-style` block by `to_css_rules`.
             }
         }
+        if on_self
+            && !zero_spec_self_atom
+            && (self_suffixes.len() > prev_self_len || ancestor_prefixes.len() > prev_anc_len)
+        {
+            self_has_specificity = true;
+        }
     }
 
     let mut base = String::new();
     for p in &ancestor_prefixes {
         base.push_str(p);
     }
-    if let Some(comb) = child_combinator {
-        base.push_str(":where(");
+    if !child_combinators.is_empty() {
+        let _ = self_has_specificity;
+        // Tailwind CSS v4 emits `*:` as `:is(& > *)` and `**:` as `:is(& *)` (specificity
+        // `(0,1,0)`, matching unprefixed utilities instead of zero-specificity `:where(...)`).
+        base.push_str(":is(");
         base.push_str(scope_selector);
         for s in &self_suffixes {
             base.push_str(s);
         }
+        base.push_str(&child_combinators);
         base.push(')');
-        base.push_str(comb);
         for cs in &child_suffixes {
             base.push_str(cs);
         }
@@ -352,7 +396,7 @@ pub fn collect_at_rules(
     if let Some(min_px) = key.min_width_px() {
         out.push(format!("@media (width >= {})", fmt_px(min_px)));
     }
-    if key.has_dark() && matches!(theme_mode, IssThemeMode::System) {
+    if (key.has_dark() || chain.contains_self_dark()) && matches!(theme_mode, IssThemeMode::System) {
         out.push(String::from("@media (prefers-color-scheme: dark)"));
     }
     for atom in chain.iter() {

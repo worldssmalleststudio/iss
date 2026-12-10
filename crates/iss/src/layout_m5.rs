@@ -167,9 +167,11 @@ where
         operation: &mut dyn Operation,
     ) {
         if self.visibility == Visibility::Visible {
-            self.content
-                .as_widget_mut()
-                .operate(tree, layout, renderer, operation);
+            operation.traverse(&mut |operation| {
+                self.content
+                    .as_widget_mut()
+                    .operate(tree, layout, renderer, operation);
+            });
         }
     }
 
@@ -326,9 +328,11 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        self.content
-            .as_widget_mut()
-            .operate(tree, layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content
+                .as_widget_mut()
+                .operate(tree, layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -522,18 +526,24 @@ fn next_float_bottom_after(left_floats: &[Rectangle], right_floats: &[Rectangle]
 
 fn apply_clear_y(
     clear: Option<Clear>,
+    is_rtl: bool,
     cur_y: f32,
     left_floats: &[Rectangle],
     right_floats: &[Rectangle],
 ) -> f32 {
     let mut y = cur_y;
-    match clear {
-        Some(Clear::Left | Clear::Start) => {
+    let resolved = match clear {
+        Some(Clear::Start) => Some(if is_rtl { Clear::Right } else { Clear::Left }),
+        Some(Clear::End) => Some(if is_rtl { Clear::Left } else { Clear::Right }),
+        other => other,
+    };
+    match resolved {
+        Some(Clear::Left) => {
             for r in left_floats {
                 y = y.max(r.y + r.height);
             }
         }
-        Some(Clear::Right | Clear::End) => {
+        Some(Clear::Right) => {
             for r in right_floats {
                 y = y.max(r.y + r.height);
             }
@@ -543,7 +553,7 @@ fn apply_clear_y(
                 y = y.max(r.y + r.height);
             }
         }
-        Some(Clear::None) | None => {}
+        Some(Clear::None | Clear::Start | Clear::End) | None => {}
     }
     y
 }
@@ -583,12 +593,18 @@ where
         let mut cursor_y: f32 = 0.0;
         let mut float_top_floor: f32 = 0.0;
 
+        let is_rtl = crate::selector_ctx::is_current_direction_rtl();
         for (i, child) in self.children.iter_mut().enumerate() {
             let meta = find_float_meta(&tree.children[i]);
-            let cleared_y = apply_clear_y(meta.clear, cursor_y, &left_floats, &right_floats);
+            let cleared_y = apply_clear_y(meta.clear, is_rtl, cursor_y, &left_floats, &right_floats);
+            let effective_float = match meta.float {
+                Some(Float::Start) => Some(if is_rtl { Float::Right } else { Float::Left }),
+                Some(Float::End) => Some(if is_rtl { Float::Left } else { Float::Right }),
+                other => other,
+            };
 
-            match meta.float {
-                Some(Float::Left | Float::Start) => {
+            match effective_float {
+                Some(Float::Left) => {
                     let loose = layout::Limits::new(Size::ZERO, Size::new(container_w, f32::INFINITY));
                     let node = child
                         .as_widget_mut()
@@ -616,7 +632,7 @@ where
                     });
                     nodes.push(node.move_to(Point::new(placed_x.round(), y.round())));
                 }
-                Some(Float::Right | Float::End) => {
+                Some(Float::Right) => {
                     let loose = layout::Limits::new(Size::ZERO, Size::new(container_w, f32::INFINITY));
                     let node = child
                         .as_widget_mut()
@@ -644,7 +660,7 @@ where
                     });
                     nodes.push(node.move_to(Point::new(placed_x.round(), y.round())));
                 }
-                Some(Float::None) | None => {
+                Some(Float::None | Float::Start | Float::End) | None => {
                     let hint = child.as_widget().size();
                     let mut y = cleared_y;
                     let (placed_x, final_node) = loop {
@@ -695,16 +711,18 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        for ((child, child_tree), child_layout) in self
-            .children
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-        {
-            child
-                .as_widget_mut()
-                .operate(child_tree, child_layout, renderer, operation);
-        }
+        operation.traverse(&mut |operation| {
+            for ((child, child_tree), child_layout) in self
+                .children
+                .iter_mut()
+                .zip(&mut tree.children)
+                .zip(layout.children())
+            {
+                child
+                    .as_widget_mut()
+                    .operate(child_tree, child_layout, renderer, operation);
+            }
+        });
     }
 
     fn update(
@@ -734,9 +752,6 @@ where
                 shell,
                 viewport,
             );
-            if shell.is_event_captured() {
-                return;
-            }
         }
     }
 
@@ -836,7 +851,7 @@ pub struct IssImage {
     opacity: f32,
     width: Length,
     height: Length,
-    border_radius: [f32; 4],
+    border_radius: iss_core::AuthoredCorners,
 }
 
 impl IssImage {
@@ -855,25 +870,26 @@ impl IssImage {
             opacity: opacity.clamp(0.0, 1.0),
             width,
             height,
-            border_radius: [0.0; 4],
+            border_radius: iss_core::AuthoredCorners::ZERO,
         }
     }
 
-    /// Attaches per-corner radii `[tl, tr, br, bl]` forwarded to Iced's native hardware
+    /// Attaches authored per-corner radii forwarded to Iced's native hardware
     /// `Image::border_radius` clipping (`wgpu` and `tiny-skia`).
     #[inline]
-    pub fn with_border_radius(mut self, border_radius: [f32; 4]) -> Self {
+    pub fn with_border_radius(mut self, border_radius: iss_core::AuthoredCorners) -> Self {
         self.border_radius = border_radius;
         self
     }
 
-    /// Computes effective per-corner radii for `bounds` by combining this image's own `rounded-*`
-    /// radii with any enclosing `RoundedClipGuard` ancestor and clamping to `min(w, h) / 2`.
+    /// Computes effective resolved per-corner radii for `bounds` by combining this image's own
+    /// `rounded-*` radii with any enclosing `RoundedClipGuard` ancestor and clamping to `min(w, h) / 2`.
     #[inline]
-    pub fn effective_border_radius(&self, bounds: Rectangle) -> [f32; 4] {
-        let combined = crate::decorators::clamp_radii_to_clip_stack(bounds, self.border_radius);
+    pub fn effective_border_radius(&self, bounds: Rectangle) -> iss_core::ResolvedCorners {
+        let own = self.border_radius.resolve(bounds.width, bounds.height);
+        let combined = crate::decorators::clamp_radii_to_clip_stack(bounds, own);
         let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-        combined.map(|r| r.clamp(0.0, max_r))
+        iss_core::ResolvedCorners::from_px(combined.to_array().map(|r| r.clamp(0.0, max_r)))
     }
 
     /// Computes exact CSS `object-fit` + `object-position` drawing rectangle inside `bounds`.

@@ -11,9 +11,10 @@
 //! - 100% safe (zero `unsafe`), backend-agnostic (`tiny-skia` and `wgpu`).
 
 use iss_core::{
-    AnimationPreset, BgCoord, ColdEffects, ColdMotionSvg, ColdTransforms, IssColor, IssLength,
-    IssStyle, OptF32, StepPosition, StyleRef, SvgPaint, TransitionBehavior, TransitionProperty,
-    TransitionTiming,
+    AnimationPreset, BgCoord, ColdEffects, ColdFilters, ColdMotionSvg, ColdTransforms,
+    CompactShadow, DecorationColor, IssColor, IssLength, IssStyle, OptF32, OutlineColor,
+    ShadowColor, ShadowPreset, StepPosition, StyleRef, SvgPaint, TransitionBehavior,
+    TransitionProperty, TransitionTiming, DEFAULT_BORDER_COLOR,
 };
 
 use crate::{IntoIss, IssViewport};
@@ -253,6 +254,12 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
     // Clear the live preset once evaluated so deterministic `IssContext::with_animation_time`
     // and `eval_animation` snapshots do not re-trigger auto-clock playback inside `IssBox`.
     style.cold.make_mut_motion().set_animation(None);
+    if !style.decls.is_empty() {
+        style
+            .decls
+            .retain_ops(|op| !matches!(op, iss_core::StyleOp::Animation(_)), |_| true);
+        style.recompute_features();
+    }
 
     if let Some(op) = frame.opacity {
         style.hot.opacity = OptF32::some(op);
@@ -279,6 +286,38 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
         }
     }
 
+    let mutated_opacity = frame.opacity.is_some();
+    let mutated_rotate = frame.rotate_deg.is_some();
+    let mutated_scale = frame.scale.is_some();
+    let mutated_translate = frame.translate_y_pct.is_some();
+    if mutated_opacity || mutated_rotate || mutated_scale || mutated_translate {
+        style.decls.retain_base_ops(|op| {
+            !(matches!(op, iss_core::StyleOp::Animation(_))
+                || (mutated_opacity && matches!(op, iss_core::StyleOp::Opacity(_)))
+                || (mutated_rotate
+                    && matches!(
+                        op,
+                        iss_core::StyleOp::Rotate(_) | iss_core::StyleOp::RotateNone
+                    ))
+                || (mutated_scale
+                    && matches!(
+                        op,
+                        iss_core::StyleOp::Scale(_)
+                            | iss_core::StyleOp::ScaleX(_)
+                            | iss_core::StyleOp::ScaleY(_)
+                            | iss_core::StyleOp::ScaleZ(_)
+                            | iss_core::StyleOp::Scale3d
+                            | iss_core::StyleOp::ScaleNone
+                    ))
+                || (mutated_translate
+                    && matches!(
+                        op,
+                        iss_core::StyleOp::TranslateY(_) | iss_core::StyleOp::TranslateNone
+                    )))
+        });
+        style.decls.set_has_unbacked_snapshot(true);
+    }
+
     style.recompute_features();
 }
 
@@ -289,116 +328,111 @@ fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 
 #[inline]
 fn lerp_color(a: IssColor, b: IssColor, t: f32) -> IssColor {
-    let t = t.clamp(0.0, 1.0);
-    // Match Chromium CSS premultiplied sRGB color interpolation.
-    let aa = f32::from(a.a) / 255.0;
-    let ba = f32::from(b.a) / 255.0;
-    let out_a = lerp_f32(aa, ba, t);
-    if out_a <= 1e-6 {
-        return IssColor::TRANSPARENT;
-    }
-    let r = lerp_f32(f32::from(a.r) * aa, f32::from(b.r) * ba, t) / out_a;
-    let g = lerp_f32(f32::from(a.g) * aa, f32::from(b.g) * ba, t) / out_a;
-    let bl = lerp_f32(f32::from(a.b) * aa, f32::from(b.b) * ba, t) / out_a;
-    IssColor::rgba(
-        r.round().clamp(0.0, 255.0) as u8,
-        g.round().clamp(0.0, 255.0) as u8,
-        bl.round().clamp(0.0, 255.0) as u8,
-        (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
-    )
+    crate::backgrounds::lerp_color_css4(a, b, t)
 }
 
 #[derive(Clone, Copy)]
 struct TransitionMask {
-    colors: bool,
+    bg_color: bool,
+    text_color: bool,
+    border_color: bool,
+    ring_color: bool,
+    outline_color: bool,
+    decoration_color: bool,
+    svg_color: bool,
     opacity: bool,
     shadow: bool,
     transform: bool,
+    filters: bool,
     layout: bool,
 }
 
 impl TransitionMask {
+    const NONE: Self = Self {
+        bg_color: false,
+        text_color: false,
+        border_color: false,
+        ring_color: false,
+        outline_color: false,
+        decoration_color: false,
+        svg_color: false,
+        opacity: false,
+        shadow: false,
+        transform: false,
+        filters: false,
+        layout: false,
+    };
+
+    const ALL_COLORS: Self = Self {
+        bg_color: true,
+        text_color: true,
+        border_color: true,
+        ring_color: true,
+        outline_color: true,
+        decoration_color: true,
+        svg_color: true,
+        ..Self::NONE
+    };
+
+    const ALL: Self = Self {
+        bg_color: true,
+        text_color: true,
+        border_color: true,
+        ring_color: true,
+        outline_color: true,
+        decoration_color: true,
+        svg_color: true,
+        opacity: true,
+        shadow: true,
+        transform: true,
+        filters: true,
+        layout: true,
+    };
+
     fn from_property(prop: TransitionProperty, custom: Option<&str>) -> Self {
         match prop {
-            TransitionProperty::None => Self {
-                colors: false,
-                opacity: false,
-                shadow: false,
-                transform: false,
-                layout: false,
-            },
+            TransitionProperty::None => Self::NONE,
             TransitionProperty::Default => Self {
-                colors: true,
                 opacity: true,
                 shadow: true,
                 transform: true,
-                layout: false,
+                filters: true,
+                ..Self::ALL_COLORS
             },
-            TransitionProperty::All => Self {
-                colors: true,
-                opacity: true,
-                shadow: true,
-                transform: true,
-                layout: true,
-            },
-            TransitionProperty::Colors => Self {
-                colors: true,
-                opacity: false,
-                shadow: false,
-                transform: false,
-                layout: false,
-            },
+            TransitionProperty::All => Self::ALL,
+            TransitionProperty::Colors => Self::ALL_COLORS,
             TransitionProperty::Opacity => Self {
-                colors: false,
                 opacity: true,
-                shadow: false,
-                transform: false,
-                layout: false,
+                ..Self::NONE
             },
             TransitionProperty::Shadow => Self {
-                colors: false,
-                opacity: false,
                 shadow: true,
-                transform: false,
-                layout: false,
+                ..Self::NONE
             },
             TransitionProperty::Transform => Self {
-                colors: false,
-                opacity: false,
-                shadow: false,
                 transform: true,
-                layout: false,
+                ..Self::NONE
             },
             TransitionProperty::Custom => {
-                let mut mask = Self {
-                    colors: false,
-                    opacity: false,
-                    shadow: false,
-                    transform: false,
-                    layout: false,
-                };
+                let mut mask = Self::NONE;
                 if let Some(list) = custom {
                     for raw in list.split(',') {
                         match raw.trim() {
-                            "all" => {
-                                return Self {
-                                    colors: true,
-                                    opacity: true,
-                                    shadow: true,
-                                    transform: true,
-                                    layout: true,
-                                };
+                            "all" => return Self::ALL,
+                            "color" => mask.text_color = true,
+                            "background-color" => mask.bg_color = true,
+                            "border-color" => {
+                                mask.border_color = true;
+                                mask.ring_color = true;
                             }
-                            "color"
-                            | "background-color"
-                            | "border-color"
-                            | "outline-color"
-                            | "text-decoration-color"
-                            | "fill"
-                            | "stroke" => mask.colors = true,
+                            "ring-color" => mask.ring_color = true,
+                            "outline-color" => mask.outline_color = true,
+                            "text-decoration-color" => mask.decoration_color = true,
+                            "fill" | "stroke" => mask.svg_color = true,
                             "opacity" => mask.opacity = true,
                             "box-shadow" | "shadow" => mask.shadow = true,
                             "transform" | "translate" | "scale" | "rotate" => mask.transform = true,
+                            "filter" | "backdrop-filter" => mask.filters = true,
                             "width" | "height" | "padding" | "margin" | "gap" | "border-radius"
                             | "border-width" | "font-size" | "stroke-width" | "zoom" => {
                                 mask.layout = true
@@ -409,6 +443,59 @@ impl TransitionMask {
                 }
                 mask
             }
+        }
+    }
+}
+
+fn resolve_shadow_color_value(
+    sc: Option<ShadowColor>,
+    alpha_override: Option<f32>,
+    default_alpha: f32,
+    text_color: Option<IssColor>,
+) -> IssColor {
+    match sc {
+        Some(ShadowColor::Color(c)) => match alpha_override {
+            Some(a) => c.with_opacity(a),
+            None => c,
+        },
+        Some(ShadowColor::Current) => {
+            let c = text_color.unwrap_or(IssColor::BLACK);
+            match alpha_override {
+                Some(a) => c.with_opacity(a),
+                None => c,
+            }
+        }
+        _ => {
+            let a = (alpha_override.unwrap_or(default_alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+            IssColor::rgba(0, 0, 0, a)
+        }
+    }
+}
+
+fn extract_primary_shadow(style: &StyleRef<'_>) -> Option<(f32, f32, f32, f32, IssColor)> {
+    let preset = style.shadow()?;
+    let eff = style.cold_effects();
+    let sc = eff.and_then(ColdEffects::shadow_color);
+    let sa = eff.and_then(ColdEffects::shadow_alpha);
+    match preset {
+        ShadowPreset::None => None,
+        ShadowPreset::Custom => {
+            let e = eff?;
+            let cs = e.outer_shadow_custom;
+            let mut col = match sc {
+                Some(ShadowColor::Color(c)) => c,
+                Some(ShadowColor::Current) => style.text_color().unwrap_or(IssColor::BLACK),
+                _ => cs.color,
+            };
+            if let Some(a) = sa {
+                col = col.with_opacity(a);
+            }
+            Some((cs.dx(), cs.dy(), cs.blur(), cs.spread(), col))
+        }
+        p => {
+            let &(dx, dy, blur, spread, def_a) = p.layers().first()?;
+            let col = resolve_shadow_color_value(sc, sa, def_a, style.text_color());
+            Some((dx, dy, blur, spread, col))
         }
     }
 }
@@ -501,21 +588,19 @@ pub fn interpolate_styles<'a, 'b>(
         .and_then(ColdMotionSvg::delay_ms)
         .or_else(|| from_m.and_then(ColdMotionSvg::delay_ms))
         .unwrap_or(0.0);
-    if duration_ms <= 0.0 {
-        return if elapsed_ms < delay_ms {
-            from_ref.into_owned()
+    let raw_t = if duration_ms <= 0.0 {
+        if elapsed_ms < delay_ms {
+            0.0
         } else {
-            to_ref.into_owned()
-        };
-    }
-
-    let raw_t = ((elapsed_ms - delay_ms) / duration_ms).clamp(0.0, 1.0);
-    if raw_t <= 0.0 {
-        return from_ref.into_owned();
-    }
-    if raw_t >= 1.0 {
-        return to_ref.into_owned();
-    }
+            return to_ref.into_owned();
+        }
+    } else {
+        let t = ((elapsed_ms - delay_ms) / duration_ms).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            return to_ref.into_owned();
+        }
+        t
+    };
 
     let (timing_opt, bezier_opt, steps_opt, custom_timing) =
         if let Some(tt) = to_m.and_then(ColdMotionSvg::timing) {
@@ -540,7 +625,9 @@ pub fn interpolate_styles<'a, 'b>(
             (Some(TransitionTiming::Initial), None, None, None)
         };
 
-    let e = if timing_opt == Some(TransitionTiming::Custom) && custom_timing == Some("ease") {
+    let e = if raw_t <= 0.0 {
+        0.0
+    } else if timing_opt == Some(TransitionTiming::Custom) && custom_timing == Some("ease") {
         eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, raw_t)
     } else {
         eval_timing(timing_opt, bezier_opt, steps_opt, raw_t)
@@ -563,22 +650,131 @@ pub fn interpolate_styles<'a, 'b>(
         to_ref.clone().into_owned()
     };
 
-    // Colors: bg, text_color, border_color, svg fill/stroke
-    if mask.colors {
-        if from_ref.bg().is_some() || to_ref.bg().is_some() {
-            let a = from_ref.bg().unwrap_or(IssColor::TRANSPARENT);
-            let b = to_ref.bg().unwrap_or(IssColor::TRANSPARENT);
-            out.hot.bg = lerp_color(a, b, e);
-            out.hot.flags.set_has_bg(true);
+    // Colors: bg, text_color, border_color (+ per-side), ring/inset-ring, outline, decoration, svg
+    if mask.bg_color && (from_ref.bg().is_some() || to_ref.bg().is_some()) {
+        let a = from_ref.bg().unwrap_or(IssColor::TRANSPARENT);
+        let b = to_ref.bg().unwrap_or(IssColor::TRANSPARENT);
+        out.hot.bg = lerp_color(a, b, e);
+        out.hot.flags.set_has_bg(true);
+    }
+    if mask.text_color {
+        match (from_ref.text_color(), to_ref.text_color()) {
+            (Some(a), Some(b)) => {
+                out.hot.text_color = lerp_color(a, b, e);
+                out.hot.flags.set_has_text_color(true);
+            }
+            (None, Some(_)) if raw_t <= 0.0 => {
+                out.hot.flags.set_has_text_color(false);
+            }
+            (Some(a), None) if raw_t <= 0.0 => {
+                out.hot.text_color = a;
+                out.hot.flags.set_has_text_color(true);
+            }
+            _ => {}
         }
-        if let (Some(a), Some(b)) = (from_ref.text_color(), to_ref.text_color()) {
-            out.hot.text_color = lerp_color(a, b, e);
-            out.hot.flags.set_has_text_color(true);
-        }
-        if let (Some(a), Some(b)) = (from_ref.border_color(), to_ref.border_color()) {
+    }
+    if mask.border_color {
+        if from_ref.border_color().is_some() || to_ref.border_color().is_some() {
+            let a = from_ref.border_color().unwrap_or_else(|| {
+                from_ref.text_color().unwrap_or(if from_ref.has_any_border_width_set() {
+                    DEFAULT_BORDER_COLOR
+                } else {
+                    IssColor::TRANSPARENT
+                })
+            });
+            let b = to_ref.border_color().unwrap_or_else(|| {
+                to_ref.text_color().unwrap_or(if to_ref.has_any_border_width_set() {
+                    DEFAULT_BORDER_COLOR
+                } else {
+                    IssColor::TRANSPARENT
+                })
+            });
             out.hot.border_color = lerp_color(a, b, e);
             out.hot.flags.set_has_border_color(true);
         }
+        let fb = from_ref.cold_border();
+        let tb = to_ref.cold_border();
+        if fb.is_some() || tb.is_some() {
+            for side in 0..4 {
+                let fa = fb.and_then(|b| b.side_color(side));
+                let ta = tb.and_then(|b| b.side_color(side));
+                if fa.is_some() || ta.is_some() {
+                    let a = fa
+                        .or_else(|| from_ref.border_color())
+                        .or_else(|| from_ref.text_color())
+                        .unwrap_or(IssColor::TRANSPARENT);
+                    let b = ta
+                        .or_else(|| to_ref.border_color())
+                        .or_else(|| to_ref.text_color())
+                        .unwrap_or(IssColor::TRANSPARENT);
+                    out.cold
+                        .make_mut_border()
+                        .set_side_color(1u8 << side, lerp_color(a, b, e));
+                }
+            }
+        }
+    }
+    if mask.ring_color {
+        if from_ref.ring_color().is_some() || to_ref.ring_color().is_some() {
+            let a = from_ref
+                .ring_color()
+                .or_else(|| from_ref.text_color())
+                .unwrap_or(IssColor::TRANSPARENT);
+            let b = to_ref
+                .ring_color()
+                .or_else(|| to_ref.text_color())
+                .unwrap_or(IssColor::TRANSPARENT);
+            out.cold.make_mut().set_ring_color(Some(lerp_color(a, b, e)));
+            if out.cold.effects_ref().is_some() {
+                out.cold.make_mut_effects().set_ring_color_keyword(None);
+            }
+        }
+        let fir = from_ref.inset_ring_color();
+        let tir = to_ref.inset_ring_color();
+        if fir.is_some() || tir.is_some() {
+            let resolve_ir = |sc: Option<ShadowColor>, tc: Option<IssColor>| match sc {
+                Some(ShadowColor::Color(c)) => c,
+                Some(ShadowColor::Current) => tc.unwrap_or(IssColor::TRANSPARENT),
+                _ => IssColor::TRANSPARENT,
+            };
+            let a = resolve_ir(fir, from_ref.text_color());
+            let b = resolve_ir(tir, to_ref.text_color());
+            out.cold
+                .make_mut_effects()
+                .set_inset_ring_color(Some(ShadowColor::Color(lerp_color(a, b, e))));
+        }
+    }
+    if mask.outline_color {
+        let fo = from_ref.outline_color();
+        let to_oc = to_ref.outline_color();
+        if fo.is_some() || to_oc.is_some() {
+            let resolve_oc = |oc: Option<OutlineColor>, tc: Option<IssColor>| match oc {
+                Some(OutlineColor::Color(c)) => c,
+                Some(OutlineColor::Current) => tc.unwrap_or(IssColor::TRANSPARENT),
+                _ => tc.unwrap_or(IssColor::TRANSPARENT),
+            };
+            let a = resolve_oc(fo, from_ref.text_color());
+            let b = resolve_oc(to_oc, to_ref.text_color());
+            out.cold.make_mut_border().outline_color =
+                Some(OutlineColor::Color(lerp_color(a, b, e)));
+        }
+    }
+    if mask.decoration_color {
+        let fd = from_ref.decoration_color();
+        let td = to_ref.decoration_color();
+        if fd.is_some() || td.is_some() {
+            let resolve_dc = |dc: Option<DecorationColor>, tc: Option<IssColor>| match dc {
+                Some(DecorationColor::Color(c)) => c,
+                Some(DecorationColor::Current) => tc.unwrap_or(IssColor::TRANSPARENT),
+                _ => tc.unwrap_or(IssColor::TRANSPARENT),
+            };
+            let a = resolve_dc(fd, from_ref.text_color());
+            let b = resolve_dc(td, to_ref.text_color());
+            out.typo.make_mut().decoration_color =
+                Some(DecorationColor::Color(lerp_color(a, b, e)));
+        }
+    }
+    if mask.svg_color {
         let svg_fill_lerp = match (from_ref.svg_fill(), to_ref.svg_fill()) {
             (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) => Some(lerp_color(a, b, e)),
             _ => None,
@@ -605,12 +801,250 @@ pub fn interpolate_styles<'a, 'b>(
         out.hot.opacity = OptF32::some(lerp_f32(a, b, e).clamp(0.0, 1.0));
     }
 
-    // Shadow alpha interpolation (avoid touching ColdEffects unless both sides define shadow alpha)
+    // Shadow geometry + color + alpha interpolation across presets, none, and custom shadows
     if mask.shadow {
-        if let (Some(fe), Some(te)) = (from_ref.cold_effects(), to_ref.cold_effects()) {
-            if let (Some(a), Some(b)) = (fe.shadow_alpha(), te.shadow_alpha()) {
+        let fp = from_ref.shadow();
+        let tp = to_ref.shadow();
+        if raw_t <= 0.0 {
+            out.hot.flags.set_shadow(fp);
+            if let Some(fe) = from_ref.cold_effects() {
+                let oe = out.cold.make_mut_effects();
+                oe.outer_shadow_custom = fe.outer_shadow_custom;
+                oe.set_shadow_color(fe.shadow_color());
+                oe.shadow_alpha_q = fe.shadow_alpha_q;
+            } else if out.cold.effects_ref().is_some() {
+                let oe = out.cold.make_mut_effects();
+                oe.outer_shadow_custom = CompactShadow::ZERO;
+                oe.set_shadow_color(None);
+                oe.shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+            }
+        } else if fp == tp
+            && matches!(fp, Some(p) if p != ShadowPreset::None && p != ShadowPreset::Custom)
+        {
+            let def_a = fp
+                .and_then(|p| p.layers().first().map(|l| l.4))
+                .unwrap_or(0.1);
+            let fe = from_ref.cold_effects();
+            let te = to_ref.cold_effects();
+            let fsc = fe.and_then(ColdEffects::shadow_color);
+            let tsc = te.and_then(ColdEffects::shadow_color);
+            let fsa = fe.and_then(ColdEffects::shadow_alpha);
+            let tsa = te.and_then(ColdEffects::shadow_alpha);
+            if fsc.is_some() || tsc.is_some() {
+                let fc = resolve_shadow_color_value(fsc, fsa, def_a, from_ref.text_color());
+                let tc = resolve_shadow_color_value(tsc, tsa, def_a, to_ref.text_color());
+                let oe = out.cold.make_mut_effects();
+                oe.set_shadow_color(Some(ShadowColor::Color(lerp_color(fc, tc, e))));
+                oe.shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+            } else if fsa.is_some() || tsa.is_some() {
+                let fa = fsa.unwrap_or(def_a);
+                let ta = tsa.unwrap_or(def_a);
                 out.cold.make_mut_effects().shadow_alpha_q =
-                    ColdEffects::encode_alpha(lerp_f32(a, b, e));
+                    ColdEffects::encode_alpha(lerp_f32(fa, ta, e));
+            }
+        } else {
+            let fg = extract_primary_shadow(&from_ref);
+            let tg = extract_primary_shadow(&to_ref);
+            if fg.is_some() || tg.is_some() {
+                let (a, b) = match (fg, tg) {
+                    (Some(a), Some(b)) => (a, b),
+                    (None, Some((dx, dy, blur, spread, col))) => (
+                        (0.0, 0.0, 0.0, 0.0, IssColor::rgba(col.r, col.g, col.b, 0)),
+                        (dx, dy, blur, spread, col),
+                    ),
+                    (Some((dx, dy, blur, spread, col)), None) => (
+                        (dx, dy, blur, spread, col),
+                        (0.0, 0.0, 0.0, 0.0, IssColor::rgba(col.r, col.g, col.b, 0)),
+                    ),
+                    (None, None) => unreachable!(),
+                };
+                out.hot.flags.set_shadow(Some(ShadowPreset::Custom));
+                let oe = out.cold.make_mut_effects();
+                oe.outer_shadow_custom = CompactShadow::from_px(
+                    lerp_f32(a.0, b.0, e),
+                    lerp_f32(a.1, b.1, e),
+                    lerp_f32(a.2, b.2, e).max(0.0),
+                    lerp_f32(a.3, b.3, e),
+                    lerp_color(a.4, b.4, e),
+                );
+                oe.set_shadow_color(None);
+                oe.shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+            }
+        }
+    }
+
+    // Filter & backdrop-filter numeric interpolation (`transition-all` / `transition` / `transition-[filter]`)
+    if mask.filters && (from_ref.cold_filters().is_some() || to_ref.cold_filters().is_some()) {
+        let ff = from_ref.cold_filters().unwrap_or(&ColdFilters::EMPTY);
+        let tf = to_ref.cold_filters().unwrap_or(&ColdFilters::EMPTY);
+        let has_any_filter = ff.blur().is_some()
+            || tf.blur().is_some()
+            || ff.brightness().is_some()
+            || tf.brightness().is_some()
+            || ff.contrast().is_some()
+            || tf.contrast().is_some()
+            || ff.saturate().is_some()
+            || tf.saturate().is_some()
+            || ff.grayscale().is_some()
+            || tf.grayscale().is_some()
+            || ff.sepia().is_some()
+            || tf.sepia().is_some()
+            || ff.invert().is_some()
+            || tf.invert().is_some()
+            || ff.hue_rotate().is_some()
+            || tf.hue_rotate().is_some()
+            || ff.backdrop_blur().is_some()
+            || tf.backdrop_blur().is_some()
+            || ff.backdrop_brightness().is_some()
+            || tf.backdrop_brightness().is_some()
+            || ff.backdrop_contrast().is_some()
+            || tf.backdrop_contrast().is_some()
+            || ff.backdrop_saturate().is_some()
+            || tf.backdrop_saturate().is_some()
+            || ff.backdrop_grayscale().is_some()
+            || tf.backdrop_grayscale().is_some()
+            || ff.backdrop_sepia().is_some()
+            || tf.backdrop_sepia().is_some()
+            || ff.backdrop_invert().is_some()
+            || tf.backdrop_invert().is_some()
+            || ff.backdrop_hue_rotate().is_some()
+            || tf.backdrop_hue_rotate().is_some()
+            || ff.backdrop_opacity().is_some()
+            || tf.backdrop_opacity().is_some();
+        if has_any_filter {
+            let of = out.cold.make_mut_filters();
+            if ff.blur().is_some() || tf.blur().is_some() {
+                of.set_blur(lerp_f32(ff.blur().unwrap_or(0.0), tf.blur().unwrap_or(0.0), e).max(0.0));
+            }
+            if ff.brightness().is_some() || tf.brightness().is_some() {
+                of.set_brightness(
+                    lerp_f32(ff.brightness().unwrap_or(1.0), tf.brightness().unwrap_or(1.0), e)
+                        .max(0.0),
+                );
+            }
+            if ff.contrast().is_some() || tf.contrast().is_some() {
+                of.set_contrast(
+                    lerp_f32(ff.contrast().unwrap_or(1.0), tf.contrast().unwrap_or(1.0), e)
+                        .max(0.0),
+                );
+            }
+            if ff.saturate().is_some() || tf.saturate().is_some() {
+                of.set_saturate(
+                    lerp_f32(ff.saturate().unwrap_or(1.0), tf.saturate().unwrap_or(1.0), e)
+                        .max(0.0),
+                );
+            }
+            if ff.grayscale().is_some() || tf.grayscale().is_some() {
+                of.set_grayscale(
+                    lerp_f32(ff.grayscale().unwrap_or(0.0), tf.grayscale().unwrap_or(0.0), e)
+                        .clamp(0.0, 1.0),
+                );
+            }
+            if ff.sepia().is_some() || tf.sepia().is_some() {
+                of.set_sepia(
+                    lerp_f32(ff.sepia().unwrap_or(0.0), tf.sepia().unwrap_or(0.0), e)
+                        .clamp(0.0, 1.0),
+                );
+            }
+            if ff.invert().is_some() || tf.invert().is_some() {
+                of.set_invert(
+                    lerp_f32(ff.invert().unwrap_or(0.0), tf.invert().unwrap_or(0.0), e)
+                        .clamp(0.0, 1.0),
+                );
+            }
+            if ff.hue_rotate().is_some() || tf.hue_rotate().is_some() {
+                of.set_hue_rotate(lerp_f32(
+                    ff.hue_rotate().unwrap_or(0.0),
+                    tf.hue_rotate().unwrap_or(0.0),
+                    e,
+                ));
+            }
+            if ff.backdrop_blur().is_some() || tf.backdrop_blur().is_some() {
+                of.set_backdrop_blur(
+                    lerp_f32(
+                        ff.backdrop_blur().unwrap_or(0.0),
+                        tf.backdrop_blur().unwrap_or(0.0),
+                        e,
+                    )
+                    .max(0.0),
+                );
+            }
+            if ff.backdrop_brightness().is_some() || tf.backdrop_brightness().is_some() {
+                of.set_backdrop_brightness(
+                    lerp_f32(
+                        ff.backdrop_brightness().unwrap_or(1.0),
+                        tf.backdrop_brightness().unwrap_or(1.0),
+                        e,
+                    )
+                    .max(0.0),
+                );
+            }
+            if ff.backdrop_contrast().is_some() || tf.backdrop_contrast().is_some() {
+                of.set_backdrop_contrast(
+                    lerp_f32(
+                        ff.backdrop_contrast().unwrap_or(1.0),
+                        tf.backdrop_contrast().unwrap_or(1.0),
+                        e,
+                    )
+                    .max(0.0),
+                );
+            }
+            if ff.backdrop_saturate().is_some() || tf.backdrop_saturate().is_some() {
+                of.set_backdrop_saturate(
+                    lerp_f32(
+                        ff.backdrop_saturate().unwrap_or(1.0),
+                        tf.backdrop_saturate().unwrap_or(1.0),
+                        e,
+                    )
+                    .max(0.0),
+                );
+            }
+            if ff.backdrop_grayscale().is_some() || tf.backdrop_grayscale().is_some() {
+                of.set_backdrop_grayscale(
+                    lerp_f32(
+                        ff.backdrop_grayscale().unwrap_or(0.0),
+                        tf.backdrop_grayscale().unwrap_or(0.0),
+                        e,
+                    )
+                    .clamp(0.0, 1.0),
+                );
+            }
+            if ff.backdrop_sepia().is_some() || tf.backdrop_sepia().is_some() {
+                of.set_backdrop_sepia(
+                    lerp_f32(
+                        ff.backdrop_sepia().unwrap_or(0.0),
+                        tf.backdrop_sepia().unwrap_or(0.0),
+                        e,
+                    )
+                    .clamp(0.0, 1.0),
+                );
+            }
+            if ff.backdrop_invert().is_some() || tf.backdrop_invert().is_some() {
+                of.set_backdrop_invert(
+                    lerp_f32(
+                        ff.backdrop_invert().unwrap_or(0.0),
+                        tf.backdrop_invert().unwrap_or(0.0),
+                        e,
+                    )
+                    .clamp(0.0, 1.0),
+                );
+            }
+            if ff.backdrop_hue_rotate().is_some() || tf.backdrop_hue_rotate().is_some() {
+                of.set_backdrop_hue_rotate(lerp_f32(
+                    ff.backdrop_hue_rotate().unwrap_or(0.0),
+                    tf.backdrop_hue_rotate().unwrap_or(0.0),
+                    e,
+                ));
+            }
+            if ff.backdrop_opacity().is_some() || tf.backdrop_opacity().is_some() {
+                of.set_backdrop_opacity(
+                    lerp_f32(
+                        ff.backdrop_opacity().unwrap_or(1.0),
+                        tf.backdrop_opacity().unwrap_or(1.0),
+                        e,
+                    )
+                    .clamp(0.0, 1.0),
+                );
             }
         }
     }
@@ -720,10 +1154,12 @@ pub fn interpolate_styles<'a, 'b>(
             out.hot.height = Some(IssLength::Px(lerp_f32(a, b, e).max(0.0)));
         }
         if from_ref.has_border_radius() || to_ref.has_border_radius() {
-            let fr = from_ref.resolved_border_radius();
-            let tr = to_ref.resolved_border_radius();
-            for i in 0..4 {
-                out.hot.border_radius[i] = OptF32::some(lerp_f32(fr[i], tr[i], e).max(0.0));
+            let interp = from_ref
+                .authored_border_radius()
+                .interpolate(to_ref.authored_border_radius(), e)
+                .as_authored_raw();
+            for (dst, &val) in out.hot.border_radius.iter_mut().zip(&interp) {
+                *dst = OptF32::some(val);
             }
         }
         if from_ref.has_any_border_width_set() || to_ref.has_any_border_width_set() {
@@ -751,6 +1187,8 @@ pub fn interpolate_styles<'a, 'b>(
         }
     }
 
+    out.decls.retain_base_ops(|_| false);
+    out.decls.set_has_unbacked_snapshot(true);
     out.recompute_features();
     out
 }

@@ -10,11 +10,10 @@ use iced::advanced::Widget;
 use iced::border::Border;
 use iced::font::Font;
 use iced::widget::image as widget_image;
-use iced::{mouse, Background, Color, Rectangle, Shadow, Size};
+use iced::{mouse, Background, Color, Rectangle, Shadow};
 
 use iss_core::{
-    BorderStyle, ColdEffects, ColdFilters, ColdTransforms, MixBlendMode, OutlineColor,
-    OutlineStyle, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    BorderStyle, ColdEffects, ColdFilters, ColdTransforms, MixBlendMode, ResolvedCorners,
 };
 
 use crate::decorators::{
@@ -31,6 +30,212 @@ use super::{
     scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend,
     AbsPseudos, InflowPseudos, IssBox, IssBoxConfig,
 };
+
+#[cfg(feature = "wgpu")]
+#[inline]
+fn subtree_has_backdrop_or_hazard(tree: &Tree) -> bool {
+    let f = super::read_subtree_flags(tree);
+    f.has_backdrop_or_blend() || f.has_single_pass_hazard()
+}
+
+/// Returns `true` only when a backdrop group's child subtree is provably safe for `single_pass`
+/// promotion back to `main_renderer`:
+/// - One or more pairwise non-overlapping `backdrop-filter` descendants (never overlapping glass
+///   and never an intervening painted sibling overlapping a later glass card),
+/// - Zero static or conditional `mix-blend-*`, `isolate`, non-zero `z-index`, or pseudo-element layers,
+/// - Zero clipped `IssBox` or unknown/native widget (`Scrollable`, `Container::clip`, `PaneGrid`,
+///   etc.) wrapping a backdrop/blend/hazardous-selector descendant.
+#[cfg(feature = "wgpu")]
+#[inline]
+fn rect_avoids_rounded_corners(rect: Rectangle, bounds: Rectangle, radii: ResolvedCorners) -> bool {
+    if rect.x < bounds.x - 0.5
+        || rect.y < bounds.y - 0.5
+        || (rect.x + rect.width) > (bounds.x + bounds.width) + 0.5
+        || (rect.y + rect.height) > (bounds.y + bounds.height) + 0.5
+    {
+        return false;
+    }
+    let [tl, tr, br, bl] = radii.to_array();
+    if tl > 0.5 && rect.x < bounds.x + tl && rect.y < bounds.y + tl {
+        return false;
+    }
+    if tr > 0.5
+        && (rect.x + rect.width) > (bounds.x + bounds.width - tr)
+        && rect.y < bounds.y + tr
+    {
+        return false;
+    }
+    if br > 0.5
+        && (rect.x + rect.width) > (bounds.x + bounds.width - br)
+        && (rect.y + rect.height) > (bounds.y + bounds.height - br)
+    {
+        return false;
+    }
+    if bl > 0.5
+        && rect.x < bounds.x + bl
+        && (rect.y + rect.height) > (bounds.y + bounds.height - bl)
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(feature = "wgpu")]
+fn subtree_safe_for_single_pass_backdrop(
+    tree: &Tree,
+    child_layout: Option<Layout<'_>>,
+    clip_bounds: Rectangle,
+    clip_radii: Option<ResolvedCorners>,
+) -> bool {
+    fn walk(
+        node: &Tree,
+        layout: Option<Layout<'_>>,
+        glass_rects: &mut Vec<Rectangle>,
+        post_glass_painted: &mut Vec<Rectangle>,
+        clip_bounds: Rectangle,
+        clip_radii: Option<ResolvedCorners>,
+    ) -> bool {
+        if let Some(st) = downcast_box_tree_state(node) {
+            let meta = st.meta;
+            let has_hazard = st
+                .selector
+                .as_deref()
+                .is_some_and(|sel| sel.has_single_pass_hazard);
+            if meta.has_mix_blend
+                || meta.isolated
+                || has_hazard
+                || (meta.z_explicit && meta.z_index != 0)
+                || node.children.len() > 1
+            {
+                return false;
+            }
+            let surface_l = layout.and_then(|l| l.children().next());
+            let inner_l = surface_l.and_then(|sl| sl.children().next());
+            if meta.has_backdrop_filter {
+                if let Some(l) = surface_l.or(layout) {
+                    let b = l.bounds();
+                    if glass_rects.iter().any(|r| r.intersects(&b))
+                        || post_glass_painted.iter().any(|p| p.intersects(&b))
+                    {
+                        return false;
+                    }
+                    if let Some(cr) = clip_radii {
+                        if !rect_avoids_rounded_corners(b, clip_bounds, cr) {
+                            return false;
+                        }
+                    }
+                    glass_rects.push(b);
+                } else if !glass_rects.is_empty() || clip_radii.is_some() {
+                    return false;
+                } else {
+                    glass_rects.push(Rectangle::with_size(iced::Size::ZERO));
+                }
+            } else {
+                if meta.is_clipped && subtree_has_backdrop_or_hazard(node) {
+                    return false;
+                }
+                if !glass_rects.is_empty()
+                    && !super::read_subtree_flags(node).has_backdrop_filter()
+                {
+                    if let Some(l) = surface_l.or(layout) {
+                        let b = l.bounds();
+                        if let Some(cr) = clip_radii {
+                            if !rect_avoids_rounded_corners(b, clip_bounds, cr) {
+                                return false;
+                            }
+                        }
+                        post_glass_painted.push(b);
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            return match node.children.first() {
+                Some(c) => walk(
+                    c,
+                    inner_l,
+                    glass_rects,
+                    post_glass_painted,
+                    clip_bounds,
+                    clip_radii,
+                ),
+                None => true,
+            };
+        }
+
+        if node.tag
+            == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
+        {
+            return match node.children.first() {
+                Some(c) => walk(
+                    c,
+                    layout,
+                    glass_rects,
+                    post_glass_painted,
+                    clip_bounds,
+                    clip_radii,
+                ),
+                None => true,
+            };
+        }
+
+        if crate::decorators::is_stack_tree(node) || crate::flex_grid::is_flex_grid_tree(node) {
+            if let Some(l) = layout {
+                if l.children().len() == node.children.len() {
+                    return node.children.iter().zip(l.children()).all(|(c, cl)| {
+                        walk(
+                            c,
+                            Some(cl),
+                            glass_rects,
+                            post_glass_painted,
+                            clip_bounds,
+                            clip_radii,
+                        )
+                    });
+                }
+            }
+            return node.children.iter().all(|c| {
+                walk(
+                    c,
+                    None,
+                    glass_rects,
+                    post_glass_painted,
+                    clip_bounds,
+                    clip_radii,
+                )
+            });
+        }
+
+        if subtree_has_backdrop_or_hazard(node) {
+            return false;
+        }
+        if !glass_rects.is_empty() {
+            if let Some(l) = layout {
+                let b = l.bounds();
+                if let Some(cr) = clip_radii {
+                    if !rect_avoids_rounded_corners(b, clip_bounds, cr) {
+                        return false;
+                    }
+                }
+                post_glass_painted.push(b);
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
+    let mut glass_rects = Vec::new();
+    let mut post_glass_painted = Vec::new();
+    walk(
+        tree,
+        child_layout,
+        &mut glass_rects,
+        &mut post_glass_painted,
+        clip_bounds,
+        clip_radii,
+    ) && !glass_rects.is_empty()
+}
 
 #[cfg(feature = "wgpu")]
 #[inline]
@@ -61,7 +266,6 @@ fn compute_subtree_cache_key<Renderer>(
     inflow: Option<&InflowPseudos>,
     surface_layout: Layout<'_>,
     root_bounds: Rectangle,
-    hovered_state: Option<&iss_core::StateStyle>,
     cursor: mouse::Cursor,
     viewport: &Rectangle,
     style: &renderer::Style,
@@ -79,7 +283,6 @@ where
         inflow,
         surface_layout,
         root_bounds,
-        hovered_state,
         cursor,
         viewport,
         style,
@@ -99,7 +302,6 @@ fn compute_subtree_cache_key_impl<Renderer>(
     inflow: Option<&InflowPseudos>,
     surface_layout: Layout<'_>,
     root_bounds: Rectangle,
-    hovered_state: Option<&iss_core::StateStyle>,
     cursor: mouse::Cursor,
     viewport: &Rectangle,
     style: &renderer::Style,
@@ -112,10 +314,7 @@ fn compute_subtree_cache_key_impl<Renderer>(
 where
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
-    if hovered_state.is_some()
-        || inflow.is_some_and(|p| !p.is_empty())
-        || tree.children.len() > 1
-    {
+    if inflow.is_some_and(|p| !p.is_empty()) || tree.children.len() > 1 {
         return None;
     }
     let root_st = downcast_box_tree_state(tree)?;
@@ -130,18 +329,39 @@ where
     h = cache_mix(h, u64::from(root_bounds.height.round().to_bits()));
     h = cache_mix(h, u64::from(crate::selector_ctx::is_current_forced_colors()));
     h = cache_mix(h, u64::from(crate::selector_ctx::is_current_direction_rtl()));
+    h = cache_mix(h, u64::from(crate::selector_ctx::current_effective_dark()));
+    h = cache_mix(h, crate::theme_scope::current_theme_stack_hash());
+    h = cache_mix(
+        h,
+        crate::selector_ctx::compute_resolve_env_key(
+            0,
+            iss_core::NodeStateFlags::NONE,
+            &[],
+            iss_core::NodeStateFlags::NONE,
+            &[],
+            false,
+            0,
+            None,
+            None,
+        ),
+    );
     h = cache_mix(
         h,
         u64::from(crate::effects::current_inherited_fallback_opacity().to_bits()),
     );
-    h = cache_mix(
-        h,
-        u64::from(root_st.live_hover)
-            | (u64::from(root_st.live_pressed) << 1)
-            | (u64::from(root_st.live_focused) << 2)
+    if let Some(sel) = root_st.selector.as_deref() {
+        let mut bits = (u64::from(root_st.live_focused) << 2)
             | (u64::from(root_st.live_focus_visible) << 3)
-            | (u64::from(root_st.live_focus_within) << 4),
-    );
+            | (u64::from(root_st.live_focus_within) << 4);
+        if sel.hover_sensitive
+            || sel.markers.has_any_group()
+            || sel.markers.has_any_peer()
+            || root_st.subtree_flags.has_in_hover_desc()
+        {
+            bits |= u64::from(root_st.live_hover) | (u64::from(root_st.live_pressed) << 1);
+        }
+        h = cache_mix(h, bits);
+    }
 
     let mut has_opaque_native = false;
     let mut has_theme_dep = root_st.selector.is_some();
@@ -192,23 +412,45 @@ where
             *h = cache_mix(*h, u64::from((b.y - origin_y).round().to_bits()));
             *h = cache_mix(*h, u64::from(b.width.round().to_bits()));
             *h = cache_mix(*h, u64::from(b.height.round().to_bits()));
+            let hover_sensitive = st.selector.as_deref().is_some_and(|sel| {
+                sel.hover_sensitive
+                    || sel.markers.has_any_group()
+                    || sel.markers.has_any_peer()
+            }) || st.subtree_flags.has_in_hover_desc()
+                || crate::selector_ctx::has_active_inherited_hover_ops();
             if st.selector.is_some() {
                 *has_theme_dep = true;
             }
-            let over_box = b
-                .intersection(viewport)
-                .is_some_and(|hit| cursor.is_over(hit));
             *h = cache_mix(*h, 0xB001);
-            *h = cache_mix(*h, st.visual_hash);
-            *h = cache_mix(
-                *h,
-                u64::from(st.live_hover)
-                    | (u64::from(st.live_pressed) << 1)
-                    | (u64::from(st.live_focused) << 2)
-                    | (u64::from(st.live_focus_visible) << 3)
-                    | (u64::from(st.live_focus_within) << 4)
-                    | (u64::from(over_box) << 5),
-            );
+            let live_vhash = st
+                .resolve_cache
+                .borrow()
+                .as_ref()
+                .map_or(st.visual_hash, |c| c.visual_hash);
+            *h = cache_mix(*h, live_vhash);
+            if hover_sensitive {
+                let over_box = b
+                    .intersection(viewport)
+                    .is_some_and(|hit| cursor.is_over(hit));
+                *h = cache_mix(
+                    *h,
+                    u64::from(st.live_hover)
+                        | (u64::from(st.live_pressed) << 1)
+                        | (u64::from(st.live_focused) << 2)
+                        | (u64::from(st.live_focus_visible) << 3)
+                        | (u64::from(st.live_focus_within) << 4)
+                        | (u64::from(over_box) << 5),
+                );
+            } else if st.selector.is_some() {
+                *h = cache_mix(
+                    *h,
+                    u64::from(st.live_hover)
+                        | (u64::from(st.live_pressed) << 1)
+                        | (u64::from(st.live_focused) << 2)
+                        | (u64::from(st.live_focus_visible) << 3)
+                        | (u64::from(st.live_focus_within) << 4),
+                );
+            }
             if let Some(surface_layout) = layout.children().next() {
                 if let (Some(ct), Some(cl)) =
                     (tree.children.first(), surface_layout.children().next())
@@ -336,13 +578,102 @@ where
             return true;
         }
 
-        if tree.tag == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
-            || crate::theme_scope::is_backdrop_host_tree(tree)
+        if tree.tag
+            == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
+        {
+            let scope_st = tree
+                .state
+                .downcast_ref::<crate::theme_scope::IssTransparentScopeState>();
+            let theme_code: u64 = match scope_st.theme_dark {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            let dir_code: u64 = match scope_st.dir_rtl {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            if scope_st.theme_dark.is_some() || scope_st.has_override {
+                *has_theme_dep = true;
+            }
+            if scope_st.has_override {
+                *has_opaque_native = true;
+            }
+            *h = cache_mix(*h, 0x5C09);
+            *h = cache_mix(*h, theme_code | (dir_code << 2) | (u64::from(scope_st.has_override) << 4));
+            *h = cache_mix(*h, scope_st.scope_hash);
+            *h = cache_mix(*h, tree.children.len() as u64);
+            for (ct, cl) in tree.children.iter().zip(layout.children()) {
+                if !walk_desc::<R>(
+                    ct,
+                    cl,
+                    origin_x,
+                    origin_y,
+                    cursor,
+                    viewport,
+                    root_pressed,
+                    skip_backdrop_filter_descendants,
+                    h,
+                    has_opaque_native,
+                    has_theme_dep,
+                    has_text_desc,
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        if tree.tag
+            == iced::advanced::widget::tree::Tag::of::<crate::selector_box::IssInertSpaceTag>()
+        {
+            *h = cache_mix(*h, 0x59AC);
+            return true;
+        }
+
+        if tree.tag
+            == iced::advanced::widget::tree::Tag::of::<crate::selector_ctx::IssNativeStyleHint>()
+        {
+            let hint = tree
+                .state
+                .downcast_ref::<crate::selector_ctx::IssNativeStyleHint>();
+            *h = cache_mix(*h, 0x4C04);
+            *h = cache_mix(*h, hint.visual_hash());
+            *h = cache_mix(*h, tree.children.len() as u64);
+            if let (Some(ct), Some(cl)) = (tree.children.first(), layout.children().next()) {
+                return walk_desc::<R>(
+                    ct,
+                    cl,
+                    origin_x,
+                    origin_y,
+                    cursor,
+                    viewport,
+                    root_pressed,
+                    skip_backdrop_filter_descendants,
+                    h,
+                    has_opaque_native,
+                    has_theme_dep,
+                    has_text_desc,
+                );
+            }
+            return true;
+        }
+
+        if crate::theme_scope::is_backdrop_host_tree(tree)
             || crate::decorators::is_stack_tree(tree)
             || crate::flex_grid::is_flex_grid_tree(tree)
-            || tree.tag == iced::advanced::widget::tree::Tag::stateless()
         {
             *h = cache_mix(*h, 0xC047);
+            if crate::flex_grid::is_flex_grid_tree(tree) {
+                let div_hash = crate::flex_grid::flex_grid_divider_hash(tree);
+                let surf_hash = crate::flex_grid::flex_grid_surface_hash(tree);
+                *h = cache_mix(*h, div_hash);
+                *h = cache_mix(*h, surf_hash);
+                if div_hash != 0 || surf_hash != 0 {
+                    *has_text_desc = true;
+                }
+            }
             *h = cache_mix(*h, tree.children.len() as u64);
             for (ct, cl) in tree.children.iter().zip(layout.children()) {
                 if !walk_desc::<R>(
@@ -511,20 +842,14 @@ where
         hit_viewport: &Rectangle,
         viewport: &Rectangle,
     ) {
+        #[cfg(not(feature = "wgpu"))]
+        let _ = hit_viewport;
         let raw_bounds = surface_layout.bounds();
-        let hit_bounds = raw_bounds
-            .intersection(hit_viewport)
-            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-        let hovered_state = cfg.hover_state().filter(|_| eff_cursor.is_over(hit_bounds));
-        let eff_opacity = hovered_state
-            .and_then(|hs| hs.opacity)
-            .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0));
+        let eff_opacity = cfg.opacity.clamp(0.0, 1.0);
         if eff_opacity <= 0.001 {
             return;
         }
         let snap_for_outline_or_styled_border = cfg.outline.is_some()
-            || hovered_state
-                .is_some_and(|hs| hs.outline_width.is_some() || hs.outline_style.is_some())
             || matches!(
                 cfg.border_style,
                 BorderStyle::Dashed | BorderStyle::Dotted | BorderStyle::Double
@@ -580,9 +905,7 @@ where
             None => bounds,
         };
 
-        let eff_opacity_top = hovered_state
-            .and_then(|hs| hs.opacity)
-            .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0));
+        let eff_opacity_top = cfg.opacity.clamp(0.0, 1.0);
         if eff_opacity_top <= 1e-4 {
             return;
         }
@@ -633,7 +956,6 @@ where
                         inflow,
                         surface_layout,
                         bounds,
-                        hovered_state,
                         eff_cursor,
                         hit_viewport,
                         style,
@@ -653,7 +975,6 @@ where
                         style,
                         surface_layout,
                         bounds,
-                        hovered_state,
                         eff_cursor,
                         zvp,
                         opacity_folded,
@@ -672,7 +993,6 @@ where
                 style,
                 surface_layout,
                 bounds,
-                hovered_state,
                 eff_cursor,
                 vp,
                 opacity_folded,
@@ -689,7 +1009,6 @@ where
                     inflow,
                     surface_layout,
                     bounds,
-                    hovered_state,
                     eff_cursor,
                     hit_viewport,
                     style,
@@ -704,6 +1023,7 @@ where
             } else {
                 1.0
             };
+            let capture_pad = cfg.transform_capture_pad();
             if crate::transforms::draw_subtree_with_transform(
                 renderer,
                 eff_bounds,
@@ -711,6 +1031,7 @@ where
                 cfg.transform_arbitrary(),
                 viewport,
                 transform_op,
+                capture_pad,
                 |r, vp| draw_with_zoom_and_effects(r, vp, fold_opacity_in_transform),
             ) {
                 return;
@@ -731,7 +1052,6 @@ where
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
-        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         opacity_folded: bool,
@@ -753,7 +1073,6 @@ where
                     style,
                     surface_layout,
                     bounds,
-                    hovered_state,
                     cursor,
                     vp,
                     opacity_folded,
@@ -772,7 +1091,6 @@ where
             style,
             surface_layout,
             bounds,
-            hovered_state,
             cursor,
             viewport,
             opacity_folded,
@@ -790,7 +1108,6 @@ where
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
-        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         opacity_folded: bool,
@@ -798,19 +1115,15 @@ where
         let eff_opacity = if opacity_folded {
             1.0
         } else {
-            hovered_state
-                .and_then(|hs| hs.opacity)
-                .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0))
+            cfg.opacity.clamp(0.0, 1.0)
         };
         // CSS `opacity: 0` hides the entire subtree on ALL backends (both `tiny-skia` and `wgpu`)
         // without allocating an offscreen surface.
         if eff_opacity <= 1e-4 {
             return;
         }
-        let eff_border_radius =
-            hovered_state.map_or(cfg.border_radius, |hs| hs.resolve_border_radius(cfg.border_radius));
-        let eff_border_widths =
-            hovered_state.map_or(cfg.border_widths, |hs| hs.resolve_border_widths(cfg.border_widths));
+        let eff_border_radius = cfg.border_radius.resolve(bounds.width, bounds.height);
+        let eff_border_widths = cfg.border_widths;
         let has_mask = cfg
             .cold_effects
             .as_ref()
@@ -840,11 +1153,7 @@ where
 
         if has_element_filter {
             let filters = cfg.cold_filters.as_ref().expect("checked");
-            let current_color = hovered_state
-                .and_then(|hs| hs.text_color)
-                .map(crate::to_iced_color)
-                .or(cfg.text_color)
-                .unwrap_or(style.text_color);
+            let current_color = cfg.text_color.unwrap_or(style.text_color);
             #[cfg(feature = "wgpu")]
             let _cache_guard = crate::gpu::is_wgpu_renderer(renderer).then(|| {
                 crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
@@ -853,7 +1162,6 @@ where
                     inflow,
                     surface_layout,
                     bounds,
-                    hovered_state,
                     cursor,
                     viewport,
                     style,
@@ -863,7 +1171,15 @@ where
                     3,
                 ))
             });
-            if crate::filters::draw_subtree_with_filters(
+            let extra_outer_pad = crate::effects::decorations_outer_bleed_pad(
+                cfg.shadow_preset,
+                cfg.shadow,
+                cfg.ring_width,
+                cfg.ring_inset,
+                cfg.outline,
+                cfg.cold_effects.as_ref(),
+            );
+            if crate::filters::draw_subtree_with_filters_with_pad(
                 renderer,
                 bounds,
                 eff_border_widths,
@@ -874,6 +1190,7 @@ where
                 cfg.cold_effects.as_ref(),
                 filters,
                 viewport,
+                extra_outer_pad,
                 |r, vp| {
                     self.draw_surface_maybe_backdrop(
                         cfg,
@@ -884,7 +1201,6 @@ where
                         style,
                         surface_layout,
                         bounds,
-                        hovered_state,
                         cursor,
                         vp,
                         1.0,
@@ -904,7 +1220,6 @@ where
                     inflow,
                     surface_layout,
                     bounds,
-                    hovered_state,
                     cursor,
                     viewport,
                     style,
@@ -914,7 +1229,15 @@ where
                     4,
                 ))
             });
-            if crate::effects::draw_subtree_with_opacity_and_mask(
+            let extra_outer_pad = crate::effects::decorations_outer_bleed_pad(
+                cfg.shadow_preset,
+                cfg.shadow,
+                cfg.ring_width,
+                cfg.ring_inset,
+                cfg.outline,
+                cfg.cold_effects.as_ref(),
+            );
+            if crate::effects::draw_subtree_with_opacity_and_mask_with_pad(
                 renderer,
                 bounds,
                 eff_border_widths,
@@ -923,6 +1246,7 @@ where
                 eff_opacity,
                 cfg.cold_effects.as_ref(),
                 viewport,
+                extra_outer_pad,
                 |r, vp| {
                     self.draw_surface_maybe_backdrop(
                         cfg,
@@ -933,7 +1257,6 @@ where
                         style,
                         surface_layout,
                         bounds,
-                        hovered_state,
                         cursor,
                         vp,
                         1.0,
@@ -966,7 +1289,6 @@ where
             style,
             surface_layout,
             bounds,
-            hovered_state,
             cursor,
             viewport,
             fallback_opacity,
@@ -986,7 +1308,6 @@ where
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
-        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
@@ -1007,7 +1328,8 @@ where
 
         if starts_backdrop {
             let clip_radii = if cfg.clip_rounded {
-                Some(clamp_radii_to_clip_stack(bounds, cfg.border_radius))
+                let resolved_r = cfg.border_radius.resolve(bounds.width, bounds.height);
+                Some(clamp_radii_to_clip_stack(bounds, resolved_r))
             } else {
                 None
             };
@@ -1016,14 +1338,26 @@ where
                 && !crate::effects::has_active_backdrop()
             {
                 let has_mix = subtree_needs_mix_blend(child_tree);
-                let full_k = if has_mix {
+                let can_single_pass = !has_mix
+                    && inflow.is_none_or(|p| p.is_empty())
+                    && tree.children.len() == 1
+                    && !cfg
+                        .cold_filters
+                        .as_ref()
+                        .is_some_and(ColdFilters::has_active_backdrop_filter)
+                    && subtree_safe_for_single_pass_backdrop(
+                        child_tree,
+                        surface_layout.children().next(),
+                        bounds,
+                        clip_radii,
+                    );
+                let full_k = if !can_single_pass {
                     compute_subtree_cache_key::<Renderer>(
                         cfg,
                         tree,
                         inflow,
                         surface_layout,
                         bounds,
-                        hovered_state,
                         cursor,
                         viewport,
                         style,
@@ -1035,29 +1369,30 @@ where
                 } else {
                     None
                 };
-                let pre_glass_k = (!has_mix).then(|| {
-                    compute_subtree_cache_key_impl::<Renderer>(
-                        cfg,
-                        tree,
-                        inflow,
-                        surface_layout,
-                        bounds,
-                        hovered_state,
-                        cursor,
-                        viewport,
-                        style,
-                        true,
-                        true,
-                        true,
-                        7,
-                        true,
-                    )
-                }).flatten();
+                let pre_glass_k = can_single_pass
+                    .then(|| {
+                        compute_subtree_cache_key_impl::<Renderer>(
+                            cfg,
+                            tree,
+                            inflow,
+                            surface_layout,
+                            bounds,
+                            cursor,
+                            viewport,
+                            style,
+                            true,
+                            true,
+                            true,
+                            7,
+                            true,
+                        )
+                    })
+                    .flatten();
                 (
                     Some(crate::gpu::CaptureCacheKeyGuard::enter(full_k)),
                     Some(crate::gpu::BackdropPreGlassKeyGuard::enter(
                         pre_glass_k,
-                        !has_mix,
+                        can_single_pass,
                     )),
                 )
             } else {
@@ -1078,7 +1413,6 @@ where
                         style,
                         surface_layout,
                         bounds,
-                        hovered_state,
                         cursor,
                         vp,
                         fallback_opacity,
@@ -1100,7 +1434,6 @@ where
             style,
             surface_layout,
             bounds,
-            hovered_state,
             cursor,
             viewport,
             fallback_opacity,
@@ -1120,17 +1453,13 @@ where
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
-        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
         own_fallback: f32,
         flushed_backdrop: bool,
     ) {
-        let explicit_text_color = hovered_state
-            .and_then(|hs| hs.text_color)
-            .map(crate::to_iced_color)
-            .or(cfg.text_color);
+        let explicit_text_color = cfg.text_color;
         let resolved_text_color = explicit_text_color.unwrap_or(style.text_color);
         let child_style = renderer::Style {
             text_color: match explicit_text_color {
@@ -1161,8 +1490,7 @@ where
         } else {
             bounds
         };
-        let raw_radius = hovered_state
-            .map_or(cfg.border_radius, |hs| hs.resolve_border_radius(cfg.border_radius));
+        let raw_radius = cfg.border_radius.resolve(bounds.width, bounds.height);
         let eff_radius = clamp_radii_to_clip_stack(bounds, raw_radius);
 
         // Only push a dedicated compositing layer when `draw_backdrop_filter` actually emitted a
@@ -1181,6 +1509,8 @@ where
             false
         };
         if drew_backdrop {
+            #[cfg(feature = "wgpu")]
+            let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
             renderer.with_layer(*viewport, |renderer| {
                 self.draw_surface_raw_body(
                     cfg,
@@ -1190,7 +1520,6 @@ where
                     theme,
                     &child_style,
                     resolved_text_color,
-                    hovered_state,
                     surface_layout,
                     bounds,
                     raw_radius,
@@ -1200,6 +1529,12 @@ where
                     fallback_opacity,
                 );
             });
+            #[cfg(feature = "tiny-skia")]
+            if crate::effects::has_active_backdrop()
+                && crate::effects::downcast_skia_mut(renderer).is_some()
+            {
+                crate::effects::flush_active_backdrop(renderer);
+            }
         } else {
             self.draw_surface_raw_body(
                 cfg,
@@ -1209,7 +1544,6 @@ where
                 theme,
                 &child_style,
                 resolved_text_color,
-                hovered_state,
                 surface_layout,
                 bounds,
                 raw_radius,
@@ -1231,11 +1565,10 @@ where
         theme: &Theme,
         child_style: &renderer::Style,
         resolved_text_color: Color,
-        hovered_state: Option<&iss_core::StateStyle>,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
-        raw_radius: [f32; 4],
-        eff_radius: [f32; 4],
+        raw_radius: ResolvedCorners,
+        eff_radius: ResolvedCorners,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
@@ -1247,6 +1580,18 @@ where
         let Some(content_layout) = s_children.next() else {
             return;
         };
+        if cfg.is_contents {
+            self.content.as_widget().draw(
+                child_tree,
+                renderer,
+                theme,
+                child_style,
+                content_layout,
+                cursor,
+                viewport,
+            );
+            return;
+        }
         let before_inflow_layout = s_children.next();
         let after_inflow_layout = s_children.next();
 
@@ -1262,8 +1607,7 @@ where
         } else {
             resolved_text_color
         };
-        let eff_border_widths = hovered_state
-            .map_or(cfg.border_widths, |hs| hs.resolve_border_widths(cfg.border_widths));
+        let eff_border_widths = cfg.border_widths;
         let [bt, br, bb, bl] = eff_border_widths;
         let inner_bounds = Rectangle {
             x: bounds.x + bl,
@@ -1271,21 +1615,14 @@ where
             width: (bounds.width - bl - br).max(0.0),
             height: (bounds.height - bt - bb).max(0.0),
         };
-        let inner_radius = [
-            (eff_radius[0] - bt.max(bl)).max(0.0),
-            (eff_radius[1] - bt.max(br)).max(0.0),
-            (eff_radius[2] - bb.max(br)).max(0.0),
-            (eff_radius[3] - bb.max(bl)).max(0.0),
-        ];
+        let inner_radius = eff_radius.inset_edges(bt, br, bb, bl);
 
         // Custom / colored / multi-layer outer box shadows via `effects.rs`.
         // Per W3C Forced Colors Mode Level 1, `box-shadow` is forced to `none` unless opted out.
         let eff_shadow_preset = if forced_pal.is_some() {
             None
         } else {
-            hovered_state
-                .and_then(|hs| hs.shadow)
-                .or(cfg.shadow_preset)
+            cfg.shadow_preset
         };
         let custom_outer = forced_pal.is_none()
             && crate::effects::needs_custom_outer_shadow(
@@ -1305,8 +1642,6 @@ where
         }
         let quad_shadow = if forced_pal.is_some() || custom_outer {
             Shadow::default()
-        } else if let Some(hs_sh) = hovered_state.and_then(|hs| hs.shadow) {
-            crate::to_iced_shadow(hs_sh, Some(fallback_opacity))
         } else {
             Shadow {
                 color: scale_color_alpha(cfg.shadow.color, fallback_opacity),
@@ -1314,10 +1649,9 @@ where
             }
         };
         let has_shadow = quad_shadow.color.a > 0.0;
-        let raw_bg_color = hovered_state
-            .and_then(|hs| hs.bg)
-            .map(crate::to_iced_color)
-            .or(cfg.background)
+        let raw_bg_color = cfg
+            .background
+            .or_else(|| cfg.bg_is_current.then_some(resolved_text_color))
             .map(|c| scale_color_alpha(c, fallback_opacity));
         let bg_color = match (forced_pal, raw_bg_color) {
             (Some(pal), Some(c)) if c.a > 0.001 => {
@@ -1333,21 +1667,12 @@ where
             }
             (_, c) => c,
         };
-        let mut border_colors = match hovered_state.and_then(|hs| hs.border_color) {
-            Some(hc) => [scale_color_alpha(crate::to_iced_color(hc), fallback_opacity); 4],
-            None => {
-                if cfg.border_widths.iter().any(|&w| w > 0.0) {
-                    cfg.border_colors
-                        .map(|c| scale_color_alpha(c, fallback_opacity))
-                } else if eff_border_widths.iter().any(|&w| w > 0.0) {
-                    [scale_color_alpha(
-                        crate::to_iced_color(DEFAULT_BORDER_COLOR),
-                        fallback_opacity,
-                    ); 4]
-                } else {
-                    [Color::TRANSPARENT; 4]
-                }
-            }
+        let mut border_colors = if eff_border_widths.iter().any(|&w| w > 0.0) {
+            cfg.border_colors.map(|opt| {
+                scale_color_alpha(opt.unwrap_or(resolved_text_color), fallback_opacity)
+            })
+        } else {
+            [Color::TRANSPARENT; 4]
         };
         if let Some(pal) = forced_pal {
             let sys_border = scale_color_alpha(pal.canvas_text, fallback_opacity);
@@ -1365,22 +1690,13 @@ where
                 .and_then(ColdEffects::bg_blend_mode)
         };
 
-        let eff_ring_width = hovered_state
-            .and_then(|hs| hs.ring_width)
-            .unwrap_or(cfg.ring_width);
+        let eff_ring_width = cfg.ring_width;
         let eff_ring_color = if let Some(pal) = forced_pal {
             pal.highlight
+        } else if cfg.ring_width > 0.0 {
+            cfg.ring_color.unwrap_or(resolved_text_color)
         } else {
-            hovered_state
-                .and_then(|hs| hs.ring_color)
-                .map(crate::to_iced_color)
-                .unwrap_or_else(|| {
-                    if cfg.ring_width > 0.0 {
-                        cfg.ring_color
-                    } else {
-                        crate::to_iced_color(DEFAULT_RING_COLOR)
-                    }
-                })
+            resolved_text_color
         };
 
         let inset_layers = if forced_pal.is_some() {
@@ -1489,14 +1805,14 @@ where
         if !cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
             let expanded = bounds.expand(eff_ring_width);
             let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-            let outer_r = raw_radius.map(|r| {
+            let outer_r = ResolvedCorners::from_px(raw_radius.to_array().map(|r| {
                 let eff = r.min(max_r);
                 if eff > 0.0 {
                     eff + eff_ring_width
                 } else {
                     0.0
                 }
-            });
+            }));
             let ring_col = scale_color_alpha(eff_ring_color, fallback_opacity);
             // When the element has an opaque solid fill (or uniform opaque border), extending the
             // ring slightly underneath the opaque border-box eliminates inner-edge AA conflation
@@ -1550,6 +1866,7 @@ where
                 cfg.user_pad,
                 eff_radius,
                 bg_color,
+                resolved_text_color,
                 quad_shadow,
                 cfg.cold_bg.as_ref(),
                 cfg.bg_arbitrary_image(),
@@ -1598,10 +1915,11 @@ where
                 // sit strictly inside the 4 corner arc chord clearances (`r * (1 - 1/sqrt(2))` <= `0.30 * r`),
                 // no child pixel can intersect a rounded corner, so skip offscreen capture completely.
                 let corners_clear = !cfg.is_scrollable && {
-                    let top_clr = inner_radius[0].max(inner_radius[1]) * 0.30;
-                    let bot_clr = inner_radius[2].max(inner_radius[3]) * 0.30;
-                    let left_clr = inner_radius[0].max(inner_radius[3]) * 0.30;
-                    let right_clr = inner_radius[1].max(inner_radius[2]) * 0.30;
+                    let [itl, itr, ibr, ibl] = inner_radius.to_array();
+                    let top_clr = itl.max(itr) * 0.30;
+                    let bot_clr = ibr.max(ibl) * 0.30;
+                    let left_clr = itl.max(ibl) * 0.30;
+                    let right_clr = itr.max(ibr) * 0.30;
                     cfg.user_pad.top >= top_clr
                         && cfg.user_pad.bottom >= bot_clr
                         && cfg.user_pad.left >= left_clr
@@ -1640,7 +1958,6 @@ where
                                 inflow,
                                 surface_layout,
                                 bounds,
-                                hovered_state,
                                 cursor,
                                 viewport,
                                 &child_style,
@@ -1720,37 +2037,8 @@ where
         }
 
         // 7. CSS outline (`outline-*` + `outline-offset-*`) drawn outside border box with zero layout shift
-        let eff_outline = {
-            let resolve_ocol = |oc: OutlineColor| match oc {
-                OutlineColor::Color(c) => crate::to_iced_color(c),
-                OutlineColor::Current | OutlineColor::Inherit => resolved_text_color,
-            };
-            match (cfg.outline, hovered_state) {
-                (Some((bw, bs, bc, bo)), Some(hs)) => {
-                    let ow = hs.outline_width.unwrap_or(bw);
-                    let os = hs.outline_style.unwrap_or(bs);
-                    let oc = hs.outline_color.map_or(bc, resolve_ocol);
-                    let oo = hs.outline_offset.unwrap_or(bo);
-                    (ow > 0.0 && os != OutlineStyle::None).then_some((ow, os, oc, oo))
-                }
-                (Some(base), None) => Some(base),
-                (None, Some(hs)) => {
-                    let os = hs.outline_style.unwrap_or(OutlineStyle::Solid);
-                    let ow = hs
-                        .outline_width
-                        .unwrap_or(if hs.outline_style.is_some() { 1.0 } else { 0.0 });
-                    if ow > 0.0 && os != OutlineStyle::None {
-                        let oc = hs.outline_color.map_or(resolved_text_color, resolve_ocol);
-                        let oo = hs.outline_offset.unwrap_or(0.0);
-                        Some((ow, os, oc, oo))
-                    } else {
-                        None
-                    }
-                }
-                (None, None) => None,
-            }
-        };
-        if let Some((ow, ostyle, ocol, ooffset)) = eff_outline {
+        if let Some((ow, ostyle, bc, ooffset)) = cfg.outline {
+            let ocol = bc.unwrap_or(resolved_text_color);
             let eff_ocol = forced_pal.map_or(ocol, |pal| pal.highlight);
             crate::borders::draw_outline(
                 renderer,
@@ -1881,20 +2169,19 @@ where
         };
 
         if is_clipped {
-            let outer_r = cfg.border_radius;
-            let inner_r = [
-                (outer_r[0] - bt.max(bl)).max(0.0),
-                (outer_r[1] - bt.max(br)).max(0.0),
-                (outer_r[2] - bb.max(br)).max(0.0),
-                (outer_r[3] - bb.max(bl)).max(0.0),
-            ];
-            let has_inner_r = inner_r.iter().any(|&r| r > 0.0);
+            let outer_r = cfg
+                .border_radius
+                .resolve(surface_bounds.width, surface_bounds.height);
+            let inner_r = outer_r.inset_edges(bt, br, bb, bl);
+            let has_inner_r = !inner_r.is_zero();
             let _rclip = has_inner_r.then(|| {
                 RoundedClipGuard::push(RoundedClipRect {
                     bounds: inner_bounds,
                     radius: inner_r,
                 })
             });
+            #[cfg(feature = "wgpu")]
+            let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip);
             renderer.with_layer(clip, |renderer| {
                 if let (Some(ref ps), Some(al), Some(at)) =
                     (&abs.before, abs_before_layout, tree.children.get(1))

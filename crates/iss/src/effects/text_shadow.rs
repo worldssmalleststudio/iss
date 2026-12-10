@@ -1,7 +1,5 @@
 //! Paragraph text-shadow resolution and offscreen rasterization.
 
-#[cfg(feature = "wgpu")]
-use std::cell::RefCell;
 #[cfg(feature = "tiny-skia")]
 use std::any::Any;
 
@@ -20,10 +18,11 @@ use crate::to_iced_color;
 use super::compositor::downcast_skia_mut;
 use super::shadows::resolve_shadow_layer_color;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use super::shadows::{f32_q, fnv1a_u64, TextShadowCacheKey, MAX_EFFECTS_CACHE_ENTRIES};
+use super::shadows::{f32_q, fnv1a_u64};
 #[cfg(feature = "tiny-skia")]
 use super::shadows::{
-    gaussian_blur_alpha, CachedTextShadowEntry, EffectsScratch, EFFECTS_SCRATCH, TEXT_SHADOW_CACHE,
+    gaussian_blur_alpha, CachedTextShadowEntry, EffectsScratch, TextShadowCacheKey,
+    EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIES, TEXT_SHADOW_CACHE,
 };
 
 // ============================================================================
@@ -72,20 +71,10 @@ pub(crate) fn resolve_text_shadow_layers(
     out
 }
 
-#[cfg(feature = "wgpu")]
-struct CachedGpuGlyphEntry {
-    key: TextShadowCacheKey,
-    cap: crate::gpu::CapturedSubtree,
-}
-
-#[cfg(feature = "wgpu")]
-thread_local! {
-    static GPU_TEXT_SHADOW_CACHE: RefCell<Vec<CachedGpuGlyphEntry>> = const { RefCell::new(Vec::new()) };
-}
-
 #[cfg(feature = "tiny-skia")]
-fn hash_text_shadow_layers(layers: &[(f32, f32, f32, Color)]) -> u64 {
+fn hash_text_shadow_layers(layers: &[(f32, f32, f32, Color)], scale: f32) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv1a_u64(&mut h, &f32_q(scale).to_le_bytes());
     for &(dx, dy, blur, color) in layers {
         fnv1a_u64(&mut h, &f32_q(dx).to_le_bytes());
         fnv1a_u64(&mut h, &f32_q(dy).to_le_bytes());
@@ -139,32 +128,16 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                 let ch = (min_b.height + 2.0 * bp + 2.0).ceil().clamp(1.0, 1024.0);
                 let scale = crate::gpu::GpuSubtreeCapture::effective_scale();
 
-                let mut spec_h: u64 = 0xcbf2_9ce4_8422_2325;
-                fnv1a_u64(&mut spec_h, &f32_q(bp).to_le_bytes());
-                fnv1a_u64(&mut spec_h, &f32_q(scale).to_le_bytes());
-                let key = TextShadowCacheKey {
-                    text_hash,
-                    w_q: f32_q(min_b.width),
-                    h_q: f32_q(min_b.height),
-                    frac_x_q: f32_q(pos.x - pos.x.floor()),
-                    frac_y_q: f32_q(pos.y - pos.y.floor()),
-                    spec_hash: spec_h,
-                };
+                let mut gpu_key: u64 = 0xcbf2_9ce4_8422_2325;
+                fnv1a_u64(&mut gpu_key, &text_hash.to_le_bytes());
+                fnv1a_u64(&mut gpu_key, &f32_q(min_b.width).to_le_bytes());
+                fnv1a_u64(&mut gpu_key, &f32_q(min_b.height).to_le_bytes());
+                fnv1a_u64(&mut gpu_key, &f32_q(pos.x - pos.x.floor()).to_le_bytes());
+                fnv1a_u64(&mut gpu_key, &f32_q(pos.y - pos.y.floor()).to_le_bytes());
+                fnv1a_u64(&mut gpu_key, &f32_q(bp).to_le_bytes());
+                fnv1a_u64(&mut gpu_key, &f32_q(scale).to_le_bytes());
 
-                let cached_cap = GPU_TEXT_SHADOW_CACHE.with(|cache| {
-                    let mut cache = cache.borrow_mut();
-                    if let Some(idx) = cache.iter().position(|e| e.key == key) {
-                        let last = cache.len() - 1;
-                        if idx != last {
-                            cache[idx..].rotate_left(1);
-                        }
-                        Some(cache[last].cap.clone())
-                    } else {
-                        None
-                    }
-                });
-
-                let cap_opt = match cached_cap {
+                let cap_opt = match crate::gpu::get_cached_text_shadow(gpu_key) {
                     Some(c) => Some(c),
                     None => {
                         let cap_vp = Rectangle {
@@ -186,16 +159,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                             },
                         );
                         if let Some(ref c) = captured {
-                            GPU_TEXT_SHADOW_CACHE.with(|cache| {
-                                let mut cache = cache.borrow_mut();
-                                if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
-                                    cache.remove(0);
-                                }
-                                cache.push(CachedGpuGlyphEntry {
-                                    key,
-                                    cap: c.clone(),
-                                });
-                            });
+                            crate::gpu::insert_cached_text_shadow(gpu_key, c.clone());
                         }
                         captured
                     }
@@ -221,6 +185,9 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                             width: cw,
                             height: ch,
                         };
+                        if draw_rect.intersection(&clip).is_none() {
+                            continue;
+                        }
                         let sigma_phys = (blur * 0.5) * cap.scale;
                         crate::gpu::draw_gpu_gaussian_blur(
                             renderer,
@@ -283,13 +250,20 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                     let frac_x = tl_x - tl_x.floor();
                     let frac_y = tl_y - tl_y.floor();
 
+                    let log_cw = (min_b.width + pl + pr + 2.0).ceil().clamp(1.0, 2048.0);
+                    let log_ch = (min_b.height + pt + pb + 2.0).ceil().clamp(1.0, 1024.0);
+                    let scale = super::compositor::OffscreenBuffer::effective_scale()
+                        .min(2048.0 / log_cw)
+                        .min(1024.0 / log_ch)
+                        .clamp(0.5, 3.0);
+
                     let key = TextShadowCacheKey {
                         text_hash,
                         w_q: f32_q(min_b.width),
                         h_q: f32_q(min_b.height),
                         frac_x_q: f32_q(frac_x),
                         frac_y_q: f32_q(frac_y),
-                        spec_hash: hash_text_shadow_layers(layers),
+                        spec_hash: hash_text_shadow_layers(layers, scale),
                     };
 
                     let default_font = skia.default_font();
@@ -306,8 +280,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                             return Some((e.handle.clone(), e.pad_left, e.pad_top, e.out_w, e.out_h));
                         }
 
-                        let cw = (min_b.width + pl + pr + 2.0).ceil().clamp(1.0, 2048.0) as usize;
-                        let ch = (min_b.height + pt + pb + 2.0).ceil().clamp(1.0, 1024.0) as usize;
+                        let cw = (log_cw * scale).ceil().clamp(1.0, 2048.0) as usize;
+                        let ch = (log_ch * scale).ceil().clamp(1.0, 1024.0) as usize;
                         let n = cw * ch;
 
                         // Render the shaped paragraph ONCE in solid white into reused scratch pixmap.
@@ -316,8 +290,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                         let local_clip = Rectangle {
                             x: 0.0,
                             y: 0.0,
-                            width: cw as f32,
-                            height: ch as f32,
+                            width: (cw as f32) / scale,
+                            height: (ch as f32) / scale,
                         };
                         tmp_renderer.fill_paragraph(
                             skia_para,
@@ -341,7 +315,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                             };
                             let vp = iced_graphics::Viewport::with_physical_size(
                                 iced::Size::new(cw as u32, ch as u32),
-                                1.0,
+                                scale,
                             );
                             tmp_renderer.draw(
                                 &mut pm,
@@ -375,8 +349,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                                 if color.a <= 1e-4 {
                                     continue;
                                 }
-                                let idx_dx = dx.round() as isize;
-                                let idx_dy = dy.round() as isize;
+                                let idx_dx = (dx * scale).round() as isize;
+                                let idx_dy = (dy * scale).round() as isize;
                                 blur_buf[..n].fill(0.0);
                                 for y in 0..ch {
                                     let sy = (y as isize) - idx_dy;
@@ -399,7 +373,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                                         kernel,
                                         cw,
                                         ch,
-                                        blur * 0.5,
+                                        blur * 0.5 * scale,
                                         0.0,
                                     );
                                 }
@@ -434,8 +408,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                         })?;
 
                         let handle = widget_image::Handle::from_rgba(cw as u32, ch as u32, rgba);
-                        let out_w = cw as f32;
-                        let out_h = ch as f32;
+                        let out_w = (cw as f32) / scale;
+                        let out_h = (ch as f32) / scale;
                         if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
                             cache.remove(0);
                         }
@@ -462,10 +436,10 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                         adv_image::Renderer::draw_image(
                             skia,
                             adv_image::Image::new(handle)
-                                .filter_method(adv_image::FilterMethod::Nearest)
-                                .snap(true),
+                                .filter_method(adv_image::FilterMethod::Linear)
+                                .snap(scale <= 1.05),
                             draw_rect,
-                            draw_rect,
+                            clip,
                         );
                         return;
                     }

@@ -10,7 +10,7 @@ use iced::Element;
 #[cfg(feature = "tiny-skia")]
 use crate::checkbox_tw;
 use crate::{
-    box_tw, col_tw, palette, text_tw, theme_provider, tw, with_iss_theme, IssColor, IssTheme,
+    box_tw, col_tw, palette, text_tw, theme_provider, with_iss_theme, IssColor, IssTheme,
     IssViewport, TwExt, TwStyle,
 };
 
@@ -71,7 +71,7 @@ fn tw_macro_compiles_theme_tokens_into_rodata_and_resolves_via_viewport() {
     assert!(!r_light.has_theme_tokens());
     assert_eq!(r_light.bg(), Some(IssColor::hex(0x0F172A)));
     assert_eq!(r_light.resolved_padding(), [16.0; 4]);
-    assert_eq!(r_light.resolved_border_radius(), [12.0; 4]);
+    assert_eq!(r_light.authored_border_radius().as_authored_raw(), [12.0; 4]);
     assert_eq!(
         r_light.hover_state().bg,
         Some(IssColor::hex(0x38BDF8).with_opacity(0.25))
@@ -155,7 +155,7 @@ fn m20_opt_multilevel_theme_provider_nested_var_and_stacked_variants() {
     assert_eq!(resolved.as_style_ref().bg(), Some(IssColor::hex(0x0F172A)));
     assert_eq!(resolved.as_style_ref().border_color(), Some(IssColor::hex(0x334155)));
     assert_eq!(resolved.as_style_ref().text_color(), Some(IssColor::hex(0xF59E0B)));
-    assert_eq!(resolved.as_style_ref().border_radius(), Some([14.0; 4]));
+    assert_eq!(resolved.as_style_ref().border_radius(), Some(crate::AuthoredCorners::from_px([14.0; 4])));
     assert_eq!(resolved.as_style_ref().pad_top(), Some(18.0));
 
     // Nested 3-level `theme_provider` widget tree with stacked dark/hover/group-hover/@md/before
@@ -424,7 +424,7 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
     );
     assert_eq!(cur_legacy, cur_tw, "checkbox_tw and Checkbox::tw must agree on accent-current");
     assert!(
-        has_rgb_near(&cur_tw, 0x10, 0xb9, 0x81),
-        "accent-current must inherit text-emerald-500 (#10b981)"
+        has_rgb_near(&cur_tw, 0x00, 0xbc, 0x7d),
+        "accent-current must inherit text-emerald-500 (#00bc7d)"
     );
 }
