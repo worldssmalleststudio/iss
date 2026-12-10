@@ -9,7 +9,7 @@
 mod emit;
 mod emit_op;
 
-use iss_core::parse_classes;
+use iss_core::{parse_classes, parse_classes_with_theme, IssTheme};
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
 /// Parses Tailwind CSS v4 utility classes at compile time and returns a `Copy` `TwStyle` handle.
@@ -38,11 +38,74 @@ pub fn __private_tw(input: TokenStream) -> TokenStream {
     expand_tw(&root_tokens, rest)
 }
 
-fn expand_tw(root_tokens: &[TokenTree], input: TokenStream) -> TokenStream {
-    let (class_str, lit_span) = match extract_string_literal(input, Span::call_site()) {
+/// Internal entrypoint invoked by `iss::define_theme_tw!` / themed `tw!` calls:
+/// `$crate::__private_tw_themed!($crate; "<@theme css>"; "<classes>")`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __private_tw_themed(input: TokenStream) -> TokenStream {
+    let (root_tokens, rest) = match split_root_prefix(input) {
         Ok(pair) => pair,
         Err((msg, span)) => return compile_error_tokens(&msg, span),
     };
+    let (theme_tokens, class_tokens) = match split_root_prefix(rest) {
+        Ok(pair) => pair,
+        Err((msg, span)) => return compile_error_tokens(&msg, span),
+    };
+    let (theme_css, theme_span) = match extract_string_literal(
+        theme_tokens.into_iter().collect(),
+        Span::call_site(),
+    ) {
+        Ok(pair) => pair,
+        Err((msg, span)) => return compile_error_tokens(&msg, span),
+    };
+    let (class_str, lit_span) = match extract_string_literal(class_tokens, theme_span) {
+        Ok(pair) => pair,
+        Err((msg, span)) => return compile_error_tokens(&msg, span),
+    };
+    let theme = IssTheme::from_css_vars(&theme_css);
+    let style = match parse_classes_with_theme(&class_str, &theme) {
+        Ok(s) => s,
+        Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
+    };
+    emit::emit_compiled_style_tokens(&style, &root_tokens)
+}
+
+fn expand_tw(root_tokens: &[TokenTree], input: TokenStream) -> TokenStream {
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    // Optional inline `@theme` form: `tw!(theme = "@theme { ... }", "bg-frost-shell ...")`
+    if tokens.len() >= 5 {
+        if let (
+            TokenTree::Ident(kw),
+            TokenTree::Punct(eq),
+            TokenTree::Literal(theme_lit),
+            TokenTree::Punct(comma),
+        ) = (&tokens[0], &tokens[1], &tokens[2], &tokens[3])
+        {
+            if kw.to_string() == "theme" && eq.as_char() == '=' && comma.as_char() == ',' {
+                let theme_css = match parse_rust_string_literal(&theme_lit.to_string()) {
+                    Ok(s) => s,
+                    Err(msg) => return compile_error_tokens(&msg, theme_lit.span()),
+                };
+                let rest: TokenStream = tokens[4..].iter().cloned().collect();
+                let (class_str, lit_span) = match extract_string_literal(rest, comma.span()) {
+                    Ok(pair) => pair,
+                    Err((msg, span)) => return compile_error_tokens(&msg, span),
+                };
+                let theme = IssTheme::from_css_vars(&theme_css);
+                let style = match parse_classes_with_theme(&class_str, &theme) {
+                    Ok(s) => s,
+                    Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
+                };
+                return emit::emit_compiled_style_tokens(&style, root_tokens);
+            }
+        }
+    }
+
+    let (class_str, lit_span) =
+        match extract_string_literal(tokens.into_iter().collect(), Span::call_site()) {
+            Ok(pair) => pair,
+            Err((msg, span)) => return compile_error_tokens(&msg, span),
+        };
 
     let style = match parse_classes(&class_str) {
         Ok(s) => s,

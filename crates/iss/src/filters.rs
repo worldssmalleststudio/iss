@@ -2125,3 +2125,236 @@ where
         false
     }
 }
+
+fn parse_filter_arg_px(raw: &str) -> Option<f32> {
+    let t = raw.trim();
+    if let Some(var_inner) = t.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+        let (name, fb) = match var_inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (var_inner.trim(), None),
+        };
+        let found = crate::theme_scope::with_active_theme_refs(|themes| {
+            themes.iter().rev().find_map(|th| th.get_px(name))
+        });
+        return found.or_else(|| fb.and_then(parse_filter_arg_px));
+    }
+    if t == "0" {
+        return Some(0.0);
+    }
+    if let Some(s) = t.strip_suffix("px") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v);
+    }
+    if let Some(s) = t.strip_suffix("rem") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v * 16.0);
+    }
+    None
+}
+
+fn parse_filter_arg_factor(raw: &str) -> Option<f32> {
+    let t = raw.trim();
+    if let Some(var_inner) = t.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+        let (name, fb) = match var_inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (var_inner.trim(), None),
+        };
+        let found = crate::theme_scope::with_active_theme_refs(|themes| {
+            for th in themes.iter().rev() {
+                if let Some(n) = th.get_number(name) {
+                    return Some(n);
+                }
+                if let Some(s) = th.get(name).and_then(|v| v.as_str()) {
+                    if let Some(f) = parse_filter_arg_factor(s) {
+                        return Some(f);
+                    }
+                }
+            }
+            None
+        });
+        return found.or_else(|| fb.and_then(parse_filter_arg_factor));
+    }
+    if let Some(p) = t.strip_suffix('%') {
+        let v: f32 = p.trim().parse().ok()?;
+        return v.is_finite().then_some(v / 100.0);
+    }
+    let v: f32 = t.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_filter_arg_deg(raw: &str) -> Option<f32> {
+    let t = raw.trim();
+    if t == "0" {
+        return Some(0.0);
+    }
+    if let Some(s) = t.strip_suffix("deg") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v);
+    }
+    if let Some(s) = t.strip_suffix("turn") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v * 360.0);
+    }
+    if let Some(s) = t.strip_suffix("rad") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v.to_degrees());
+    }
+    None
+}
+
+fn apply_css_filter_list(raw: &str, out: &mut iss_core::ColdFilters, is_backdrop: bool) -> bool {
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    let mut applied = false;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let fn_start = i;
+        while i < bytes.len() && bytes[i] != b'(' && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let fn_name = raw[fn_start..i].trim();
+        if i >= bytes.len() || bytes[i] != b'(' {
+            i += 1;
+            continue;
+        }
+        let arg_start = i + 1;
+        let mut depth = 0i32;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 || i >= bytes.len() {
+            break;
+        }
+        let arg = raw[arg_start..i].trim();
+        i += 1;
+        match fn_name.to_ascii_lowercase().as_str() {
+            "blur" => {
+                if let Some(px) = parse_filter_arg_px(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_blur(px.max(0.0));
+                    } else {
+                        out.set_blur(px.max(0.0));
+                    }
+                    applied = true;
+                }
+            }
+            "brightness" => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_brightness(f.max(0.0));
+                    } else {
+                        out.set_brightness(f.max(0.0));
+                    }
+                    applied = true;
+                }
+            }
+            "contrast" => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_contrast(f.max(0.0));
+                    } else {
+                        out.set_contrast(f.max(0.0));
+                    }
+                    applied = true;
+                }
+            }
+            "grayscale" => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_grayscale(f.clamp(0.0, 1.0));
+                    } else {
+                        out.set_grayscale(f.clamp(0.0, 1.0));
+                    }
+                    applied = true;
+                }
+            }
+            "hue-rotate" => {
+                if let Some(deg) = parse_filter_arg_deg(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_hue_rotate(deg);
+                    } else {
+                        out.set_hue_rotate(deg);
+                    }
+                    applied = true;
+                }
+            }
+            "invert" => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_invert(f.clamp(0.0, 1.0));
+                    } else {
+                        out.set_invert(f.clamp(0.0, 1.0));
+                    }
+                    applied = true;
+                }
+            }
+            "saturate" => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_saturate(f.max(0.0));
+                    } else {
+                        out.set_saturate(f.max(0.0));
+                    }
+                    applied = true;
+                }
+            }
+            "sepia" => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    if is_backdrop {
+                        out.set_backdrop_sepia(f.clamp(0.0, 1.0));
+                    } else {
+                        out.set_sepia(f.clamp(0.0, 1.0));
+                    }
+                    applied = true;
+                }
+            }
+            "opacity" if is_backdrop => {
+                if let Some(f) = parse_filter_arg_factor(arg) {
+                    out.set_backdrop_opacity(f.clamp(0.0, 1.0));
+                    applied = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    applied
+}
+
+/// Hydrates parsed arbitrary `filter-[...]` / `[filter:...]` and `backdrop-filter-[...]` /
+/// `[backdrop-filter:...]` strings (`TextStrSlot::FilterCustom` / `BackdropFilterCustom`) into
+/// structured [`iss_core::ColdFilters`] executed by both `wgpu` and `tiny-skia`.
+pub(crate) fn hydrate_arbitrary_filters(
+    style: &iss_core::StyleRef<'_>,
+    base: Option<iss_core::ColdFilters>,
+) -> Option<iss_core::ColdFilters> {
+    let f_raw = style.filter_arbitrary();
+    let bf_raw = style.backdrop_filter_arbitrary();
+    if f_raw.is_none() && bf_raw.is_none() {
+        return base;
+    }
+    let mut out = base.unwrap_or(iss_core::ColdFilters::EMPTY);
+    let mut changed = false;
+    if let Some(raw) = f_raw {
+        changed |= apply_css_filter_list(raw, &mut out, false);
+    }
+    if let Some(raw) = bf_raw {
+        changed |= apply_css_filter_list(raw, &mut out, true);
+    }
+    if changed || base.is_some() {
+        Some(out)
+    } else {
+        None
+    }
+}

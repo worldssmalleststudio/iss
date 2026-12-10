@@ -856,6 +856,9 @@ fn parse_border_radius(token: &str) -> Option<f32> {
     }
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let s = inner.trim();
+        if s.eq_ignore_ascii_case("inherit") {
+            return Some(0.0);
+        }
         if let Some(pct_str) = s.strip_suffix('%') {
             let pct: f32 = pct_str.trim().parse().ok()?;
             if pct.is_finite() && pct >= 0.0 {
@@ -985,7 +988,36 @@ pub(super) fn parse_css_color_value(tok: &str) -> Option<IssColor> {
 
 pub(super) fn parse_arbitrary_shadow(inner: &str, allow_spread: bool) -> Option<(bool, CompactShadow)> {
     let decoded = decode_tailwind_arbitrary_str(inner);
-    let mut parts = split_ws_respecting_parens(decoded.trim());
+    let trimmed = decoded.trim();
+    // Split multi-layer comma-separated shadows outside parentheses; validate every layer
+    // and return the primary layer.
+    let mut layers: Vec<&str> = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, b) in trimmed.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                layers.push(trimmed[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    layers.push(trimmed[start..].trim());
+    let mut primary: Option<(bool, CompactShadow)> = None;
+    for layer in layers {
+        let parsed = parse_single_arbitrary_shadow_layer(layer, allow_spread)?;
+        if primary.is_none() {
+            primary = Some(parsed);
+        }
+    }
+    primary
+}
+
+fn parse_single_arbitrary_shadow_layer(layer: &str, allow_spread: bool) -> Option<(bool, CompactShadow)> {
+    let mut parts = split_ws_respecting_parens(layer.trim());
     if parts.len() < 2 {
         return None;
     }

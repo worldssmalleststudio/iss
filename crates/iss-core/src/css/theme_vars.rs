@@ -138,6 +138,10 @@ fn concrete_op_override_mask(op: crate::style::StyleOp, target: ThemeVarTarget) 
             StyleOp::Bg(_) | StyleOp::BgColorKeyword(_) => 0xFF,
             _ => 0,
         },
+        ThemeVarTarget::BgImage => u8::from(matches!(
+            op,
+            StyleOp::BgImageNone | StyleOp::BgImageStrReset
+        )) * 0xFF,
         ThemeVarTarget::TextColor => match op {
             StyleOp::TextColor(_) | StyleOp::TextColorKeyword(_) => 0xFF,
             _ => 0,
@@ -250,10 +254,78 @@ fn concrete_op_override_mask(op: crate::style::StyleOp, target: ThemeVarTarget) 
         ThemeVarTarget::BoxShadow => {
             u8::from(matches!(op, StyleOp::Shadow(_) | StyleOp::ShadowCustom(_))) * 0xFF
         }
+        ThemeVarTarget::InsetBoxShadow => {
+            u8::from(matches!(
+                op,
+                StyleOp::InsetShadow(_) | StyleOp::InsetShadowCustom(_)
+            )) * 0xFF
+        }
+        ThemeVarTarget::FilterBlur => {
+            u8::from(matches!(op, StyleOp::FilterBlur(_) | StyleOp::FilterBlurNone | StyleOp::FilterNone))
+                * 0xFF
+        }
+        ThemeVarTarget::BackdropBlur => {
+            u8::from(matches!(
+                op,
+                StyleOp::BackdropBlur(_) | StyleOp::BackdropBlurNone | StyleOp::BackdropFilterNone
+            )) * 0xFF
+        }
+        ThemeVarTarget::FilterSaturate => {
+            u8::from(matches!(op, StyleOp::FilterSaturate(_) | StyleOp::FilterNone)) * 0xFF
+        }
+        ThemeVarTarget::BackdropSaturate => {
+            u8::from(matches!(
+                op,
+                StyleOp::BackdropSaturate(_) | StyleOp::BackdropFilterNone
+            )) * 0xFF
+        }
+        ThemeVarTarget::PosOffset => match op {
+            StyleOp::PosTop(_) => 0b0001,
+            StyleOp::PosRight(_) => 0b0010,
+            StyleOp::PosBottom(_) => 0b0100,
+            StyleOp::PosLeft(_) => 0b1000,
+            _ => 0,
+        },
+        ThemeVarTarget::PosLogical => match op {
+            StyleOp::InsetInlineStart(_) => 0b01,
+            StyleOp::InsetInlineEnd(_) => 0b10,
+            _ => 0,
+        },
+        ThemeVarTarget::Translate => match op {
+            StyleOp::Translate(_) | StyleOp::TranslateNone => 0b11,
+            StyleOp::TranslateX(_) => 0b01,
+            StyleOp::TranslateY(_) => 0b10,
+            _ => 0,
+        },
+        ThemeVarTarget::TransformOrigin => u8::from(matches!(
+            op,
+            StyleOp::TransformOriginPreset(_)
+                | StyleOp::TransformOriginX(_)
+                | StyleOp::TransformOriginY(_)
+        )) * 0xFF,
+        ThemeVarTarget::GridColsTemplate => u8::from(matches!(
+            op,
+            StyleOp::GridColsNone
+                | StyleOp::GridColsSubgrid
+                | StyleOp::GridColsRepeat(_)
+                | StyleOp::GridColsResetTracks
+        )) * 0xFF,
+        ThemeVarTarget::GridRowsTemplate => u8::from(matches!(
+            op,
+            StyleOp::GridRowsNone
+                | StyleOp::GridRowsSubgrid
+                | StyleOp::GridRowsRepeat(_)
+                | StyleOp::GridRowsResetTracks
+        )) * 0xFF,
         ThemeVarTarget::TransitionTiming => u8::from(matches!(
             op,
             StyleOp::TransitionTiming(_) | StyleOp::TextStrReset(TextStrSlot::EaseCustom)
         )) * 0xFF,
+        ThemeVarTarget::Animation => u8::from(matches!(
+            op,
+            StyleOp::Animation(_) | StyleOp::TextStrReset(TextStrSlot::AnimationCustom)
+        )) * 0xFF,
+        ThemeVarTarget::CustomProperty => 0,
         ThemeVarTarget::BgFromColor | ThemeVarTarget::BgViaColor | ThemeVarTarget::BgToColor => 0,
     }
 }
@@ -264,15 +336,19 @@ fn theme_var_override_mask(later: &ThemeVarPayload, target: ThemeVarTarget) -> u
         return match target {
             ThemeVarTarget::Pad
             | ThemeVarTarget::Margin
+            | ThemeVarTarget::PosOffset
             | ThemeVarTarget::BorderRadius
             | ThemeVarTarget::BorderRadiusLogical
             | ThemeVarTarget::BorderWidth
             | ThemeVarTarget::BorderSideColor => later.mask & 0x0F,
             ThemeVarTarget::PadLogical
             | ThemeVarTarget::MarginLogical
+            | ThemeVarTarget::PosLogical
+            | ThemeVarTarget::Translate
             | ThemeVarTarget::Gap
             | ThemeVarTarget::BorderWidthLogical
             | ThemeVarTarget::BorderSideColorLogical => later.mask & 0b11,
+            ThemeVarTarget::CustomProperty => 0,
             _ => 0xFF,
         };
     }
@@ -435,6 +511,9 @@ impl<'a> StyleRef<'a> {
                     | ThemeVarTarget::PadLogical
                     | ThemeVarTarget::Margin
                     | ThemeVarTarget::MarginLogical
+                    | ThemeVarTarget::PosOffset
+                    | ThemeVarTarget::PosLogical
+                    | ThemeVarTarget::Translate
                     | ThemeVarTarget::Gap
                     | ThemeVarTarget::BorderRadius
                     | ThemeVarTarget::BorderRadiusLogical
@@ -455,6 +534,7 @@ impl<'a> StyleRef<'a> {
             let mut emitted: Vec<String> = Vec::with_capacity(4);
             match b.target {
                 ThemeVarTarget::Bg => emitted.push(format!("background-color: {expr}")),
+                ThemeVarTarget::BgImage => emitted.push(format!("background-image: {expr}")),
                 ThemeVarTarget::TextColor => emitted.push(format!("color: {expr}")),
                 ThemeVarTarget::BorderColor => emitted.push(format!("border-color: {expr}")),
                 ThemeVarTarget::BorderSideColor => {
@@ -581,8 +661,55 @@ impl<'a> StyleRef<'a> {
                 ThemeVarTarget::LineHeight => emitted.push(format!("line-height: {expr}")),
                 ThemeVarTarget::LetterSpacing => emitted.push(format!("letter-spacing: {expr}")),
                 ThemeVarTarget::BoxShadow => emitted.push(format!("box-shadow: {expr}")),
+                ThemeVarTarget::InsetBoxShadow => emitted.push(format!("box-shadow: {expr}")),
+                ThemeVarTarget::FilterBlur => emitted.push(format!("filter: blur({expr})")),
+                ThemeVarTarget::BackdropBlur => {
+                    emitted.push(format!("backdrop-filter: blur({expr})"));
+                }
+                ThemeVarTarget::FilterSaturate => {
+                    emitted.push(format!("filter: saturate({expr})"));
+                }
+                ThemeVarTarget::BackdropSaturate => {
+                    emitted.push(format!("backdrop-filter: saturate({expr})"));
+                }
+                ThemeVarTarget::PosOffset => {
+                    if b.mask == 0b1111 {
+                        emitted.push(format!("inset: {expr}"));
+                    } else {
+                        if (b.mask & 1) != 0 { emitted.push(format!("top: {expr}")); }
+                        if (b.mask & 2) != 0 { emitted.push(format!("right: {expr}")); }
+                        if (b.mask & 4) != 0 { emitted.push(format!("bottom: {expr}")); }
+                        if (b.mask & 8) != 0 { emitted.push(format!("left: {expr}")); }
+                    }
+                }
+                ThemeVarTarget::PosLogical => {
+                    if (b.mask & 1) != 0 { emitted.push(format!("inset-inline-start: {expr}")); }
+                    if (b.mask & 2) != 0 { emitted.push(format!("inset-inline-end: {expr}")); }
+                }
+                ThemeVarTarget::Translate => {
+                    if b.mask == 0b11 {
+                        emitted.push(format!("translate: {expr} {expr}"));
+                    } else if (b.mask & 1) != 0 {
+                        emitted.push(format!("translate: {expr} 0"));
+                    } else if (b.mask & 2) != 0 {
+                        emitted.push(format!("translate: 0 {expr}"));
+                    }
+                }
+                ThemeVarTarget::TransformOrigin => {
+                    emitted.push(format!("transform-origin: {expr}"));
+                }
+                ThemeVarTarget::GridColsTemplate => {
+                    emitted.push(format!("grid-template-columns: {expr}"));
+                }
+                ThemeVarTarget::GridRowsTemplate => {
+                    emitted.push(format!("grid-template-rows: {expr}"));
+                }
                 ThemeVarTarget::TransitionTiming => {
                     emitted.push(format!("transition-timing-function: {expr}"));
+                }
+                ThemeVarTarget::Animation => emitted.push(format!("animation: {expr}")),
+                ThemeVarTarget::CustomProperty => {
+                    emitted.push(format!("{}: {expr}", b.var_name_str()));
                 }
             }
             if has_later_logical && !emitted.is_empty() {

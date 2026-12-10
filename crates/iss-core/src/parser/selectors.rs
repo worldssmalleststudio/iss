@@ -487,5 +487,29 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
         return None;
     }
 
+    // Arbitrary Tailwind CSS v4 selector variants (`[&>p]:`, `[&>p_code]:`, `[&_svg]:`,
+    // `[&::-webkit-search-cancel-button]:`, `[&:hover]:`, `[&[data-open]]:`, etc.)
+    if let Some(inner) = prefix.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let trimmed = inner.trim();
+        if !trimmed.is_empty() && trimmed.contains('&') {
+            let decoded = trimmed.replace('_', " ");
+            match decoded.as_str() {
+                "&>*" | "& > *" => return Some(SelectorAtom::DirectChild),
+                "& *" => return Some(SelectorAtom::AllDescendants),
+                "&:hover" => return Some(SelectorAtom::SelfState(SimpleState::Hover)),
+                "&:focus" => return Some(SelectorAtom::SelfState(SimpleState::Focus)),
+                "&:focus-visible" => return Some(SelectorAtom::SelfState(SimpleState::FocusVisible)),
+                "&:focus-within" => return Some(SelectorAtom::SelfState(SimpleState::FocusWithin)),
+                "&:active" => return Some(SelectorAtom::SelfState(SimpleState::Active)),
+                "&:disabled" => return Some(SelectorAtom::SelfState(SimpleState::Disabled)),
+                "&:checked" => return Some(SelectorAtom::SelfState(SimpleState::Checked)),
+                _ => {}
+            }
+            if decoded.len() <= 32 {
+                return Some(SelectorAtom::Arbitrary(InlineStr::<32>::from_str(&decoded)));
+            }
+        }
+    }
+
     None
 }

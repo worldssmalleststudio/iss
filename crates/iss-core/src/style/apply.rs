@@ -778,7 +778,7 @@ impl IssStyle {
                             .make_mut_interactivity()
                             .set_will_change(Some(WillChange::Custom));
                     }
-                    TextStrSlot::ContainerName => {}
+                    TextStrSlot::ContainerName | TextStrSlot::CustomVars => {}
                 }
                 s.clear_slot(slot);
             }

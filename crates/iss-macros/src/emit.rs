@@ -964,6 +964,10 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
             "_i::SelectorAtom::ContainerMax{{px_le:{px_le:?},name:{}}}",
             emit_inline_str24(name)
         ),
+        SelectorAtom::Arbitrary(raw) => format!(
+            "_i::SelectorAtom::Arbitrary({})",
+            emit_inline_str_n(raw)
+        ),
     }
 }
 

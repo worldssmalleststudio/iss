@@ -35,6 +35,17 @@ pub enum IssContrast {
     Less = 2,
 }
 
+/// Pointer accuracy media capability (`pointer: fine | coarse | none` and `any-pointer`).
+/// Defaults to [`IssPointerKind::Fine`] for desktop pointer environments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum IssPointerKind {
+    #[default]
+    Fine = 0,
+    Coarse = 1,
+    None = 2,
+}
+
 /// Complete viewport + media preference evaluation context used by `IssViewport::resolve`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewportResolveCtx {
@@ -48,6 +59,8 @@ pub struct ViewportResolveCtx {
     pub forced_colors: bool,
     pub is_print: bool,
     pub is_noscript: bool,
+    pub pointer: IssPointerKind,
+    pub any_pointer: IssPointerKind,
 }
 
 impl ViewportResolveCtx {
@@ -64,6 +77,8 @@ impl ViewportResolveCtx {
             forced_colors: false,
             is_print: false,
             is_noscript: false,
+            pointer: IssPointerKind::Fine,
+            any_pointer: IssPointerKind::Fine,
         }
     }
 }
@@ -82,6 +97,8 @@ impl Default for ViewportResolveCtx {
             forced_colors: false,
             is_print: false,
             is_noscript: false,
+            pointer: IssPointerKind::Fine,
+            any_pointer: IssPointerKind::Fine,
         }
     }
 }

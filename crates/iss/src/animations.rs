@@ -12,9 +12,9 @@
 
 use iss_core::{
     AnimationPreset, BgCoord, ColdEffects, ColdFilters, ColdMotionSvg, ColdTransforms,
-    CompactShadow, DecorationColor, IssColor, IssLength, IssStyle, OptF32, OutlineColor,
-    ShadowColor, ShadowPreset, StepPosition, StyleRef, SvgPaint, TransitionBehavior,
-    TransitionProperty, TransitionTiming, DEFAULT_BORDER_COLOR,
+    CompactShadow, DecorationColor, GridTemplate, GridTrack, GridTrackBound, IssColor, IssLength,
+    IssStyle, OptF32, OutlineColor, ShadowColor, ShadowPreset, StepPosition, StyleRef, SvgPaint,
+    TransitionBehavior, TransitionProperty, TransitionTiming, Visibility, DEFAULT_BORDER_COLOR,
 };
 
 use crate::{IntoIss, IssViewport};
@@ -236,21 +236,321 @@ pub fn eval_animation<'s>(style: impl IntoIss<'s>, t_secs: f32) -> IssStyle {
     out
 }
 
+/// Evaluates a custom CSS animation shorthand string (e.g. `"fade-up .22s cubic-bezier(.23,1,.32,1)"`,
+/// `"fade-up 220ms var(--ease-out-quint)"`, `"spin 2s linear infinite"`, `"pulse 1.5s infinite"`).
+pub fn eval_custom_animation_frame(spec: &str, t_secs: f32, base_opacity: f32) -> AnimationFrame {
+    eval_custom_animation_detail(spec, t_secs, base_opacity).0
+}
+
+fn parse_css_time_ms(raw: &str) -> Option<f32> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(var_inner) = trimmed.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+        let (var_name, fb) = match var_inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (var_inner.trim(), None),
+        };
+        let found = crate::theme_scope::with_active_theme_refs(|themes| {
+            for t in themes.iter().rev() {
+                if let Some(s) = t.get(var_name).and_then(|v| v.as_str()) {
+                    if let Some(ms) = parse_css_time_ms(s) {
+                        return Some(ms);
+                    }
+                } else if let Some(n) = t.get_number(var_name) {
+                    return Some(n);
+                }
+            }
+            None
+        });
+        return found.or_else(|| fb.and_then(parse_css_time_ms));
+    }
+    if let Some(inner) = trimmed.strip_prefix("calc(").and_then(|s| s.strip_suffix(')')) {
+        let expr = inner.trim();
+        for op in ['*', '/', '+', '-'] {
+            if let Some((lhs, rhs)) = expr.split_once(op) {
+                if op == '-' && lhs.trim().is_empty() {
+                    continue;
+                }
+                if let (Some(a), Some(b)) = (
+                    parse_css_time_ms(lhs).or_else(|| lhs.trim().parse::<f32>().ok()),
+                    parse_css_time_ms(rhs).or_else(|| rhs.trim().parse::<f32>().ok()),
+                ) {
+                    let res = match op {
+                        '+' => a + b,
+                        '-' => a - b,
+                        '*' => a * b,
+                        '/' if b.abs() > 1e-6 => a / b,
+                        _ => return None,
+                    };
+                    return (res.is_finite() && res >= 0.0).then_some(res);
+                }
+            }
+        }
+        return parse_css_time_ms(expr);
+    }
+    if let Some(ms_s) = trimmed.strip_suffix("ms") {
+        let v: f32 = ms_s.trim().parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(v);
+    }
+    if let Some(s_s) = trimmed.strip_suffix('s') {
+        let v: f32 = s_s.trim().parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(v * 1000.0);
+    }
+    None
+}
+
+fn eval_custom_timing_str(raw: &str, t: f32) -> f32 {
+    let trimmed = raw.trim();
+    if let Some(var_inner) = trimmed.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+        let (var_name, fb) = match var_inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (var_inner.trim(), None),
+        };
+        let found = crate::theme_scope::with_active_theme_refs(|themes| {
+            for th in themes.iter().rev() {
+                if let Some(pts) = th.get_ease(var_name) {
+                    return Some(eval_cubic_bezier(pts[0], pts[1], pts[2], pts[3], t));
+                }
+                if let Some(s) = th.get(var_name).and_then(|v| v.as_str()) {
+                    return Some(eval_custom_timing_str(s, t));
+                }
+            }
+            None
+        });
+        if let Some(v) = found {
+            return v;
+        }
+        if let Some(f) = fb {
+            return eval_custom_timing_str(f, t);
+        }
+    }
+    match trimmed {
+        "linear" => t,
+        "ease" => eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, t),
+        "ease-in" => eval_cubic_bezier(0.42, 0.0, 1.0, 1.0, t),
+        "ease-out" => eval_cubic_bezier(0.0, 0.0, 0.58, 1.0, t),
+        "ease-in-out" => eval_cubic_bezier(0.42, 0.0, 0.58, 1.0, t),
+        other => {
+            if let Some(body) = other
+                .strip_prefix("cubic-bezier(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let nums: Vec<f32> = body
+                    .split(',')
+                    .filter_map(|p| p.trim().parse::<f32>().ok())
+                    .collect();
+                if nums.len() == 4 {
+                    return eval_cubic_bezier(nums[0], nums[1], nums[2], nums[3], t);
+                }
+            }
+            if let Some(body) = other
+                .strip_prefix("steps(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let mut parts = body.split(',');
+                if let Some(cnt) = parts.next().and_then(|s| s.trim().parse::<u16>().ok()) {
+                    let pos = match parts.next().map(str::trim) {
+                        Some("start" | "jump-start") => StepPosition::JumpStart,
+                        Some("jump-both") => StepPosition::JumpBoth,
+                        Some("jump-none") => StepPosition::JumpNone,
+                        _ => StepPosition::JumpEnd,
+                    };
+                    return eval_steps(cnt, pos, t);
+                }
+            }
+            t
+        }
+    }
+}
+
+fn split_anim_tokens(spec: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, b) in spec.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&spec[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&spec[st..]);
+    }
+    out
+}
+
+fn eval_custom_animation_detail(
+    spec: &str,
+    t_secs: f32,
+    base_opacity: f32,
+) -> (AnimationFrame, Option<f32>) {
+    let tokens = split_anim_tokens(spec.trim());
+    if tokens.is_empty() {
+        return (AnimationFrame::IDENTITY, None);
+    }
+    let mut name: Option<&str> = None;
+    let mut duration_s: Option<f32> = None;
+    let mut delay_s: f32 = 0.0;
+    let mut timing: Option<&str> = None;
+    let mut infinite = false;
+
+    for tok in tokens {
+        if tok == "infinite" {
+            infinite = true;
+            continue;
+        }
+        if matches!(
+            tok,
+            "normal" | "reverse" | "alternate" | "alternate-reverse" | "both" | "forwards" | "backwards" | "none" | "running" | "paused"
+        ) {
+            continue;
+        }
+        if let Some(ms) = parse_css_time_ms(tok) {
+            if duration_s.is_none() {
+                duration_s = Some(ms / 1000.0);
+            } else {
+                delay_s = ms / 1000.0;
+            }
+            continue;
+        }
+        if matches!(tok, "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out")
+            || tok.starts_with("cubic-bezier(")
+            || tok.starts_with("steps(")
+            || tok.starts_with("var(")
+        {
+            timing = Some(tok);
+            continue;
+        }
+        if tok.parse::<f32>().is_ok() {
+            continue;
+        }
+        if name.is_none() {
+            name = Some(tok);
+        }
+    }
+
+    let Some(anim_name) = name else {
+        return (AnimationFrame::IDENTITY, None);
+    };
+    let dur = duration_s.unwrap_or(0.3).max(0.001);
+    let elapsed = (t_secs - delay_s).max(0.0);
+    let raw_p = if infinite {
+        (elapsed / dur).rem_euclid(1.0)
+    } else {
+        (elapsed / dur).clamp(0.0, 1.0)
+    };
+    let e = match timing {
+        Some(ts) => eval_custom_timing_str(ts, raw_p),
+        None => eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, raw_p),
+    };
+
+    match anim_name {
+        "spin" => (
+            AnimationFrame {
+                rotate_deg: Some(e * 360.0),
+                ..AnimationFrame::IDENTITY
+            },
+            None,
+        ),
+        "ping" => (
+            AnimationFrame {
+                scale: Some(1.0 + e),
+                opacity: Some((base_opacity * (1.0 - e)).clamp(0.0, 1.0)),
+                ..AnimationFrame::IDENTITY
+            },
+            None,
+        ),
+        "pulse" => {
+            let wave = if raw_p <= 0.5 {
+                raw_p * 2.0
+            } else {
+                (1.0 - raw_p) * 2.0
+            };
+            let op = base_opacity + (0.5 - base_opacity) * wave;
+            (
+                AnimationFrame {
+                    opacity: Some(op.clamp(0.0, 1.0)),
+                    ..AnimationFrame::IDENTITY
+                },
+                None,
+            )
+        }
+        "bounce" => (eval_animation_frame(AnimationPreset::Bounce, raw_p, base_opacity), None),
+        "fade-up" | "fadeUp" => (
+            AnimationFrame {
+                opacity: Some((base_opacity * e).clamp(0.0, 1.0)),
+                ..AnimationFrame::IDENTITY
+            },
+            Some(8.0 * (1.0 - e)),
+        ),
+        "fade-down" | "fadeDown" => (
+            AnimationFrame {
+                opacity: Some((base_opacity * e).clamp(0.0, 1.0)),
+                ..AnimationFrame::IDENTITY
+            },
+            Some(-8.0 * (1.0 - e)),
+        ),
+        "fade-in" | "fadeIn" => (
+            AnimationFrame {
+                opacity: Some((base_opacity * e).clamp(0.0, 1.0)),
+                ..AnimationFrame::IDENTITY
+            },
+            None,
+        ),
+        "scale-in" | "scaleIn" => (
+            AnimationFrame {
+                scale: Some(0.95 + 0.05 * e),
+                opacity: Some((base_opacity * e).clamp(0.0, 1.0)),
+                ..AnimationFrame::IDENTITY
+            },
+            None,
+        ),
+        _ => (
+            // Unknown named custom keyframe: fade-in smoothly over its duration so it never silently freezes.
+            AnimationFrame {
+                opacity: Some((base_opacity * e).clamp(0.0, 1.0)),
+                ..AnimationFrame::IDENTITY
+            },
+            None,
+        ),
+    }
+}
+
 pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
     let Some(preset) = style.cold.motion_ref().and_then(ColdMotionSvg::animation) else {
         return;
     };
-    if !matches!(
-        preset,
-        AnimationPreset::Spin
-            | AnimationPreset::Ping
-            | AnimationPreset::Pulse
-            | AnimationPreset::Bounce
-    ) {
-        return;
-    }
     let base_op = style.hot.opacity.unwrap_or(1.0);
-    let frame = eval_animation_frame(preset, t_secs, base_op);
+    let (frame, extra_ty_px) = match preset {
+        AnimationPreset::Spin
+        | AnimationPreset::Ping
+        | AnimationPreset::Pulse
+        | AnimationPreset::Bounce => (eval_animation_frame(preset, t_secs, base_op), None),
+        AnimationPreset::Custom => {
+            let Some(spec) = style.as_style_ref().animation_custom().map(str::to_owned) else {
+                return;
+            };
+            eval_custom_animation_detail(&spec, t_secs, base_op)
+        }
+        AnimationPreset::None => return,
+    };
     // Clear the live preset once evaluated so deterministic `IssContext::with_animation_time`
     // and `eval_animation` snapshots do not re-trigger auto-clock playback inside `IssBox`.
     style.cold.make_mut_motion().set_animation(None);
@@ -265,7 +565,11 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
         style.hot.opacity = OptF32::some(op);
     }
 
-    if frame.rotate_deg.is_some() || frame.scale.is_some() || frame.translate_y_pct.is_some() {
+    if frame.rotate_deg.is_some()
+        || frame.scale.is_some()
+        || frame.translate_y_pct.is_some()
+        || extra_ty_px.is_some()
+    {
         let tr = style.cold.make_mut_transforms();
         if let Some(deg) = frame.rotate_deg {
             let cur = tr.rotate().unwrap_or(0.0);
@@ -284,12 +588,19 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
             };
             tr.set_translate_y(next_y);
         }
+        if let Some(ty_px) = extra_ty_px {
+            let next_y = match tr.translate_y() {
+                Some(BgCoord::Px(p)) => BgCoord::Px(p + ty_px),
+                _ => BgCoord::Px(ty_px),
+            };
+            tr.set_translate_y(next_y);
+        }
     }
 
     let mutated_opacity = frame.opacity.is_some();
     let mutated_rotate = frame.rotate_deg.is_some();
     let mutated_scale = frame.scale.is_some();
-    let mutated_translate = frame.translate_y_pct.is_some();
+    let mutated_translate = frame.translate_y_pct.is_some() || extra_ty_px.is_some();
     if mutated_opacity || mutated_rotate || mutated_scale || mutated_translate {
         style.decls.retain_base_ops(|op| {
             !(matches!(op, iss_core::StyleOp::Animation(_))
@@ -345,6 +656,7 @@ struct TransitionMask {
     transform: bool,
     filters: bool,
     layout: bool,
+    visibility: bool,
 }
 
 impl TransitionMask {
@@ -361,6 +673,7 @@ impl TransitionMask {
         transform: false,
         filters: false,
         layout: false,
+        visibility: false,
     };
 
     const ALL_COLORS: Self = Self {
@@ -387,6 +700,7 @@ impl TransitionMask {
         transform: true,
         filters: true,
         layout: true,
+        visibility: true,
     };
 
     fn from_property(prop: TransitionProperty, custom: Option<&str>) -> Self {
@@ -433,9 +747,24 @@ impl TransitionMask {
                             "box-shadow" | "shadow" => mask.shadow = true,
                             "transform" | "translate" | "scale" | "rotate" => mask.transform = true,
                             "filter" | "backdrop-filter" => mask.filters = true,
-                            "width" | "height" | "padding" | "margin" | "gap" | "border-radius"
-                            | "border-width" | "font-size" | "stroke-width" | "zoom" => {
+                            "width" | "height" | "min-width" | "max-width" | "min-height"
+                            | "max-height" | "padding" | "margin" | "gap" | "border-radius"
+                            | "border-width" | "font-size" | "stroke-width" | "zoom"
+                            | "flex-grow" | "flex-shrink" | "flex-basis"
+                            | "grid-template-columns" | "grid-template-rows" => {
                                 mask.layout = true
+                            }
+                            "visibility" => mask.visibility = true,
+                            other if other.starts_with("--") => {
+                                mask.bg_color = true;
+                                mask.text_color = true;
+                                mask.border_color = true;
+                                mask.ring_color = true;
+                                mask.outline_color = true;
+                                mask.decoration_color = true;
+                                mask.svg_color = true;
+                                mask.shadow = true;
+                                mask.layout = true;
                             }
                             _ => {}
                         }
@@ -519,9 +848,13 @@ pub(crate) fn transition_total_ms(from_ref: &StyleRef<'_>, to_ref: &StyleRef<'_>
     }
     let duration_ms = if let Some(ms) = to_m.and_then(ColdMotionSvg::duration_ms) {
         ms
+    } else if let Some(ms) = to_ref.transition_duration_custom().and_then(parse_css_time_ms) {
+        ms
     } else if to_m.is_some_and(ColdMotionSvg::duration_initial) {
         0.0
     } else if let Some(ms) = from_m.and_then(ColdMotionSvg::duration_ms) {
+        ms
+    } else if let Some(ms) = from_ref.transition_duration_custom().and_then(parse_css_time_ms) {
         ms
     } else if from_m.is_some_and(ColdMotionSvg::duration_initial) {
         0.0
@@ -532,7 +865,9 @@ pub(crate) fn transition_total_ms(from_ref: &StyleRef<'_>, to_ref: &StyleRef<'_>
     };
     let delay_ms = to_m
         .and_then(ColdMotionSvg::delay_ms)
+        .or_else(|| to_ref.transition_delay_custom().and_then(parse_css_time_ms))
         .or_else(|| from_m.and_then(ColdMotionSvg::delay_ms))
+        .or_else(|| from_ref.transition_delay_custom().and_then(parse_css_time_ms))
         .unwrap_or(0.0);
     if duration_ms <= 0.0 {
         delay_ms.max(0.0)
@@ -571,9 +906,13 @@ pub fn interpolate_styles<'a, 'b>(
 
     let duration_ms = if let Some(ms) = to_m.and_then(ColdMotionSvg::duration_ms) {
         ms
+    } else if let Some(ms) = to_ref.transition_duration_custom().and_then(parse_css_time_ms) {
+        ms
     } else if to_m.is_some_and(ColdMotionSvg::duration_initial) {
         0.0
     } else if let Some(ms) = from_m.and_then(ColdMotionSvg::duration_ms) {
+        ms
+    } else if let Some(ms) = from_ref.transition_duration_custom().and_then(parse_css_time_ms) {
         ms
     } else if from_m.is_some_and(ColdMotionSvg::duration_initial) {
         0.0
@@ -586,7 +925,9 @@ pub fn interpolate_styles<'a, 'b>(
 
     let delay_ms = to_m
         .and_then(ColdMotionSvg::delay_ms)
+        .or_else(|| to_ref.transition_delay_custom().and_then(parse_css_time_ms))
         .or_else(|| from_m.and_then(ColdMotionSvg::delay_ms))
+        .or_else(|| from_ref.transition_delay_custom().and_then(parse_css_time_ms))
         .unwrap_or(0.0);
     let raw_t = if duration_ms <= 0.0 {
         if elapsed_ms < delay_ms {
@@ -627,8 +968,11 @@ pub fn interpolate_styles<'a, 'b>(
 
     let e = if raw_t <= 0.0 {
         0.0
-    } else if timing_opt == Some(TransitionTiming::Custom) && custom_timing == Some("ease") {
-        eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, raw_t)
+    } else if timing_opt == Some(TransitionTiming::Custom) {
+        match custom_timing {
+            Some(ct) => eval_custom_timing_str(ct, raw_t),
+            None => eval_timing(timing_opt, bezier_opt, steps_opt, raw_t),
+        }
     } else {
         eval_timing(timing_opt, bezier_opt, steps_opt, raw_t)
     };
@@ -1127,6 +1471,23 @@ pub fn interpolate_styles<'a, 'b>(
         }
     }
 
+    // W3C CSS Transitions Level 1 `visibility` interpolation: stays `Visible` throughout
+    // `(0, 1)` when transitioning to or from `Visible` (e.g. `transition-[opacity,visibility]`).
+    if mask.visibility {
+        let fv = from_ref.visibility().unwrap_or(Visibility::Visible);
+        let tv = to_ref.visibility().unwrap_or(Visibility::Visible);
+        if fv != tv {
+            let eff_vis = if raw_t <= 0.0 {
+                fv
+            } else if raw_t < 1.0 && (fv == Visibility::Visible || tv == Visibility::Visible) {
+                Visibility::Visible
+            } else {
+                tv
+            };
+            out.cold.make_mut().set_visibility(Some(eff_vis));
+        }
+    }
+
     // Numeric layout properties (`transition-all` or custom layout transition)
     if mask.layout {
         if from_ref.has_padding() || to_ref.has_padding() {
@@ -1143,15 +1504,61 @@ pub fn interpolate_styles<'a, 'b>(
                 out.hot.margin[i] = OptF32::some(lerp_f32(fm[i], tm[i], e));
             }
         }
-        if let (Some(IssLength::Px(a)), Some(IssLength::Px(b))) =
-            (from_ref.width(), to_ref.width())
-        {
-            out.hot.width = Some(IssLength::Px(lerp_f32(a, b, e).max(0.0)));
+        if from_ref.gap_x().is_some() || to_ref.gap_x().is_some() {
+            out.hot.gap[0] = OptF32::some(
+                lerp_f32(from_ref.gap_x().unwrap_or(0.0), to_ref.gap_x().unwrap_or(0.0), e)
+                    .max(0.0),
+            );
         }
-        if let (Some(IssLength::Px(a)), Some(IssLength::Px(b))) =
-            (from_ref.height(), to_ref.height())
-        {
-            out.hot.height = Some(IssLength::Px(lerp_f32(a, b, e).max(0.0)));
+        if from_ref.gap_y().is_some() || to_ref.gap_y().is_some() {
+            out.hot.gap[1] = OptF32::some(
+                lerp_f32(from_ref.gap_y().unwrap_or(0.0), to_ref.gap_y().unwrap_or(0.0), e)
+                    .max(0.0),
+            );
+        }
+        if let Some(w) = lerp_opt_length(from_ref.width(), to_ref.width(), e) {
+            out.hot.width = Some(w);
+        }
+        if let Some(h) = lerp_opt_length(from_ref.height(), to_ref.height(), e) {
+            out.hot.height = Some(h);
+        }
+        if let Some(mw) = lerp_opt_length(from_ref.min_width(), to_ref.min_width(), e) {
+            out.cold.make_mut().min_width = Some(mw);
+        }
+        if let Some(mw) = lerp_opt_length(from_ref.max_width(), to_ref.max_width(), e) {
+            out.cold.make_mut().max_width = Some(mw);
+        }
+        if let Some(mh) = lerp_opt_length(from_ref.min_height(), to_ref.min_height(), e) {
+            out.cold.make_mut().min_height = Some(mh);
+        }
+        if let Some(mh) = lerp_opt_length(from_ref.max_height(), to_ref.max_height(), e) {
+            out.cold.make_mut().max_height = Some(mh);
+        }
+        if from_ref.flex_grow().is_some() || to_ref.flex_grow().is_some() {
+            let a = from_ref.flex_grow().unwrap_or(0.0);
+            let b = to_ref.flex_grow().unwrap_or(0.0);
+            out.cold.make_mut().flex_grow = OptF32::some(lerp_f32(a, b, e).max(0.0));
+        }
+        if from_ref.flex_shrink().is_some() || to_ref.flex_shrink().is_some() {
+            let a = from_ref.flex_shrink().unwrap_or(1.0);
+            let b = to_ref.flex_shrink().unwrap_or(1.0);
+            out.cold.make_mut().flex_shrink = OptF32::some(lerp_f32(a, b, e).max(0.0));
+        }
+        if let Some(fb) = lerp_opt_length(from_ref.flex_basis(), to_ref.flex_basis(), e) {
+            out.cold.make_mut().flex_basis = Some(fb);
+        }
+        if let (Some(ft), Some(tt)) = (
+            from_ref.grid_template_columns(),
+            to_ref.grid_template_columns(),
+        ) {
+            if let Some(interp) = lerp_grid_template(ft, tt, e) {
+                out.cold.make_mut_grid().grid_template_columns = Some(interp);
+            }
+        }
+        if let (Some(ft), Some(tt)) = (from_ref.grid_template_rows(), to_ref.grid_template_rows()) {
+            if let Some(interp) = lerp_grid_template(ft, tt, e) {
+                out.cold.make_mut_grid().grid_template_rows = Some(interp);
+            }
         }
         if from_ref.has_border_radius() || to_ref.has_border_radius() {
             let interp = from_ref
@@ -1191,6 +1598,62 @@ pub fn interpolate_styles<'a, 'b>(
     out.decls.set_has_unbacked_snapshot(true);
     out.recompute_features();
     out
+}
+
+fn lerp_opt_length(a: Option<IssLength>, b: Option<IssLength>, t: f32) -> Option<IssLength> {
+    match (a, b) {
+        (Some(IssLength::Px(va)), Some(IssLength::Px(vb))) => {
+            Some(IssLength::Px(lerp_f32(va, vb, t).max(0.0)))
+        }
+        (Some(IssLength::Percent(va)), Some(IssLength::Percent(vb))) => {
+            Some(IssLength::Percent(lerp_f32(va, vb, t).max(0.0)))
+        }
+        _ => None,
+    }
+}
+
+fn lerp_grid_track_bound(a: GridTrackBound, b: GridTrackBound, t: f32) -> Option<GridTrackBound> {
+    match (a, b) {
+        (GridTrackBound::Px(va), GridTrackBound::Px(vb)) => {
+            Some(GridTrackBound::Px(lerp_f32(va, vb, t).max(0.0)))
+        }
+        (GridTrackBound::Percent(va), GridTrackBound::Percent(vb)) => {
+            Some(GridTrackBound::Percent(lerp_f32(va, vb, t).max(0.0)))
+        }
+        (GridTrackBound::Fr(va), GridTrackBound::Fr(vb)) => {
+            Some(GridTrackBound::Fr(lerp_f32(va, vb, t).max(0.0)))
+        }
+        (x, y) if x == y => Some(x),
+        _ => None,
+    }
+}
+
+fn lerp_grid_track(a: GridTrack, b: GridTrack, t: f32) -> Option<GridTrack> {
+    match (a, b) {
+        (GridTrack::Px(va), GridTrack::Px(vb)) => Some(GridTrack::Px(lerp_f32(va, vb, t).max(0.0))),
+        (GridTrack::Percent(va), GridTrack::Percent(vb)) => {
+            Some(GridTrack::Percent(lerp_f32(va, vb, t).max(0.0)))
+        }
+        (GridTrack::Fr(va), GridTrack::Fr(vb)) => Some(GridTrack::Fr(lerp_f32(va, vb, t).max(0.0))),
+        (GridTrack::MinMax(a0, a1), GridTrack::MinMax(b0, b1)) => Some(GridTrack::MinMax(
+            lerp_grid_track_bound(a0, b0, t)?,
+            lerp_grid_track_bound(a1, b1, t)?,
+        )),
+        (x, y) if x == y => Some(x),
+        _ => None,
+    }
+}
+
+fn lerp_grid_template(a: GridTemplate, b: GridTemplate, t: f32) -> Option<GridTemplate> {
+    let n = a.track_count();
+    if n == 0 || n != b.track_count() {
+        return None;
+    }
+    let mut tracks = Vec::with_capacity(n);
+    for i in 0..n {
+        tracks.push(lerp_grid_track(a.track_at(i)?, b.track_at(i)?, t)?);
+    }
+    Some(GridTemplate::from_tracks(&tracks))
 }
 
 fn lerp_opt_coord(a: Option<BgCoord>, b: Option<BgCoord>, t: f32) -> Option<BgCoord> {

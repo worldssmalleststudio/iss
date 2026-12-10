@@ -3,8 +3,8 @@
 //! form states, `aria-*`/`data-*` attributes, `rtl`/`ltr`, and media preferences).
 
 use super::{
-    px_from_le_bytes, AttrKind, AttrTarget, InlineStr, IssContrast, IssDirection, MediaPref,
-    NodeAttr, NodeStateFlags, SelectorAtom, SelectorChain, SimpleState,
+    px_from_le_bytes, AttrKind, AttrTarget, InlineStr, IssContrast, IssDirection, IssPointerKind,
+    MediaPref, NodeAttr, NodeStateFlags, SelectorAtom, SelectorChain, SimpleState,
 };
 
 /// Structural child index metadata pushed automatically by multi-child containers.
@@ -163,6 +163,8 @@ pub struct SelectorEvalContext {
     pub forced_colors: bool,
     pub is_print: bool,
     pub is_noscript: bool,
+    pub pointer: IssPointerKind,
+    pub any_pointer: IssPointerKind,
     pub self_states: NodeStateFlags,
     pub self_attrs: Vec<NodeAttr>,
     /// Arbitrary tags/classes present on the node itself (for `not-[...]`).
@@ -655,6 +657,12 @@ impl SelectorEvalContext {
             MediaPref::Print => self.is_print,
             MediaPref::Noscript => self.is_noscript,
             MediaPref::Starting => self.self_states.contains(NodeStateFlags::STARTING),
+            MediaPref::PointerFine => self.pointer == IssPointerKind::Fine,
+            MediaPref::PointerCoarse => self.pointer == IssPointerKind::Coarse,
+            MediaPref::PointerNone => self.pointer == IssPointerKind::None,
+            MediaPref::AnyPointerFine => self.any_pointer == IssPointerKind::Fine,
+            MediaPref::AnyPointerCoarse => self.any_pointer == IssPointerKind::Coarse,
+            MediaPref::AnyPointerNone => self.any_pointer == IssPointerKind::None,
         }
     }
 
@@ -782,7 +790,35 @@ impl SelectorEvalContext {
             SelectorAtom::ContainerMax { px_le, ref name } => self
                 .container_width_for(name.as_str())
                 .is_some_and(|w| w < px_from_le_bytes(px_le)),
+            SelectorAtom::Arbitrary(ref raw) => self.matches_arbitrary_variant(raw.as_str()),
         }
+    }
+
+    fn matches_arbitrary_variant(&self, raw: &str) -> bool {
+        let s = raw.trim();
+        // Pseudo-element selectors (`&::...`) and descendant/child combinators (`&>...`, `& ...`)
+        // never match the host node directly.
+        if s.contains("::") || s.starts_with("&>") || s.starts_with("& ") || s.starts_with("&~") || s.starts_with("&+") {
+            return false;
+        }
+        if let Some(attr_rest) = s.strip_prefix("&[").and_then(|r| r.strip_suffix(']')) {
+            if let Some(key_expr) = attr_rest.strip_prefix("data-") {
+                let cleaned = key_expr.replace(['"', '\''], "");
+                return Self::matches_attr_slice(AttrKind::Data, &cleaned, &self.self_attrs);
+            }
+            if let Some(key_expr) = attr_rest.strip_prefix("aria-") {
+                let cleaned = key_expr.replace(['"', '\''], "");
+                return Self::matches_attr_slice(AttrKind::Aria, &cleaned, &self.self_attrs);
+            }
+            return self.self_tokens.iter().any(|t| t.as_str() == attr_rest);
+        }
+        if let Some(pseudo) = s.strip_prefix("&:") {
+            if let Some(st) = SimpleState::from_name(pseudo) {
+                return self.matches_self_simple_state(st);
+            }
+            return self.self_tokens.iter().any(|t| t.as_str() == pseudo);
+        }
+        self.self_tokens.iter().any(|t| t.as_str() == s)
     }
 
     /// Evaluates one [`SelectorAtom`] against this context.

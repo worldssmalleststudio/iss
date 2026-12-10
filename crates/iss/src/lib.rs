@@ -70,7 +70,8 @@ use iced::{Color, Pixels, Shadow, Vector};
 use crate::decorators::corners_to_radius;
 
 pub use crate::animations::{
-    eval_animation, eval_animation_frame, eval_cubic_bezier, eval_steps, eval_timing,
+    eval_animation, eval_animation_frame, eval_cubic_bezier, eval_custom_animation_frame,
+    eval_steps, eval_timing,
     interpolate_styles, AnimationFrame, IssContext,
 };
 pub use crate::container_query::{with_container_width, ContainerQueryFrame, ContainerQueryStack};
@@ -147,7 +148,7 @@ pub mod ir {
 }
 
 pub use iss_core::{
-    palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf, AnPlusB,
+    palette, parse_classes, parse_classes_with_theme, AccentColor, AlignContent, AlignItems, AlignSelf, AnPlusB,
     AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, AuthoredCorners, Axes, BackfaceVisibility,
     BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
     BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
@@ -158,7 +159,8 @@ pub use iss_core::{
     FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust,
     GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
     GridTrackBound, Hyphens, InsetShadowPreset, IntoOptionalStyle, IntoThemeEase, Isolation,
-    IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssStyle, IssTheme, IssThemeMode,
+    IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssPointerKind, IssStyle, IssTheme,
+    IssThemeMode,
     JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
     ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
     MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags,
@@ -176,16 +178,34 @@ pub use iss_core::{
     ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
 };
 #[doc(hidden)]
-pub use iss_macros::__private_tw;
+pub use iss_macros::{__private_tw, __private_tw_themed};
 
 /// Parses Tailwind CSS v4 utility classes at compile time and returns a `Copy` [`TwStyle`] handle.
 ///
 /// The base cascade is pre-folded into a static `.rodata` `CompiledStyle` item. Any unknown class
 /// or invalid modifier fails at compile time with a typo or v3-to-v4 migration hint.
+///
+/// Also supports inline `@theme` declarations:
+/// `tw!(theme = "@theme { --color-frost-shell: #f8f8f69e; --radius-window: 22px; }", "bg-frost-shell rounded-window")`.
 #[macro_export]
 macro_rules! tw {
     ($($tt:tt)*) => {
         $crate::__private_tw!($crate; $($tt)*)
+    };
+}
+
+/// Defines a reusable compile-time `tw!`-equivalent macro pre-bound to a Tailwind CSS v4 `@theme`
+/// token stylesheet so apps can author custom `@theme` utilities (`bg-frost-shell`, `text-ink`,
+/// `rounded-window`, `inset-shadow-edge-frost`, `backdrop-blur-frost`) with zero runtime parsing
+/// and full compile-time typo validation.
+#[macro_export]
+macro_rules! define_theme_tw {
+    ($name:ident, $theme_css:literal) => {
+        macro_rules! $name {
+            ($classes:literal) => {
+                $crate::__private_tw_themed!($crate; $theme_css; $classes)
+            };
+        }
     };
 }
 
@@ -287,6 +307,22 @@ macro_rules! __theme_entries {
     }};
     ($t:ident; shadow $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
         let $t = $t.shadow($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; inset_shadow $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.inset_shadow($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; blur $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.blur($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; tracking $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.tracking($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; animate $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.animate($name, $val);
         $crate::__theme_entries!($t; $($($rest)*)?)
     }};
     ($t:ident; ease $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
@@ -474,6 +510,8 @@ pub struct IssViewport {
     pub forced_colors: bool,
     pub is_print: bool,
     pub is_noscript: bool,
+    pub pointer: IssPointerKind,
+    pub any_pointer: IssPointerKind,
     pub theme_tokens: Option<std::sync::Arc<IssTheme>>,
 }
 
@@ -491,6 +529,8 @@ impl IssViewport {
             forced_colors: false,
             is_print: false,
             is_noscript: false,
+            pointer: IssPointerKind::Fine,
+            any_pointer: IssPointerKind::Fine,
             theme_tokens: None,
         }
     }
@@ -611,6 +651,18 @@ impl IssViewport {
     }
 
     #[inline]
+    pub const fn with_pointer(mut self, pointer: IssPointerKind) -> Self {
+        self.pointer = pointer;
+        self
+    }
+
+    #[inline]
+    pub const fn with_any_pointer(mut self, any_pointer: IssPointerKind) -> Self {
+        self.any_pointer = any_pointer;
+        self
+    }
+
+    #[inline]
     pub const fn to_resolve_ctx(&self) -> ViewportResolveCtx {
         ViewportResolveCtx {
             width: self.width,
@@ -623,6 +675,8 @@ impl IssViewport {
             forced_colors: self.forced_colors,
             is_print: self.is_print,
             is_noscript: self.is_noscript,
+            pointer: self.pointer,
+            any_pointer: self.any_pointer,
         }
     }
 

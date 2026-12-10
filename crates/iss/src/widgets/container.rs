@@ -357,6 +357,8 @@ pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
         || style.user_select().is_some()
         || !style.touch_action().is_empty()
         || style.will_change().is_some()
+        || style.will_change_custom().is_some()
+        || style.custom_vars().is_some()
         || style.forced_color_adjust().is_some()
         || crate::selector_ctx::is_current_forced_colors()
         || style.scroll_snap_align().is_some()
@@ -395,16 +397,7 @@ where
         user_padding(style)
     };
     let (scroll_x, scroll_y, _) = crate::interactivity::scrollable_axes(style);
-    let sb_snap = crate::interactivity::ScrollbarStyleSnapshot::from_style(style);
-    let bar = sb_snap.scrollbar();
-    let dir = match (scroll_x, scroll_y) {
-        (true, true) => scrollable::Direction::Both {
-            vertical: bar,
-            horizontal: bar,
-        },
-        (true, false) => scrollable::Direction::Horizontal(bar),
-        _ => scrollable::Direction::Vertical(bar),
-    };
+    let _ = (scroll_x, scroll_y);
     let inner_w = if content.as_widget().size_hint().width.is_fill()
         || align_x_override.is_some()
         || !scroll_x
@@ -468,11 +461,15 @@ where
     } else {
         padded_inner.into()
     };
-    let raw_scroller: Element<'a, Message, Theme, Renderer> = Scrollable::new(scroll_content)
-        .direction(dir)
+    let raw_scroller: Element<'a, Message, Theme, Renderer> =
+        crate::interactivity::apply_scrollable_style_with_state(
+            Scrollable::new(scroll_content),
+            style,
+            forced_state,
+            true,
+        )
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status))
         .into();
     let scroller = crate::snap_scroll::IssSnapScrollable::new(
         raw_scroller,
@@ -959,21 +956,27 @@ pub(crate) fn is_live_animation_preset(preset: iss_core::AnimationPreset) -> boo
             | iss_core::AnimationPreset::Ping
             | iss_core::AnimationPreset::Pulse
             | iss_core::AnimationPreset::Bounce
+            | iss_core::AnimationPreset::Custom
     )
 }
 
 /// Returns `true` if `style` configures an active Tailwind keyframe animation (`animate-spin`,
-/// `animate-ping`, `animate-pulse`, or `animate-bounce`) either at the base level or in any
-/// variant/selector rule.
+/// `animate-ping`, `animate-pulse`, `animate-bounce`, or custom `animate-[...]` / `animate-*`)
+/// either at the base level or in any variant/selector rule.
 #[inline]
 pub(crate) fn style_has_active_animation(style: &StyleRef<'_>) -> bool {
-    if style.animation().is_some_and(is_live_animation_preset) {
+    if style.animation().is_some_and(is_live_animation_preset) || style.animation_custom().is_some()
+    {
         return true;
     }
     style.decls().iter().any(|d| {
-        !d.is_base()
-            && d.theme_idx == 0
-            && matches!(d.op, StyleOp::Animation(p) if is_live_animation_preset(p))
+        if d.theme_idx != 0 {
+            return style
+                .theme_vars()
+                .get((d.theme_idx - 1) as usize)
+                .is_some_and(|p| p.target == ThemeVarTarget::Animation);
+        }
+        !d.is_base() && matches!(d.op, StyleOp::Animation(p) if is_live_animation_preset(p))
     })
 }
 
@@ -981,6 +984,9 @@ pub(crate) fn style_has_active_animation(style: &StyleRef<'_>) -> bool {
 /// `transition-none`, or `duration-* > 0`), either at the base level or in any variant.
 #[inline]
 pub(crate) fn style_has_transition(style: &StyleRef<'_>) -> bool {
+    if style.transition_duration_custom().is_some() {
+        return true;
+    }
     if let Some(m) = style.cold_motion() {
         if m.transition_property() != Some(iss_core::TransitionProperty::None)
             && (m.transition_property().is_some() || m.duration_ms().is_some_and(|d| d > 0.0))
@@ -1431,8 +1437,8 @@ pub(crate) fn build_iss_box_config_and_inner(
         (ow, ost, opt_col, ooff)
     });
     let cold_bg = style.cold_bg().copied();
-    let cold_effects = style.cold_effects().copied();
-    let cold_filters = style.cold_filters().copied();
+    let cold_effects = crate::effects::hydrate_arbitrary_mask_image(style, style.cold_effects().copied());
+    let cold_filters = crate::filters::hydrate_arbitrary_filters(style, style.cold_filters().copied());
     let cold_transforms = style.cold_transforms().copied();
     let transform_arbitrary = style.transform_arbitrary().map(str::to_owned);
     let opacity = style.opacity().unwrap_or(1.0);
@@ -1531,12 +1537,15 @@ pub(crate) fn build_iss_box_config_and_inner(
         resize: style.resize(),
         touch_action: style.touch_action(),
         user_select: style.user_select(),
-        will_change: style.will_change(),
+        will_change: crate::interactivity::resolve_effective_will_change(style),
         forced_color_adjust: style.forced_color_adjust(),
         extras: IssBoxExtras::pack(
             transform_arbitrary,
             style.bg_arbitrary_image().map(str::to_owned),
             style.cursor_custom().map(str::to_owned),
+            style
+                .custom_vars()
+                .map(|s| std::sync::Arc::new(iss_core::IssTheme::from_css_vars(s))),
         ),
         meta: IssItemMeta {
             has_position,

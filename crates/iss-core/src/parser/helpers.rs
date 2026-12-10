@@ -713,6 +713,16 @@ pub fn parse_spacing_value(token: &str) -> Option<f32> {
     }
     if let Some(raw_inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let inner = strip_length_hint(raw_inner);
+        if let Some(num_str) = inner.strip_suffix("em") {
+            if !inner.ends_with("rem") {
+                if let Ok(v) = num_str.parse::<f32>() {
+                    let px = v * 16.0;
+                    if px.is_finite() && px >= 0.0 {
+                        return Some(px);
+                    }
+                }
+            }
+        }
         if let Some(px) = eval_css_calc(inner, CalcUnit::Px) {
             return (px.is_finite() && px >= 0.0).then_some(px);
         }
@@ -778,6 +788,11 @@ pub(super) fn parse_signed_css_px(inner: &str) -> Option<f32> {
         return v.is_finite().then_some(v);
     }
     if let Some(num_str) = s.strip_suffix("rem") {
+        let v: f32 = num_str.parse().ok()?;
+        let px = v * 16.0;
+        return px.is_finite().then_some(px);
+    }
+    if let Some(num_str) = s.strip_suffix("em") {
         let v: f32 = num_str.parse().ok()?;
         let px = v * 16.0;
         return px.is_finite().then_some(px);

@@ -992,6 +992,9 @@ impl<'a> StyleRef<'a> {
     /// Fallback arbitrary `will-change-[...]` CSS string (CSS-only metadata; built-in
     /// `will-change-transform` / `will-change-contents` / `will-change-scroll` pin GPU textures).
     #[inline] pub fn will_change_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::WillChangeCustom)) }
+    /// Scoped CSS custom property declarations (`[--side-w:216px]`, `dark:[--pass:...]`) emitted
+    /// on this node for same-node evaluation and descendant `IssTheme` inheritance.
+    #[inline] pub fn custom_vars(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::CustomVars)) }
 }
 
 impl IssStyle {

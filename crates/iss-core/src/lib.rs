@@ -20,7 +20,7 @@ pub mod theme;
 
 pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::{parse_alpha_modifier_value, parse_arbitrary_color, IssColor};
-pub use parser::{parse_classes, ParseError};
+pub use parser::{parse_classes, parse_classes_with_theme, ParseError};
 pub use theme::{IntoThemeEase, IssTheme, ThemeValue};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
@@ -39,7 +39,7 @@ pub use style::{
     FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection,
     GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
     Hyphens, InheritedDecl, InlineStr, InsetShadowPreset, IntoOptionalStyle, Isolation, IssContrast,
-    IssDirection, IssLength, IssOffset, IssStyle, IssThemeMode, JustifyContent, JustifyItems,
+    IssDirection, IssLength, IssOffset, IssPointerKind, IssStyle, IssThemeMode, JustifyContent, JustifyItems,
     JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition,
     ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
     MediaPref, MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit, ObjectPosition, OptF32,

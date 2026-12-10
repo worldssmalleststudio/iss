@@ -678,3 +678,212 @@ pub(crate) fn cached_gpu_mask_r8(
         r8
     })
 }
+
+fn split_mask_top_level_commas(raw: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, b) in raw.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                out.push(raw[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = raw[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
+fn parse_mask_stop_color_and_pos(
+    raw: &str,
+) -> (Option<iss_core::IssColor>, Option<(f32, bool)>) {
+    let trimmed = raw.trim();
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, b) in trimmed.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    parts.push(&trimmed[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&trimmed[st..]);
+    }
+    let mut color = None;
+    let mut pos = None;
+    for p in parts {
+        if let Some(pct_s) = p.strip_suffix('%') {
+            if let Ok(v) = pct_s.trim().parse::<f32>() {
+                if v.is_finite() {
+                    pos = Some((v, false));
+                    continue;
+                }
+            }
+        } else if let Some(px_s) = p.strip_suffix("px") {
+            if let Ok(v) = px_s.trim().parse::<f32>() {
+                if v.is_finite() {
+                    pos = Some((v, true));
+                    continue;
+                }
+            }
+        }
+        if color.is_none() {
+            color = if p.eq_ignore_ascii_case("transparent") {
+                Some(iss_core::IssColor::TRANSPARENT)
+            } else {
+                iss_core::parse_arbitrary_color(p)
+                    .or_else(|| iss_core::color::parse_color_token(p))
+            };
+        }
+    }
+    (color, pos)
+}
+
+fn parse_mask_linear_angle(dir: &str) -> Option<f32> {
+    let t = dir.trim();
+    if let Some(deg_s) = t.strip_suffix("deg") {
+        return deg_s.trim().parse::<f32>().ok().filter(|v| v.is_finite());
+    }
+    match t {
+        "to top" => Some(0.0),
+        "to top right" | "to right top" => Some(45.0),
+        "to right" => Some(90.0),
+        "to bottom right" | "to right bottom" => Some(135.0),
+        "to bottom" => Some(180.0),
+        "to bottom left" | "to left bottom" => Some(225.0),
+        "to left" => Some(270.0),
+        "to top left" | "to left top" => Some(315.0),
+        _ => None,
+    }
+}
+
+/// Hydrates arbitrary `mask-[linear-gradient(...)]` / `mask-[radial-gradient(...)]` /
+/// `mask-[conic-gradient(...)]` strings (`TextStrSlot::MaskImageCustom`) into structured
+/// [`iss_core::ColdEffects`] mask fields executed identically on `wgpu` and `tiny-skia`.
+pub(crate) fn hydrate_arbitrary_mask_image(
+    style: &iss_core::StyleRef<'_>,
+    base: Option<iss_core::ColdEffects>,
+) -> Option<iss_core::ColdEffects> {
+    let Some(raw) = style.mask_arbitrary_image() else {
+        return base;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return base;
+    }
+    let mut out = base.unwrap_or(iss_core::ColdEffects::EMPTY);
+    let set_stops = |stops: &[&str], layer: usize, eff: &mut iss_core::ColdEffects| {
+        if let Some(first) = stops.first() {
+            let (col, pos) = parse_mask_stop_color_and_pos(first);
+            if let Some(c) = col {
+                eff.mask_from_color = c;
+                eff.mask_stop_color_set |= 1 << 0;
+            }
+            if let Some((v, is_px)) = pos {
+                eff.mask_stop_pos[layer][0] = iss_core::MaskStops::encode_pos(v);
+                if is_px {
+                    eff.mask_stop_units |= 1u16 << (layer * 2);
+                } else {
+                    eff.mask_stop_units &= !(1u16 << (layer * 2));
+                }
+            }
+        }
+        if let Some(last) = stops.last() {
+            let (col, pos) = parse_mask_stop_color_and_pos(last);
+            if let Some(c) = col {
+                eff.mask_to_color = c;
+                eff.mask_stop_color_set |= 1 << 1;
+            }
+            if let Some((v, is_px)) = pos {
+                eff.mask_stop_pos[layer][1] = iss_core::MaskStops::encode_pos(v);
+                if is_px {
+                    eff.mask_stop_units |= 1u16 << (layer * 2 + 1);
+                } else {
+                    eff.mask_stop_units &= !(1u16 << (layer * 2 + 1));
+                }
+            }
+        }
+    };
+
+    if let Some(inner) = trimmed
+        .strip_prefix("linear-gradient(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let args = split_mask_top_level_commas(inner);
+        if args.len() >= 2 {
+            let (angle, stop_slice) = if let Some(a) = parse_mask_linear_angle(args[0]) {
+                (a, &args[1..])
+            } else {
+                (180.0, &args[..])
+            };
+            out.mask_flags =
+                (out.mask_flags & !iss_core::ColdEffects::MASK_NONE) | iss_core::ColdEffects::MASK_LINEAR;
+            out.mask_linear_angle_q = iss_core::ColdEffects::encode_q16(angle);
+            set_stops(stop_slice, 4, &mut out);
+            return Some(out);
+        }
+    } else if let Some(inner) = trimmed
+        .strip_prefix("radial-gradient(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let args = split_mask_top_level_commas(inner);
+        if args.len() >= 2 {
+            let first_is_color = parse_mask_stop_color_and_pos(args[0]).0.is_some();
+            let stop_slice = if first_is_color { &args[..] } else { &args[1..] };
+            if !first_is_color && args[0].contains("circle") {
+                out.set_mask_radial_shape(Some(iss_core::RadialShape::Circle));
+            }
+            out.mask_flags =
+                (out.mask_flags & !iss_core::ColdEffects::MASK_NONE) | iss_core::ColdEffects::MASK_RADIAL;
+            set_stops(stop_slice, 5, &mut out);
+            return Some(out);
+        }
+    } else if let Some(inner) = trimmed
+        .strip_prefix("conic-gradient(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let args = split_mask_top_level_commas(inner);
+        if args.len() >= 2 {
+            let (angle, stop_slice) = if let Some(rest) = args[0].strip_prefix("from ") {
+                let deg = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.strip_suffix("deg"))
+                    .and_then(|n| n.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                (deg, &args[1..])
+            } else {
+                (0.0, &args[..])
+            };
+            out.mask_flags =
+                (out.mask_flags & !iss_core::ColdEffects::MASK_NONE) | iss_core::ColdEffects::MASK_CONIC;
+            out.mask_conic_angle_q = iss_core::ColdEffects::encode_q16(angle);
+            set_stops(stop_slice, 6, &mut out);
+            return Some(out);
+        }
+    }
+    base
+}

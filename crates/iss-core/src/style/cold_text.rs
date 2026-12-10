@@ -401,10 +401,11 @@ pub enum TextStrSlot {
     ScrollbarColorCustom = 18,
     WillChangeCustom = 19,
     ContainerName = 20,
+    CustomVars = 21,
 }
 
 impl TextStrSlot {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::FontFamilyCustom,
         Self::FontFeatureSettings,
         Self::ListStyleTypeCustom,
@@ -426,6 +427,7 @@ impl TextStrSlot {
         Self::ScrollbarColorCustom,
         Self::WillChangeCustom,
         Self::ContainerName,
+        Self::CustomVars,
     ];
 
     /// Canonical Tailwind CSS v4 [`PropertyOrder`](super::PropertyOrder) matching each slot's
@@ -457,6 +459,7 @@ impl TextStrSlot {
             | Self::ScrollbarColorCustom
             | Self::WillChangeCustom => P::INTERACTIVITY,
             Self::ContainerName => P::CONTAINER,
+            Self::CustomVars => P(0),
         }
     }
 
@@ -486,6 +489,7 @@ impl TextStrSlot {
             | Self::ScrollbarColorCustom
             | Self::WillChangeCustom => F::HAS_INTERACTIVITY,
             Self::ContainerName => F::HAS_SELECTOR_STATE,
+            Self::CustomVars => F::HAS_THEME_TOKENS,
         }
     }
 }

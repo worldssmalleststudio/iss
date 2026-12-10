@@ -318,7 +318,8 @@ impl CascadeKey {
                 | SelectorAtom::NotNthOfType(_)
                 | SelectorAtom::NotNthLastOfType(_)
                 | SelectorAtom::NotArbitrary(_)
-                | SelectorAtom::HasArbitrary(_) => {
+                | SelectorAtom::HasArbitrary(_)
+                | SelectorAtom::Arbitrary(_) => {
                     specificity = specificity.saturating_add(1);
                     if sel_band < Self::SEL_BAND_SELECTOR {
                         sel_band = Self::SEL_BAND_SELECTOR;
@@ -527,6 +528,12 @@ fn vp_matches_media(vp: &ViewportResolveCtx, pref: MediaPref) -> bool {
         MediaPref::Print => vp.is_print,
         MediaPref::Noscript => vp.is_noscript,
         MediaPref::Starting => false,
+        MediaPref::PointerFine => vp.pointer == IssPointerKind::Fine,
+        MediaPref::PointerCoarse => vp.pointer == IssPointerKind::Coarse,
+        MediaPref::PointerNone => vp.pointer == IssPointerKind::None,
+        MediaPref::AnyPointerFine => vp.any_pointer == IssPointerKind::Fine,
+        MediaPref::AnyPointerCoarse => vp.any_pointer == IssPointerKind::Coarse,
+        MediaPref::AnyPointerNone => vp.any_pointer == IssPointerKind::None,
     }
 }
 
@@ -535,7 +542,13 @@ fn needs_evaluation(style: &StyleRef<'_>, ctx: &EvalCtx<'_>) -> bool {
     if !ctx.desc_decls.is_empty() || !ctx.direct_decls.is_empty() {
         return true;
     }
-    if ctx.themes.is_some() && style.has_theme_tokens() {
+    if style.has_theme_tokens()
+        && (ctx.themes.is_some()
+            || style
+                .theme_vars()
+                .iter()
+                .any(|p| p.target == ThemeVarTarget::CustomProperty))
+    {
         return true;
     }
     if let Some(dir) = ctx.direction {
@@ -783,6 +796,135 @@ pub fn evaluate(style: &StyleRef<'_>, ctx: &EvalCtx<'_>) -> IssStyle {
         None
     };
 
+    let vp_w = ctx
+        .viewport_width
+        .or_else(|| ctx.selector_ctx.and_then(|s| s.viewport_width))
+        .or_else(|| ctx.media_vp.map(|v| v.width).filter(|&w| w > 0.0));
+    let vp_h = ctx
+        .selector_ctx
+        .and_then(|s| s.viewport_height)
+        .or_else(|| ctx.media_vp.map(|v| v.height).filter(|&h| h > 0.0));
+
+    // Pre-pass for scoped CSS custom property declarations (`[--side-w:216px]`, `dark:[--pass:...]`)
+    // so both same-node bindings (regardless of declaration order) and descendant widgets via
+    // `TextStrSlot::CustomVars` observe the cascade-resolved values.
+    let mut local_theme: Option<IssTheme> = None;
+    if theme_vars
+        .iter()
+        .any(|p| p.target == ThemeVarTarget::CustomProperty)
+    {
+        for &d in non_pseudo {
+            if d.theme_idx == 0 {
+                continue;
+            }
+            let Some(payload) = theme_vars.get((d.theme_idx - 1) as usize) else {
+                continue;
+            };
+            if payload.target != ThemeVarTarget::CustomProperty {
+                continue;
+            }
+            let orig_chain = if d.chain_idx == 0 {
+                SelectorChain::EMPTY
+            } else {
+                chains
+                    .get((d.chain_idx - 1) as usize)
+                    .copied()
+                    .unwrap_or(SelectorChain::EMPTY)
+            };
+            let mut deferred = false;
+            if let Some(w) = ctx.viewport_width {
+                if !d.key.matches_width(w) || !orig_chain.matches_viewport_width(w) {
+                    continue;
+                }
+            } else if d.key.has_breakpoints() || orig_chain.contains_viewport_query() {
+                deferred = true;
+            }
+            if let Some(dark) = ctx.is_dark {
+                if (d.key.has_dark()
+                    || (ctx.selector_ctx.is_none() && orig_chain.contains_self_dark()))
+                    && !dark
+                {
+                    continue;
+                }
+            } else if d.key.has_dark() || orig_chain.contains_self_dark() {
+                deferred = true;
+            }
+            if let Some(states) = ctx.active_states {
+                if !d.key.matches_states(states) {
+                    continue;
+                }
+            } else if d.key.has_states() {
+                deferred = true;
+            }
+            if !orig_chain.is_empty() {
+                if let Some(sctx) = ctx.selector_ctx {
+                    if !sctx.matches_chain(&orig_chain) {
+                        continue;
+                    }
+                } else if let Some(vp) = ctx.media_vp {
+                    let mut rejected = false;
+                    let mut any_left = false;
+                    for atom in orig_chain.iter() {
+                        if let SelectorAtom::Media(pref) = atom {
+                            if pref != MediaPref::Starting {
+                                if !vp_matches_media(vp, pref) {
+                                    rejected = true;
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
+                        any_left = true;
+                    }
+                    if rejected {
+                        continue;
+                    }
+                    if any_left {
+                        deferred = true;
+                    }
+                } else {
+                    deferred = true;
+                }
+            }
+            if !deferred {
+                let lt = local_theme.get_or_insert_with(IssTheme::new);
+                let decl_css = format!("{}: {};", payload.var_name_str(), payload.fallback.as_str());
+                *lt = core::mem::take(lt).with_css_vars(&decl_css);
+            }
+        }
+        if let Some(ref lt) = local_theme {
+            let serialized = lt.to_css_vars();
+            if !serialized.is_empty() {
+                out.apply_op_dir(StyleOp::TextStrReset(TextStrSlot::CustomVars), eff_dir);
+                for chunk in serialized.as_bytes().chunks(10) {
+                    let mut bytes = [0u8; 10];
+                    bytes[..chunk.len()].copy_from_slice(chunk);
+                    out.apply_op_dir(
+                        StyleOp::TextStrChunk {
+                            slot: TextStrSlot::CustomVars,
+                            len: chunk.len() as u8,
+                            bytes,
+                        },
+                        eff_dir,
+                    );
+                }
+            }
+        }
+    }
+    let combined_themes: Option<Vec<&IssTheme>> = match (ctx.themes, local_theme.as_ref()) {
+        (Some(outer), Some(lt)) => {
+            let mut v = Vec::with_capacity(outer.len() + 1);
+            v.extend_from_slice(outer);
+            v.push(lt);
+            Some(v)
+        }
+        (None, Some(lt)) => Some(vec![lt]),
+        _ => None,
+    };
+    let eff_themes: Option<&[&IssTheme]> = combined_themes
+        .as_deref()
+        .or(ctx.themes);
+
     let mut applied_any = false;
     let mut has_deferred = false;
 
@@ -873,9 +1015,26 @@ pub fn evaluate(style: &StyleRef<'_>, ctx: &EvalCtx<'_>) -> IssStyle {
 
         // 5. Theme-variable resolution or concrete op application
         if let Some(payload) = theme_payload {
-            if let Some(themes) = ctx.themes {
+            if payload.target == ThemeVarTarget::CustomProperty {
+                if decl_deferred {
+                    has_deferred = true;
+                    let set = retained.get_or_insert_with(make_owned_set);
+                    let ck = recompute_retained_cascade(set, orig_cascade, rk, &rc, changed);
+                    let cidx = set.intern_chain(rc);
+                    let tidx = set.intern_theme_var(payload);
+                    set.decls.push(Decl::theme_var(rk, cidx, tidx, ck));
+                } else {
+                    applied_any = true;
+                    if let Some(set) = retained.as_mut() {
+                        let ck = recompute_retained_cascade(set, orig_cascade, rk, &rc, changed);
+                        let cidx = set.intern_chain(rc);
+                        let tidx = set.intern_theme_var(payload);
+                        set.decls.push(Decl::theme_var(rk, cidx, tidx, ck));
+                    }
+                }
+            } else if let Some(themes) = eff_themes {
                 if !decl_deferred {
-                    resolve_payload_ops(themes, &payload, |resolved_op| {
+                    resolve_payload_ops_vp(themes, &payload, vp_w, vp_h, |resolved_op| {
                         out.apply_op_dir(resolved_op, eff_dir);
                         applied_any = true;
                         if let Some(set) = retained.as_mut() {
@@ -889,7 +1048,7 @@ pub fn evaluate(style: &StyleRef<'_>, ctx: &EvalCtx<'_>) -> IssStyle {
                     has_deferred = true;
                     let set = retained.get_or_insert_with(make_owned_set);
                     let cidx = set.intern_chain(rc);
-                    resolve_payload_ops(themes, &payload, |resolved_op| {
+                    resolve_payload_ops_vp(themes, &payload, vp_w, vp_h, |resolved_op| {
                         let ck = recompute_retained_cascade(set, orig_cascade, rk, &rc, changed);
                         set.decls.push(Decl::concrete(rk, cidx, ck, resolved_op));
                     });

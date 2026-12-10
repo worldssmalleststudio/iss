@@ -27,7 +27,7 @@ use crate::selector_ctx::{
     AncestorScopeGuard, DescendantHoverObserverGuard, StaticForwardGuard,
     SuppressNativeChildSurfaceGuard,
 };
-use crate::theme_scope::{OverlayScope, ScopedOverlay};
+use crate::theme_scope::{IssThemeTokenGuard, OverlayScope, ScopedOverlay};
 
 use super::{
     inverse_translate_cursor, is_focus_relevant_event, operate_box_content, shift_viewport,
@@ -45,6 +45,104 @@ fn static_hover_states(hover: bool, pressed: bool) -> iss_core::NodeStateFlags {
         f = f.union(iss_core::NodeStateFlags::ACTIVE);
     }
     f
+}
+
+#[inline]
+fn pseudo_pointer_events_none_flags(abs: Option<&super::AbsPseudos>) -> (bool, bool) {
+    match abs {
+        Some(a) => (
+            a.before
+                .as_ref()
+                .is_some_and(|s| s.get_pointer_events() == Some(PointerEvents::None)),
+            a.after
+                .as_ref()
+                .is_some_and(|s| s.get_pointer_events() == Some(PointerEvents::None)),
+        ),
+        None => (false, false),
+    }
+}
+
+#[inline]
+fn cached_pseudo_pe_none_flags(tree: &Tree) -> (bool, bool) {
+    let st = tree.state.downcast_ref::<IssBoxTreeState>();
+    let borrow = st.resolve_cache.borrow();
+    pseudo_pointer_events_none_flags(borrow.as_deref().and_then(|c| c.abs_pseudos.as_ref()))
+}
+
+#[inline]
+fn rect_cursor_hit(cursor: mouse::Cursor, rect: Rectangle, viewport: &Rectangle) -> bool {
+    rect.width > 0.0
+        && rect.height > 0.0
+        && rect.intersection(viewport).is_some_and(|hb| cursor.is_over(hb))
+}
+
+#[inline]
+fn rect_point_hit(point: Point, rect: Rectangle, viewport: &Rectangle) -> bool {
+    rect.width > 0.0
+        && rect.height > 0.0
+        && rect.intersection(viewport).is_some_and(|hb| hb.contains(point))
+}
+
+/// Tests whether `cursor` hits `surface_bounds` OR either active `::before` / `::after`
+/// pseudo-element layout rect (unless that pseudo explicitly sets `pointer-events: none`).
+#[inline]
+fn cursor_over_surface_or_pseudos(
+    cursor: mouse::Cursor,
+    viewport: &Rectangle,
+    surface_bounds: Rectangle,
+    abs_before_bounds: Option<Rectangle>,
+    abs_after_bounds: Option<Rectangle>,
+    before_pe_none: bool,
+    after_pe_none: bool,
+) -> bool {
+    if rect_cursor_hit(cursor, surface_bounds, viewport) {
+        return true;
+    }
+    if !before_pe_none {
+        if let Some(b) = abs_before_bounds {
+            if rect_cursor_hit(cursor, b, viewport) {
+                return true;
+            }
+        }
+    }
+    if !after_pe_none {
+        if let Some(a) = abs_after_bounds {
+            if rect_cursor_hit(cursor, a, viewport) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[inline]
+fn point_over_surface_or_pseudos(
+    point: Point,
+    viewport: &Rectangle,
+    surface_bounds: Rectangle,
+    abs_before_bounds: Option<Rectangle>,
+    abs_after_bounds: Option<Rectangle>,
+    before_pe_none: bool,
+    after_pe_none: bool,
+) -> bool {
+    if rect_point_hit(point, surface_bounds, viewport) {
+        return true;
+    }
+    if !before_pe_none {
+        if let Some(b) = abs_before_bounds {
+            if rect_point_hit(point, b, viewport) {
+                return true;
+            }
+        }
+    }
+    if !after_pe_none {
+        if let Some(a) = abs_after_bounds {
+            if rect_point_hit(point, a, viewport) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -223,6 +321,16 @@ where
                 return layout::Node::new(Size::ZERO);
             }
             cached
+        };
+
+        let _custom_vars_guard = match (&self.mode, &cached_rc) {
+            (IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_), None) => self
+                .mode
+                .static_cfg()
+                .and_then(IssBoxConfig::custom_vars_theme)
+                .map(IssThemeTokenGuard::enter),
+            (_, Some(c)) => c.cfg.custom_vars_theme().map(IssThemeTokenGuard::enter),
+            _ => None,
         };
 
         let (_anc_guard, _fwd_guard, _cq_guard, _layout_ov_guard) = match &self.mode {
@@ -678,9 +786,12 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let Some(surface_layout) = layout.children().next() else {
+        let mut l_children = layout.children();
+        let Some(surface_layout) = l_children.next() else {
             return;
         };
+        let abs_before_bounds = l_children.next().map(|l| l.bounds());
+        let abs_after_bounds = l_children.next().map(|l| l.bounds());
         let Some(content_layout) = surface_layout.children().next() else {
             return;
         };
@@ -703,9 +814,7 @@ where
                 dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
             }
         };
-        let pre_hit_bounds = surface_bounds
-            .intersection(&pre_shifted_vp)
-            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+        let (pre_before_pe_none, pre_after_pe_none) = cached_pseudo_pe_none_flags(tree);
 
         // Capture previous interactive states before updating.
         let (prev_hover, prev_pressed, prev_focused) = {
@@ -718,7 +827,17 @@ where
             .static_cfg()
             .is_some_and(|cfg| cfg.pointer_events == Some(PointerEvents::None));
         let pre_suppressed = static_pe_none || is_pointer_events_suppressed();
-        let pre_is_over = !is_cursor_left && !pre_suppressed && pre_inv_cursor.is_over(pre_hit_bounds);
+        let pre_is_over = !is_cursor_left
+            && !pre_suppressed
+            && cursor_over_surface_or_pseudos(
+                pre_inv_cursor,
+                &pre_shifted_vp,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                pre_before_pe_none,
+                pre_after_pe_none,
+            );
 
         {
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
@@ -792,9 +911,9 @@ where
         };
         let (eff_cursor, tx_viewport) =
             cfg_ref.inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
-        let hit_bounds = surface_bounds
-            .intersection(&tx_viewport)
-            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+        let (before_pe_none, after_pe_none) = pseudo_pointer_events_none_flags(
+            cached_rc.as_deref().and_then(|c| c.abs_pseudos.as_ref()),
+        );
         let is_suppressed_or_hidden =
             is_hidden || cfg_ref.visibility != Visibility::Visible || suppressed;
 
@@ -803,14 +922,29 @@ where
             && cfg_ref.touch_action != iss_core::TouchAction::AUTO
             && !is_suppressed_or_hidden
         {
-            let over_touch = eff_cursor.is_over(hit_bounds)
-                || matches!(
-                    event,
-                    Event::Touch(
-                        iced::touch::Event::FingerPressed { position, .. }
-                            | iced::touch::Event::FingerMoved { position, .. }
-                    ) if hit_bounds.contains(*position)
-                );
+            let over_touch = cursor_over_surface_or_pseudos(
+                eff_cursor,
+                &tx_viewport,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            ) || matches!(
+                event,
+                Event::Touch(
+                    iced::touch::Event::FingerPressed { position, .. }
+                        | iced::touch::Event::FingerMoved { position, .. }
+                ) if point_over_surface_or_pseudos(
+                    *position,
+                    &tx_viewport,
+                    surface_bounds,
+                    abs_before_bounds,
+                    abs_after_bounds,
+                    before_pe_none,
+                    after_pe_none,
+                )
+            );
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             if crate::interactivity::filter_touch_action_event(
                 cfg_ref.touch_action,
@@ -905,7 +1039,15 @@ where
 
         let final_is_over = !is_cursor_left
             && !is_suppressed_or_hidden
-            && eff_cursor.is_over(hit_bounds);
+            && cursor_over_surface_or_pseudos(
+                eff_cursor,
+                &tx_viewport,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            );
         let child_flags = super::read_subtree_flags(&tree.children[0]);
         let layout_possible = self.has_conditional_layout()
             || child_flags.has_conditional_layout()
@@ -1010,6 +1152,10 @@ where
             }
             return;
         }
+
+        let _custom_vars_guard = cfg_ref
+            .custom_vars_theme()
+            .map(IssThemeTokenGuard::enter);
 
         let (_anc_guard, _obs_guard, _fwd_guard, _cq_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1311,10 +1457,19 @@ where
                 dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
             }
         };
-        let pre_hit_bounds = surface_bounds
-            .intersection(&pre_shifted_vp)
-            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-        let cursor_over = !is_pointer_events_suppressed() && pre_inv_cursor.is_over(pre_hit_bounds);
+        let abs_before_bounds = abs_before_layout.map(|l| l.bounds());
+        let abs_after_bounds = abs_after_layout.map(|l| l.bounds());
+        let (pre_before_pe_none, pre_after_pe_none) = cached_pseudo_pe_none_flags(tree);
+        let cursor_over = !is_pointer_events_suppressed()
+            && cursor_over_surface_or_pseudos(
+                pre_inv_cursor,
+                &pre_shifted_vp,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                pre_before_pe_none,
+                pre_after_pe_none,
+            );
 
         // Single resolve pass using live `cursor_over` directly (never OR'ing stale `live_hover`).
         let mut resolved = self.resolve(tree, Some(cursor_over), true, false);
@@ -1343,10 +1498,18 @@ where
                 .cfg()
                 .inverse_map_cursor_and_viewport(pe_cursor, viewport, surface_bounds),
         };
+        let (before_pe_none, after_pe_none) =
+            pseudo_pointer_events_none_flags(resolved.abs_pseudos());
         let eff_cursor_over = !pe_suppressed
-            && surface_bounds
-                .intersection(&hit_vp)
-                .is_some_and(|hb| eff_cursor.is_over(hb));
+            && cursor_over_surface_or_pseudos(
+                eff_cursor,
+                &hit_vp,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            );
         if eff_cursor_over != cursor_over
             && (self.is_dynamic() || crate::selector_ctx::has_active_inherited_ops())
         {
@@ -1356,6 +1519,7 @@ where
         if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return;
         }
+        let _custom_vars_guard = cfg.custom_vars_theme().map(IssThemeTokenGuard::enter);
 
         let (_anc_guard, _fwd_guard, _cq_guard, _suppress_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1658,9 +1822,12 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let Some(surface_layout) = layout.children().next() else {
+        let mut l_children = layout.children();
+        let Some(surface_layout) = l_children.next() else {
             return mouse::Interaction::None;
         };
+        let abs_before_bounds = l_children.next().map(|l| l.bounds());
+        let abs_after_bounds = l_children.next().map(|l| l.bounds());
         let Some(content_layout) = surface_layout.children().next() else {
             return mouse::Interaction::None;
         };
@@ -1676,10 +1843,17 @@ where
                 dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
             }
         };
-        let pre_hit_bounds = surface_bounds
-            .intersection(&pre_shifted_vp)
-            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-        let cursor_over = !is_pointer_events_suppressed() && pre_inv_cursor.is_over(pre_hit_bounds);
+        let (pre_before_pe_none, pre_after_pe_none) = cached_pseudo_pe_none_flags(tree);
+        let cursor_over = !is_pointer_events_suppressed()
+            && cursor_over_surface_or_pseudos(
+                pre_inv_cursor,
+                &pre_shifted_vp,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                pre_before_pe_none,
+                pre_after_pe_none,
+            );
 
         let mut resolved = self.resolve(tree, Some(cursor_over), false, false);
         if resolved.is_hidden() {
@@ -1707,10 +1881,18 @@ where
         let (eff_cursor, tx_viewport) = resolved
             .cfg()
             .inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
+        let (before_pe_none, after_pe_none) =
+            pseudo_pointer_events_none_flags(resolved.abs_pseudos());
         let eff_cursor_over = !suppressed
-            && surface_bounds
-                .intersection(&tx_viewport)
-                .is_some_and(|hb| eff_cursor.is_over(hb));
+            && cursor_over_surface_or_pseudos(
+                eff_cursor,
+                &tx_viewport,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            );
         if eff_cursor_over != cursor_over
             && (self.is_dynamic() || crate::selector_ctx::has_active_inherited_ops())
         {
@@ -1720,6 +1902,7 @@ where
         if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return mouse::Interaction::None;
         }
+        let _custom_vars_guard = cfg.custom_vars_theme().map(IssThemeTokenGuard::enter);
 
         if let Some(resize_mode) = cfg.resize.filter(|&r| r != Resize::None) {
             let is_dragging = tree
@@ -1839,20 +2022,25 @@ where
             crate::surface::report_cursor_explicit();
             return child_interaction;
         }
-        if !suppressed {
-            let hit_bounds = surface_bounds
-                .intersection(&tx_viewport)
-                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-            if eff_cursor.is_over(hit_bounds) {
-                if let Some(cur) = cfg.cursor {
-                    if cur != iss_core::Cursor::Auto {
-                        crate::surface::report_cursor_explicit();
-                        return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
-                    }
-                    if child_interaction != mouse::Interaction::None {
-                        crate::surface::report_cursor_explicit();
-                        return child_interaction;
-                    }
+        if !suppressed
+            && cursor_over_surface_or_pseudos(
+                eff_cursor,
+                &tx_viewport,
+                surface_bounds,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            )
+        {
+            if let Some(cur) = cfg.cursor {
+                if cur != iss_core::Cursor::Auto {
+                    crate::surface::report_cursor_explicit();
+                    return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
+                }
+                if child_interaction != mouse::Interaction::None {
+                    crate::surface::report_cursor_explicit();
+                    return child_interaction;
                 }
             }
         }

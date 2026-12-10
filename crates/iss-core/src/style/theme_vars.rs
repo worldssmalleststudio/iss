@@ -7,9 +7,9 @@
 
 use crate::color::IssColor;
 use crate::theme::{
-    fnv1a_32, parse_theme_color_str, parse_theme_cubic_bezier, parse_theme_length_px,
-    parse_theme_length_px_strict, parse_theme_shadow_str, split_balanced_var_expr, IssTheme,
-    ThemeValue,
+    eval_theme_calc_expr, fnv1a_32, parse_theme_color_str, parse_theme_cubic_bezier,
+    parse_theme_length_px, parse_theme_length_px_strict, parse_theme_shadow_str,
+    split_balanced_var_expr, substitute_theme_vars_in_str, IssTheme, ThemeValue,
 };
 use super::*;
 
@@ -44,6 +44,8 @@ pub enum ThemeVarTarget {
     ScrollbarThumb = 21,
     ScrollbarTrack = 22,
     DivideColor = 23,
+    /// `bg-(image:--*)` / `bg-[image:var(--*)]`.
+    BgImage = 24,
 
     // Spacing & Sizing
     /// `mask`: bit0=top, bit1=right, bit2=bottom, bit3=left.
@@ -68,6 +70,10 @@ pub enum ThemeVarTarget {
     BlockSize = 44,
     MinBlockSize = 45,
     MaxBlockSize = 46,
+    /// `mask`: bit0=top, bit1=right, bit2=bottom, bit3=left.
+    PosOffset = 47,
+    /// `mask`: bit0=inline-start, bit1=inline-end.
+    PosLogical = 48,
 
     // Radius & Border width
     /// `mask`: bit0=TL, bit1=TR, bit2=BR, bit3=BL.
@@ -78,6 +84,14 @@ pub enum ThemeVarTarget {
     BorderWidth = 52,
     /// `mask`: bit0=inline-start, bit1=inline-end.
     BorderWidthLogical = 53,
+    /// `mask`: bit0=x, bit1=y (`translate-(--*)`, `translate-x-(--*)`, `translate-y-(--*)`).
+    Translate = 54,
+    /// `origin-(--*)`.
+    TransformOrigin = 55,
+    /// `grid-cols-[...var(--*)...]`.
+    GridColsTemplate = 56,
+    /// `grid-rows-[...var(--*)...]`.
+    GridRowsTemplate = 57,
 
     // Typography & Fonts
     FontFamily = 60,
@@ -85,9 +99,17 @@ pub enum ThemeVarTarget {
     LineHeight = 62,
     LetterSpacing = 63,
 
-    // Effects & Motion
+    // Effects, Filters & Motion
     BoxShadow = 70,
     TransitionTiming = 71,
+    InsetBoxShadow = 72,
+    FilterBlur = 73,
+    BackdropBlur = 74,
+    FilterSaturate = 75,
+    BackdropSaturate = 76,
+    Animation = 77,
+    /// Scoped CSS custom property declaration (`[--side-w:216px]`, `dark:[--pass:...]`).
+    CustomProperty = 80,
 }
 
 impl ThemeVarTarget {
@@ -97,6 +119,7 @@ impl ThemeVarTarget {
         use PropertyOrder as P;
         match self {
             Self::Bg => P::BG_COLOR,
+            Self::BgImage => P::BG_IMAGE,
             Self::TextColor | Self::DecorationColor | Self::FontFamily | Self::LetterSpacing => {
                 P::TYPO_PROP
             }
@@ -119,9 +142,10 @@ impl ThemeVarTarget {
             Self::RingColor | Self::InsetRingColor => P::RING,
             Self::BgFromColor | Self::BgViaColor | Self::BgToColor => P::BG_GRAD_STOP,
             Self::ShadowColor | Self::BoxShadow => P::SHADOW,
-            Self::InsetShadowColor => P::INSET_SHADOW,
+            Self::InsetShadowColor | Self::InsetBoxShadow => P::INSET_SHADOW,
             Self::TextShadowColor => P::TEXT_SHADOW,
-            Self::DropShadowColor => P::FILTER,
+            Self::DropShadowColor | Self::FilterBlur | Self::FilterSaturate => P::FILTER,
+            Self::BackdropBlur | Self::BackdropSaturate => P::BACKDROP_FILTER,
             Self::SvgFill | Self::SvgStroke => P::SVG,
             Self::AccentColor
             | Self::CaretColor
@@ -187,7 +211,18 @@ impl ThemeVarTarget {
             }
             Self::FontSize => P::FONT_SIZE,
             Self::LineHeight => P::LINE_HEIGHT,
-            Self::TransitionTiming => P::MOTION,
+            Self::TransitionTiming | Self::Animation => P::MOTION,
+            Self::PosOffset => match (mask & 0x0F).count_ones() {
+                4 => P::INSET_ALL,
+                2 => P::INSET_AXIS,
+                _ => P::INSET_SIDE,
+            },
+            Self::PosLogical => P::INSET_SIDE,
+            Self::Translate => P::TRANSLATE_ALL,
+            Self::TransformOrigin => P::TRANSFORM_ORIGIN,
+            Self::GridColsTemplate => P::GRID_TEMPLATE_COLS,
+            Self::GridRowsTemplate => P::GRID_TEMPLATE_ROWS,
+            Self::CustomProperty => P(0),
         }
     }
 
@@ -201,6 +236,7 @@ impl ThemeVarTarget {
                 | Self::BorderSideColorLogical
                 | Self::BorderRadiusLogical
                 | Self::BorderWidthLogical
+                | Self::PosLogical
         )
     }
 }
@@ -232,6 +268,17 @@ pub struct ThemeVarPayload {
 }
 
 impl ThemeVarPayload {
+    /// Sentinel `var_name` indicating `fallback` holds a deferred runtime `calc()` / `clamp()`
+    /// / `min()` / `max()` or grid-template expression containing `var(--*)`.
+    pub const CALC_VAR_SENTINEL: &'static str = "$calc";
+
+    /// Returns `true` when this payload stores a deferred `calc(... var(--*))` / expression
+    /// string inside `fallback`.
+    #[inline]
+    pub fn is_calc_expr(&self) -> bool {
+        self.var_name.as_str() == Self::CALC_VAR_SENTINEL
+    }
+
     /// Creates a theme-variable payload with precomputed FNV-1a hash.
     #[inline]
     pub const fn new(
@@ -306,6 +353,17 @@ impl ThemeVarPayload {
     /// Formats the CSS `var(--name)` or `var(--name, fallback)` expression (wrapping with
     /// Tailwind v4 `color-mix(in oklab, ..., <pct>%, transparent)` when an alpha modifier is set).
     pub fn to_css_expr(&self) -> String {
+        if self.target == ThemeVarTarget::CustomProperty {
+            return self.fallback.as_str().to_owned();
+        }
+        if self.var_name.as_str() == ThemeVarPayload::CALC_VAR_SENTINEL {
+            let expr = self.fallback.as_str();
+            return if self.negate {
+                format!("calc(({expr}) * -1)")
+            } else {
+                expr.to_owned()
+            };
+        }
         let base_var = match self.fallback_str() {
             Some(fb) => format!("var({}, {fb})", self.var_name_str()),
             None => format!("var({})", self.var_name_str()),
@@ -387,6 +445,17 @@ impl ThemeVarBinding {
     /// Formats the CSS `var(--name)` or `var(--name, fallback)` expression (wrapping with
     /// Tailwind v4 `color-mix(in oklab, ..., <pct>%, transparent)` when an alpha modifier is set).
     pub fn to_css_expr(&self) -> String {
+        if self.target == ThemeVarTarget::CustomProperty {
+            return self.fallback.as_str().to_owned();
+        }
+        if self.var_name.as_str() == ThemeVarPayload::CALC_VAR_SENTINEL {
+            let expr = self.fallback.as_str();
+            return if self.negate {
+                format!("calc(({expr}) * -1)")
+            } else {
+                expr.to_owned()
+            };
+        }
         let base_var = match self.fallback_str() {
             Some(fb) => format!("var({}, {fb})", self.var_name_str()),
             None => format!("var({})", self.var_name_str()),
@@ -559,7 +628,19 @@ fn lookup_color(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<IssCo
 }
 
 #[inline]
-fn lookup_px(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<f32> {
+fn lookup_px_vp(
+    themes: &[&IssTheme],
+    binding: &ThemeVarPayload,
+    vp_w: Option<f32>,
+    vp_h: Option<f32>,
+) -> Option<f32> {
+    if binding.is_calc_expr() {
+        let (px, pct) = eval_theme_calc_expr(binding.fallback.as_str(), themes, vp_w, vp_h)?;
+        if pct.abs() > 1e-6 {
+            return None;
+        }
+        return Some(if binding.negate { -px } else { px });
+    }
     let v = match resolve_var_token_bytes(
         themes,
         binding.var_hash,
@@ -567,11 +648,186 @@ fn lookup_px(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<f32> {
         &binding.fallback,
         0,
     )? {
-        ResolvedToken::Value(val) => val.as_px()?,
+        ResolvedToken::Value(val) => {
+            if let Some(px) = val.as_px() {
+                px
+            } else {
+                let raw = val.as_str()?;
+                let (px, pct) = eval_theme_calc_expr(raw, themes, vp_w, vp_h)?;
+                if pct.abs() > 1e-6 {
+                    return None;
+                }
+                px
+            }
+        }
         ResolvedToken::SpacingBase(px) => px,
-        ResolvedToken::Literal(fb) => parse_theme_length_px(fb)?,
+        ResolvedToken::Literal(fb) => parse_theme_length_px(fb).or_else(|| {
+            let (px, pct) = eval_theme_calc_expr(fb, themes, vp_w, vp_h)?;
+            (pct.abs() <= 1e-6).then_some(px)
+        })?,
     };
     Some(if binding.negate { -v } else { v })
+}
+
+#[inline]
+fn lookup_length_vp(
+    themes: &[&IssTheme],
+    binding: &ThemeVarPayload,
+    vp_w: Option<f32>,
+    vp_h: Option<f32>,
+) -> Option<IssLength> {
+    if binding.is_calc_expr() {
+        let (mut px, mut pct) =
+            eval_theme_calc_expr(binding.fallback.as_str(), themes, vp_w, vp_h)?;
+        if binding.negate {
+            px = -px;
+            pct = -pct;
+        }
+        if pct.abs() <= 1e-6 {
+            return Some(IssLength::Px(px.max(0.0)));
+        }
+        if px.abs() <= 1e-6 {
+            return Some(IssLength::Percent(pct.max(0.0)));
+        }
+        return IssLength::calc_linear(pct, px).or(Some(IssLength::Px(px.max(0.0))));
+    }
+    lookup_px_vp(themes, binding, vp_w, vp_h).map(|px| IssLength::Px(px.max(0.0)))
+}
+
+#[inline]
+fn lookup_offset_vp(
+    themes: &[&IssTheme],
+    binding: &ThemeVarPayload,
+    vp_w: Option<f32>,
+    vp_h: Option<f32>,
+) -> Option<IssOffset> {
+    if binding.is_calc_expr() {
+        let (mut px, mut pct) =
+            eval_theme_calc_expr(binding.fallback.as_str(), themes, vp_w, vp_h)?;
+        if binding.negate {
+            px = -px;
+            pct = -pct;
+        }
+        if pct.abs() <= 1e-6 {
+            return Some(IssOffset::Px(px));
+        }
+        if px.abs() <= 1e-6 {
+            let scaled = (pct * 10.0).round() as i32;
+            let n = scaled.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            return Some(IssOffset::Fraction(n, 1000));
+        }
+        return Some(IssOffset::Px(px));
+    }
+    lookup_px_vp(themes, binding, vp_w, vp_h).map(IssOffset::Px)
+}
+
+#[inline]
+fn lookup_bg_coord_vp(
+    themes: &[&IssTheme],
+    binding: &ThemeVarPayload,
+    vp_w: Option<f32>,
+    vp_h: Option<f32>,
+) -> Option<BgCoord> {
+    if binding.is_calc_expr() {
+        let (mut px, mut pct) =
+            eval_theme_calc_expr(binding.fallback.as_str(), themes, vp_w, vp_h)?;
+        if binding.negate {
+            px = -px;
+            pct = -pct;
+        }
+        if pct.abs() > 1e-6 {
+            return Some(BgCoord::Percent(pct));
+        }
+        return Some(BgCoord::Px(px));
+    }
+    if let Some(ResolvedToken::Value(ThemeValue::Raw(raw))) = resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    ) {
+        if let Some(pct_s) = raw.trim().strip_suffix('%') {
+            if let Ok(p) = pct_s.trim().parse::<f32>() {
+                if p.is_finite() {
+                    return Some(BgCoord::Percent(if binding.negate { -p } else { p }));
+                }
+            }
+        }
+    }
+    lookup_px_vp(themes, binding, vp_w, vp_h).map(BgCoord::Px)
+}
+
+#[inline]
+fn lookup_str_val<'a>(themes: &'a [&'a IssTheme], binding: &'a ThemeVarPayload) -> Option<&'a str> {
+    match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(val) => val.as_str(),
+        ResolvedToken::Literal(fb) => Some(fb),
+        ResolvedToken::SpacingBase(_) => None,
+    }
+}
+
+#[inline]
+fn lookup_saturate_factor(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<f32> {
+    match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(ThemeValue::Number(n)) => Some((*n).max(0.0)),
+        ResolvedToken::Value(ThemeValue::Raw(s)) => parse_sat_str(s.as_str()),
+        ResolvedToken::Literal(s) => parse_sat_str(s),
+        _ => None,
+    }
+}
+
+fn parse_sat_str(s: &str) -> Option<f32> {
+    let t = s.trim();
+    if let Some(p) = t.strip_suffix('%') {
+        let v: f32 = p.trim().parse().ok()?;
+        (v.is_finite() && v >= 0.0).then_some(v / 100.0)
+    } else {
+        let v: f32 = t.parse().ok()?;
+        (v.is_finite() && v >= 0.0).then_some(v)
+    }
+}
+
+fn parse_origin_coord(tok: &str, is_y: bool) -> Option<BgCoord> {
+    match tok {
+        "center" => Some(BgCoord::Percent(50.0)),
+        "left" if !is_y => Some(BgCoord::Percent(0.0)),
+        "right" if !is_y => Some(BgCoord::Percent(100.0)),
+        "top" if is_y => Some(BgCoord::Percent(0.0)),
+        "bottom" if is_y => Some(BgCoord::Percent(100.0)),
+        _ => {
+            if let Some(p) = tok.strip_suffix('%') {
+                let v: f32 = p.trim().parse().ok()?;
+                return v.is_finite().then_some(BgCoord::Percent(v));
+            }
+            parse_theme_length_px_strict(tok).map(BgCoord::Px)
+        }
+    }
+}
+
+fn emit_text_str_ops(slot: TextStrSlot, s: &str, emit: &mut impl FnMut(StyleOp)) {
+    emit(StyleOp::TextStrReset(slot));
+    for chunk in s.as_bytes().chunks(10) {
+        let mut bytes = [0u8; 10];
+        bytes[..chunk.len()].copy_from_slice(chunk);
+        emit(StyleOp::TextStrChunk {
+            slot,
+            len: chunk.len() as u8,
+            bytes,
+        });
+    }
 }
 
 fn lookup_line_height(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<LineHeight> {
@@ -679,15 +935,47 @@ fn lookup_ease(themes: &[&IssTheme], binding: &ThemeVarPayload) -> Option<[f32; 
 
 /// Resolves a single [`ThemeVarPayload`] against the theme stack (innermost last) into zero or more
 /// concrete [`StyleOp`]s and emits them into `emit`.
+#[allow(dead_code)]
 pub(crate) fn resolve_payload_ops(
     themes: &[&IssTheme],
     b: &ThemeVarPayload,
+    emit: impl FnMut(StyleOp),
+) {
+    resolve_payload_ops_vp(themes, b, None, None, emit);
+}
+
+/// Viewport-aware [`ThemeVarPayload`] resolution supporting `calc(... var(--*))`, `clamp(... vw ...)`,
+/// `bg-(image:--*)`, `inset-shadow-(--*)`, `backdrop-blur-(--*)`, `start-(--*)`, `origin-(--*)`,
+/// `translate-*`, and dynamic grid templates.
+pub(crate) fn resolve_payload_ops_vp(
+    themes: &[&IssTheme],
+    b: &ThemeVarPayload,
+    vp_w: Option<f32>,
+    vp_h: Option<f32>,
     mut emit: impl FnMut(StyleOp),
 ) {
     match b.target {
         ThemeVarTarget::Bg => {
             if let Some(c) = lookup_color(themes, b) {
                 emit(StyleOp::Bg(c));
+            }
+        }
+        ThemeVarTarget::BgImage => {
+            if let Some(raw) = lookup_str_val(themes, b) {
+                let resolved = substitute_theme_vars_in_str(raw, themes, 0)
+                    .unwrap_or_else(|| raw.to_owned());
+                let trimmed = resolved.trim();
+                if !trimmed.is_empty() {
+                    emit(StyleOp::BgImageStrReset);
+                    for chunk in trimmed.as_bytes().chunks(10) {
+                        let mut bytes = [0u8; 10];
+                        bytes[..chunk.len()].copy_from_slice(chunk);
+                        emit(StyleOp::BgImageStrChunk {
+                            len: chunk.len() as u8,
+                            bytes,
+                        });
+                    }
+                }
             }
         }
         ThemeVarTarget::TextColor => {
@@ -807,92 +1095,106 @@ pub(crate) fn resolve_payload_ops(
             }
         }
         ThemeVarTarget::Pad => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::Pad { mask: b.mask, px });
             }
         }
         ThemeVarTarget::PadLogical => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::PadLogical { mask: b.mask, px });
             }
         }
         ThemeVarTarget::Margin => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::Margin { mask: b.mask, px });
             }
         }
         ThemeVarTarget::MarginLogical => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::MarginLogical { mask: b.mask, px });
             }
         }
         ThemeVarTarget::Gap => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::Gap { mask: b.mask, px });
             }
         }
         ThemeVarTarget::Width => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::Width(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::Width(len));
             }
         }
         ThemeVarTarget::Height => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::Height(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::Height(len));
             }
         }
         ThemeVarTarget::MinWidth => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MinWidth(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MinWidth(len));
             }
         }
         ThemeVarTarget::MaxWidth => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MaxWidth(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MaxWidth(len));
             }
         }
         ThemeVarTarget::MinHeight => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MinHeight(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MinHeight(len));
             }
         }
         ThemeVarTarget::MaxHeight => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MaxHeight(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MaxHeight(len));
             }
         }
         ThemeVarTarget::InlineSize => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::InlineSize(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::InlineSize(len));
             }
         }
         ThemeVarTarget::MinInlineSize => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MinInlineSize(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MinInlineSize(len));
             }
         }
         ThemeVarTarget::MaxInlineSize => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MaxInlineSize(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MaxInlineSize(len));
             }
         }
         ThemeVarTarget::BlockSize => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::BlockSize(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::BlockSize(len));
             }
         }
         ThemeVarTarget::MinBlockSize => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MinBlockSize(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MinBlockSize(len));
             }
         }
         ThemeVarTarget::MaxBlockSize => {
-            if let Some(px) = lookup_px(themes, b) {
-                emit(StyleOp::MaxBlockSize(IssLength::Px(px.max(0.0))));
+            if let Some(len) = lookup_length_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::MaxBlockSize(len));
+            }
+        }
+        ThemeVarTarget::PosOffset => {
+            if let Some(off) = lookup_offset_vp(themes, b, vp_w, vp_h) {
+                if (b.mask & 1) != 0 { emit(StyleOp::PosTop(off)); }
+                if (b.mask & 2) != 0 { emit(StyleOp::PosRight(off)); }
+                if (b.mask & 4) != 0 { emit(StyleOp::PosBottom(off)); }
+                if (b.mask & 8) != 0 { emit(StyleOp::PosLeft(off)); }
+            }
+        }
+        ThemeVarTarget::PosLogical => {
+            if let Some(off) = lookup_offset_vp(themes, b, vp_w, vp_h) {
+                if (b.mask & 1) != 0 { emit(StyleOp::InsetInlineStart(off)); }
+                if (b.mask & 2) != 0 { emit(StyleOp::InsetInlineEnd(off)); }
             }
         }
         ThemeVarTarget::BorderRadius => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::BorderRadius {
                     mask: b.mask,
                     px: px.max(0.0),
@@ -900,7 +1202,7 @@ pub(crate) fn resolve_payload_ops(
             }
         }
         ThemeVarTarget::BorderRadiusLogical => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::BorderRadiusLogical {
                     mask: b.mask,
                     px: px.max(0.0),
@@ -908,7 +1210,7 @@ pub(crate) fn resolve_payload_ops(
             }
         }
         ThemeVarTarget::BorderWidth => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::BorderWidth {
                     mask: b.mask,
                     px: px.max(0.0),
@@ -916,11 +1218,102 @@ pub(crate) fn resolve_payload_ops(
             }
         }
         ThemeVarTarget::BorderWidthLogical => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::BorderWidthLogical {
                     mask: b.mask,
                     px: px.max(0.0),
                 });
+            }
+        }
+        ThemeVarTarget::Translate => {
+            if let Some(coord) = lookup_bg_coord_vp(themes, b, vp_w, vp_h) {
+                if b.mask == 0b11 {
+                    emit(StyleOp::Translate(coord));
+                } else {
+                    if (b.mask & 1) != 0 { emit(StyleOp::TranslateX(coord)); }
+                    if (b.mask & 2) != 0 { emit(StyleOp::TranslateY(coord)); }
+                }
+            }
+        }
+        ThemeVarTarget::TransformOrigin => {
+            if let Some(raw) = lookup_str_val(themes, b) {
+                let resolved = substitute_theme_vars_in_str(raw, themes, 0)
+                    .unwrap_or_else(|| raw.to_owned());
+                let parts: Vec<&str> = resolved.split_whitespace().collect();
+                match parts.as_slice() {
+                    ["center"] => emit(StyleOp::TransformOriginPreset(BgPositionPreset::Center)),
+                    ["top"] => emit(StyleOp::TransformOriginPreset(BgPositionPreset::Top)),
+                    ["bottom"] => emit(StyleOp::TransformOriginPreset(BgPositionPreset::Bottom)),
+                    ["left"] => emit(StyleOp::TransformOriginPreset(BgPositionPreset::Left)),
+                    ["right"] => emit(StyleOp::TransformOriginPreset(BgPositionPreset::Right)),
+                    [a] => {
+                        if let Some(x) = parse_origin_coord(a, false) {
+                            emit(StyleOp::TransformOriginX(x));
+                            emit(StyleOp::TransformOriginY(BgCoord::Percent(50.0)));
+                        }
+                    }
+                    [a, c, ..] => {
+                        let pair = parse_origin_coord(a, false)
+                            .zip(parse_origin_coord(c, true))
+                            .or_else(|| {
+                                parse_origin_coord(c, false).zip(parse_origin_coord(a, true))
+                            });
+                        if let Some((x, y)) = pair {
+                            emit(StyleOp::TransformOriginX(x));
+                            emit(StyleOp::TransformOriginY(y));
+                        }
+                    }
+                    [] => {}
+                }
+            }
+        }
+        ThemeVarTarget::GridColsTemplate | ThemeVarTarget::GridRowsTemplate => {
+            let raw = if b.is_calc_expr() {
+                Some(b.fallback.as_str().to_owned())
+            } else {
+                lookup_str_val(themes, b).map(|s| s.to_owned())
+            };
+            if let Some(tpl_raw) = raw {
+                if let Some(expanded) = substitute_theme_vars_in_str(&tpl_raw, themes, 0) {
+                    let bracketed = format!("[{}]", expanded.trim());
+                    if let Some(tpl) = crate::parser::layout::parse_grid_template(&bracketed) {
+                        let is_cols = b.target == ThemeVarTarget::GridColsTemplate;
+                        match tpl {
+                            GridTemplate::None => emit(if is_cols {
+                                StyleOp::GridColsNone
+                            } else {
+                                StyleOp::GridRowsNone
+                            }),
+                            GridTemplate::Subgrid => emit(if is_cols {
+                                StyleOp::GridColsSubgrid
+                            } else {
+                                StyleOp::GridRowsSubgrid
+                            }),
+                            GridTemplate::RepeatEqual(n) => emit(if is_cols {
+                                StyleOp::GridColsRepeat(n)
+                            } else {
+                                StyleOp::GridRowsRepeat(n)
+                            }),
+                            GridTemplate::Tracks { .. } => {
+                                emit(if is_cols {
+                                    StyleOp::GridColsResetTracks
+                                } else {
+                                    StyleOp::GridRowsResetTracks
+                                });
+                                for i in 0..tpl.track_count() {
+                                    if let Some(tr) = tpl.track_at(i) {
+                                        let compact = CompactGridTrack::from_track(tr);
+                                        emit(if is_cols {
+                                            StyleOp::GridColsPushTrack(compact)
+                                        } else {
+                                            StyleOp::GridRowsPushTrack(compact)
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         ThemeVarTarget::FontFamily => {
@@ -939,23 +1332,12 @@ pub(crate) fn resolve_payload_ops(
                     "sans-serif" | "sans" => emit(StyleOp::FontFamily(FontFamily::Sans)),
                     "serif" => emit(StyleOp::FontFamily(FontFamily::Serif)),
                     "monospace" | "mono" => emit(StyleOp::FontFamily(FontFamily::Mono)),
-                    other => {
-                        emit(StyleOp::TextStrReset(TextStrSlot::FontFamilyCustom));
-                        for chunk in other.as_bytes().chunks(10) {
-                            let mut bytes = [0u8; 10];
-                            bytes[..chunk.len()].copy_from_slice(chunk);
-                            emit(StyleOp::TextStrChunk {
-                                slot: TextStrSlot::FontFamilyCustom,
-                                len: chunk.len() as u8,
-                                bytes,
-                            });
-                        }
-                    }
+                    other => emit_text_str_ops(TextStrSlot::FontFamilyCustom, other, &mut emit),
                 }
             }
         }
         ThemeVarTarget::FontSize => {
-            if let Some(px) = lookup_px(themes, b) {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
                 emit(StyleOp::FontSize {
                     px: px.max(0.0),
                     paired_lh_idx: 0,
@@ -973,8 +1355,50 @@ pub(crate) fn resolve_payload_ops(
             }
         }
         ThemeVarTarget::BoxShadow => {
-            if let Some(cs) = lookup_shadow(themes, b) {
+            if b.is_calc_expr() {
+                if let Some(expanded) = substitute_theme_vars_in_str(b.fallback.as_str(), themes, 0) {
+                    let trimmed = expanded.trim();
+                    if let Some(cs) = parse_theme_shadow_str(trimmed) {
+                        if trimmed.starts_with("inset ") || trimmed.ends_with(" inset") {
+                            emit(StyleOp::InsetShadowCustom(cs));
+                        } else {
+                            emit(StyleOp::ShadowCustom(cs));
+                        }
+                    }
+                }
+            } else if let Some(cs) = lookup_shadow(themes, b) {
                 emit(StyleOp::ShadowCustom(cs));
+            }
+        }
+        ThemeVarTarget::InsetBoxShadow => {
+            if b.is_calc_expr() {
+                if let Some(expanded) = substitute_theme_vars_in_str(b.fallback.as_str(), themes, 0) {
+                    if let Some(cs) = parse_theme_shadow_str(expanded.trim()) {
+                        emit(StyleOp::InsetShadowCustom(cs));
+                    }
+                }
+            } else if let Some(cs) = lookup_shadow(themes, b) {
+                emit(StyleOp::InsetShadowCustom(cs));
+            }
+        }
+        ThemeVarTarget::FilterBlur => {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::FilterBlur(px.max(0.0)));
+            }
+        }
+        ThemeVarTarget::BackdropBlur => {
+            if let Some(px) = lookup_px_vp(themes, b, vp_w, vp_h) {
+                emit(StyleOp::BackdropBlur(px.max(0.0)));
+            }
+        }
+        ThemeVarTarget::FilterSaturate => {
+            if let Some(f) = lookup_saturate_factor(themes, b) {
+                emit(StyleOp::FilterSaturate(f));
+            }
+        }
+        ThemeVarTarget::BackdropSaturate => {
+            if let Some(f) = lookup_saturate_factor(themes, b) {
+                emit(StyleOp::BackdropSaturate(f));
             }
         }
         ThemeVarTarget::TransitionTiming => {
@@ -982,6 +1406,28 @@ pub(crate) fn resolve_payload_ops(
                 emit(StyleOp::TransitionBezierP1(x1, y1));
                 emit(StyleOp::TransitionBezierP2(x2, y2));
             }
+        }
+        ThemeVarTarget::Animation => {
+            if let Some(raw) = lookup_str_val(themes, b) {
+                let resolved = substitute_theme_vars_in_str(raw, themes, 0)
+                    .unwrap_or_else(|| raw.to_owned());
+                let trimmed = resolved.trim();
+                match trimmed {
+                    "none" => emit(StyleOp::Animation(AnimationPreset::None)),
+                    "spin" => emit(StyleOp::Animation(AnimationPreset::Spin)),
+                    "ping" => emit(StyleOp::Animation(AnimationPreset::Ping)),
+                    "pulse" => emit(StyleOp::Animation(AnimationPreset::Pulse)),
+                    "bounce" => emit(StyleOp::Animation(AnimationPreset::Bounce)),
+                    other if !other.is_empty() => {
+                        emit(StyleOp::Animation(AnimationPreset::Custom));
+                        emit_text_str_ops(TextStrSlot::AnimationCustom, other, &mut emit);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ThemeVarTarget::CustomProperty => {
+            // Applied in `resolve.rs` pre-pass into scoped `local_theme` + `TextStrSlot::CustomVars`.
         }
     }
 }

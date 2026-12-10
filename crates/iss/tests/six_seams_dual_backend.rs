@@ -1,0 +1,194 @@
+//! Dual-backend (`wgpu` + `tiny-skia`) integration tests for all 6 ISS v0.3 seams.
+//!
+//! Compiles and passes under BOTH `--no-default-features --features wgpu` and
+//! `--no-default-features --features tiny-skia`.
+
+use iced::advanced::layout::Limits;
+use iced::advanced::widget::tree::Tree;
+use iced::widget::{
+    combo_box, mouse_area, pick_list, rule, scrollable, text, text_editor, tooltip,
+    vertical_slider, Space,
+};
+use iced::{mouse, Element, Font, Pixels, Point, Rectangle, Size, Theme};
+
+use iss::*;
+
+define_theme_tw!(
+    glass_tw,
+    r#"
+    @theme {
+        --color-frost-shell: #f8f8f69e;
+        --color-smoke-shell: #1011158f;
+        --color-ink: #141416;
+        --color-snow: #f8f8fa;
+        --color-hair: #14141a14;
+        --color-hair-d: #ffffff12;
+        --radius-window: 22px;
+        --blur-frost: 26px;
+        --shadow-window-frost: 0 28px 70px -28px #1c1c2259;
+        --inset-shadow-edge-frost: inset 0 1px 0 #ffffffd9;
+        --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+        --animate-fade-up: fade-up 0.22s var(--ease-out-quint);
+        --text-meta: 0.8125rem;
+        --text-meta--line-height: 1.1875rem;
+        --tracking-ui: -0.006em;
+    }
+    "#
+);
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+enum Msg {
+    Picked(String),
+    Editor(text_editor::Action),
+    Slider(f32),
+    Clicked,
+}
+
+#[test]
+fn seam2_compile_time_theme_macros_resolve_named_tokens() {
+    let themed = tw!(
+        theme = "@theme { --color-frost-shell: #f8f8f69e; --color-ink: #141416; --radius-window: 22px; --blur-frost: 26px; --inset-shadow-edge-frost: inset 0 1px 0 #ffffffd9; }",
+        "bg-frost-shell text-ink rounded-window backdrop-blur-frost inset-shadow-edge-frost"
+    );
+    assert!(themed.has_theme_tokens());
+    // Resolves cleanly against default light theme via compiled @theme fallbacks:
+    let resolved = themed.resolve_theme(&IssTheme::light());
+    let sr = resolved.as_style_ref();
+    assert_eq!(sr.bg(), Some(iss_core::IssColor::rgba(0xf8, 0xf8, 0xf6, 0x9e)));
+    assert_eq!(sr.text_color(), Some(iss_core::IssColor::rgba(0x14, 0x14, 0x16, 0xff)));
+    assert_eq!(sr.backdrop_blur(), Some(26.0));
+    assert!(sr.inset_shadow_custom().is_some());
+
+    // And runtime theme_provider can STILL override any @theme token dynamically!
+    let custom_override =
+        IssTheme::light().color("frost-shell", iss_core::IssColor::rgba(10, 20, 30, 255));
+    let overridden = themed.resolve_theme(&custom_override);
+    assert_eq!(
+        overridden.as_style_ref().bg(),
+        Some(iss_core::IssColor::rgba(10, 20, 30, 255))
+    );
+
+    let from_def = glass_tw!(
+        "bg-frost-shell dark:bg-smoke-shell text-ink dark:text-snow border border-hair dark:border-hair-d rounded-window shadow-window-frost inset-shadow-edge-frost backdrop-blur-frost ease-out-quint animate-fade-up text-meta tracking-ui"
+    );
+    let fr_owned = from_def.resolve_theme(&IssTheme::light());
+    let fr = fr_owned.as_style_ref();
+    assert!(fr.bg().is_some());
+    assert!(fr.font_size().is_some_and(|px| (px - 13.0).abs() < 0.01));
+    assert!(fr.letter_spacing().is_some());
+    assert!(fr.animation_custom().is_some());
+}
+
+#[test]
+fn seam4_all_new_iced_014_tw_ext_adapters_compile_with_zero_raw_styles() {
+    let options = vec!["Frost".to_owned(), "Smoke".to_owned()];
+    let combo_state = combo_box::State::new(options.clone());
+    let editor_content = text_editor::Content::new();
+
+    // Every widget authored 100% via `.tw(...)` with zero raw Iced `.style(...)` closures.
+    let _p: Element<'_, Msg, Theme, iced::Renderer> =
+        pick_list(options, Some("Frost".to_owned()), Msg::Picked)
+            .tw(tw!("px-3 py-1.5 rounded-lg bg-white/80 dark:bg-neutral-900/80 border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-900 dark:text-neutral-100 hover:bg-white"));
+
+    let _rh: Element<'_, Msg, Theme, iced::Renderer> =
+        rule::horizontal(1).tw(tw!("border-neutral-200 dark:border-neutral-800"));
+
+    let _rv: Element<'_, Msg, Theme, iced::Renderer> =
+        rule::vertical(1).tw(tw!("border-neutral-200 dark:border-neutral-800"));
+
+    let _cb: Element<'_, Msg, Theme, iced::Renderer> =
+        combo_box(&combo_state, "Search...", None, Msg::Picked)
+            .tw(tw!("w-60 px-2.5 py-1.5 rounded-md bg-white/75 dark:bg-neutral-900/75 text-sm border border-neutral-200 caret-blue-500"));
+
+    let _ed: Element<'_, Msg, Theme, iced::Renderer> =
+        text_editor(&editor_content)
+            .on_action(Msg::Editor)
+            .tw(tw!("w-full h-32 p-3 rounded-xl bg-white/85 dark:bg-neutral-900/85 border border-neutral-200 text-sm caret-blue-500"));
+
+    let _ma: Element<'_, Msg, Theme, iced::Renderer> =
+        mouse_area(text("Hover me"))
+            .on_press(Msg::Clicked)
+            .tw(tw!("cursor-pointer px-2 py-1 rounded-md hover:bg-neutral-100"));
+
+    let _tt: Element<'_, Msg, Theme, iced::Renderer> =
+        tooltip(
+            text("Target"),
+            text("Shortcut ⌘K"),
+            tooltip::Position::Bottom,
+        )
+        .tw(tw!("px-2 py-1 rounded-md bg-neutral-900 text-white text-xs shadow-md"));
+
+    let _vs: Element<'_, Msg, Theme, iced::Renderer> =
+        vertical_slider(0.0..=100.0, 50.0, Msg::Slider)
+            .tw(tw!("h-32 accent-blue-500 rounded-full"));
+
+    let _sb: Element<'_, Msg, Theme, iced::Renderer> =
+        scrollable(text("Scrollable content"))
+            .tw(tw!("h-40 [scrollbar-width:thin] [scrollbar-color:var(--color-hair)_transparent] dark:[scrollbar-color:var(--color-hair-d)_transparent]"));
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn dual_backend_tiny_skia_scoped_custom_vars_and_pseudo_hit_bridge() {
+    let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    run_scoped_vars_and_hit_bridge_check(&renderer);
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn dual_backend_wgpu_scoped_custom_vars_and_pseudo_hit_bridge() {
+    let Some(renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        // Headless CI without a GPU adapter: still compile-checked under pure wgpu!
+        return;
+    };
+    run_scoped_vars_and_hit_bridge_check(&renderer);
+}
+
+fn run_scoped_vars_and_hit_bridge_check<R>(renderer: &R)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let viewport = Rectangle::new(Point::ORIGIN, Size::new(500.0, 300.0));
+    let limits = Limits::new(Size::ZERO, Size::new(500.0, 300.0));
+
+    // Parent declares scoped CSS variable `[--side-w:216px]`, child consumes `w-(--side-w)`.
+    let child: Element<'_, (), Theme, R> = box_tw(Space::new(), tw!("w-(--side-w) h-10 bg-blue-500"));
+    let mut parent: Element<'_, (), Theme, R> =
+        box_tw(child, tw!("[--side-w:216px] w-[400px] h-[100px]"));
+    let mut tree = Tree::new(parent.as_widget());
+    let node = parent.as_widget_mut().layout(&mut tree, renderer, &limits);
+    // IssBox::layout wraps its surface box as `node.children()[0]`, which contains `child` at `[0]`.
+    let surface_node = &node.children()[0];
+    let child_bounds = surface_node.children()[0].bounds();
+    assert!(
+        (child_bounds.width - 216.0).abs() < 1.0,
+        "child must inherit parent scoped [--side-w:216px], got width={}",
+        child_bounds.width
+    );
+
+    // Ariakit before: hit bridge on this backend.
+    let mut bridge: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!("relative mt-[50px] ms-[20px] w-32 h-8 cursor-pointer before:content-[''] before:absolute before:inset-x-0 before:bottom-full before:h-3"),
+    );
+    let mut btree = Tree::new(bridge.as_widget());
+    let bnode = bridge.as_widget_mut().layout(&mut btree, renderer, &limits);
+    let blayout = iced::advanced::Layout::new(&bnode);
+    let on_bridge = mouse::Cursor::Available(Point::new(60.0, 44.0));
+    assert_eq!(
+        bridge
+            .as_widget()
+            .mouse_interaction(&btree, blayout, on_bridge, &viewport, renderer),
+        mouse::Interaction::Pointer
+    );
+}

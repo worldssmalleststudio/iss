@@ -20,9 +20,10 @@ use iced::widget::{
 use iced::{mouse, touch, Background, Color, Element, Event, Length, Padding, Point};
 
 use iss_core::{
-    AccentColor, Appearance, ColorScheme, Cursor, IssColor, IssStyle, LineHeight, NodeStateFlags,
-    Overflow, PointerEvents, ScrollSnapAlign, ScrollSnapStrictness, ScrollbarColorPart,
-    ScrollbarGutter, ScrollbarWidth, StyleRef, TouchAction, DEFAULT_BORDER_COLOR,
+    AccentColor, Appearance, CaretColor, ColorScheme, Cursor, IssColor, IssStyle, LineHeight,
+    NodeStateFlags, Overflow, PointerEvents, ScrollSnapAlign, ScrollSnapStrictness,
+    ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, StyleRef, TouchAction, TwStyle,
+    WillChange, DEFAULT_BORDER_COLOR,
 };
 
 use crate::decorators::corners_to_radius;
@@ -404,6 +405,255 @@ pub(crate) fn subtree_has_pointer_events_auto(tree: &Tree) -> bool {
     false
 }
 
+/// Parses a single CSS color expression (including `var(--name, fallback)`,
+/// `color-mix(in ..., <c1> <pct>%, <c2>)`, `transparent`, `currentColor`, hex, rgb, hsl, oklch)
+/// against the currently active thread-local [`IssTheme`] stack.
+pub(crate) fn resolve_css_color_expr(raw: &str, text_fallback: Color) -> Option<Color> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("inherit") {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("transparent") {
+        return Some(Color::TRANSPARENT);
+    }
+    if trimmed.eq_ignore_ascii_case("currentcolor") || trimmed.eq_ignore_ascii_case("current") {
+        return Some(text_fallback);
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("color-mix(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return eval_color_mix_expr(inner, text_fallback);
+    }
+    if let Some(var_inner) = trimmed
+        .strip_prefix("var(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let (var_name, fb) = match var_inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (var_inner.trim(), None),
+        };
+        let found = crate::theme_scope::with_active_theme_refs(|themes| {
+            for t in themes.iter().rev() {
+                if let Some(c) = t.get_color(var_name) {
+                    return Some(to_iced_color(c));
+                }
+                if let Some(val) = t.get(var_name) {
+                    if let Some(s) = val.as_str() {
+                        if let Some(c) = iss_core::parse_arbitrary_color(s.trim()) {
+                            return Some(to_iced_color(c));
+                        }
+                    }
+                }
+            }
+            None
+        });
+        if found.is_some() {
+            return found;
+        }
+        return fb.and_then(|f| resolve_css_color_expr(f, text_fallback));
+    }
+    iss_core::parse_arbitrary_color(trimmed)
+        .or_else(|| iss_core::color::parse_color_token(trimmed))
+        .map(to_iced_color)
+}
+
+fn eval_color_mix_expr(inner: &str, text_fallback: Color) -> Option<Color> {
+    // Split top-level commas: `<colorspace>, <arg1>, <arg2>`
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, b) in inner.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                parts.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(inner[start..].trim());
+    if parts.len() != 3 {
+        return None;
+    }
+    let parse_stop = |arg: &str| -> Option<(Color, Option<f32>)> {
+        let mut tokens: Vec<&str> = Vec::new();
+        let mut d = 0i32;
+        let mut st = None;
+        for (i, b) in arg.bytes().enumerate() {
+            match b {
+                b'(' => {
+                    if st.is_none() {
+                        st = Some(i);
+                    }
+                    d += 1;
+                }
+                b')' => d = d.saturating_sub(1),
+                b' ' | b'\t' if d == 0 => {
+                    if let Some(s) = st.take() {
+                        tokens.push(&arg[s..i]);
+                    }
+                }
+                _ => {
+                    if st.is_none() {
+                        st = Some(i);
+                    }
+                }
+            }
+        }
+        if let Some(s) = st {
+            tokens.push(&arg[s..]);
+        }
+        let mut col = None;
+        let mut pct = None;
+        for tok in tokens {
+            if let Some(p_str) = tok.strip_suffix('%') {
+                if let Ok(v) = p_str.trim().parse::<f32>() {
+                    if v.is_finite() {
+                        pct = Some((v / 100.0).clamp(0.0, 1.0));
+                        continue;
+                    }
+                }
+            }
+            if col.is_none() {
+                col = resolve_css_color_expr(tok, text_fallback);
+            }
+        }
+        Some((col?, pct))
+    };
+    let (c1, p1_opt) = parse_stop(parts[1])?;
+    let (c2, p2_opt) = parse_stop(parts[2])?;
+    let (w1, w2) = match (p1_opt, p2_opt) {
+        (Some(a), Some(b)) => {
+            let sum = a + b;
+            if sum <= 1e-6 {
+                return Some(Color::TRANSPARENT);
+            }
+            (a / sum, b / sum)
+        }
+        (Some(a), None) => (a, 1.0 - a),
+        (None, Some(b)) => (1.0 - b, b),
+        (None, None) => (0.5, 0.5),
+    };
+    let a = (c1.a * w1 + c2.a * w2).clamp(0.0, 1.0);
+    if a <= 1e-6 {
+        return Some(Color::TRANSPARENT);
+    }
+    Some(Color {
+        r: ((c1.r * c1.a * w1 + c2.r * c2.a * w2) / a).clamp(0.0, 1.0),
+        g: ((c1.g * c1.a * w1 + c2.g * c2.a * w2) / a).clamp(0.0, 1.0),
+        b: ((c1.b * c1.a * w1 + c2.b * c2.a * w2) / a).clamp(0.0, 1.0),
+        a,
+    })
+}
+
+/// Resolves `accent-*` (including `AccentColor::Custom` via `accent_color_custom()`).
+pub(crate) fn resolve_accent_color_from_style(style: &StyleRef<'_>, default_accent: Color) -> Color {
+    let text_fallback = style
+        .text_color()
+        .map(to_iced_color)
+        .unwrap_or(default_accent);
+    match style.accent_color() {
+        Some(AccentColor::Color(c)) => to_iced_color(c),
+        Some(AccentColor::Current) => text_fallback,
+        Some(AccentColor::Custom) => style
+            .accent_color_custom()
+            .and_then(|raw| resolve_css_color_expr(raw, text_fallback))
+            .unwrap_or(default_accent),
+        _ => style
+            .accent_color_custom()
+            .and_then(|raw| resolve_css_color_expr(raw, text_fallback))
+            .unwrap_or(default_accent),
+    }
+}
+
+/// Resolves `caret-*` (including `CaretColor::Custom` via `caret_color_custom()`).
+pub(crate) fn resolve_caret_color_from_style(
+    style: &StyleRef<'_>,
+    text_fallback: Color,
+) -> Option<Color> {
+    match style.caret_color() {
+        Some(CaretColor::Color(c)) => Some(to_iced_color(c)),
+        Some(CaretColor::Current) => Some(text_fallback),
+        Some(CaretColor::Custom) => style
+            .caret_color_custom()
+            .and_then(|raw| resolve_css_color_expr(raw, text_fallback)),
+        _ => style
+            .caret_color_custom()
+            .and_then(|raw| resolve_css_color_expr(raw, text_fallback)),
+    }
+}
+
+fn parse_scrollbar_color_custom_parts(
+    raw: &str,
+    text_fallback: Color,
+) -> (Option<Color>, Option<Color>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        return (None, None);
+    }
+    // Split top-level whitespace into 1 or 2 tokens (e.g. `var(--color-hair) transparent`).
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, b) in trimmed.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    parts.push(&trimmed[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&trimmed[st..]);
+    }
+    match parts.as_slice() {
+        [single] => {
+            // Single `var(--sb-color)` might resolve to a pair `"<thumb> <track>"` or a single thumb color.
+            if let Some(var_inner) = single
+                .strip_prefix("var(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let var_name = var_inner.split(',').next().unwrap_or(var_inner).trim();
+                let raw_val = crate::theme_scope::with_active_theme_refs(|themes| {
+                    for t in themes.iter().rev() {
+                        if let Some(s) = t.get(var_name).and_then(|v| v.as_str()) {
+                            return Some(s.to_owned());
+                        }
+                    }
+                    None
+                });
+                if let Some(expanded) = raw_val {
+                    if expanded.contains(' ') {
+                        return parse_scrollbar_color_custom_parts(&expanded, text_fallback);
+                    }
+                }
+            }
+            (resolve_css_color_expr(single, text_fallback), None)
+        }
+        [thumb_s, track_s, ..] => (
+            resolve_css_color_expr(thumb_s, text_fallback),
+            resolve_css_color_expr(track_s, text_fallback),
+        ),
+        [] => (None, None),
+    }
+}
+
 /// Compact `Copy` scrollbar styling snapshot extracted from [`StyleRef`] for Iced [`Scrollable`].
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarStyleSnapshot {
@@ -412,33 +662,59 @@ pub struct ScrollbarStyleSnapshot {
     pub track_color: Option<Color>,
     pub is_dark_scheme: bool,
     pub has_custom_styling: bool,
+    pub gutter: Option<ScrollbarGutter>,
+    pub corner_inset: f32,
 }
 
 impl ScrollbarStyleSnapshot {
-    /// Extracts scrollbar width/color/scheme styling from an ISS style.
+    /// Extracts scrollbar width/color/scheme styling from an ISS style (including
+    /// `scrollbar_color_custom()` and rounded-shell corner inset ergonomics).
     pub fn from_style(style: &StyleRef<'_>) -> Self {
         let width_mode = style.scrollbar_width();
+        let gutter = style.scrollbar_gutter();
         let text_fallback = style
             .text_color()
             .map(to_iced_color)
             .unwrap_or_else(|| Color::from_rgba8(161, 161, 170, 0.75));
-        let thumb_color = match style.scrollbar_thumb() {
+        let mut thumb_color = match style.scrollbar_thumb() {
             Some(ScrollbarColorPart::Color(c)) => Some(to_iced_color(c)),
             Some(ScrollbarColorPart::Current) => Some(text_fallback),
             _ => None,
         };
-        let track_color = match style.scrollbar_track() {
+        let mut track_color = match style.scrollbar_track() {
             Some(ScrollbarColorPart::Color(c)) => Some(to_iced_color(c)),
             Some(ScrollbarColorPart::Current) => Some(text_fallback),
             _ => None,
         };
+        let has_custom_str = style.scrollbar_color_custom().is_some();
+        if let Some(raw_custom) = style.scrollbar_color_custom() {
+            let (ct, ck) = parse_scrollbar_color_custom_parts(raw_custom, text_fallback);
+            if thumb_color.is_none() {
+                thumb_color = ct;
+            }
+            if track_color.is_none() {
+                track_color = ck;
+            }
+        }
         let is_dark_scheme = matches!(
             style.color_scheme(),
             Some(ColorScheme::Dark | ColorScheme::OnlyDark)
         );
+        // Inset thin overlay scrollbars gently away from rounded shell corners.
+        let max_corner = if style.has_border_radius() {
+            let r = style.authored_border_radius().resolve_px_only();
+            r.top_left()
+                .max(r.top_right())
+                .max(r.bottom_right())
+                .max(r.bottom_left())
+        } else {
+            0.0
+        };
+        let corner_inset = if max_corner >= 14.0 { 3.0 } else { 2.0 };
         let has_custom_styling = width_mode.is_some()
             || thumb_color.is_some()
             || track_color.is_some()
+            || has_custom_str
             || style.color_scheme().is_some();
         Self {
             width_mode,
@@ -446,36 +722,51 @@ impl ScrollbarStyleSnapshot {
             track_color,
             is_dark_scheme,
             has_custom_styling,
+            gutter,
+            corner_inset,
         }
     }
 
     /// Builds the Iced [`scrollable::Scrollbar`] rail dimensions matching `scrollbar-auto/thin/none`.
+    ///
+    /// Uses floating overlay positioning by default (zero layout gutter jump) and switches to
+    /// embedded gutter reservation only when `scrollbar-gutter-stable` / `scrollbar-gutter-both`
+    /// is explicitly requested.
     #[inline]
     pub fn scrollbar(self) -> scrollable::Scrollbar {
-        match self.width_mode {
+        let stable_gutter = matches!(
+            self.gutter,
+            Some(ScrollbarGutter::Stable | ScrollbarGutter::StableBothEdges)
+        );
+        let base = match self.width_mode {
             Some(ScrollbarWidth::None) => scrollable::Scrollbar::new()
                 .width(0)
                 .scroller_width(0)
                 .margin(0),
             Some(ScrollbarWidth::Thin) => scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .margin(1),
+                .width(4)
+                .scroller_width(4)
+                .margin(self.corner_inset),
             Some(ScrollbarWidth::Auto) if self.thumb_color.is_some() || self.track_color.is_some() => {
                 scrollable::Scrollbar::new()
-                    .width(8)
-                    .scroller_width(8)
-                    .margin(1)
+                    .width(6)
+                    .scroller_width(6)
+                    .margin(self.corner_inset)
             }
             _ => scrollable::Scrollbar::new()
                 .width(4)
                 .scroller_width(4)
-                .margin(2),
+                .margin(self.corner_inset),
+        };
+        if stable_gutter && self.width_mode != Some(ScrollbarWidth::None) {
+            base.spacing(0.0)
+        } else {
+            base
         }
     }
 
     /// Computes Iced [`scrollable::Style`] honoring `scrollbar-width`, `scrollbar-thumb-*`,
-    /// `scrollbar-track-*`, and `color-scheme`.
+    /// `scrollbar-track-*`, `scrollbar-color-[...]`, and live `dark:` / `color-scheme`.
     pub fn to_iced_style(self, status: scrollable::Status) -> scrollable::Style {
         let auto_scroll = scrollable::AutoScroll {
             background: Background::Color(Color::TRANSPARENT),
@@ -501,11 +792,26 @@ impl ScrollbarStyleSnapshot {
             };
         }
 
+        let dark = self.is_dark_scheme || crate::selector_ctx::current_effective_dark();
+        let pill_radius = Radius::from(999.0);
+
         if !self.has_custom_styling {
             let scroller_color = match status {
                 scrollable::Status::Active { .. } => Color::TRANSPARENT,
-                scrollable::Status::Hovered { .. } => Color::from_rgba8(161, 161, 170, 0.35),
-                scrollable::Status::Dragged { .. } => Color::from_rgba8(161, 161, 170, 0.65),
+                scrollable::Status::Hovered { .. } => {
+                    if dark {
+                        Color::from_rgba8(255, 255, 255, 0.28)
+                    } else {
+                        Color::from_rgba8(20, 20, 26, 0.24)
+                    }
+                }
+                scrollable::Status::Dragged { .. } => {
+                    if dark {
+                        Color::from_rgba8(255, 255, 255, 0.52)
+                    } else {
+                        Color::from_rgba8(20, 20, 26, 0.48)
+                    }
+                }
             };
             let rail = scrollable::Rail {
                 background: None,
@@ -515,7 +821,7 @@ impl ScrollbarStyleSnapshot {
                     border: Border {
                         color: Color::TRANSPARENT,
                         width: 0.0,
-                        radius: Radius::from(4.0),
+                        radius: pill_radius,
                     },
                 },
             };
@@ -529,22 +835,36 @@ impl ScrollbarStyleSnapshot {
         }
 
         let base_thumb = self.thumb_color.unwrap_or_else(|| {
-            if self.is_dark_scheme {
-                Color::from_rgba8(113, 113, 122, 0.85)
+            if dark {
+                Color::from_rgba8(255, 255, 255, 0.12)
             } else {
-                Color::from_rgba8(161, 161, 170, 0.75)
+                Color::from_rgba8(20, 20, 26, 0.12)
             }
         });
         let thumb = match status {
             scrollable::Status::Active { .. } => base_thumb,
-            scrollable::Status::Hovered { .. } => Color {
-                a: (base_thumb.a * 1.1).min(1.0),
-                ..base_thumb
-            },
-            scrollable::Status::Dragged { .. } => Color {
-                a: (base_thumb.a * 1.25).min(1.0),
-                ..base_thumb
-            },
+            scrollable::Status::Hovered { .. } => {
+                let next_a = if base_thumb.a < 0.30 {
+                    (base_thumb.a * 2.4).clamp(base_thumb.a + 0.10, 0.55)
+                } else {
+                    (base_thumb.a * 1.15).min(1.0)
+                };
+                Color {
+                    a: next_a,
+                    ..base_thumb
+                }
+            }
+            scrollable::Status::Dragged { .. } => {
+                let next_a = if base_thumb.a < 0.30 {
+                    (base_thumb.a * 3.5).clamp(base_thumb.a + 0.22, 0.78)
+                } else {
+                    (base_thumb.a * 1.3).min(1.0)
+                };
+                Color {
+                    a: next_a,
+                    ..base_thumb
+                }
+            }
         };
         let track_bg = self
             .track_color
@@ -555,14 +875,14 @@ impl ScrollbarStyleSnapshot {
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: Radius::from(3.0),
+                radius: pill_radius,
             },
             scroller: scrollable::Scroller {
                 background: Background::Color(thumb),
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
-                    radius: Radius::from(3.0),
+                    radius: pill_radius,
                 },
             },
         };
@@ -574,6 +894,41 @@ impl ScrollbarStyleSnapshot {
             auto_scroll,
         }
     }
+}
+
+/// Evaluates [`scrollable::Style`] live at draw/status time against the active `IssTheme`,
+/// `dark_scope`, selector state, and scroll status (`Active`, `Hovered`, `Dragged`).
+pub(crate) fn eval_scrollable_style(
+    owned: &iss_core::IssStyle,
+    state: &IssNodeState,
+    status: scrollable::Status,
+) -> scrollable::Style {
+    let mut self_f = state.flags();
+    if !self_f.contains(NodeStateFlags::DISABLED) {
+        self_f = self_f.union(NodeStateFlags::ENABLED);
+    }
+    match status {
+        scrollable::Status::Active { .. } => {}
+        scrollable::Status::Hovered { .. } => {
+            self_f = self_f.union(NodeStateFlags::HOVER);
+        }
+        scrollable::Status::Dragged { .. } => {
+            self_f = self_f
+                .union(NodeStateFlags::HOVER)
+                .union(NodeStateFlags::ACTIVE);
+        }
+    }
+    let (ctx, desc_ops, direct_ops) =
+        crate::selector_ctx::snapshot_current_selector_env_with_theme(
+            self_f,
+            state.attrs(),
+            NodeStateFlags::NONE,
+            &[],
+            false,
+            state.theme_scope_raw(),
+        );
+    let eff = crate::selector_ctx::resolve_cascaded_style(owned, &ctx, &desc_ops, &direct_ops);
+    ScrollbarStyleSnapshot::from_style(&eff.as_style_ref()).to_iced_style(status)
 }
 
 /// Computes reserved `(left, right)` scrollbar gutter width in pixels for `scrollbar-gutter-*`.
@@ -655,14 +1010,7 @@ where
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
     let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
-    let accent = match style.accent_color() {
-        Some(AccentColor::Color(c)) => to_iced_color(c),
-        Some(AccentColor::Current) => style
-            .text_color()
-            .map(to_iced_color)
-            .unwrap_or(default_accent),
-        _ => default_accent,
-    };
+    let accent = resolve_accent_color_from_style(style, default_accent);
     let is_dark_scheme = matches!(
         style.color_scheme(),
         Some(ColorScheme::Dark | ColorScheme::OnlyDark)
@@ -786,16 +1134,9 @@ where
         } else {
             to_iced_color(DEFAULT_BORDER_COLOR)
         };
-        let eff_accent = match er.accent_color() {
-            Some(AccentColor::Color(c)) => to_iced_color(c),
-            Some(AccentColor::Current) => er
-                .text_color()
-                .map(to_iced_color)
-                .unwrap_or(accent),
-            _ => accent,
-        };
+        let eff_accent = resolve_accent_color_from_style(&er, accent);
         let eff_bg = er.resolved_bg(None).map(to_iced_color);
-        let has_explicit_accent = er.accent_color().is_some();
+        let has_explicit_accent = er.accent_color().is_some() || er.accent_color_custom().is_some();
         let bg = if checked {
             let base = if has_explicit_accent && !eff_appearance_none {
                 scale_alpha(eff_accent)
@@ -1065,10 +1406,26 @@ pub(crate) fn scrollable_axes(style: &StyleRef<'_>) -> (bool, bool, bool) {
     (scroll_x, scroll_y, explicit_y)
 }
 
-/// Applies scrollbar direction and styling snapshot onto an Iced [`Scrollable`].
+/// Applies scrollbar direction and live draw-time styling onto an Iced [`Scrollable`].
 pub(crate) fn apply_scrollable_style<'a, Message, Theme, Renderer>(
+    scroller: Scrollable<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    always_configure: bool,
+) -> Scrollable<'a, Message, Theme, Renderer>
+where
+    Theme: scrollable::Catalog + 'a,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer + 'a,
+{
+    apply_scrollable_style_with_state(scroller, style, &IssNodeState::NONE, always_configure)
+}
+
+/// Applies scrollbar direction and live draw-time styling (honoring `dark:`, `IssTheme` tokens,
+/// `scrollbar-color-[...]`, and `IssNodeState`) onto an Iced [`Scrollable`].
+pub(crate) fn apply_scrollable_style_with_state<'a, Message, Theme, Renderer>(
     mut scroller: Scrollable<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
+    state: &IssNodeState,
     always_configure: bool,
 ) -> Scrollable<'a, Message, Theme, Renderer>
 where
@@ -1078,7 +1435,13 @@ where
 {
     let (scroll_x, scroll_y, explicit_y) = scrollable_axes(style);
     let sb_snap = ScrollbarStyleSnapshot::from_style(style);
-    if always_configure || sb_snap.has_custom_styling || scroll_x || explicit_y {
+    let is_dynamic = !state.is_empty()
+        || style.has_unresolved_dark()
+        || style.has_theme_tokens()
+        || style.has_selector_features()
+        || style.has_state_variants()
+        || style.scrollbar_color_custom().is_some();
+    if always_configure || sb_snap.has_custom_styling || is_dynamic || scroll_x || explicit_y {
         let bar = sb_snap.scrollbar();
         let dir = match (scroll_x, scroll_y) {
             (true, true) => scrollable::Direction::Both {
@@ -1088,9 +1451,31 @@ where
             (true, false) => scrollable::Direction::Horizontal(bar),
             _ => scrollable::Direction::Vertical(bar),
         };
-        scroller = scroller
-            .direction(dir)
-            .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status));
+        scroller = scroller.direction(dir);
+        if is_dynamic {
+            let owned = style.clone().into_owned();
+            let closure_state = state.clone();
+            scroller = scroller.style(move |_theme: &Theme, status| {
+                eval_scrollable_style(&owned, &closure_state, status)
+            });
+        } else if let StyleRef::Static(compiled) = style {
+            let tw_style = TwStyle(compiled);
+            scroller = scroller.style(move |_theme: &Theme, status| {
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    let owned = tw_style.to_style();
+                    return eval_scrollable_style(&owned, &IssNodeState::NONE, status);
+                }
+                sb_snap.to_iced_style(status)
+            });
+        } else {
+            let owned = style.clone().into_owned();
+            scroller = scroller.style(move |_theme: &Theme, status| {
+                if crate::selector_ctx::has_active_inherited_ops() {
+                    return eval_scrollable_style(&owned, &IssNodeState::NONE, status);
+                }
+                sb_snap.to_iced_style(status)
+            });
+        }
     }
     scroller
 }
@@ -1278,15 +1663,43 @@ where
     }
 }
 
-/// Resolves the effective caret highlight color for `input_tw` (`caret-*`).
+/// Resolves effective `will-change` layer promotion hint honoring both preset `will-change-*`
+/// and arbitrary `will-change-[...]` / `[will-change:...]` (`TextStrSlot::WillChangeCustom`).
+#[inline]
+pub(crate) fn resolve_effective_will_change(style: &StyleRef<'_>) -> Option<WillChange> {
+    if let Some(wc) = style.will_change() {
+        return Some(wc);
+    }
+    let raw = style.will_change_custom()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    for part in raw.split(',') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "auto" => return Some(WillChange::Auto),
+            "scroll-position" => return Some(WillChange::Scroll),
+            "contents" => return Some(WillChange::Contents),
+            "transform" | "opacity" | "filter" | "backdrop-filter" => {
+                return Some(WillChange::Transform)
+            }
+            _ => {}
+        }
+    }
+    Some(WillChange::Transform)
+}
+
+/// Resolves the effective caret highlight color for `input_tw` (`caret-*`, including `caret-[...]`).
 #[inline]
 pub(crate) fn resolve_caret_selection_tint(style: &StyleRef<'_>) -> Color {
-    match style.caret_color() {
-        Some(iss_core::CaretColor::Color(c)) => {
-            let mut col = to_iced_color(c);
+    let text_fallback = style
+        .text_color()
+        .map(to_iced_color)
+        .unwrap_or_else(|| Color::from_rgba(0.23, 0.51, 0.96, 1.0));
+    match resolve_caret_color_from_style(style, text_fallback) {
+        Some(mut col) => {
             col.a = (col.a * 0.35).clamp(0.15, 0.65);
             col
         }
-        _ => Color::from_rgba(0.23, 0.51, 0.96, 0.35),
+        None => Color::from_rgba(0.23, 0.51, 0.96, 0.35),
     }
 }

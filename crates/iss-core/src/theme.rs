@@ -80,7 +80,11 @@ impl ThemeEntry {
         let hash = fnv1a_32(key.as_bytes());
         let parsed_shadow = match &val {
             ThemeValue::Shadow(s) => parse_theme_shadow_str(s),
-            ThemeValue::Raw(s) if key.starts_with("--shadow-") => parse_theme_shadow_str(s),
+            ThemeValue::Raw(s)
+                if key.starts_with("--shadow-") || key.starts_with("--inset-shadow-") =>
+            {
+                parse_theme_shadow_str(s)
+            }
             _ => None,
         };
         Self {
@@ -180,6 +184,14 @@ impl ThemeValue {
         match self {
             Self::Ease(pts) => Some(*pts),
             Self::Raw(s) => parse_theme_cubic_bezier(s),
+            _ => None,
+        }
+    }
+
+    /// Returns the raw string payload for string-valued theme tokens (`Raw`, `Font`, `Shadow`).
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Raw(s) | Self::Font(s) | Self::Shadow(s) => Some(s.as_str()),
             _ => None,
         }
     }
@@ -495,6 +507,59 @@ impl IssTheme {
         self
     }
 
+    /// Binds an inset box-shadow token in the `--inset-shadow-*` namespace (accepts `"edge-frost"` or `"--inset-shadow-edge-frost"`).
+    pub fn inset_shadow(mut self, name: &str, shadow_spec: impl Into<String>) -> Self {
+        let key = normalize_var_name("--inset-shadow-", name);
+        self.insert_entry(key, ThemeValue::Shadow(shadow_spec.into()));
+        self
+    }
+
+    /// Binds a blur radius token in the `--blur-*` namespace (accepts `"frost"` or `"--blur-frost"`).
+    pub fn blur(mut self, name: &str, px: f32) -> Self {
+        let key = normalize_var_name("--blur-", name);
+        self.insert_entry(key, ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds a letter-spacing token in the `--tracking-*` namespace (accepts `"ui"` or `"--tracking-ui"`).
+    pub fn tracking(mut self, name: &str, value: impl Into<String>) -> Self {
+        let key = normalize_var_name("--tracking-", name);
+        let raw = value.into();
+        let val = parse_css_var_value(&raw, &key);
+        self.insert_entry(key, val);
+        self
+    }
+
+    /// Binds a line-height token in the `--leading-*` namespace (accepts `"snug"` or `"--leading-snug"`).
+    pub fn leading(mut self, name: &str, value: impl Into<ThemeValue>) -> Self {
+        let key = normalize_var_name("--leading-", name);
+        self.insert_entry(key, value.into());
+        self
+    }
+
+    /// Binds a font-size token (`--text-<name>`) together with its paired `--text-<name>--line-height`.
+    pub fn text_size_with_leading(
+        mut self,
+        name: &str,
+        px: f32,
+        line_height: impl Into<String>,
+    ) -> Self {
+        let key = normalize_var_name("--text-", name);
+        let lh_key = format!("{key}--line-height");
+        let lh_raw = line_height.into();
+        let lh_val = parse_css_var_value(&lh_raw, &lh_key);
+        self.insert_entry(key, ThemeValue::LengthPx(px));
+        self.insert_entry(lh_key, lh_val);
+        self
+    }
+
+    /// Binds a keyframe animation token in the `--animate-*` namespace (accepts `"fade-up"` or `"--animate-fade-up"`).
+    pub fn animate(mut self, name: &str, spec: impl Into<String>) -> Self {
+        let key = normalize_var_name("--animate-", name);
+        self.insert_entry(key, ThemeValue::Raw(spec.into()));
+        self
+    }
+
     /// Binds a transition easing token in the `--ease-*` namespace (accepts `"fluid"` or `"--ease-fluid"`).
     pub fn ease(mut self, name: &str, easing: impl IntoThemeEase) -> Self {
         let key = normalize_var_name("--ease-", name);
@@ -698,6 +763,27 @@ impl IssTheme {
         self.tokens.iter().map(|e| (e.key.as_str(), &e.val))
     }
 
+    /// Returns `true` when canonical custom property `canonical_name` (e.g. `"--color-frost-shell"`)
+    /// is registered in this theme.
+    #[inline]
+    pub fn has_var(&self, canonical_name: &str) -> bool {
+        self.contains_canonical(canonical_name)
+    }
+
+    /// Parses Tailwind CSS v4 utility classes recognizing custom `@theme` named utilities
+    /// registered in `self` (emitting dynamic `ThemeVarBinding`s so theme switches update live).
+    #[inline]
+    pub fn parse_classes(&self, classes: &str) -> Result<crate::IssStyle, crate::ParseError> {
+        crate::parser::parse_classes_with_theme(classes, self)
+    }
+
+    /// Parses Tailwind CSS v4 utility classes against `self`'s `@theme` tokens, panicking on error.
+    #[inline]
+    pub fn tw(&self, classes: &str) -> crate::IssStyle {
+        self.parse_classes(classes)
+            .unwrap_or_else(|e| panic!("IssTheme::tw failed: {}", e.diagnostic()))
+    }
+
     /// Resolves both theme-variable tokens and `dark:` overrides on `style`.
     #[inline]
     pub fn resolve<'a>(&self, style: impl Into<StyleRef<'a>>) -> StyleRef<'a> {
@@ -825,8 +911,11 @@ pub(crate) fn parse_css_var_value(raw: &str, var_key: &str) -> ThemeValue {
     if var_key.starts_with("--font-") {
         return ThemeValue::Font(unquote_font_stack(trimmed));
     }
-    if var_key.starts_with("--shadow-") {
+    if var_key.starts_with("--shadow-") || var_key.starts_with("--inset-shadow-") {
         return ThemeValue::Shadow(trimmed.to_owned());
+    }
+    if var_key.starts_with("--animate-") {
+        return ThemeValue::Raw(trimmed.to_owned());
     }
     if var_key.starts_with("--ease-") {
         if let Some(pts) = parse_theme_cubic_bezier(trimmed) {
@@ -932,9 +1021,51 @@ pub(crate) fn parse_theme_cubic_bezier(raw: &str) -> Option<[f32; 4]> {
     Some(vals)
 }
 
-/// Parses a single-layer CSS box-shadow specification (`0 4px 16px -2px rgba(0, 0, 0, 0.25)`)
-/// into a [`CompactShadow`].
+/// Splits a comma-separated CSS list at top-level commas (outside parentheses and quotes).
+fn split_top_level_commas(raw: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth: i32 = 0;
+    let mut quote: Option<u8> = None;
+    let mut start = 0usize;
+    for (i, &b) in raw.as_bytes().iter().enumerate() {
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                out.push(raw[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start <= raw.len() {
+        let tail = raw[start..].trim();
+        if !tail.is_empty() {
+            out.push(tail);
+        }
+    }
+    out
+}
+
+/// Parses a single-layer (or multi-layer, taking the primary layer) CSS box-shadow specification
+/// (`0 4px 16px -2px rgba(0, 0, 0, 0.25)`) into a [`CompactShadow`].
 pub(crate) fn parse_theme_shadow_str(raw: &str) -> Option<CompactShadow> {
+    for layer in split_top_level_commas(raw) {
+        if let Some(cs) = parse_single_theme_shadow_layer(layer) {
+            return Some(cs);
+        }
+    }
+    None
+}
+
+fn parse_single_theme_shadow_layer(raw: &str) -> Option<CompactShadow> {
     let mut parts: Vec<&str> = Vec::new();
     let mut depth: i32 = 0;
     let mut start: Option<usize> = None;
@@ -972,7 +1103,11 @@ pub(crate) fn parse_theme_shadow_str(raw: &str) -> Option<CompactShadow> {
         if let Some(px) = parse_theme_length_px_strict(p) {
             lengths.push(px);
         } else if color.is_none() {
-            color = parse_theme_color_str(p);
+            if let Some((_, Some(fb))) = split_balanced_var_expr(p) {
+                color = parse_theme_color_str(fb);
+            } else {
+                color = parse_theme_color_str(p);
+            }
         } else {
             return None;
         }
@@ -986,4 +1121,390 @@ pub(crate) fn parse_theme_shadow_str(raw: &str) -> Option<CompactShadow> {
     let spread = lengths.get(3).copied().unwrap_or(0.0);
     let col = color.unwrap_or(IssColor::rgba(0, 0, 0, 255));
     Some(CompactShadow::from_px(dx, dy, blur, spread, col))
+}
+
+/// Substitutes all CSS `var(--name)` / `var(--name, fallback)` occurrences inside `raw`
+/// against `themes` (outermost first, innermost last).
+pub(crate) fn substitute_theme_vars_in_str(
+    raw: &str,
+    themes: &[&IssTheme],
+    depth: u8,
+) -> Option<String> {
+    if depth >= 8 {
+        return None;
+    }
+    if !raw.contains("var(") {
+        return Some(raw.to_owned());
+    }
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"var(") {
+            let mut paren = 0i32;
+            let mut end = None;
+            for (j, &b) in bytes[i + 3..].iter().enumerate() {
+                match b {
+                    b'(' => paren += 1,
+                    b')' => {
+                        paren -= 1;
+                        if paren == 0 {
+                            end = Some(i + 3 + j + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let end_idx = end?;
+            let expr = &raw[i..end_idx];
+            let (var_name, fb) = split_balanced_var_expr(expr)?;
+            let resolved_str = lookup_var_as_css_string(themes, var_name, fb, depth + 1)?;
+            out.push_str(&resolved_str);
+            i = end_idx;
+        } else {
+            let ch = raw[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    Some(out)
+}
+
+fn lookup_var_as_css_string(
+    themes: &[&IssTheme],
+    var_name: &str,
+    fallback: Option<&str>,
+    depth: u8,
+) -> Option<String> {
+    if depth >= 8 {
+        return None;
+    }
+    let hash = fnv1a_32(var_name.as_bytes());
+    let key_bytes = var_name.as_bytes();
+    for t in themes.iter().rev() {
+        if let Some(val) = t.get_by_hash_bytes(hash, key_bytes) {
+            let s = val.to_css();
+            if s.contains("var(") {
+                return substitute_theme_vars_in_str(&s, themes, depth + 1);
+            }
+            return Some(s);
+        }
+        if key_bytes == b"--spacing" {
+            return Some(format!("{}px", fmt_num(t.spacing_base_px())));
+        }
+    }
+    let fb = fallback?;
+    if fb.is_empty() {
+        return None;
+    }
+    if fb.contains("var(") {
+        substitute_theme_vars_in_str(fb, themes, depth + 1)
+    } else {
+        Some(fb.to_owned())
+    }
+}
+
+/// Linear CSS length value `(px, pct, is_number)` produced by runtime `calc()` / `clamp()` / `min()` / `max()`.
+#[derive(Debug, Clone, Copy)]
+struct CalcVal {
+    px: f32,
+    pct: f32,
+    is_scalar: bool,
+}
+
+impl CalcVal {
+    fn scalar(v: f32) -> Self {
+        Self { px: v, pct: 0.0, is_scalar: true }
+    }
+    fn px(v: f32) -> Self {
+        Self { px: v, pct: 0.0, is_scalar: false }
+    }
+    fn pct(v: f32) -> Self {
+        Self { px: 0.0, pct: v, is_scalar: false }
+    }
+    fn add(self, rhs: Self) -> Option<Self> {
+        if self.is_scalar && rhs.is_scalar {
+            return Some(Self::scalar(self.px + rhs.px));
+        }
+        // Allow `0` scalar to add with length cleanly.
+        if self.is_scalar && self.px == 0.0 {
+            return Some(rhs);
+        }
+        if rhs.is_scalar && rhs.px == 0.0 {
+            return Some(self);
+        }
+        if self.is_scalar != rhs.is_scalar {
+            return None;
+        }
+        Some(Self {
+            px: self.px + rhs.px,
+            pct: self.pct + rhs.pct,
+            is_scalar: false,
+        })
+    }
+    fn sub(self, rhs: Self) -> Option<Self> {
+        self.add(Self {
+            px: -rhs.px,
+            pct: -rhs.pct,
+            is_scalar: rhs.is_scalar,
+        })
+    }
+    fn mul(self, rhs: Self) -> Option<Self> {
+        match (self.is_scalar, rhs.is_scalar) {
+            (true, true) => Some(Self::scalar(self.px * rhs.px)),
+            (true, false) => Some(Self {
+                px: self.px * rhs.px,
+                pct: self.px * rhs.pct,
+                is_scalar: false,
+            }),
+            (false, true) => Some(Self {
+                px: self.px * rhs.px,
+                pct: self.pct * rhs.px,
+                is_scalar: false,
+            }),
+            (false, false) => None,
+        }
+    }
+    fn div(self, rhs: Self) -> Option<Self> {
+        if !rhs.is_scalar || rhs.px.abs() < 1e-9 {
+            return None;
+        }
+        if self.is_scalar {
+            Some(Self::scalar(self.px / rhs.px))
+        } else {
+            Some(Self {
+                px: self.px / rhs.px,
+                pct: self.pct / rhs.px,
+                is_scalar: false,
+            })
+        }
+    }
+}
+
+struct CalcParser<'a> {
+    src: &'a str,
+    pos: usize,
+    vp_w: f32,
+    vp_h: f32,
+    depth: u8,
+}
+
+impl<'a> CalcParser<'a> {
+    fn skip_ws(&mut self) {
+        let bytes = self.src.as_bytes();
+        while self.pos < bytes.len() && bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.src.as_bytes().get(self.pos).copied()
+    }
+
+    fn parse_expr(&mut self) -> Option<CalcVal> {
+        if self.depth > 16 {
+            return None;
+        }
+        self.depth += 1;
+        let mut lhs = self.parse_term()?;
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                Some(b'+') => {
+                    self.pos += 1;
+                    let rhs = self.parse_term()?;
+                    lhs = lhs.add(rhs)?;
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    let rhs = self.parse_term()?;
+                    lhs = lhs.sub(rhs)?;
+                }
+                _ => break,
+            }
+        }
+        self.depth -= 1;
+        Some(lhs)
+    }
+
+    fn parse_term(&mut self) -> Option<CalcVal> {
+        let mut lhs = self.parse_unary()?;
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                Some(b'*') => {
+                    self.pos += 1;
+                    let rhs = self.parse_unary()?;
+                    lhs = lhs.mul(rhs)?;
+                }
+                Some(b'/') => {
+                    self.pos += 1;
+                    let rhs = self.parse_unary()?;
+                    lhs = lhs.div(rhs)?;
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_unary(&mut self) -> Option<CalcVal> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'+') => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            Some(b'-') => {
+                self.pos += 1;
+                let v = self.parse_unary()?;
+                Some(CalcVal {
+                    px: -v.px,
+                    pct: -v.pct,
+                    is_scalar: v.is_scalar,
+                })
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Option<CalcVal> {
+        self.skip_ws();
+        let rest = &self.src[self.pos..];
+        if rest.starts_with('(') {
+            self.pos += 1;
+            let v = self.parse_expr()?;
+            self.skip_ws();
+            if self.peek() != Some(b')') {
+                return None;
+            }
+            self.pos += 1;
+            return Some(v);
+        }
+        if let Some(after_fn) = strip_fn_prefix(rest, "calc(") {
+            self.pos += rest.len() - after_fn.len();
+            let v = self.parse_expr()?;
+            self.skip_ws();
+            if self.peek() != Some(b')') {
+                return None;
+            }
+            self.pos += 1;
+            return Some(v);
+        }
+        for (name, kind) in [("clamp(", 0u8), ("min(", 1u8), ("max(", 2u8)] {
+            if let Some(after_fn) = strip_fn_prefix(rest, name) {
+                self.pos += rest.len() - after_fn.len();
+                let mut args = Vec::new();
+                loop {
+                    args.push(self.parse_expr()?);
+                    self.skip_ws();
+                    match self.peek() {
+                        Some(b',') => {
+                            self.pos += 1;
+                        }
+                        Some(b')') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return None,
+                    }
+                }
+                if args.is_empty() {
+                    return None;
+                }
+                // Resolve mixed `%` + `px` arguments against the viewport width basis for `min`/`max`/`clamp`.
+                let is_scalar = args.iter().all(|a| a.is_scalar);
+                let resolved_px = |a: &CalcVal| a.px + a.pct * self.vp_w / 100.0;
+                let out_px = match kind {
+                    0 => {
+                        if args.len() != 3 {
+                            return None;
+                        }
+                        resolved_px(&args[1]).clamp(resolved_px(&args[0]), resolved_px(&args[2]))
+                    }
+                    1 => args.iter().map(resolved_px).fold(f32::INFINITY, f32::min),
+                    _ => args.iter().map(resolved_px).fold(f32::NEG_INFINITY, f32::max),
+                };
+                return Some(CalcVal {
+                    px: out_px,
+                    pct: 0.0,
+                    is_scalar,
+                });
+            }
+        }
+        // Parse numeric literal + optional unit.
+        let bytes = self.src.as_bytes();
+        let num_start = self.pos;
+        let mut has_digit = false;
+        while self.pos < bytes.len()
+            && (bytes[self.pos].is_ascii_digit() || bytes[self.pos] == b'.')
+        {
+            if bytes[self.pos].is_ascii_digit() {
+                has_digit = true;
+            }
+            self.pos += 1;
+        }
+        if !has_digit {
+            return None;
+        }
+        let num: f32 = self.src[num_start..self.pos].parse().ok()?;
+        if !num.is_finite() {
+            return None;
+        }
+        let unit_start = self.pos;
+        while self.pos < bytes.len()
+            && (bytes[self.pos].is_ascii_alphabetic() || bytes[self.pos] == b'%')
+        {
+            self.pos += 1;
+        }
+        let unit = &self.src[unit_start..self.pos];
+        match unit {
+            "" => Some(CalcVal::scalar(num)),
+            "px" => Some(CalcVal::px(num)),
+            "rem" | "em" => Some(CalcVal::px(num * 16.0)),
+            "%" => Some(CalcVal::pct(num)),
+            "vw" | "dvw" | "svw" | "lvw" => Some(CalcVal::px(num * self.vp_w / 100.0)),
+            "vh" | "dvh" | "svh" | "lvh" => Some(CalcVal::px(num * self.vp_h / 100.0)),
+            "vmin" => Some(CalcVal::px(num * self.vp_w.min(self.vp_h) / 100.0)),
+            "vmax" => Some(CalcVal::px(num * self.vp_w.max(self.vp_h) / 100.0)),
+            _ => None,
+        }
+    }
+}
+
+fn strip_fn_prefix<'a>(s: &'a str, fn_prefix: &str) -> Option<&'a str> {
+    if s.len() < fn_prefix.len() {
+        return None;
+    }
+    let (head, tail) = s.split_at(fn_prefix.len());
+    head.eq_ignore_ascii_case(fn_prefix).then_some(tail)
+}
+
+/// Evaluates a CSS math expression (`calc(...)`, `clamp(...)`, `min(...)`, `max(...)`) that may
+/// reference CSS custom properties (`var(--name, fallback)`) against `themes` and viewport size,
+/// returning `(px, pct)`.
+pub(crate) fn eval_theme_calc_expr(
+    raw: &str,
+    themes: &[&IssTheme],
+    viewport_w: Option<f32>,
+    viewport_h: Option<f32>,
+) -> Option<(f32, f32)> {
+    let expanded = substitute_theme_vars_in_str(raw.trim(), themes, 0)?;
+    let mut parser = CalcParser {
+        src: expanded.trim(),
+        pos: 0,
+        vp_w: viewport_w.unwrap_or(1280.0),
+        vp_h: viewport_h.unwrap_or(800.0),
+        depth: 0,
+    };
+    let val = parser.parse_expr()?;
+    parser.skip_ws();
+    if parser.pos != parser.src.len() {
+        return None;
+    }
+    if !val.px.is_finite() || !val.pct.is_finite() {
+        return None;
+    }
+    Some((val.px, val.pct))
 }

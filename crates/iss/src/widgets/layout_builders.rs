@@ -926,12 +926,15 @@ where
         resize: style.resize(),
         touch_action: style.touch_action(),
         user_select: style.user_select(),
-        will_change: style.will_change(),
+        will_change: crate::interactivity::resolve_effective_will_change(&style),
         forced_color_adjust: style.forced_color_adjust(),
         extras: IssBoxExtras::pack(
             style.transform_arbitrary().map(str::to_owned),
             style.bg_arbitrary_image().map(str::to_owned),
             style.cursor_custom().map(str::to_owned),
+            style
+                .custom_vars()
+                .map(|s| std::sync::Arc::new(iss_core::IssTheme::from_css_vars(s))),
         ),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,

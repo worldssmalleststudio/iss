@@ -1079,6 +1079,7 @@ pub(crate) struct IssBoxExtras {
     pub(crate) transform_arbitrary: Option<String>,
     pub(crate) bg_arbitrary_image: Option<String>,
     pub(crate) cursor_custom: Option<String>,
+    pub(crate) custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
 }
 
 impl IssBoxExtras {
@@ -1087,10 +1088,12 @@ impl IssBoxExtras {
         transform_arbitrary: Option<String>,
         bg_arbitrary_image: Option<String>,
         cursor_custom: Option<String>,
+        custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
     ) -> Option<Box<Self>> {
         if transform_arbitrary.is_none()
             && bg_arbitrary_image.is_none()
             && cursor_custom.is_none()
+            && custom_vars_theme.is_none()
         {
             None
         } else {
@@ -1098,6 +1101,7 @@ impl IssBoxExtras {
                 transform_arbitrary,
                 bg_arbitrary_image,
                 cursor_custom,
+                custom_vars_theme,
             }))
         }
     }
@@ -1212,6 +1216,13 @@ impl IssBoxConfig {
         self.extras
             .as_deref()
             .and_then(|e| e.bg_arbitrary_image.as_deref())
+    }
+
+    #[inline]
+    pub(super) fn custom_vars_theme(&self) -> Option<std::sync::Arc<iss_core::IssTheme>> {
+        self.extras
+            .as_deref()
+            .and_then(|e| e.custom_vars_theme.as_ref().map(std::sync::Arc::clone))
     }
 
     /// Computes dynamic offscreen capture padding around `bounds` for transformed subtrees so

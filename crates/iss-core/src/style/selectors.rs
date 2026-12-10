@@ -478,6 +478,12 @@ pub enum MediaPref {
     Print = 10,
     Noscript = 11,
     Starting = 12,
+    PointerFine = 13,
+    PointerCoarse = 14,
+    PointerNone = 15,
+    AnyPointerFine = 16,
+    AnyPointerCoarse = 17,
+    AnyPointerNone = 18,
 }
 
 impl MediaPref {
@@ -495,6 +501,12 @@ impl MediaPref {
             "print" => Some(Self::Print),
             "noscript" => Some(Self::Noscript),
             "starting" => Some(Self::Starting),
+            "pointer-fine" => Some(Self::PointerFine),
+            "pointer-coarse" => Some(Self::PointerCoarse),
+            "pointer-none" => Some(Self::PointerNone),
+            "any-pointer-fine" => Some(Self::AnyPointerFine),
+            "any-pointer-coarse" => Some(Self::AnyPointerCoarse),
+            "any-pointer-none" => Some(Self::AnyPointerNone),
             _ => None,
         }
     }
@@ -513,6 +525,12 @@ impl MediaPref {
             Self::Print => Some("@media print"),
             Self::Noscript => Some("@media (scripting: none)"),
             Self::Starting => Some("@starting-style"),
+            Self::PointerFine => Some("@media (pointer: fine)"),
+            Self::PointerCoarse => Some("@media (pointer: coarse)"),
+            Self::PointerNone => Some("@media (pointer: none)"),
+            Self::AnyPointerFine => Some("@media (any-pointer: fine)"),
+            Self::AnyPointerCoarse => Some("@media (any-pointer: coarse)"),
+            Self::AnyPointerNone => Some("@media (any-pointer: none)"),
             Self::Rtl | Self::Ltr => None,
         }
     }
@@ -796,6 +814,8 @@ pub enum SelectorAtom {
         px_le: [u8; 4],
         name: InlineStr<24>,
     },
+    /// Arbitrary Tailwind CSS v4 selector variant (`[&>p]:`, `[&_svg]:`, `[&::-webkit-search-cancel-button]:`).
+    Arbitrary(InlineStr<32>),
 }
 
 impl SelectorAtom {

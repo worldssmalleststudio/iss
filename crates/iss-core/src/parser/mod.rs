@@ -4,13 +4,14 @@
 //! `glass-sidebar`, `glass-pane-dark/light`, `glass-card-dark/light`, `glass-input-dark/light`)
 //! calibrated for `wgpu` linear-sRGB compositing.
 
+mod arbitrary_props;
 mod cursor;
 mod filters;
 mod helpers;
 mod interactivity;
 mod keywords_layout;
 mod keywords_visual;
-mod layout;
+pub(crate) mod layout;
 mod motion;
 mod selectors;
 mod theme_vars;
@@ -631,6 +632,24 @@ impl StyleSink for TokenCollector {
 /// structural/child/relational variants across all 15 Tailwind CSS v4 sections, and bracket-safe
 /// arbitrary values.
 pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
+    parse_classes_inner(input, None)
+}
+
+/// Parses Tailwind CSS v4 utility classes while recognizing custom `@theme` tokens registered on
+/// `theme` (e.g. `bg-frost-shell`, `text-ink`, `border-hair`, `rounded-window`,
+/// `shadow-window-frost`, `inset-shadow-edge-frost`, `backdrop-blur-frost`, `ease-out-quint`,
+/// `animate-fade-up`, `text-meta`, `tracking-ui`), emitting dynamic [`ThemeVarBinding`]s.
+pub fn parse_classes_with_theme(
+    input: &str,
+    theme: &crate::theme::IssTheme,
+) -> Result<IssStyle, ParseError> {
+    parse_classes_inner(input, Some(theme))
+}
+
+fn parse_classes_inner(
+    input: &str,
+    theme: Option<&crate::theme::IssTheme>,
+) -> Result<IssStyle, ParseError> {
     let mut style = IssStyle::EMPTY;
     let mut set = crate::style::OwnedDeclSet::default();
     let mut collector = TokenCollector::new();
@@ -658,8 +677,15 @@ pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
             } else {
                 return Err(ParseError::unknown(token));
             }
-        } else {
-            apply_base_token(&mut collector, util, token)?;
+        } else if let Err(err) = apply_base_token(&mut collector, util, token) {
+            if let Some(th) = theme {
+                collector.clear();
+                if !theme_vars::try_apply_named_theme_token(&mut collector, util, token, th)? {
+                    return Err(err);
+                }
+            } else {
+                return Err(err);
+            }
         }
 
         let shorthand_override = PropertyOrder::shorthand_override_for_token_ops(&collector.ops);
@@ -917,7 +943,17 @@ fn apply_base_token<T: StyleSink>(
     token: &str,
     raw_token: &str,
 ) -> Result<(), ParseError> {
-    if (token.contains("(--") || token.contains("var(--") || token.contains(":--"))
+    if token.starts_with('[')
+        && token.ends_with(']')
+        && arbitrary_props::try_apply_arbitrary_property(style, token, raw_token)?
+    {
+        return Ok(());
+    }
+
+    if (token.contains("(--")
+        || token.contains("var(--")
+        || token.contains(":--")
+        || token.contains('['))
         && theme_vars::try_apply_theme_var_token(style, token, raw_token)?
     {
         return Ok(());

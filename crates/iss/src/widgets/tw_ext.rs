@@ -47,7 +47,7 @@ use iced::{
 use iss_core::*;
 
 use crate::interactivity::{
-    apply_checkbox_style, apply_scrollable_style, strip_scroll_overflow_for_outer,
+    apply_checkbox_style, apply_scrollable_style_with_state, strip_scroll_overflow_for_outer,
 };
 use crate::layout_m5::IssHidden;
 use crate::selector_ctx::IssNodeState;
@@ -104,7 +104,7 @@ where
 /// Returns `true` if a native control (`Button`, `TextInput`, `Checkbox`) needs an outer
 /// `IssBox`/`IssSelectorBox` wrapper beyond what the native widget's own style closure renders.
 #[inline]
-fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
+pub(super) fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
     if !state.is_empty()
         || style.has_selector_features()
         || style.has_unresolved_dark()
@@ -113,6 +113,8 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
         || style.user_select().is_some()
         || !style.touch_action().is_empty()
         || style.will_change().is_some()
+        || style.will_change_custom().is_some()
+        || style.custom_vars().is_some()
         || style.forced_color_adjust().is_some()
         || crate::selector_ctx::is_current_forced_colors()
         || style.resize().is_some_and(|r| r != Resize::None)
@@ -301,6 +303,8 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
         || style.user_select().is_some()
         || !style.touch_action().is_empty()
         || style.will_change().is_some()
+        || style.will_change_custom().is_some()
+        || style.custom_vars().is_some()
         || style.forced_color_adjust().is_some()
         || crate::selector_ctx::is_current_forced_colors()
         || style.resize().is_some_and(|r| r != Resize::None)
@@ -344,7 +348,7 @@ fn length_for_native_text(len: IssLength) -> Length {
 /// `IssSelectorBox` with already-owned surface properties stripped, preserving `width`/`height`
 /// on non-`box-content` wrappers when requested so parent flex/grid layouts see exact sizing.
 #[allow(clippy::too_many_arguments)]
-fn wrap_control_outer<'a, Message, Theme, Renderer>(
+pub(super) fn wrap_control_outer<'a, Message, Theme, Renderer>(
     inner: Element<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
     state: IssNodeState,
@@ -2022,7 +2026,7 @@ where
     if style.is_hidden() {
         return IssHidden::new().into();
     }
-    let mut scroller = apply_scrollable_style(scroller, style, false);
+    let mut scroller = apply_scrollable_style_with_state(scroller, style, &state, false);
 
     let has_interactive_variants = style.has_state_variants();
     let needs_outer = !state.is_empty()
@@ -2405,15 +2409,8 @@ where
 }
 
 #[inline]
-fn resolve_control_accent(style: &StyleRef<'_>, fallback: Color) -> Color {
-    match style.accent_color() {
-        Some(AccentColor::Color(c)) => to_iced_color(c),
-        Some(AccentColor::Current) => style
-            .text_color()
-            .map(to_iced_color)
-            .unwrap_or(fallback),
-        _ => fallback,
-    }
+pub(super) fn resolve_control_accent(style: &StyleRef<'_>, fallback: Color) -> Color {
+    crate::interactivity::resolve_accent_color_from_style(style, fallback)
 }
 
 #[inline]
@@ -2425,7 +2422,7 @@ fn control_is_dark_scheme(style: &StyleRef<'_>) -> bool {
 }
 
 #[inline]
-fn is_static_control_style(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
+pub(super) fn is_static_control_style(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
     if style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
@@ -2440,7 +2437,7 @@ fn is_static_control_style(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct SliderStaticSnap {
+pub(super) struct SliderStaticSnap {
     accent: Color,
     track_bg_light: Color,
     track_bg_dark: Color,
@@ -2453,7 +2450,7 @@ struct SliderStaticSnap {
 }
 
 impl SliderStaticSnap {
-    fn from_style(er: &StyleRef<'_>) -> Self {
+    pub(super) fn from_style(er: &StyleRef<'_>) -> Self {
         let op = er.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
         let scale_a = |mut c: Color| {
             c.a = (c.a * op).clamp(0.0, 1.0);
@@ -2507,7 +2504,7 @@ impl SliderStaticSnap {
     }
 
     #[inline]
-    fn to_style(self, status: slider::Status) -> slider::Style {
+    pub(super) fn to_style(self, status: slider::Status) -> slider::Style {
         let dark = self.style_is_dark || crate::selector_ctx::current_effective_dark();
         let (accent, track_bg, border_col, rail_border_col, rail_bw) =
             if let Some(pal) =
@@ -2553,7 +2550,7 @@ impl SliderStaticSnap {
     }
 }
 
-fn eval_slider_style(
+pub(super) fn eval_slider_style(
     owned: &IssStyle,
     state: &IssNodeState,
     status: slider::Status,

@@ -344,6 +344,26 @@ pub fn format_selector_css_with_theme_mode(
             | SelectorAtom::ContainerMax { .. } => {
                 // Emitted as wrapping `@media (...)` / `@container (...)` / `@starting-style` block by `to_css_rules`.
             }
+            SelectorAtom::Arbitrary(raw) => {
+                let s = raw.as_str().trim();
+                if let Some(after) = s.strip_prefix('&') {
+                    if after.starts_with('>') || after.starts_with(' ') || after.starts_with('~') || after.starts_with('+') {
+                        for cs in child_suffixes.drain(..) {
+                            child_combinators.push_str(&cs);
+                        }
+                        if after.starts_with(' ') {
+                            child_combinators.push_str(after);
+                        } else {
+                            child_combinators.push(' ');
+                            child_combinators.push_str(after);
+                        }
+                    } else {
+                        target_suffixes.push(after.to_owned());
+                    }
+                } else {
+                    target_suffixes.push(s.to_owned());
+                }
+            }
         }
         if on_self
             && !zero_spec_self_atom

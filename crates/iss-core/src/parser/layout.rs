@@ -939,7 +939,7 @@ pub(super) fn split_top_level_tracks(s: &str) -> Vec<&str> {
     parts
 }
 
-fn parse_grid_template(token: &str) -> Option<GridTemplate> {
+pub(crate) fn parse_grid_template(token: &str) -> Option<GridTemplate> {
     match token {
         "none" => return Some(GridTemplate::None),
         "subgrid" => return Some(GridTemplate::Subgrid),

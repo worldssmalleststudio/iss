@@ -1334,6 +1334,8 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
             ctx.forced_colors = vp.forced_colors;
             ctx.is_print = vp.is_print;
             ctx.is_noscript = vp.is_noscript;
+            ctx.pointer = vp.pointer;
+            ctx.any_pointer = vp.any_pointer;
         }
         ctx.is_dark = Some(
             self_theme_mode
@@ -1560,7 +1562,9 @@ pub(crate) fn compute_resolve_env_key(
                     | (u64::from(vp.forced_colors) << 2)
                     | (u64::from(vp.is_print) << 3)
                     | (u64::from(vp.is_noscript) << 4)
-                    | ((vp.contrast as u64) << 5),
+                    | ((vp.contrast as u64) << 5)
+                    | ((vp.pointer as u64) << 8)
+                    | ((vp.any_pointer as u64) << 10),
             );
             vp.theme_mode.hash(&mut h);
         }
