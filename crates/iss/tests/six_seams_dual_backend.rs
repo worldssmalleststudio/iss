@@ -5,11 +5,12 @@
 
 use iced::advanced::layout::Limits;
 use iced::advanced::widget::tree::Tree;
+use iced::advanced::{Clipboard, Shell};
 use iced::widget::{
-    combo_box, mouse_area, pick_list, rule, scrollable, text, text_editor, tooltip,
+    button, combo_box, mouse_area, pick_list, rule, scrollable, text, text_editor, tooltip,
     vertical_slider, Space,
 };
-use iced::{mouse, Element, Font, Pixels, Point, Rectangle, Size, Theme};
+use iced::{mouse, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, Theme};
 
 use iss::*;
 
@@ -176,19 +177,57 @@ where
         child_bounds.width
     );
 
-    // Ariakit before: hit bridge on this backend.
-    let mut bridge: Element<'_, (), Theme, R> = box_tw(
-        Space::new(),
-        tw!("relative mt-[50px] ms-[20px] w-32 h-8 cursor-pointer before:content-[''] before:absolute before:inset-x-0 before:bottom-full before:h-3"),
+    // Ariakit before: hit bridge on this backend wrapping a real interactive Button.
+    struct NoopClipboard;
+    impl Clipboard for NoopClipboard {
+        fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+    }
+
+    let mut bridge: Element<'_, Msg, Theme, R> = box_tw(
+        button(text("Bridge"))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press(Msg::Clicked),
+        tw!("relative mt-[50px] ms-[20px] w-32 h-8 before:content-[''] before:absolute before:inset-x-0 before:bottom-full before:h-3"),
     );
     let mut btree = Tree::new(bridge.as_widget());
     let bnode = bridge.as_widget_mut().layout(&mut btree, renderer, &limits);
     let blayout = iced::advanced::Layout::new(&bnode);
-    let on_bridge = mouse::Cursor::Available(Point::new(60.0, 44.0));
+    let on_bridge_pt = Point::new(60.0, 44.0);
+    let on_bridge = mouse::Cursor::Available(on_bridge_pt);
     assert_eq!(
         bridge
             .as_widget()
             .mouse_interaction(&btree, blayout, on_bridge, &viewport, renderer),
         mouse::Interaction::Pointer
+    );
+
+    let mut msgs = Vec::new();
+    let mut clip = NoopClipboard;
+    for ev in [
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: on_bridge_pt,
+        }),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut shell = Shell::new(&mut msgs);
+        bridge.as_widget_mut().update(
+            &mut btree,
+            &ev,
+            blayout,
+            on_bridge,
+            renderer,
+            &mut clip,
+            &mut shell,
+            &viewport,
+        );
+    }
+    assert!(
+        matches!(msgs.as_slice(), [Msg::Clicked]),
+        "clicking strictly inside the before: bridge rect must fire Button::on_press on this backend, got {msgs:?}"
     );
 }

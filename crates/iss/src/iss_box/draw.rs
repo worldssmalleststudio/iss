@@ -1754,6 +1754,16 @@ where
         };
 
         let draw_content = |renderer: &mut Renderer, vp: &Rectangle| {
+            let _surf_r = if !inner_radius.is_zero() {
+                Some(crate::decorators::RoundedSurfaceGuard::push(
+                    RoundedClipRect {
+                        bounds: inner_bounds,
+                        radius: inner_radius,
+                    },
+                ))
+            } else {
+                None
+            };
             let _child_r = if has_active_rounded_clip() {
                 Some(ChildClampRadiusGuard::set_for_bounds(content_layout.bounds()))
             } else {

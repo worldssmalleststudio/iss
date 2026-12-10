@@ -664,9 +664,49 @@ pub struct ScrollbarStyleSnapshot {
     pub has_custom_styling: bool,
     pub gutter: Option<ScrollbarGutter>,
     pub corner_inset: f32,
+    pub vertical_rail_inset: f32,
 }
 
 impl ScrollbarStyleSnapshot {
+    /// Computes the vertical top/bottom rail inset (in px) for a slim overlay pill scrollbar
+    /// so the vertical thumb never collides with rounded glass pane corners.
+    #[inline]
+    pub fn vertical_rail_inset_for_corner(
+        corner_radius: f32,
+        width_mode: Option<ScrollbarWidth>,
+    ) -> f32 {
+        if width_mode == Some(ScrollbarWidth::None) {
+            return 0.0;
+        }
+        let is_thin = matches!(width_mode, Some(ScrollbarWidth::Thin) | None);
+        let base = if is_thin { 4.0 } else { 2.0 };
+        if corner_radius <= 0.5 {
+            return base;
+        }
+        // At 2-3px horizontal margin inside a corner of radius `r`, chord clearance plus
+        // subtle visual breathing room is cleanly approximated by `0.75 * r`, capped at 20px
+        // so `rounded-full` containers still keep a usable vertical track.
+        (corner_radius * 0.75).max(base).min(20.0)
+    }
+
+    /// Computes horizontal edge margin (in px) for a slim overlay scrollbar away from rounded corners.
+    #[inline]
+    pub fn horizontal_margin_for_corner(
+        corner_radius: f32,
+        width_mode: Option<ScrollbarWidth>,
+    ) -> f32 {
+        if width_mode == Some(ScrollbarWidth::None) {
+            return 0.0;
+        }
+        if corner_radius >= 14.0 {
+            3.0
+        } else if corner_radius >= 8.0 {
+            2.5
+        } else {
+            2.0
+        }
+    }
+
     /// Extracts scrollbar width/color/scheme styling from an ISS style (including
     /// `scrollbar_color_custom()` and rounded-shell corner inset ergonomics).
     pub fn from_style(style: &StyleRef<'_>) -> Self {
@@ -710,7 +750,8 @@ impl ScrollbarStyleSnapshot {
         } else {
             0.0
         };
-        let corner_inset = if max_corner >= 14.0 { 3.0 } else { 2.0 };
+        let corner_inset = Self::horizontal_margin_for_corner(max_corner, width_mode);
+        let vertical_rail_inset = Self::vertical_rail_inset_for_corner(max_corner, width_mode);
         let has_custom_styling = width_mode.is_some()
             || thumb_color.is_some()
             || track_color.is_some()
@@ -724,6 +765,21 @@ impl ScrollbarStyleSnapshot {
             has_custom_styling,
             gutter,
             corner_inset,
+            vertical_rail_inset,
+        }
+    }
+
+    /// Returns the vertical scrollbar pill width in px matching [`Self::scrollbar`].
+    #[inline]
+    pub(crate) fn bar_width_px(self) -> f32 {
+        match self.width_mode {
+            Some(ScrollbarWidth::None) => 0.0,
+            Some(ScrollbarWidth::Auto)
+                if self.thumb_color.is_some() || self.track_color.is_some() =>
+            {
+                6.0
+            }
+            _ => 4.0,
         }
     }
 
@@ -1420,6 +1476,104 @@ where
     apply_scrollable_style_with_state(scroller, style, &IssNodeState::NONE, always_configure)
 }
 
+/// Captured vertical scrollbar rail style intercepted during [`crate::snap_scroll::IssSnapScrollable::draw`]
+/// so ISS can paint a cleanly top/bottom rounded-corner-inset pill without altering native Iced
+/// scroll physics, drag hit-testing, or direct [`eval_scrollable_style`] callers.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CapturedVerticalRail {
+    pub(crate) rail: scrollable::Rail,
+    pub(crate) bar_width: f32,
+    pub(crate) bar_margin: f32,
+    pub(crate) width_mode: Option<ScrollbarWidth>,
+    pub(crate) is_disabled: bool,
+}
+
+thread_local! {
+    static INTERCEPT_VERTICAL_RAIL_STACK: std::cell::RefCell<Vec<Option<CapturedVerticalRail>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct VerticalRailInterceptGuard {
+    _private: (),
+}
+
+impl VerticalRailInterceptGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        INTERCEPT_VERTICAL_RAIL_STACK.with(|s| s.borrow_mut().push(None));
+        Self { _private: () }
+    }
+
+    #[inline]
+    pub(crate) fn take(self) -> Option<CapturedVerticalRail> {
+        let captured = INTERCEPT_VERTICAL_RAIL_STACK.with(|s| s.borrow_mut().pop().flatten());
+        std::mem::forget(self);
+        captured
+    }
+}
+
+impl Drop for VerticalRailInterceptGuard {
+    #[inline]
+    fn drop(&mut self) {
+        INTERCEPT_VERTICAL_RAIL_STACK.with(|s| {
+            let _ = s.borrow_mut().pop();
+        });
+    }
+}
+
+#[inline]
+fn maybe_intercept_vertical_rail(
+    mut style: scrollable::Style,
+    width_mode: Option<ScrollbarWidth>,
+    bar_width: f32,
+    bar_margin: f32,
+    status: scrollable::Status,
+) -> scrollable::Style {
+    if width_mode == Some(ScrollbarWidth::None) || bar_width <= 0.0 {
+        return style;
+    }
+    let is_disabled = match status {
+        scrollable::Status::Active {
+            is_vertical_scrollbar_disabled,
+            ..
+        }
+        | scrollable::Status::Hovered {
+            is_vertical_scrollbar_disabled,
+            ..
+        }
+        | scrollable::Status::Dragged {
+            is_vertical_scrollbar_disabled,
+            ..
+        } => is_vertical_scrollbar_disabled,
+    };
+    let intercepted = INTERCEPT_VERTICAL_RAIL_STACK.with(|s| {
+        let mut stack = s.borrow_mut();
+        if let Some(slot) = stack.last_mut() {
+            *slot = Some(CapturedVerticalRail {
+                rail: style.vertical_rail,
+                bar_width,
+                bar_margin,
+                width_mode,
+                is_disabled,
+            });
+            true
+        } else {
+            false
+        }
+    });
+    if intercepted {
+        style.vertical_rail = scrollable::Rail {
+            background: None,
+            border: Border::default(),
+            scroller: scrollable::Scroller {
+                background: Background::Color(Color::TRANSPARENT),
+                border: Border::default(),
+            },
+        };
+    }
+    style
+}
+
 /// Applies scrollbar direction and live draw-time styling (honoring `dark:`, `IssTheme` tokens,
 /// `scrollbar-color-[...]`, and `IssNodeState`) onto an Iced [`Scrollable`].
 pub(crate) fn apply_scrollable_style_with_state<'a, Message, Theme, Renderer>(
@@ -1443,6 +1597,9 @@ where
         || style.scrollbar_color_custom().is_some();
     if always_configure || sb_snap.has_custom_styling || is_dynamic || scroll_x || explicit_y {
         let bar = sb_snap.scrollbar();
+        let bar_width = sb_snap.bar_width_px();
+        let bar_margin = sb_snap.corner_inset;
+        let width_mode = sb_snap.width_mode;
         let dir = match (scroll_x, scroll_y) {
             (true, true) => scrollable::Direction::Both {
                 vertical: bar,
@@ -1456,24 +1613,29 @@ where
             let owned = style.clone().into_owned();
             let closure_state = state.clone();
             scroller = scroller.style(move |_theme: &Theme, status| {
-                eval_scrollable_style(&owned, &closure_state, status)
+                let st = eval_scrollable_style(&owned, &closure_state, status);
+                maybe_intercept_vertical_rail(st, width_mode, bar_width, bar_margin, status)
             });
         } else if let StyleRef::Static(compiled) = style {
             let tw_style = TwStyle(compiled);
             scroller = scroller.style(move |_theme: &Theme, status| {
-                if crate::selector_ctx::has_active_inherited_ops() {
+                let st = if crate::selector_ctx::has_active_inherited_ops() {
                     let owned = tw_style.to_style();
-                    return eval_scrollable_style(&owned, &IssNodeState::NONE, status);
-                }
-                sb_snap.to_iced_style(status)
+                    eval_scrollable_style(&owned, &IssNodeState::NONE, status)
+                } else {
+                    sb_snap.to_iced_style(status)
+                };
+                maybe_intercept_vertical_rail(st, width_mode, bar_width, bar_margin, status)
             });
         } else {
             let owned = style.clone().into_owned();
             scroller = scroller.style(move |_theme: &Theme, status| {
-                if crate::selector_ctx::has_active_inherited_ops() {
-                    return eval_scrollable_style(&owned, &IssNodeState::NONE, status);
-                }
-                sb_snap.to_iced_style(status)
+                let st = if crate::selector_ctx::has_active_inherited_ops() {
+                    eval_scrollable_style(&owned, &IssNodeState::NONE, status)
+                } else {
+                    sb_snap.to_iced_style(status)
+                };
+                maybe_intercept_vertical_rail(st, width_mode, bar_width, bar_margin, status)
             });
         }
     }

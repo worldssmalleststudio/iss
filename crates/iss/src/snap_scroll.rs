@@ -13,11 +13,11 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::{Id, Operation};
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::widget::scrollable::AbsoluteOffset;
-use iced::{mouse, window, Element, Event, Length, Rectangle, Size, Vector};
+use iced::{mouse, window, Background, Color, Element, Event, Length, Rectangle, Size, Vector};
 
 use iss_core::{
-    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType,
-    StyleRef, TouchAction,
+    AuthoredCorners, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
+    ScrollSnapType, ScrollbarWidth, StyleRef, TouchAction,
 };
 
 use crate::iss_box::read_iss_item_meta;
@@ -362,7 +362,8 @@ const SNAP_SETTLE_DEBOUNCE_MS: f32 = 100.0;
 const SMOOTH_SCROLL_DURATION_MS: f32 = 220.0;
 const ANIM_FIRST_FRAME_STEP_MS: f32 = 16.0;
 
-/// Scroll-snap and smooth-scroll configuration extracted from a container's [`StyleRef`].
+/// Scroll-snap, smooth-scroll, and vertical scrollbar inset configuration extracted from a
+/// container's [`StyleRef`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SnapScrollConfig {
     pub(crate) snap_type: Option<ScrollSnapType>,
@@ -370,12 +371,22 @@ pub(crate) struct SnapScrollConfig {
     pub(crate) smooth: bool,
     pub(crate) scroll_pad: [f32; 4], // [top, right, bottom, left]
     pub(crate) touch_action: TouchAction,
+    pub(crate) own_corners: AuthoredCorners,
+    pub(crate) scroll_x: bool,
+    pub(crate) inset_vertical_rail: bool,
 }
 
 impl SnapScrollConfig {
     #[inline]
     pub(crate) fn from_style(style: &StyleRef<'_>) -> Self {
         let [pt, pr, pb, pl] = style.scroll_padding();
+        let (scroll_x, scroll_y, _) = crate::interactivity::scrollable_axes(style);
+        let own_corners = if style.has_border_radius() {
+            style.authored_border_radius()
+        } else {
+            AuthoredCorners::ZERO
+        };
+        let inset_vertical_rail = scroll_y && style.scrollbar_width() != Some(ScrollbarWidth::None);
         Self {
             snap_type: style.scroll_snap_type(),
             strictness: style
@@ -389,6 +400,9 @@ impl SnapScrollConfig {
                 pl.unwrap_or(0.0),
             ],
             touch_action: style.touch_action(),
+            own_corners,
+            scroll_x,
+            inset_vertical_rail,
         }
     }
 
@@ -1078,6 +1092,10 @@ where
         };
         let _scroll_guard = ScrollContextGuard::enter(ctx);
 
+        let intercept_guard = (self.config.inset_vertical_rail
+            && crate::decorators::current_z_pass().is_none_or(|z| z == 0))
+        .then(crate::interactivity::VerticalRailInterceptGuard::enter);
+
         let mut z_layers = Vec::new();
         if crate::decorators::current_z_pass().is_none()
             && crate::iss_box::read_subtree_flags(&tree.children[0]).has_explicit_z()
@@ -1109,6 +1127,116 @@ where
                     cursor,
                     viewport,
                 );
+            }
+        }
+
+        if let Some(cap) = intercept_guard.and_then(|g| g.take()) {
+            let bounds = layout.bounds();
+            let content_bounds = layout
+                .children()
+                .next()
+                .map(|l| l.bounds())
+                .unwrap_or(st.content_bounds);
+            if !cap.is_disabled && content_bounds.height > bounds.height + 0.5 {
+                if let Some(visible_bounds) = bounds.intersection(viewport) {
+                    let own_r = self.config.own_corners.resolve(bounds.width, bounds.height);
+                    let eff_r =
+                        crate::decorators::effective_rounded_corners_for_bounds(bounds, own_r);
+                    let top_r = eff_r.top_right();
+                    let bot_r = eff_r.bottom_right();
+                    let top_inset =
+                        crate::interactivity::ScrollbarStyleSnapshot::vertical_rail_inset_for_corner(
+                            top_r,
+                            cap.width_mode,
+                        );
+                    let bot_inset =
+                        crate::interactivity::ScrollbarStyleSnapshot::vertical_rail_inset_for_corner(
+                            bot_r,
+                            cap.width_mode,
+                        );
+                    let eff_margin = cap.bar_margin.max(
+                        crate::interactivity::ScrollbarStyleSnapshot::horizontal_margin_for_corner(
+                            top_r.max(bot_r),
+                            cap.width_mode,
+                        ),
+                    );
+                    let x_scrollbar_height =
+                        if self.config.scroll_x && content_bounds.width > bounds.width + 0.5 {
+                            cap.bar_width + cap.bar_margin
+                        } else {
+                            0.0
+                        };
+                    let avail_h = (bounds.height - x_scrollbar_height).max(0.0);
+                    let max_each_inset = (avail_h * 0.25).max(0.0);
+                    let top_pad = top_inset.min(max_each_inset);
+                    let bot_pad = bot_inset.min(max_each_inset);
+                    let rail_h = (avail_h - top_pad - bot_pad).max(0.0);
+                    let rail_y = bounds.y + top_pad;
+                    let rail_x = bounds.x + bounds.width - eff_margin - cap.bar_width;
+                    let ratio = (bounds.height / content_bounds.height).clamp(0.0, 1.0);
+                    let scroller_h = (rail_h * ratio).clamp(16.0_f32.min(rail_h), rail_h);
+                    let max_scroll_y = (content_bounds.height - bounds.height).max(1.0);
+                    let scroll_frac = (st.last_offset.y / max_scroll_y).clamp(0.0, 1.0);
+                    let scroller_y = rail_y + scroll_frac * (rail_h - scroller_h).max(0.0);
+
+                    let rail_bounds = Rectangle {
+                        x: rail_x,
+                        y: rail_y,
+                        width: cap.bar_width,
+                        height: rail_h,
+                    };
+                    let scroller_bounds = Rectangle {
+                        x: rail_x,
+                        y: scroller_y,
+                        width: cap.bar_width,
+                        height: scroller_h,
+                    };
+
+                    let rail_visible = rail_bounds.width > 0.0
+                        && rail_bounds.height > 0.0
+                        && (cap.rail.background.is_some()
+                            || (cap.rail.border.color != Color::TRANSPARENT
+                                && cap.rail.border.width > 0.0));
+                    let scroller_visible = scroller_bounds.width > 0.0
+                        && scroller_bounds.height > 0.0
+                        && (cap.rail.scroller.background != Background::Color(Color::TRANSPARENT)
+                            || (cap.rail.scroller.border.color != Color::TRANSPARENT
+                                && cap.rail.scroller.border.width > 0.0));
+
+                    if rail_visible || scroller_visible {
+                        renderer.with_layer(
+                            Rectangle {
+                                width: (visible_bounds.width + 2.0).min(viewport.width),
+                                height: (visible_bounds.height + 2.0).min(viewport.height),
+                                ..visible_bounds
+                            },
+                            |renderer| {
+                                if rail_visible {
+                                    renderer.fill_quad(
+                                        renderer::Quad {
+                                            bounds: rail_bounds,
+                                            border: cap.rail.border,
+                                            ..renderer::Quad::default()
+                                        },
+                                        cap.rail
+                                            .background
+                                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                                    );
+                                }
+                                if scroller_visible {
+                                    renderer.fill_quad(
+                                        renderer::Quad {
+                                            bounds: scroller_bounds,
+                                            border: cap.rail.scroller.border,
+                                            ..renderer::Quad::default()
+                                        },
+                                        cap.rail.scroller.background,
+                                    );
+                                }
+                            },
+                        );
+                    }
+                }
             }
         }
     }

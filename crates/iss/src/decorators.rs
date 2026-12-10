@@ -20,6 +20,7 @@ use crate::iss_box::{downcast_box_tree_state, read_iss_item_meta};
 thread_local! {
     static ACTIVE_Z_PASS: Cell<Option<i16>> = const { Cell::new(None) };
     static ROUNDED_CLIP_STACK: RefCell<Vec<RoundedClipRect>> = const { RefCell::new(Vec::new()) };
+    static ROUNDED_SURFACE_STACK: RefCell<Vec<RoundedClipRect>> = const { RefCell::new(Vec::new()) };
     static CHILD_CLAMP_RADIUS: Cell<Option<ResolvedCorners>> = const { Cell::new(None) };
 }
 
@@ -73,6 +74,28 @@ impl Drop for RoundedClipGuard {
     #[inline]
     fn drop(&mut self) {
         ROUNDED_CLIP_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Active rounded surface ancestor (even without `overflow-hidden`) pushed during
+/// [`crate::iss_box::IssBox::draw`] so nested slim overlay scrollbars inherit parent
+/// pane corner radii and inset their vertical rails away from rounded glass corners.
+pub(crate) struct RoundedSurfaceGuard;
+
+impl RoundedSurfaceGuard {
+    #[inline]
+    pub(crate) fn push(rect: RoundedClipRect) -> Self {
+        ROUNDED_SURFACE_STACK.with(|stack| stack.borrow_mut().push(rect));
+        Self
+    }
+}
+
+impl Drop for RoundedSurfaceGuard {
+    #[inline]
+    fn drop(&mut self) {
+        ROUNDED_SURFACE_STACK.with(|stack| {
             stack.borrow_mut().pop();
         });
     }
@@ -132,51 +155,68 @@ pub(crate) fn corners_to_radius(r: ResolvedCorners) -> Radius {
     }
 }
 
+fn clamp_radii_against_rects(
+    rects: &[RoundedClipRect],
+    bounds: Rectangle,
+    base: ResolvedCorners,
+) -> ResolvedCorners {
+    if rects.is_empty() {
+        return base;
+    }
+    let mut out = base.to_array();
+    let box_r = bounds.x + bounds.width;
+    let box_b = bounds.y + bounds.height;
+    for clip in rects.iter() {
+        let [ctl, ctr, cbr, cbl] = clip.radius.to_array();
+        let clip_r = clip.bounds.x + clip.bounds.width;
+        let clip_b = clip.bounds.y + clip.bounds.height;
+
+        let fits_l = bounds.x >= clip.bounds.x - 0.5;
+        let fits_t = bounds.y >= clip.bounds.y - 0.5;
+        let fits_r = box_r <= clip_r + 0.5;
+        let fits_b = box_b <= clip_b + 0.5;
+
+        let dx_l = (bounds.x - clip.bounds.x).max(0.0);
+        let dy_t = (bounds.y - clip.bounds.y).max(0.0);
+        let dx_r = (clip_r - box_r).max(0.0);
+        let dy_b = (clip_b - box_b).max(0.0);
+
+        if ctl > 0.0 && fits_l && fits_t && dx_l < ctl && dy_t < ctl {
+            let inset = dx_l.max(dy_t);
+            out[0] = out[0].max((ctl - inset).max(0.0));
+        }
+        if ctr > 0.0 && fits_r && fits_t && dx_r < ctr && dy_t < ctr {
+            let inset = dx_r.max(dy_t);
+            out[1] = out[1].max((ctr - inset).max(0.0));
+        }
+        if cbr > 0.0 && fits_r && fits_b && dx_r < cbr && dy_b < cbr {
+            let inset = dx_r.max(dy_b);
+            out[2] = out[2].max((cbr - inset).max(0.0));
+        }
+        if cbl > 0.0 && fits_l && fits_b && dx_l < cbl && dy_b < cbl {
+            let inset = dx_l.max(dy_b);
+            out[3] = out[3].max((cbl - inset).max(0.0));
+        }
+    }
+    ResolvedCorners::from_px(out)
+}
+
 /// Clamps a child quad's corner radii against all enclosing `overflow-hidden` rounded ancestors
 /// so flush edge children cannot poke square corners outside a parent's rounded arc.
 pub(crate) fn clamp_radii_to_clip_stack(bounds: Rectangle, base: ResolvedCorners) -> ResolvedCorners {
-    ROUNDED_CLIP_STACK.with(|stack| {
-        let stack = stack.borrow();
-        if stack.is_empty() {
-            return base;
-        }
-        let mut out = base.to_array();
-        for clip in stack.iter() {
-            let [ctl, ctr, cbr, cbl] = clip.radius.to_array();
-            let clip_r = clip.bounds.x + clip.bounds.width;
-            let clip_b = clip.bounds.y + clip.bounds.height;
-            let box_r = bounds.x + bounds.width;
-            let box_b = bounds.y + bounds.height;
+    ROUNDED_CLIP_STACK.with(|stack| clamp_radii_against_rects(&stack.borrow(), bounds, base))
+}
 
-            let fits_l = bounds.x >= clip.bounds.x - 0.5;
-            let fits_t = bounds.y >= clip.bounds.y - 0.5;
-            let fits_r = box_r <= clip_r + 0.5;
-            let fits_b = box_b <= clip_b + 0.5;
-
-            let dx_l = (bounds.x - clip.bounds.x).max(0.0);
-            let dy_t = (bounds.y - clip.bounds.y).max(0.0);
-            let dx_r = (clip_r - box_r).max(0.0);
-            let dy_b = (clip_b - box_b).max(0.0);
-
-            if ctl > 0.0 && fits_l && fits_t && dx_l < ctl && dy_t < ctl {
-                let inset = dx_l.max(dy_t);
-                out[0] = out[0].max((ctl - inset).max(0.0));
-            }
-            if ctr > 0.0 && fits_r && fits_t && dx_r < ctr && dy_t < ctr {
-                let inset = dx_r.max(dy_t);
-                out[1] = out[1].max((ctr - inset).max(0.0));
-            }
-            if cbr > 0.0 && fits_r && fits_b && dx_r < cbr && dy_b < cbr {
-                let inset = dx_r.max(dy_b);
-                out[2] = out[2].max((cbr - inset).max(0.0));
-            }
-            if cbl > 0.0 && fits_l && fits_b && dx_l < cbl && dy_b < cbl {
-                let inset = dx_l.max(dy_b);
-                out[3] = out[3].max((cbl - inset).max(0.0));
-            }
-        }
-        ResolvedCorners::from_px(out)
-    })
+/// Resolves the effective enclosing corner radii at `bounds` by combining `base` with both
+/// `ROUNDED_CLIP_STACK` (`overflow-hidden rounded-*`) and `ROUNDED_SURFACE_STACK` (`rounded-*`).
+pub(crate) fn effective_rounded_corners_for_bounds(
+    bounds: Rectangle,
+    base: ResolvedCorners,
+) -> ResolvedCorners {
+    let from_clip =
+        ROUNDED_CLIP_STACK.with(|stack| clamp_radii_against_rects(&stack.borrow(), bounds, base));
+    ROUNDED_SURFACE_STACK
+        .with(|stack| clamp_radii_against_rects(&stack.borrow(), bounds, from_clip))
 }
 
 /// Tree metadata for stacking context containers (`IssStack`).

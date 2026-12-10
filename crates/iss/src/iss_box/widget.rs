@@ -145,6 +145,64 @@ fn point_over_surface_or_pseudos(
     false
 }
 
+/// When `cursor` is outside `surface_bounds` (and `content_bounds`) yet hits an active,
+/// pointer-enabled `::before` or `::after` pseudo-element rect (e.g. an Ariakit zero-dead-zone
+/// hit bridge `before:absolute before:inset-x-0 before:bottom-full before:h-2`), projects
+/// (clamps) `cursor` onto the nearest interior point of `content_bounds` (clipped to
+/// `child_viewport`) so wrapped interactive children (`Button`, `MouseArea`, nested `IssBox`,
+/// etc.) receive real hover, press, click, draw-time hover states, and `mouse_interaction`.
+///
+/// Returns `(forwarded_cursor, Some(clamped_point))` when projected, or `(cursor, None)` when
+/// passed through unmodified.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn forward_child_cursor_through_pseudos(
+    cursor: mouse::Cursor,
+    viewport: &Rectangle,
+    surface_bounds: Rectangle,
+    content_bounds: Rectangle,
+    child_viewport: &Rectangle,
+    abs_before_bounds: Option<Rectangle>,
+    abs_after_bounds: Option<Rectangle>,
+    before_pe_none: bool,
+    after_pe_none: bool,
+) -> (mouse::Cursor, Option<Point>) {
+    if rect_cursor_hit(cursor, content_bounds, child_viewport)
+        || rect_cursor_hit(cursor, surface_bounds, viewport)
+    {
+        return (cursor, None);
+    }
+    let over_before = !before_pe_none
+        && abs_before_bounds.is_some_and(|b| rect_cursor_hit(cursor, b, viewport));
+    let over_after = !after_pe_none
+        && abs_after_bounds.is_some_and(|a| rect_cursor_hit(cursor, a, viewport));
+    if !over_before && !over_after {
+        return (cursor, None);
+    }
+    let Some(p) = cursor.position() else {
+        return (cursor, None);
+    };
+    let Some(cb) = content_bounds.intersection(child_viewport) else {
+        return (cursor, None);
+    };
+    if !cb.x.is_finite()
+        || !cb.y.is_finite()
+        || !cb.width.is_finite()
+        || !cb.height.is_finite()
+        || cb.width <= 0.0
+        || cb.height <= 0.0
+    {
+        return (cursor, None);
+    }
+    let inset_x = (0.5_f32).min(cb.width * 0.5);
+    let inset_y = (0.5_f32).min(cb.height * 0.5);
+    let clamped = Point {
+        x: p.x.clamp(cb.x + inset_x, cb.x + cb.width - inset_x),
+        y: p.y.clamp(cb.y + inset_y, cb.y + cb.height - inset_y),
+    };
+    (mouse::Cursor::Available(clamped), Some(clamped))
+}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssBox<'a, Message, Theme, Renderer>
 where
@@ -1068,8 +1126,14 @@ where
             }
             // Request redraw (and layout invalidation when conditional layout properties exist)
             // when active/focused flips, or when hover flips on a box that has hover/active/
-            // group/peer/inherited-hover or `in-hover:` descendant dependencies.
+            // group/peer/inherited-hover, `in-hover:` descendant dependencies, or an active
+            // pointer-enabled `before:`/`after:` hit bridge wrapping an interactive child.
+            let has_active_pseudo_bridge = (!before_pe_none
+                && abs_before_bounds.is_some_and(|b| b.width > 0.0 && b.height > 0.0))
+                || (!after_pe_none
+                    && abs_after_bounds.is_some_and(|a| a.width > 0.0 && a.height > 0.0));
             let hover_effect = self.has_hover_effect()
+                || has_active_pseudo_bridge
                 || crate::selector_ctx::has_active_inherited_hover_ops()
                 || child_flags.has_in_hover_desc();
             if (st.live_hover != prev_hover && hover_effect)
@@ -1289,14 +1353,35 @@ where
             && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
             && tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
 
+        let (child_cursor, projected_pt) = if !is_cursor_left && !is_suppressed_or_hidden {
+            forward_child_cursor_through_pseudos(
+                eff_cursor,
+                &tx_viewport,
+                surface_bounds,
+                content_layout.bounds(),
+                &child_viewport,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            )
+        } else {
+            (eff_cursor, None)
+        };
+        let virtual_move_event = projected_pt.and_then(|position| {
+            matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+                .then_some(Event::Mouse(mouse::Event::CursorMoved { position }))
+        });
+        let child_event = virtual_move_event.as_ref().unwrap_or(event);
+
         let _persp_guard = cfg_ref.push_child_perspective(surface_bounds);
         let focus_guard = FocusReportGuard::enter();
         if !is_select_none_drag {
             self.content.as_widget_mut().update(
                 &mut tree.children[0],
-                event,
+                child_event,
                 content_layout,
-                eff_cursor,
+                child_cursor,
                 renderer,
                 clipboard,
                 shell,
@@ -1597,6 +1682,32 @@ where
             return;
         };
         let inflow = resolved.inflow_pseudos();
+        let child_draw_cursor = if !pe_suppressed {
+            if let Some(content_layout) = surface_layout.children().next() {
+                let child_vp = if cfg.clip_x || cfg.clip_y {
+                    Self::axis_clip_bounds(cfg, surface_bounds, &hit_vp)
+                        .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
+                } else {
+                    hit_vp
+                };
+                forward_child_cursor_through_pseudos(
+                    eff_cursor,
+                    &hit_vp,
+                    surface_bounds,
+                    content_layout.bounds(),
+                    &child_vp,
+                    abs_before_bounds,
+                    abs_after_bounds,
+                    before_pe_none,
+                    after_pe_none,
+                )
+                .0
+            } else {
+                eff_cursor
+            }
+        } else {
+            eff_cursor
+        };
 
         // Negative z-index absolute pseudos behind host.
         if let Some(abs) = resolved.abs_pseudos() {
@@ -1630,7 +1741,7 @@ where
                             theme,
                             style,
                             surface_layout,
-                            eff_cursor,
+                            child_draw_cursor,
                             &hit_vp,
                             &shifted_vp,
                         );
@@ -1644,7 +1755,7 @@ where
                         theme,
                         style,
                         surface_layout,
-                        eff_cursor,
+                        child_draw_cursor,
                         &hit_vp,
                         viewport,
                     );
@@ -1682,7 +1793,7 @@ where
                             theme,
                             style,
                             surface_layout,
-                            eff_cursor,
+                            child_draw_cursor,
                             &hit_vp,
                             &shifted_vp,
                         );
@@ -1696,7 +1807,7 @@ where
                         theme,
                         style,
                         surface_layout,
-                        eff_cursor,
+                        child_draw_cursor,
                         &hit_vp,
                         viewport,
                     );
@@ -1739,7 +1850,7 @@ where
                                     theme,
                                     &child_style,
                                     content_layout,
-                                    eff_cursor,
+                                    child_draw_cursor,
                                     &clip_bounds,
                                 );
                             });
@@ -1751,7 +1862,7 @@ where
                             theme,
                             &child_style,
                             content_layout,
-                            eff_cursor,
+                            child_draw_cursor,
                             viewport,
                         );
                     }
@@ -1776,7 +1887,7 @@ where
                     theme,
                     style,
                     surface_layout,
-                    eff_cursor,
+                    child_draw_cursor,
                     &hit_vp,
                     &shifted_vp,
                 );
@@ -1790,7 +1901,7 @@ where
                 theme,
                 style,
                 surface_layout,
-                eff_cursor,
+                child_draw_cursor,
                 &hit_vp,
                 viewport,
             );
@@ -2002,12 +2113,28 @@ where
         } else {
             tx_viewport
         };
+        let child_cursor = if !suppressed {
+            forward_child_cursor_through_pseudos(
+                eff_cursor,
+                &tx_viewport,
+                surface_bounds,
+                content_layout.bounds(),
+                &child_viewport,
+                abs_before_bounds,
+                abs_after_bounds,
+                before_pe_none,
+                after_pe_none,
+            )
+            .0
+        } else {
+            eff_cursor
+        };
         let prev_explicit = crate::surface::replace_child_cursor_explicit(false);
         let _persp_guard = cfg.push_child_perspective(surface_bounds);
         let mut child_interaction = self.content.as_widget().mouse_interaction(
             &tree.children[0],
             content_layout,
-            eff_cursor,
+            child_cursor,
             &child_viewport,
             renderer,
         );

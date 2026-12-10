@@ -317,3 +317,313 @@ fn seam6_before_pseudo_hit_bridge_unions_into_iss_box_and_respects_pointer_event
         "before:pointer-events-none must exclude pseudo bounds from hit-testing"
     );
 }
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn seam6_before_after_hit_bridge_forwards_hover_and_clicks_to_wrapped_button_and_mouse_area() {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::widget::tree::Tree;
+    use iced::advanced::{Clipboard, Shell};
+    use iced::widget::{button, mouse_area, text, Space};
+    use iced::{mouse, Element, Event, Font, Length, Pixels, Point, Rectangle, Size};
+
+    use crate::box_tw;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Msg {
+        ButtonPressed,
+        AreaEntered,
+        AreaPressed,
+    }
+
+    struct NoopClipboard;
+    impl Clipboard for NoopClipboard {
+        fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+    }
+
+    let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let viewport = Rectangle::new(Point::ORIGIN, Size::new(400.0, 300.0));
+    let limits = Limits::new(Size::ZERO, Size::new(400.0, 300.0));
+
+    // 1. Real interactive `iced::widget::button` wrapped in `IssBox` with `before:h-2` bridge.
+    //    Deliberately omit `cursor-pointer` on the outer `IssBox` so Pointer interaction MUST
+    //    come from the wrapped `Button` receiving the forwarded clamped cursor!
+    let mut btn_bridge: Element<'_, Msg, iced::Theme, iced_tiny_skia::Renderer> = box_tw(
+        button(text("Hit Bridge Button"))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press(Msg::ButtonPressed),
+        tw!("relative mt-[60px] ms-[40px] w-40 h-8 before:content-[''] before:absolute before:inset-x-0 before:bottom-full before:h-2"),
+    );
+    let mut btree = Tree::new(btn_bridge.as_widget());
+    let bnode = btn_bridge.as_widget_mut().layout(&mut btree, &renderer, &limits);
+    let blayout = iced::advanced::Layout::new(&bnode);
+
+    // Button sits at x=40..200, y=60..92. `before:h-2` bridge sits strictly above at y=52..60.
+    let btn_bounds = blayout
+        .children()
+        .next()
+        .unwrap()
+        .children()
+        .next()
+        .unwrap()
+        .bounds();
+    let on_before_pt = Point::new(100.0, 56.0);
+    assert!(
+        !btn_bounds.contains(on_before_pt),
+        "test point {on_before_pt:?} must lie strictly outside button bounds {btn_bounds:?}"
+    );
+    let on_before = mouse::Cursor::Available(on_before_pt);
+    let far_outside = mouse::Cursor::Available(Point::new(100.0, 10.0));
+
+    assert_eq!(
+        btn_bridge
+            .as_widget()
+            .mouse_interaction(&btree, blayout, on_before, &viewport, &renderer),
+        mouse::Interaction::Pointer,
+        "hovering before: bridge must forward cursor to child Button so Button reports Pointer"
+    );
+    assert_eq!(
+        btn_bridge
+            .as_widget()
+            .mouse_interaction(&btree, blayout, far_outside, &viewport, &renderer),
+        mouse::Interaction::None
+    );
+
+    let mut msgs = Vec::new();
+    let mut clip = NoopClipboard;
+    for ev in [
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: on_before_pt,
+        }),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut shell = Shell::new(&mut msgs);
+        btn_bridge.as_widget_mut().update(
+            &mut btree,
+            &ev,
+            blayout,
+            on_before,
+            &renderer,
+            &mut clip,
+            &mut shell,
+            &viewport,
+        );
+    }
+    assert_eq!(
+        msgs,
+        vec![Msg::ButtonPressed],
+        "clicking strictly inside the before: bridge rect must fire wrapped Button::on_press"
+    );
+
+    // 2. Real interactive `iced::widget::mouse_area` with BOTH `before:` (top) and `after:` (bottom) bridges.
+    let mut area_bridge: Element<'_, Msg, iced::Theme, iced_tiny_skia::Renderer> = box_tw(
+        mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+            .on_enter(Msg::AreaEntered)
+            .on_press(Msg::AreaPressed)
+            .interaction(mouse::Interaction::Pointer),
+        tw!("relative mt-[60px] ms-[40px] w-40 h-8 before:content-[''] before:absolute before:inset-x-0 before:bottom-full before:h-2 after:content-[''] after:absolute after:inset-x-0 after:top-full after:h-2"),
+    );
+    let mut atree = Tree::new(area_bridge.as_widget());
+    let anode = area_bridge.as_widget_mut().layout(&mut atree, &renderer, &limits);
+    let alayout = iced::advanced::Layout::new(&anode);
+    let on_after_pt = Point::new(100.0, 96.0);
+    let on_after = mouse::Cursor::Available(on_after_pt);
+
+    assert_eq!(
+        area_bridge
+            .as_widget()
+            .mouse_interaction(&atree, alayout, on_before, &viewport, &renderer),
+        mouse::Interaction::Pointer
+    );
+    assert_eq!(
+        area_bridge
+            .as_widget()
+            .mouse_interaction(&atree, alayout, on_after, &viewport, &renderer),
+        mouse::Interaction::Pointer
+    );
+
+    let mut area_msgs = Vec::new();
+    for (ev, cur) in [
+        (
+            Event::Mouse(mouse::Event::CursorMoved {
+                position: on_before_pt,
+            }),
+            on_before,
+        ),
+        (
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            on_before,
+        ),
+        (
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            on_after,
+        ),
+    ] {
+        let mut shell = Shell::new(&mut area_msgs);
+        area_bridge.as_widget_mut().update(
+            &mut atree,
+            &ev,
+            alayout,
+            cur,
+            &renderer,
+            &mut clip,
+            &mut shell,
+            &viewport,
+        );
+    }
+    assert_eq!(
+        area_msgs,
+        vec![Msg::AreaEntered, Msg::AreaPressed, Msg::AreaPressed],
+        "hovering/clicking before: and after: bridges must trigger wrapped MouseArea events"
+    );
+
+    // 3. `before:pointer-events-none` MUST NOT forward hover or clicks to wrapped Button.
+    let mut inert_btn_bridge: Element<'_, Msg, iced::Theme, iced_tiny_skia::Renderer> = box_tw(
+        button(text("Blocked"))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press(Msg::ButtonPressed),
+        tw!("relative mt-[60px] ms-[40px] w-40 h-8 before:content-[''] before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2"),
+    );
+    let mut itree = Tree::new(inert_btn_bridge.as_widget());
+    let inode = inert_btn_bridge
+        .as_widget_mut()
+        .layout(&mut itree, &renderer, &limits);
+    let ilayout = iced::advanced::Layout::new(&inode);
+    assert_eq!(
+        inert_btn_bridge
+            .as_widget()
+            .mouse_interaction(&itree, ilayout, on_before, &viewport, &renderer),
+        mouse::Interaction::None
+    );
+    let mut blocked_msgs = Vec::new();
+    for ev in [
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut shell = Shell::new(&mut blocked_msgs);
+        inert_btn_bridge.as_widget_mut().update(
+            &mut itree,
+            &ev,
+            ilayout,
+            on_before,
+            &renderer,
+            &mut clip,
+            &mut shell,
+            &viewport,
+        );
+    }
+    assert!(
+        blocked_msgs.is_empty(),
+        "before:pointer-events-none must block click forwarding to wrapped Button"
+    );
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn seam1_scrollbar_vertical_rail_insets_away_from_rounded_pane_corners() {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::{self, Headless};
+    use iced::advanced::widget::tree::Tree;
+    use iced::widget::Space;
+    use iced::{mouse, Element, Font, Pixels, Point, Rectangle, Size};
+
+    use crate::interactivity::ScrollbarStyleSnapshot;
+    use crate::{box_tw, scroll_box_tw};
+
+    // 1. Unit assertions on vertical_rail_inset & corner_inset scaling.
+    let sq = parse_classes("overflow-y-auto scrollbar-thin").unwrap();
+    let sq_snap = ScrollbarStyleSnapshot::from_style(&sq.as_style_ref());
+    assert_eq!(sq_snap.corner_inset, 2.0);
+    assert_eq!(sq_snap.vertical_rail_inset, 4.0);
+
+    let r_lg = parse_classes("overflow-y-auto rounded-lg scrollbar-thin").unwrap();
+    let r_lg_snap = ScrollbarStyleSnapshot::from_style(&r_lg.as_style_ref());
+    assert_eq!(r_lg_snap.corner_inset, 2.5);
+    assert_eq!(r_lg_snap.vertical_rail_inset, 6.0);
+
+    let r_2xl = parse_classes("overflow-y-auto rounded-2xl [scrollbar-width:thin]").unwrap();
+    let r_2xl_snap = ScrollbarStyleSnapshot::from_style(&r_2xl.as_style_ref());
+    assert_eq!(r_2xl_snap.corner_inset, 3.0);
+    assert_eq!(r_2xl_snap.vertical_rail_inset, 12.0);
+
+    let none_sb = parse_classes("overflow-y-auto rounded-2xl scrollbar-none").unwrap();
+    let none_snap = ScrollbarStyleSnapshot::from_style(&none_sb.as_style_ref());
+    assert_eq!(none_snap.corner_inset, 0.0);
+    assert_eq!(none_snap.vertical_rail_inset, 0.0);
+
+    // 2. Pixel-level verification: a `scroll_box_tw` with NO own `rounded-*` inside a
+    //    `rounded-2xl` (16px) glass pane inherits the pane's rounded corners at draw time
+    //    and insets its slim vertical pill away from the top/bottom 12px corner arc zones!
+    let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let w = 120u32;
+    let h = 120u32;
+    let viewport = Rectangle::new(Point::ORIGIN, Size::new(w as f32, h as f32));
+    let limits = Limits::new(Size::ZERO, Size::new(w as f32, h as f32));
+
+    let scroller: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> = scroll_box_tw(
+        Space::new().width(100.0).height(400.0),
+        tw!("w-full h-full overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#ff0088ff_transparent]"),
+    );
+    let mut pane: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> =
+        box_tw(scroller, tw!("w-[120px] h-[120px] rounded-2xl bg-[#101018]"));
+
+    let mut tree = Tree::new(pane.as_widget());
+    let node = pane.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let layout = iced::advanced::Layout::new(&node);
+    pane.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &iced::Theme::Dark,
+        &renderer::Style::default(),
+        layout,
+        mouse::Cursor::Unavailable,
+        &viewport,
+    );
+
+    let rgba = renderer.screenshot(
+        Size::new(w, h),
+        1.0,
+        iced::Color::from_rgb8(0, 0, 0),
+    );
+    let is_thumb_px = |x: u32, y: u32| -> bool {
+        let idx = ((y * w + x) * 4) as usize;
+        rgba[idx] > 200 && rgba[idx + 1] < 40 && rgba[idx + 2] > 100
+    };
+
+    // Vertical pill sits at x = 120 - 3 - 4 = 113..117.
+    // Top corner zone y = 0..11 must have ZERO thumb pixels (inset = 12px for rounded-2xl).
+    let top_corner_hits: usize = (0..11)
+        .flat_map(|y| (110..120).map(move |x| (x, y)))
+        .filter(|&(x, y)| is_thumb_px(x, y))
+        .count();
+    assert_eq!(
+        top_corner_hits, 0,
+        "vertical scrollbar pill must not collide with top rounded-2xl corner (y=0..11)"
+    );
+
+    // Bottom corner zone y = 110..120 must also have ZERO thumb pixels.
+    let bottom_corner_hits: usize = (110..120)
+        .flat_map(|y| (110..120).map(move |x| (x, y)))
+        .filter(|&(x, y)| is_thumb_px(x, y))
+        .count();
+    assert_eq!(
+        bottom_corner_hits, 0,
+        "vertical scrollbar pill must not collide with bottom rounded-2xl corner (y=110..120)"
+    );
+
+    // Inset vertical rail region y = 14..36 at x = 113..117 MUST render the bright magenta pill.
+    let inset_pill_hits: usize = (14..36)
+        .flat_map(|y| (113..117).map(move |x| (x, y)))
+        .filter(|&(x, y)| is_thumb_px(x, y))
+        .count();
+    assert!(
+        inset_pill_hits >= 40,
+        "expected vertically-inset pill thumb pixels in y=14..36, x=113..117, got {inset_pill_hits}"
+    );
+}
