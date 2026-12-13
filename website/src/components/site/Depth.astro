@@ -1,0 +1,104 @@
+---
+import Code from './Code.astro';
+import PeekButton from './PeekButton.astro';
+
+const LAYERS = [
+  {
+    id: 'content',
+    name: 'Content',
+    classes: ['p-6', 'text-slate-950', 'dark:text-slate-50', 'font-semibold'],
+  },
+  {
+    id: 'glass',
+    name: 'Glass',
+    classes: ['rounded-2xl', 'bg-white/5', 'backdrop-blur-md', 'border', 'border-white/10'],
+  },
+  {
+    id: 'surface',
+    name: 'Surface',
+    classes: ['rounded-2xl', 'bg-white', 'dark:bg-slate-950', 'border', 'border-slate-200'],
+  },
+];
+---
+
+<section class="band" id="depth" aria-labelledby="depth-title">
+  <div class="wrap">
+    <header class="band-head">
+      <div>
+        <h2 id="depth-title">Three layers make <em>one glass card</em></h2>
+        <p>
+          Pull the card apart to see how frosted glass is built: a surface, a blurred sheet over it, and your content on
+          top. Point at a layer to light it up.
+        </p>
+      </div>
+      <PeekButton target="depth" />
+    </header>
+
+    <div data-peek="depth">
+      <div class="faces">
+        <div class="face-ui depth">
+          <div class="depth-stage glass" data-depth-stage>
+            <div class="depth-anchor">
+              <div class="depth-scene" data-depth-scene>
+                <div class="depth-shadow" data-depth-shadow aria-hidden="true"></div>
+                <div class="layer layer-surface" data-layer="surface">
+                  <span class="depth-tag">Surface</span>
+                </div>
+                <div class="layer layer-glass" data-layer="glass">
+                  <span class="orb" aria-hidden="true"></span>
+                  <span class="depth-tag">Glass</span>
+                </div>
+                <div class="layer layer-content" data-layer="content">
+                  <span class="depth-tag">Content</span>
+                  <span class="lc-k">Now playing</span>
+                  <span>
+                    <span class="lc-t" style="display:block">Night Ferry</span>
+                    <span class="lc-n">Lumen Coast · 1:26 of 3:48</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="depth-side">
+            <div class="depth-ctl glass">
+              <label for="depth-spread">
+                Spread
+                <span data-depth-val>70%</span>
+              </label>
+              <input id="depth-spread" class="range" type="range" min="0" max="100" value="70" data-depth-range />
+            </div>
+            <ul class="layer-list">
+              {
+                LAYERS.map((l, i) => (
+                  <li>
+                    <button
+                      type="button"
+                      class="layer-row glass"
+                      aria-pressed="false"
+                      data-layer-row={l.id}
+                      data-tw={l.classes.join(' ')}
+                    >
+                      <span class="lr-top">
+                        {l.name}
+                        <span class="lr-z" data-layer-z={l.id}>
+                          z {(2 - i) * 64}px
+                        </span>
+                      </span>
+                      <span class="chips">
+                        {l.classes.map((c) => (
+                          <code>{c}</code>
+                        ))}
+                      </span>
+                    </button>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+        </div>
+        <div class="face-code"><Code id="depth" label="Rust for the layered glass card" class="depth-code" /></div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -125,7 +125,7 @@ const isMulti = activeFrames.length > 1;
     overflow: hidden;
     background: var(--iss-surface);
     border: 1px solid var(--iss-line);
-    box-shadow: 0 20px 48px -28px rgba(4, 2, 14, 0.55);
+    box-shadow: var(--iss-shadow);
   }
 
   .iss-preview-head {
@@ -136,7 +136,7 @@ const isMulti = activeFrames.length > 1;
     gap: 0.65rem;
     padding: 0.6rem 0.9rem;
     border-bottom: 1px solid var(--iss-line);
-    background: rgba(12, 11, 18, 0.35);
+    background: var(--iss-head);
   }
 
   .iss-preview-badge {
@@ -155,7 +155,7 @@ const isMulti = activeFrames.length > 1;
     gap: 0.25rem;
     padding: 2px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--iss-head);
     border: 1px solid var(--iss-line);
   }
 
@@ -163,8 +163,8 @@ const isMulti = activeFrames.length > 1;
     border: none;
     background: transparent;
     color: var(--iss-muted);
-    font-family: var(--sl-font-mono);
-    font-size: 0.72rem;
+    font-family: inherit;
+    font-size: 0.74rem;
     font-weight: 500;
     padding: 0.3rem 0.62rem;
     border-radius: 6px;
@@ -177,7 +177,7 @@ const isMulti = activeFrames.length > 1;
   }
 
   .iss-preview-pill.is-active {
-    background: rgba(124, 58, 237, 0.24);
+    background: var(--iss-accent-soft);
     color: var(--sl-color-text-accent);
   }
 
@@ -236,8 +236,7 @@ const isMulti = activeFrames.length > 1;
   }
 
   .iss-engine-tag {
-    font-family: var(--sl-font-mono);
-    font-size: 0.68rem;
+    font-size: 0.7rem;
     color: var(--iss-muted);
   }
 </style>

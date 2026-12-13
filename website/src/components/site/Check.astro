@@ -1,0 +1,119 @@
+---
+// The messages below are what iss_core::parse_classes returns for each typo,
+// wrapped the way the tw! macro reports them through compile_error!.
+const BASE = ['p-4', 'rounded-xl', 'backdrop-blur-xl', 'bg-white/60', 'text-sky-600'];
+
+type Case = { id: string; good: string; bad: string; label: string; message: string | null };
+
+const CASES: Case[] = [
+  {
+    id: 'radius',
+    good: 'rounded-xl',
+    bad: 'roundd-xl',
+    label: 'A missing letter',
+    message: "unknown Tailwind class 'roundd-xl' (did you mean 'rounded-xl'?)",
+  },
+  {
+    id: 'blur',
+    good: 'backdrop-blur-xl',
+    bad: 'backdrop-blur-xxl',
+    label: 'A size that does not exist',
+    message: "unknown Tailwind class 'backdrop-blur-xxl' (did you mean 'backdrop-blur-xl'?)",
+  },
+  {
+    id: 'shade',
+    good: 'text-sky-600',
+    bad: 'text-sky-450',
+    label: 'A shade between shades',
+    message: "unknown Tailwind class 'text-sky-450' (hint: valid Tailwind color shades are 50, 100..900, 950)",
+  },
+  {
+    id: 'v3',
+    good: 'bg-white/60',
+    bad: 'bg-white bg-opacity-60',
+    label: 'Tailwind v3 habits',
+    message: "unknown Tailwind class 'bg-opacity-60' (hint: Tailwind v4 uses color opacity modifiers like 'bg-<color>/50')",
+  },
+  { id: 'none', good: '', bad: '', label: 'No typo', message: null },
+];
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function render(c: Case): string {
+  const classes = BASE.map((k) => (k === c.good && c.message ? c.bad : k)).join(' ');
+  const marked = c.message
+    ? esc(classes).replace(esc(c.bad), `<mark>${esc(c.bad)}</mark>`)
+    : esc(classes);
+  const src =
+    `<span class="t-com">// src/panel.rs</span>\n` +
+    `<span class="t-kw">let</span> panel = <span class="t-fn">container</span>(body)\n` +
+    `    .<span class="t-fn">tw</span>(<span class="t-mac">tw!</span>(<span class="t-str">"${marked}"</span>));\n\n`;
+  const head = `<span class="t-com">$</span> cargo check\n    <span class="t-ok">Checking</span> glass-panel v0.1.0 (/home/you/glass-panel)\n`;
+  if (!c.message) {
+    return src + head + '    <span class="t-ok">Finished</span> `dev` profile [unoptimized + debuginfo] target(s)\n';
+  }
+  const call = `tw!("${classes}")`;
+  const carets = '^'.repeat(call.length);
+  return (
+    src +
+    head +
+    `<span class="t-err">error</span><strong>: tw! error: ${esc(c.message)}</strong>\n` +
+    ` <span class="t-kw">--&gt;</span> src/panel.rs:3:9\n` +
+    `  <span class="t-kw">|</span>\n` +
+    `<span class="t-kw">3</span> <span class="t-kw">|</span>     .tw(${esc(call)});\n` +
+    `  <span class="t-kw">|</span>         <span class="t-caret">${carets}</span>\n` +
+    `  <span class="t-kw">|</span>\n` +
+    `  <span class="t-kw">=</span> <strong>note</strong>: this error originates in the macro \`tw\` (in Nightly builds, run with -Z macro-backtrace for more info)\n\n` +
+    '<span class="t-err">error</span><strong>: could not compile `glass-panel` (bin "glass-panel") due to 1 previous error</strong>\n'
+  );
+}
+
+const OUT = Object.fromEntries(CASES.map((c) => [c.id, render(c)]));
+---
+
+<section class="band" id="check" aria-labelledby="check-title">
+  <div class="wrap">
+    <header class="band-head">
+      <div>
+        <h2 id="check-title">Typos fail <em>before your app runs</em></h2>
+        <p>
+          The tw! macro reads every class while cargo builds your app. An unknown class stops the build and points at
+          the closest real one, so a misspelled radius never reaches a user.
+        </p>
+      </div>
+    </header>
+
+    <div class="check-grid">
+      <div class="term glass">
+        <div class="term-head">
+          <span>Terminal</span>
+          <span class="path">~/glass-panel</span>
+        </div>
+        <pre class="code" tabindex="0" aria-live="polite" aria-label="cargo check output" data-term><code set:html={OUT.radius} /></pre>
+      </div>
+
+      <div class="typos glass">
+        <h3>Pick a typo</h3>
+        <p>Each one swaps a class in the snippet. The output is the message ISS gives for it.</p>
+        <div class="typo-list" role="radiogroup" aria-label="Typo examples">
+          {
+            CASES.map((c, i) => (
+              <button type="button" class="typo" role="radio" aria-checked={i === 0 ? 'true' : 'false'} data-typo={c.id}>
+                {c.message ? (
+                  <>
+                    <s>{c.good}</s>
+                    <span>{c.bad}</span>
+                  </>
+                ) : (
+                  <span>{c.label}</span>
+                )}
+              </button>
+            ))
+          }
+        </div>
+        <p class="typo-label" data-typo-label>{CASES[0].label}</p>
+      </div>
+    </div>
+  </div>
+  <script type="application/json" id="typo-data" set:html={JSON.stringify({ out: OUT, labels: Object.fromEntries(CASES.map((c) => [c.id, c.label])) })} />
+</section>

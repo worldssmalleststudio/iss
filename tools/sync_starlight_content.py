@@ -3,11 +3,12 @@
 
 Reads structured utility metadata from tools/docs_data/, emits:
   - website/astro.config.mjs (with 15 collapsible utility sidebar groups)
-  - website/src/content/docs/index.mdx (Hero splash page)
+  - (the landing page lives in website/src/pages/index.astro and is not generated)
   - website/src/content/docs/guides/*.mdx (6 practical guides)
   - website/src/content/docs/core-concepts/*.mdx (5 core concepts)
   - website/src/content/docs/utilities/*.mdx (directory + all 184 utilities)
-  - website/public/assets/og-card.png (1200x630 Royal Orchid Dusk OG card, <= 80 KB)
+  - website/public/assets/og-card.png (1200x630 Daylight OG card, <= 80 KB)
+  - website/public/favicon.ico (16/32/48, matching website/public/favicon.svg)
 """
 
 from __future__ import annotations
@@ -86,7 +87,7 @@ LIVE_UTILITY_DEMOS: dict[str, dict[str, object]] = {
     },
 }
 
-# Multi-frame interactive real iced_tiny_skia render sets for 17 key utilities.
+# Multi-frame interactive ISS render sets for 17 key utilities.
 INTERACTIVE_FRAMES: dict[str, list[dict[str, str]]] = {
     "padding": [
         {"label": "p-2", "src": "padding-p2.webp", "twClass": "p-2", "typedCall": ".p(2)"},
@@ -289,13 +290,15 @@ export default defineConfig({{
       title: 'ISS',
       description: 'Compile-time Tailwind CSS v4 utility classes and typed Rust builders for Iced.',
       logo: {{
-        src: './src/assets/iss-logo.svg',
+        light: './src/assets/iss-logo-light.svg',
+        dark: './src/assets/iss-logo-dark.svg',
         alt: 'ISS',
+        replacesTitle: true,
       }},
       favicon: '/favicon.svg',
       components: {{
-        ThemeSelect: './src/components/EmptyThemeSelect.astro',
-        ThemeProvider: './src/components/DuskThemeProvider.astro',
+        ThemeSelect: './src/components/LookSelect.astro',
+        ThemeProvider: './src/components/LookProvider.astro',
       }},
       social: [
         {{
@@ -326,7 +329,7 @@ export default defineConfig({{
           tag: 'link',
           attrs: {{
             rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Reddit+Sans:wght@400..700&display=swap',
+            href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap',
           }},
         }},
         {{
@@ -373,19 +376,13 @@ export default defineConfig({{
 
 
 def write_home_page() -> None:
-    mdx = """---
-title: ISS - Tailwind for Rust Iced
-description: Compile-time Tailwind CSS v4 utility classes and typed Rust builders for Iced. Zero runtime parsing.
-template: splash
-tableOfContents: false
-pagefind: false
----
+    """The landing page is a standalone Astro page (website/src/pages/index.astro), not Starlight MDX.
 
-import HeroShowcase from '../../components/HeroShowcase.astro';
-
-<HeroShowcase />
-"""
-    write_text(os.path.join(DOCS_CONTENT_DIR, "index.mdx"), mdx)
+    Remove the old splash MDX if an older build left it behind, so the two never fight over `/`.
+    """
+    stale = os.path.join(DOCS_CONTENT_DIR, "index.mdx")
+    if os.path.exists(stale):
+        os.remove(stale)
 
 
 def write_guides() -> None:
@@ -1840,100 +1837,143 @@ import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
         write_text(os.path.join(DOCS_CONTENT_DIR, "utilities", f"{slug}.mdx"), page_mdx)
 
 
+# The "iss" wordmark from website/src/components/site/Wordmark.astro (viewBox 0 0 63 46),
+# as polylines so PIL can draw it. Each "s" is two straight runs joined by quarter arcs.
+def _wordmark_polylines(ox: float, oy: float, k: float) -> list[list[tuple[float, float]]]:
+    import math
+
+    def arc(cx: float, cy: float, r: float, a0: float, a1: float, n: int = 10) -> list[tuple[float, float]]:
+        return [
+            (cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n)))
+            for i in range(n + 1)
+        ]
+
+    def s_glyph(dx: float) -> list[tuple[float, float]]:
+        pts = [(35 + dx, 19)]
+        pts += arc(18.5 + dx, 23.5, 4.5, -90, -180)
+        pts += arc(18.5 + dx, 26.5, 4.5, 180, 90)
+        pts += arc(27.5 + dx, 35.5, 4.5, -90, 0)
+        pts += arc(27.5 + dx, 38.5, 4.5, 0, 90)
+        pts.append((11 + dx, 43))
+        return pts
+
+    lines = [[(3, 16), (3, 46)], s_glyph(0), s_glyph(28)]
+    return [[(ox + x * k, oy + y * k) for x, y in line] for line in lines]
+
+
+def _draw_wordmark(draw, ox: float, oy: float, k: float, ink, sheet) -> None:
+    draw.rounded_rectangle([ox + 3.4 * k, oy + 1.6 * k, ox + 9.4 * k, oy + 7.6 * k], radius=1.3 * k, fill=sheet)
+    draw.rounded_rectangle([ox, oy + 5 * k, ox + 6 * k, oy + 11 * k], radius=1.3 * k, fill=ink)
+    for line in _wordmark_polylines(ox, oy, k):
+        draw.line(line, fill=ink, width=round(6 * k), joint="curve")
+
+
 def generate_og_card() -> None:
-    """Render a crisp 1200x630 Royal Orchid Dusk OG card (<= 80 KB) featuring real ISS art."""
-    from PIL import Image, ImageDraw, ImageFont
+    """Render the 1200x630 Daylight OG card (<= 80 KB): wordmark, headline and the four looks."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
     out_path = os.path.join(WEBSITE_DIR, "public", "assets", "og-card.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    W, H = 1200, 630
-    img = Image.new("RGBA", (W, H), (14, 13, 19, 255))
+    W, H, SS = 1200, 630, 2  # drawn at 2x and scaled down for clean edges
 
-    # Soft Royal Orchid twilight radial glows (drawn on low-res and smoothly upscaled)
-    glow = Image.new("RGBA", (240, 126), (14, 13, 19, 255))
-    gpx = glow.load()
+    # Sky mist ground with a warm glow in the top right, like the home page in Daylight.
+    small = Image.new("RGB", (240, 126))
+    px = small.load()
     for y in range(126):
         ny = y / 126.0
         for x in range(240):
             nx = x / 240.0
-            # Top-center violet aurora
-            d1 = ((nx - 0.50) / 0.55) ** 2 + ((ny + 0.08) / 0.58) ** 2
-            a1 = max(0.0, 1.0 - d1) ** 2 * 0.42
-            # Right orchid rose glow
-            d2 = ((nx - 0.85) / 0.45) ** 2 + ((ny - 0.35) / 0.50) ** 2
-            a2 = max(0.0, 1.0 - d2) ** 2 * 0.24
-            r = min(255, int(14 + 124 * a1 + 245 * a2))
-            g = min(255, int(13 + 58 * a1 + 208 * a2))
-            b = min(255, int(19 + 237 * a1 + 254 * a2))
-            gpx[x, y] = (r, g, b, 255)
-    img = glow.resize((W, H), Image.Resampling.BICUBIC)
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    # Subtle smoked outer glass frame (no bright white 1px wireframe!)
-    draw.rounded_rectangle([28, 28, W - 29, H - 29], radius=24, fill=(22, 20, 31, 130), outline=(56, 50, 76, 255), width=1)
-
-    # Royal Orchid (Variant B) SVG icon geometry at top-left
-    ix, iy, isz = 74, 74, 52
-    s = isz / 512.0
-    draw.rounded_rectangle([ix, iy, ix + isz, iy + isz], radius=12, fill=(124, 58, 237, 255))
-    draw.polygon([(ix + 154*s, iy + 116*s), (ix + 400*s, iy + 116*s), (ix + 346*s, iy + 236*s), (ix + 100*s, iy + 236*s)], fill=(255, 255, 255, 255))
-    draw.polygon([(ix + 166*s, iy + 276*s), (ix + 412*s, iy + 276*s), (ix + 358*s, iy + 396*s), (ix + 112*s, iy + 396*s)], fill=(245, 208, 254, 255))
-    draw.polygon([(ix + 222*s, iy + 236*s), (ix + 290*s, iy + 236*s), (ix + 274*s, iy + 276*s), (ix + 206*s, iy + 276*s)], fill=(255, 255, 255, 255))
+            top = (205, 226, 245)
+            bottom = (236, 242, 248)
+            r, g, b = (top[i] + (bottom[i] - top[i]) * ny for i in range(3))
+            d = ((nx - 0.86) / 0.34) ** 2 + ((ny - 0.08) / 0.5) ** 2
+            glow = max(0.0, 1.0 - d) ** 2 * 0.55
+            r += (255 - r) * glow
+            g += (226 - g) * glow
+            b += (178 - b) * glow
+            px[x, y] = (int(r), int(g), int(b))
+    img = small.resize((W * SS, H * SS), Image.Resampling.BICUBIC).convert("RGBA")
 
     font_dir = os.path.join(REPO_ROOT, "crates", "iss-parity", "assets", "fonts")
-    f_brand = ImageFont.truetype(os.path.join(font_dir, "Inter-Bold.otf"), 32)
-    f_h1 = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 64)
-    f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 25)
-    f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 20)
+    f_h1 = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 58 * SS)
+    f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 25 * SS)
+    f_card = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 17 * SS)
+    f_small = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 14 * SS)
+    f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 20 * SS)
 
-    draw.text((ix + 68, iy + 8), "ISS", font=f_brand, fill=(242, 240, 247, 255))
-    draw.text((74, 186), "Tailwind for", font=f_h1, fill=(242, 240, 247, 255))
-    draw.text((74, 260), "Rust Iced.", font=f_h1, fill=(224, 194, 254, 255))
-    draw.text((74, 360), "Compile-time classes and typed builders.", font=f_sub, fill=(168, 162, 188, 255))
-    draw.text((74, 396), "Zero runtime parsing.", font=f_sub, fill=(168, 162, 188, 255))
+    ink = (17, 19, 24, 255)
+    ink2 = (59, 67, 84, 255)
+    accent = (47, 107, 222, 255)
 
-    # Clean cargo pill
-    draw.rounded_rectangle([74, 470, 320, 524], radius=12, fill=(11, 10, 16, 235), outline=(58, 52, 80, 255), width=1)
-    draw.text((96, 486), "$ cargo add iss", font=f_mono, fill=(218, 213, 234, 255))
+    # Four look cards on the right, each with the same small settings panel.
+    looks = [
+        ("Daylight", (226, 238, 249), (255, 255, 255), ink, (47, 107, 222)),
+        ("Midnight", (16, 21, 36), (27, 33, 50), (238, 242, 248, 255), (142, 197, 255)),
+        ("Paper", (241, 235, 224), (255, 253, 248), (27, 25, 21, 255), (194, 81, 28)),
+        ("Smoked Glass", (22, 23, 28), (38, 40, 46), (244, 239, 232, 255), (240, 180, 90)),
+    ]
+    cw, ch, gap = 228, 168, 18
+    gx, gy = 700, 128
+    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    for i in range(4):
+        x = (gx + (i % 2) * (cw + gap)) * SS
+        y = (gy + (i // 2) * (ch + gap)) * SS
+        sd.rounded_rectangle([x, y + 18 * SS, x + cw * SS, y + (ch + 10) * SS], radius=22 * SS, fill=(29, 52, 96, 60))
+    # Draw on RGB so translucent fills blend with what is underneath.
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(18 * SS))).convert("RGB")
+    draw = ImageDraw.Draw(img, "RGBA")
+    for i, (name, ground, panel, text, acc) in enumerate(looks):
+        x = (gx + (i % 2) * (cw + gap)) * SS
+        y = (gy + (i // 2) * (ch + gap)) * SS
+        draw.rounded_rectangle([x, y, x + cw * SS, y + ch * SS], radius=22 * SS, fill=ground + (255,))
+        p0, p1 = x + 14 * SS, y + 14 * SS
+        draw.rounded_rectangle([p0, p1, x + (cw - 14) * SS, y + 104 * SS], radius=14 * SS, fill=panel + (255,))
+        draw.text((p0 + 14 * SS, p1 + 12 * SS), "Night light", font=f_card, fill=text)
+        draw.text((p0 + 14 * SS, p1 + 36 * SS), "Until 07:00", font=f_small, fill=text[:3] + (150,))
+        tx = x + (cw - 14 - 14 - 40) * SS
+        draw.rounded_rectangle([tx, p1 + 16 * SS, tx + 40 * SS, p1 + 40 * SS], radius=12 * SS, fill=acc + (255,))
+        draw.ellipse([tx + 19 * SS, p1 + 19 * SS, tx + 37 * SS, p1 + 37 * SS], fill=(255, 255, 255, 255))
+        draw.rounded_rectangle([p0 + 14 * SS, p1 + 66 * SS, x + (cw - 28) * SS, p1 + 72 * SS], radius=3 * SS, fill=text[:3] + (36,))
+        draw.rounded_rectangle([p0 + 14 * SS, p1 + 66 * SS, p0 + 120 * SS, p1 + 72 * SS], radius=3 * SS, fill=acc + (255,))
+        draw.text((x + 16 * SS, y + 124 * SS), name, font=f_card, fill=text)
 
-    # Composite the REAL iced_tiny_skia Now Playing render on the right side!
-    hero_webp = os.path.join(WEBSITE_DIR, "public", "renders", "hero-now-playing.webp")
-    if os.path.exists(hero_webp):
-        with Image.open(hero_webp) as raw_hero:
-            card = raw_hero.convert("RGBA").resize((520, 334), Image.Resampling.LANCZOS)
-            mask = Image.new("L", card.size, 0)
-            ImageDraw.Draw(mask).rounded_rectangle([0, 0, card.width - 1, card.height - 1], radius=18, fill=255)
-            px, py = 612, 148
-            draw.rounded_rectangle([px - 6, py - 6, px + card.width + 6, py + card.height + 6], radius=22, fill=(36, 31, 52, 200), outline=(86, 70, 128, 255), width=1)
-            img.paste(card, (px, py), mask)
+    # Wordmark, headline, one line of copy and the install command.
+    _draw_wordmark(draw, 76 * SS, 82 * SS, 1.35 * SS, ink, accent)
+    draw.text((72 * SS, 190 * SS), "Tailwind classes", font=f_h1, fill=ink)
+    draw.text((72 * SS, 256 * SS), "for native Rust apps", font=f_h1, fill=ink)
+    draw.text((76 * SS, 360 * SS), "Style Iced widgets with the classes you already", font=f_sub, fill=ink2)
+    draw.text((76 * SS, 394 * SS), "know, checked when your app compiles.", font=f_sub, fill=ink2)
+    draw.rounded_rectangle([74 * SS, 466 * SS, 350 * SS, 520 * SS], radius=27 * SS, fill=(255, 255, 255, 170), outline=(17, 19, 24, 22), width=SS)
+    draw.text((98 * SS, 482 * SS), "$", font=f_mono, fill=(100, 109, 129, 255))
+    draw.text((122 * SS, 482 * SS), "cargo add iced iss", font=f_mono, fill=ink)
 
-    # Save quantized compact PNG <= 80 KB
-    rgb = img.convert("RGB").quantize(colors=192, method=Image.Quantize.MEDIANCUT)
-    rgb.save(out_path, format="PNG", optimize=True)
-    size_kb = os.path.getsize(out_path) / 1024.0
+    img = img.resize((W, H), Image.Resampling.LANCZOS).convert("RGB")
+    # libimagequant keeps the small accent areas and dithers the sky without banding.
+    method = Image.Quantize.LIBIMAGEQUANT if features.check_feature("libimagequant") else Image.Quantize.FASTOCTREE
+    for colors in (256, 192, 128):
+        img.quantize(colors=colors, method=method).save(out_path, format="PNG", optimize=True)
+        size_kb = os.path.getsize(out_path) / 1024.0
+        if size_kb <= 80.0:
+            break
     print(f"Generated {out_path} ({W}x{H}, {size_kb:.1f} KB)")
-    if size_kb > 80.0:
-        rgb2 = img.convert("RGB").quantize(colors=96, method=Image.Quantize.MEDIANCUT)
-        rgb2.save(out_path, format="PNG", optimize=True)
-        print(f"Re-quantized {out_path} ({os.path.getsize(out_path) / 1024.0:.1f} KB)")
 
 
 def generate_favicon_ico() -> None:
-    """Render a crisp multi-size (16/32/48) Royal Orchid favicon.ico matching favicon.svg."""
+    """Render a multi-size (16/32/48) favicon.ico matching website/public/favicon.svg."""
     from PIL import Image, ImageDraw
 
     out_path = os.path.join(WEBSITE_DIR, "public", "favicon.ico")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    # 4x supersampled 512x512 master matching website/public/favicon.svg geometry
-    sz = 512
-    img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    # favicon.svg uses a 32 unit grid; draw it 16x larger and let the ICO writer scale down.
+    k = 16
+    img = Image.new("RGBA", (32 * k, 32 * k), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
-    draw.rounded_rectangle([24, 24, 488, 488], radius=144, fill=(124, 58, 237, 255))
-    draw.polygon([(154, 116), (400, 116), (346, 236), (100, 236)], fill=(255, 255, 255, 255))
-    draw.polygon([(166, 276), (412, 276), (358, 396), (112, 396)], fill=(245, 208, 254, 255))
-    draw.polygon([(222, 236), (290, 236), (274, 276), (206, 276)], fill=(255, 255, 255, 255))
+    draw.rounded_rectangle([0, 0, 32 * k - 1, 32 * k - 1], radius=8 * k, fill=(17, 19, 24, 255))
+    draw.rounded_rectangle([12 * k, 7 * k, 24 * k, 19 * k], radius=3 * k, fill=(142, 197, 255, 255))
+    draw.rounded_rectangle([8 * k, 13 * k, 20 * k, 25 * k], radius=3 * k, fill=(255, 255, 255, 255))
 
     img.save(out_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
     print(f"Generated {out_path} ({os.path.getsize(out_path)} bytes)")
@@ -1958,7 +1998,7 @@ def main() -> None:
     generate_favicon_ico()
     generate_og_card()
     print(
-        f"Synced Starlight content: 1 home + 6 guides + 5 core concepts + 1 utilities index + {len(ALL_UTILITIES)} utility pages."
+        f"Synced Starlight content: 6 guides + 5 core concepts + 1 utilities index + {len(ALL_UTILITIES)} utility pages."
     )
 
 

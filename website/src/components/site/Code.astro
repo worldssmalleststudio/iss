@@ -1,0 +1,15 @@
+---
+import { highlightRust } from '../../lib/highlight-rust';
+import { snippets, type SnippetId } from '../../data/snippets';
+
+interface Props {
+  id: SnippetId;
+  label?: string;
+  class?: string;
+}
+
+const { id, label = 'Rust source', class: className = '' } = Astro.props;
+const html = highlightRust(snippets[id]);
+---
+
+<pre class={`code ${className}`} tabindex="0" aria-label={label}><code set:html={html} /></pre>

@@ -36,13 +36,15 @@ export default defineConfig({
       title: 'ISS',
       description: 'Compile-time Tailwind CSS v4 utility classes and typed Rust builders for Iced.',
       logo: {
-        src: './src/assets/iss-logo.svg',
+        light: './src/assets/iss-logo-light.svg',
+        dark: './src/assets/iss-logo-dark.svg',
         alt: 'ISS',
+        replacesTitle: true,
       },
       favicon: '/favicon.svg',
       components: {
-        ThemeSelect: './src/components/EmptyThemeSelect.astro',
-        ThemeProvider: './src/components/DuskThemeProvider.astro',
+        ThemeSelect: './src/components/LookSelect.astro',
+        ThemeProvider: './src/components/LookProvider.astro',
       },
       social: [
         {
@@ -73,7 +75,7 @@ export default defineConfig({
           tag: 'link',
           attrs: {
             rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Reddit+Sans:wght@400..700&display=swap',
+            href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap',
           },
         },
         {

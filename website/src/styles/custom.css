@@ -1,86 +1,239 @@
-/* ISS Docs v3: Royal Orchid Dusk Glass Theme */
+/*
+ * ISS docs chrome. The docs follow the same four looks as the home page:
+ * Daylight and Paper use Starlight's light theme, Midnight and Smoked Glass
+ * use the dark one. LookProvider.astro sets data-theme and data-look before
+ * first paint, and LookSelect.astro switches them from the header.
+ */
 
-:root,
-:root[data-theme='dark'],
-[data-theme='dark'] ::backdrop {
-  color-scheme: dark;
-  --sl-font: 'Reddit Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+:root {
+  --sl-font: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
 
-  /* Full-width 1920x1080 edge-to-edge 3-column layout */
   --sl-nav-height: 3.75rem;
   --sl-sidebar-width: 17.5rem;
   --sl-content-width: 64rem;
   --sl-content-pad-x: 2.25rem;
 
-  /* Royal Orchid Dusk (default dark) */
-  --sl-color-white: #eceaf2;
-  --sl-color-gray-1: #ddd9eb;
-  --sl-color-gray-2: #b4aec9;
-  --sl-color-gray-3: #837d9a;
-  --sl-color-gray-4: #4d4763;
-  --sl-color-gray-5: #292538;
-  --sl-color-gray-6: #1a1824;
-  --sl-color-black: #131218;
+  /* Starlight asides and badges: note, tip and success read sky and cobalt here. */
+  --sl-hue-blue: 214;
+  --sl-hue-purple: 208;
+  --sl-hue-green: 198;
 
-  --sl-color-accent-low: #271a47;
-  --sl-color-accent: #7c3aed;
-  --sl-color-accent-high: #c4b5fd;
-
-  --sl-color-text: #ccc7dc;
-  --sl-color-text-accent: #c4b5fd;
-  --sl-color-text-invert: #131218;
-  --sl-color-bg: #131218;
-  --sl-color-bg-nav: rgba(24, 22, 32, 0.72);
-  --sl-color-bg-sidebar: rgba(20, 18, 28, 0.68);
-  --sl-color-bg-inline-code: rgba(196, 181, 253, 0.11);
-  --sl-color-hairline-light: rgba(235, 230, 248, 0.09);
-  --sl-color-hairline: rgba(235, 230, 248, 0.08);
-  --sl-color-hairline-shade: rgba(10, 8, 18, 0.45);
-
-  /* Custom Royal Orchid glass tokens */
-  --iss-glass: rgba(24, 22, 32, 0.72);
-  --iss-glass-strong: rgba(26, 23, 37, 0.86);
-  --iss-surface: rgba(26, 24, 36, 0.66);
+  /* Render stages keep the dark ground the preview images were drawn on. */
   --iss-stage-bg: #111018;
-  --iss-code-bg: #0c0b12;
-  --iss-line: rgba(235, 230, 248, 0.09);
-  --iss-line-hi: rgba(196, 181, 253, 0.22);
-  --iss-ink: #f2f0f7;
-  --iss-ink-2: #a5a0b8;
-  --iss-muted: #7b7592;
-  --iss-orchid: #f5d0fe;
+  --iss-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* Whisper-soft Royal Orchid dusk sky wash behind frosted chrome */
+/* ---------- Daylight (light, default) ---------- */
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+  color-scheme: light;
+  --sl-color-white: #111318;
+  --sl-color-gray-1: #1d2230;
+  --sl-color-gray-2: #3b4354;
+  --sl-color-gray-3: #555e71;
+  --sl-color-gray-4: #8a93a6;
+  --sl-color-gray-5: #c6d0de;
+  --sl-color-gray-6: #e6eef7;
+  --sl-color-gray-7: #f1f6fb;
+  --sl-color-black: #f4f8fc;
+
+  --sl-color-accent-low: #d6e4fb;
+  --sl-color-accent: #2f6bde;
+  --sl-color-accent-high: #1c4fae;
+
+  --sl-color-text: #2b3242;
+  --sl-color-text-accent: #2259c4;
+  --sl-color-text-invert: #ffffff;
+  --sl-color-bg: #e9f1f9;
+  --sl-color-bg-nav: rgba(246, 250, 254, 0.66);
+  --sl-color-bg-sidebar: rgba(246, 250, 254, 0.5);
+  --sl-color-bg-inline-code: rgba(17, 19, 24, 0.055);
+  --sl-color-hairline-light: rgba(17, 19, 24, 0.07);
+  --sl-color-hairline: rgba(17, 19, 24, 0.075);
+  --sl-color-hairline-shade: rgba(17, 19, 24, 0.09);
+  --sl-color-backdrop-overlay: rgba(220, 235, 247, 0.66);
+
+  --iss-glass: rgba(255, 255, 255, 0.62);
+  --iss-surface: rgba(255, 255, 255, 0.58);
+  --iss-code-bg: rgba(248, 250, 253, 0.94);
+  --iss-line: rgba(17, 19, 24, 0.075);
+  --iss-line-hi: rgba(47, 107, 222, 0.32);
+  --iss-ink: #111318;
+  --iss-ink-2: #3b4354;
+  --iss-muted: #646d81;
+  --iss-head: rgba(17, 19, 24, 0.03);
+  --iss-accent-soft: rgba(47, 107, 222, 0.11);
+  --iss-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 18px 40px -26px rgba(29, 52, 96, 0.35);
+  --iss-wash:
+    radial-gradient(60% 40% at 50% -6%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(40% 32% at 88% 6%, rgba(255, 214, 150, 0.32) 0%, rgba(255, 214, 150, 0) 70%),
+    linear-gradient(180deg, #dcebf7 0%, #e9f1f9 38%, #eef3f8 100%);
+}
+
+/* ---------- Paper (light) ---------- */
+:root[data-look='paper'] {
+  --sl-color-white: #1b1915;
+  --sl-color-gray-1: #26221c;
+  --sl-color-gray-2: #47423a;
+  --sl-color-gray-3: #5e574c;
+  --sl-color-gray-4: #938a7b;
+  --sl-color-gray-5: #d6cfc2;
+  --sl-color-gray-6: #ebe5da;
+  --sl-color-gray-7: #f3efe7;
+  --sl-color-black: #f7f4ee;
+
+  --sl-color-accent-low: #f6dccd;
+  --sl-color-accent: #c2511c;
+  --sl-color-accent-high: #8f3910;
+
+  --sl-color-text: #36312a;
+  --sl-color-text-accent: #a44314;
+  --sl-color-text-invert: #fffaf4;
+  --sl-color-bg: #f3efe7;
+  --sl-color-bg-nav: rgba(250, 247, 241, 0.78);
+  --sl-color-bg-sidebar: rgba(250, 247, 241, 0.6);
+  --sl-color-bg-inline-code: rgba(48, 38, 22, 0.06);
+  --sl-color-hairline-light: rgba(48, 38, 22, 0.08);
+  --sl-color-hairline: rgba(48, 38, 22, 0.085);
+  --sl-color-hairline-shade: rgba(48, 38, 22, 0.1);
+  --sl-color-backdrop-overlay: rgba(243, 239, 231, 0.7);
+
+  --iss-glass: rgba(255, 253, 248, 0.82);
+  --iss-surface: rgba(255, 253, 248, 0.74);
+  --iss-code-bg: rgba(251, 248, 241, 0.96);
+  --iss-line: rgba(48, 38, 22, 0.085);
+  --iss-line-hi: rgba(194, 81, 28, 0.34);
+  --iss-ink: #1b1915;
+  --iss-ink-2: #47423a;
+  --iss-muted: #776f62;
+  --iss-head: rgba(48, 38, 22, 0.035);
+  --iss-accent-soft: rgba(194, 81, 28, 0.1);
+  --iss-shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 16px 36px -26px rgba(74, 52, 22, 0.32);
+  --iss-wash:
+    radial-gradient(44% 34% at 86% 4%, rgba(226, 132, 78, 0.16) 0%, rgba(226, 132, 78, 0) 70%),
+    linear-gradient(180deg, #f6f2ea 0%, #f3efe7 100%);
+}
+
+/* ---------- Midnight (dark) ---------- */
+:root,
+:root[data-theme='dark'],
+[data-theme='dark'] ::backdrop {
+  color-scheme: dark;
+  --sl-color-white: #f2f5fa;
+  --sl-color-gray-1: #e2e8f4;
+  --sl-color-gray-2: #c3cbdb;
+  --sl-color-gray-3: #8d97ab;
+  --sl-color-gray-4: #555f74;
+  --sl-color-gray-5: #283042;
+  --sl-color-gray-6: #161b29;
+  --sl-color-black: #0d111c;
+
+  --sl-color-accent-low: #142440;
+  --sl-color-accent: #5fa8ff;
+  --sl-color-accent-high: #b3d7ff;
+
+  --sl-color-text: #c9d1e0;
+  --sl-color-text-accent: #8ec5ff;
+  --sl-color-text-invert: #0b1424;
+  --sl-color-bg: #0d111c;
+  --sl-color-bg-nav: rgba(15, 18, 28, 0.56);
+  --sl-color-bg-sidebar: rgba(15, 18, 28, 0.42);
+  --sl-color-bg-inline-code: rgba(255, 255, 255, 0.06);
+  --sl-color-hairline-light: rgba(255, 255, 255, 0.06);
+  --sl-color-hairline: rgba(255, 255, 255, 0.065);
+  --sl-color-hairline-shade: rgba(0, 0, 0, 0.4);
+  --sl-color-backdrop-overlay: rgba(9, 12, 20, 0.7);
+
+  --iss-glass: rgba(15, 18, 28, 0.56);
+  --iss-surface: rgba(20, 25, 38, 0.56);
+  --iss-code-bg: rgba(8, 11, 19, 0.78);
+  --iss-line: rgba(255, 255, 255, 0.065);
+  --iss-line-hi: rgba(142, 197, 255, 0.26);
+  --iss-ink: #eef2f8;
+  --iss-ink-2: rgba(226, 232, 244, 0.8);
+  --iss-muted: rgba(196, 206, 224, 0.6);
+  --iss-head: rgba(255, 255, 255, 0.025);
+  --iss-accent-soft: rgba(142, 197, 255, 0.12);
+  --iss-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 22px 48px -28px rgba(0, 0, 0, 0.7);
+  --iss-wash:
+    radial-gradient(56% 36% at 50% -6%, rgba(80, 128, 214, 0.22) 0%, rgba(80, 128, 214, 0) 72%),
+    radial-gradient(34% 28% at 88% 10%, rgba(142, 197, 255, 0.08) 0%, rgba(142, 197, 255, 0) 70%),
+    linear-gradient(180deg, #0f1422 0%, #0d111c 100%);
+}
+
+/* ---------- Smoked Glass (dark) ---------- */
+:root[data-look='smoked'] {
+  --sl-color-white: #f7f3ed;
+  --sl-color-gray-1: #ece5da;
+  --sl-color-gray-2: #cfc6b8;
+  --sl-color-gray-3: #988f82;
+  --sl-color-gray-4: #5d574f;
+  --sl-color-gray-5: #2c2c2f;
+  --sl-color-gray-6: #1a1b20;
+  --sl-color-black: #111318;
+
+  --sl-color-accent-low: #3a2a10;
+  --sl-color-accent: #f0b45a;
+  --sl-color-accent-high: #f6c87e;
+
+  --sl-color-text: #d8d0c4;
+  --sl-color-text-accent: #f0b45a;
+  --sl-color-text-invert: #1d1406;
+  --sl-color-bg: #111318;
+  --sl-color-bg-nav: rgba(24, 25, 30, 0.56);
+  --sl-color-bg-sidebar: rgba(24, 25, 30, 0.4);
+  --sl-color-bg-inline-code: rgba(255, 244, 228, 0.06);
+  --sl-color-hairline-light: rgba(255, 244, 228, 0.055);
+  --sl-color-hairline: rgba(255, 244, 228, 0.06);
+  --sl-color-hairline-shade: rgba(0, 0, 0, 0.45);
+
+  --iss-glass: rgba(30, 32, 38, 0.46);
+  --iss-surface: rgba(30, 32, 38, 0.5);
+  --iss-code-bg: rgba(12, 13, 16, 0.72);
+  --iss-line: rgba(255, 244, 228, 0.06);
+  --iss-line-hi: rgba(240, 180, 90, 0.28);
+  --iss-ink: #f4efe8;
+  --iss-ink-2: rgba(238, 231, 221, 0.78);
+  --iss-muted: rgba(214, 204, 190, 0.56);
+  --iss-head: rgba(255, 244, 228, 0.025);
+  --iss-accent-soft: rgba(240, 180, 90, 0.12);
+  --iss-wash:
+    radial-gradient(40% 32% at 86% 4%, rgba(240, 180, 90, 0.14) 0%, rgba(240, 180, 90, 0) 70%),
+    radial-gradient(50% 36% at 14% -4%, rgba(255, 244, 228, 0.05) 0%, rgba(255, 244, 228, 0) 70%),
+    linear-gradient(180deg, #15161b 0%, #111318 100%);
+}
+
+/* ---------- Ground ---------- */
 body {
   background-color: var(--sl-color-bg);
-  background-image:
-    radial-gradient(56% 36% at 50% -4%, rgba(124, 58, 237, 0.22) 0%, rgba(124, 58, 237, 0.04) 52%, transparent 78%),
-    radial-gradient(36% 30% at 88% 12%, rgba(245, 208, 254, 0.10) 0%, transparent 68%),
-    radial-gradient(34% 28% at 10% 18%, rgba(167, 139, 250, 0.09) 0%, transparent 68%);
+  background-image: var(--iss-wash);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  font-feature-settings: 'cv11', 'ss01';
 }
 
-/* Splash page (Home) gets wide comfortable container without constraining desktop width */
+::selection {
+  background: var(--iss-accent-soft);
+}
+
 html:not([data-has-sidebar]) {
   --sl-content-width: 78rem;
 }
 
-/* Frosted glass topbar & sidebars */
+/* Frosted top bar and sidebars */
 header.header {
   background: var(--sl-color-bg-nav) !important;
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
   border-bottom: 1px solid var(--iss-line);
 }
 
 .sidebar-pane {
   background: var(--sl-color-bg-sidebar) !important;
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   border-inline-end: 1px solid var(--iss-line) !important;
 }
 
@@ -89,7 +242,6 @@ header.header {
   background: transparent;
 }
 
-/* Edge-to-edge balanced 3-column reading grid at 1920x1080 */
 @media (min-width: 72rem) {
   [data-has-sidebar][data-has-toc] .main-pane {
     --sl-content-margin-inline: auto;
@@ -104,61 +256,59 @@ header.header {
   }
 }
 
-/* Brand mark sizing */
+/* Brand: the wordmark replaces the title text */
 .site-title {
   gap: 0.6rem !important;
-  font-weight: 650 !important;
-  letter-spacing: -0.025em;
   color: var(--iss-ink) !important;
 }
-.site-title img,
-.site-title svg {
-  width: 24px !important;
-  height: 24px !important;
+
+.site-title img {
+  width: auto !important;
+  height: 22px !important;
 }
 
-/* Hide redundant Starlight PageTitle panel on splash homepage */
-html:not([data-has-sidebar]) main > .content-panel:first-of-type {
-  display: none;
-}
-html:not([data-has-sidebar]) main > .content-panel:nth-of-type(2) {
-  border-top: none;
-  padding-top: 0.75rem;
-}
-
-/* Crisp typography & inline code */
+/* Typography */
 .sl-markdown-content h1,
 .sl-markdown-content h2,
-.sl-markdown-content h3 {
-  letter-spacing: -0.025em;
+.sl-markdown-content h3,
+h1#_top {
+  letter-spacing: -0.028em;
   font-weight: 600;
+  color: var(--iss-ink);
 }
 
 .sl-markdown-content code:not(pre code) {
   border-radius: 6px;
   padding: 0.14em 0.42em;
-  font-size: 0.87em;
+  font-size: 0.86em;
   border: 1px solid var(--iss-line);
 }
 
-/* Tables: full-width scannable utility reference tables */
+.sl-markdown-content a {
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+
+/* Tables */
 .sl-markdown-content table {
   display: table;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--iss-line);
   background: var(--iss-surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
 .sl-markdown-content thead th {
-  background: rgba(124, 58, 237, 0.08);
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--sl-color-gray-2);
+  background: var(--iss-head);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--sl-color-gray-3);
   border-bottom: 1px solid var(--iss-line);
   padding: 0.7rem 0.9rem;
 }
@@ -168,6 +318,7 @@ html:not([data-has-sidebar]) main > .content-panel:nth-of-type(2) {
   padding: 0.62rem 0.9rem;
   font-size: 0.88rem;
   vertical-align: top;
+  font-variant-numeric: tabular-nums;
 }
 
 .sl-markdown-content tbody tr:last-child td {
@@ -182,15 +333,14 @@ html:not([data-has-sidebar]) main > .content-panel:nth-of-type(2) {
   }
 }
 
-/* Starlight Tabs polish (100% consistent tw!() | iss::typed across every page) */
+/* Tabs */
 starlight-tabs .tablist-wrapper {
   border-bottom: 1px solid var(--iss-line);
 }
 
 starlight-tabs [role='tab'] {
-  font-family: var(--sl-font-mono);
-  font-size: 0.82rem;
-  font-weight: 500;
+  font-size: 0.84rem;
+  font-weight: 560;
   padding: 0.48rem 0.9rem;
 }
 
@@ -199,41 +349,46 @@ starlight-tabs [role='tab'][aria-selected='true'] {
   border-bottom-color: var(--sl-color-accent);
 }
 
-/* Expressive Code frames: smoked glass, zero bright white 1px wireframes in dark mode */
+/* Code frames: soft depth, no bright wireframe edge */
 .expressive-code .frame {
-  border-radius: 12px !important;
-  box-shadow: 0 14px 36px -18px rgba(4, 2, 14, 0.55) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--iss-shadow) !important;
 }
 
-:root[data-theme='dark'] .expressive-code pre {
+.expressive-code pre {
   background: var(--iss-code-bg) !important;
   border-color: var(--iss-line) !important;
 }
 
-/* Starlight Cards / LinkCards polish */
+/* Cards */
 .card,
 .sl-link-card {
   background: var(--iss-surface) !important;
   border: 1px solid var(--iss-line) !important;
-  border-radius: 12px !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition: border-color 150ms ease, transform 150ms ease;
+  border-radius: 16px !important;
+  box-shadow: var(--iss-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: border-color 160ms ease, transform 200ms var(--iss-ease);
 }
 
-.sl-link-card:hover {
-  border-color: var(--iss-line-hi) !important;
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .sl-link-card:hover {
+    border-color: var(--iss-line-hi) !important;
+    transform: translateY(-1px);
+  }
 }
 
-/* Sidebar active item */
+/* Sidebar */
 nav.sidebar a[aria-current='page'] {
-  background: linear-gradient(135deg, rgba(124, 58, 237, 0.24), rgba(196, 181, 253, 0.14)) !important;
+  background: var(--iss-accent-soft) !important;
   color: var(--iss-ink) !important;
-  border: 1px solid rgba(196, 181, 253, 0.20);
+  font-weight: 600;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--iss-line-hi);
 }
 
-/* Quiet utility metadata row */
+/* Utility page metadata row */
 .iss-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -263,11 +418,10 @@ nav.sidebar a[aria-current='page'] {
 
 .iss-pill-accent {
   color: var(--sl-color-text-accent);
-  background: rgba(124, 58, 237, 0.12);
-  border-color: rgba(196, 181, 253, 0.22);
+  background: var(--iss-accent-soft);
+  border-color: var(--iss-line-hi);
 }
 
-/* Mobile overflow safety */
 @media (max-width: 720px) {
   :root {
     --sl-content-pad-x: 1rem;

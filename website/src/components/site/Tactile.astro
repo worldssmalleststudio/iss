@@ -1,0 +1,169 @@
+---
+import Ico from './Ico.astro';
+import Code from './Code.astro';
+import PeekButton from './PeekButton.astro';
+
+const NOTES = [
+  { app: 'Junco', icon: 'inbox', na: '#3f78d6', title: 'Maya Lindqvist', body: 'Glass panels for the settings app', time: '09:12' },
+  { app: 'Calendar', icon: 'book', na: '#c98a2b', title: 'Design review', body: 'Starts in 10 minutes', time: '09:50' },
+  { app: 'Updates', icon: 'refresh', na: '#4b5a76', title: '3 updates ready', body: 'Restart to finish installing', time: '08:30' },
+];
+---
+
+<section class="band" id="controls" aria-labelledby="tactile-title">
+  <div class="wrap">
+    <header class="band-head">
+      <div>
+        <h2 id="tactile-title">Small controls that <em>feel physical</em></h2>
+        <p>Drag them, fan them out, select some text. Each tile flips over to show the Rust that styles it.</p>
+      </div>
+    </header>
+
+    <div class="bento">
+      <!-- Slide to confirm -->
+      <article class="tile glass" data-peek="slide" aria-labelledby="t-slide">
+        <div class="tile-head">
+          <h3 id="t-slide">Slide to confirm</h3>
+          <PeekButton target="slide" />
+        </div>
+        <div class="faces">
+          <div class="face-ui">
+            <div class="slide-wrap">
+              <div class="slide" data-slide>
+                <span class="slide-fill" aria-hidden="true" />
+                <span class="slide-label">Slide to install updates</span>
+                <button type="button" class="slide-thumb" aria-label="Slide to install updates, or press Enter" data-slide-thumb>
+                  <Ico name="arrow-right" size={18} stroke={2.2} class="ico-go" />
+                  <Ico name="check" size={18} stroke={2.4} class="ico-done" />
+                </button>
+              </div>
+              <p class="slide-note" role="status" data-slide-note>3 updates, 41 MB</p>
+            </div>
+          </div>
+          <div class="face-code"><Code id="slide" label="Rust for slide to confirm" /></div>
+        </div>
+      </article>
+
+      <!-- Progress ring -->
+      <article class="tile glass" data-peek="ring" aria-labelledby="t-ring">
+        <div class="tile-head">
+          <h3 id="t-ring">Progress ring</h3>
+          <PeekButton target="ring" />
+        </div>
+        <div class="faces">
+          <div class="face-ui">
+            <div class="ring-wrap">
+              <div class="ring" style="--v:72" data-ring role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="72" aria-label="Download progress">
+                <div class="ring-in">
+                  <div>
+                    <div class="ring-pct"><span data-ring-pct>72</span>%</div>
+                    <div class="ring-sub" data-ring-sub>Paused</div>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="chip-btn" data-ring-btn>
+                <Ico name="play" size={14} class="ico-play" />
+                <Ico name="pause" size={14} class="ico-pause" />
+                <span data-ring-btn-label>Resume download</span>
+              </button>
+            </div>
+          </div>
+          <div class="face-code"><Code id="ring" label="Rust for the progress ring" /></div>
+        </div>
+      </article>
+
+      <!-- Card stack -->
+      <article class="tile glass" data-peek="stack" aria-labelledby="t-stack">
+        <div class="tile-head">
+          <h3 id="t-stack">Notification stack</h3>
+          <PeekButton target="stack" />
+        </div>
+        <div class="faces">
+          <div class="face-ui">
+            <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:14px">
+              <div class="stack" data-stack role="button" tabindex="0" aria-expanded="false" aria-label="Notifications. Press to fan out.">
+                {
+                  NOTES.map((n, i) => (
+                    <div class="note" style={`--i:${i};--na:${n.na}`} data-note>
+                      <span class="note-app" aria-hidden="true">
+                        <Ico name={n.icon as any} size={15} />
+                      </span>
+                      <span style="min-width:0">
+                        <span class="note-t" style="display:block">{n.title}</span>
+                        <span class="note-b" style="display:block">{n.body}</span>
+                      </span>
+                      <span class="note-time">{n.time}</span>
+                    </div>
+                  ))
+                }
+              </div>
+              <p class="slide-note" data-stack-note>Click to fan out, drag a card sideways to clear it</p>
+            </div>
+          </div>
+          <div class="face-code"><Code id="stack" label="Rust for the notification stack" /></div>
+        </div>
+      </article>
+
+      <!-- Selection toolbar -->
+      <article class="tile glass tile-wide" data-peek="toolbar" aria-labelledby="t-sel">
+        <div class="tile-head">
+          <h3 id="t-sel">Selection toolbar</h3>
+          <PeekButton target="toolbar" />
+        </div>
+        <div class="faces">
+          <div class="face-ui">
+            <div class="sel" data-sel>
+              <p data-sel-text>
+                Select a few words in this paragraph. A toolbar floats up over your selection with bold, italic and link,
+                and it follows the text wherever you select next.
+              </p>
+              <div class="seltool" role="toolbar" aria-label="Format selection" data-seltool>
+                <button type="button" aria-label="Bold" data-fmt="strong"><Ico name="bold" size={15} stroke={2} /></button>
+                <button type="button" aria-label="Italic" data-fmt="em"><Ico name="italic" size={15} stroke={2} /></button>
+                <button type="button" aria-label="Link" data-fmt="lnk"><Ico name="link" size={15} stroke={2} /></button>
+                <button type="button" aria-label="Clear formatting" data-fmt="clear"><Ico name="x" size={15} stroke={2} /></button>
+              </div>
+              <p class="sel-hint">Double-click a word if dragging feels fiddly.</p>
+            </div>
+          </div>
+          <div class="face-code"><Code id="toolbar" label="Rust for the selection toolbar" /></div>
+        </div>
+      </article>
+
+      <!-- Focal ruler -->
+      <article class="tile glass" data-peek="ruler" aria-labelledby="t-ruler">
+        <div class="tile-head">
+          <h3 id="t-ruler">Radius ruler</h3>
+          <PeekButton target="ruler" />
+        </div>
+        <div class="faces">
+          <div class="face-ui">
+            <div class="ruler-wrap">
+              <div class="ruler-card" data-ruler-card>
+                <div>
+                  <strong><span data-ruler-val>18</span>px</strong>
+                  corner radius
+                </div>
+              </div>
+              <div
+                class="ruler"
+                role="slider"
+                tabindex="0"
+                aria-label="Corner radius"
+                aria-valuemin="0"
+                aria-valuemax="48"
+                aria-valuenow="18"
+                aria-valuetext="18 pixels"
+                data-ruler
+              >
+                <div class="ruler-track" data-ruler-track></div>
+                <span class="ruler-needle" aria-hidden="true" />
+              </div>
+            </div>
+          </div>
+          <div class="face-code"><Code id="ruler" label="Rust for the radius ruler" /></div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>

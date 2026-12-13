@@ -1,0 +1,76 @@
+---
+import Ico from './Ico.astro';
+import Code from './Code.astro';
+import PeekButton from './PeekButton.astro';
+
+const LOOKS = [
+  { id: 'daylight', name: 'Daylight', desc: 'Sky wash and white glass' },
+  { id: 'midnight', name: 'Midnight', desc: 'Slate night, smoked glass' },
+  { id: 'paper', name: 'Paper', desc: 'Warm paper, burnt orange' },
+  { id: 'smoked', name: 'Smoked Glass', desc: 'Graphite with amber light' },
+];
+---
+
+<section class="band" id="looks" aria-labelledby="looks-title">
+  <div class="wrap">
+    <header class="band-head">
+      <div>
+        <h2 id="looks-title">Four looks, <em>one set of classes</em></h2>
+        <p>
+          Every surface on this page reads from a handful of tokens. Pick a look and the whole page changes, desktop and
+          widgets included. In your app, <span class="nowrap">dark:</span> variants and theme scopes do the same job.
+        </p>
+      </div>
+      <PeekButton target="looks" />
+    </header>
+
+    <div data-peek="looks">
+      <div class="faces">
+        <div class="face-ui gallery" role="radiogroup" aria-label="Page look">
+          {
+            LOOKS.map((l, i) => (
+              <button
+                type="button"
+                class="look-card"
+                role="radio"
+                aria-checked={i === 0 ? 'true' : 'false'}
+                data-look-set={l.id}
+                data-swatch={l.id}
+                data-look-scope={l.id}
+              >
+                <span class="lc-mini">
+                  <span class="lc-win">
+                    <span class="lc-row">
+                      <span>
+                        Night light
+                        <span class="sub" style="display:block">Until 07:00</span>
+                      </span>
+                      <span class="lc-toggle" aria-hidden="true" />
+                    </span>
+                    <span class="lc-bar" aria-hidden="true" />
+                    <span class="lc-btns" aria-hidden="true">
+                      <span>Save</span>
+                      <span>Cancel</span>
+                    </span>
+                  </span>
+                </span>
+                <span class="lc-meta">
+                  <span>
+                    <span class="lc-name" style="display:block">{l.name}</span>
+                    <span class="lc-desc">{l.desc}</span>
+                  </span>
+                  <span class="lc-check" aria-hidden="true">
+                    <Ico name="check" size={14} stroke={2.6} />
+                  </span>
+                </span>
+              </button>
+            ))
+          }
+        </div>
+        <div class="face-code looks-code">
+          <Code id="looks" label="Rust for light and dark scopes" />
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,24 @@
+---
+// Applies the reader's look (Daylight, Midnight, Paper or Smoked Glass) before first paint.
+// The home page saves the same 'iss-look' key, so a look picked there carries into the docs.
+---
+
+<script is:inline>
+	window.StarlightThemeProvider = (() => {
+		const looks = ['daylight', 'midnight', 'paper', 'smoked'];
+		const root = document.documentElement;
+		let look = null;
+		try {
+			look = new URLSearchParams(location.search).get('look') || localStorage.getItem('iss-look');
+		} catch {}
+		if (!looks.includes(look)) {
+			look = matchMedia('(prefers-color-scheme: dark)').matches ? 'midnight' : 'daylight';
+		}
+		const theme = look === 'midnight' || look === 'smoked' ? 'dark' : 'light';
+		root.dataset.look = look;
+		root.dataset.theme = theme;
+		return {
+			updatePickers() {},
+		};
+	})();
+</script>

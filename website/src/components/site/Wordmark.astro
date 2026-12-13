@@ -1,0 +1,97 @@
+---
+// The ISS wordmark.
+// Default: squared lowercase "iss" with crisp butt caps; the dot on the i is two stacked sheets,
+// ink over accent, a nod to style sheets layered on a widget.
+// variant="sticker": the ?uwu=true die-cut sticker, with a cat head for the dot.
+interface Props {
+  variant?: 'mark' | 'sticker';
+  class?: string;
+  label?: string;
+}
+
+const { variant = 'mark', class: className = '', label = 'ISS' } = Astro.props;
+const uid = Math.random().toString(36).slice(2, 8);
+---
+
+{
+  variant === 'mark' ? (
+    <svg
+      class={`wordmark ${className}`}
+      viewBox="0 0 63 46"
+      role="img"
+      aria-label={label}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <rect class="wm-sheet" x="3.4" y="1.6" width="6" height="6" rx="1.3" />
+      <rect class="wm-ink" x="0" y="5" width="6" height="6" rx="1.3" />
+      <g class="wm-stroke" fill="none" stroke-width="6" stroke-linecap="butt" stroke-linejoin="round">
+        <path d="M3 16V46" />
+        <path d="M35 19H18.5A4.5 4.5 0 0 0 14 23.5V26.5A4.5 4.5 0 0 0 18.5 31H27.5A4.5 4.5 0 0 1 32 35.5V38.5A4.5 4.5 0 0 1 27.5 43H11" />
+        <path d="M63 19H46.5A4.5 4.5 0 0 0 42 23.5V26.5A4.5 4.5 0 0 0 46.5 31H55.5A4.5 4.5 0 0 1 60 35.5V38.5A4.5 4.5 0 0 1 55.5 43H39" />
+      </g>
+    </svg>
+  ) : (
+    <svg
+      class={`sticker ${className}`}
+      viewBox="0 0 240 156"
+      role="img"
+      aria-label={`${label}, uwu edition`}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient id={`uwu-fill-${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#F7A8BE" />
+          <stop offset="0.52" stop-color="#FBC9A4" />
+          <stop offset="1" stop-color="#8EC9FF" />
+        </linearGradient>
+        <filter id={`uwu-shadow-${uid}`} x="-20%" y="-20%" width="140%" height="150%">
+          <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#3A2530" flood-opacity="0.22" />
+        </filter>
+      </defs>
+
+      <g transform="rotate(-4 120 82)">
+        <g filter={`url(#uwu-shadow-${uid})`}>
+          <!-- die-cut white border -->
+          <g fill="#FFFFFF" stroke="#FFFFFF" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M40 66V120" />
+            <path d="M113.3 74.5A18 13 0 1 0 97 93A18 13 0 1 1 80.7 111.5" fill="none" />
+            <path d="M175.3 74.5A18 13 0 1 0 159 93A18 13 0 1 1 142.7 111.5" fill="none" />
+            <path d="M24 20 30 6 38 18 42 18 50 6 56 20A17 17 0 1 1 24 20Z" stroke-width="14" />
+          </g>
+        </g>
+
+        <!-- letters -->
+        <g fill="none" stroke={`url(#uwu-fill-${uid})`} stroke-width="18" stroke-linecap="round">
+          <path d="M40 66V120" />
+          <path d="M113.3 74.5A18 13 0 1 0 97 93A18 13 0 1 1 80.7 111.5" />
+          <path d="M175.3 74.5A18 13 0 1 0 159 93A18 13 0 1 1 142.7 111.5" />
+        </g>
+        <!-- gloss -->
+        <g fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" opacity="0.75">
+          <path d="M36.5 72V86" />
+          <path d="M84.5 74A14 9 0 0 1 96 70.5" />
+          <path d="M146.5 74A14 9 0 0 1 158 70.5" />
+        </g>
+
+        <!-- cat head dot -->
+        <path d="M24 20 30 6 38 18 42 18 50 6 56 20A17 17 0 1 1 24 20Z" fill="#FFF5EF" stroke="#4A2F3B" stroke-width="2.6" stroke-linejoin="round" />
+        <path d="M29.5 10.5 32 16M50.5 10.5 48 16" stroke="#F7A8BE" stroke-width="2.6" stroke-linecap="round" />
+        <path d="M30.5 31Q33 27.5 35.5 31M44.5 31Q47 27.5 49.5 31" fill="none" stroke="#4A2F3B" stroke-width="2.4" stroke-linecap="round" />
+        <path d="M36.5 36.5Q38.25 39 40 36.5Q41.75 39 43.5 36.5" fill="none" stroke="#4A2F3B" stroke-width="2" stroke-linecap="round" />
+        <ellipse cx="28.5" cy="36" rx="3.6" ry="2.2" fill="#F7A8BE" opacity="0.85" />
+        <ellipse cx="51.5" cy="36" rx="3.6" ry="2.2" fill="#F7A8BE" opacity="0.85" />
+
+        <!-- sparkles -->
+        <path class="uwu-twinkle" d="M206 40c.5 4.6 2.6 6.7 7.2 7.2-4.6.5-6.7 2.6-7.2 7.2-.5-4.6-2.6-6.7-7.2-7.2 4.6-.5 6.7-2.6 7.2-7.2z" fill="#F5B84C" />
+        <path class="uwu-twinkle uwu-twinkle-2" d="M214 104c.35 3.2 1.8 4.65 5 5-3.2.35-4.65 1.8-5 5-.35-3.2-1.8-4.65-5-5 3.2-.35 4.65-1.8 5-5z" fill="#8EC9FF" />
+        <path class="uwu-twinkle uwu-twinkle-3" d="M64 26c.35 3.2 1.8 4.65 5 5-3.2.35-4.65 1.8-5 5-.35-3.2-1.8-4.65-5-5 3.2-.35 4.65-1.8 5-5z" fill="#F7A8BE" />
+
+        <!-- tag -->
+        <g transform="rotate(8 196 128)">
+          <rect x="172" y="116" width="50" height="24" rx="12" fill="#4A2F3B" />
+          <text x="197" y="132.5" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700" fill="#FFF5EF" letter-spacing="0.4">uwu</text>
+        </g>
+      </g>
+    </svg>
+  )
+}

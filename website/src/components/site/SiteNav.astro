@@ -1,0 +1,54 @@
+---
+import Wordmark from './Wordmark.astro';
+import Ico from './Ico.astro';
+
+const LOOKS = [
+  { id: 'daylight', name: 'Daylight' },
+  { id: 'midnight', name: 'Midnight' },
+  { id: 'paper', name: 'Paper' },
+  { id: 'smoked', name: 'Smoked Glass' },
+];
+---
+
+<header class="nav">
+  <div class="wrap nav-row">
+    <a class="pill glass brand" href="/" aria-label="ISS home">
+      <Wordmark label="ISS" />
+      <span class="brand-ver num">v0.2</span>
+    </a>
+
+    <nav class="pill glass nav-links" aria-label="Documentation">
+      <a href="/guides/getting-started/">Get started</a>
+      <a href="/utilities/">Utilities</a>
+      <a href="/core-concepts/styling-with-utilities/">Concepts</a>
+      <a href="/guides/native-tw/">Widgets</a>
+    </nav>
+
+    <div class="nav-right">
+      <div class="pill glass looks" role="radiogroup" aria-label="Page look" data-looks>
+        <span class="looks-thumb" aria-hidden="true"></span>
+        {
+          LOOKS.map((l, i) => (
+            <button
+              type="button"
+              class="look-btn"
+              role="radio"
+              aria-checked={i === 0 ? 'true' : 'false'}
+              tabindex={i === 0 ? 0 : -1}
+              data-look-set={l.id}
+              data-swatch={l.id}
+              title={`${l.name} (T cycles looks)`}
+            >
+              <span class="swatch" aria-hidden="true" />
+              <span class="look-label" aria-hidden="true">{l.name}</span>
+              <span class="sr-only">{l.name}</span>
+            </button>
+          ))
+        }
+      </div>
+      <a class="pill glass icon-pill" href="https://github.com/worldssmalleststudio/iss" aria-label="ISS on GitHub">
+        <Ico name="github" size={18} />
+      </a>
+    </div>
+  </div>
+</header>
