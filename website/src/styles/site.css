@@ -369,8 +369,21 @@ main {
 }
 
 ::selection {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--ink);
+}
+
+html[data-theme='dark'] ::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: #ffffff;
+}
+
+.ed-pane ::selection,
+.ed-pane::selection,
+.wb-input::selection,
+.xray-tag ::selection {
+  background: rgba(121, 192, 255, 0.34);
+  color: #ffffff;
 }
 
 a {

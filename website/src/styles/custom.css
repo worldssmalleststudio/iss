@@ -136,8 +136,15 @@ body {
 }
 
 ::selection {
-  background: var(--iss-current-bg);
-  color: var(--iss-current-ink);
+  background: rgba(30, 120, 184, 0.22);
+  color: var(--iss-ink);
+}
+
+:root[data-theme='dark'] ::selection,
+:root[data-theme='dark'] .expressive-code ::selection,
+:root[data-theme='dark'] pre ::selection {
+  background: rgba(115, 188, 233, 0.34);
+  color: #ffffff;
 }
 
 html:not([data-has-sidebar]) {
