@@ -1,0 +1,37 @@
+---
+// Kibby, the cat from the sticker logo, peeking over the edge of the closing card with both
+// paws on the rim and one waving. The head reuses the logo's cat geometry (tools/sticker_mark.py)
+// so the mascot and the mark stay one drawing.
+interface Props {
+  class?: string;
+}
+const { class: className = '' } = Astro.props;
+const ink = '#1E2028';
+const fur = '#FFF6EE';
+const blush = '#F5A3AE';
+---
+
+<svg class={`kibby ${className}`} viewBox="0 0 240 172" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <g class="kibby-wave">
+    <path d="M182 164C178 138 180 112 188 96C194 84 212 86 214 100C216 116 210 140 206 164Z" fill={fur} stroke={ink} stroke-width="4.5" stroke-linejoin="round" />
+    <path d="M193 96v7M201 94v8M209 97v7" stroke={ink} stroke-width="3.2" stroke-linecap="round" />
+    <ellipse cx="200.5" cy="112" rx="6.5" ry="5.5" fill={blush} />
+  </g>
+  <g transform="translate(-36.4 18) scale(3.4)">
+    <path d="M30 20 36 6 44 18 48 18 56 6 62 20A17 17 0 1 1 30 20Z" fill={fur} stroke={ink} stroke-width="1.35" stroke-linejoin="round" />
+    <path d="M33.8 13.6 36 8.6 39.4 13.4" fill={blush} />
+    <path d="M52.6 13.4 56 8.6 58.2 13.6" fill={blush} />
+    <path class="kibby-eye" d="M36.5 31Q39 27.5 41.5 31" fill="none" stroke={ink} stroke-width="1.15" stroke-linecap="round" />
+    <path class="kibby-eye" d="M50.5 31Q53 27.5 55.5 31" fill="none" stroke={ink} stroke-width="1.15" stroke-linecap="round" />
+    <ellipse cx="34.5" cy="35.4" rx="3.3" ry="2" fill={blush} />
+    <ellipse cx="57.5" cy="35.4" rx="3.3" ry="2" fill={blush} />
+    <path d="M44.2 34.6h3.6L46 36.4Z" fill={ink} stroke={ink} stroke-width="0.6" stroke-linejoin="round" />
+    <path d="M43 37.4q1.5 1.6 3 0q1.5 1.6 3 0" fill="none" stroke={ink} stroke-width="0.9" stroke-linecap="round" />
+  </g>
+  <g>
+    <path d="M70 172C66 156 74 146 90 146C106 146 114 156 110 172Z" fill={fur} stroke={ink} stroke-width="4.5" stroke-linejoin="round" />
+    <path d="M84 150v8M92 149v9M100 150v8" stroke={ink} stroke-width="3" stroke-linecap="round" />
+    <path d="M130 172C126 156 134 146 150 146C166 146 174 156 170 172Z" fill={fur} stroke={ink} stroke-width="4.5" stroke-linejoin="round" />
+    <path d="M144 150v8M152 149v9M160 150v8" stroke={ink} stroke-width="3" stroke-linecap="round" />
+  </g>
+</svg>

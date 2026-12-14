@@ -1,0 +1,114 @@
+---
+import Ico from './Ico.astro';
+import { xray, crates, rawIcedCode, rawIcedLines } from '../../data/landing';
+import { twCss } from '../../lib/tw-preview';
+import { highlightRust } from '../../lib/highlight-rust';
+
+const by = Object.fromEntries(xray.map((x) => [x.id, x]));
+const css = xray.map((x) => twCss(`[data-tw-id="c-${x.id}"]`, x.tw)).join('\n');
+// Each target carries its widget call and class string for the x-ray tag.
+const x = (id: string) => ({ 'data-tw-id': `c-${id}`, 'data-x': id, 'data-x-widget': by[id].widget, 'data-x-tw': by[id].tw });
+const twLines = xray.filter((t) => ['window', 'pill', 'card', 'publish'].includes(t.id));
+---
+
+<section class="sec curtain-sec" id="curtain" aria-labelledby="curtain-title">
+  <div class="wrap sec-head">
+    <span class="tag" data-tone="a1">Same widget tree</span>
+    <h2 id="curtain-title" class="title">Drag from raw Iced to ISS.</h2>
+    <p class="sec-lede">
+      Both halves draw the same column, rows and buttons. The left keeps Iced's stock styles. The right adds one
+      <code class="ic">tw!</code> string per widget. Hover a widget on the right to read its classes.
+    </p>
+  </div>
+
+  <div class="wrap">
+    <div class="curtain" data-curtain style="--split: 50%">
+      <div class="cur-layer cur-raw" aria-hidden="true">
+        <div class="cur-fit">
+          <div class="raw-tree">
+            <div class="raw-row"><span>Releases</span><span>3 ready</span></div>
+            <div class="raw-box">
+              {crates.map((c) => <div class="raw-row"><span>{c.name}</span><span>{c.size}</span></div>)}
+              <div class="raw-actions">
+                <span class="raw-btn">Cancel</span><span class="raw-btn">Publish</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <span class="cur-label cur-label-l">Raw Iced</span>
+      </div>
+
+      <div class="cur-layer cur-iss" data-xray-root>
+        <div class="shapes shapes-cur" aria-hidden="true">
+          <span class="shape shape-disc"></span>
+          <span class="shape shape-slab"></span>
+          <span class="shape shape-dot"></span>
+        </div>
+        <div class="cur-fit">
+        <div class="iss-tree" {...x('window')}>
+          <div {...x('head')}>
+            <span {...x('title')}>Releases</span>
+            <span {...x('pill')}>3 ready</span>
+          </div>
+          <div {...x('card')}>
+            {
+              crates.map((c, i) => (
+                <div {...x('row')} class={i === crates.length - 1 ? 'last-row' : ''}>
+                  <span class="crate-name">{c.name}</span>
+                  <span {...x('meta')}>{c.size}</span>
+                </div>
+              ))
+            }
+            <div {...x('actions')}>
+              <button type="button" tabindex="-1" {...x('cancel')}>Cancel</button>
+              <button type="button" tabindex="-1" {...x('publish')}>Publish</button>
+            </div>
+          </div>
+        </div>
+        </div>
+        <span class="cur-label cur-label-r">With ISS</span>
+      </div>
+      <style set:html={css}></style>
+
+      <div
+        class="cur-handle"
+        data-curtain-handle
+        role="slider"
+        tabindex="0"
+        aria-label="Curtain between raw Iced and ISS"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="50"
+        aria-valuetext="Half raw Iced, half ISS"
+      >
+        <span class="cur-knob" aria-hidden="true"><Ico name="chevron-left" size={18} /><span class="knob-bar"></span><Ico name="chevron-right" size={18} /></span>
+      </div>
+
+      <div class="xray-tag" data-xray-tag aria-hidden="true">
+        <span class="xray-widget" data-xray-widget></span>
+        <code class="xray-code" data-xray-code></code>
+      </div>
+    </div>
+
+    <div class="cur-under">
+      <div class="snaps" role="group" aria-label="Curtain position">
+        <button type="button" class="snap" data-snap="100" aria-pressed="false">Raw Iced</button>
+        <button type="button" class="snap" data-snap="50" aria-pressed="true">Split</button>
+        <button type="button" class="snap" data-snap="0" aria-pressed="false">With ISS</button>
+      </div>
+      <details class="cur-code">
+        <summary><span>See the {rawIcedLines} lines of raw Iced this replaced</span><Ico name="chevron-right" size={16} class="sum-ico" /></summary>
+        <div class="code-pair">
+          <figure class="code-fig">
+            <figcaption>Raw Iced, {rawIcedLines} lines for three of the widgets</figcaption>
+            <pre class="code"><code set:html={highlightRust(rawIcedCode)} /></pre>
+          </figure>
+          <figure class="code-fig">
+            <figcaption>With ISS, one line per widget</figcaption>
+            <pre class="code"><code set:html={highlightRust(twLines.map((t) => `${t.widget}.tw(tw!("${t.tw}"))`).join('\n'))} /></pre>
+          </figure>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>

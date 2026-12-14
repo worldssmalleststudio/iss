@@ -1,6 +1,6 @@
 /*
- * ISS docs chrome, matched to the home page's sticker look: warm porcelain in light mode,
- * soft slate in dark, ink edges with hard offset shadows, Fredoka headings and the pastel
+ * ISS docs chrome, matched to the home page: Sticker Cream in light mode and Roki Midnight
+ * in dark, ink edges with hard offset shadows, Fredoka headings and the pastel
  * trio (sky, peach, butter) from the sticker logo. ThemeProvider.astro applies the saved
  * theme before first paint, and ThemeToggle.astro switches it from the header. Both share
  * the 'starlight-theme' key with the home page.
@@ -32,7 +32,7 @@
   --iss-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* ---------- Light (default): warm porcelain ---------- */
+/* ---------- Light (default): Sticker Cream ---------- */
 :root[data-theme='light'],
 [data-theme='light'] ::backdrop {
   color-scheme: light;
@@ -43,7 +43,7 @@
   --sl-color-gray-4: #9a9da8;
   --sl-color-gray-5: #e7e1d6;
   --sl-color-gray-6: #f4eee4;
-  --sl-color-gray-7: #faf6ef;
+  --sl-color-gray-7: #f6f1e7;
   --sl-color-black: #fffdf9;
 
   --sl-color-accent-low: #eaf5ff;
@@ -53,14 +53,14 @@
   --sl-color-text: #3b3f4c;
   --sl-color-text-accent: #1f6fae;
   --sl-color-text-invert: #fffdf9;
-  --sl-color-bg: #fcf9f4;
-  --sl-color-bg-nav: rgb(252 249 244 / 0.9);
-  --sl-color-bg-sidebar: #fcf9f4;
+  --sl-color-bg: #faf6ee;
+  --sl-color-bg-nav: rgb(250 246 238 / 0.9);
+  --sl-color-bg-sidebar: #faf6ee;
   --sl-color-bg-inline-code: #fff8e6;
   --sl-color-hairline-light: #f1ebe1;
   --sl-color-hairline: #e7e1d6;
   --sl-color-hairline-shade: #d6cec0;
-  --sl-color-backdrop-overlay: rgb(252 249 244 / 0.72);
+  --sl-color-backdrop-overlay: rgb(250 246 238 / 0.72);
 
   --iss-surface: #ffffff;
   --iss-code-bg: #fffdf9;
@@ -74,50 +74,54 @@
   --iss-head: #fffdf9;
   --iss-accent-soft: #eaf5ff;
   --iss-shadow: 0 3px 0 #1e2028;
+  --iss-current-bg: #7cc4fa;
+  --iss-current-ink: #1e2028;
 }
 
-/* ---------- Dark: soft slate, never #000 ---------- */
+/* ---------- Dark: Roki Midnight, obsidian with a muted wine accent, never #000 ---------- */
 :root,
 :root[data-theme='dark'],
 [data-theme='dark'] ::backdrop {
   color-scheme: dark;
-  --sl-color-white: #f3eee6;
-  --sl-color-gray-1: #e7e3db;
-  --sl-color-gray-2: #c9c6d0;
-  --sl-color-gray-3: #b0b3c2;
-  --sl-color-gray-4: #8e92a5;
-  --sl-color-gray-5: #35384a;
-  --sl-color-gray-6: #1f212c;
-  --sl-color-black: #16171f;
+  --sl-color-white: #f1ebe7;
+  --sl-color-gray-1: #e6dfdb;
+  --sl-color-gray-2: #d3ccc8;
+  --sl-color-gray-3: #b4ada9;
+  --sl-color-gray-4: #8d8784;
+  --sl-color-gray-5: #34343d;
+  --sl-color-gray-6: #1f2029;
+  --sl-color-black: #14151c;
 
-  --sl-color-accent-low: #1e2b3a;
-  --sl-color-accent: #7cc4fa;
-  --sl-color-accent-high: #cfe8fd;
+  --sl-color-accent-low: #2a1c23;
+  --sl-color-accent: #8e4a60;
+  --sl-color-accent-high: #f3c6d3;
 
-  --sl-color-text: #d6d3dc;
-  --sl-color-text-accent: #9fd4fb;
-  --sl-color-text-invert: #16171f;
-  --sl-color-bg: #16171f;
-  --sl-color-bg-nav: rgb(22 23 31 / 0.88);
-  --sl-color-bg-sidebar: #16171f;
-  --sl-color-bg-inline-code: #292c3a;
+  --sl-color-text: #d3ccc8;
+  --sl-color-text-accent: #e7a9bb;
+  --sl-color-text-invert: #14151c;
+  --sl-color-bg: #14151c;
+  --sl-color-bg-nav: rgb(20 21 28 / 0.88);
+  --sl-color-bg-sidebar: #14151c;
+  --sl-color-bg-inline-code: #24252f;
   --sl-color-hairline-light: rgb(255 255 255 / 0.05);
   --sl-color-hairline: rgb(255 255 255 / 0.08);
   --sl-color-hairline-shade: rgb(255 255 255 / 0.12);
-  --sl-color-backdrop-overlay: rgb(22 23 31 / 0.74);
+  --sl-color-backdrop-overlay: rgb(20 21 28 / 0.74);
 
-  --iss-surface: #1f212c;
-  --iss-code-bg: #191a23;
-  --iss-line: #35384a;
-  --iss-line-hi: #7cc4fa;
-  --iss-edge: #35384a;
-  --iss-lip: #0b0c11;
-  --iss-ink: #f3eee6;
-  --iss-ink-2: #d6d3dc;
-  --iss-muted: #b0b3c2;
-  --iss-head: #1b1c26;
-  --iss-accent-soft: rgb(124 196 250 / 0.12);
-  --iss-shadow: 0 3px 0 #0b0c11;
+  --iss-surface: #1f2029;
+  --iss-code-bg: #1a1b23;
+  --iss-line: #34343d;
+  --iss-line-hi: #d9a7b5;
+  --iss-edge: #34343d;
+  --iss-lip: #07070b;
+  --iss-ink: #f1ebe7;
+  --iss-ink-2: #d3ccc8;
+  --iss-muted: #a39c98;
+  --iss-head: #1b1c24;
+  --iss-accent-soft: rgb(142 74 96 / 0.18);
+  --iss-shadow: 0 3px 0 #07070b;
+  --iss-current-bg: #8e4a60;
+  --iss-current-ink: #fff1f5;
 }
 
 /* ---------- Ground ---------- */
@@ -278,8 +282,8 @@ starlight-tabs [role='tab'] {
 }
 
 starlight-tabs [role='tab'][aria-selected='true'] {
-  color: var(--iss-ink-fixed);
-  background: var(--iss-sky);
+  color: var(--iss-current-ink);
+  background: var(--iss-current-bg);
   border-color: var(--iss-ink-fixed) !important;
   box-shadow: 0 2px 0 var(--iss-ink-fixed);
 }
@@ -332,8 +336,8 @@ html:root .iss-live-card {
 
 /* Sidebar: the current page is a sky sticker pill */
 nav.sidebar a[aria-current='page'] {
-  background: var(--iss-sky) !important;
-  color: var(--iss-ink-fixed) !important;
+  background: var(--iss-current-bg) !important;
+  color: var(--iss-current-ink) !important;
   font-weight: 700;
   border-radius: 999px;
   box-shadow: inset 0 0 0 var(--iss-bw) var(--iss-ink-fixed);

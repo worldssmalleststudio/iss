@@ -1,421 +1,232 @@
 // Content for the home page. Every class string here is checked against the real ISS
-// parser (iss_core::parse_classes) and the preview mapping by scripts/verify-landing-snippets.mjs.
+// parser (iss_core::parse_classes), the preview mapping and the typed builder by
+// scripts/verify-landing-snippets.mjs.
 
-/* ---------------- Hero playground ---------------- */
+/* ---------------- Moment 1: the peelable class stickers ---------------- */
 
-export interface HeroToken {
+export interface HeroSticker {
   tw: string;
-  /** Always on: shown in the snippet, not offered as a chip. */
-  locked?: boolean;
+  /** Resting tilt in degrees. */
+  tilt: number;
+  /** Where the sticker sits around the card on wide screens. */
+  spot: 'tl' | 'tr' | 'ml' | 'mr' | 'bl' | 'br';
+  tone: 'a1' | 'a2' | 'a3';
 }
 
-export const heroTokens: HeroToken[] = [
-  { tw: 'w-[340px]', locked: true },
-  { tw: 'p-6' },
-  { tw: 'rounded-2xl' },
-  { tw: 'bg-white/70' },
-  { tw: 'dark:bg-zinc-900/70' },
-  { tw: 'backdrop-blur-xl' },
-  { tw: 'border' },
-  { tw: 'border-zinc-950/10', locked: true },
-  { tw: 'dark:border-white/10', locked: true },
-  { tw: 'shadow-lg' },
-  { tw: 'hover:scale-[1.02]' },
-  { tw: 'text-zinc-950', locked: true },
-  { tw: 'dark:text-zinc-50', locked: true },
+/** The card's class string, in order. Stickers can be peeled off; the rest stays. */
+export const heroOrder = ['w-[360px]', 'p-6', 'rounded-3xl', 'bg-white/75', 'backdrop-blur-xl', 'shadow-xl', 'scale-105', 'text-zinc-950'];
+
+export const heroStickers: HeroSticker[] = [
+  { tw: 'backdrop-blur-xl', tilt: -2, spot: 'tl', tone: 'a1' },
+  { tw: 'rounded-3xl', tilt: 1.5, spot: 'tr', tone: 'a3' },
+  { tw: 'p-6', tilt: 2.5, spot: 'ml', tone: 'a3' },
+  { tw: 'shadow-xl', tilt: -1.5, spot: 'mr', tone: 'a2' },
+  { tw: 'bg-white/75', tilt: 1.5, spot: 'bl', tone: 'a2' },
+  { tw: 'scale-105', tilt: -2.5, spot: 'br', tone: 'a1' },
 ];
 
-export const heroClasses = (on: Set<string> | null = null) =>
-  heroTokens
-    .filter((t) => t.locked || !on || on.has(t.tw))
-    .map((t) => t.tw)
-    .join(' ');
+export const heroClasses = (peeled: Set<string> = new Set()) => heroOrder.filter((t) => !peeled.has(t)).join(' ');
 
-/* ---------------- Before and after ---------------- */
+/* ---------------- Moment 2: raw Iced versus ISS ---------------- */
 
-export const beforeCode = `use iced::widget::container;
-use iced::{Background, Border, Color, Shadow, Theme, Vector};
-
-let card = container(body)
-    .padding(24)
-    .style(|theme: &Theme| {
-        let dark = theme.extended_palette().is_dark;
-        container::Style {
-            text_color: Some(if dark {
-                Color::from_rgb8(0xfa, 0xfa, 0xfa)
-            } else {
-                Color::from_rgb8(0x09, 0x09, 0x0b)
-            }),
-            background: Some(Background::Color(if dark {
-                Color::from_rgb8(0x18, 0x18, 0x1b)
-            } else {
-                Color::WHITE
-            })),
-            border: Border {
-                color: if dark {
-                    Color::from_rgba8(255, 255, 255, 0.1)
-                } else {
-                    Color::from_rgb8(0xe4, 0xe4, 0xe7)
-                },
-                width: 1.0,
-                radius: 16.0.into(),
-            },
-            shadow: Shadow {
-                color: Color::from_rgba8(0, 0, 0, 0.1),
-                offset: Vector::new(0.0, 10.0),
-                blur_radius: 15.0,
-            },
-            ..container::Style::default()
-        }
-    });`;
-
-export const afterClasses =
-  'p-6 rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-lg dark:bg-zinc-900 dark:border-white/10 dark:text-zinc-50';
-
-export const afterCode = `use iss::{tw, TwExt};
-
-let card = container(body).tw(tw!(
-    "${afterClasses}"
-));`;
-
-/* ---------------- Utility explorer ---------------- */
-
-export interface ExplorerOption {
-  tw: string;
-  /** Short label when the class fragment is long; defaults to the fragment. */
-  label?: string;
-  /** Overrides the tab's builder call, e.g. grid_tw for grid layouts. */
-  call?: string;
-}
-
-export interface ExplorerGroup {
-  name: string;
-  /** one: pick exactly one option. toggle: options[0] switches on and off. */
-  kind: 'one' | 'toggle';
-  options: ExplorerOption[];
-  /** Index picked at load (for toggle: 1 means on). */
-  initial: number;
-}
-
-export interface ExplorerTab {
-  id: 'layout' | 'spacing' | 'glass' | 'borders' | 'transforms' | 'states';
-  label: string;
-  blurb: string;
-  call: string;
-  child: string;
-  base: string;
-  groups: ExplorerGroup[];
-}
-
-export const explorerTabs: ExplorerTab[] = [
-  {
-    id: 'layout',
-    label: 'Layout & Grid',
-    blurb: 'Rows, columns and grids from the same flex and grid classes you use on the web.',
-    call: 'flex_tw',
-    child: 'apps',
-    base: 'p-4 rounded-xl bg-zinc-100 dark:bg-zinc-800',
-    groups: [
-      {
-        name: 'Display',
-        kind: 'one',
-        initial: 0,
-        options: [
-          { tw: 'flex flex-row' },
-          { tw: 'flex flex-col' },
-          { tw: 'grid grid-cols-2', call: 'grid_tw' },
-          { tw: 'grid grid-cols-3', call: 'grid_tw' },
-        ],
-      },
-      { name: 'Gap', kind: 'one', initial: 1, options: [{ tw: 'gap-2' }, { tw: 'gap-4' }, { tw: 'gap-6' }] },
-      { name: 'Align', kind: 'one', initial: 1, options: [{ tw: 'items-start' }, { tw: 'items-center' }, { tw: 'items-end' }] },
-    ],
-  },
-  {
-    id: 'spacing',
-    label: 'Spacing & Sizing',
-    blurb: 'Padding and width on the spacing scale, or an exact value in brackets.',
-    call: 'container',
-    child: 'settings_row',
-    base: 'rounded-xl border border-zinc-200 bg-white dark:bg-zinc-900 dark:border-zinc-700',
-    groups: [
-      { name: 'Padding', kind: 'one', initial: 1, options: [{ tw: 'p-2' }, { tw: 'p-4' }, { tw: 'p-8' }] },
-      {
-        name: 'Width',
-        kind: 'one',
-        initial: 2,
-        options: [{ tw: 'w-48' }, { tw: 'w-64' }, { tw: 'w-[280px]' }, { tw: 'w-full' }],
-      },
-    ],
-  },
-  {
-    id: 'glass',
-    label: 'Glass & Blur',
-    blurb: 'Translucent fills with backdrop blur, so the panel softens whatever sits behind it.',
-    call: 'container',
-    child: 'now_playing',
-    base: 'w-[280px] p-5 rounded-2xl',
-    groups: [
-      {
-        name: 'Fill',
-        kind: 'one',
-        initial: 0,
-        options: [
-          { tw: 'bg-white/40 text-zinc-950', label: 'bg-white/40' },
-          { tw: 'bg-white/80 text-zinc-950', label: 'bg-white/80' },
-          { tw: 'bg-[#141416]/80 text-white', label: 'bg-[#141416]/80' },
-        ],
-      },
-      {
-        name: 'Blur',
-        kind: 'one',
-        initial: 3,
-        options: [
-          { tw: 'backdrop-blur-none' },
-          { tw: 'backdrop-blur-sm' },
-          { tw: 'backdrop-blur-md' },
-          { tw: 'backdrop-blur-xl' },
-        ],
-      },
-      { name: 'Edge', kind: 'toggle', initial: 1, options: [{ tw: 'border border-white/20' }] },
-    ],
-  },
-  {
-    id: 'borders',
-    label: 'Borders & Shadows',
-    blurb: 'Radius, border width and color, and the full shadow scale.',
-    call: 'container',
-    child: 'badge',
-    base: 'w-56 h-28 flex items-center justify-center bg-white text-zinc-950 dark:bg-zinc-900 dark:text-zinc-50',
-    groups: [
-      {
-        name: 'Radius',
-        kind: 'one',
-        initial: 2,
-        options: [{ tw: 'rounded-none' }, { tw: 'rounded-lg' }, { tw: 'rounded-2xl' }, { tw: 'rounded-full' }],
-      },
-      {
-        name: 'Border',
-        kind: 'one',
-        initial: 0,
-        options: [
-          { tw: 'border border-zinc-300', label: 'border' },
-          { tw: 'border-2 border-zinc-400', label: 'border-2' },
-          { tw: 'border-4 border-sky-600', label: 'border-4 border-sky-600' },
-        ],
-      },
-      { name: 'Shadow', kind: 'one', initial: 1, options: [{ tw: 'shadow-sm' }, { tw: 'shadow-lg' }, { tw: 'shadow-2xl' }] },
-    ],
-  },
-  {
-    id: 'transforms',
-    label: 'Transforms & Filters',
-    blurb: 'Scale, rotate and filter a widget without touching its layout.',
-    call: 'container',
-    child: 'cover',
-    base: 'w-40 rounded-2xl overflow-hidden shadow-lg',
-    groups: [
-      { name: 'Scale', kind: 'one', initial: 1, options: [{ tw: 'scale-95' }, { tw: 'scale-100' }, { tw: 'scale-105' }] },
-      { name: 'Rotate', kind: 'one', initial: 2, options: [{ tw: '-rotate-3' }, { tw: 'rotate-0' }, { tw: 'rotate-3' }] },
-      {
-        name: 'Filter',
-        kind: 'one',
-        initial: 0,
-        options: [{ tw: '', label: 'none' }, { tw: 'grayscale' }, { tw: 'blur-sm' }, { tw: 'opacity-50' }],
-      },
-    ],
-  },
-  {
-    id: 'states',
-    label: 'States & Arbitrary',
-    blurb: 'Hover, focus and press variants, plus exact values in brackets. Hover the button, then tab to it.',
-    call: 'button',
-    child: '"Deploy"',
-    base: 'px-5 py-2.5 text-sm font-semibold transition',
-    groups: [
-      {
-        name: 'Fill',
-        kind: 'one',
-        initial: 0,
-        options: [
-          { tw: 'bg-zinc-900 text-white', label: 'bg-zinc-900' },
-          { tw: 'bg-sky-600 text-white', label: 'bg-sky-600' },
-          { tw: 'bg-[#141416] text-white', label: 'bg-[#141416]' },
-        ],
-      },
-      {
-        name: 'Hover',
-        kind: 'one',
-        initial: 0,
-        options: [{ tw: 'hover:bg-zinc-700' }, { tw: 'hover:scale-105' }, { tw: 'hover:-translate-y-0.5' }],
-      },
-      {
-        name: 'Focus',
-        kind: 'toggle',
-        initial: 1,
-        options: [{ tw: 'focus-visible:ring-2 focus-visible:ring-sky-600', label: 'focus-visible:ring-2' }],
-      },
-      { name: 'Press', kind: 'toggle', initial: 1, options: [{ tw: 'active:scale-95' }] },
-      {
-        name: 'Shape',
-        kind: 'one',
-        initial: 0,
-        options: [{ tw: 'rounded-xl' }, { tw: 'rounded-[14px] w-[280px]', label: 'rounded-[14px] w-[280px]' }],
-      },
-    ],
-  },
-];
-
-/** The class string for a tab given the picked index per group (toggle groups: 1 = on). */
-export function explorerClasses(tab: ExplorerTab, picks: number[]): string {
-  const parts = [tab.base];
-  tab.groups.forEach((g, i) => {
-    const pick = picks[i] ?? g.initial;
-    if (g.kind === 'toggle') {
-      if (pick === 1) parts.push(g.options[0].tw);
-    } else parts.push(g.options[pick].tw);
-  });
-  return parts.filter(Boolean).join(' ');
-}
-
-export function explorerCall(tab: ExplorerTab, picks: number[]): string {
-  let call = tab.call;
-  tab.groups.forEach((g, i) => {
-    const pick = picks[i] ?? g.initial;
-    if (g.kind === 'one' && g.options[pick].call) call = g.options[pick].call!;
-  });
-  return call;
-}
-
-/** Every combination of picks for a tab; the verifier parses all of them. */
-export function explorerCombos(tab: ExplorerTab): number[][] {
-  let combos: number[][] = [[]];
-  for (const g of tab.groups) {
-    const n = g.kind === 'toggle' ? 2 : g.options.length;
-    combos = combos.flatMap((c) => Array.from({ length: n }, (_, i) => [...c, i]));
-  }
-  return combos;
-}
-
-/* ---------------- Compile-time checks ---------------- */
-
-export interface Typo {
+export interface XrayTarget {
   id: string;
-  bad: string;
-  good: string;
-  /** Exact text of iss_core's ParseError::diagnostic() for this class string. */
-  message: string;
+  /** The Iced widget call this string styles, shown on the x-ray tag. */
+  widget: string;
+  tw: string;
 }
 
-export const typoBase = 'p-6 rounded-xl bg-zinc-900 backdrop-blur-md text-white';
+// One widget tree, styled once per widget. The curtain draws the same tree twice:
+// stock Iced styles on the left, these strings on the right.
+export const xray: XrayTarget[] = [
+  { id: 'window', widget: 'column![..]', tw: 'w-[600px] p-2 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/70 shadow-2xl' },
+  { id: 'head', widget: 'row![..]', tw: 'flex items-center justify-between px-4 pt-3 pb-4' },
+  { id: 'title', widget: 'text("Releases")', tw: 'text-xl font-semibold text-zinc-950' },
+  { id: 'pill', widget: 'container(text("3 ready"))', tw: 'px-3 py-1 rounded-full bg-[#F7D37A] text-sm font-semibold text-zinc-950' },
+  { id: 'card', widget: 'container(crates)', tw: 'p-5 rounded-2xl bg-white shadow-sm' },
+  { id: 'row', widget: 'row![name, size]', tw: 'flex items-center justify-between py-3 border-b border-zinc-100' },
+  { id: 'meta', widget: 'text(size)', tw: 'text-sm text-zinc-500' },
+  { id: 'actions', widget: 'row![cancel, publish]', tw: 'flex justify-end gap-2 pt-5' },
+  { id: 'cancel', widget: 'button("Cancel")', tw: 'px-4 py-2 rounded-xl text-sm font-semibold text-zinc-600 hover:bg-zinc-100' },
+  { id: 'publish', widget: 'button("Publish")', tw: 'px-5 py-2 rounded-xl bg-zinc-950 text-white text-sm font-semibold shadow-md hover:bg-zinc-800 active:scale-95' },
+];
 
-export const typos: Typo[] = [
+export const crates = [
+  { name: 'iss', size: '0.2.0' },
+  { name: 'iss-core', size: '0.2.0' },
+  { name: 'iss-macros', size: '0.2.0' },
+];
+
+// What the right half costs in plain Iced: style closures for the pill, the card and the
+// publish button. The count on the page is read from this string.
+export const rawIcedCode = `use iced::widget::{button, container, text};
+use iced::{border, Background, Color, Shadow, Theme, Vector};
+
+let pill = container(text("3 ready").size(14))
+    .padding([4, 12])
+    .style(|_: &Theme| container::Style {
+        background: Some(Color::from_rgb8(0xF7, 0xD3, 0x7A).into()),
+        border: border::rounded(999),
+        ..container::Style::default()
+    });
+
+let card = container(crates)
+    .padding(20)
+    .style(|_: &Theme| container::Style {
+        background: Some(Color::WHITE.into()),
+        border: border::rounded(16),
+        shadow: Shadow {
+            color: Color::from_rgba8(0, 0, 0, 0.1),
+            offset: Vector::new(0.0, 1.0),
+            blur_radius: 3.0,
+        },
+        ..container::Style::default()
+    });
+
+let publish = button(text("Publish").size(14))
+    .padding([8, 20])
+    .style(|_: &Theme, status| {
+        let bg = match status {
+            button::Status::Hovered => Color::from_rgb8(0x27, 0x27, 0x2A),
+            _ => Color::from_rgb8(0x09, 0x09, 0x0B),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: Color::WHITE,
+            border: border::rounded(12),
+            ..button::Style::default()
+        }
+    });
+// The glass panel has no stock equivalent: container::Style has no backdrop blur.`;
+
+export const rawIcedLines = rawIcedCode.split('\n').length;
+
+/* ---------------- Moment 3: looks and the tw! sandbox ---------------- */
+
+export type LookId = 'cream' | 'roki' | 'carbon' | 'porcelain' | 'paper';
+
+export interface Look {
+  id: LookId;
+  name: string;
+  scheme: 'light' | 'dark';
+  /** The tokens the sandbox widget reads through bg-(--color-card) and friends. */
+  tokens: { card: string; ink: string; brand: string; onBrand: string };
+  /** Swatch dots on the theme pill: ground, ink, accent. */
+  swatch: [string, string, string];
+  /** Browser chrome color. */
+  ground: string;
+}
+
+export const looks: Look[] = [
   {
-    id: 'radius',
-    bad: 'roundd-xl',
-    good: 'rounded-xl',
-    message: "tw! error: unknown Tailwind class 'roundd-xl' (did you mean 'rounded-xl'?)",
+    id: 'cream',
+    name: 'Sticker Cream',
+    scheme: 'light',
+    tokens: { card: '#FFFDF9', ink: '#1E2028', brand: '#7CC4FA', onBrand: '#1E2028' },
+    swatch: ['#FAF6EE', '#1E2028', '#F7D37A'],
+    ground: '#FAF6EE',
   },
   {
-    id: 'color',
-    bad: 'bg-znc-900',
-    good: 'bg-zinc-900',
-    message: "tw! error: unknown Tailwind class 'bg-znc-900' (did you mean 'bg-zinc-900'?)",
+    id: 'roki',
+    name: 'Roki Midnight',
+    scheme: 'dark',
+    tokens: { card: '#22232D', ink: '#F1EBE7', brand: '#8E4A60', onBrand: '#FFF1F5' },
+    swatch: ['#14151C', '#8E4A60', '#F1EBE7'],
+    ground: '#14151C',
   },
   {
-    id: 'blur',
-    bad: 'backdrop-blru-md',
-    good: 'backdrop-blur-md',
-    message: "tw! error: unknown Tailwind class 'backdrop-blru-md' (did you mean 'backdrop-blur-md'?)",
+    id: 'carbon',
+    name: 'WSS Carbon',
+    scheme: 'dark',
+    tokens: { card: '#1C1C1F', ink: '#F2F2EE', brand: '#F5E027', onBrand: '#111113' },
+    swatch: ['#111113', '#F5E027', '#F2F2EE'],
+    ground: '#111113',
+  },
+  {
+    id: 'porcelain',
+    name: 'Porcelain',
+    scheme: 'light',
+    tokens: { card: '#FFFFFF', ink: '#1C2330', brand: '#1C2330', onBrand: '#FFFFFF' },
+    swatch: ['#FFFFFF', '#1C2330', '#B9D3EA'],
+    ground: '#FFFFFF',
+  },
+  {
+    id: 'paper',
+    name: 'Paper Press',
+    scheme: 'light',
+    tokens: { card: '#FBF8F2', ink: '#2A211C', brand: '#C8603F', onBrand: '#FFF6EE' },
+    swatch: ['#F5EFE6', '#2A211C', '#C8603F'],
+    ground: '#F5EFE6',
   },
 ];
 
-/* ---------------- Two APIs ---------------- */
+/** The @theme block for a look, as theme!() takes it. */
+export function themeBlock(look: Look): string {
+  const t = look.tokens;
+  return [
+    `theme!(r#"@theme {`,
+    `    --color-card: ${t.card};`,
+    `    --color-ink: ${t.ink};`,
+    `    --color-brand: ${t.brand};`,
+    `    --color-on-brand: ${t.onBrand};`,
+    `}"#)`,
+  ].join('\n');
+}
 
-export const apiClasses = 'px-4 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800';
+/** The sandbox starts from this string; visitors edit it. */
+export const sandboxStart = 'w-[340px] p-6 rounded-3xl bg-(--color-card)/80 backdrop-blur-xl text-(--color-ink) shadow-xl';
 
-export const apiTwCode = `use iss::{tw, TwExt};
+/** Fixed classes inside the sandbox widget, themed through the same tokens. */
+export const sandboxAccept = 'px-4 py-2 rounded-xl bg-(--color-brand) text-(--color-on-brand) text-sm font-semibold';
 
-button("Deploy").tw(tw!(
-    "${apiClasses}"
-))`;
+export interface Preset {
+  tw: string;
+  /** Present on typos: the exact text of iss_core's ParseError::diagnostic(). */
+  message?: string;
+  /** The replacement the diagnostic suggests, offered as a one-click fix. */
+  fix?: string;
+}
 
-export const apiTypedCode = `use iss::typed::*;
+export const presets: Preset[] = [
+  { tw: 'rounded-none' },
+  { tw: 'p-10' },
+  { tw: 'rotate-2' },
+  { tw: 'shadow-none' },
+  { tw: 'scale-110' },
+  { tw: 'border-4' },
+  { tw: 'backdrop-blur-none' },
+  { tw: 'roundd-xl', message: "tw! error: unknown Tailwind class 'roundd-xl' (did you mean 'rounded-xl'?)", fix: 'rounded-xl' },
+  { tw: 'bg-znc-900', message: "tw! error: unknown Tailwind class 'bg-znc-900' (did you mean 'bg-zinc-900'?)", fix: 'bg-zinc-900' },
+  { tw: 'blur-mega', message: "tw! error: unknown Tailwind class 'blur-mega' (hint: check Tailwind CSS v4 utility spelling or use arbitrary syntax like 'prop-[value]')" },
+  { tw: 'hovr:scale-105', message: "tw! error: unknown Tailwind class 'hovr:scale-105' (did you mean 'hover:scale-105'?)", fix: 'hover:scale-105' },
+];
 
-button("Deploy").tw(
-    IssStyle::new()
-        .px(4)
-        .py(2)
-        .rounded_xl()
-        .bg(palette::ZINC_900)
-        .text_color(palette::WHITE)
-        .hover(|s| s.bg(palette::ZINC_800)),
-)`;
-
-/* ---------------- Proof ---------------- */
+/* ---------------- Moment 4: proof ---------------- */
 
 export interface Stat {
   value: string;
+  /** Small text set before the value, e.g. "Iced". */
+  lead?: string;
   label: string;
 }
 
-// Figures from the project README (Benchmarks and parity), plus a source count of unsafe code.
+// Figures from the project README (Benchmarks and parity) and its no-unsafe note.
 export const stats: Stat[] = [
   { value: '184', label: 'of 184 Tailwind CSS v4 utility pages covered' },
-  { value: '98.92%', label: 'mean pixel match with Tailwind in headless Chromium, over 63 runs' },
-  { value: '0', label: 'lines of unsafe Rust in the ISS crates' },
-  { value: 'Iced 0.14', label: 'supported by ISS 0.2, MIT licensed' },
+  { value: '98.92%', label: 'mean pixel match with headless Chromium, over 63 runs' },
+  { value: '0', label: 'lines of unsafe Rust in the workspace' },
+  { value: '0.14', lead: 'Iced', label: 'supported by ISS 0.2, MIT licensed' },
 ];
-
-export interface ProofCard {
-  id: string;
-  title: string;
-  note: string;
-  call: string;
-  classes: string;
-}
-
-export const proofCards: ProofCard[] = [
-  {
-    id: 'mail',
-    title: 'Mail notification',
-    note: 'Glass card with a blurred backdrop',
-    call: 'container(message)',
-    classes:
-      'w-full p-5 rounded-2xl bg-white/70 backdrop-blur-xl border border-zinc-950/10 shadow-lg dark:bg-zinc-900/70 dark:border-white/10',
-  },
-  {
-    id: 'pill',
-    title: 'Status bar pill',
-    note: 'Rounded pill row for a panel or dock',
-    call: 'row_tw(status)',
-    classes: 'flex items-center gap-3 px-4 py-2 rounded-full bg-zinc-900 text-white text-sm font-medium dark:bg-white dark:text-zinc-950',
-  },
-  {
-    id: 'setting',
-    title: 'Settings row',
-    note: 'Label, hint and a switch, on a hairline card',
-    call: 'row_tw(setting)',
-    classes:
-      'w-full flex items-center justify-between gap-4 p-4 rounded-xl bg-zinc-50 border border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800',
-  },
-];
-
-// Fixed inner classes the proof cards use for their switch.
-export const switchClasses = 'w-10 h-6 rounded-full bg-sky-600';
 
 /** Every class string on the page, for the verifier. */
 export function allClassStrings(): Map<string, string> {
   const out = new Map<string, string>();
-  out.set(heroClasses(), 'hero (all chips on)');
-  for (const t of heroTokens) out.set(t.tw, 'hero chip');
-  out.set(afterClasses, 'before/after');
-  for (const tab of explorerTabs) {
-    for (const combo of explorerCombos(tab)) out.set(explorerClasses(tab, combo), `explorer ${tab.id}`);
-  }
-  out.set(typoBase, 'typo base');
-  out.set(apiClasses, 'api');
-  for (const c of proofCards) out.set(c.classes, `proof ${c.id}`);
-  out.set(switchClasses, 'proof switch');
+  out.set(heroClasses(), 'hero card (all stickers on)');
+  for (const s of heroStickers) out.set(heroClasses(new Set([s.tw])), `hero card without ${s.tw}`);
+  for (const x of xray) out.set(x.tw, `curtain ${x.id}`);
+  out.set(sandboxStart, 'sandbox start');
+  out.set(sandboxAccept, 'sandbox accept button');
+  for (const p of presets) if (!p.message) out.set(`${sandboxStart} ${p.tw}`, `sandbox preset ${p.tw}`);
+  for (const p of presets) if (p.fix) out.set(p.fix, `sandbox fix for ${p.tw}`);
   return out;
 }

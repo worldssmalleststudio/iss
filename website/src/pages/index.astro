@@ -5,27 +5,26 @@ import '@fontsource-variable/jetbrains-mono';
 import '../styles/site.css';
 import SiteNav from '../components/site/SiteNav.astro';
 import Hero from '../components/site/Hero.astro';
-import BeforeAfter from '../components/site/BeforeAfter.astro';
-import Explorer from '../components/site/Explorer.astro';
-import Compile from '../components/site/Compile.astro';
+import Curtain from '../components/site/Curtain.astro';
+import Looks from '../components/site/Looks.astro';
 import Proof from '../components/site/Proof.astro';
 import SiteFooter from '../components/site/SiteFooter.astro';
 
-const title = 'ISS: Tailwind classes for native Rust apps';
+const title = 'ISS: Tailwind for Rust';
 const description =
-  'ISS brings Tailwind CSS v4 classes to Rust Iced widgets. Every class is checked at compile time, and typed builders cover the same styles.';
+  'ISS brings Tailwind CSS v4 classes to native Rust Iced apps. Every class is checked when your app compiles, and typed builders cover the same styles.';
 const site = 'https://iss.worldssmalleststudio.com';
 ---
 
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-look="cream" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={`${site}/`} />
-    <meta name="theme-color" content="#FCF9F4" data-theme-color />
+    <meta name="theme-color" content="#FAF6EE" data-theme-color />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
 
@@ -43,20 +42,30 @@ const site = 'https://iss.worldssmalleststudio.com';
     <meta name="twitter:image" content={`${site}/assets/og-card.png`} />
 
     <script is:inline>
-      // Apply the saved theme (shared with the docs) and ?plain=true before first paint.
-      // The sticker logo is the default; ?uwu=true still works and simply keeps it.
+      // Pick the look before first paint: ?look=<id>, then the saved look, then the docs'
+      // light or dark choice ('starlight-theme'), which maps to Sticker Cream or Roki Midnight.
+      // ?plain=true (or ?minimal=true) swaps the sticker mark for the minimal ink mark.
       (function () {
+        var LOOKS = { cream: ['light', '#FAF6EE'], roki: ['dark', '#14151C'], carbon: ['dark', '#111113'], porcelain: ['light', '#FFFFFF'], paper: ['light', '#F5EFE6'] };
         var root = document.documentElement;
-        var theme = 'light';
-        try {
-          var saved = localStorage.getItem('starlight-theme');
-          if (saved === 'light' || saved === 'dark') theme = saved;
-        } catch (e) {}
-        root.dataset.theme = theme;
-        root.style.colorScheme = theme;
-        var meta = document.querySelector('[data-theme-color]');
-        if (meta) meta.setAttribute('content', theme === 'dark' ? '#16171F' : '#FCF9F4');
         var q = new URLSearchParams(location.search);
+        var look = q.get('look');
+        try {
+          var docs = localStorage.getItem('starlight-theme');
+          if (!LOOKS[look]) {
+            look = localStorage.getItem('iss-look');
+            // A light or dark switch made in the docs wins over an older saved look.
+            if (LOOKS[look] && (docs === 'light' || docs === 'dark') && LOOKS[look][0] !== docs) look = null;
+          }
+          if (!LOOKS[look]) look = docs === 'dark' ? 'roki' : 'cream';
+        } catch (e) {
+          if (!LOOKS[look]) look = 'cream';
+        }
+        root.dataset.look = look;
+        root.dataset.theme = LOOKS[look][0];
+        root.style.colorScheme = LOOKS[look][0];
+        var meta = document.querySelector('[data-theme-color]');
+        if (meta) meta.setAttribute('content', LOOKS[look][1]);
         var plain = q.get('plain') === 'true' || q.get('minimal') === 'true';
         if (plain && q.get('uwu') !== 'true') root.dataset.plain = 'true';
       })();
@@ -64,17 +73,14 @@ const site = 'https://iss.worldssmalleststudio.com';
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <div class="page">
-      <SiteNav />
-      <main id="main">
-        <Hero />
-        <BeforeAfter />
-        <Explorer />
-        <Compile />
-        <Proof />
-      </main>
-      <SiteFooter />
-    </div>
+    <SiteNav />
+    <main id="main">
+      <Hero />
+      <Curtain />
+      <Looks />
+      <Proof />
+    </main>
+    <SiteFooter />
 
     <script>
       import { boot } from '../scripts/site';

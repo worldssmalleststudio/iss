@@ -1,12 +1,17 @@
-// Home page behaviour: theme toggle with the dither wipe, ?plain=true, copy buttons, and the
-// interactive panels. Every preview is regenerated from its class string with twCss, and
-// every snippet with renderTwCall, so the code and the preview can never disagree.
+// Home page behaviour. Every preview is regenerated from its class string with twCss, and
+// every snippet from the same string, so the code and the preview can never disagree.
+//
+//   looks     five @theme looks, switched with an ordered-dither wipe (shared with the docs)
+//   peel      the hero's class stickers take their class off the card and put it back
+//   curtain   drag between raw Iced and ISS; hover a widget to read its tw! string
+//   sandbox   type classes; typos get iss_core's own diagnostic and a one-click fix
 
-import { heroClasses, explorerTabs, explorerClasses, explorerCall } from '../data/landing';
-import { twCss } from '../lib/tw-preview';
-import { renderTwCall, renderCargoError, renderTypoSource } from '../lib/render-code';
-
-type Theme = 'light' | 'dark';
+import { heroClasses, looks, presets, sandboxAccept, themeBlock, type Look, type LookId } from '../data/landing';
+import { twCss, supports, splitVariant, decl } from '../lib/tw-preview';
+import { receiptHtml, classSpans } from '../lib/receipt';
+import { highlightRust } from '../lib/highlight-rust';
+import { typedChain } from '../lib/typed-builder';
+import { suggestClassFix, unknownDiagnostic, suggestedFix } from '../lib/iss-suggest';
 
 const root = document.documentElement;
 const $ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = document) => el.querySelector<T>(sel);
@@ -14,10 +19,19 @@ const $$ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = docum
   Array.from(el.querySelectorAll<T>(sel));
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const plain = () => root.dataset.plain === 'true';
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const params = new URLSearchParams(location.search);
 
-/* ---------------- Theme + dither wipe ---------------- */
+/* ---------------- Looks + dither wipe ---------------- */
 
-const GROUND: Record<Theme, string> = { light: '#FCF9F4', dark: '#16171F' };
+const LOOK = Object.fromEntries(looks.map((l) => [l.id, l])) as Record<LookId, Look>;
+const WIPE_EDGE: Record<LookId, string> = {
+  cream: '#F5A3AE',
+  roki: '#8E4A60',
+  carbon: '#F5E027',
+  porcelain: '#C4DAEE',
+  paper: '#C8603F',
+};
 
 function bayer(size: number): Float32Array {
   let m: number[][] = [[0]];
@@ -41,12 +55,9 @@ function bayer(size: number): Float32Array {
 const BAYER8 = bayer(8);
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
-/** Ordered-dither wipe: Bayer cells of the new ground grow out from the toggle, the theme swaps under full cover, then the cover dissolves. */
-function ditherWipe(theme: Theme, origin: { x: number; y: number } | undefined, swap: () => void): Promise<void> {
+/** Ordered-dither wipe: cells of the new ground grow out from the control, the look swaps under full cover, then the cover dissolves. */
+function ditherWipe(ground: string, edgeColor: string, origin: { x: number; y: number } | undefined, swap: () => void): Promise<void> {
   return new Promise((resolve) => {
-    const ground = GROUND[theme];
-    // The leading edge of the wipe wears a sticker pastel: sky going dark, peach going light.
-    const edgeColor = theme === 'dark' ? '#7CC4FA' : '#F5A3AE';
     const cell = 8;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -65,8 +76,8 @@ function ditherWipe(theme: Theme, origin: { x: number; y: number } | undefined, 
     }
     const cols = Math.ceil(vw / cell);
     const rows = Math.ceil(vh / cell);
-    const ox = (origin?.x ?? vw) / cell;
-    const oy = (origin?.y ?? 0) / cell;
+    const ox = (origin?.x ?? vw / 2) / cell;
+    const oy = (origin?.y ?? vh / 2) / cell;
     const maxD = Math.hypot(Math.max(ox, cols - ox), Math.max(oy, rows - oy));
     const dist = new Float32Array(cols * rows);
     const thr = new Float32Array(cols * rows);
@@ -120,60 +131,54 @@ function ditherWipe(theme: Theme, origin: { x: number; y: number } | undefined, 
   });
 }
 
-const currentTheme = (): Theme => (root.dataset.theme === 'dark' ? 'dark' : 'light');
+const currentLook = (): LookId => ((root.dataset.look as LookId) in LOOK ? (root.dataset.look as LookId) : 'cream');
 
-function setScheme(target: string, scheme: Theme) {
-  $$(`[data-scheme-target="${target}"]`).forEach((el) => (el.dataset.scheme = scheme));
-  $$<HTMLButtonElement>(`[data-scheme-switch="${target}"] [role="radio"]`).forEach((b) => {
-    const on = b.dataset.value === scheme;
+function applyLook(id: LookId) {
+  const look = LOOK[id];
+  root.dataset.look = id;
+  root.dataset.theme = look.scheme;
+  root.style.colorScheme = look.scheme;
+  try {
+    localStorage.setItem('iss-look', id);
+    localStorage.setItem('starlight-theme', look.scheme);
+  } catch {
+    // Storage can be blocked in private windows; the look still applies for this visit.
+  }
+  $('meta[data-theme-color]')?.setAttribute('content', look.ground);
+  $$<HTMLButtonElement>('[data-look-pick]').forEach((b) => {
+    const on = b.dataset.lookPick === id;
     b.setAttribute('aria-checked', on ? 'true' : 'false');
     b.tabIndex = on ? 0 : -1;
   });
-}
-
-function applyTheme(theme: Theme) {
-  root.dataset.theme = theme;
-  root.style.colorScheme = theme;
-  try {
-    localStorage.setItem('starlight-theme', theme);
-  } catch {
-    // Storage can be blocked in private windows; the theme still applies for this visit.
-  }
-  $('meta[data-theme-color]')?.setAttribute('content', GROUND[theme]);
-  $$('[data-scheme-follow]').forEach((el) => (el.dataset.scheme = theme));
-  $$('[data-scheme-switch]').forEach((g) => setScheme(g.dataset.schemeSwitch!, theme));
+  const block = $('[data-theme-block]');
+  if (block) block.innerHTML = highlightRust(themeBlock(look));
   $$('[data-theme-toggle]').forEach((b) =>
-    b.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'),
+    b.setAttribute('aria-label', look.scheme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'),
   );
 }
 
 let wiping = false;
 
-function setTheme(theme: Theme, from?: Element | null) {
-  if (theme === currentTheme() || wiping) return;
+function setLook(id: LookId, from?: Element | null) {
+  if (id === currentLook() || wiping) return;
   if (reduced()) {
-    applyTheme(theme);
+    applyLook(id);
     return;
   }
   const r = from?.getBoundingClientRect();
   const origin = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : undefined;
   wiping = true;
-  ditherWipe(theme, origin, () => applyTheme(theme)).finally(() => {
+  ditherWipe(LOOK[id].ground, WIPE_EDGE[id], origin, () => applyLook(id)).finally(() => {
     wiping = false;
   });
 }
 
-function initTheme() {
-  applyTheme(currentTheme());
+function initLooks() {
+  applyLook(currentLook());
+  $$<HTMLButtonElement>('[data-look-pick]').forEach((b) => b.addEventListener('click', () => setLook(b.dataset.lookPick as LookId, b)));
   $$('[data-theme-toggle]').forEach((b) =>
-    b.addEventListener('click', () => setTheme(currentTheme() === 'dark' ? 'light' : 'dark', b)),
+    b.addEventListener('click', () => setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', b)),
   );
-  $$('[data-scheme-switch]').forEach((group) => {
-    const target = group.dataset.schemeSwitch!;
-    $$<HTMLButtonElement>('[role="radio"]', group).forEach((b) =>
-      b.addEventListener('click', () => setScheme(target, b.dataset.value as Theme)),
-    );
-  });
 }
 
 /* ---------------- Radio groups: arrow keys ---------------- */
@@ -196,9 +201,6 @@ function initRadioKeys() {
 }
 
 /* ---------------- ?plain=true ---------------- */
-
-// The sticker is the default mark. ?plain=true (or ?minimal=true) swaps in the minimal ink
-// lockup; ?uwu=true is still accepted and keeps the sticker.
 
 function setPlain(on: boolean) {
   if (on) root.dataset.plain = 'true';
@@ -259,170 +261,349 @@ function initCopy() {
     b.addEventListener('click', async () => {
       const ok = await copyText(b.dataset.copy ?? '');
       b.classList.toggle('is-copied', ok);
-      b.classList.toggle('is-failed', !ok);
       b.setAttribute('aria-label', ok ? 'Copied' : 'Copy failed. Select the command and copy it by hand.');
       clearTimeout(t);
       t = window.setTimeout(() => {
-        b.classList.remove('is-copied', 'is-failed');
+        b.classList.remove('is-copied');
         b.setAttribute('aria-label', label);
       }, 1600);
     });
   });
 }
 
-/* ---------------- Code highlight helpers ---------------- */
+/* ---------------- Moment 1: peel ---------------- */
 
-function hotOn(code: Element, tokens: string[], on: boolean) {
-  $$(`.cls`, code).forEach((s) => {
-    if (tokens.includes(s.dataset.cls ?? '')) s.classList.toggle('is-hot', on);
-  });
-}
-
-/* ---------------- Hero playground ---------------- */
-
-function initHero() {
-  const panel = $('[data-hero]');
+function initPeel() {
   const style = $('style[data-tw-style="hero"]');
   const code = $('[data-hero-code]');
-  if (!panel || !style || !code) return;
-  const chips = $$<HTMLButtonElement>('[data-hero-chip]', panel);
-  const on = new Set(chips.map((c) => c.dataset.heroChip!));
-
-  const render = (hot: string[]) => {
-    const classes = heroClasses(on);
-    style.textContent = twCss('[data-tw-id="hero-card"]', classes);
-    code.innerHTML = renderTwCall('container', 'mail', classes, hot);
-  };
-
-  chips.forEach((c) => {
-    const tw = c.dataset.heroChip!;
-    c.addEventListener('click', () => {
-      if (on.has(tw)) on.delete(tw);
-      else on.add(tw);
-      c.setAttribute('aria-pressed', on.has(tw) ? 'true' : 'false');
-      render(on.has(tw) ? [tw] : []);
-    });
-    const hover = (v: boolean) => hotOn(code, [tw], v);
-    c.addEventListener('mouseenter', () => hover(true));
-    c.addEventListener('mouseleave', () => hover(false));
-    c.addEventListener('focus', () => hover(true));
-    c.addEventListener('blur', () => hover(false));
-  });
+  if (!style || !code) return;
+  const peeled = new Set<string>();
+  $$<HTMLButtonElement>('[data-peel-token]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const tw = b.dataset.peelToken!;
+      const peeling = !peeled.has(tw);
+      if (peeling) peeled.add(tw);
+      else peeled.delete(tw);
+      b.setAttribute('aria-pressed', peeling ? 'false' : 'true');
+      if (!reduced()) {
+        // A quick lift before the spring settles it: off the card, or back onto it.
+        b.animate(
+          peeling
+            ? [{ transform: 'none' }, { transform: 'translateY(-18px) rotate(-9deg) scale(1.1)', offset: 0.35 }, { transform: 'none' }]
+            : [{ transform: 'translateY(-16px) scale(1.14)' }, { transform: 'none' }],
+          { duration: peeling ? 560 : 440, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' },
+        );
+      }
+      const classes = heroClasses(peeled);
+      style.textContent = twCss('[data-tw-id="hero-card"]', classes);
+      code.innerHTML = receiptHtml('container(player)', classes);
+    }),
+  );
 }
 
-/* ---------------- Utility explorer ---------------- */
+/* ---------------- Moment 2: curtain and x-ray ---------------- */
 
-function initExplorer() {
-  const box = $('[data-explorer]');
-  if (!box) return;
-  const tabs = $$<HTMLButtonElement>('[data-xp-tab]', box);
+function initCurtain() {
+  const cur = $('[data-curtain]');
+  const handle = cur && $('[data-curtain-handle]', cur);
+  if (!cur || !handle) return;
+  const snaps = $$<HTMLButtonElement>('[data-snap]');
+  let split = 50;
 
-  const select = (tab: HTMLButtonElement, focus = false) => {
-    tabs.forEach((t) => {
-      const on = t === tab;
-      t.setAttribute('aria-selected', on ? 'true' : 'false');
-      t.tabIndex = on ? 0 : -1;
-      const panel = $(`[data-xp-panel="${t.dataset.xpTab}"]`, box);
-      if (panel) panel.hidden = !on;
-    });
-    if (focus) tab.focus();
+  const set = (v: number, snap = false) => {
+    split = Math.min(100, Math.max(0, v));
+    cur.classList.toggle('is-snapping', snap && !reduced());
+    cur.style.setProperty('--split', `${split}%`);
+    const n = Math.round(split);
+    handle.setAttribute('aria-valuenow', String(n));
+    handle.setAttribute(
+      'aria-valuetext',
+      n >= 100 ? 'All raw Iced' : n <= 0 ? 'All ISS' : `${n} percent raw Iced, ${100 - n} percent ISS`,
+    );
+    snaps.forEach((b) => b.setAttribute('aria-pressed', Math.abs(Number(b.dataset.snap) - split) < 0.5 ? 'true' : 'false'));
   };
 
-  tabs.forEach((t, i) => {
-    t.addEventListener('click', () => select(t));
-    t.addEventListener('keydown', (e) => {
-      let n = -1;
-      if (e.key === 'ArrowRight') n = (i + 1) % tabs.length;
-      if (e.key === 'ArrowLeft') n = (i - 1 + tabs.length) % tabs.length;
-      if (e.key === 'Home') n = 0;
-      if (e.key === 'End') n = tabs.length - 1;
-      if (n < 0) return;
-      e.preventDefault();
-      select(tabs[n], true);
-    });
+  let dragging: number | null = null;
+  const toPct = (clientX: number) => {
+    const r = cur.getBoundingClientRect();
+    return ((clientX - r.left) / r.width) * 100;
+  };
+  handle.addEventListener('pointerdown', (e) => {
+    if (dragging !== null) return; // Ignore a second finger mid-drag.
+    dragging = e.pointerId;
+    handle.setPointerCapture(e.pointerId);
+    cur.classList.add('is-dragging');
+    set(toPct(e.clientX));
+    e.preventDefault();
   });
-
-  for (const tab of explorerTabs) {
-    const panel = $(`[data-xp-panel="${tab.id}"]`, box);
-    const style = $(`style[data-tw-style="x-${tab.id}"]`, box);
-    const code = panel && $('[data-xp-code]', panel);
-    if (!panel || !style || !code) continue;
-    const picks = tab.groups.map((g) => g.initial);
-
-    const render = (hot: string[]) => {
-      const classes = explorerClasses(tab, picks);
-      style.textContent = twCss(`[data-tw-id="x-${tab.id}"]`, classes);
-      code.innerHTML = renderTwCall(explorerCall(tab, picks), tab.child, classes, hot);
+  handle.addEventListener('pointermove', (e) => {
+    if (e.pointerId === dragging) set(toPct(e.clientX));
+  });
+  const end = (e: PointerEvent) => {
+    if (e.pointerId !== dragging) return;
+    dragging = null;
+    cur.classList.remove('is-dragging');
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 20 : 5;
+    const keys: Record<string, number> = {
+      ArrowLeft: split - step,
+      ArrowDown: split - step,
+      ArrowRight: split + step,
+      ArrowUp: split + step,
+      PageDown: split - 20,
+      PageUp: split + 20,
+      Home: 0,
+      End: 100,
     };
+    if (!(e.key in keys)) return;
+    e.preventDefault();
+    set(keys[e.key], e.key === 'Home' || e.key === 'End');
+  });
+  snaps.forEach((b) => b.addEventListener('click', () => set(Number(b.dataset.snap), true)));
 
-    $$<HTMLButtonElement>('[data-xp-group]', panel).forEach((b) => {
-      const gi = Number(b.dataset.xpGroup);
-      const group = tab.groups[gi];
-      b.addEventListener('click', () => {
-        if (group.kind === 'toggle') {
-          picks[gi] = picks[gi] === 1 ? 0 : 1;
-          b.setAttribute('aria-pressed', picks[gi] === 1 ? 'true' : 'false');
-          render(picks[gi] === 1 ? group.options[0].tw.split(' ') : []);
-        } else {
-          picks[gi] = Number(b.dataset.xpPick);
-          $$<HTMLButtonElement>(`[data-xp-group="${gi}"]`, panel).forEach((x) =>
-            x.setAttribute('aria-checked', x === b ? 'true' : 'false'),
-          );
-          render(group.options[picks[gi]].tw.split(' ').filter(Boolean));
-        }
-      });
-    });
+  // X-ray: the tag snaps to whichever styled widget is under the pointer.
+  const xroot = $('[data-xray-root]', cur);
+  const tag = $('[data-xray-tag]', cur);
+  const tagWidget = tag && $('[data-xray-widget]', tag);
+  const tagCode = tag && $('[data-xray-code]', tag);
+  if (!xroot || !tag || !tagWidget || !tagCode) return;
+  let current: HTMLElement | null = null;
+
+  const hide = () => {
+    current?.classList.remove('is-xray');
+    current = null;
+    tag.classList.remove('is-on');
+  };
+  const show = (el: HTMLElement) => {
+    if (el === current) return;
+    const fresh = !current;
+    current?.classList.remove('is-xray');
+    current = el;
+    el.classList.add('is-xray');
+    tagWidget.textContent = el.dataset.xWidget ?? '';
+    tagCode.innerHTML = `<span class="t-mac">tw!</span>(<span class="t-str">"${classSpans(el.dataset.xTw ?? '')}"</span>)`;
+    const c = cur.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const w = tag.offsetWidth;
+    const h = tag.offsetHeight;
+    let x = r.left - c.left;
+    let y = r.top - c.top - h - 12;
+    if (y < 10) y = r.bottom - c.top + 12;
+    x = Math.max(12, Math.min(x, c.width - w - 12));
+    y = Math.max(12, Math.min(y, c.height - h - 12));
+    tag.classList.toggle('is-fresh', fresh);
+    tag.style.translate = `${x}px ${y}px`;
+    tag.classList.add('is-on');
+  };
+  const pick = (e: PointerEvent) => {
+    const el = (e.target as Element | null)?.closest<HTMLElement>('[data-x]');
+    if (el && xroot.contains(el)) show(el);
+    else hide();
+  };
+  xroot.addEventListener('pointermove', pick);
+  xroot.addEventListener('pointerdown', pick);
+  xroot.addEventListener('pointerleave', hide);
+
+  // Deep links: ?split=30 and ?xray=publish open the curtain in a given state.
+  const s = Number(params.get('split'));
+  if (params.has('split') && Number.isFinite(s)) set(s);
+  const xr = params.get('xray');
+  const target = xr && $<HTMLElement>(`[data-x="${CSS.escape(xr)}"]`, xroot);
+  if (target) requestAnimationFrame(() => show(target));
+}
+
+/* ---------------- Moment 3: the tw! sandbox ---------------- */
+
+type Verdict = { token: string; kind: 'ok' | 'error' | 'note'; message?: string; fix?: string | null };
+
+const PRESETS = new Map(presets.map((p) => [p.tw, p]));
+
+/** What tw! would make of one class: drawn here, a typo with iss_core's message, or outside this page's preview. */
+function judge(token: string): Verdict {
+  if (supports(token)) return { token, kind: 'ok' };
+  const p = PRESETS.get(token);
+  if (p?.message) return { token, kind: 'error', message: p.message, fix: p.fix ?? null };
+  if (suggestClassFix(token)) {
+    const message = unknownDiagnostic(token);
+    return { token, kind: 'error', message, fix: suggestedFix(message) };
   }
+  return { token, kind: 'note' };
 }
 
-/* ---------------- Compile-time checks ---------------- */
-
-function initTypos() {
-  const out = $('[data-typo-out]');
-  const src = $('[data-typo-src]');
-  const bad = $('[data-typo-bad]');
-  const good = $('[data-typo-good]');
-  if (!out) return;
-  $$<HTMLButtonElement>('[data-typo]').forEach((b, _, all) =>
-    b.addEventListener('click', () => {
-      all.forEach((x) => {
-        const on = x === b;
-        x.setAttribute('aria-checked', on ? 'true' : 'false');
-        x.tabIndex = on ? 0 : -1;
-      });
-      out.innerHTML = renderCargoError(b.dataset.classes!, b.dataset.bad!, b.dataset.message!);
-      if (src) src.innerHTML = renderTypoSource(b.dataset.classes!, b.dataset.bad!);
-      if (bad) bad.textContent = b.dataset.bad!;
-      if (good) good.textContent = b.dataset.good!;
-    }),
-  );
+/** Classes that set the same property under the same variant replace each other. */
+function conflicts(a: string, b: string): boolean {
+  const va = splitVariant(a);
+  const vb = splitVariant(b);
+  if (!va || !vb || va.variant !== vb.variant) return false;
+  const da = decl(va.cls);
+  const db = decl(vb.cls);
+  if (!da || !db) return false;
+  const keys = Object.keys(db);
+  return Object.keys(da).some((k) => keys.includes(k));
 }
 
-function initApi() {
-  const box = $('[data-api]');
+function initSandbox() {
+  const box = $('[data-sandbox]');
   if (!box) return;
-  $$<HTMLButtonElement>('[data-api-pick]', box).forEach((b, _, all) =>
-    b.addEventListener('click', () => {
-      const pick = b.dataset.apiPick;
-      all.forEach((x) => {
-        const on = x === b;
-        x.setAttribute('aria-checked', on ? 'true' : 'false');
-        x.tabIndex = on ? 0 : -1;
-      });
-      $$('[data-api-code]', box).forEach((p) => (p.hidden = p.dataset.apiCode !== pick));
+  const input = $<HTMLInputElement>('[data-sb-input]', box);
+  const mirror = $('[data-sb-mirror]', box);
+  const style = $('style[data-tw-style="sandbox"]', box);
+  const diag = $('[data-sb-diag]', box);
+  const badge = $('[data-diag-badge]', box);
+  const msg = $('[data-diag-msg]', box);
+  const fixBtn = $<HTMLButtonElement>('[data-diag-fix]', box);
+  const typed = $('[data-sb-typed]', box);
+  const typedCode = typed && $('code', typed);
+  const typedToggle = $<HTMLButtonElement>('[data-typed-toggle]', box);
+  const reset = $<HTMLButtonElement>('[data-sb-reset]', box);
+  const chips = $$<HTMLButtonElement>('[data-chip]', box);
+  const start = box.dataset.start ?? '';
+  if (!input || !mirror || !style || !diag || !badge || !msg || !fixBtn || !typed || !typedCode || !typedToggle || !reset) return;
+
+  let pendingFix: { from: string; to: string } | null = null;
+  let lastState = 'ok';
+  const tokens = () => input.value.split(/\s+/).filter(Boolean);
+
+  const render = () => {
+    const toks = tokens();
+    const verdicts = toks.map(judge);
+    const good = verdicts.filter((v) => v.kind === 'ok').map((v) => v.token);
+    style.textContent = `${twCss('[data-tw-id="sb-card"]', good.join(' '))}\n${twCss('[data-tw-id="sb-accept"]', sandboxAccept)}`;
+
+    const bad = new Set(verdicts.filter((v) => v.kind !== 'ok').map((v) => v.token));
+    mirror.innerHTML = input.value
+      .split(/(\s+)/)
+      .map((part) => (part.trim() ? `<span${bad.has(part) ? ' class="t-bad"' : ''}>${esc(part)}</span>` : esc(part)))
+      .join('');
+    syncScroll();
+
+    const err = verdicts.find((v) => v.kind === 'error');
+    const note = verdicts.find((v) => v.kind === 'note');
+    let state: 'ok' | 'error' | 'note' = 'ok';
+    pendingFix = null;
+    if (err) {
+      state = 'error';
+      badge.textContent = 'error';
+      msg.innerHTML = esc(err.message ?? '').replace(`'${esc(err.token)}'`, `'<b>${esc(err.token)}</b>'`);
+      if (err.fix) pendingFix = { from: err.token, to: err.fix };
+    } else if (note) {
+      state = 'note';
+      badge.textContent = 'note';
+      msg.textContent = `This preview doesn't draw '${note.token}'. ISS covers all 184 utility pages, so cargo check has the final word.`;
+    } else {
+      badge.textContent = 'ok';
+      msg.textContent = toks.length
+        ? `All ${toks.length} classes parse. tw! checks this exact string when your app compiles.`
+        : 'Type a class, for example rounded-full or bg-sky-300.';
+    }
+    diag.dataset.state = state;
+    fixBtn.hidden = !pendingFix;
+    if (pendingFix) fixBtn.textContent = `Use ${pendingFix.to}`;
+    if (state !== lastState && !reduced()) {
+      diag.classList.remove('is-pop');
+      void diag.offsetWidth;
+      diag.classList.add('is-pop');
+    }
+    lastState = state;
+
+    chips.forEach((c) => c.setAttribute('aria-pressed', toks.includes(c.dataset.chip!) ? 'true' : 'false'));
+
+    if (!typed.hidden) {
+      const left = toks.length - good.length;
+      const note2 = left ? `\n// ${left} ${left === 1 ? 'class waits' : 'classes wait'} until ${left === 1 ? 'it parses' : 'they parse'}` : '';
+      typedCode.innerHTML = highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(good.join(' '))};${note2}`);
+    }
+  };
+
+  const syncScroll = () => {
+    const wrapEl = mirror.parentElement;
+    if (wrapEl) wrapEl.scrollLeft = input.scrollLeft;
+  };
+
+  input.addEventListener('input', render);
+  input.addEventListener('scroll', syncScroll);
+  input.addEventListener('keyup', syncScroll);
+  input.addEventListener('select', syncScroll);
+
+  chips.forEach((c) =>
+    c.addEventListener('click', () => {
+      const t = c.dataset.chip!;
+      let toks = tokens();
+      if (toks.includes(t)) toks = toks.filter((x) => x !== t);
+      else toks = [...toks.filter((x) => !conflicts(x, t)), t];
+      input.value = toks.join(' ');
+      render();
     }),
   );
+
+  fixBtn.addEventListener('click', () => {
+    if (!pendingFix) return;
+    const { from, to } = pendingFix;
+    input.value = tokens()
+      .map((x) => (x === from ? to : x))
+      .join(' ');
+    render();
+    input.focus();
+  });
+
+  reset.addEventListener('click', () => {
+    input.value = start;
+    render();
+  });
+
+  typedToggle.addEventListener('click', () => {
+    const on = typedToggle.getAttribute('aria-pressed') !== 'true';
+    typedToggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+    typed.hidden = !on;
+    render();
+  });
+
+  // Deep links: ?sb=<classes> opens the sandbox with that string, ?typed=1 with the builder shown.
+  const sb = params.get('sb');
+  if (sb) input.value = sb;
+  if (params.get('typed') === '1') {
+    typedToggle.setAttribute('aria-pressed', 'true');
+    typed.hidden = false;
+  }
+  render();
+}
+
+/* ---------------- Moment 4: Kibby waves ---------------- */
+
+function initCta() {
+  const cta = $('[data-cta]');
+  if (!cta || reduced()) return;
+  const wave = () => {
+    if (cta.classList.contains('is-waving')) return;
+    cta.classList.add('is-waving');
+  };
+  cta.addEventListener('animationend', () => cta.classList.remove('is-waving'));
+  cta.addEventListener('pointerenter', wave);
+  // One hello when the card first comes into view.
+  const io = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        wave();
+        io.disconnect();
+      }
+    },
+    { threshold: 0.6 },
+  );
+  io.observe(cta);
 }
 
 /* ---------------- Boot ---------------- */
 
 export function boot() {
-  initTheme();
+  initLooks();
   initRadioKeys();
   initPlain();
   initCopy();
-  initHero();
-  initExplorer();
-  initTypos();
-  initApi();
+  initPeel();
+  initCurtain();
+  initSandbox();
+  initCta();
 }

@@ -1,0 +1,115 @@
+---
+import Ico from './Ico.astro';
+import { looks, themeBlock, sandboxStart, sandboxAccept, presets } from '../../data/landing';
+import { twCss } from '../../lib/tw-preview';
+import { highlightRust } from '../../lib/highlight-rust';
+import { classSpans } from '../../lib/receipt';
+import { typedChain } from '../../lib/typed-builder';
+
+const css = twCss('[data-tw-id="sb-card"]', sandboxStart) + '\n' + twCss('[data-tw-id="sb-accept"]', sandboxAccept);
+const lookData = JSON.stringify(looks.map((l) => ({ id: l.id, name: l.name, scheme: l.scheme, ground: l.ground, block: themeBlock(l) })));
+const presetData = JSON.stringify(presets);
+---
+
+<section class="sec looks-sec" id="themes" aria-labelledby="looks-title">
+  <div class="wrap sec-head">
+    <span class="tag" data-tone="a2">Live theming</span>
+    <h2 id="looks-title" class="title">Swap the theme. Keep every class.</h2>
+    <p class="sec-lede">
+      Each look is one <code class="ic">@theme</code> block. <code class="ic">theme_provider</code> swaps it while the app runs,
+      and every widget keeps its <code class="ic">tw!</code> string. Pick one and the whole page follows.
+    </p>
+  </div>
+
+  <div class="wrap">
+    <div class="looks" role="radiogroup" aria-label="Page theme" data-looks={lookData}>
+      {
+        looks.map((l, i) => (
+          <button type="button" class="look" role="radio" aria-checked={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-look-pick={l.id}>
+            <span class="look-sw" aria-hidden="true">
+              {l.swatch.map((c) => (
+                <i style={`background:${c}`} />
+              ))}
+            </span>
+            <span class="look-name">{l.name}</span>
+          </button>
+        ))
+      }
+    </div>
+  </div>
+
+  <div class="wrap sandbox" data-sandbox data-presets={presetData} data-start={sandboxStart}>
+    <div class="sb-stage">
+      <pre class="sb-theme" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
+      <div class="sb-scene">
+        <div class="shapes shapes-sb" aria-hidden="true">
+          <span class="shape shape-disc"></span>
+          <span class="shape shape-slab"></span>
+          <span class="shape shape-dot"></span>
+        </div>
+        <article class="sb-card" data-tw-id="sb-card" aria-label="Preview styled by the class string below">
+          <div class="sb-top">
+            <span class="sb-av" aria-hidden="true">K</span>
+            <span class="sb-who"><strong>Kibby</strong><span>wants to review your tw! strings</span></span>
+          </div>
+          <p class="sb-msg">Three widgets changed in settings.rs. Want a second look before you ship?</p>
+          <div class="sb-acts">
+            <span class="sb-ghost">Later</span>
+            <span data-tw-id="sb-accept">Review</span>
+          </div>
+        </article>
+        <style data-tw-style="sandbox" set:html={css}></style>
+      </div>
+    </div>
+
+    <div class="sb-bar-wrap">
+      <label class="sb-label" for="sb-input">Type Tailwind classes. The card above follows every keystroke.</label>
+      <div class="sb-bar" data-sb-bar>
+        <span class="sb-mac" aria-hidden="true">tw!("</span>
+        <div class="sb-field">
+          <div class="sb-mirror" aria-hidden="true"><span data-sb-mirror set:html={classSpans(sandboxStart)} /></div>
+          <input
+            id="sb-input"
+            class="sb-input"
+            type="text"
+            value={sandboxStart}
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-describedby="sb-diag"
+            data-sb-input
+          />
+        </div>
+        <span class="sb-mac" aria-hidden="true">")</span>
+      </div>
+
+      <div class="sb-diag" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
+        <span class="diag-badge" data-diag-badge>ok</span>
+        <code class="diag-msg" data-diag-msg>Every class parses. This is the string tw! checks at compile time.</code>
+        <button type="button" class="diag-fix" data-diag-fix hidden>Apply fix</button>
+      </div>
+
+      <div class="sb-tools">
+        <div class="sb-chips" role="group" aria-label="Try a class">
+          {
+            presets.map((p) => (
+              <button type="button" class={`chip${p.message ? ' chip-typo' : ''}`} data-chip={p.tw} aria-pressed="false">
+                {p.tw}
+              </button>
+            ))
+          }
+        </div>
+        <div class="sb-switch">
+          <button type="button" class="pill-toggle" data-typed-toggle aria-pressed="false">
+            <Ico name="code" size={16} /> Typed builder
+          </button>
+          <button type="button" class="pill-toggle" data-sb-reset>
+            <Ico name="refresh" size={16} /> Reset
+          </button>
+        </div>
+      </div>
+
+      <pre class="code sb-typed" data-sb-typed hidden><code set:html={highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(sandboxStart)};`)} /></pre>
+    </div>
+  </div>
+</section>

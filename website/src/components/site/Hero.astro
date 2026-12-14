@@ -1,90 +1,91 @@
 ---
 import Wordmark from './Wordmark.astro';
 import Ico from './Ico.astro';
-import { heroTokens, heroClasses } from '../../data/landing';
+import { heroStickers, heroClasses } from '../../data/landing';
 import { twCss } from '../../lib/tw-preview';
-import { renderTwCall } from '../../lib/render-code';
-import { toneFor } from '../../lib/tone';
+import { receiptHtml } from '../../lib/receipt';
 
-const chips = heroTokens.filter((t) => !t.locked);
-const initial = heroClasses();
-const css = twCss('[data-tw-id="hero-card"]', initial);
+const classes = heroClasses();
+const css = twCss('[data-tw-id="hero-card"]', classes);
 ---
 
-<section class="sec hero" id="top" aria-labelledby="hero-title">
-  <div class="frame hero-frame">
-    <div class="hero-copy">
-      <div class="hero-logo">
-        <Wordmark variant="sticker" class="hero-sticker" label="ISS" />
-        <Wordmark variant="wordmark" class="hero-plain" label="ISS" />
-        <span class="ver-pill ver-pill-lg">v0.2</span>
-      </div>
-      <h1 id="hero-title">Tailwind classes for native Rust apps.</h1>
-      <p class="lede">
-        Write the Tailwind classes you already know on Iced widgets. ISS turns them into Iced styles and checks every
-        one of them when your app compiles.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-ink" href="/guides/getting-started/">Get started <Ico name="arrow" size={16} /></a>
-        <a class="btn btn-sky" href="/utilities/">184 utilities</a>
-      </div>
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <div class="wrap hero-head" data-enter>
+    <div class="hero-mark">
+      <Wordmark variant="sticker" class="hero-sticker when-sticker" label="ISS" />
+      <Wordmark variant="wordmark" class="hero-plain when-plain" label="ISS" />
+      <span class="stamp-ver" aria-label="Version 0.2">v0.2</span>
+    </div>
+    <h1 id="hero-title" class="display">Tailwind for <span class="hl">Rust.</span></h1>
+    <p class="lede">Style native Iced apps with the classes you already know, checked before your app compiles.</p>
+    <div class="hero-actions">
+      <a class="btn btn-ink" href="/guides/getting-started/">Get started <Ico name="arrow" size={18} /></a>
       <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
-        <code><span class="cmd-prompt">$</span> cargo add iced iss</code>
+        <code>cargo add iced iss</code>
         <span class="cmd-icons" aria-hidden="true">
-          <Ico name="copy" size={15} class="ico-copy" />
-          <Ico name="check" size={15} class="ico-done" />
+          <Ico name="copy" size={16} class="ico-copy" />
+          <Ico name="check" size={16} class="ico-done" />
         </span>
       </button>
+      <a class="text-link" href="/utilities/">184 utilities <Ico name="arrow" size={16} /></a>
     </div>
+  </div>
 
-    <div class="panel play" data-hero>
-      <div class="panel-head">
-        <span class="panel-title">Live preview</span>
-        <span class="panel-hint">Click a class to switch it off</span>
-        <div class="seg" role="radiogroup" aria-label="Preview theme" data-scheme-switch="hero">
-          <button type="button" role="radio" aria-checked="true" data-value="light">Light</button>
-          <button type="button" role="radio" aria-checked="false" data-value="dark">Dark</button>
-        </div>
+  <div class="wrap peel" data-peel>
+    <div class="peel-stage">
+      <div class="shapes" aria-hidden="true">
+        <span class="shape shape-disc"></span>
+        <span class="shape shape-slab"></span>
+        <span class="shape shape-dot"></span>
       </div>
 
-      <div class="stage stage-wall" data-scheme="light" data-scheme-target="hero">
-        <div class="wall" aria-hidden="true">
-          <span class="wall-disc"></span>
-          <span class="wall-block"></span>
-          <span class="wall-dot"></span>
+      <article class="np" data-tw-id="hero-card" aria-label="Now playing card, styled by the classes on the stickers">
+        <div class="np-top">
+          <span class="np-art" aria-hidden="true">
+            <svg viewBox="0 0 64 64">
+              <rect width="64" height="64" fill="#7CC4FA" />
+              <circle cx="26" cy="30" r="17" fill="#F7D37A" stroke="#1E2028" stroke-width="2.5" />
+              <path d="M36 64a20 20 0 0 1 40 0Z" fill="#F5A3AE" stroke="#1E2028" stroke-width="2.5" />
+              <rect x="40" y="10" width="14" height="14" rx="4" fill="#FFFDF9" stroke="#1E2028" stroke-width="2.5" />
+            </svg>
+          </span>
+          <span class="np-meta">
+            <strong>Soft Static</strong>
+            <span>Kibby and the Iced Loops</span>
+          </span>
+          <span class="np-like" aria-hidden="true"><Ico name="star" size={18} /></span>
         </div>
-        <article class="mail" data-tw-id="hero-card" aria-label="Preview of the styled mail card">
-          <header class="mail-top">
-            <span class="mail-av" aria-hidden="true">ML</span>
-            <span class="mail-who"><strong>Maya Lindqvist</strong><span>to Design</span></span>
-            <time class="mail-time">09:12</time>
-          </header>
-          <h3>Glass panels for the settings app</h3>
-          <p>The sidebar is on backdrop-blur-xl now and matches the mockup. Can you check it in dark mode?</p>
-          <div class="mail-actions" aria-hidden="true">
-            <span class="mbtn mbtn-solid"><Ico name="reply" size={14} /> Reply</span>
-            <span class="mbtn"><Ico name="archive" size={14} /> Archive</span>
-          </div>
-        </article>
-        <style data-tw-style="hero" set:html={css}></style>
-      </div>
+        <div class="np-bar" aria-hidden="true"><span></span></div>
+        <div class="np-times" aria-hidden="true"><span>1:48</span><span>2:54</span></div>
+        <div class="np-ctrl" aria-hidden="true">
+          <span class="np-btn"><Ico name="prev" size={20} /></span>
+          <span class="np-btn np-play"><Ico name="pause" size={22} /></span>
+          <span class="np-btn"><Ico name="next" size={20} /></span>
+        </div>
+      </article>
+      <style data-tw-style="hero" set:html={css}></style>
 
-      <div class="chips" role="group" aria-label="Classes on the card">
+      <ul class="stickers" aria-label="Classes on the card">
         {
-          chips.map((t) => (
-            <button type="button" class="chip" aria-pressed="true" data-tone={toneFor(t.tw)} data-hero-chip={t.tw}>
-              {t.tw}
-            </button>
+          heroStickers.map((s) => (
+            <li class={`spot spot-${s.spot}`}>
+              <button
+                type="button"
+                class="tw-sticker"
+                data-tone={s.tone}
+                data-peel-token={s.tw}
+                aria-pressed="true"
+                style={`--tilt:${s.tilt}deg`}
+              >
+                {s.tw}
+              </button>
+            </li>
           ))
         }
-      </div>
-      <p class="legend" aria-hidden="true">
-        <span data-tone="sky">layout and size</span>
-        <span data-tone="peach">color</span>
-        <span data-tone="butter">effects and states</span>
-      </p>
-
-      <pre class="code code-tight" aria-label="Rust for this card"><code data-hero-code set:html={renderTwCall('container', 'mail', initial)} /></pre>
+      </ul>
     </div>
+
+    <p class="peel-hint"><span class="hint-dot" aria-hidden="true"></span>Peel a sticker to take its class off the card. Stick it back to restore it.</p>
+    <p class="receipt"><code data-hero-code set:html={receiptHtml('container(player)', classes)} /></p>
   </div>
 </section>
