@@ -286,6 +286,16 @@ pub enum TextUnderlineOffset {
     Px(f32),
 }
 
+/// CSS `text-decoration-skip-ink` (`auto`, `none`, `all`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum TextDecorationSkipInk {
+    #[default]
+    Auto = 1,
+    None = 2,
+    All = 3,
+}
+
 /// Text transform (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]

@@ -14,7 +14,7 @@ use crate::storage::OwnedStorage;
 use crate::style::{
     BgAttachment, BgBlendMode, BgClip, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSize,
     BgSizeDim, BgSizePreset, BorderColorKeyword, CompactShadow, Cursor, DecorationColor,
-    FontFamily, GridTemplate, GridTrack, GridTrackBound, IssLength, IssOffset, LetterSpacing,
+    FontFamily, GridTrack, GridTrackBound, IssLength, IssOffset, LetterSpacing,
     LineHeight, ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat,
     OutlineColor, ShadowColor, StepPosition, SvgPaint,
 };
@@ -28,7 +28,7 @@ use crate::values::{
     ClipRadius, ClipRadiusSpec, ClipShape, ClipShapeSpec, ColorExpr, ColorOrAuto, CompositorHint,
     ContainerUnit, CursorSpec, EasingSpec, FilterChainSpec, FilterDecl, FilterOp, FilterOpSpec,
     FontFamilyEntrySpec, FontFamilyStackSpec, FontFeatureListSpec, FontFeatureTag,
-    GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
+    GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
     LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, MaskImageDecl, MaskLayerSpec, OffsetExpr,
     PaintImageSpec, ResolvedLength, ScrollbarColorsSpec, SizeExpr, SvgPaintSpec, TransformDecl,
     TransformOpSpec, TransitionTargetSpec, ViewportUnit,
@@ -145,22 +145,6 @@ pub(crate) fn grid_track_to_spec(t: GridTrack) -> GridTrackSpec<OwnedStorage> {
             min: grid_track_bound_to_spec(min_b),
             max: grid_track_bound_to_spec(max_b),
         },
-    }
-}
-
-/// Converts a `GridTemplate` into a canonical [`GridTemplateSpec<OwnedStorage>`].
-pub(crate) fn grid_template_to_spec(tpl: GridTemplate) -> GridTemplateSpec<OwnedStorage> {
-    match tpl {
-        GridTemplate::None => GridTemplateSpec::None,
-        GridTemplate::Subgrid => GridTemplateSpec::Subgrid,
-        GridTemplate::RepeatEqual(n) => GridTemplateSpec::RepeatEqual(u16::from(n)),
-        GridTemplate::Tracks { tracks, len } => {
-            let mut out = Vec::with_capacity(len as usize);
-            for &tr in tracks.iter().take(len as usize) {
-                out.push(grid_track_to_spec(tr.to_track()));
-            }
-            GridTemplateSpec::Tracks(Arc::from(out))
-        }
     }
 }
 
@@ -1605,6 +1589,59 @@ pub(crate) fn parse_box_shadow_list_with_opts(
         if force_inset {
             item.inset = true;
         }
+        if let Some(a) = alpha_override {
+            item.color = match item.color {
+                ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),
+                ColorExpr::CurrentColor { .. } => ColorExpr::CurrentColor { alpha: alpha_mod },
+                ColorExpr::Inherit => ColorExpr::Inherit,
+                ColorExpr::Token {
+                    token, fallback, ..
+                } => ColorExpr::Token {
+                    token,
+                    alpha: alpha_mod,
+                    fallback: fallback.map(|c| c.with_opacity(a)),
+                },
+                ColorExpr::TokenChain {
+                    tokens, fallback, ..
+                } => ColorExpr::TokenChain {
+                    tokens,
+                    alpha: alpha_mod,
+                    fallback: fallback.map(|c| c.with_opacity(a)),
+                },
+            };
+        }
+        items.push(item);
+    }
+    if items.is_empty() {
+        None
+    } else {
+        Some(BoxShadowDecl::Explicit(Arc::from(items)))
+    }
+}
+
+/// Parses a CSS `text-shadow` list (`none` or comma-separated `<offset-x> <offset-y> [<blur>] [<color>]`).
+///
+/// Preserves ALL layers `1..N` and emits `ColorExpr::CurrentColor` when color is omitted per CSS
+/// Text Decoration Level 3 Section 4.
+pub(crate) fn parse_text_shadow_list_with_opts(
+    raw: &str,
+    alpha_override: Option<f32>,
+) -> Option<BoxShadowDecl<OwnedStorage>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(BoxShadowDecl::None);
+    }
+    let alpha_mod = alpha_override.map(AlphaMod::Fixed);
+    let mut items = Vec::new();
+    for part in split_top_level_commas(trimmed) {
+        let mut item = parse_shadow_item_with_vars(part)?;
+        if item.inset {
+            return None;
+        }
+        item.spread = LengthExpr::Px(0.0);
         if let Some(a) = alpha_override {
             item.color = match item.color {
                 ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),

@@ -53,6 +53,8 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "grid-template-columns",
     "grid-template-rows",
     "height",
+    "letter-spacing",
+    "line-clamp",
     "margin",
     "mask",
     "mask-image",
@@ -77,6 +79,15 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "scrollbar-color",
     "scrollbar-gutter",
     "scrollbar-width",
+    "text-decoration",
+    "text-decoration-color",
+    "text-decoration-line",
+    "text-decoration-skip-ink",
+    "text-decoration-style",
+    "text-decoration-thickness",
+    "text-overflow",
+    "text-shadow",
+    "text-underline-offset",
     "transform",
     "transform-origin",
     "transform-style",
@@ -88,6 +99,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "visibility",
     "width",
     "will-change",
+    "word-spacing",
     "z-index",
 ];
 
@@ -103,7 +115,6 @@ fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
         "font-weight" => Some("use 'font-medium', 'font-semibold', 'font-bold', or 'font-[600]'"),
         "font-family" => Some("use 'font-sans', 'font-mono', or arbitrary 'font-[Inter]'"),
         "line-height" => Some("use 'leading-none', 'leading-normal', or arbitrary 'leading-[1.5]'"),
-        "letter-spacing" => Some("use 'tracking-tight', 'tracking-wider', or arbitrary 'tracking-[0.04em]'"),
         "text-align" => Some("use 'text-left', 'text-center', 'text-right', or 'text-justify'"),
         "border-width" => Some("use 'border', 'border-2', or arbitrary 'border-[1.5px]'"),
         "border-style" => Some("use 'border-solid', 'border-dashed', 'border-dotted', or 'border-none'"),
@@ -117,7 +128,6 @@ fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
             Some("use inset utilities 'top-[...]', 'right-[...]', 'bottom-[...]', or 'left-[...]'")
         }
         "mix-blend-mode" => Some("use 'mix-blend-multiply', 'mix-blend-screen', 'mix-blend-difference', etc."),
-        "text-shadow" => Some("use 'text-shadow-sm', 'text-shadow-md', or 'text-shadow-[...]'"),
         _ => None,
     }
 }
@@ -162,6 +172,37 @@ fn invalid_arbitrary_val_error(
         raw_token,
         &format!("invalid value '{val}' for CSS property '{prop}' (hint: expected {expected})"),
     )
+}
+
+fn split_top_level_whitespace(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, b) in s.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    parts.push(&s[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&s[st..]);
+    }
+    parts
 }
 
 fn split_top_level_prop_colon(s: &str) -> Option<(&str, &str)> {
@@ -883,11 +924,13 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         },
         "grid-template-columns" | "grid-template-rows" => {
             let bracketed = format!("[{val}]");
-            if let Some(tpl) = super::layout::parse_grid_template(&bracketed) {
+            if let Some(spec) = super::layout::parse_grid_template_spec(val)
+                .or_else(|| super::layout::parse_grid_template_spec(&bracketed))
+            {
                 if prop == "grid-template-columns" {
-                    sink.set_grid_template_columns(tpl);
+                    sink.set_grid_template_columns_spec(spec);
                 } else {
-                    sink.set_grid_template_rows(tpl);
+                    sink.set_grid_template_rows_spec(spec);
                 }
             } else if let Some(spec) = super::theme_vars::parse_dynamic_grid_template(val) {
                 if prop == "grid-template-columns" {
@@ -900,9 +943,123 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     raw_token,
                     prop,
                     val,
-                    "grid tracks like '240px 1fr' or 'repeat(3, minmax(0, 1fr))'",
+                    "grid tracks like '240px 1fr', 'repeat(auto-fit, minmax(100px, 1fr))', or 'subgrid'",
                 ));
             }
+        }
+        "flex-wrap" => match val.trim() {
+            "nowrap" => sink.push_base(PropValue::FlexWrap(FlexWrap::Nowrap)),
+            "wrap" => sink.push_base(PropValue::FlexWrap(FlexWrap::Wrap)),
+            "wrap-reverse" => sink.push_base(PropValue::FlexWrap(FlexWrap::WrapReverse)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'nowrap', 'wrap', or 'wrap-reverse'",
+                ));
+            }
+        },
+        "flex-flow" => {
+            let mut parsed_any = false;
+            for part in val.split_whitespace() {
+                match part {
+                    "row" => {
+                        sink.push_base(PropValue::FlexDirection(FlexDirection::Row));
+                        parsed_any = true;
+                    }
+                    "row-reverse" => {
+                        sink.push_base(PropValue::FlexDirection(FlexDirection::RowReverse));
+                        parsed_any = true;
+                    }
+                    "column" => {
+                        sink.push_base(PropValue::FlexDirection(FlexDirection::Col));
+                        parsed_any = true;
+                    }
+                    "column-reverse" => {
+                        sink.push_base(PropValue::FlexDirection(FlexDirection::ColReverse));
+                        parsed_any = true;
+                    }
+                    "nowrap" => {
+                        sink.push_base(PropValue::FlexWrap(FlexWrap::Nowrap));
+                        parsed_any = true;
+                    }
+                    "wrap" => {
+                        sink.push_base(PropValue::FlexWrap(FlexWrap::Wrap));
+                        parsed_any = true;
+                    }
+                    "wrap-reverse" => {
+                        sink.push_base(PropValue::FlexWrap(FlexWrap::WrapReverse));
+                        parsed_any = true;
+                    }
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "flex-direction and/or flex-wrap keywords like 'row wrap' or 'column wrap-reverse'",
+                        ));
+                    }
+                }
+            }
+            if !parsed_any {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "flex-direction and/or flex-wrap keywords like 'row wrap'",
+                ));
+            }
+        }
+        "flex-basis" => {
+            let len = super::layout::parse_flex_basis_arbitrary(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', a CSS length/percentage, or calc(...)",
+                )
+            })?;
+            sink.set_flex_basis(len);
+        }
+        "align-content" => {
+            let ac = match val.trim() {
+                "normal" => AlignContent::Normal,
+                "center" => AlignContent::Center,
+                "start" | "flex-start" => AlignContent::Start,
+                "end" | "flex-end" => AlignContent::End,
+                "space-between" => AlignContent::Between,
+                "space-around" => AlignContent::Around,
+                "space-evenly" => AlignContent::Evenly,
+                "stretch" => AlignContent::Stretch,
+                "baseline" => AlignContent::Baseline,
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'normal', 'center', 'flex-start', 'flex-end', 'space-between', 'space-around', 'space-evenly', or 'stretch'",
+                    ));
+                }
+            };
+            sink.push_base(PropValue::AlignContent(ac));
+        }
+        "order" => {
+            let ord: i32 = val.trim().parse().map_err(|_| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "an integer order value")
+            })?;
+            sink.set_order(ord);
+        }
+        "aspect-ratio" => {
+            let ar = super::layout::parse_aspect_ratio(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', a positive number, or a ratio like '16/9' or '4 / 3'",
+                )
+            })?;
+            sink.set_aspect_ratio(ar);
         }
         "flex-grow" => {
             let g: f32 = val.parse().map_err(|_| {
@@ -1163,6 +1320,268 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 ));
             }
         },
+        "text-shadow" => {
+            let decl = parse_text_shadow_list_with_opts(val, None).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or '<offset-x> <offset-y> [<blur>] [<color>]'",
+                )
+            })?;
+            sink.push_base(PropValue::TextShadow(decl));
+        }
+        "text-decoration" => {
+            let mut line_bits = TextDecorationLine::EMPTY;
+            let mut has_none = false;
+            let mut style_opt: Option<TextDecorationStyle> = None;
+            let mut color_opt: Option<crate::values::ColorExpr<crate::storage::OwnedStorage>> = None;
+            let mut thick_opt: Option<TextDecorationThickness> = None;
+            for part in split_top_level_whitespace(val) {
+                match part {
+                    "none" => has_none = true,
+                    "underline" => line_bits = line_bits.apply(TextDecorationLine::UNDERLINE),
+                    "overline" => line_bits = line_bits.apply(TextDecorationLine::OVERLINE),
+                    "line-through" => line_bits = line_bits.apply(TextDecorationLine::LINE_THROUGH),
+                    "solid" => style_opt = Some(TextDecorationStyle::Solid),
+                    "double" => style_opt = Some(TextDecorationStyle::Double),
+                    "dotted" => style_opt = Some(TextDecorationStyle::Dotted),
+                    "dashed" => style_opt = Some(TextDecorationStyle::Dashed),
+                    "wavy" => style_opt = Some(TextDecorationStyle::Wavy),
+                    "auto" => thick_opt = Some(TextDecorationThickness::Auto),
+                    "from-font" => thick_opt = Some(TextDecorationThickness::FromFont),
+                    other => {
+                        if let Some(len) = parse_css_length_expr(other) {
+                            let px = match len {
+                                LengthExpr::Px(v) if v >= 0.0 => Some(v),
+                                LengthExpr::Rem(v) if v >= 0.0 => Some(v * 16.0),
+                                _ => None,
+                            };
+                            if let Some(v) = px {
+                                thick_opt = Some(TextDecorationThickness::Px(v));
+                                continue;
+                            }
+                        }
+                        if let Some(c) = parse_css_color_expr(other, None) {
+                            color_opt = Some(c);
+                            continue;
+                        }
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "text-decoration line/style/color/thickness tokens",
+                        ));
+                    }
+                }
+            }
+            let any_set = has_none
+                || !line_bits.is_empty()
+                || style_opt.is_some()
+                || color_opt.is_some()
+                || thick_opt.is_some();
+            if !any_set {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "text-decoration line/style/color/thickness tokens",
+                ));
+            }
+            if has_none {
+                sink.push_base(PropValue::TextDecorationLine(TextDecorationLine::NONE));
+            } else if !line_bits.is_empty() {
+                sink.push_base(PropValue::TextDecorationLine(line_bits));
+            }
+            if let Some(st) = style_opt {
+                sink.push_base(PropValue::TextDecorationStyle(st));
+            }
+            if let Some(c) = color_opt {
+                sink.push_base(PropValue::TextDecorationColor(c));
+            }
+            if let Some(th) = thick_opt {
+                sink.push_base(PropValue::TextDecorationThickness(th));
+            }
+        }
+        "text-decoration-line" => {
+            let mut bits = TextDecorationLine::EMPTY;
+            let mut has_none = false;
+            for part in split_top_level_whitespace(val) {
+                match part {
+                    "none" => has_none = true,
+                    "underline" => bits = bits.apply(TextDecorationLine::UNDERLINE),
+                    "overline" => bits = bits.apply(TextDecorationLine::OVERLINE),
+                    "line-through" => bits = bits.apply(TextDecorationLine::LINE_THROUGH),
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'none', 'underline', 'overline', or 'line-through'",
+                        ));
+                    }
+                }
+            }
+            if has_none && bits.is_empty() {
+                sink.push_base(PropValue::TextDecorationLine(TextDecorationLine::NONE));
+            } else if !bits.is_empty() && !has_none {
+                sink.push_base(PropValue::TextDecorationLine(bits));
+            } else {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'underline', 'overline', or 'line-through'",
+                ));
+            }
+        }
+        "text-decoration-style" => {
+            let st = match val {
+                "solid" => TextDecorationStyle::Solid,
+                "double" => TextDecorationStyle::Double,
+                "dotted" => TextDecorationStyle::Dotted,
+                "dashed" => TextDecorationStyle::Dashed,
+                "wavy" => TextDecorationStyle::Wavy,
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'solid', 'double', 'dotted', 'dashed', or 'wavy'",
+                    ));
+                }
+            };
+            sink.push_base(PropValue::TextDecorationStyle(st));
+        }
+        "text-decoration-color" => {
+            let c = parse_css_color_expr(val, None).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS color")
+            })?;
+            sink.push_base(PropValue::TextDecorationColor(c));
+        }
+        "text-decoration-thickness" => {
+            let th = match val {
+                "auto" => TextDecorationThickness::Auto,
+                "from-font" => TextDecorationThickness::FromFont,
+                other => match parse_css_length_expr(other) {
+                    Some(LengthExpr::Px(v)) if v >= 0.0 => TextDecorationThickness::Px(v),
+                    Some(LengthExpr::Rem(v)) if v >= 0.0 => TextDecorationThickness::Px(v * 16.0),
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'auto', 'from-font', or a non-negative length",
+                        ));
+                    }
+                },
+            };
+            sink.push_base(PropValue::TextDecorationThickness(th));
+        }
+        "text-underline-offset" => {
+            let uo = match val {
+                "auto" => TextUnderlineOffset::Auto,
+                other => match parse_css_length_expr(other) {
+                    Some(LengthExpr::Px(v)) => TextUnderlineOffset::Px(v),
+                    Some(LengthExpr::Rem(v)) => TextUnderlineOffset::Px(v * 16.0),
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'auto' or a length such as '2px' or '-2px'",
+                        ));
+                    }
+                },
+            };
+            sink.push_base(PropValue::TextUnderlineOffset(uo));
+        }
+        "text-decoration-skip-ink" => {
+            let skip = match val {
+                "auto" => TextDecorationSkipInk::Auto,
+                "none" => TextDecorationSkipInk::None,
+                "all" => TextDecorationSkipInk::All,
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'auto', 'none', or 'all'",
+                    ));
+                }
+            };
+            sink.push_base(PropValue::TextDecorationSkipInk(skip));
+        }
+        "text-overflow" => {
+            let to = match val {
+                "clip" => TextOverflow::Clip,
+                "ellipsis" => TextOverflow::Ellipsis,
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'clip' or 'ellipsis'",
+                    ));
+                }
+            };
+            sink.push_base(PropValue::TextOverflow(to));
+        }
+        "line-clamp" | "-webkit-line-clamp" => {
+            if val == "none" {
+                sink.push_base(PropValue::LineClamp(LineClamp::None));
+            } else if let Ok(n) = val.parse::<u16>() {
+                if n >= 1 {
+                    sink.push_base(PropValue::LineClamp(LineClamp::Lines(n)));
+                } else {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'none' or a positive integer",
+                    ));
+                }
+            } else {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or a positive integer",
+                ));
+            }
+        }
+        "letter-spacing" => {
+            if val == "normal" {
+                sink.push_base(PropValue::LetterSpacing(
+                    crate::values::LetterSpacingExpr::Normal,
+                ));
+            } else if let Some(len) = parse_css_length_expr(val) {
+                sink.push_base(PropValue::LetterSpacing(
+                    crate::values::LetterSpacingExpr::Length(len),
+                ));
+            } else {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal' or a length such as '0.18em' or '2px'",
+                ));
+            }
+        }
+        "word-spacing" => {
+            if val == "normal" {
+                sink.push_base(PropValue::WordSpacing(LengthExpr::Px(0.0)));
+            } else if let Some(len) = parse_css_length_expr(val) {
+                sink.push_base(PropValue::WordSpacing(len));
+            } else {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal' or a length such as '0.55em' or '-2px'",
+                ));
+            }
+        }
         _ => return Err(unknown_arbitrary_prop_error(raw_token, prop, raw_val)),
     }
 

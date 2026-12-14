@@ -96,13 +96,13 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
 
     // Grid template columns & rows: grid-cols-1..12, grid-cols-none, grid-cols-subgrid, grid-cols-[<tracks>]
     if let Some(rest) = token.strip_prefix("grid-cols-") {
-        let tpl = parse_grid_template(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_grid_template_columns(tpl);
+        let spec = parse_grid_template_spec(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_template_columns_spec(spec);
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("grid-rows-") {
-        let tpl = parse_grid_template(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_grid_template_rows(tpl);
+        let spec = parse_grid_template_spec(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_template_rows_spec(spec);
         return Ok(true);
     }
 
@@ -576,22 +576,35 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
     Ok(false)
 }
 
-/// Parses Tailwind CSS v4 `aspect-*` values (`square`, `video`, `auto`, `<w>/<h>`, `[<value>]`).
-fn parse_aspect_ratio(token: &str) -> Option<AspectRatio> {
-    match token {
+/// Parses Tailwind CSS v4 `aspect-*` values (`square`, `video`, `auto`, `<w>/<h>`, `[<value>]`)
+/// and CSS `[aspect-ratio:...]` values (including spaced `4 / 3`, `4_/_3`, and `auto 16/9`).
+pub(super) fn parse_aspect_ratio(token: &str) -> Option<AspectRatio> {
+    let raw_trimmed = token.trim();
+    match raw_trimmed {
         "auto" => return Some(AspectRatio::Auto),
         "square" => return Some(AspectRatio::Ratio(1.0, 1.0)),
         "video" => return Some(AspectRatio::Ratio(16.0, 9.0)),
         _ => {}
     }
 
-    let inner = token
+    let is_arbitrary = raw_trimmed.starts_with('[') && raw_trimmed.ends_with(']');
+    let inner_raw = raw_trimmed
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(token);
-    let is_arbitrary = token.starts_with('[') && token.ends_with(']');
+        .unwrap_or(raw_trimmed);
+    let decoded = decode_tailwind_arbitrary_str(inner_raw);
+    let trimmed = decoded.trim();
+    if trimmed.eq_ignore_ascii_case("auto") {
+        return Some(AspectRatio::Auto);
+    }
+    // CSS Box Sizing L4 allows `auto <ratio>` or `<ratio> auto`; extract the numeric ratio part.
+    let ratio_part = trimmed
+        .strip_prefix("auto ")
+        .or_else(|| trimmed.strip_suffix(" auto"))
+        .unwrap_or(trimmed)
+        .trim();
 
-    if let Some((w_str, h_str)) = inner.split_once('/') {
+    if let Some((w_str, h_str)) = ratio_part.split_once('/') {
         let w: f32 = w_str.trim().parse().ok()?;
         let h: f32 = h_str.trim().parse().ok()?;
         if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
@@ -600,8 +613,9 @@ fn parse_aspect_ratio(token: &str) -> Option<AspectRatio> {
         return None;
     }
 
-    if is_arbitrary {
-        let v: f32 = inner.trim().parse().ok()?;
+    if is_arbitrary || raw_trimmed.contains('.') || raw_trimmed.bytes().all(|b| b.is_ascii_digit())
+    {
+        let v: f32 = ratio_part.parse().ok()?;
         if v.is_finite() && v > 0.0 {
             return Some(AspectRatio::Ratio(v, 1.0));
         }
@@ -750,7 +764,7 @@ fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLin
     }
 }
 
-fn parse_flex_basis_arbitrary(inner: &str) -> Option<IssLength> {
+pub(super) fn parse_flex_basis_arbitrary(inner: &str) -> Option<IssLength> {
     let s = inner.trim();
     if s == "auto" {
         return Some(IssLength::Auto);
@@ -758,12 +772,20 @@ fn parse_flex_basis_arbitrary(inner: &str) -> Option<IssLength> {
     if s == "0" {
         return Some(IssLength::Px(0.0));
     }
+    if let Some(calc_len) = eval_css_calc_linear(s) {
+        return Some(calc_len);
+    }
     if let Some(px_str) = s.strip_suffix("px") {
         let v: f32 = px_str.parse().ok()?;
         return (v.is_finite() && v >= 0.0).then_some(IssLength::Px(v));
     }
     if let Some(rem_str) = s.strip_suffix("rem") {
         let v: f32 = rem_str.parse().ok()?;
+        let px = v * 16.0;
+        return (px.is_finite() && px >= 0.0).then_some(IssLength::Px(px));
+    }
+    if let Some(em_str) = s.strip_suffix("em") {
+        let v: f32 = em_str.parse().ok()?;
         let px = v * 16.0;
         return (px.is_finite() && px >= 0.0).then_some(IssLength::Px(px));
     }
@@ -964,23 +986,67 @@ pub(super) fn split_top_level_tracks(s: &str) -> Vec<&str> {
     parts
 }
 
-pub(crate) fn parse_grid_template(token: &str) -> Option<GridTemplate> {
-    match token {
-        "none" => return Some(GridTemplate::None),
-        "subgrid" => return Some(GridTemplate::Subgrid),
+/// Parses CSS Grid `grid-template-columns` / `grid-template-rows` into a lossless, unlimited-track
+/// [`crate::values::GridTemplateSpec<crate::storage::OwnedStorage>`] supporting `none`, `subgrid`,
+/// numeric `1..=12`, `repeat(auto-fit, ...)`, `repeat(auto-fill, ...)`, and arbitrary track lists.
+pub(crate) fn parse_grid_template_spec(
+    token: &str,
+) -> Option<crate::values::GridTemplateSpec<crate::storage::OwnedStorage>> {
+    use crate::values::{GridAutoRepeatKind, GridTemplateSpec};
+    use std::sync::Arc;
+
+    match token.trim() {
+        "none" => return Some(GridTemplateSpec::None),
+        "subgrid" => return Some(GridTemplateSpec::Subgrid),
         _ => {}
     }
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let mut out = [GridTrack::Auto; MAX_GRID_TRACKS];
-        let mut len: usize = 0;
-        for part in split_top_level_tracks(inner) {
+        let parts = split_top_level_tracks(inner);
+        if parts.is_empty() {
+            return None;
+        }
+        // Single `repeat(auto-fit, ...)` or `repeat(auto-fill, ...)` expression.
+        if parts.len() == 1 {
+            if let Some(rep_inner) = parts[0]
+                .strip_prefix("repeat(")
+                .and_then(|r| r.strip_suffix(')'))
+            {
+                let (count_str, track_str) = rep_inner.split_once(',')?;
+                let c_trim = count_str.trim();
+                let auto_kind = if c_trim.eq_ignore_ascii_case("auto-fit") {
+                    Some(GridAutoRepeatKind::AutoFit)
+                } else if c_trim.eq_ignore_ascii_case("auto-fill") {
+                    Some(GridAutoRepeatKind::AutoFill)
+                } else {
+                    None
+                };
+                if let Some(kind) = auto_kind {
+                    let cleaned = track_str.replace('_', " ");
+                    let sub_parts = split_top_level_tracks(&cleaned);
+                    if sub_parts.is_empty() {
+                        return None;
+                    }
+                    let mut parsed_sub = Vec::with_capacity(sub_parts.len());
+                    for sp in sub_parts {
+                        let tr = parse_grid_track(sp)?;
+                        parsed_sub.push(super::spec_ast::grid_track_to_spec(tr));
+                    }
+                    return Some(GridTemplateSpec::AutoRepeat {
+                        kind,
+                        tracks: Arc::from(parsed_sub),
+                    });
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(parts.len());
+        for part in parts {
             if let Some(rep_inner) = part
                 .strip_prefix("repeat(")
                 .and_then(|r| r.strip_suffix(')'))
             {
                 let (count_str, track_str) = rep_inner.split_once(',')?;
                 let count: usize = count_str.trim().parse().ok()?;
-                if count == 0 {
+                if count == 0 || count > 256 {
                     return None;
                 }
                 let cleaned = track_str.replace('_', " ");
@@ -990,35 +1056,29 @@ pub(crate) fn parse_grid_template(token: &str) -> Option<GridTemplate> {
                 }
                 let mut parsed_sub = Vec::with_capacity(sub_parts.len());
                 for sp in sub_parts {
-                    parsed_sub.push(parse_grid_track(sp)?);
+                    parsed_sub.push(super::spec_ast::grid_track_to_spec(parse_grid_track(sp)?));
                 }
                 for _ in 0..count {
-                    for &tr in &parsed_sub {
-                        if len >= MAX_GRID_TRACKS {
-                            return None;
-                        }
-                        out[len] = tr;
-                        len += 1;
+                    for tr in &parsed_sub {
+                        out.push(tr.clone());
                     }
                 }
             } else {
-                if len >= MAX_GRID_TRACKS {
-                    return None;
-                }
                 let cleaned = part.replace('_', " ");
-                out[len] = parse_grid_track(&cleaned)?;
-                len += 1;
+                out.push(super::spec_ast::grid_track_to_spec(parse_grid_track(
+                    &cleaned,
+                )?));
             }
         }
-        if len == 0 {
+        if out.is_empty() {
             return None;
         }
-        return Some(GridTemplate::from_tracks(&out[..len]));
+        return Some(GridTemplateSpec::Tracks(Arc::from(out)));
     }
 
-    let n: u8 = token.parse().ok()?;
+    let n: u16 = token.parse().ok()?;
     if (1..=12).contains(&n) {
-        Some(GridTemplate::RepeatEqual(n))
+        Some(GridTemplateSpec::RepeatEqual(n))
     } else {
         None
     }

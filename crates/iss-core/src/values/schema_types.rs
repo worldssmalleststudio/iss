@@ -846,6 +846,14 @@ impl<S: Storage> FontFeatureListSpec<S> {
     }
 }
 
+/// CSS Grid auto-repeat keyword (`repeat(auto-fit, ...)` vs `repeat(auto-fill, ...)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum GridAutoRepeatKind {
+    AutoFit = 0,
+    AutoFill = 1,
+}
+
 /// Authored CSS `grid-template-columns` / `grid-template-rows`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GridTemplateSpec<S: Storage> {
@@ -853,6 +861,10 @@ pub enum GridTemplateSpec<S: Storage> {
     Subgrid,
     RepeatEqual(u16),
     Tracks(S::Slice<GridTrackSpec<S>>),
+    AutoRepeat {
+        kind: GridAutoRepeatKind,
+        tracks: S::Slice<GridTrackSpec<S>>,
+    },
 }
 
 impl Copy for GridTemplateSpec<StaticStorage> {}
@@ -868,6 +880,17 @@ impl<S: Storage> GridTemplateSpec<S> {
                     ts.as_ref().iter().map(GridTrackSpec::to_owned_spec).collect();
                 GridTemplateSpec::Tracks(Arc::from(owned))
             }
+            Self::AutoRepeat { kind, tracks } => {
+                let owned: Vec<GridTrackSpec<OwnedStorage>> = tracks
+                    .as_ref()
+                    .iter()
+                    .map(GridTrackSpec::to_owned_spec)
+                    .collect();
+                GridTemplateSpec::AutoRepeat {
+                    kind: *kind,
+                    tracks: Arc::from(owned),
+                }
+            }
         }
     }
 }
@@ -881,6 +904,10 @@ pub enum ResolvedGridTemplate {
     Subgrid,
     RepeatEqual(u16),
     Tracks(crate::storage::SmallCow<ResolvedGridTrack, 4>),
+    AutoRepeat {
+        kind: GridAutoRepeatKind,
+        tracks: crate::storage::SmallCow<ResolvedGridTrack, 4>,
+    },
 }
 
 /// Authored Tailwind v4 `ring-*` and `inset-ring-*` declaration (composable right-biased slots).

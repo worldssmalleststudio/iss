@@ -29,8 +29,8 @@ use crate::style::{
     PseudoElement, Resize, ResolvedCorners, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
     ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth, SelectorEvalContext,
     ShadowPreset, Sides, SimpleState, SvgPaint, TableLayout, TextAlign, TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextTransform,
-    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior, UserSelect,
+    TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior, UserSelect,
     VariantKey, VerticalAlign, ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak,
     ZIndex, DEFAULT_RING_COLOR,
 };
@@ -891,6 +891,36 @@ fn fold_prop_tokens(
                 folded,
             )))
         }
+        PropValue::GridTemplateColumns(crate::values::GridTemplateSpec::AutoRepeat {
+            kind,
+            tracks,
+        }) => {
+            let folded: Vec<crate::values::GridTrackSpec<OwnedStorage>> = tracks
+                .iter()
+                .map(|t| match t {
+                    crate::values::GridTrackSpec::Length(l) => {
+                        crate::values::GridTrackSpec::Length(fold_len(l.clone()))
+                    }
+                    crate::values::GridTrackSpec::MinMax { min, max } => {
+                        let fb = |b: &crate::values::GridTrackBoundSpec<OwnedStorage>| match b {
+                            crate::values::GridTrackBoundSpec::Length(l) => {
+                                crate::values::GridTrackBoundSpec::Length(fold_len(l.clone()))
+                            }
+                            other => other.clone(),
+                        };
+                        crate::values::GridTrackSpec::MinMax {
+                            min: fb(min),
+                            max: fb(max),
+                        }
+                    }
+                    other => other.clone(),
+                })
+                .collect();
+            PropValue::GridTemplateColumns(crate::values::GridTemplateSpec::AutoRepeat {
+                kind,
+                tracks: Arc::from(folded),
+            })
+        }
         PropValue::GridTemplateRows(crate::values::GridTemplateSpec::Tracks(tracks)) => {
             let folded: Vec<crate::values::GridTrackSpec<OwnedStorage>> = tracks
                 .iter()
@@ -914,6 +944,36 @@ fn fold_prop_tokens(
                 })
                 .collect();
             PropValue::GridTemplateRows(crate::values::GridTemplateSpec::Tracks(Arc::from(folded)))
+        }
+        PropValue::GridTemplateRows(crate::values::GridTemplateSpec::AutoRepeat {
+            kind,
+            tracks,
+        }) => {
+            let folded: Vec<crate::values::GridTrackSpec<OwnedStorage>> = tracks
+                .iter()
+                .map(|t| match t {
+                    crate::values::GridTrackSpec::Length(l) => {
+                        crate::values::GridTrackSpec::Length(fold_len(l.clone()))
+                    }
+                    crate::values::GridTrackSpec::MinMax { min, max } => {
+                        let fb = |b: &crate::values::GridTrackBoundSpec<OwnedStorage>| match b {
+                            crate::values::GridTrackBoundSpec::Length(l) => {
+                                crate::values::GridTrackBoundSpec::Length(fold_len(l.clone()))
+                            }
+                            other => other.clone(),
+                        };
+                        crate::values::GridTrackSpec::MinMax {
+                            min: fb(min),
+                            max: fb(max),
+                        }
+                    }
+                    other => other.clone(),
+                })
+                .collect();
+            PropValue::GridTemplateRows(crate::values::GridTemplateSpec::AutoRepeat {
+                kind,
+                tracks: Arc::from(folded),
+            })
         }
         PropValue::Ring(RingDecl {
             width,
@@ -2339,7 +2399,9 @@ impl StyleSpec {
             || mask.contains(PropId::TextDecorationStyle)
             || mask.contains(PropId::TextDecorationThickness)
             || mask.contains(PropId::TextUnderlineOffset)
+            || mask.contains(PropId::TextDecorationSkipInk)
             || mask.contains(PropId::LetterSpacing)
+            || mask.contains(PropId::WordSpacing)
             || mask.contains(PropId::LineClamp)
             || mask.contains(PropId::TextIndent)
             || mask.contains(PropId::TabSize)
@@ -3743,6 +3805,36 @@ impl StyleSpec {
         self.with_base_prop(PropId::TextUnderlineOffset, |v| match v {
             BasePropRef::Static(PropValue::TextUnderlineOffset(x))
             | BasePropRef::Owned(PropValue::TextUnderlineOffset(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn text_decoration_skip_ink(&self) -> Option<TextDecorationSkipInk> {
+        self.with_base_prop(PropId::TextDecorationSkipInk, |v| match v {
+            BasePropRef::Static(PropValue::TextDecorationSkipInk(x))
+            | BasePropRef::Owned(PropValue::TextDecorationSkipInk(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn word_spacing_spec(&self) -> Option<crate::LetterSpacing> {
+        self.with_base_prop(PropId::WordSpacing, |v| match v {
+            BasePropRef::Static(PropValue::WordSpacing(l)) => match l {
+                LengthExpr::Em(v) => Some(crate::LetterSpacing::Em(*v)),
+                LengthExpr::Px(v) => Some(crate::LetterSpacing::Px(*v)),
+                LengthExpr::Rem(v) => Some(crate::LetterSpacing::Px(*v * 16.0)),
+                _ => None,
+            },
+            BasePropRef::Owned(PropValue::WordSpacing(l)) => match l {
+                LengthExpr::Em(v) => Some(crate::LetterSpacing::Em(*v)),
+                LengthExpr::Px(v) => Some(crate::LetterSpacing::Px(*v)),
+                LengthExpr::Rem(v) => Some(crate::LetterSpacing::Px(*v * 16.0)),
+                _ => None,
+            },
             _ => None,
         })
         .flatten()
@@ -5229,6 +5321,14 @@ impl StyleSpec {
             .map(|r| r.underline_offset)
     }
 
+    pub fn decoration_skip_ink(&self) -> Option<TextDecorationSkipInk> {
+        self.text_decoration_skip_ink()
+    }
+
+    pub fn word_spacing(&self) -> Option<crate::LetterSpacing> {
+        self.word_spacing_spec()
+    }
+
     pub fn transition_property(&self) -> Option<ResolvedTransitionTarget> {
         if !self.prop_mask().contains(PropId::TransitionProperty) {
             return None;
@@ -5898,6 +5998,10 @@ fn resolved_grid_template_to_legacy(tpl: &ResolvedGridTemplate) -> GridTemplate 
         ResolvedGridTemplate::Tracks(ts) => {
             let tracks: Vec<GridTrack> = ts.iter().map(resolved_grid_track_to_legacy).collect();
             GridTemplate::from_tracks(&tracks)
+        }
+        ResolvedGridTemplate::AutoRepeat { tracks, .. } => {
+            let legacy: Vec<GridTrack> = tracks.iter().map(resolved_grid_track_to_legacy).collect();
+            GridTemplate::from_tracks(&legacy)
         }
     }
 }

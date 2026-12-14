@@ -1286,11 +1286,13 @@ pub(super) fn apply_text_shadow_rest<T: StyleSink>(
                 sink.set_text_shadow_color(ShadowColor::Color(c.with_opacity(a)));
                 return Ok(());
             }
-            if let Some((_, cs)) = parse_arbitrary_shadow(inner, false) {
-                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
-                sink.set_text_shadow_custom(cs);
-                sink.set_text_shadow_alpha(a);
-                return Ok(());
+            if let Some(a) = parse_alpha_modifier(rhs) {
+                if let Some(decl) =
+                    super::spec_ast::parse_text_shadow_list_with_opts(inner, Some(a))
+                {
+                    sink.push_base(crate::schema::PropValue::TextShadow(decl));
+                    return Ok(());
+                }
             }
         }
     }
@@ -1309,8 +1311,8 @@ pub(super) fn apply_text_shadow_rest<T: StyleSink>(
             sink.set_text_shadow_color(ShadowColor::Color(c));
             return Ok(());
         }
-        if let Some((_, cs)) = parse_arbitrary_shadow(inner, false) {
-            sink.set_text_shadow_custom(cs);
+        if let Some(decl) = super::spec_ast::parse_text_shadow_list_with_opts(inner, None) {
+            sink.push_base(crate::schema::PropValue::TextShadow(decl));
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));

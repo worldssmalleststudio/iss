@@ -41,7 +41,7 @@ use crate::style::{
     Breakpoint, Clear, Columns, CompactShadow, ContainerType, ContentValue, DecorationColor,
     Display, DropShadowPreset, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
     FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp,
-    GridAutoFlow, GridLine, GridTemplate, GridTrack, Hyphens, InsetShadowPreset, Isolation,
+    GridAutoFlow, GridLine, GridTrack, Hyphens, InsetShadowPreset, Isolation,
     IssLength, IssOffset, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
     LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
     MaskMode, MaskOrigin, MaskRepeat, MaskType, MediaPref, MixBlendMode, NodeStateFlags, ObjectFit,
@@ -52,6 +52,7 @@ use crate::style::{
     Visibility, WhiteSpace, WordBreak, ZIndex,
 };
 use crate::token::{TokenExpr, TokenRef};
+use crate::values::GridTemplateSpec;
 use crate::values::{
     BgGradientSlots, BgImageDecl, BoxShadowDecl, BoxShadowSlots, ClipPathSpec, ClipShapeSpec,
     ColorExpr, CompositorHint, ContainerNameSpec, DropShadowOp, FilterChainSpec, FilterDecl,
@@ -452,12 +453,12 @@ pub(crate) trait StyleSink {
         self.push_base(PropValue::Order(order));
     }
     #[inline]
-    fn set_grid_template_columns(&mut self, tpl: GridTemplate) {
-        self.push_base(PropValue::GridTemplateColumns(grid_template_to_spec(tpl)));
+    fn set_grid_template_columns_spec(&mut self, spec: GridTemplateSpec<OwnedStorage>) {
+        self.push_base(PropValue::GridTemplateColumns(spec));
     }
     #[inline]
-    fn set_grid_template_rows(&mut self, tpl: GridTemplate) {
-        self.push_base(PropValue::GridTemplateRows(grid_template_to_spec(tpl)));
+    fn set_grid_template_rows_spec(&mut self, spec: GridTemplateSpec<OwnedStorage>) {
+        self.push_base(PropValue::GridTemplateRows(spec));
     }
     #[inline]
     fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
@@ -1443,12 +1444,6 @@ pub(crate) trait StyleSink {
         self.push_text_shadow_slot(s);
     }
     #[inline]
-    fn set_text_shadow_custom(&mut self, s: CompactShadow) {
-        self.push_base(PropValue::TextShadow(BoxShadowDecl::Explicit(Arc::from([
-            compact_shadow_to_spec(s, false),
-        ]))));
-    }
-    #[inline]
     fn set_mix_blend_mode(&mut self, m: MixBlendMode) {
         self.push_base(PropValue::MixBlendMode(m));
     }
@@ -2289,16 +2284,8 @@ fn push_prop_lint_slots(
                 }
             }
         }
-        PropValue::TextDecorationLine(tdl) => {
-            if *tdl == TextDecorationLine::NONE {
-                emit(LintSlotKey::Prop(prop), true);
-            } else {
-                for bit in 0..8u8 {
-                    if (tdl.0 & (1 << bit)) != 0 {
-                        emit(LintSlotKey::SubSlot(prop, bit), false);
-                    }
-                }
-            }
+        PropValue::TextDecorationLine(_) => {
+            emit(LintSlotKey::Prop(prop), true);
         }
         PropValue::TouchAction(ta) => {
             if *ta == crate::TouchAction::AUTO

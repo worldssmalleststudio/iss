@@ -41,7 +41,8 @@ use crate::{
     ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents,
     Position, PseudoElement, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
-    SimpleState, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    SimpleState, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationStyle,
     TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
     TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
     WhiteSpace, WordBreak, ZIndex,
@@ -1522,6 +1523,14 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 TextUnderlineOffset::Px(px) => fmt_px(*px),
             }
         )),
+        PropValue::TextDecorationSkipInk(v) => out.push(format!(
+            "text-decoration-skip-ink: {}{imp}",
+            match v {
+                TextDecorationSkipInk::Auto => "auto",
+                TextDecorationSkipInk::None => "none",
+                TextDecorationSkipInk::All => "all",
+            }
+        )),
         PropValue::TextOverflow(v) => out.push(format!(
             "text-overflow: {}{imp}",
             match v {
@@ -2384,6 +2393,19 @@ fn fmt_grid_template<S: Storage>(tpl: &GridTemplateSpec<S>) -> String {
             .map(fmt_grid_track)
             .collect::<Vec<_>>()
             .join(" "),
+        GridTemplateSpec::AutoRepeat { kind, tracks } => {
+            let kw = match kind {
+                crate::values::GridAutoRepeatKind::AutoFit => "auto-fit",
+                crate::values::GridAutoRepeatKind::AutoFill => "auto-fill",
+            };
+            let inner = tracks
+                .as_ref()
+                .iter()
+                .map(fmt_grid_track)
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("repeat({kw}, {inner})")
+        }
     }
 }
 

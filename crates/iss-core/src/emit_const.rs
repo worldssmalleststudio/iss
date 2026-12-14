@@ -41,7 +41,8 @@ use crate::{
     ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
     PointerEvents, Position, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
-    DropShadowPreset, ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    DropShadowPreset, ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationStyle,
     TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
     TouchAction, TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
     WhiteSpace, WordBreak, ZIndex,
@@ -552,6 +553,17 @@ impl EmitConst for TextUnderlineOffset {
                 out.push(')');
             }
         }
+    }
+}
+
+impl EmitConst for TextDecorationSkipInk {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let var = match self {
+            Self::Auto => "Auto",
+            Self::None => "None",
+            Self::All => "All",
+        };
+        let _ = write!(out, "{root}::TextDecorationSkipInk::{var}");
     }
 }
 
@@ -1348,6 +1360,18 @@ impl EmitConst for GridTemplateSpec<OwnedStorage> {
                 let _ = write!(out, "{p}::Tracks(");
                 ts.emit_const(out, root);
                 out.push(')');
+            }
+            Self::AutoRepeat { kind, tracks } => {
+                let k = match kind {
+                    crate::values::GridAutoRepeatKind::AutoFit => "AutoFit",
+                    crate::values::GridAutoRepeatKind::AutoFill => "AutoFill",
+                };
+                let _ = write!(
+                    out,
+                    "{p}::AutoRepeat {{ kind: {root}::values::GridAutoRepeatKind::{k}, tracks: "
+                );
+                tracks.emit_const(out, root);
+                out.push_str(" }");
             }
         }
     }

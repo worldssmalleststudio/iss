@@ -215,6 +215,14 @@ impl<'a> ResolveCtx<'a> {
                     ts.as_ref().iter().map(|t| self.grid_track(t)).collect();
                 ResolvedGridTemplate::Tracks(SmallCow::from_vec(resolved))
             }
+            GridTemplateSpec::AutoRepeat { kind, tracks } => {
+                let resolved: Vec<ResolvedGridTrack> =
+                    tracks.as_ref().iter().map(|t| self.grid_track(t)).collect();
+                ResolvedGridTemplate::AutoRepeat {
+                    kind: *kind,
+                    tracks: SmallCow::from_vec(resolved),
+                }
+            }
         }
     }
 
@@ -493,6 +501,54 @@ impl<'a> ResolveCtx<'a> {
                                 offset_y: oy,
                                 blur,
                                 spread,
+                                color,
+                            });
+                        }
+                    }
+                }
+                SmallCopyCow::from_vec(out)
+            }
+        }
+    }
+
+    fn text_shadow_decl<S: Storage>(&self, decl: &BoxShadowDecl<S>) -> BoxShadowList {
+        match decl {
+            BoxShadowDecl::None => BoxShadowList::EMPTY,
+            BoxShadowDecl::Explicit(_) => self.box_shadow_decl(decl),
+            BoxShadowDecl::Slots { slots, .. } => {
+                let mut out = Vec::new();
+                if let Some(preset) = slots.outer_preset {
+                    let ts_preset = match preset {
+                        ShadowPreset::None => crate::TextShadowPreset::None,
+                        ShadowPreset::TwoXs => crate::TextShadowPreset::TwoXs,
+                        ShadowPreset::Xs => crate::TextShadowPreset::Xs,
+                        ShadowPreset::Sm => crate::TextShadowPreset::Sm,
+                        ShadowPreset::Md => crate::TextShadowPreset::Md,
+                        ShadowPreset::Lg => crate::TextShadowPreset::Lg,
+                        ShadowPreset::Xl | ShadowPreset::TwoXl | ShadowPreset::Custom => {
+                            crate::TextShadowPreset::Custom
+                        }
+                    };
+                    if !matches!(
+                        ts_preset,
+                        crate::TextShadowPreset::None | crate::TextShadowPreset::Custom
+                    ) {
+                        let base_color = slots.outer_color.as_ref().and_then(|c| self.color(c));
+                        for &(ox, oy, blur, default_alpha) in ts_preset.layers() {
+                            let color = match base_color {
+                                Some(c) => match slots.outer_alpha {
+                                    Some(a) => c.with_opacity(a),
+                                    None => c,
+                                },
+                                None => IssColor::BLACK
+                                    .with_opacity(slots.outer_alpha.unwrap_or(default_alpha)),
+                            };
+                            out.push(ResolvedBoxShadow {
+                                inset: false,
+                                offset_x: ox,
+                                offset_y: oy,
+                                blur,
+                                spread: 0.0,
                                 color,
                             });
                         }
@@ -1838,6 +1894,11 @@ pub fn compute_data_with_ctx<S: Storage>(
                         .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
                         .underline_offset = *v;
                 }
+                PropValue::TextDecorationSkipInk(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .decoration_skip_ink = *v;
+                }
                 PropValue::TextOverflow(v) => {
                     text_reset
                         .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
@@ -1851,7 +1912,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::TextShadow(v) => {
                     text_reset
                         .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
-                        .text_shadows = ctx.box_shadow_decl(v);
+                        .text_shadows = ctx.text_shadow_decl(v);
                 }
                 PropValue::VerticalAlign(v) => {
                     text_reset

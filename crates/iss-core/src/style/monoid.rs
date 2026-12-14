@@ -392,12 +392,10 @@ pub fn compose_prop_values(
                 PropValue::FontVariantNumeric(crate::FontVariantNumeric(a.0 | b.0))
             }
         }
-        (PropValue::TextDecorationLine(a), PropValue::TextDecorationLine(b)) => {
-            if *b == crate::TextDecorationLine::NONE || *a == crate::TextDecorationLine::NONE {
-                PropValue::TextDecorationLine(*b)
-            } else {
-                PropValue::TextDecorationLine(crate::TextDecorationLine(a.0 | b.0))
-            }
+        (PropValue::TextDecorationLine(_), PropValue::TextDecorationLine(b)) => {
+            // Tailwind CSS v4 `underline` / `overline` / `line-through` / `no-underline` each emit
+            // a complete `text-decoration-line` declaration (standard CSS last-wins replacement).
+            PropValue::TextDecorationLine(*b)
         }
         (PropValue::TouchAction(a), PropValue::TouchAction(b)) => {
             if *b == crate::TouchAction::AUTO
