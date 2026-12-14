@@ -44,7 +44,7 @@ const site = 'https://iss.worldssmalleststudio.com';
     <script is:inline>
       // Pick the look before first paint: ?look=<id>, then the saved look, then the docs'
       // light or dark choice ('starlight-theme'), which maps to Daylight Glass or Roki Midnight.
-      // ?plain=true (or ?minimal=true) swaps the sticker mark for the minimal ink mark.
+      // ?uwu=true swaps the standard [Cat Mark] ISS lockup for the playful bubbly sticker easter egg.
       (function () {
         var LOOKS = { cream: ['light', '#F6F9FC'], roki: ['dark', '#0D0E12'], carbon: ['dark', '#111113'], swiss: ['light', '#FFFFFF'], paper: ['light', '#EEE8DB'] };
         var root = document.documentElement;
@@ -65,8 +65,7 @@ const site = 'https://iss.worldssmalleststudio.com';
         root.style.colorScheme = LOOKS[look][0];
         var meta = document.querySelector('[data-theme-color]');
         if (meta) meta.setAttribute('content', LOOKS[look][1]);
-        var plain = q.get('plain') === 'true' || q.get('minimal') === 'true';
-        if (plain && q.get('uwu') !== 'true') root.dataset.plain = 'true';
+        if (q.get('uwu') === 'true') root.dataset.uwu = 'true';
       })();
     </script>
   </head>

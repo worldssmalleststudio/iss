@@ -34,6 +34,7 @@
 		root.dataset.look = look;
 		root.dataset.theme = theme;
 		root.style.colorScheme = theme;
+		if (params.get('uwu') === 'true') root.dataset.uwu = 'true';
 		return {
 			updatePickers() {
 				document.dispatchEvent(new CustomEvent('iss-look-sync'));

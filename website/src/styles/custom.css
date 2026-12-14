@@ -4,6 +4,35 @@
  * hairline borders, layered low-opacity shadows, Plus Jakarta Sans + Inter, zero cartoon borders.
  */
 
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Medium.otf') format('opentype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-SemiBold.otf') format('opentype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Bold.otf') format('opentype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --sl-font: 'Inter', 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
   --sl-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
@@ -317,33 +346,87 @@ header.header {
   }
 }
 
-.site-title {
-  gap: 0.6rem !important;
-  color: var(--iss-ink) !important;
+html[data-uwu='true'] .when-default,
+html:not([data-uwu='true']) .when-uwu {
+  display: none !important;
 }
-.site-title img {
+
+.site-title {
+  gap: 0.5rem !important;
+  color: var(--iss-ink) !important;
+  transition: transform 160ms var(--iss-ease);
+}
+.site-title:active {
+  transform: scale(0.965);
+}
+
+.site-title .iss-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--iss-ink);
+  line-height: 1;
+  user-select: none;
+}
+.site-title .iss-cat {
+  display: block;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  transition: transform 200ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+.site-title:hover .iss-cat {
+  transform: translateY(-1px) scale(1.04);
+}
+.site-title .iss-cat-head {
+  fill: #fff6ee;
+  stroke: #181a22;
+}
+.site-title .iss-cat-blush {
+  fill: #f5a3ae;
+}
+.site-title .iss-cat-ink {
+  stroke: #181a22;
+}
+:root[data-theme='dark'] .site-title .iss-cat-head {
+  stroke: #fff6ee;
+}
+.site-title .iss-lockup-word {
+  font-family: 'Inter', 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  color: currentColor;
+  transform: translateY(0.06em);
+}
+
+.site-title .docs-brand-sticker {
   width: auto !important;
-  height: 46px !important;
+  height: 44px !important;
   margin-block: -3px;
+  overflow: visible;
   filter:
     drop-shadow(0 1px 1px rgba(15, 23, 42, 0.24))
     drop-shadow(0 4px 10px rgba(15, 23, 42, 0.16))
     contrast(1.04) saturate(1.07);
 }
-:root[data-theme='dark'] .site-title img {
+:root[data-theme='dark'] .site-title .docs-brand-sticker {
   filter:
     drop-shadow(0 0 1px rgba(255, 255, 255, 0.40))
     drop-shadow(0 0 12px rgba(159, 180, 214, 0.22))
     drop-shadow(0 4px 12px rgba(0, 0, 0, 0.62))
     contrast(1.05) saturate(1.08);
 }
-:root[data-look='carbon'] .site-title img {
+:root[data-look='carbon'] .site-title .docs-brand-sticker {
   filter:
     drop-shadow(0 0 1px rgba(255, 255, 255, 0.38))
     drop-shadow(0 0 12px rgba(245, 224, 39, 0.16))
     drop-shadow(0 4px 12px rgba(0, 0, 0, 0.65))
     contrast(1.05) saturate(1.08);
 }
+:root[data-theme='dark'] .iss-sticker-shadow path { stroke: #07090f; }
+:root[data-theme='dark'] .iss-sticker-shadow .c { fill: #07090f; }
 
 .sl-markdown-content h1,
 .sl-markdown-content h2,
@@ -525,7 +608,36 @@ nav.sidebar a:not([aria-current='page']):hover {
 }
 
 @media (max-width: 720px) {
-  :root { --sl-content-pad-x: 1rem; }
+  @font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Medium.otf') format('opentype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-SemiBold.otf') format('opentype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Bold.otf') format('opentype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root { --sl-content-pad-x: 1rem; }
 }
 
 .starlight-aside {

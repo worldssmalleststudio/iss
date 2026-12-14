@@ -18,7 +18,7 @@ const $ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = docume
 const $$ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = document) =>
   Array.from(el.querySelectorAll<T>(sel));
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const plain = () => root.dataset.plain === 'true';
+const uwu = () => root.dataset.uwu === 'true';
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const params = new URLSearchParams(location.search);
 
@@ -201,30 +201,30 @@ function initRadioKeys() {
   });
 }
 
-/* ---------------- ?plain=true ---------------- */
+/* ---------------- ?uwu=true easter egg ---------------- */
 
-function setPlain(on: boolean) {
-  if (on) root.dataset.plain = 'true';
-  else delete root.dataset.plain;
+function setUwu(on: boolean) {
+  if (on) root.dataset.uwu = 'true';
+  else delete root.dataset.uwu;
   const url = new URL(location.href);
   url.searchParams.delete('minimal');
-  url.searchParams.delete('uwu');
-  if (on) url.searchParams.set('plain', 'true');
-  else url.searchParams.delete('plain');
+  url.searchParams.delete('plain');
+  if (on) url.searchParams.set('uwu', 'true');
+  else url.searchParams.delete('uwu');
   history.replaceState(null, '', url);
-  syncPlain();
+  syncUwu();
 }
 
-function syncPlain() {
-  $$<HTMLAnchorElement>('[data-plain-toggle]').forEach((a) => (a.href = plain() ? '/' : '/?plain=true'));
+function syncUwu() {
+  $$<HTMLAnchorElement>('[data-uwu-toggle]').forEach((a) => (a.href = uwu() ? '/' : '/?uwu=true'));
 }
 
-function initPlain() {
-  syncPlain();
-  $$('[data-plain-toggle]').forEach((a) =>
+function initUwu() {
+  syncUwu();
+  $$('[data-uwu-toggle]').forEach((a) =>
     a.addEventListener('click', (e) => {
       e.preventDefault();
-      setPlain(!plain());
+      setUwu(!uwu());
       window.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
     }),
   );
@@ -1188,7 +1188,7 @@ export function boot() {
   initNavScroll();
   initLooks();
   initRadioKeys();
-  initPlain();
+  initUwu();
   initCopy();
   initTokens();
   initBento();

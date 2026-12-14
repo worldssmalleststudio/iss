@@ -43,6 +43,7 @@ export default defineConfig({
       },
       favicon: '/favicon.svg',
       components: {
+        SiteTitle: './src/components/SiteTitle.astro',
         ThemeSelect: './src/components/ThemeToggle.astro',
         ThemeProvider: './src/components/ThemeProvider.astro',
         SocialIcons: './src/components/SocialIcons.astro',

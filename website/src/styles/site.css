@@ -486,12 +486,47 @@ svg {
   white-space: nowrap;
 }
 
-html[data-plain='true'] .when-sticker,
-html:not([data-plain='true']) .when-plain {
+html[data-uwu='true'] .when-default,
+html:not([data-uwu='true']) .when-uwu {
   display: none !important;
 }
 
-/* Marks & sticker */
+/* Official ISS Cat Mark & horizontal [Cat Mark] ISS lockup (clean flat solid fills, zero gradients) */
+.iss-cat {
+  display: block;
+  flex: 0 0 auto;
+}
+.iss-cat-head {
+  fill: #fff6ee;
+  stroke: #181a22;
+}
+.iss-cat-blush {
+  fill: #f5a3ae;
+}
+.iss-cat-ink {
+  stroke: #181a22;
+}
+html[data-theme='dark'] .iss-cat-head {
+  stroke: #fff6ee;
+}
+
+.iss-lockup {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink);
+  line-height: 1;
+  user-select: none;
+}
+.iss-lockup-word {
+  font-family: 'Inter', 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  color: currentColor;
+  transform: translateY(0.06em);
+}
+
+/* Marks & ?uwu=true sticker */
 .mark-tile { fill: #181e2c; }
 .mark-back { fill: #7cc4fa; }
 .mark-front { fill: #ffffff; }
@@ -629,8 +664,20 @@ html[data-theme='dark'] .nav::before {
   text-decoration: none;
   transition: transform 160ms var(--ease-out);
 }
+.brand:hover .brand-lockup .iss-cat { transform: translateY(-1px) scale(1.04); }
 .brand:hover .brand-sticker { transform: translateY(-1px) scale(1.025); }
 .brand:active { transform: scale(0.965); }
+.brand-lockup {
+  gap: 8px;
+}
+.brand-lockup .iss-cat {
+  width: 30px;
+  height: 30px;
+  transition: transform 200ms var(--ease-spring);
+}
+.brand-lockup .iss-lockup-word {
+  font-size: 21px;
+}
 .brand-sticker {
   height: 46px;
   width: auto;
@@ -932,10 +979,15 @@ html[data-theme='dark'] .hero-orbit { opacity: 0.06; }
 .hero-mark {
   position: relative;
   display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  isolation: isolate;
+}
+html[data-uwu='true'] .hero-mark {
   align-items: flex-start;
   gap: 10px;
   margin-bottom: 14px;
-  isolation: isolate;
 }
 .hero-mark::before {
   content: '';
@@ -945,6 +997,20 @@ html[data-theme='dark'] .hero-orbit { opacity: 0.06; }
   border-radius: 999px;
   background: var(--hero-halo);
   pointer-events: none;
+}
+.hero-lockup {
+  gap: clamp(11px, 1.1vw, 14px);
+}
+.hero-lockup .iss-cat {
+  width: clamp(54px, 5vw, 62px);
+  height: clamp(54px, 5vw, 62px);
+  transition: transform 220ms var(--ease-spring);
+}
+.hero-lockup:hover .iss-cat {
+  transform: translateY(-2px) scale(1.03);
+}
+.hero-lockup .iss-lockup-word {
+  font-size: clamp(38px, 3.6vw, 44px);
 }
 .hero-sticker {
   height: clamp(90px, 9.5vw, 118px);
@@ -1007,7 +1073,7 @@ html[data-look='carbon'] .hero-plain {
 }
 
 .ver-pill {
-  margin-top: 8px;
+  margin-top: 3px;
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -1019,6 +1085,9 @@ html[data-look='carbon'] .hero-plain {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--shadow-sm);
+}
+html[data-uwu='true'] .ver-pill {
+  margin-top: 8px;
 }
 
 .display {
@@ -3582,6 +3651,16 @@ html[data-theme='dark'] .ed-pane {
   font-size: 13.5px;
   color: var(--muted);
 }
+.foot-lockup {
+  gap: 6px;
+}
+.foot-lockup .iss-cat {
+  width: 24px;
+  height: 24px;
+}
+.foot-lockup .iss-lockup-word {
+  font-size: 16.5px;
+}
 .foot-sticker { height: 36px; width: auto; }
 .foot-plain { height: 24px; width: auto; }
 
@@ -3626,6 +3705,8 @@ html[data-theme='dark'] .ed-pane {
 }
 
 @media (max-width: 640px) {
+  .brand-lockup .iss-cat { width: 28px; height: 28px; }
+  .brand-lockup .iss-lockup-word { font-size: 19.5px; }
   .brand-sticker { height: 40px; }
   .nav-link span { display: none; }
   .nav-links { gap: 4px; }
