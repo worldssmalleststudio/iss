@@ -1636,8 +1636,9 @@ where
             || (cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
             || (cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0);
 
-        let has_custom_bg =
-            forced_pal.is_none() && !cfg.computed.surface.background_layers.is_empty();
+        let has_custom_bg = forced_pal.is_none()
+            && (!cfg.computed.surface.background_layers.is_empty()
+                || cfg.computed.surface.background_clip != iss_core::BgClip::Border);
         let has_bg_or_inset = has_custom_bg || has_inset_ring_or_shadow;
         let uniform_solid_border =
             Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors);
@@ -2070,6 +2071,7 @@ where
                         cfg.user_pad,
                         eff_radius,
                         bg_color,
+                        cfg.computed.surface.background_clip,
                         quad_shadow,
                         bg_layers,
                         fallback_opacity,

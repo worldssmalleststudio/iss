@@ -155,20 +155,29 @@ pub(crate) fn eval_mask_field(
 
     let ow = origin_rect.width.max(1.0);
     let oh = origin_rect.height.max(1.0);
-    let (raw_tw, raw_th) = match first.size {
-        BgSize::Auto | BgSize::Cover | BgSize::Contain => (ow, oh),
-        BgSize::Custom(dx, dy) => {
-            let tw = match dx {
-                BgSizeDim::Auto => ow,
-                BgSizeDim::Px(px) => px,
-                BgSizeDim::Percent(p) => ow * (p / 100.0),
-            };
-            let th = match dy {
-                BgSizeDim::Auto => oh,
-                BgSizeDim::Px(px) => px,
-                BgSizeDim::Percent(p) => oh * (p / 100.0),
-            };
-            (tw.max(1.0), th.max(1.0))
+    let intrinsic_img_size = match &first.source {
+        PaintImage::Image(src) => crate::backgrounds::load_resolved_image_cached(src)
+            .map(|img| (img.width as f32, img.height as f32)),
+        PaintImage::Gradient(_) => None,
+    };
+    let (raw_tw, raw_th) = if let Some((iw, ih)) = intrinsic_img_size {
+        crate::backgrounds::resolve_bg_image_tile_size(Some(first.size), iw, ih, ow, oh)
+    } else {
+        match first.size {
+            BgSize::Auto | BgSize::Cover | BgSize::Contain => (ow, oh),
+            BgSize::Custom(dx, dy) => {
+                let tw = match dx {
+                    BgSizeDim::Auto => ow,
+                    BgSizeDim::Px(px) => px,
+                    BgSizeDim::Percent(p) => ow * (p / 100.0),
+                };
+                let th = match dy {
+                    BgSizeDim::Auto => oh,
+                    BgSizeDim::Px(px) => px,
+                    BgSizeDim::Percent(p) => oh * (p / 100.0),
+                };
+                (tw.max(1.0), th.max(1.0))
+            }
         }
     };
 
@@ -616,6 +625,62 @@ mod tests {
             field[99 * 20 + 10] < 0.1,
             "bottom edge should fade out, got {}",
             field[99 * 20 + 10]
+        );
+    }
+
+    #[test]
+    fn mask_size_cover_vs_contain_on_svg_image_mask_diverge() {
+        let svg = "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20width='60'%20height='60'%20viewBox='0%200%2060%2060'><circle%20cx='30'%20cy='30'%20r='26'%20fill='white'/></svg>";
+        let cover = iss_core::parse_classes(&format!(
+            "mask-[url('{svg}')] mask-no-repeat mask-center mask-cover"
+        ))
+        .expect("parse mask-cover");
+        let contain = iss_core::parse_classes(&format!(
+            "mask-[url('{svg}')] mask-no-repeat mask-center mask-contain"
+        ))
+        .expect("parse mask-contain");
+        let bounds = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 140.0,
+            height: 70.0,
+        };
+        let mut f_cover = Vec::new();
+        let mut f_contain = Vec::new();
+        eval_mask_field(
+            &cover.compute_default().effects.as_ref().expect("effects").mask,
+            bounds,
+            [0.0; 4],
+            ResolvedCorners::ZERO,
+            Padding::ZERO,
+            0.0,
+            0.0,
+            140,
+            70,
+            1.0,
+            &mut f_cover,
+        );
+        eval_mask_field(
+            &contain.compute_default().effects.as_ref().expect("effects").mask,
+            bounds,
+            [0.0; 4],
+            ResolvedCorners::ZERO,
+            Padding::ZERO,
+            0.0,
+            0.0,
+            140,
+            70,
+            1.0,
+            &mut f_contain,
+        );
+        // Near horizontal edges (x=15, y=35): cover expands the circle to 140x140 (visible),
+        // while contain fits the circle to 70x70 centered (x=35..105, transparent at x=15).
+        let idx = 35 * 140 + 15;
+        assert!(
+            f_cover[idx] > 0.8 && f_contain[idx] < 0.1,
+            "mask-cover ({:.2}) and mask-contain ({:.2}) must diverge on non-square box",
+            f_cover[idx],
+            f_contain[idx]
         );
     }
 }

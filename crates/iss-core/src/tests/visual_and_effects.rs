@@ -886,3 +886,13 @@ use crate::*;
         assert_eq!(mixed_active.get_skew_x(), Some(12.0));
         assert!((mixed_active.compute_default().layout.zoom - 0.75).abs() < 0.002);
     }
+
+    #[test]
+    fn solid_bg_clip_padding_and_content_preserved_in_computed_surface() {
+        let b = parse_classes("bg-sky-600 bg-clip-border").unwrap().compute_default();
+        let p = parse_classes("bg-sky-600 bg-clip-padding").unwrap().compute_default();
+        let c = parse_classes("bg-sky-600 bg-clip-content").unwrap().compute_default();
+        assert_eq!(b.surface.background_clip, BgClip::Border);
+        assert_eq!(p.surface.background_clip, BgClip::Padding);
+        assert_eq!(c.surface.background_clip, BgClip::Content);
+    }

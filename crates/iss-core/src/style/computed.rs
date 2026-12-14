@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::color::IssColor;
 use crate::storage::{CowStr, SmallCopyCow};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility,
+    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility, BgClip,
     BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
     CaptionSide, Clear, ColorScheme, Columns, ContainerType, Corners, Display, FieldSizing,
     FlexDirection, FlexWrap, Float, ForcedColorAdjust, GridAutoFlow, GridLine, Isolation,
@@ -288,6 +288,7 @@ impl Default for ComputedLayout {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedSurface {
     pub background_color: Option<IssColor>,
+    pub background_clip: BgClip,
     pub background_layers: BackgroundStack,
     pub border_widths: Sides<f32>,
     pub border_colors: Sides<IssColor>,
@@ -311,6 +312,7 @@ impl ComputedSurface {
     pub fn initial(current_color: IssColor) -> Self {
         Self {
             background_color: None,
+            background_clip: BgClip::Border,
             background_layers: BackgroundStack::EMPTY,
             border_widths: Sides::splat(0.0),
             border_colors: Sides::splat(current_color),

@@ -10,7 +10,7 @@ pub(crate) use color_interp::{gpu_interp_code, prepare_gpu_stop_color};
 pub(crate) use color_interp::{
     eval_concrete_gradient_at, lerp_color_css4, sample_bg_gradient_color,
 };
-pub(crate) use url_image::{load_resolved_image_cached, CachedUrlImage};
+pub(crate) use url_image::{load_resolved_image_cached, resolve_bg_image_tile_size, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
 
@@ -216,6 +216,7 @@ pub(crate) fn draw_background<Renderer>(
     user_pad: Padding,
     eff_radius: ResolvedCorners,
     bg_color: Option<Color>,
+    bg_clip: BgClip,
     shadow: Shadow,
     layers: &BackgroundStack,
     opacity: f32,
@@ -224,7 +225,7 @@ pub(crate) fn draw_background<Renderer>(
 {
     let has_shadow = shadow.color.a > 0.0;
     let first = layers.get(0);
-    let clip_mode = first.map_or(BgClip::Border, |l| l.clip);
+    let clip_mode = first.map_or(bg_clip, |l| l.clip);
     let blend_mode = first
         .map(|l| l.blend)
         .filter(|&m| m != BgBlendMode::Normal);

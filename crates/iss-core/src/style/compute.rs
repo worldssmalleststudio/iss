@@ -1524,7 +1524,19 @@ pub fn compute_data_with_ctx<S: Storage>(
 
                 // === Band 2: Paint (Surface) ===
                 PropValue::BackgroundColor(v) => surface.background_color = ctx.color(v),
-                PropValue::BackgroundImage(v) => surface.background_layers = ctx.bg_image_decl(v),
+                PropValue::BackgroundImage(v) => {
+                    surface.background_clip = match v {
+                        BgImageDecl::None => BgClip::Border,
+                        BgImageDecl::Explicit(layers) => layers
+                            .as_ref()
+                            .first()
+                            .map_or(BgClip::Border, |l| l.clip),
+                        BgImageDecl::Slots { slots, .. } => {
+                            slots.clip.unwrap_or(BgClip::Border)
+                        }
+                    };
+                    surface.background_layers = ctx.bg_image_decl(v);
+                }
                 PropValue::BorderTopWidth(v) => surface.border_widths.top = ctx.length_px(v).max(0.0),
                 PropValue::BorderRightWidth(v) => {
                     surface.border_widths.right = ctx.length_px(v).max(0.0);
