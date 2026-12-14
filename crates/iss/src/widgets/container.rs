@@ -1434,13 +1434,17 @@ pub(crate) fn build_iss_box_config_and_inner(
     });
     let cold_bg = style.cold_bg().copied();
     let cold_effects = crate::effects::hydrate_arbitrary_mask_image(style, style.cold_effects().copied());
-    let cold_filters = crate::filters::hydrate_arbitrary_filters(style, style.cold_filters().copied());
+    let cold_filters = style.cold_filters().copied();
     let cold_transforms = style.cold_transforms().copied();
     let transform_arbitrary = style.transform_arbitrary().map(str::to_owned);
     let opacity = style.opacity().unwrap_or(1.0);
     let raw_bg = style.bg().map(to_iced_color);
     let bg_is_current = raw_bg.is_none() && style.bg_color_keyword().is_some();
     let raw_text_color = style.text_color().map(to_iced_color);
+    let filter_chain =
+        crate::filters::resolve_filter_chain(style, false, raw_text_color.unwrap_or(Color::BLACK));
+    let backdrop_filter_chain =
+        crate::filters::resolve_filter_chain(style, true, raw_text_color.unwrap_or(Color::BLACK));
     let raw_shadow = style
         .shadow()
         .map(|sh| to_iced_shadow(sh, None))
@@ -1449,9 +1453,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         .as_ref()
         .and_then(ColdEffects::mix_blend_mode)
         .is_some_and(|m| m != MixBlendMode::Normal);
-    let has_backdrop_filter = cold_filters
-        .as_ref()
-        .is_some_and(ColdFilters::has_active_backdrop_filter);
+    let has_backdrop_filter = !backdrop_filter_chain.is_empty();
     let margin = style.resolved_margin();
     IssBoxConfig {
         width,
@@ -1476,6 +1478,8 @@ pub(crate) fn build_iss_box_config_and_inner(
         cold_bg,
         cold_effects,
         cold_filters,
+        filter_chain,
+        backdrop_filter_chain,
         cold_transforms,
         shadow_preset: style.shadow(),
         opacity,

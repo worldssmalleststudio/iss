@@ -893,26 +893,28 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 /// rounded-rect SDF clip, optional `R8Unorm` mask, and `opacity` / `backdrop-opacity`
 /// (strictly 2 bind groups).
 ///
-/// Bind groups:
-/// - `@group(0) @binding(0)`: `ColorFilterUniforms` (128 bytes, 16-byte aligned)
+/// Bind groups (strictly `<= 2`, default `wgpu::Features::empty()`):
+/// - `@group(0) @binding(0)`: `ColorFilterUniforms` (208 bytes, 16-byte aligned)
 /// - `@group(0) @binding(1)`: linear `sampler`
 /// - `@group(1) @binding(0)`: `u_src` (`texture_2d<f32>`, source or blurred RGBA8)
 /// - `@group(1) @binding(1)`: `u_mask` (`texture_2d<f32>`, pooled `R8Unorm` mask or 1x1 white)
 pub const COLOR_FILTER_WGSL: &str = r#"
 struct ColorFilterUniforms {
-    // Pre-folded 3x3 sRGB color matrix rows + additive offsets (w)
-    row0: vec4<f32>,
-    row1: vec4<f32>,
-    row2: vec4<f32>,
+    // Up to 8 ordered ColorFilterOp instructions: (opcode, p0, p1, p2)
+    // opcode: 1=Brightness(v), 2=Contrast(v), 3=Grayscale(v), 4=HueRotate(cos, sin),
+    //         5=Invert(v), 6=Opacity(v), 7=Saturate(v), 8=Sepia(v)
+    // Legacy matrix fallback: op_count >= 900.0 interprets ops[0..3] as 3x3+offset rows.
+    ops: array<vec4<f32>, 8>,
     // (u_min, v_min, u_max, v_max) active crop sub-rect inside bucketed source texture
     uv_rect: vec4<f32>,
-    // (tl, tr, br, bl) corner radii in physical pixels
+    // (tl, tr, br, bl) corner radii in physical pixels, or analytical circle/ellipse SDF params
     border_radius: vec4<f32>,
-    // (phys_w, phys_h, opacity, color_opacity)
+    // (phys_w, phys_h, opacity, op_count)
     phys_size_opacity: vec4<f32>,
     // (src_is_srgb, target_is_srgb, has_mask, mask_u_max)
     flags: vec4<f32>,
-    // (mask_v_max, 0.0, 0.0, 0.0)
+    // (mask_v_max, sdf_kind, color_opacity_legacy, 0.0)
+    // sdf_kind: 0=rounded_rect, 1=circle(cx,cy,r), 2=ellipse(cx,cy,rx,ry)
     mask_extra: vec4<f32>,
 }
 
@@ -999,100 +1001,126 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let straight_in = clamp(src_raw.rgb / max(a0, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0));
     let cs = select(straight_in, lin_to_srgb(straight_in), params.flags.x >= 0.5);
     var out_srgb = cs;
-    if (params.mask_extra.y >= 0.5) {
-        let br = params.row0.x;
-        if (abs(br - 1.0) > 1e-4) {
-            out_srgb = clamp(out_srgb * br, vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-        let co = params.row0.y;
-        if (abs(co - 1.0) > 1e-4) {
-            out_srgb = clamp(
-                out_srgb * co + vec3<f32>(0.5 * (1.0 - co)),
-                vec3<f32>(0.0),
-                vec3<f32>(1.0),
-            );
-        }
-        let g = params.row0.z;
-        if (g > 1e-4) {
-            let s = 1.0 - clamp(g, 0.0, 1.0);
-            let r = (0.2126 + 0.7874 * s) * out_srgb.r
-                + (0.7152 - 0.7152 * s) * out_srgb.g
-                + (0.0722 - 0.0722 * s) * out_srgb.b;
-            let gg = (0.2126 - 0.2126 * s) * out_srgb.r
-                + (0.7152 + 0.2848 * s) * out_srgb.g
-                + (0.0722 - 0.0722 * s) * out_srgb.b;
-            let b = (0.2126 - 0.2126 * s) * out_srgb.r
-                + (0.7152 - 0.7152 * s) * out_srgb.g
-                + (0.0722 + 0.9278 * s) * out_srgb.b;
-            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-        if (params.row2.x >= 0.5) {
-            let hc = params.row1.z;
-            let hs = params.row1.w;
-            let r = (0.213 + 0.787 * hc - 0.213 * hs) * out_srgb.r
-                + (0.715 - 0.715 * hc - 0.715 * hs) * out_srgb.g
-                + (0.072 - 0.072 * hc + 0.928 * hs) * out_srgb.b;
-            let gg = (0.213 - 0.213 * hc + 0.143 * hs) * out_srgb.r
-                + (0.715 + 0.285 * hc + 0.140 * hs) * out_srgb.g
-                + (0.072 - 0.072 * hc - 0.283 * hs) * out_srgb.b;
-            let b = (0.213 - 0.213 * hc - 0.787 * hs) * out_srgb.r
-                + (0.715 - 0.715 * hc + 0.715 * hs) * out_srgb.g
-                + (0.072 + 0.928 * hc + 0.072 * hs) * out_srgb.b;
-            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-        let inv = params.row0.w;
-        if (inv > 1e-4) {
-            let k = 1.0 - 2.0 * inv;
-            out_srgb = clamp(out_srgb * k + vec3<f32>(inv), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-        let sat = params.row1.x;
-        if (abs(sat - 1.0) > 1e-4) {
-            let s = max(sat, 0.0);
-            let r = (0.213 + 0.787 * s) * out_srgb.r
-                + (0.715 - 0.715 * s) * out_srgb.g
-                + (0.072 - 0.072 * s) * out_srgb.b;
-            let gg = (0.213 - 0.213 * s) * out_srgb.r
-                + (0.715 + 0.285 * s) * out_srgb.g
-                + (0.072 - 0.072 * s) * out_srgb.b;
-            let b = (0.213 - 0.213 * s) * out_srgb.r
-                + (0.715 - 0.715 * s) * out_srgb.g
-                + (0.072 + 0.928 * s) * out_srgb.b;
-            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-        let sep = params.row1.y;
-        if (sep > 1e-4) {
-            let s = 1.0 - clamp(sep, 0.0, 1.0);
-            let r = (0.393 + 0.607 * s) * out_srgb.r
-                + (0.769 - 0.769 * s) * out_srgb.g
-                + (0.189 - 0.189 * s) * out_srgb.b;
-            let gg = (0.349 - 0.349 * s) * out_srgb.r
-                + (0.686 + 0.314 * s) * out_srgb.g
-                + (0.168 - 0.168 * s) * out_srgb.b;
-            let b = (0.272 - 0.272 * s) * out_srgb.r
-                + (0.534 - 0.534 * s) * out_srgb.g
-                + (0.131 + 0.869 * s) * out_srgb.b;
-            out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-    } else {
+    var op_alpha_mul = params.mask_extra.z;
+    let op_count_f = params.phys_size_opacity.w;
+    if (op_count_f >= 900.0) {
         out_srgb = clamp(
             vec3<f32>(
-                dot(params.row0.xyz, cs) + params.row0.w,
-                dot(params.row1.xyz, cs) + params.row1.w,
-                dot(params.row2.xyz, cs) + params.row2.w,
+                dot(params.ops[0].xyz, cs) + params.ops[0].w,
+                dot(params.ops[1].xyz, cs) + params.ops[1].w,
+                dot(params.ops[2].xyz, cs) + params.ops[2].w,
             ),
             vec3<f32>(0.0),
             vec3<f32>(1.0),
         );
+    } else {
+        let count = min(u32(round(max(op_count_f, 0.0))), 8u);
+        for (var i = 0u; i < count; i = i + 1u) {
+            let op = params.ops[i];
+            let code = i32(round(op.x));
+            if (code == 1) {
+                // Brightness(v)
+                out_srgb = clamp(out_srgb * max(op.y, 0.0), vec3<f32>(0.0), vec3<f32>(1.0));
+            } else if (code == 2) {
+                // Contrast(v)
+                let co = max(op.y, 0.0);
+                out_srgb = clamp(
+                    out_srgb * co + vec3<f32>(0.5 * (1.0 - co)),
+                    vec3<f32>(0.0),
+                    vec3<f32>(1.0),
+                );
+            } else if (code == 3) {
+                // Grayscale(v)
+                let s = 1.0 - clamp(op.y, 0.0, 1.0);
+                let r = (0.2126 + 0.7874 * s) * out_srgb.r
+                    + (0.7152 - 0.7152 * s) * out_srgb.g
+                    + (0.0722 - 0.0722 * s) * out_srgb.b;
+                let gg = (0.2126 - 0.2126 * s) * out_srgb.r
+                    + (0.7152 + 0.2848 * s) * out_srgb.g
+                    + (0.0722 - 0.0722 * s) * out_srgb.b;
+                let b = (0.2126 - 0.2126 * s) * out_srgb.r
+                    + (0.7152 - 0.7152 * s) * out_srgb.g
+                    + (0.0722 + 0.9278 * s) * out_srgb.b;
+                out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+            } else if (code == 4) {
+                // HueRotate(cos, sin)
+                let hc = op.y;
+                let hs = op.z;
+                let r = (0.213 + 0.787 * hc - 0.213 * hs) * out_srgb.r
+                    + (0.715 - 0.715 * hc - 0.715 * hs) * out_srgb.g
+                    + (0.072 - 0.072 * hc + 0.928 * hs) * out_srgb.b;
+                let gg = (0.213 - 0.213 * hc + 0.143 * hs) * out_srgb.r
+                    + (0.715 + 0.285 * hc + 0.140 * hs) * out_srgb.g
+                    + (0.072 - 0.072 * hc - 0.283 * hs) * out_srgb.b;
+                let b = (0.213 - 0.213 * hc - 0.787 * hs) * out_srgb.r
+                    + (0.715 - 0.715 * hc + 0.715 * hs) * out_srgb.g
+                    + (0.072 + 0.928 * hc + 0.072 * hs) * out_srgb.b;
+                out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+            } else if (code == 5) {
+                // Invert(v)
+                let inv = clamp(op.y, 0.0, 1.0);
+                let k = 1.0 - 2.0 * inv;
+                out_srgb = clamp(out_srgb * k + vec3<f32>(inv), vec3<f32>(0.0), vec3<f32>(1.0));
+            } else if (code == 6) {
+                // Opacity(v)
+                op_alpha_mul = op_alpha_mul * clamp(op.y, 0.0, 1.0);
+            } else if (code == 7) {
+                // Saturate(v)
+                let s = max(op.y, 0.0);
+                let r = (0.213 + 0.787 * s) * out_srgb.r
+                    + (0.715 - 0.715 * s) * out_srgb.g
+                    + (0.072 - 0.072 * s) * out_srgb.b;
+                let gg = (0.213 - 0.213 * s) * out_srgb.r
+                    + (0.715 + 0.285 * s) * out_srgb.g
+                    + (0.072 - 0.072 * s) * out_srgb.b;
+                let b = (0.213 - 0.213 * s) * out_srgb.r
+                    + (0.715 - 0.715 * s) * out_srgb.g
+                    + (0.072 + 0.928 * s) * out_srgb.b;
+                out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+            } else if (code == 8) {
+                // Sepia(v)
+                let s = 1.0 - clamp(op.y, 0.0, 1.0);
+                let r = (0.393 + 0.607 * s) * out_srgb.r
+                    + (0.769 - 0.769 * s) * out_srgb.g
+                    + (0.189 - 0.189 * s) * out_srgb.b;
+                let gg = (0.349 - 0.349 * s) * out_srgb.r
+                    + (0.686 + 0.314 * s) * out_srgb.g
+                    + (0.168 - 0.168 * s) * out_srgb.b;
+                let b = (0.272 - 0.272 * s) * out_srgb.r
+                    + (0.534 - 0.534 * s) * out_srgb.g
+                    + (0.131 + 0.869 * s) * out_srgb.b;
+                out_srgb = clamp(vec3<f32>(r, gg, b), vec3<f32>(0.0), vec3<f32>(1.0));
+            }
+        }
     }
     let out_rgb = select(out_srgb, srgb_to_lin(out_srgb), params.flags.y >= 0.5);
 
     var cov = 1.0;
-    let radii = params.border_radius;
-    if (max(max(radii.x, radii.y), max(radii.z, radii.w)) > 0.05) {
-        let half_size = max(params.phys_size_opacity.xy * 0.5, vec2<f32>(0.5, 0.5));
-        let local_p = (input.uv - vec2<f32>(0.5, 0.5)) * params.phys_size_opacity.xy;
-        let dist = rounded_rect_sdf(local_p, half_size, radii);
+    let sdf_kind = i32(round(params.mask_extra.y));
+    if (sdf_kind == 1) {
+        // Analytical Circle SDF: border_radius = (cx, cy, r, 0) in physical px
+        let px_p = input.uv * params.phys_size_opacity.xy;
+        let dist = length(px_p - params.border_radius.xy) - params.border_radius.z;
         cov = clamp(0.5 - dist, 0.0, 1.0);
+    } else if (sdf_kind == 2) {
+        // Analytical Ellipse SDF: border_radius = (cx, cy, rx, ry) in physical px
+        let px_p = input.uv * params.phys_size_opacity.xy;
+        let rx = max(params.border_radius.z, 1e-4);
+        let ry = max(params.border_radius.w, 1e-4);
+        let d = px_p - params.border_radius.xy;
+        let q = vec2<f32>(d.x / rx, d.y / ry);
+        let k0 = length(q);
+        let k1 = length(vec2<f32>(q.x / rx, q.y / ry));
+        let dist = select(-min(rx, ry), k0 * (k0 - 1.0) / max(k1, 1e-6), k0 > 1e-6);
+        cov = clamp(0.5 - dist, 0.0, 1.0);
+    } else {
+        let radii = params.border_radius;
+        if (max(max(radii.x, radii.y), max(radii.z, radii.w)) > 0.05) {
+            let half_size = max(params.phys_size_opacity.xy * 0.5, vec2<f32>(0.5, 0.5));
+            let local_p = (input.uv - vec2<f32>(0.5, 0.5)) * params.phys_size_opacity.xy;
+            let dist = rounded_rect_sdf(local_p, half_size, radii);
+            cov = clamp(0.5 - dist, 0.0, 1.0);
+        }
     }
 
     var mask_a = 1.0;
@@ -1106,7 +1134,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let out_a = clamp(
-        a0 * params.phys_size_opacity.z * params.phys_size_opacity.w * cov * mask_a,
+        a0 * params.phys_size_opacity.z * op_alpha_mul * cov * mask_a,
         0.0,
         1.0,
     );
@@ -1490,15 +1518,15 @@ impl GaussianBlurUniforms {
     }
 }
 
-/// 128-byte WGSL uniform block matching `struct ColorFilterUniforms` in [`COLOR_FILTER_WGSL`].
+/// 208-byte WGSL uniform block matching `struct ColorFilterUniforms` in [`COLOR_FILTER_WGSL`].
 ///
-/// Layout (strictly 16-byte aligned, `8 * 16 = 128 B`, zero implicit padding):
-/// - `0..48`:   `row0`, `row1`, `row2` (`[m0, m1, m2, offset]`)
-/// - `48..64`:  `uv_rect` (`[u_min, v_min, u_max, v_max]`)
-/// - `64..80`:  `border_radius` (`[tl, tr, br, bl]` in physical pixels)
-/// - `80..96`:  `phys_size_opacity` (`[phys_w, phys_h, opacity, color_opacity]`)
-/// - `96..112`: `flags` (`[src_is_srgb, target_is_srgb, has_mask, mask_u_max]`)
-/// - `112..128`: `mask_extra` (`[mask_v_max, 0, 0, 0]`)
+/// Layout (strictly 16-byte aligned, `13 * 16 = 208 B`, zero implicit padding):
+/// - `0..128`:   `ops: [[f32; 4]; 8]` (up to 8 ordered `ColorFilterOp` opcodes)
+/// - `128..144`: `uv_rect` (`[u_min, v_min, u_max, v_max]`)
+/// - `144..160`: `border_radius` (`[tl, tr, br, bl]` in physical px or circle/ellipse params)
+/// - `160..176`: `phys_size_opacity` (`[phys_w, phys_h, opacity, op_count]`)
+/// - `176..192`: `flags` (`[src_is_srgb, target_is_srgb, has_mask, mask_u_max]`)
+/// - `192..208`: `mask_extra` (`[mask_v_max, sdf_kind, color_opacity_legacy, 0]`)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorFilterUniforms {
     pub color_matrix: [f32; 12],
@@ -1514,8 +1542,8 @@ pub struct ColorFilterUniforms {
 }
 
 impl ColorFilterUniforms {
-    /// Exact byte size in WGSL `var<uniform>` layout (`8 * 16 = 128 B`).
-    pub const BYTE_SIZE: usize = 128;
+    /// Exact byte size in WGSL `var<uniform>` layout (`13 * 16 = 208 B`).
+    pub const BYTE_SIZE: usize = 208;
 
     /// Identity sRGB 3x3 + zero-offset matrix (`[1,0,0,0, 0,1,0,0, 0,0,1,0]`).
     pub const IDENTITY_MATRIX: [f32; 12] = [
@@ -1524,57 +1552,170 @@ impl ColorFilterUniforms {
         0.0, 0.0, 1.0, 0.0,
     ];
 
+    /// Encodes up to 8 ordered [`iss_core::values::ColorFilterOp`] instructions into `[[f32; 4]; 8]`.
+    #[inline]
+    pub fn pack_ordered_ops(ops: &[iss_core::values::ColorFilterOp]) -> ([[f32; 4]; 8], u32) {
+        use iss_core::values::ColorFilterOp;
+        let mut out = [[0.0f32; 4]; 8];
+        let mut count = 0usize;
+        for &op in ops.iter().take(8) {
+            out[count] = match op {
+                ColorFilterOp::Brightness(v) => [1.0, v, 0.0, 0.0],
+                ColorFilterOp::Contrast(v) => [2.0, v, 0.0, 0.0],
+                ColorFilterOp::Grayscale(v) => [3.0, v, 0.0, 0.0],
+                ColorFilterOp::HueRotateDeg(d) => {
+                    let rad = d.to_radians();
+                    [4.0, rad.cos(), rad.sin(), 0.0]
+                }
+                ColorFilterOp::Invert(v) => [5.0, v, 0.0, 0.0],
+                ColorFilterOp::Opacity(v) => [6.0, v, 0.0, 0.0],
+                ColorFilterOp::Saturate(v) => [7.0, v, 0.0, 0.0],
+                ColorFilterOp::Sepia(v) => [8.0, v, 0.0, 0.0],
+            };
+            count += 1;
+        }
+        (out, count as u32)
+    }
+
+    /// Packs ordered color filter ops and optional analytical SDF clip into 208-byte WGSL uniform bytes.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn pack_ordered_bytes(
+        ops: &[iss_core::values::ColorFilterOp],
+        uv_rect: [f32; 4],
+        border_radius: [f32; 4],
+        phys_size: [f32; 2],
+        opacity: f32,
+        src_is_srgb: bool,
+        target_is_srgb: bool,
+        has_mask: bool,
+        mask_uv_max: [f32; 2],
+        sdf_kind: u8,
+    ) -> [u8; Self::BYTE_SIZE] {
+        let (packed_ops, op_count) = Self::pack_ordered_ops(ops);
+        Self::serialize_raw(
+            packed_ops,
+            op_count as f32,
+            uv_rect,
+            border_radius,
+            phys_size,
+            opacity,
+            1.0,
+            src_is_srgb,
+            target_is_srgb,
+            has_mask,
+            mask_uv_max,
+            sdf_kind as f32,
+        )
+    }
+
     /// Packs this uniform block into little-endian bytes with zero `unsafe`.
     #[inline]
     pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
         self.to_bytes_with_mode(false)
     }
 
-    /// Packs this uniform block with an explicit staged-clamping flag (`staged = true` interprets
-    /// `color_matrix` as packed W3C Filter Effects Level 1 per-stage parameters clamped to `[0, 1]`
-    /// after each stage).
+    /// Packs this uniform block (supports both legacy 3x3 matrix and staged parameter packing).
     #[inline]
     pub fn to_bytes_with_mode(&self, staged: bool) -> [u8; Self::BYTE_SIZE] {
         let m = self.color_matrix;
-        let words: [f32; 32] = [
-            m[0],
-            m[1],
-            m[2],
-            m[3],
-            m[4],
-            m[5],
-            m[6],
-            m[7],
-            m[8],
-            m[9],
-            m[10],
-            m[11],
-            self.uv_rect[0],
-            self.uv_rect[1],
-            self.uv_rect[2],
-            self.uv_rect[3],
-            self.border_radius[0],
-            self.border_radius[1],
-            self.border_radius[2],
-            self.border_radius[3],
-            self.phys_size[0],
-            self.phys_size[1],
+        if staged {
+            let mut ops = Vec::with_capacity(7);
+            if (m[0] - 1.0).abs() > 1e-4 {
+                ops.push(iss_core::values::ColorFilterOp::Brightness(m[0]));
+            }
+            if (m[1] - 1.0).abs() > 1e-4 {
+                ops.push(iss_core::values::ColorFilterOp::Contrast(m[1]));
+            }
+            if m[2] > 1e-4 {
+                ops.push(iss_core::values::ColorFilterOp::Grayscale(m[2]));
+            }
+            if m[8] >= 0.5 {
+                let rad = m[7].atan2(m[6]);
+                ops.push(iss_core::values::ColorFilterOp::HueRotateDeg(rad.to_degrees()));
+            }
+            if m[3] > 1e-4 {
+                ops.push(iss_core::values::ColorFilterOp::Invert(m[3]));
+            }
+            if (m[4] - 1.0).abs() > 1e-4 {
+                ops.push(iss_core::values::ColorFilterOp::Saturate(m[4]));
+            }
+            if m[5] > 1e-4 {
+                ops.push(iss_core::values::ColorFilterOp::Sepia(m[5]));
+            }
+            let (packed_ops, op_count) = Self::pack_ordered_ops(&ops);
+            return Self::serialize_raw(
+                packed_ops,
+                op_count as f32,
+                self.uv_rect,
+                self.border_radius,
+                self.phys_size,
+                self.opacity,
+                self.color_opacity,
+                self.src_is_srgb,
+                self.target_is_srgb,
+                self.has_mask,
+                self.mask_uv_max,
+                0.0,
+            );
+        }
+        let mut ops = [[0.0f32; 4]; 8];
+        ops[0] = [m[0], m[1], m[2], m[3]];
+        ops[1] = [m[4], m[5], m[6], m[7]];
+        ops[2] = [m[8], m[9], m[10], m[11]];
+        Self::serialize_raw(
+            ops,
+            999.0,
+            self.uv_rect,
+            self.border_radius,
+            self.phys_size,
             self.opacity,
             self.color_opacity,
-            if self.src_is_srgb { 1.0 } else { 0.0 },
-            if self.target_is_srgb { 1.0 } else { 0.0 },
-            if self.has_mask { 1.0 } else { 0.0 },
-            self.mask_uv_max[0],
-            self.mask_uv_max[1],
-            if staged { 1.0 } else { 0.0 },
+            self.src_is_srgb,
+            self.target_is_srgb,
+            self.has_mask,
+            self.mask_uv_max,
             0.0,
-            0.0,
-        ];
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn serialize_raw(
+        ops: [[f32; 4]; 8],
+        op_count_f: f32,
+        uv_rect: [f32; 4],
+        border_radius: [f32; 4],
+        phys_size: [f32; 2],
+        opacity: f32,
+        color_opacity_legacy: f32,
+        src_is_srgb: bool,
+        target_is_srgb: bool,
+        has_mask: bool,
+        mask_uv_max: [f32; 2],
+        sdf_kind: f32,
+    ) -> [u8; Self::BYTE_SIZE] {
         let mut out = [0u8; Self::BYTE_SIZE];
-        for (i, w) in words.into_iter().enumerate() {
-            let base = i * 4;
-            out[base..base + 4].copy_from_slice(&w.to_le_bytes());
+        let mut off = 0usize;
+        let mut push_vec4 = |v: [f32; 4]| {
+            for f in v {
+                out[off..off + 4].copy_from_slice(&f.to_le_bytes());
+                off += 4;
+            }
+        };
+        for row in ops {
+            push_vec4(row);
         }
+        push_vec4(uv_rect);
+        push_vec4(border_radius);
+        push_vec4([phys_size[0], phys_size[1], opacity, op_count_f]);
+        push_vec4([
+            if src_is_srgb { 1.0 } else { 0.0 },
+            if target_is_srgb { 1.0 } else { 0.0 },
+            if has_mask { 1.0 } else { 0.0 },
+            mask_uv_max[0],
+        ]);
+        push_vec4([mask_uv_max[1], sdf_kind, color_opacity_legacy, 0.0]);
         out
     }
 }

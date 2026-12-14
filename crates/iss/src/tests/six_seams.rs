@@ -18,7 +18,7 @@ use crate::animations::{
     eval_custom_animation_frame, interpolate_styles, transition_total_ms,
 };
 use crate::effects::hydrate_arbitrary_mask_image;
-use crate::filters::hydrate_arbitrary_filters;
+use crate::filters::resolve_filter_chain;
 use crate::interactivity::{
     eval_scrollable_style, resolve_accent_color_from_style, resolve_caret_color_from_style,
     resolve_effective_will_change,
@@ -124,16 +124,27 @@ fn seam5_all_ten_text_str_slots_have_live_runtime_effect() {
     );
     assert!(sb_style.vertical_rail.background.is_some());
 
-    // 2 & 3. filter_arbitrary & backdrop_filter_arbitrary (with live `var(--*)` resolution)
+    // 2 & 3. filter_arbitrary & backdrop_filter_arbitrary (ordered FilterChain + live `var(--*)`)
     let flt = parse_classes("filter-[blur(var(--my-blur))_saturate(150%)_brightness(110%)] backdrop-filter-[blur(var(--my-backdrop-blur))_saturate(165%)]").unwrap();
     assert!(flt.as_style_ref().filter_arbitrary().is_some());
     assert!(flt.as_style_ref().backdrop_filter_arbitrary().is_some());
-    let eff = hydrate_arbitrary_filters(&flt.as_style_ref(), None).expect("filters hydrated");
-    assert_eq!(eff.blur(), Some(8.0));
-    assert!((eff.saturate().unwrap_or(0.0) - 1.5).abs() < 0.01);
-    assert!((eff.brightness().unwrap_or(0.0) - 1.1).abs() < 0.01);
-    assert_eq!(eff.backdrop_blur(), Some(14.0));
-    assert!((eff.backdrop_saturate().unwrap_or(0.0) - 1.65).abs() < 0.01);
+    let f_chain = resolve_filter_chain(&flt.as_style_ref(), false, Color::BLACK);
+    assert_eq!(
+        f_chain.as_slice(),
+        &[
+            iss_core::values::FilterOp::Blur(8.0),
+            iss_core::values::FilterOp::Saturate(1.5),
+            iss_core::values::FilterOp::Brightness(1.1),
+        ]
+    );
+    let bf_chain = resolve_filter_chain(&flt.as_style_ref(), true, Color::BLACK);
+    assert_eq!(
+        bf_chain.as_slice(),
+        &[
+            iss_core::values::FilterOp::Blur(14.0),
+            iss_core::values::FilterOp::Saturate(1.65),
+        ]
+    );
 
     // 4. mask_arbitrary_image
     let msk = parse_classes("mask-[linear-gradient(90deg,transparent_0%,#000_20%)]").unwrap();

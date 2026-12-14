@@ -870,6 +870,8 @@ where
         cold_bg: None,
         cold_effects: None,
         cold_filters: style.cold_filters().copied(),
+        filter_chain: crate::filters::resolve_filter_chain(&style, false, Color::BLACK),
+        backdrop_filter_chain: crate::filters::resolve_filter_chain(&style, true, Color::BLACK),
         cold_transforms: style.cold_transforms().copied(),
         shadow_preset: None,
         opacity: 1.0,
@@ -941,9 +943,8 @@ where
             z_explicit,
             isolated: false,
             has_mix_blend: false,
-            has_backdrop_filter: style
-                .cold_filters()
-                .is_some_and(ColdFilters::has_active_backdrop_filter),
+            has_backdrop_filter: !crate::filters::resolve_filter_chain(&style, true, Color::BLACK)
+                .is_empty(),
             opaque_surface: false,
             is_clipped: false,
             has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),

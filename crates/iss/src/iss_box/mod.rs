@@ -221,7 +221,10 @@ impl IssItemMeta {
             .is_some_and(|m| m != iss_core::MixBlendMode::Normal);
         let has_backdrop_filter = style
             .cold_filters()
-            .is_some_and(ColdFilters::has_active_backdrop_filter);
+            .is_some_and(ColdFilters::has_active_backdrop_filter)
+            || style
+                .backdrop_filter_arbitrary()
+                .is_some_and(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("none"));
         let opacity = style.opacity().unwrap_or(1.0);
         let raw_bg = style.bg().map(crate::to_iced_color);
         let margin = style.resolved_margin();
@@ -1124,6 +1127,8 @@ pub(crate) struct IssBoxConfig {
     pub(crate) cold_bg: Option<ColdBackground>,
     pub(crate) cold_effects: Option<ColdEffects>,
     pub(crate) cold_filters: Option<ColdFilters>,
+    pub(crate) filter_chain: iss_core::values::FilterChain,
+    pub(crate) backdrop_filter_chain: iss_core::values::FilterChain,
     pub(crate) cold_transforms: Option<ColdTransforms>,
     pub(crate) shadow_preset: Option<ShadowPreset>,
     pub(crate) opacity: f32,

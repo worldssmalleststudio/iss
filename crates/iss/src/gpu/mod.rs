@@ -441,12 +441,12 @@ pub fn draw_gpu_filter_chain<Renderer: 'static>(
     )
 }
 
-/// Enqueues a full W3C filter / backdrop-filter chain over a zero-copy GPU physical pixel
-/// sub-rect `src_region` (`[rx, ry, rw, rh]`) inside `src_rgba`, with optional per-stage `[0, 1]`
-/// color clamping and shape-following `drop-shadow` composited after blur and before mask/opacity.
+/// Enqueues an ordered multi-stage W3C Filter Effects Level 1/2 chain executing every
+/// [`iss_core::values::FilterPass`] in exact authored order in premultiplied sRGB (`Rgba8Unorm`)
+/// with unified [`crate::backend::blur_math::BlurSchedule`] downscaling.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn draw_gpu_filter_chain_staged<Renderer: 'static>(
+pub fn draw_gpu_ordered_filter_chain<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     src_rgba: impl Into<GpuPixelSource>,
@@ -455,35 +455,34 @@ pub fn draw_gpu_filter_chain_staged<Renderer: 'static>(
     is_srgb: bool,
     src_region: Option<[u32; 4]>,
     crop_rect: [f32; 4],
-    blur_sigma: f32,
     blur_edge_mode: u8,
-    staged_params: [f32; 12],
-    drop_shadow: Option<GpuDropShadow>,
-    color_opacity: f32,
+    passes: iss_core::storage::SmallCow<iss_core::values::FilterPass, 4>,
+    scale_factor: f32,
     opacity: f32,
     border_radius: ResolvedCorners,
     mask_r8: Option<Arc<[u8]>>,
+    clip_sdf_kind: u8,
+    clip_sdf_params: [f32; 4],
 ) -> bool {
     draw_gpu_primitive(
         renderer,
         bounds,
-        IssGpuPrimitive::filter_chain_region(
+        IssGpuPrimitive::ordered_filter_chain(
             src_rgba,
             width,
             height,
             is_srgb,
             src_region,
             crop_rect,
-            blur_sigma,
             blur_edge_mode,
-            staged_params,
-            color_opacity,
+            passes,
+            scale_factor,
             opacity,
             border_radius,
             mask_r8,
-        )
-        .with_staged_color_filter(true)
-        .with_drop_shadow(drop_shadow),
+            clip_sdf_kind,
+            clip_sdf_params,
+        ),
     )
 }
 

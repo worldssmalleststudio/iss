@@ -13,7 +13,7 @@ use iced::widget::image as widget_image;
 use iced::{mouse, Background, Color, Rectangle, Shadow};
 
 use iss_core::{
-    BorderStyle, ColdEffects, ColdFilters, ColdTransforms, MixBlendMode, ResolvedCorners,
+    BorderStyle, ColdEffects, ColdTransforms, MixBlendMode, ResolvedCorners,
 };
 
 use crate::decorators::{
@@ -927,14 +927,8 @@ where
                 .cold_effects
                 .as_ref()
                 .is_some_and(ColdEffects::has_active_mask)
-            && !cfg
-                .cold_filters
-                .as_ref()
-                .is_some_and(ColdFilters::has_active_element_filter)
-            && !cfg
-                .cold_filters
-                .as_ref()
-                .is_some_and(ColdFilters::has_active_backdrop_filter)
+            && cfg.filter_chain.is_empty()
+            && cfg.backdrop_filter_chain.is_empty()
             && tr_opt.is_some_and(|tr| {
                 crate::transforms::pure_2d_translation(tr, cfg.transform_arbitrary(), eff_bounds)
                     .is_none()
@@ -1128,20 +1122,14 @@ where
             .cold_effects
             .as_ref()
             .is_some_and(ColdEffects::has_active_mask);
-        let has_element_filter = cfg
-            .cold_filters
-            .as_ref()
-            .is_some_and(ColdFilters::has_active_element_filter);
+        let has_element_filter = !cfg.filter_chain.is_empty();
         let needs_subtree_layer = eff_opacity < 0.999 || has_mask || has_element_filter;
 
         // If this element has BOTH a backdrop-filter AND an offscreen subtree layer (opacity/mask/filter),
         // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
         #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
         let flushed_backdrop = {
-            let has_backdrop_filter = cfg
-                .cold_filters
-                .as_ref()
-                .is_some_and(ColdFilters::has_active_backdrop_filter);
+            let has_backdrop_filter = !cfg.backdrop_filter_chain.is_empty();
             if has_backdrop_filter && needs_subtree_layer && crate::effects::has_active_backdrop() {
                 crate::effects::flush_active_backdrop(renderer)
             } else {
@@ -1152,8 +1140,27 @@ where
         let flushed_backdrop = false;
 
         if has_element_filter {
-            let filters = cfg.cold_filters.as_ref().expect("checked");
             let current_color = cfg.text_color.unwrap_or(style.text_color);
+            let live_chain;
+            let active_chain = if cfg
+                .cold_filters
+                .as_ref()
+                .is_some_and(|f| {
+                    matches!(
+                        f.drop_shadow_color(),
+                        Some(iss_core::ShadowColor::Current | iss_core::ShadowColor::Inherit)
+                    )
+                })
+            {
+                live_chain = crate::filters::filter_chain_from_cold_filters(
+                    cfg.cold_filters.as_ref().expect("checked"),
+                    false,
+                    current_color,
+                );
+                &live_chain
+            } else {
+                &cfg.filter_chain
+            };
             #[cfg(feature = "wgpu")]
             let _cache_guard = crate::gpu::is_wgpu_renderer(renderer).then(|| {
                 crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
@@ -1185,10 +1192,9 @@ where
                 eff_border_widths,
                 eff_border_radius,
                 cfg.user_pad,
-                current_color,
                 eff_opacity,
                 cfg.cold_effects.as_ref(),
-                filters,
+                active_chain,
                 viewport,
                 extra_outer_pad,
                 |r, vp| {
@@ -1341,10 +1347,7 @@ where
                 let can_single_pass = !has_mix
                     && inflow.is_none_or(|p| p.is_empty())
                     && tree.children.len() == 1
-                    && !cfg
-                        .cold_filters
-                        .as_ref()
-                        .is_some_and(ColdFilters::has_active_backdrop_filter)
+                    && cfg.backdrop_filter_chain.is_empty()
                     && subtree_safe_for_single_pass_backdrop(
                         child_tree,
                         surface_layout.children().next(),
@@ -1467,10 +1470,7 @@ where
                 None => scale_color_alpha(style.text_color, own_fallback),
             },
         };
-        let has_active_backdrop = cfg
-            .cold_filters
-            .as_ref()
-            .is_some_and(ColdFilters::has_active_backdrop_filter);
+        let has_active_backdrop = !cfg.backdrop_filter_chain.is_empty();
         // Snap backdrop-filter surfaces to Blink integer pixel bounds (`ToPixelSnappedRect`)
         // only when an enclosing backdrop group is active so inactive `backdrop-blur-*` on
         // overlays or `wgpu` never perturbs subpixel bounds.
@@ -1497,12 +1497,11 @@ where
         // filtered backdrop image (`returns true`); otherwise an inactive `backdrop-blur-*` on an
         // overlay or `wgpu` would push a stray layer that inverts sibling z-order!
         let drew_backdrop = if has_active_backdrop {
-            let filters = cfg.cold_filters.as_ref().expect("checked");
             crate::filters::draw_backdrop_filter(
                 renderer,
                 bounds,
                 eff_radius,
-                filters,
+                &cfg.backdrop_filter_chain,
                 !flushed_backdrop,
             )
         } else {

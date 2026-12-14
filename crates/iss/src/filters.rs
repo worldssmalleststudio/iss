@@ -170,19 +170,12 @@ pub(crate) fn gaussian_blur_rgba_premul(
     if sigma < 0.15 || w == 0 || h == 0 {
         return;
     }
-    let factor = if sigma >= 20.0 && w >= 32 && h >= 32 {
-        8usize
-    } else if sigma >= 10.0 && w >= 16 && h >= 16 {
-        4usize
-    } else if sigma >= 4.0 && w >= 8 && h >= 8 {
-        2usize
-    } else {
-        1usize
-    };
+    let sched = crate::backend::blur_math::BlurSchedule::compute_region(w as u32, h as u32, sigma);
+    let factor = sched.downscale as usize;
 
     if factor > 1 {
-        let dw = w.div_ceil(factor);
-        let dh = h.div_ceil(factor);
+        let dw = sched.ds_width as usize;
+        let dh = sched.ds_height as usize;
         let dn = dw * dh;
         ds_buf.clear();
         ds_buf.resize(dn, [0.0; 4]);
@@ -212,7 +205,8 @@ pub(crate) fn gaussian_blur_rgba_premul(
             }
         }
 
-        let sigma_ds = sigma / (factor as f32);
+        // Exact box-filter variance-compensated residual sigma shared with `wgpu`.
+        let sigma_ds = sched.sigma_ds;
         gaussian_blur_rgba_premul_full(ds_buf, tmp, kernel, dw, dh, sigma_ds, mirror_edge);
 
         // Bilinear upsample back into `buf[w * h]`.
@@ -429,39 +423,6 @@ fn gaussian_blur_rgba_premul_full(
 // 2. Exact W3C Filter Effects Level 1 Color Matrix & Transfer Functions
 // ============================================================================
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-#[derive(Clone, Copy)]
-pub(crate) struct ColorFilterParams {
-    pub(crate) brightness: Option<f32>,
-    pub(crate) contrast: Option<f32>,
-    pub(crate) grayscale: Option<f32>,
-    pub(crate) hue_rotate_deg: Option<f32>,
-    pub(crate) invert: Option<f32>,
-    pub(crate) opacity: Option<f32>,
-    pub(crate) saturate: Option<f32>,
-    pub(crate) sepia: Option<f32>,
-}
-
-#[cfg(feature = "tiny-skia")]
-impl ColorFilterParams {
-    fn hash_into(&self, mut h: u64) -> u64 {
-        for opt in [
-            self.brightness,
-            self.contrast,
-            self.grayscale,
-            self.hue_rotate_deg,
-            self.invert,
-            self.opacity,
-            self.saturate,
-            self.sepia,
-        ] {
-            let bits = opt.map_or(u32::MAX, f32::to_bits);
-            h = fx_mix(h, u64::from(bits));
-        }
-        h
-    }
-}
-
 #[cfg(feature = "tiny-skia")]
 #[inline]
 fn mat3_mul(m: [f32; 9], r: f32, g: f32, b: f32) -> (f32, f32, f32) {
@@ -542,138 +503,331 @@ pub(crate) fn sepia_matrix(amount: f32) -> [f32; 9] {
     ]
 }
 
-/// Packs the 7 W3C Filter Effects Level 1 color transfer stages (`brightness`, `contrast`,
-/// `grayscale`, `hue-rotate`, `invert`, `saturate`, `sepia`) for exact per-stage `[0, 1]`
-/// clamping in `COLOR_FILTER_WGSL` (matching `tiny-skia` and Chrome within <= 1/255).
-#[cfg(feature = "wgpu")]
-fn pack_staged_color_filter(params: ColorFilterParams) -> ([f32; 12], f32) {
-    let br = params.brightness.unwrap_or(1.0);
-    let co = params.contrast.unwrap_or(1.0);
-    let g = params.grayscale.unwrap_or(0.0);
-    let inv = params.invert.unwrap_or(0.0);
-    let sat = params.saturate.unwrap_or(1.0);
-    let sep = params.sepia.unwrap_or(0.0);
-    let (has_hue, hc, hs) = match params.hue_rotate_deg.filter(|&d| {
-        let rem = d.rem_euclid(360.0);
-        rem > 1e-4 && (360.0 - rem) > 1e-4
-    }) {
-        Some(deg) => {
-            let rad = deg.to_radians();
-            (1.0, rad.cos(), rad.sin())
-        }
-        None => (0.0, 1.0, 0.0),
-    };
-    let packed = [
-        br, co, g, inv, // row0
-        sat, sep, hc, hs, // row1
-        has_hue, 0.0, 0.0, 0.0, // row2
-    ];
-    let color_opacity = params.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
-    (packed, color_opacity)
-}
-
-/// Precompiled W3C Filter Effects Level 1 color pipeline: precomputes all trig, 3x3 matrices,
-/// contrast intercepts, and invert slopes ONCE outside the pixel loop so each pixel runs
-/// register-resident in a single unpremultiply pass with exact W3C per-primitive `[0, 1]` clamping.
+/// Precompiled ordered color filter op executed in exact authored order on CPU (`tiny-skia`)
+/// with per-op W3C `[0, 1]` sRGB clamping matching `COLOR_FILTER_WGSL` within <= 1/255.
 #[cfg(feature = "tiny-skia")]
 #[derive(Clone, Copy)]
-struct ColorFilterPipeline {
-    has_any: bool,
-    brightness: Option<f32>,
-    contrast: Option<(f32, f32)>,
-    gray_m: Option<[f32; 9]>,
-    hue_m: Option<[f32; 9]>,
-    invert: Option<(f32, f32)>,
-    opacity: Option<f32>,
-    sat_m: Option<[f32; 9]>,
-    sep_m: Option<[f32; 9]>,
+enum CompiledColorOp {
+    Brightness(f32),
+    Contrast(f32, f32),
+    Mat3([f32; 9]),
+    Invert(f32, f32),
+    Opacity(f32),
 }
 
 #[cfg(feature = "tiny-skia")]
-impl ColorFilterPipeline {
-    #[inline]
-    fn compile(params: ColorFilterParams) -> Self {
-        let brightness = params.brightness.filter(|&v| (v - 1.0).abs() > 1e-4);
-        let contrast = params
-            .contrast
-            .filter(|&v| (v - 1.0).abs() > 1e-4)
-            .map(|co| (co, 0.5 * (1.0 - co)));
-        let gray_m = params.grayscale.filter(|&v| v > 1e-4).map(grayscale_matrix);
-        let hue_m = params
-            .hue_rotate_deg
-            .filter(|&d| {
-                let m = d.rem_euclid(360.0);
-                m > 1e-4 && (360.0 - m) > 1e-4
-            })
-            .map(hue_rotate_matrix);
-        let invert = params
-            .invert
-            .filter(|&v| v > 1e-4)
-            .map(|t| (t, 1.0 - 2.0 * t));
-        let opacity = params.opacity.filter(|&v| v < 0.9999);
-        let sat_m = params
-            .saturate
-            .filter(|&v| (v - 1.0).abs() > 1e-4)
-            .map(saturate_matrix);
-        let sep_m = params.sepia.filter(|&v| v > 1e-4).map(sepia_matrix);
-        let has_any = brightness.is_some()
-            || contrast.is_some()
-            || gray_m.is_some()
-            || hue_m.is_some()
-            || invert.is_some()
-            || opacity.is_some()
-            || sat_m.is_some()
-            || sep_m.is_some();
-        Self {
-            has_any,
-            brightness,
-            contrast,
-            gray_m,
-            hue_m,
-            invert,
-            opacity,
-            sat_m,
-            sep_m,
+#[inline]
+fn compile_cpu_color_ops(ops: &[iss_core::values::ColorFilterOp]) -> Vec<CompiledColorOp> {
+    use iss_core::values::ColorFilterOp;
+    let mut out = Vec::with_capacity(ops.len());
+    for &op in ops {
+        match op {
+            ColorFilterOp::Brightness(v) => out.push(CompiledColorOp::Brightness(v.max(0.0))),
+            ColorFilterOp::Contrast(v) => {
+                let co = v.max(0.0);
+                out.push(CompiledColorOp::Contrast(co, 0.5 * (1.0 - co)));
+            }
+            ColorFilterOp::Grayscale(v) => out.push(CompiledColorOp::Mat3(grayscale_matrix(v))),
+            ColorFilterOp::HueRotateDeg(d) => {
+                out.push(CompiledColorOp::Mat3(hue_rotate_matrix(d)));
+            }
+            ColorFilterOp::Invert(v) => {
+                let t = v.clamp(0.0, 1.0);
+                out.push(CompiledColorOp::Invert(t, 1.0 - 2.0 * t));
+            }
+            ColorFilterOp::Opacity(v) => out.push(CompiledColorOp::Opacity(v.clamp(0.0, 1.0))),
+            ColorFilterOp::Saturate(v) => out.push(CompiledColorOp::Mat3(saturate_matrix(v))),
+            ColorFilterOp::Sepia(v) => out.push(CompiledColorOp::Mat3(sepia_matrix(v))),
         }
     }
+    out
+}
 
-    #[inline(always)]
-    fn apply_straight(&self, mut r: f32, mut g: f32, mut b: f32, mut a: f32) -> [f32; 4] {
-        if !self.has_any {
-            return [r, g, b, a];
+#[cfg(feature = "tiny-skia")]
+#[inline(always)]
+fn apply_compiled_ops_straight(
+    ops: &[CompiledColorOp],
+    mut r: f32,
+    mut g: f32,
+    mut b: f32,
+    mut a: f32,
+) -> [f32; 4] {
+    for &op in ops {
+        match op {
+            CompiledColorOp::Brightness(br) => {
+                r = (r * br).clamp(0.0, 1.0);
+                g = (g * br).clamp(0.0, 1.0);
+                b = (b * br).clamp(0.0, 1.0);
+            }
+            CompiledColorOp::Contrast(co, inc) => {
+                r = (r * co + inc).clamp(0.0, 1.0);
+                g = (g * co + inc).clamp(0.0, 1.0);
+                b = (b * co + inc).clamp(0.0, 1.0);
+            }
+            CompiledColorOp::Mat3(m) => {
+                (r, g, b) = mat3_mul(m, r, g, b);
+            }
+            CompiledColorOp::Invert(t, k) => {
+                r = (t + r * k).clamp(0.0, 1.0);
+                g = (t + g * k).clamp(0.0, 1.0);
+                b = (t + b * k).clamp(0.0, 1.0);
+            }
+            CompiledColorOp::Opacity(o) => {
+                a = (a * o).clamp(0.0, 1.0);
+            }
         }
-        if let Some(br) = self.brightness {
-            r = (r * br).clamp(0.0, 1.0);
-            g = (g * br).clamp(0.0, 1.0);
-            b = (b * br).clamp(0.0, 1.0);
-        }
-        if let Some((co, inc)) = self.contrast {
-            r = (r * co + inc).clamp(0.0, 1.0);
-            g = (g * co + inc).clamp(0.0, 1.0);
-            b = (b * co + inc).clamp(0.0, 1.0);
-        }
-        if let Some(m) = self.gray_m {
-            (r, g, b) = mat3_mul(m, r, g, b);
-        }
-        if let Some(m) = self.hue_m {
-            (r, g, b) = mat3_mul(m, r, g, b);
-        }
-        if let Some((t, k)) = self.invert {
-            r = (t + r * k).clamp(0.0, 1.0);
-            g = (t + g * k).clamp(0.0, 1.0);
-            b = (t + b * k).clamp(0.0, 1.0);
-        }
-        if let Some(o) = self.opacity {
-            a = (a * o).clamp(0.0, 1.0);
-        }
-        if let Some(m) = self.sat_m {
-            (r, g, b) = mat3_mul(m, r, g, b);
-        }
-        if let Some(m) = self.sep_m {
-            (r, g, b) = mat3_mul(m, r, g, b);
-        }
-        [r, g, b, a]
     }
+    [r, g, b, a]
+}
+
+#[cfg(feature = "tiny-skia")]
+fn apply_color_sequence_premul(buf: &mut [[f32; 4]], ops: &[iss_core::values::ColorFilterOp]) {
+    if ops.is_empty() {
+        return;
+    }
+    let compiled = compile_cpu_color_ops(ops);
+    for px in buf.iter_mut() {
+        let [r0, g0, b0, a0] = unpremul_rgba(*px);
+        if a0 <= 1e-6 {
+            *px = [0.0; 4];
+        } else {
+            let c = apply_compiled_ops_straight(&compiled, r0, g0, b0, a0);
+            let ca = c[3];
+            *px = [c[0] * ca, c[1] * ca, c[2] * ca, ca];
+        }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+fn hash_filter_chain(chain: &iss_core::values::FilterChain, mut h: u64) -> u64 {
+    use iss_core::values::FilterOp;
+    for &op in chain.as_slice() {
+        match op {
+            FilterOp::Blur(v) => {
+                h = fx_mix(h, 1);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Brightness(v) => {
+                h = fx_mix(h, 2);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Contrast(v) => {
+                h = fx_mix(h, 3);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Grayscale(v) => {
+                h = fx_mix(h, 4);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::HueRotateDeg(v) => {
+                h = fx_mix(h, 5);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Invert(v) => {
+                h = fx_mix(h, 6);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Opacity(v) => {
+                h = fx_mix(h, 7);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Saturate(v) => {
+                h = fx_mix(h, 8);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::Sepia(v) => {
+                h = fx_mix(h, 9);
+                h = fx_mix(h, u64::from(v.to_bits()));
+            }
+            FilterOp::DropShadow(ds) => {
+                h = fx_mix(h, 10);
+                h = fx_mix(h, u64::from(ds.offset_x.to_bits()));
+                h = fx_mix(h, u64::from(ds.offset_y.to_bits()));
+                h = fx_mix(h, u64::from(ds.blur_sigma.to_bits()));
+                h = fx_mix(
+                    h,
+                    u64::from(u32::from_le_bytes([
+                        ds.color.r, ds.color.g, ds.color.b, ds.color.a,
+                    ])),
+                );
+            }
+        }
+    }
+    h
+}
+
+/// Substitutes live `var(--name[, fallback])` references inside an arbitrary CSS string against
+/// active `@theme` scopes.
+fn substitute_active_theme_vars_str(raw: &str) -> String {
+    if !raw.contains("var(") {
+        return raw.to_owned();
+    }
+    let mut cur = raw.to_owned();
+    for _ in 0..8 {
+        let Some(pos) = cur.find("var(") else {
+            break;
+        };
+        let after = &cur[pos + 4..];
+        let mut depth = 1i32;
+        let mut close_rel = None;
+        for (idx, b) in after.bytes().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_rel = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end_rel) = close_rel else {
+            break;
+        };
+        let inner = after[..end_rel].trim();
+        let (name, fallback) = match inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (inner, None),
+        };
+        let resolved = crate::theme_scope::with_active_theme_refs(|themes| {
+            for th in themes.iter().rev() {
+                if let Some(val) = th.get(name) {
+                    if let Some(s) = val.as_str() {
+                        return Some(s.to_owned());
+                    }
+                    if let Some(px) = th.get_px(name) {
+                        return Some(format!("{px}px"));
+                    }
+                    if let Some(n) = th.get_number(name) {
+                        return Some(format!("{n}"));
+                    }
+                }
+            }
+            None
+        });
+        let replacement = resolved.or_else(|| fallback.map(str::to_owned)).unwrap_or_default();
+        let mut next = String::with_capacity(cur.len() + replacement.len());
+        next.push_str(&cur[..pos]);
+        next.push_str(&replacement);
+        next.push_str(&after[end_rel + 1..]);
+        cur = next;
+    }
+    cur
+}
+
+/// Converts structured Tailwind v4 utility slots in [`ColdFilters`] into an ordered [`FilterChain`].
+pub(crate) fn filter_chain_from_cold_filters(
+    filters: &ColdFilters,
+    is_backdrop: bool,
+    current_color: Color,
+) -> iss_core::values::FilterChain {
+    use iss_core::values::{DropShadowOp, FilterChain, FilterOp};
+    let mut ops = Vec::new();
+    if is_backdrop {
+        if filters.backdrop_filter_none() {
+            return FilterChain::EMPTY;
+        }
+        if let Some(b) = filters.backdrop_blur() {
+            if b >= 0.05 {
+                ops.push(FilterOp::Blur(b));
+            }
+        }
+        if let Some(v) = filters.backdrop_brightness() {
+            ops.push(FilterOp::Brightness(v));
+        }
+        if let Some(v) = filters.backdrop_contrast() {
+            ops.push(FilterOp::Contrast(v));
+        }
+        if let Some(v) = filters.backdrop_grayscale() {
+            ops.push(FilterOp::Grayscale(v));
+        }
+        if let Some(d) = filters.backdrop_hue_rotate() {
+            ops.push(FilterOp::HueRotateDeg(d));
+        }
+        if let Some(v) = filters.backdrop_invert() {
+            ops.push(FilterOp::Invert(v));
+        }
+        if let Some(v) = filters.backdrop_opacity() {
+            ops.push(FilterOp::Opacity(v));
+        }
+        if let Some(v) = filters.backdrop_saturate() {
+            ops.push(FilterOp::Saturate(v));
+        }
+        if let Some(v) = filters.backdrop_sepia() {
+            ops.push(FilterOp::Sepia(v));
+        }
+    } else {
+        if filters.filter_none() {
+            return FilterChain::EMPTY;
+        }
+        if let Some(b) = filters.blur() {
+            if b >= 0.05 {
+                ops.push(FilterOp::Blur(b));
+            }
+        }
+        if let Some(v) = filters.brightness() {
+            ops.push(FilterOp::Brightness(v));
+        }
+        if let Some(v) = filters.contrast() {
+            ops.push(FilterOp::Contrast(v));
+        }
+        if let Some(v) = filters.grayscale() {
+            ops.push(FilterOp::Grayscale(v));
+        }
+        if let Some(d) = filters.hue_rotate() {
+            ops.push(FilterOp::HueRotateDeg(d));
+        }
+        if let Some(v) = filters.invert() {
+            ops.push(FilterOp::Invert(v));
+        }
+        if let Some(v) = filters.saturate() {
+            ops.push(FilterOp::Saturate(v));
+        }
+        if let Some(v) = filters.sepia() {
+            ops.push(FilterOp::Sepia(v));
+        }
+        if let Some(ds) = resolve_drop_shadow(filters, current_color) {
+            ops.push(FilterOp::DropShadow(DropShadowOp {
+                offset_x: ds.dx,
+                offset_y: ds.dy,
+                blur_sigma: ds.blur,
+                color: iss_core::IssColor::rgba(
+                    (ds.color.r * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (ds.color.g * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (ds.color.b * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (ds.color.a * 255.0).round().clamp(0.0, 255.0) as u8,
+                ),
+            }));
+        }
+    }
+    FilterChain::from_vec(ops)
+}
+
+/// Resolves an ordered [`iss_core::values::FilterChain`] from a [`iss_core::StyleRef`],
+/// preserving exact authored order for arbitrary `[filter:...]` / `[backdrop-filter:...]`
+/// declarations and canonical Tailwind v4 order for utility slots.
+pub(crate) fn resolve_filter_chain(
+    style: &iss_core::StyleRef<'_>,
+    is_backdrop: bool,
+    current_color: Color,
+) -> iss_core::values::FilterChain {
+    let raw_opt = if is_backdrop {
+        style.backdrop_filter_arbitrary()
+    } else {
+        style.filter_arbitrary()
+    };
+    if let Some(raw) = raw_opt {
+        let subst = substitute_active_theme_vars_str(raw);
+        if let Some(chain) = iss_core::values::filter::parse_css_filter_chain(&subst, is_backdrop) {
+            return chain;
+        }
+    }
+    style
+        .cold_filters()
+        .map(|f| filter_chain_from_cold_filters(f, is_backdrop, current_color))
+        .unwrap_or(iss_core::values::FilterChain::EMPTY)
 }
 
 /// Unpremultiplies a premultiplied `[pr, pg, pb, a]` pixel into straight `[r, g, b, a]` in `[0, 1]`.
@@ -697,29 +851,6 @@ fn unpremul_rgba(px: [f32; 4]) -> [f32; 4] {
             px[1].clamp(0.0, 1.0),
             px[2].clamp(0.0, 1.0),
             1.0,
-        ]
-    }
-}
-
-/// Unpremultiplies a premultiplied BGRA8 pixel directly into straight `[r, g, b, a]` in `[0, 1]`.
-#[cfg(feature = "tiny-skia")]
-#[inline(always)]
-fn unpremul_bgra8(b: u8, g: u8, r: u8, a: u8) -> [f32; 4] {
-    if a == 255 {
-        [
-            f32::from(r) * (1.0 / 255.0),
-            f32::from(g) * (1.0 / 255.0),
-            f32::from(b) * (1.0 / 255.0),
-            1.0,
-        ]
-    } else {
-        let af = f32::from(a) * (1.0 / 255.0);
-        let inv_a = 1.0 / f32::from(a);
-        [
-            (f32::from(r) * inv_a).clamp(0.0, 1.0),
-            (f32::from(g) * inv_a).clamp(0.0, 1.0),
-            (f32::from(b) * inv_a).clamp(0.0, 1.0),
-            af,
         ]
     }
 }
@@ -999,46 +1130,38 @@ fn filter_effects_outer_pad(effects: Option<&ColdEffects>, extra_outer_pad: f32)
     base.max(extra_outer_pad.max(0.0)).clamp(0.0, 220.0)
 }
 
-/// Renders a widget subtree into an offscreen surface, runs the full W3C Filter Effects Level 1
-/// chain (`blur`, `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `saturate`,
-/// `sepia`, shape-following `drop-shadow`), optionally applies `mask-*` and `opacity`, and paints
-/// the result in ONE draw call.
-#[allow(dead_code, clippy::too_many_arguments)]
-pub(crate) fn draw_subtree_with_filters<Renderer>(
-    renderer: &mut Renderer,
-    bounds: Rectangle,
-    border_widths: [f32; 4],
-    border_radius: ResolvedCorners,
-    user_pad: Padding,
-    current_color: Color,
-    opacity: f32,
-    effects: Option<&ColdEffects>,
-    filters: &ColdFilters,
-    viewport: &Rectangle,
-    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
-) -> bool
-where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-{
-    draw_subtree_with_filters_with_pad(
-        renderer,
-        bounds,
-        border_widths,
-        border_radius,
-        user_pad,
-        current_color,
-        opacity,
-        effects,
-        filters,
-        viewport,
-        0.0,
-        draw_fn,
-    )
+/// Returns `(max_blur_px, max_ds_pad_px, effective_opacity_mul)` for a [`FilterChain`].
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[inline]
+fn filter_chain_extents(chain: &iss_core::values::FilterChain) -> (f32, f32, f32) {
+    use iss_core::values::FilterOp;
+    let mut max_blur = 0.0f32;
+    let mut max_ds = 0.0f32;
+    let mut op_mul = 1.0f32;
+    for &op in chain.as_slice() {
+        match op {
+            FilterOp::Blur(sigma) => {
+                max_blur = max_blur.max(sigma.max(0.0));
+            }
+            FilterOp::DropShadow(ds) => {
+                let pad = (ds.blur_sigma.max(0.0) * 3.0).ceil()
+                    + ds.offset_x.abs().max(ds.offset_y.abs()).ceil()
+                    + 4.0;
+                max_ds = max_ds.max(pad);
+            }
+            FilterOp::Opacity(v) => {
+                op_mul *= v.clamp(0.0, 1.0);
+            }
+            _ => {}
+        }
+    }
+    (max_blur, max_ds, op_mul)
 }
 
-/// Like [`draw_subtree_with_filters`], with an explicit `extra_outer_pad` (computed via
-/// [`decorations_outer_bleed_pad`] or [`style_outer_bleed_pad`]) so outer `shadow-*` presets,
-/// `ring-*`, and `outline-*` + `outline-offset-*` are never clipped by the offscreen capture rect.
+/// Renders a widget subtree into an offscreen surface, executes `chain` in exact authored order
+/// (`ColorSequence`, `Blur`, `DropShadow`) via [`iss_core::values::compile_filter_passes`] on
+/// BOTH `wgpu` and `tiny-skia`, applies optional `mask-*` and `opacity`, and composites onto
+/// `renderer`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
     renderer: &mut Renderer,
@@ -1046,10 +1169,9 @@ pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
     border_widths: [f32; 4],
     border_radius: ResolvedCorners,
     user_pad: Padding,
-    current_color: Color,
     opacity: f32,
     effects: Option<&ColdEffects>,
-    filters: &ColdFilters,
+    chain: &iss_core::values::FilterChain,
     viewport: &Rectangle,
     extra_outer_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
@@ -1059,14 +1181,10 @@ where
 {
     #[cfg(feature = "wgpu")]
     if crate::gpu::is_wgpu_renderer(renderer) {
-        let blur_sigma = filters.blur().unwrap_or(0.0).max(0.0);
-        let ds_opt = resolve_drop_shadow(filters, current_color);
-        let blur_pad = (blur_sigma * 3.0).ceil();
-        let ds_pad = ds_opt
-            .map(|d| (d.blur * 3.0).ceil() + d.dx.abs().max(d.dy.abs()).ceil() + 4.0)
-            .unwrap_or(0.0);
+        let (max_blur, max_ds_pad, _) = filter_chain_extents(chain);
+        let blur_pad = (max_blur * 3.0).ceil();
         let pad = blur_pad
-            .max(ds_pad)
+            .max(max_ds_pad)
             .max(filter_effects_outer_pad(effects, extra_outer_pad))
             .clamp(0.0, 220.0);
 
@@ -1104,17 +1222,6 @@ where
             return false;
         };
 
-        let color_params = ColorFilterParams {
-            brightness: filters.brightness(),
-            contrast: filters.contrast(),
-            grayscale: filters.grayscale(),
-            hue_rotate_deg: filters.hue_rotate(),
-            invert: filters.invert(),
-            opacity: None,
-            saturate: filters.saturate(),
-            sepia: filters.sepia(),
-        };
-        let (staged_params, color_opacity) = pack_staged_color_filter(color_params);
         let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
         let mask_r8 = if has_mask {
             Some(crate::effects::cached_gpu_mask_r8(
@@ -1133,14 +1240,8 @@ where
             None
         };
 
-        let gpu_ds = ds_opt.map(|ds| crate::gpu::GpuDropShadow {
-            dx_phys: ds.dx * cap.scale,
-            dy_phys: ds.dy * cap.scale,
-            blur_sigma_phys: ds.blur * cap.scale,
-            color_srgb: [ds.color.r, ds.color.g, ds.color.b, ds.color.a],
-        });
-
-        crate::gpu::draw_gpu_filter_chain_staged(
+        let passes = iss_core::values::compile_filter_passes(chain.as_slice());
+        crate::gpu::draw_gpu_ordered_filter_chain(
             renderer,
             capture_vp,
             cap.pixels,
@@ -1149,32 +1250,30 @@ where
             cap.is_srgb,
             None,
             [0.0, 0.0, 1.0, 1.0],
-            blur_sigma * cap.scale,
-            0,
-            staged_params,
-            gpu_ds,
-            color_opacity,
+            0, // zero edge outside element
+            passes,
+            cap.scale,
             opacity,
             ResolvedCorners::ZERO,
             mask_r8,
+            0,
+            [0.0; 4],
         );
         return true;
     }
 
     #[cfg(feature = "tiny-skia")]
     {
+        use iss_core::values::FilterPass;
+
         if crate::effects::downcast_skia_mut(renderer).is_none() {
             return false;
         }
 
-        let blur_sigma = filters.blur().unwrap_or(0.0).max(0.0);
-        let ds_opt = resolve_drop_shadow(filters, current_color);
-        let blur_pad = (blur_sigma * 3.0).ceil();
-        let ds_pad = ds_opt
-            .map(|d| (d.blur * 3.0).ceil() + d.dx.abs().max(d.dy.abs()).ceil() + 4.0)
-            .unwrap_or(0.0);
+        let (max_blur, max_ds_pad, _) = filter_chain_extents(chain);
+        let blur_pad = (max_blur * 3.0).ceil();
         let pad = blur_pad
-            .max(ds_pad)
+            .max(max_ds_pad)
             .max(filter_effects_outer_pad(effects, extra_outer_pad))
             .clamp(0.0, 220.0);
 
@@ -1207,38 +1306,18 @@ where
         let cap_w = buf.phys_w;
         let cap_h = buf.phys_h;
         let scale = buf.scale;
-        let blur_sigma_phys = blur_sigma * scale;
-        let ds_phys = ds_opt.map(|d| ResolvedDropShadow {
-            dx: d.dx * scale,
-            dy: d.dy * scale,
-            blur: d.blur * scale,
-            color: d.color,
-        });
-
-        let color_params = ColorFilterParams {
-            brightness: filters.brightness(),
-            contrast: filters.contrast(),
-            grayscale: filters.grayscale(),
-            hue_rotate_deg: filters.hue_rotate(),
-            invert: filters.invert(),
-            opacity: None,
-            saturate: filters.saturate(),
-            sepia: filters.sepia(),
-        };
         let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let passes = iss_core::values::compile_filter_passes(chain.as_slice());
 
-        // Fast pre-rasterization layer-hash cache for blurred elements (e.g. `blur-3xl` orbs):
-        // skips `offscreen.draw()`, pixmap zeroing, clip-mask clear, and blur completely in O(1)!
-        let pre_cache_key = if blur_sigma_phys >= 0.15 && !has_mask && ds_phys.is_none() {
+        let pre_cache_key = if max_blur >= 0.15 && !has_mask && max_ds_pad <= 0.0 {
             crate::effects::hash_skia_layers(buf.layers()).map(|lh| {
                 let mut h = 0xd6e8_feb8_6659_fd93u64;
                 h = fx_mix(h, lh);
                 h = fx_mix(h, u64::from(cap_w));
                 h = fx_mix(h, u64::from(cap_h));
                 h = fx_mix(h, u64::from(scale.to_bits()));
-                h = fx_mix(h, u64::from(blur_sigma_phys.to_bits()));
                 h = fx_mix(h, u64::from(opacity.to_bits()));
-                color_params.hash_into(h)
+                hash_filter_chain(chain, h)
             })
         } else {
             None
@@ -1262,17 +1341,15 @@ where
             FILTERS_SCRATCH.with(|sc_cell| {
                 let mut sc = sc_cell.borrow_mut();
 
-                // Fallback pixel-content LRU cache when layer contains text/gradients/custom primitives.
                 let cache_key = if pre_cache_key.is_some() {
                     pre_cache_key
-                } else if blur_sigma_phys >= 0.15 && !has_mask && ds_phys.is_none() {
+                } else if max_blur >= 0.15 && !has_mask && max_ds_pad <= 0.0 {
                     let mut h = 0x9e37_79b9_7f4a_7c15u64;
                     h = fx_mix(h, u64::from(cap_w));
                     h = fx_mix(h, u64::from(cap_h));
                     h = fx_mix(h, u64::from(scale.to_bits()));
-                    h = fx_mix(h, u64::from(blur_sigma_phys.to_bits()));
                     h = fx_mix(h, u64::from(opacity.to_bits()));
-                    h = color_params.hash_into(h);
+                    h = hash_filter_chain(chain, h);
                     let key = hash_bytes_u64(h, src);
                     if let Some(hit) = sc.lookup_cached_image(key) {
                         return hit;
@@ -1296,8 +1373,6 @@ where
                     ..
                 } = *sc;
 
-                let color_pipe = ColorFilterPipeline::compile(color_params);
-
                 let mask_slice = if has_mask {
                     crate::effects::eval_mask_field(
                         effects.expect("checked"),
@@ -1317,94 +1392,89 @@ where
                     None
                 };
 
-                let mut out = vec![0u8; n * 4];
+                rgba_f32.clear();
+                rgba_f32.resize(n, [0.0; 4]);
+                for (i, dst_px) in rgba_f32.iter_mut().enumerate().take(n) {
+                    let base = i * 4;
+                    let a = src[base + 3];
+                    if a == 0 {
+                        continue;
+                    }
+                    *dst_px = [
+                        f32::from(src[base + 2]) * (1.0 / 255.0),
+                        f32::from(src[base + 1]) * (1.0 / 255.0),
+                        f32::from(src[base]) * (1.0 / 255.0),
+                        f32::from(a) * (1.0 / 255.0),
+                    ];
+                }
 
-                if blur_sigma_phys < 0.15 && ds_phys.is_none() {
-                    // Fused single-pass fast path: BGRA8 -> unpremul -> precompiled color matrix -> mask/opacity -> RGBA8
-                    // (zero intermediate `[f32; 4]` buffer touch!).
-                    for i in 0..n {
-                        let base = i * 4;
-                        let a_u8 = src[base + 3];
-                        if a_u8 == 0 {
-                            continue;
+                // Execute every FilterPass in exact authored order in premultiplied sRGB.
+                for pass in passes.iter() {
+                    match pass {
+                        FilterPass::ColorSequence(ops) => {
+                            apply_color_sequence_premul(rgba_f32, ops.as_slice());
                         }
-                        let [r0, g0, b0, a0] =
-                            unpremul_bgra8(src[base], src[base + 1], src[base + 2], a_u8);
-                        let px = color_pipe.apply_straight(r0, g0, b0, a0);
-                        let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
-                        let out_a = ((px[3] * m).clamp(0.0, 1.0) * 255.0).round() as u8;
-                        if out_a == 0 {
-                            continue;
+                        FilterPass::Blur { sigma_px } => {
+                            let sigma_phys = (*sigma_px * scale).max(0.0);
+                            if sigma_phys >= 0.15 {
+                                gaussian_blur_rgba_premul(
+                                    rgba_f32,
+                                    tmp_f32,
+                                    ds_buf,
+                                    kernel,
+                                    w,
+                                    h,
+                                    sigma_phys,
+                                    false,
+                                );
+                            }
                         }
-                        out[base] = (px[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 1] = (px[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 2] = (px[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 3] = out_a;
-                    }
-                } else {
-                    rgba_f32.clear();
-                    rgba_f32.resize(n, [0.0; 4]);
-
-                    // Convert premultiplied BGRA -> premultiplied f32 RGBA.
-                    for (i, dst_px) in rgba_f32.iter_mut().enumerate().take(n) {
-                        let base = i * 4;
-                        let a = src[base + 3];
-                        if a == 0 {
-                            continue;
+                        FilterPass::DropShadow(ds) => {
+                            // `apply_drop_shadow_to_rgba` expects straight RGBA in `rgba_f32`.
+                            for px in rgba_f32.iter_mut() {
+                                *px = unpremul_rgba(*px);
+                            }
+                            let resolved = ResolvedDropShadow {
+                                dx: ds.offset_x * scale,
+                                dy: ds.offset_y * scale,
+                                blur: ds.blur_sigma * scale,
+                                color: Color::from_rgba8(
+                                    ds.color.r,
+                                    ds.color.g,
+                                    ds.color.b,
+                                    f32::from(ds.color.a) / 255.0,
+                                ),
+                            };
+                            apply_drop_shadow_to_rgba(
+                                rgba_f32, alpha_buf, alpha_tmp, kernel, w, h, resolved,
+                            );
+                            for px in rgba_f32.iter_mut() {
+                                let a = px[3];
+                                *px = [px[0] * a, px[1] * a, px[2] * a, a];
+                            }
                         }
-                        *dst_px = [
-                            f32::from(src[base + 2]) * (1.0 / 255.0),
-                            f32::from(src[base + 1]) * (1.0 / 255.0),
-                            f32::from(src[base]) * (1.0 / 255.0),
-                            f32::from(a) * (1.0 / 255.0),
-                        ];
-                    }
-
-                    // Step 1: Element Gaussian blur (premultiplied RGBA, Zero boundary).
-                    if blur_sigma_phys >= 0.15 {
-                        gaussian_blur_rgba_premul(
-                            rgba_f32,
-                            tmp_f32,
-                            ds_buf,
-                            kernel,
-                            w,
-                            h,
-                            blur_sigma_phys,
-                            false,
-                        );
-                    }
-
-                    // Step 2: Fused un-premultiply + W3C Filter Effects 1 color pipeline in a single pass.
-                    for px in rgba_f32.iter_mut() {
-                        let [r0, g0, b0, a0] = unpremul_rgba(*px);
-                        *px = if a0 <= 1e-6 {
-                            [0.0; 4]
-                        } else {
-                            color_pipe.apply_straight(r0, g0, b0, a0)
-                        };
-                    }
-
-                    // Step 3: Shape-following alpha-silhouette `drop-shadow(...)`.
-                    if let Some(ds) = ds_phys {
-                        apply_drop_shadow_to_rgba(rgba_f32, alpha_buf, alpha_tmp, kernel, w, h, ds);
-                    }
-
-                    // Step 4: Optional CSS `mask-*`, subtree `opacity`, and RGBA8 pack.
-                    for i in 0..n {
-                        let px = rgba_f32[i];
-                        let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
-                        let a = (px[3] * m).clamp(0.0, 1.0);
-                        let out_a = (a * 255.0).round() as u8;
-                        if out_a == 0 {
-                            continue;
-                        }
-                        let base = i * 4;
-                        out[base] = (px[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 1] = (px[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 2] = (px[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 3] = out_a;
                     }
                 }
+
+                let mut out = vec![0u8; n * 4];
+                for i in 0..n {
+                    let [r, g, b, a0] = unpremul_rgba(rgba_f32[i]);
+                    if a0 <= 1e-6 {
+                        continue;
+                    }
+                    let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
+                    let a = (a0 * m).clamp(0.0, 1.0);
+                    let out_a = (a * 255.0).round() as u8;
+                    if out_a == 0 {
+                        continue;
+                    }
+                    let base = i * 4;
+                    out[base] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+                    out[base + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+                    out[base + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
+                    out[base + 3] = out_a;
+                }
+
                 let handle = widget_image::Handle::from_rgba(cap_w, cap_h, out);
                 if let Some(key) = cache_key {
                     sc.store_cached_image(key, handle.clone());
@@ -1434,10 +1504,9 @@ where
             border_widths,
             border_radius,
             user_pad,
-            current_color,
             opacity,
             effects,
-            filters,
+            chain,
             viewport,
             extra_outer_pad,
             draw_fn,
@@ -1450,26 +1519,31 @@ where
 // 5. Real Frosted-Glass Backdrop Filter Pipeline (`backdrop-filter: ...`)
 // ============================================================================
 
-/// Captures the rendered backdrop behind `bounds`, runs the exact W3C Filter Effects Level 1
-/// backdrop filter chain (with edge-clamp padding so `backdrop-blur` never bleeds dark borders),
-/// applies `backdrop-opacity`, clips cleanly to `eff_radius` with analytical SDF anti-aliasing,
-/// and paints the filtered backdrop onto `renderer` underneath the element's own surface.
+/// Captures the rendered backdrop behind `bounds` expanded by `3 * sigma` clamped ONLY to the
+/// backdrop-root surface (never pre-cropped at the element border box), runs `chain` in exact
+/// authored order via [`iss_core::values::compile_filter_passes`] and shared
+/// [`crate::backend::blur_math::BlurSchedule`] in premultiplied sRGB on both `wgpu` and
+/// `tiny-skia`, crops to `bounds`, and clips to `eff_radius` with analytical SDF anti-aliasing.
 pub(crate) fn draw_backdrop_filter<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     eff_radius: ResolvedCorners,
-    filters: &ColdFilters,
+    chain: &iss_core::values::FilterChain,
     flush_before_read: bool,
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    if chain.is_empty() {
+        return false;
+    }
+
     #[cfg(feature = "wgpu")]
     if crate::gpu::is_wgpu_renderer(renderer) {
+        let (max_blur_px, _, eff_backdrop_opacity) = filter_chain_extents(chain);
         let snap_opt = if crate::gpu::has_active_gpu_backdrop() {
             if flush_before_read {
-                let is_full_replace = filters.backdrop_blur().unwrap_or(0.0) >= 0.15
-                    && filters.backdrop_opacity().unwrap_or(1.0) >= 0.999;
+                let is_full_replace = max_blur_px >= 0.15 && eff_backdrop_opacity >= 0.999;
                 crate::gpu::flush_active_gpu_backdrop_for_cover(
                     renderer,
                     is_full_replace.then_some(bounds),
@@ -1489,9 +1563,6 @@ where
             return false;
         };
 
-        let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
-        let sigma_phys = blur_sigma * snap.scale;
-
         let Some(crop) = crate::effects::PixelRect::from_bounds_offset_scaled(
             bounds,
             snap.origin_x,
@@ -1507,25 +1578,16 @@ where
         let out_w = crop.width();
         let out_h = crop.height();
 
-        // Match Blink/Skia `backdrop-filter: blur(...)` (`SkTileMode::kMirror` clipped to
-        // the element's border box, identical to the CPU tiny-skia path below) so adjacent
-        // sibling panels and outer background never bleed across the glass edge.
-        let ex0 = bx0;
-        let ey0 = by0;
-        let ew = out_w;
-        let eh = out_h;
-        let crop_rect = [0.0, 0.0, 1.0, 1.0];
-        let color_params = ColorFilterParams {
-            brightness: filters.backdrop_brightness(),
-            contrast: filters.backdrop_contrast(),
-            grayscale: filters.backdrop_grayscale(),
-            hue_rotate_deg: filters.backdrop_hue_rotate(),
-            invert: filters.backdrop_invert(),
-            opacity: filters.backdrop_opacity(),
-            saturate: filters.backdrop_saturate(),
-            sepia: filters.backdrop_sepia(),
-        };
-        let (staged_params, backdrop_opacity) = pack_staged_color_filter(color_params);
+        let sigma_phys = max_blur_px * snap.scale;
+        let sched = crate::backend::blur_math::BlurSchedule::compute(
+            [bx0, by0, out_w, out_h],
+            [snap.phys_w, snap.phys_h],
+            sigma_phys,
+        );
+        let [ex0, ey0, ew, eh] = sched.capture_rect;
+        let crop_rect = sched.crop_uv;
+        let passes = iss_core::values::compile_filter_passes(chain.as_slice());
+
         let inv_scale = 1.0 / snap.scale;
         let dst_bounds = Rectangle {
             x: snap.origin_x + (bx0 as f32) * inv_scale,
@@ -1535,8 +1597,7 @@ where
         };
         match snap.pixels {
             crate::gpu::GpuPixelSource::GpuTexture(tex) => {
-                // Zero-copy GPU sub-rect blur/filter directly from the GPU backdrop texture!
-                crate::gpu::draw_gpu_filter_chain_staged(
+                crate::gpu::draw_gpu_ordered_filter_chain(
                     renderer,
                     dst_bounds,
                     tex,
@@ -1545,14 +1606,14 @@ where
                     snap.is_srgb,
                     Some([ex0, ey0, ew, eh]),
                     crop_rect,
-                    sigma_phys,
-                    2, // Mirror-edge reflection (`SkTileMode::kMirror`)
-                    staged_params,
-                    None,
-                    backdrop_opacity,
+                    1, // Clamp strictly at backdrop-root edges
+                    passes,
+                    snap.scale,
                     1.0,
                     eff_radius,
                     None,
+                    0,
+                    [0.0; 4],
                 );
             }
             crate::gpu::GpuPixelSource::CpuRgba(rgba) => {
@@ -1567,7 +1628,7 @@ where
                             .copy_from_slice(&rgba[src_off..src_off + dst_stride]);
                     }
                 }
-                crate::gpu::draw_gpu_filter_chain_staged(
+                crate::gpu::draw_gpu_ordered_filter_chain(
                     renderer,
                     dst_bounds,
                     Arc::from(crop_rgba),
@@ -1576,14 +1637,14 @@ where
                     snap.is_srgb,
                     None,
                     crop_rect,
-                    sigma_phys,
-                    2, // Mirror-edge reflection (`SkTileMode::kMirror`)
-                    staged_params,
-                    None,
-                    backdrop_opacity,
+                    1,
+                    passes,
+                    snap.scale,
                     1.0,
                     eff_radius,
                     None,
+                    0,
+                    [0.0; 4],
                 );
             }
         }
@@ -1592,6 +1653,8 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
+        use iss_core::values::FilterPass;
+
         let active_in_tree = crate::effects::has_active_backdrop();
         let active_overlay = !active_in_tree && crate::effects::is_in_overlay_draw();
         if (!active_in_tree && !active_overlay)
@@ -1603,9 +1666,17 @@ where
             crate::effects::flush_active_backdrop(renderer);
         }
 
-        let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
+        let (max_blur_px, _, eff_backdrop_opacity) = filter_chain_extents(chain);
+        let passes = iss_core::values::compile_filter_passes(chain.as_slice());
 
-        let process_backdrop = |data: &[u8], pm_w_u32: u32, pm_h_u32: u32, ox: i32, oy: i32, root_w: u32, root_h: u32, scale: f32| {
+        let process_backdrop = |data: &[u8],
+                                pm_w_u32: u32,
+                                pm_h_u32: u32,
+                                ox: i32,
+                                oy: i32,
+                                root_w: u32,
+                                root_h: u32,
+                                scale: f32| {
             let root_x0 = ox.max(0) as isize;
             let root_y0 = oy.max(0) as isize;
             let root_rect = crate::effects::PixelRect::from_signed_clamped(
@@ -1616,8 +1687,6 @@ where
                 pm_w_u32,
                 pm_h_u32,
             )?;
-            // Snap element border box to physical pixels (`ToPixelSnappedRect`) so subpixel
-            // `flex-1` boxes never bleed 50%-coverage backdrop strips into adjacent sibling gaps.
             let box_rect = crate::effects::PixelRect::from_f32_rounded_clamped(
                 bounds.x * scale,
                 bounds.y * scale,
@@ -1627,24 +1696,27 @@ where
                 pm_h_u32,
             )?
             .intersect(root_rect)?;
-            let bx0 = box_rect.x0() as isize;
-            let by0 = box_rect.y0() as isize;
+            let bx0 = box_rect.x0();
+            let by0 = box_rect.y0();
             let out_w = box_rect.width() as usize;
             let out_h = box_rect.height() as usize;
-            let blur_sigma = blur_sigma * scale;
-            let eff_radius = eff_radius.scale(scale);
 
-            let color_params = ColorFilterParams {
-                brightness: filters.backdrop_brightness(),
-                contrast: filters.backdrop_contrast(),
-                grayscale: filters.backdrop_grayscale(),
-                hue_rotate_deg: filters.backdrop_hue_rotate(),
-                invert: filters.backdrop_invert(),
-                opacity: filters.backdrop_opacity(),
-                saturate: filters.backdrop_saturate(),
-                sepia: filters.backdrop_sepia(),
-            };
-            let color_pipe = ColorFilterPipeline::compile(color_params);
+            let rel_bx = bx0.saturating_sub(root_rect.x0());
+            let rel_by = by0.saturating_sub(root_rect.y0());
+            let sched = crate::backend::blur_math::BlurSchedule::compute(
+                [rel_bx, rel_by, box_rect.width(), box_rect.height()],
+                [root_rect.width(), root_rect.height()],
+                max_blur_px * scale,
+            );
+            let [rel_ex0, rel_ey0, ew_u32, eh_u32] = sched.capture_rect;
+            let cap_x0 = (root_rect.x0() + rel_ex0) as usize;
+            let cap_y0 = (root_rect.y0() + rel_ey0) as usize;
+            let ew = ew_u32 as usize;
+            let eh = eh_u32 as usize;
+            let off_x = (bx0 as usize).saturating_sub(cap_x0);
+            let off_y = (by0 as usize).saturating_sub(cap_y0);
+
+            let eff_radius = eff_radius.scale(scale);
             let has_radius = !eff_radius.is_zero();
             let snap_w = out_w as f32;
             let snap_h = out_h as f32;
@@ -1653,25 +1725,24 @@ where
             let handle = FILTERS_SCRATCH.with(|sc_cell| {
                 let mut sc = sc_cell.borrow_mut();
 
-                // Content-addressed LRU cache for frosted-glass and color-filtered backdrops:
-                // hovering controls inside a glass panel hits the cache in O(1) when underlying
-                // backdrop pixels haven't changed (both blurred and blur=0 saturate/contrast paths).
                 let eff_r_arr = eff_radius.to_array();
                 let cache_key = {
                     let mut h = 0x517c_c1b7_2722_0a95u64;
                     h = fx_mix(h, out_w as u64);
                     h = fx_mix(h, out_h as u64);
-                    h = fx_mix(h, u64::from(blur_sigma.to_bits()));
+                    h = fx_mix(h, ew as u64);
+                    h = fx_mix(h, eh as u64);
+                    h = fx_mix(h, u64::from(scale.to_bits()));
                     for r in eff_r_arr {
                         h = fx_mix(h, u64::from(r.to_bits()));
                     }
-                    h = color_params.hash_into(h);
+                    h = hash_filter_chain(chain, h);
                     let key = if let Some(fk) = crate::effects::active_backdrop_flush_key() {
                         h = fx_mix(h, fk);
                         h = fx_mix(h, bx0 as u64);
                         fx_mix(h, by0 as u64)
                     } else {
-                        hash_bgra_rect(data, stride, bx0 as usize, by0 as usize, out_w, out_h, h)
+                        hash_bgra_rect(data, stride, cap_x0, cap_y0, ew, eh, h)
                     };
                     if let Some(hit) = sc.lookup_cached_image(key) {
                         return hit;
@@ -1679,322 +1750,7 @@ where
                     Some(key)
                 };
 
-                let mut out = vec![0u8; out_w * out_h * 4];
-                let max_top = eff_r_arr[0].max(eff_r_arr[1]) + 2.0;
-                let max_bot = eff_r_arr[2].max(eff_r_arr[3]) + 2.0;
-                let max_left = eff_r_arr[0].max(eff_r_arr[3]) + 2.0;
-                let max_right = eff_r_arr[1].max(eff_r_arr[2]) + 2.0;
-
-                if blur_sigma < 0.15 {
-                    // Ultra-fast integer fixed-point path when ONLY a single 3x3 saturate matrix is active
-                    // (e.g. `backdrop-saturate-150` without blur): avoids 114K float conversions & branches.
-                    let only_sat = color_pipe.sat_m.filter(|_| {
-                        color_pipe.brightness.is_none()
-                            && color_pipe.contrast.is_none()
-                            && color_pipe.gray_m.is_none()
-                            && color_pipe.hue_m.is_none()
-                            && color_pipe.invert.is_none()
-                            && color_pipe.opacity.is_none()
-                            && color_pipe.sep_m.is_none()
-                    });
-                    if let Some(m) = only_sat {
-                        let mi = [
-                            (m[0] * 256.0).round() as i32,
-                            (m[1] * 256.0).round() as i32,
-                            (m[2] * 256.0).round() as i32,
-                            (m[3] * 256.0).round() as i32,
-                            (m[4] * 256.0).round() as i32,
-                            (m[5] * 256.0).round() as i32,
-                            (m[6] * 256.0).round() as i32,
-                            (m[7] * 256.0).round() as i32,
-                            (m[8] * 256.0).round() as i32,
-                        ];
-                        for py in 0..out_h {
-                            let ly = py as f32 + 0.5;
-                            let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
-                            let sy = (by0 as usize) + py;
-                            let src_row = sy * stride + (bx0 as usize);
-                            let dst_row = py * out_w;
-                            for px in 0..out_w {
-                                let cov = if in_corner_y {
-                                    let lx = px as f32 + 0.5;
-                                    if lx < max_left || lx > (snap_w - max_right) {
-                                        let d = crate::effects::rounded_rect_sdf(
-                                            lx,
-                                            ly,
-                                            snap_w,
-                                            snap_h,
-                                            eff_radius,
-                                        );
-                                        (0.5 - d).clamp(0.0, 1.0)
-                                    } else {
-                                        1.0
-                                    }
-                                } else {
-                                    1.0
-                                };
-                                if cov <= 1e-5 {
-                                    continue;
-                                }
-                                let sbase = (src_row + px) * 4;
-                                let a_u8 = data[sbase + 3];
-                                if a_u8 == 0 {
-                                    continue;
-                                }
-                                let (r_i, g_i, b_i) = if a_u8 == 255 {
-                                    (
-                                        i32::from(data[sbase + 2]),
-                                        i32::from(data[sbase + 1]),
-                                        i32::from(data[sbase]),
-                                    )
-                                } else {
-                                    let [r0, g0, b0, _] = unpremul_bgra8(
-                                        data[sbase],
-                                        data[sbase + 1],
-                                        data[sbase + 2],
-                                        a_u8,
-                                    );
-                                    (
-                                        (r0 * 255.0).round() as i32,
-                                        (g0 * 255.0).round() as i32,
-                                        (b0 * 255.0).round() as i32,
-                                    )
-                                };
-                                let or = ((mi[0] * r_i + mi[1] * g_i + mi[2] * b_i + 128) >> 8).clamp(0, 255) as u8;
-                                let og = ((mi[3] * r_i + mi[4] * g_i + mi[5] * b_i + 128) >> 8).clamp(0, 255) as u8;
-                                let ob = ((mi[6] * r_i + mi[7] * g_i + mi[8] * b_i + 128) >> 8).clamp(0, 255) as u8;
-                                let out_a = if cov >= 0.999 {
-                                    a_u8
-                                } else {
-                                    (f32::from(a_u8) * cov).round().clamp(0.0, 255.0) as u8
-                                };
-                                if out_a == 0 {
-                                    continue;
-                                }
-                                let dbase = (dst_row + px) * 4;
-                                out[dbase] = or;
-                                out[dbase + 1] = og;
-                                out[dbase + 2] = ob;
-                                out[dbase + 3] = out_a;
-                            }
-                        }
-                        let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
-                        if let Some(key) = cache_key {
-                            sc.store_cached_image(key, handle.clone());
-                        }
-                        return handle;
-                    }
-
-                    // Fused single-pass fast path: read backdrop BGRA8 -> unpremul -> precompiled
-                    // backdrop color matrix + opacity -> corner-only rounded SDF clip -> RGBA8.
-                    const INV_255: f32 = 1.0 / 255.0;
-                    for py in 0..out_h {
-                        let ly = py as f32 + 0.5;
-                        let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
-                        let sy = (by0 as usize) + py;
-                        let src_row = sy * stride;
-                        let dst_row = py * out_w;
-                        for px in 0..out_w {
-                            let cov = if in_corner_y {
-                                let lx = px as f32 + 0.5;
-                                if lx < max_left || lx > (snap_w - max_right) {
-                                    let d = crate::effects::rounded_rect_sdf(
-                                        lx,
-                                        ly,
-                                        snap_w,
-                                        snap_h,
-                                        eff_radius,
-                                    );
-                                    (0.5 - d).clamp(0.0, 1.0)
-                                } else {
-                                    1.0
-                                }
-                            } else {
-                                1.0
-                            };
-                            if cov <= 1e-5 {
-                                continue;
-                            }
-                            let sx = (bx0 as usize) + px;
-                            let sbase = (src_row + sx) * 4;
-                            let a_u8 = data[sbase + 3];
-                            if a_u8 == 0 {
-                                continue;
-                            }
-                            let [r0, g0, b0, a0] = if a_u8 == 255 {
-                                [
-                                    f32::from(data[sbase + 2]) * INV_255,
-                                    f32::from(data[sbase + 1]) * INV_255,
-                                    f32::from(data[sbase]) * INV_255,
-                                    1.0,
-                                ]
-                            } else {
-                                unpremul_bgra8(data[sbase], data[sbase + 1], data[sbase + 2], a_u8)
-                            };
-                            let c = color_pipe.apply_straight(r0, g0, b0, a0);
-                            let out_a = (c[3] * cov * 255.0).round().clamp(0.0, 255.0) as u8;
-                            if out_a == 0 {
-                                continue;
-                            }
-                            let dbase = (dst_row + px) * 4;
-                            out[dbase] = (c[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                            out[dbase + 1] = (c[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                            out[dbase + 2] = (c[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-                            out[dbase + 3] = out_a;
-                        }
-                    }
-                    let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
-                    if let Some(key) = cache_key {
-                        sc.store_cached_image(key, handle.clone());
-                    }
-                    return handle;
-                }
-
-                // Direct pyramid-decimated blurred backdrop fast path for large blur radii
-                // (`backdrop-blur-md..3xl`): decimates BGRA8 straight into `ds_buf`, blurs & runs
-                // color pipeline at 1/16..1/64 pixel count, and upsamples straight to RGBA8 with
-                // zero full-res `rgba_f32` intermediate buffer!
-                let ds_factor = if blur_sigma >= 20.0 && out_w >= 32 && out_h >= 32 {
-                    8usize
-                } else if blur_sigma >= 10.0 && out_w >= 16 && out_h >= 16 {
-                    4usize
-                } else {
-                    1usize
-                };
-                if ds_factor > 1 {
-                    let FiltersScratch {
-                        ref mut tmp_f32,
-                        ref mut ds_buf,
-                        ref mut kernel,
-                        ..
-                    } = *sc;
-                    let dw = out_w.div_ceil(ds_factor);
-                    let dh = out_h.div_ceil(ds_factor);
-                    let dn = dw * dh;
-                    ds_buf.clear();
-                    ds_buf.resize(dn, [0.0; 4]);
-                    const INV_255: f32 = 1.0 / 255.0;
-                    for dy in 0..dh {
-                        let y0 = dy * ds_factor;
-                        let y1 = (y0 + ds_factor).min(out_h);
-                        for dx in 0..dw {
-                            let x0 = dx * ds_factor;
-                            let x1 = (x0 + ds_factor).min(out_w);
-                            let mut acc = [0u32; 4];
-                            let mut cnt = 0u32;
-                            for sy_rel in y0..y1 {
-                                let src_row = ((by0 as usize) + sy_rel) * stride + (bx0 as usize);
-                                for sx_rel in x0..x1 {
-                                    let b = (src_row + sx_rel) * 4;
-                                    let a = u32::from(data[b + 3]);
-                                    if a != 0 {
-                                        acc[0] += u32::from(data[b + 2]);
-                                        acc[1] += u32::from(data[b + 1]);
-                                        acc[2] += u32::from(data[b]);
-                                        acc[3] += a;
-                                    }
-                                    cnt += 1;
-                                }
-                            }
-                            let inv = INV_255 / (cnt as f32);
-                            ds_buf[dy * dw + dx] = [
-                                (acc[0] as f32) * inv,
-                                (acc[1] as f32) * inv,
-                                (acc[2] as f32) * inv,
-                                (acc[3] as f32) * inv,
-                            ];
-                        }
-                    }
-                    let sigma_ds = blur_sigma / (ds_factor as f32);
-                    gaussian_blur_rgba_premul_full(ds_buf, tmp_f32, kernel, dw, dh, sigma_ds, true);
-                    // Run color pipeline on tiny decimated buffer (16x-64x fewer pixels!),
-                    // keeping premultiplied RGBA so bilinear upsampling never bleeds black halos.
-                    for p in ds_buf.iter_mut() {
-                        let [r0, g0, b0, a0] = unpremul_rgba(*p);
-                        if a0 <= 1e-6 {
-                            *p = [0.0; 4];
-                        } else {
-                            let c = color_pipe.apply_straight(r0, g0, b0, a0);
-                            let ca = c[3];
-                            *p = [c[0] * ca, c[1] * ca, c[2] * ca, ca];
-                        }
-                    }
-                    let inv_f = 1.0 / (ds_factor as f32);
-                    let max_dx = (dw - 1) as isize;
-                    let max_dy = (dh - 1) as isize;
-                    for py in 0..out_h {
-                        let ly = py as f32 + 0.5;
-                        let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
-                        let fy = (py as f32 + 0.5) * inv_f - 0.5;
-                        let iy0 = fy.floor() as isize;
-                        let ty = fy - iy0 as f32;
-                        let ity = 1.0 - ty;
-                        let sy0 = iy0.clamp(0, max_dy) as usize;
-                        let sy1 = (iy0 + 1).clamp(0, max_dy) as usize;
-                        let r0 = sy0 * dw;
-                        let r1 = sy1 * dw;
-                        let dst_row = py * out_w;
-                        for px in 0..out_w {
-                            let cov = if in_corner_y {
-                                let lx = px as f32 + 0.5;
-                                if lx < max_left || lx > (snap_w - max_right) {
-                                    let d = crate::effects::rounded_rect_sdf(
-                                        lx,
-                                        ly,
-                                        snap_w,
-                                        snap_h,
-                                        eff_radius,
-                                    );
-                                    (0.5 - d).clamp(0.0, 1.0)
-                                } else {
-                                    1.0
-                                }
-                            } else {
-                                1.0
-                            };
-                            if cov <= 1e-5 {
-                                continue;
-                            }
-                            let fx = (px as f32 + 0.5) * inv_f - 0.5;
-                            let ix0 = fx.floor() as isize;
-                            let tx = fx - ix0 as f32;
-                            let itx = 1.0 - tx;
-                            let sx0 = ix0.clamp(0, max_dx) as usize;
-                            let sx1 = (ix0 + 1).clamp(0, max_dx) as usize;
-                            let w00 = itx * ity;
-                            let w10 = tx * ity;
-                            let w01 = itx * ty;
-                            let w11 = tx * ty;
-                            let c00 = ds_buf[r0 + sx0];
-                            let c10 = ds_buf[r0 + sx1];
-                            let c01 = ds_buf[r1 + sx0];
-                            let c11 = ds_buf[r1 + sx1];
-                            let pa = c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11;
-                            let out_a = (pa * cov * 255.0).round().clamp(0.0, 255.0) as u8;
-                            if out_a == 0 || pa <= 1e-6 {
-                                continue;
-                            }
-                            let pr = c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11;
-                            let pg = c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11;
-                            let pb = c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11;
-                            let inv_a = 255.0 / pa;
-                            let base = (dst_row + px) * 4;
-                            out[base] = (pr * inv_a).round().clamp(0.0, 255.0) as u8;
-                            out[base + 1] = (pg * inv_a).round().clamp(0.0, 255.0) as u8;
-                            out[base + 2] = (pb * inv_a).round().clamp(0.0, 255.0) as u8;
-                            out[base + 3] = out_a;
-                        }
-                    }
-                    let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
-                    if let Some(key) = cache_key {
-                        sc.store_cached_image(key, handle.clone());
-                    }
-                    return handle;
-                }
-
-                // Blurred backdrop path: capture border-box backdrop -> downsampled separable
-                // Gaussian blur with `SkTileMode::kMirror` -> fused unpremul + color pipeline + corner-only SDF clip + pack.
-                let rn = out_w * out_h;
+                let rn = ew * eh;
                 let FiltersScratch {
                     ref mut rgba_f32,
                     ref mut tmp_f32,
@@ -2005,13 +1761,12 @@ where
 
                 rgba_f32.clear();
                 rgba_f32.resize(rn, [0.0; 4]);
-
-                for py in 0..out_h {
-                    let sy = (by0 as usize) + py;
+                for py in 0..eh {
+                    let sy = cap_y0 + py;
                     let src_row = sy * stride;
-                    let dst_row = py * out_w;
-                    for px in 0..out_w {
-                        let sx = (bx0 as usize) + px;
+                    let dst_row = py * ew;
+                    for px in 0..ew {
+                        let sx = cap_x0 + px;
                         let base = (src_row + sx) * 4;
                         let a = data[base + 3];
                         if a == 0 {
@@ -2026,12 +1781,42 @@ where
                     }
                 }
 
-                gaussian_blur_rgba_premul(rgba_f32, tmp_f32, ds_buf, kernel, out_w, out_h, blur_sigma, true);
+                // Execute every FilterPass in exact authored order in premultiplied sRGB.
+                for pass in passes.iter() {
+                    match pass {
+                        FilterPass::ColorSequence(ops) => {
+                            apply_color_sequence_premul(rgba_f32, ops.as_slice());
+                        }
+                        FilterPass::Blur { sigma_px } => {
+                            let sigma_phys = (*sigma_px * scale).max(0.0);
+                            if sigma_phys >= 0.15 {
+                                gaussian_blur_rgba_premul(
+                                    rgba_f32,
+                                    tmp_f32,
+                                    ds_buf,
+                                    kernel,
+                                    ew,
+                                    eh,
+                                    sigma_phys,
+                                    true,
+                                );
+                            }
+                        }
+                        FilterPass::DropShadow(_) => {}
+                    }
+                }
+
+                let mut out = vec![0u8; out_w * out_h * 4];
+                let max_top = eff_r_arr[0].max(eff_r_arr[1]) + 2.0;
+                let max_bot = eff_r_arr[2].max(eff_r_arr[3]) + 2.0;
+                let max_left = eff_r_arr[0].max(eff_r_arr[3]) + 2.0;
+                let max_right = eff_r_arr[1].max(eff_r_arr[2]) + 2.0;
 
                 for py in 0..out_h {
                     let ly = py as f32 + 0.5;
                     let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
-                    let row = py * out_w;
+                    let src_row = (off_y + py).min(eh.saturating_sub(1)) * ew;
+                    let dst_row = py * out_w;
                     for px in 0..out_w {
                         let cov = if in_corner_y {
                             let lx = px as f32 + 0.5;
@@ -2053,19 +1838,19 @@ where
                         if cov <= 1e-5 {
                             continue;
                         }
-                        let [r0, g0, b0, a0] = unpremul_rgba(rgba_f32[row + px]);
+                        let sx = (off_x + px).min(ew.saturating_sub(1));
+                        let [r, g, b, a0] = unpremul_rgba(rgba_f32[src_row + sx]);
                         if a0 <= 1e-6 {
                             continue;
                         }
-                        let c = color_pipe.apply_straight(r0, g0, b0, a0);
-                        let out_a = (c[3] * cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                        let out_a = (a0 * cov * 255.0).round().clamp(0.0, 255.0) as u8;
                         if out_a == 0 {
                             continue;
                         }
-                        let base = (row + px) * 4;
-                        out[base] = (c[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 1] = (c[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                        out[base + 2] = (c[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        let base = (dst_row + px) * 4;
+                        out[base] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
                         out[base + 3] = out_a;
                     }
                 }
@@ -2100,11 +1885,11 @@ where
         };
 
         if let Some((x, y, draw_w, draw_h, snap_scale, handle)) = result {
-            if active_in_tree && blur_sigma >= 0.15 {
+            if active_in_tree && max_blur_px >= 0.15 {
                 crate::effects::clear_active_backdrop_rounded(
                     bounds,
                     eff_radius,
-                    filters.backdrop_opacity().unwrap_or(1.0),
+                    eff_backdrop_opacity,
                 );
             }
             crate::effects::OffscreenBuffer::blit_handle(
@@ -2121,240 +1906,7 @@ where
     }
     #[cfg(not(feature = "tiny-skia"))]
     {
-        let _ = (renderer, bounds, eff_radius, filters, flush_before_read);
+        let _ = (renderer, bounds, eff_radius, chain, flush_before_read);
         false
-    }
-}
-
-fn parse_filter_arg_px(raw: &str) -> Option<f32> {
-    let t = raw.trim();
-    if let Some(var_inner) = t.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
-        let (name, fb) = match var_inner.split_once(',') {
-            Some((n, f)) => (n.trim(), Some(f.trim())),
-            None => (var_inner.trim(), None),
-        };
-        let found = crate::theme_scope::with_active_theme_refs(|themes| {
-            themes.iter().rev().find_map(|th| th.get_px(name))
-        });
-        return found.or_else(|| fb.and_then(parse_filter_arg_px));
-    }
-    if t == "0" {
-        return Some(0.0);
-    }
-    if let Some(s) = t.strip_suffix("px") {
-        let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v);
-    }
-    if let Some(s) = t.strip_suffix("rem") {
-        let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 16.0);
-    }
-    None
-}
-
-fn parse_filter_arg_factor(raw: &str) -> Option<f32> {
-    let t = raw.trim();
-    if let Some(var_inner) = t.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
-        let (name, fb) = match var_inner.split_once(',') {
-            Some((n, f)) => (n.trim(), Some(f.trim())),
-            None => (var_inner.trim(), None),
-        };
-        let found = crate::theme_scope::with_active_theme_refs(|themes| {
-            for th in themes.iter().rev() {
-                if let Some(n) = th.get_number(name) {
-                    return Some(n);
-                }
-                if let Some(s) = th.get(name).and_then(|v| v.as_str()) {
-                    if let Some(f) = parse_filter_arg_factor(s) {
-                        return Some(f);
-                    }
-                }
-            }
-            None
-        });
-        return found.or_else(|| fb.and_then(parse_filter_arg_factor));
-    }
-    if let Some(p) = t.strip_suffix('%') {
-        let v: f32 = p.trim().parse().ok()?;
-        return v.is_finite().then_some(v / 100.0);
-    }
-    let v: f32 = t.parse().ok()?;
-    v.is_finite().then_some(v)
-}
-
-fn parse_filter_arg_deg(raw: &str) -> Option<f32> {
-    let t = raw.trim();
-    if t == "0" {
-        return Some(0.0);
-    }
-    if let Some(s) = t.strip_suffix("deg") {
-        let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v);
-    }
-    if let Some(s) = t.strip_suffix("turn") {
-        let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v * 360.0);
-    }
-    if let Some(s) = t.strip_suffix("rad") {
-        let v: f32 = s.trim().parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
-    }
-    None
-}
-
-fn apply_css_filter_list(raw: &str, out: &mut iss_core::ColdFilters, is_backdrop: bool) -> bool {
-    let bytes = raw.as_bytes();
-    let mut i = 0usize;
-    let mut applied = false;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let fn_start = i;
-        while i < bytes.len() && bytes[i] != b'(' && !bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let fn_name = raw[fn_start..i].trim();
-        if i >= bytes.len() || bytes[i] != b'(' {
-            i += 1;
-            continue;
-        }
-        let arg_start = i + 1;
-        let mut depth = 0i32;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'(' => depth += 1,
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        if depth != 0 || i >= bytes.len() {
-            break;
-        }
-        let arg = raw[arg_start..i].trim();
-        i += 1;
-        match fn_name.to_ascii_lowercase().as_str() {
-            "blur" => {
-                if let Some(px) = parse_filter_arg_px(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_blur(px.max(0.0));
-                    } else {
-                        out.set_blur(px.max(0.0));
-                    }
-                    applied = true;
-                }
-            }
-            "brightness" => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_brightness(f.max(0.0));
-                    } else {
-                        out.set_brightness(f.max(0.0));
-                    }
-                    applied = true;
-                }
-            }
-            "contrast" => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_contrast(f.max(0.0));
-                    } else {
-                        out.set_contrast(f.max(0.0));
-                    }
-                    applied = true;
-                }
-            }
-            "grayscale" => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_grayscale(f.clamp(0.0, 1.0));
-                    } else {
-                        out.set_grayscale(f.clamp(0.0, 1.0));
-                    }
-                    applied = true;
-                }
-            }
-            "hue-rotate" => {
-                if let Some(deg) = parse_filter_arg_deg(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_hue_rotate(deg);
-                    } else {
-                        out.set_hue_rotate(deg);
-                    }
-                    applied = true;
-                }
-            }
-            "invert" => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_invert(f.clamp(0.0, 1.0));
-                    } else {
-                        out.set_invert(f.clamp(0.0, 1.0));
-                    }
-                    applied = true;
-                }
-            }
-            "saturate" => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_saturate(f.max(0.0));
-                    } else {
-                        out.set_saturate(f.max(0.0));
-                    }
-                    applied = true;
-                }
-            }
-            "sepia" => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    if is_backdrop {
-                        out.set_backdrop_sepia(f.clamp(0.0, 1.0));
-                    } else {
-                        out.set_sepia(f.clamp(0.0, 1.0));
-                    }
-                    applied = true;
-                }
-            }
-            "opacity" if is_backdrop => {
-                if let Some(f) = parse_filter_arg_factor(arg) {
-                    out.set_backdrop_opacity(f.clamp(0.0, 1.0));
-                    applied = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    applied
-}
-
-/// Hydrates parsed arbitrary `filter-[...]` / `[filter:...]` and `backdrop-filter-[...]` /
-/// `[backdrop-filter:...]` strings (`TextStrSlot::FilterCustom` / `BackdropFilterCustom`) into
-/// structured [`iss_core::ColdFilters`] executed by both `wgpu` and `tiny-skia`.
-pub(crate) fn hydrate_arbitrary_filters(
-    style: &iss_core::StyleRef<'_>,
-    base: Option<iss_core::ColdFilters>,
-) -> Option<iss_core::ColdFilters> {
-    let f_raw = style.filter_arbitrary();
-    let bf_raw = style.backdrop_filter_arbitrary();
-    if f_raw.is_none() && bf_raw.is_none() {
-        return base;
-    }
-    let mut out = base.unwrap_or(iss_core::ColdFilters::EMPTY);
-    let mut changed = false;
-    if let Some(raw) = f_raw {
-        changed |= apply_css_filter_list(raw, &mut out, false);
-    }
-    if let Some(raw) = bf_raw {
-        changed |= apply_css_filter_list(raw, &mut out, true);
-    }
-    if changed || base.is_some() {
-        Some(out)
-    } else {
-        None
     }
 }

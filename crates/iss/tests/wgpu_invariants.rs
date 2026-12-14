@@ -3178,7 +3178,7 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
     };
 
     // 1. Static WGSL & 16-byte-aligned uniform invariants
-    assert_eq!(ColorFilterUniforms::BYTE_SIZE, 128);
+    assert_eq!(ColorFilterUniforms::BYTE_SIZE, 208);
     assert_eq!(ColorFilterUniforms::BYTE_SIZE % 16, 0);
     let cu = ColorFilterUniforms {
         color_matrix: ColorFilterUniforms::IDENTITY_MATRIX,
@@ -3192,7 +3192,7 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
         has_mask: false,
         mask_uv_max: [1.0, 1.0],
     };
-    assert_eq!(cu.to_bytes().len(), 128);
+    assert_eq!(cu.to_bytes().len(), 208);
     assert!(COLOR_FILTER_WGSL.contains("@group(0)"));
     assert!(COLOR_FILTER_WGSL.contains("@group(1)"));
     assert!(!COLOR_FILTER_WGSL.contains("@group(2)"));

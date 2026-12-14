@@ -36,6 +36,7 @@
 extern crate self as iss;
 
 mod animations;
+pub(crate) mod backend;
 mod backgrounds;
 mod borders;
 mod container_query;
