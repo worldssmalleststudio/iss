@@ -6,12 +6,79 @@
 //   curtain   drag between raw Iced and ISS; hover a widget to read its tw! string
 //   sandbox   type classes; typos get iss_core's own diagnostic and a one-click fix
 
-import { heroClasses, looks, presets, sandboxAccept, themeBlock, type Look, type LookId } from '../data/landing';
-import { twCss, supports, splitVariant, decl } from '../lib/tw-preview';
-import { classSpans } from '../lib/receipt';
+import { looks, presets, themeBlock, type Look, type LookId } from '../data/landing';
+import { supports, splitVariant, decl } from '../lib/tw-preview';
 import { highlightRust } from '../lib/highlight-rust';
 import { typedChain } from '../lib/typed-builder';
 import { suggestClassFix, unknownDiagnostic, suggestedFix } from '../lib/iss-suggest';
+import { mountIssCanvas, type MountedController } from '../lib/iss-wasm-client';
+
+const homeWasm = new Map<string, MountedController>();
+const homeWasmReadyCbs = new Map<string, Array<(ctrl: MountedController) => void>>();
+
+function onHomeWasmReady(demoId: string, cb: (ctrl: MountedController) => void) {
+  const existing = homeWasm.get(demoId);
+  if (existing?.isLive()) {
+    cb(existing);
+    return;
+  }
+  const list = homeWasmReadyCbs.get(demoId) ?? [];
+  list.push(cb);
+  homeWasmReadyCbs.set(demoId, list);
+}
+
+function syncBlurPresetButtons(blurPx: number) {
+  const btns = $$<HTMLButtonElement>('[data-blur-presets] [data-blur-px]');
+  if (!btns.length) return;
+  let best: HTMLButtonElement | null = null;
+  let bestDist = Infinity;
+  for (const b of btns) {
+    const px = Number(b.dataset.blurPx ?? '0');
+    const dist = Math.abs(px - blurPx);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = b;
+    }
+  }
+  for (const b of btns) {
+    b.setAttribute('aria-pressed', b === best ? 'true' : 'false');
+  }
+}
+
+function initHomeWasm() {
+  $$<HTMLElement>('[data-home-wasm]').forEach((host) => {
+    if (host.dataset.bound === '1') return;
+    host.dataset.bound = '1';
+    const demoId = host.dataset.homeWasm;
+    const canvas = $<HTMLCanvasElement>('[data-iss-canvas]', host);
+    if (!demoId || !canvas) return;
+    const ctrl = mountIssCanvas({
+      host,
+      canvas,
+      demoId,
+      logicalWidth: Number(host.dataset.wasmW || '480'),
+      logicalHeight: Number(host.dataset.wasmH || '320'),
+      minLogicalWidth: Number(host.dataset.wasmMinW || '340'),
+      baseUrl: host.dataset.base ?? '',
+      eager: host.dataset.wasmEager === '1',
+      onStateChange:
+        demoId === 'landing-glass-pass'
+          ? (mask) => syncBlurPresetButtons(mask & 0xff)
+          : undefined,
+      onHydrated: (readyCtrl) => {
+        if (demoId === 'landing-glass-pass') {
+          syncBlurPresetButtons(readyCtrl.getStateMask() & 0xff);
+        }
+        const cbs = homeWasmReadyCbs.get(demoId);
+        if (cbs) {
+          homeWasmReadyCbs.delete(demoId);
+          for (const cb of cbs) cb(readyCtrl);
+        }
+      },
+    });
+    homeWasm.set(demoId, ctrl);
+  });
+}
 
 const root = document.documentElement;
 const $ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = document) => el.querySelector<T>(sel);
@@ -155,6 +222,7 @@ function applyLook(id: LookId) {
   $$('[data-theme-toggle]').forEach((b) =>
     b.setAttribute('aria-label', look.scheme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'),
   );
+  homeWasm.forEach((ctrl) => ctrl.syncLook());
   document.dispatchEvent(new CustomEvent('iss-look-sync'));
 }
 
@@ -272,520 +340,41 @@ function initCopy() {
   });
 }
 
-/* ---------------- Moment 1: class toggles ---------------- */
+/* ---------------- Moment 1: live Rust WASM hero toggles ---------------- */
 
 function initTokens() {
-  const style = $('style[data-tw-style="hero"]');
-  if (!style) return;
-  const off = new Set<string>();
-  $$<HTMLButtonElement>('[data-tok]').forEach((b) =>
+  const btns = $$<HTMLButtonElement>('[data-tok][data-tok-bit]');
+  if (!btns.length) return;
+  let mask = 0x3f;
+  const pushMask = () => {
+    homeWasm.get('landing-soft-static')?.setParams(mask, 0);
+  };
+  btns.forEach((b) => {
+    const bit = Number(b.dataset.tokBit ?? '-1');
+    if (bit < 0 || bit > 5) return;
     b.addEventListener('click', () => {
-      const tw = b.dataset.tok!;
-      const turningOff = !off.has(tw);
-      if (turningOff) off.add(tw);
-      else off.delete(tw);
-      b.setAttribute('aria-pressed', turningOff ? 'false' : 'true');
-      style.textContent = twCss('[data-tw-id="hero-card"]', heroClasses(off));
-    }),
-  );
+      mask ^= 1 << bit;
+      const on = (mask & (1 << bit)) !== 0;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      pushMask();
+    });
+  });
+  onHomeWasmReady('landing-soft-static', () => pushMask());
 }
 
-/* ---------------- Moment 1b: 9-component bespoke tactile bento interactions ---------------- */
+/* ---------------- Moment 1b: live Rust WASM glass blur presets ---------------- */
 
 function initBento() {
-  const rootEl = $('[data-bento]');
-  if (!rootEl) return;
-
-  // 1. Frosted Glass Player: favorite, play/pause + EQ animation, seekable scrubber.
-  const playerCard = $('[data-player-card]', rootEl);
-  if (playerCard) {
-    const likeBtn = $<HTMLButtonElement>('[data-like-btn]', playerCard);
-    likeBtn?.addEventListener('click', () => {
-      const on = likeBtn.getAttribute('aria-pressed') !== 'true';
-      likeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const blurPresets = $<HTMLElement>('[data-blur-presets]');
+  if (!blurPresets) return;
+  const btns = $$<HTMLButtonElement>('[data-blur-px]', blurPresets);
+  btns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const px = Number(btn.dataset.blurPx ?? '24');
+      syncBlurPresetButtons(px);
+      homeWasm.get('landing-glass-pass')?.setBlurPx(px);
     });
-    const playBtn = $<HTMLButtonElement>('[data-play-btn]', playerCard);
-    const eq = $('[data-player-eq]', playerCard);
-    playBtn?.addEventListener('click', () => {
-      const on = playBtn.getAttribute('aria-pressed') !== 'true';
-      playBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-      playBtn.setAttribute('aria-label', on ? 'Pause track' : 'Play track');
-      eq?.classList.toggle('is-playing', on);
-    });
-    const seekBtn = $<HTMLButtonElement>('[data-player-seek]', playerCard);
-    const fill = $<HTMLElement>('[data-player-fill]', playerCard);
-    const curTxt = $('[data-player-cur]', playerCard);
-    const totalSec = 174; // 2:54
-    let curSec = 108; // 1:48
-    const setSec = (sec: number) => {
-      curSec = Math.max(0, Math.min(totalSec, Math.round(sec)));
-      const m = Math.floor(curSec / 60);
-      const s = String(curSec % 60).padStart(2, '0');
-      if (fill) fill.style.width = `${(curSec / totalSec) * 100}%`;
-      if (curTxt) curTxt.textContent = `${m}:${s}`;
-    };
-    seekBtn?.addEventListener('click', (e) => {
-      const r = seekBtn.getBoundingClientRect();
-      const pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-      setSec(pct * totalSec);
-    });
-    $$<HTMLButtonElement>('[data-player-step]', playerCard).forEach((b) =>
-      b.addEventListener('click', () => setSec(curSec + Number(b.dataset.playerStep ?? 0))),
-    );
-  }
-
-  // 2. PipeWire Precision Rotary Dial + Custom Per-App Track Bars.
-  const dialEl = $<HTMLElement>('[data-dial]', rootEl);
-  if (dialEl) {
-    const valEl = $('[data-dial-val]', rootEl);
-    const dbEl = $('[data-dial-db]', rootEl);
-    const ticks = $$<SVGLineElement>('[data-dial-tick]', dialEl);
-    let vol = 68;
-
-    const setVol = (v: number) => {
-      vol = Math.max(0, Math.min(100, Math.round(v)));
-      const deg = -135 + (vol / 100) * 270;
-      dialEl.style.setProperty('--dial-deg', `${deg.toFixed(1)}deg`);
-      dialEl.setAttribute('aria-valuenow', String(vol));
-      if (valEl) valEl.textContent = String(vol);
-      if (dbEl) {
-        const db = vol === 0 ? '-inf dB' : `${((vol / 100 - 1) * 20).toFixed(1)} dB`;
-        dbEl.textContent = `${db} · Drag dial`;
-      }
-      const litCount = Math.round((vol / 100) * (ticks.length - 1));
-      ticks.forEach((t, idx) => t.classList.toggle('is-lit', vol > 0 && idx <= litCount));
-    };
-    setVol(vol);
-
-    const fromPointer = (clientX: number, clientY: number) => {
-      const r = dialEl.getBoundingClientRect();
-      const dx = clientX - (r.left + r.width / 2);
-      const dy = clientY - (r.top + r.height / 2);
-      let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-      if (deg > 180) deg -= 360;
-      const clamped = Math.max(-135, Math.min(135, deg));
-      setVol(((clamped + 135) / 270) * 100);
-    };
-
-    let dragId: number | null = null;
-    dialEl.addEventListener('pointerdown', (e) => {
-      dragId = e.pointerId;
-      dialEl.setPointerCapture(e.pointerId);
-      dialEl.classList.add('is-dragging');
-      fromPointer(e.clientX, e.clientY);
-      e.preventDefault();
-    });
-    dialEl.addEventListener('pointermove', (e) => {
-      if (e.pointerId === dragId) fromPointer(e.clientX, e.clientY);
-    });
-    const endDial = (e: PointerEvent) => {
-      if (e.pointerId !== dragId) return;
-      dragId = null;
-      dialEl.classList.remove('is-dragging');
-    };
-    dialEl.addEventListener('pointerup', endDial);
-    dialEl.addEventListener('pointercancel', endDial);
-    dialEl.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setVol(vol + 5); }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setVol(vol - 5); }
-    });
-    $$<HTMLButtonElement>('[data-dial-nudge]', rootEl).forEach((b) =>
-      b.addEventListener('click', () => setVol(vol + Number(b.dataset.dialNudge ?? 0))),
-    );
-
-    // Per-app interactive PipeWire track bars.
-    $$<HTMLElement>('[data-ch-row]', rootEl).forEach((row) => {
-      const track = $<HTMLElement>('[data-ch-track]', row);
-      const fill = $<HTMLElement>('[data-ch-fill]', row);
-      const thumb = $<HTMLElement>('[data-ch-thumb]', row);
-      const num = $('[data-ch-num]', row);
-      if (!track || !fill || !thumb || !num) return;
-      let cur = Number(track.getAttribute('aria-valuenow') ?? 60);
-      const setCh = (v: number) => {
-        cur = Math.max(0, Math.min(100, Math.round(v)));
-        track.setAttribute('aria-valuenow', String(cur));
-        fill.style.width = `${cur}%`;
-        thumb.style.left = `${cur}%`;
-        num.textContent = `${cur}%`;
-      };
-      let pid: number | null = null;
-      const move = (cx: number) => {
-        const r = track.getBoundingClientRect();
-        setCh(((cx - r.left) / r.width) * 100);
-      };
-      track.addEventListener('pointerdown', (e) => {
-        pid = e.pointerId;
-        track.setPointerCapture(e.pointerId);
-        move(e.clientX);
-        e.preventDefault();
-      });
-      track.addEventListener('pointermove', (e) => {
-        if (e.pointerId === pid) move(e.clientX);
-      });
-      const stop = (e: PointerEvent) => {
-        if (e.pointerId === pid) pid = null;
-      };
-      track.addEventListener('pointerup', stop);
-      track.addEventListener('pointercancel', stop);
-      track.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight') { e.preventDefault(); setCh(cur + 5); }
-        if (e.key === 'ArrowLeft') { e.preventDefault(); setCh(cur - 5); }
-      });
-    });
-  }
-
-  // 3. Tactile Swipe-to-Publish Capsule.
-  const swipeCard = $<HTMLElement>('[data-swipe-card]', rootEl);
-  if (swipeCard) {
-    const track = $<HTMLElement>('[data-swipe-track]', swipeCard);
-    const knob = $<HTMLButtonElement>('[data-swipe-knob]', swipeCard);
-    const status = $('[data-swipe-status]', swipeCard);
-    const reset = $<HTMLButtonElement>('[data-swipe-reset]', swipeCard);
-    if (track && knob && status && reset) {
-      let done = false;
-      let dragId: number | null = null;
-      let startX = 0;
-      let maxTravel = 1;
-      let progress = 0;
-
-      const setP = (p: number) => {
-        progress = Math.max(0, Math.min(1, p));
-        track.style.setProperty('--swipe-p', progress.toFixed(4));
-      };
-      const confirm = () => {
-        done = true;
-        track.classList.remove('is-dragging');
-        track.classList.add('is-done');
-        setP(1);
-        status.textContent = 'iss 0.2.0 verified and published';
-        reset.hidden = false;
-      };
-      const replay = () => {
-        done = false;
-        track.classList.remove('is-done', 'is-dragging');
-        setP(0);
-        status.textContent = 'Drag knob to end or press Enter to confirm';
-        reset.hidden = true;
-      };
-
-      knob.addEventListener('pointerdown', (e) => {
-        if (done) return;
-        dragId = e.pointerId;
-        knob.setPointerCapture(e.pointerId);
-        startX = e.clientX;
-        maxTravel = Math.max(1, track.clientWidth - knob.offsetWidth - 8);
-        track.classList.add('is-dragging');
-        e.preventDefault();
-      });
-      knob.addEventListener('pointermove', (e) => {
-        if (e.pointerId !== dragId || done) return;
-        setP((e.clientX - startX) / maxTravel);
-      });
-      const finish = (e: PointerEvent) => {
-        if (e.pointerId !== dragId) return;
-        dragId = null;
-        track.classList.remove('is-dragging');
-        if (progress >= 0.82) confirm();
-        else setP(0);
-      };
-      knob.addEventListener('pointerup', finish);
-      knob.addEventListener('pointercancel', finish);
-      knob.addEventListener('keydown', (e) => {
-        if (!done && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          confirm();
-        }
-      });
-      reset.addEventListener('click', replay);
-    }
-  }
-
-  // 4. Interactive 3D Stacked Glass Notification Deck.
-  const stackRoot = $<HTMLElement>('[data-stack-root]', rootEl);
-  if (stackRoot) {
-    const cards = $$<HTMLButtonElement>('[data-stack-card]', stackRoot);
-    const toggle = $<HTMLButtonElement>('[data-stack-toggle]', stackRoot);
-    const count = $('[data-stack-count]', stackRoot);
-    let order = cards.map((_, i) => i);
-    let expanded = false;
-
-    const syncDeck = () => {
-      order.forEach((cardIdx, pos) => {
-        cards[cardIdx].dataset.pos = String(pos);
-      });
-      if (count) count.textContent = `${order[0] + 1} of ${cards.length}`;
-      stackRoot.classList.toggle('is-expanded', expanded);
-      if (toggle) {
-        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        toggle.textContent = expanded ? 'Stack deck' : 'Expand deck';
-      }
-    };
-    cards.forEach((c, idx) =>
-      c.addEventListener('click', () => {
-        if (expanded) {
-          order = [idx, ...order.filter((x) => x !== idx)];
-          expanded = false;
-        } else if (order[0] === idx) {
-          order = [...order.slice(1), order[0]];
-        } else {
-          order = [idx, ...order.filter((x) => x !== idx)];
-        }
-        syncDeck();
-      }),
-    );
-    toggle?.addEventListener('click', () => {
-      expanded = !expanded;
-      syncDeck();
-    });
-    syncDeck();
-  }
-
-  // 6. Paper-Plane Send button + Tactile SVG Checklist with Radial Progress Ring.
-  const sendBox = $<HTMLElement>('[data-send-box]', rootEl);
-  if (sendBox) {
-    const btn = $<HTMLButtonElement>('[data-plane-btn]', sendBox);
-    const lbl = $('[data-plane-lbl]', sendBox);
-    const sub = $('[data-send-sub]', sendBox);
-    let sent = false;
-    let busy = false;
-    btn?.addEventListener('click', () => {
-      if (busy) return;
-      if (sent) {
-        sent = false;
-        btn.classList.remove('is-sent', 'is-launching');
-        if (lbl) lbl.textContent = 'Send note';
-        if (sub) sub.textContent = 'Instant native delivery';
-        return;
-      }
-      busy = true;
-      btn.classList.add('is-launching');
-      window.setTimeout(() => {
-        btn.classList.remove('is-launching');
-        btn.classList.add('is-sent');
-        sent = true;
-        busy = false;
-        if (lbl) lbl.textContent = 'Sent';
-        if (sub) sub.textContent = 'Delivered in 0.1s · Click to reset';
-      }, reduced() ? 20 : 380);
-    });
-  }
-
-  const checkRoot = $<HTMLElement>('[data-check-root]', rootEl);
-  if (checkRoot) {
-    const items = $$<HTMLButtonElement>('[role="checkbox"]', checkRoot);
-    const count = $('[data-check-count]', checkRoot);
-    const pct = $('[data-check-pct]', checkRoot);
-    const ring = $<SVGCircleElement>('[data-check-ring]', checkRoot);
-    const circ = 2 * Math.PI * 14;
-    const syncChecks = () => {
-      const done = items.filter((i) => i.getAttribute('aria-checked') === 'true').length;
-      const ratio = done / items.length;
-      if (count) count.textContent = `${done} of ${items.length} complete`;
-      if (pct) pct.textContent = `${Math.round(ratio * 100)}%`;
-      if (ring) ring.style.strokeDashoffset = (circ * (1 - ratio)).toFixed(2);
-    };
-    items.forEach((item) =>
-      item.addEventListener('click', () => {
-        const on = item.getAttribute('aria-checked') !== 'true';
-        item.setAttribute('aria-checked', on ? 'true' : 'false');
-        syncChecks();
-      }),
-    );
-    syncChecks();
-  }
-
-  // 8. Pointer-Tracked 3D Specular Glass Pass + Custom Optical Blur Scrubber.
-  const depthStage = $<HTMLElement>('[data-depth-stage]', rootEl);
-  const depthCard = $<HTMLElement>('[data-depth-card]', rootEl);
-  if (depthStage && depthCard && !reduced()) {
-    depthStage.addEventListener('pointermove', (e) => {
-      const r = depthStage.getBoundingClientRect();
-      const nx = (e.clientX - r.left) / r.width;
-      const ny = (e.clientY - r.top) / r.height;
-      const ry = (nx - 0.5) * 16;
-      const rx = (0.5 - ny) * 14;
-      depthCard.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
-      depthCard.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
-      depthCard.style.setProperty('--gx', `${(nx * 100).toFixed(1)}%`);
-      depthCard.style.setProperty('--gy', `${(ny * 100).toFixed(1)}%`);
-    });
-    depthStage.addEventListener('pointerleave', () => {
-      depthCard.style.setProperty('--rx', '0deg');
-      depthCard.style.setProperty('--ry', '0deg');
-      depthCard.style.setProperty('--gx', '50%');
-      depthCard.style.setProperty('--gy', '30%');
-    });
-  }
-
-  const blurCtrl = $<HTMLElement>('[data-blur-ctrl]', rootEl);
-  if (blurCtrl && depthCard) {
-    const track = $<HTMLElement>('[data-blur-track]', blurCtrl);
-    const fill = $<HTMLElement>('[data-blur-fill]', blurCtrl);
-    const thumb = $<HTMLElement>('[data-blur-thumb]', blurCtrl);
-    const valEl = $('[data-blur-val]', blurCtrl);
-    const tokEl = $('[data-blur-tok]', blurCtrl);
-    if (track && fill && thumb && valEl && tokEl) {
-      let px = 20;
-      const tokenFor = (n: number) =>
-        n <= 1 ? 'backdrop-blur-none' : n <= 5 ? 'backdrop-blur-xs' : n <= 9 ? 'backdrop-blur-sm' : n <= 14 ? 'backdrop-blur-md' : n <= 18 ? 'backdrop-blur-lg' : n <= 26 ? 'backdrop-blur-xl' : 'backdrop-blur-2xl';
-      const setPx = (v: number) => {
-        px = Math.max(0, Math.min(32, Math.round(v)));
-        const pct = (px / 32) * 100;
-        track.setAttribute('aria-valuenow', String(px));
-        fill.style.width = `${pct}%`;
-        thumb.style.left = `${pct}%`;
-        valEl.textContent = `${px}px`;
-        tokEl.textContent = tokenFor(px);
-        depthCard.style.setProperty('--blur-px', `${px}px`);
-      };
-      let pid: number | null = null;
-      const move = (cx: number) => {
-        const r = track.getBoundingClientRect();
-        setPx(((cx - r.left) / r.width) * 32);
-      };
-      track.addEventListener('pointerdown', (e) => {
-        pid = e.pointerId;
-        track.setPointerCapture(e.pointerId);
-        move(e.clientX);
-        e.preventDefault();
-      });
-      track.addEventListener('pointermove', (e) => {
-        if (e.pointerId === pid) move(e.clientX);
-      });
-      const stop = (e: PointerEvent) => {
-        if (e.pointerId === pid) pid = null;
-      };
-      track.addEventListener('pointerup', stop);
-      track.addEventListener('pointercancel', stop);
-      track.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight') { e.preventDefault(); setPx(px + 2); }
-        if (e.key === 'ArrowLeft') { e.preventDefault(); setPx(px - 2); }
-      });
-    }
-  }
-
-  // 9. Interactive 60fps Download Progress Ring + Smooth Pipeline Curve Tabs.
-  const dlRoot = $<HTMLElement>('[data-dl-root]', rootEl);
-  if (dlRoot) {
-    const btn = $<HTMLButtonElement>('[data-dl-btn]', dlRoot);
-    const arc = $<SVGCircleElement>('[data-dl-arc]', dlRoot);
-    const pct = $('[data-dl-pct]', dlRoot);
-    const sub = $('[data-dl-sub]', dlRoot);
-    const circ = 2 * Math.PI * 22;
-    let state: 'idle' | 'run' | 'done' = 'idle';
-
-    btn?.addEventListener('click', () => {
-      if (state === 'run') return;
-      if (state === 'done') {
-        state = 'idle';
-        btn.classList.remove('is-running', 'is-done');
-        if (arc) arc.style.strokeDashoffset = circ.toFixed(2);
-        if (pct) pct.textContent = '0%';
-        if (sub) sub.textContent = '48.2 KB · Ready to fetch';
-        return;
-      }
-      state = 'run';
-      btn.classList.add('is-running');
-      if (sub) sub.textContent = 'Fetching from crates.io...';
-      const t0 = performance.now();
-      const dur = reduced() ? 40 : 900;
-      const step = (now: number) => {
-        const p = Math.min(1, (now - t0) / dur);
-        const eased = 1 - Math.pow(1 - p, 3);
-        if (arc) arc.style.strokeDashoffset = (circ * (1 - eased)).toFixed(2);
-        if (pct) pct.textContent = `${Math.round(eased * 100)}%`;
-        if (p < 1) {
-          requestAnimationFrame(step);
-        } else {
-          state = 'done';
-          btn.classList.remove('is-running');
-          btn.classList.add('is-done');
-          if (sub) sub.textContent = '48.2 KB · Verified · Click to replay';
-        }
-      };
-      requestAnimationFrame(step);
-    });
-  }
-
-  const curveRoot = $<HTMLElement>('[data-curve-root]', rootEl);
-  if (curveRoot) {
-    const val = $('[data-curve-val]', curveRoot);
-    const lbl = $('[data-curve-lbl]', curveRoot);
-    const tabs = $$<HTMLButtonElement>('[data-curve-tab]', curveRoot);
-    const dots = $$<SVGCircleElement>('[data-curve-dot]', curveRoot);
-    const pickStage = (idx: number) => {
-      tabs.forEach((t, i) => t.classList.toggle('is-on', i === idx));
-      dots.forEach((d, i) => d.classList.toggle('is-hi', i === idx));
-      const t = tabs[idx];
-      if (t && val && lbl) {
-        val.textContent = t.dataset.curveMs ?? '0.42 ms';
-        lbl.textContent = t.dataset.curveName ?? 'Total style resolve';
-      }
-    };
-    tabs.forEach((t, idx) => {
-      t.addEventListener('pointerenter', () => pickStage(idx));
-      t.addEventListener('click', () => pickStage(idx));
-    });
-    curveRoot.addEventListener('pointerleave', () => {
-      if (val && lbl) {
-        val.textContent = '0.42 ms';
-        lbl.textContent = 'Total style resolve';
-      }
-      tabs.forEach((t, i) => t.classList.toggle('is-on', i === 2));
-      dots.forEach((d, i) => d.classList.toggle('is-hi', i === 2));
-    });
-  }
-}
-
-/* ---------------- Moment 2: honest UI x-ray inspector ---------------- */
-
-function initXray() {
-  const stage = $('[data-xray-stage]');
-  const xroot = stage && $('[data-xray-root]');
-  const tag = stage && $('[data-xray-tag]', stage);
-  const tagWidget = tag && $('[data-xray-widget]', tag);
-  const tagCode = tag && $('[data-xray-code]', tag);
-  if (!stage || !xroot || !tag || !tagWidget || !tagCode) return;
-  let current: HTMLElement | null = null;
-
-  const hide = () => {
-    current?.classList.remove('is-xray');
-    current = null;
-    tag.classList.remove('is-on');
-  };
-  const show = (el: HTMLElement) => {
-    if (el === current) return;
-    const fresh = !current;
-    current?.classList.remove('is-xray');
-    current = el;
-    el.classList.add('is-xray');
-    tagWidget.textContent = el.dataset.xWidget ?? '';
-    tagCode.innerHTML = `<span class="t-mac">tw!</span>(<span class="t-str">"${classSpans(el.dataset.xTw ?? '')}"</span>)`;
-    const c = stage.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    const w = tag.offsetWidth;
-    const h = tag.offsetHeight;
-    let x = r.left - c.left;
-    let y = r.top - c.top - h - 12;
-    if (y < 10) y = r.bottom - c.top + 12;
-    x = Math.max(12, Math.min(x, c.width - w - 12));
-    y = Math.max(12, Math.min(y, c.height - h - 12));
-    tag.classList.toggle('is-fresh', fresh);
-    tag.style.translate = `${x}px ${y}px`;
-    tag.classList.add('is-on');
-  };
-  const pick = (e: PointerEvent) => {
-    const el = (e.target as Element | null)?.closest<HTMLElement>('[data-x]');
-    if (el && xroot.contains(el)) show(el);
-    else hide();
-  };
-  xroot.addEventListener('pointermove', pick);
-  xroot.addEventListener('pointerdown', pick);
-  xroot.addEventListener('pointerleave', hide);
-
-  const xr = params.get('xray');
-  const target = xr && $<HTMLElement>(`[data-x="${CSS.escape(xr)}"]`, xroot);
-  if (target) requestAnimationFrame(() => show(target));
+  });
 }
 
 function initCompareTabs() {
@@ -892,7 +481,6 @@ function initSandbox() {
   if (!box) return;
   const input = $<HTMLTextAreaElement>('[data-sb-input]', box);
   const mirror = $('[data-sb-mirror]', box);
-  const style = $('style[data-tw-style="sandbox"]', box);
   const statusPill = $<HTMLButtonElement>('[data-sb-diag]', box);
   const statusBadge = $('[data-diag-badge]', box);
   const diagBox = $('[data-wb-diag]', box);
@@ -909,7 +497,7 @@ function initSandbox() {
   const tabs = $$<HTMLButtonElement>('[data-wb-tab]', box);
   const panels = $$<HTMLElement>('[data-wb-panel]', box);
   const start = box.dataset.start ?? '';
-  if (!input || !mirror || !style || !statusPill || !statusBadge || !diagBox || !diagTag || !msg || !fixBtn || !typedPanel || !typedCode || !reset) return;
+  if (!input || !mirror || !statusPill || !statusBadge || !diagBox || !diagTag || !msg || !fixBtn || !typedPanel || !typedCode || !reset) return;
 
   let activeTab = 'tw';
   let pendingFix: { from: string; to: string } | null = null;
@@ -969,39 +557,68 @@ function initSandbox() {
     if (cleanVal !== input.value) input.value = cleanVal;
 
     const toks = tokens();
-    const verdicts = toks.map(judge);
-    const good = verdicts.filter((v) => v.kind === 'ok').map((v) => v.token);
-    style.textContent = `${twCss('[data-tw-id="sb-card"]', good.join(' '))}\n${twCss('[data-tw-id="sb-accept"]', sandboxAccept)}`;
+    const kibby = homeWasm.get('landing-kibby-review');
+    const wasmRes = kibby ? kibby.setTwClasses(cleanVal) : null;
 
-    const bad = new Set(verdicts.filter((v) => v.kind !== 'ok').map((v) => v.token));
+    let bad = new Set<string>();
+    let good: string[] = toks;
+    let state: 'ok' | 'error' | 'note' = 'ok';
+    pendingFix = null;
+
+    if (wasmRes !== null) {
+      if (!wasmRes.ok && wasmRes.diagnostic) {
+        state = 'error';
+        const diag = wasmRes.diagnostic;
+        const badMatch = diag.match(/unknown Tailwind class '([^']+)'/) ?? diag.match(/'([^']+)'/);
+        const badTok = badMatch?.[1] ?? '';
+        if (badTok) bad.add(badTok);
+        good = toks.filter((t) => !bad.has(t));
+        statusBadge.textContent = '1 error';
+        diagTag.textContent = 'error';
+        msg.innerHTML = badTok
+          ? esc(diag).replace(`'${esc(badTok)}'`, `'<b>${esc(badTok)}</b>'`)
+          : esc(diag);
+        const fix = suggestedFix(diag);
+        if (badTok && fix) pendingFix = { from: badTok, to: fix };
+      } else {
+        statusBadge.textContent = toks.length ? `${toks.length} ${toks.length === 1 ? 'class' : 'classes'} ok` : 'ready';
+        diagTag.textContent = 'ok';
+        msg.textContent = toks.length
+          ? `All ${toks.length} classes parsed by Rust iss::parse_classes.`
+          : 'Type a class like rounded-full or p-10.';
+      }
+    } else {
+      const verdicts = toks.map(judge);
+      good = verdicts.filter((v) => v.kind === 'ok').map((v) => v.token);
+      bad = new Set(verdicts.filter((v) => v.kind !== 'ok').map((v) => v.token));
+      const err = verdicts.find((v) => v.kind === 'error');
+      const note = verdicts.find((v) => v.kind === 'note');
+      if (err) {
+        state = 'error';
+        statusBadge.textContent = '1 error';
+        diagTag.textContent = 'error';
+        msg.innerHTML = esc(err.message ?? '').replace(`'${esc(err.token)}'`, `'<b>${esc(err.token)}</b>'`);
+        if (err.fix) pendingFix = { from: err.token, to: err.fix };
+      } else if (note) {
+        state = 'note';
+        statusBadge.textContent = 'cargo check';
+        diagTag.textContent = 'note';
+        msg.textContent = `Waiting for Rust WASM parser for '${note.token}'.`;
+      } else {
+        statusBadge.textContent = toks.length ? `${toks.length} ${toks.length === 1 ? 'class' : 'classes'} ok` : 'ready';
+        diagTag.textContent = 'ok';
+        msg.textContent = toks.length
+          ? `All ${toks.length} classes parse at compile time.`
+          : 'Type a class like rounded-full or p-10.';
+      }
+    }
+
     mirror.innerHTML =
       input.value
         .split(/(\s+)/)
         .map((part) => (part.trim() ? `<span${bad.has(part) ? ' class="t-bad"' : ''}>${esc(part)}</span>` : esc(part)))
         .join('') + '\u200b';
 
-    const err = verdicts.find((v) => v.kind === 'error');
-    const note = verdicts.find((v) => v.kind === 'note');
-    let state: 'ok' | 'error' | 'note' = 'ok';
-    pendingFix = null;
-    if (err) {
-      state = 'error';
-      statusBadge.textContent = '1 error';
-      diagTag.textContent = 'error';
-      msg.innerHTML = esc(err.message ?? '').replace(`'${esc(err.token)}'`, `'<b>${esc(err.token)}</b>'`);
-      if (err.fix) pendingFix = { from: err.token, to: err.fix };
-    } else if (note) {
-      state = 'note';
-      statusBadge.textContent = 'cargo check';
-      diagTag.textContent = 'note';
-      msg.textContent = `Preview skips '${note.token}'; cargo check validates all 184 utilities.`;
-    } else {
-      statusBadge.textContent = toks.length ? `${toks.length} ${toks.length === 1 ? 'class' : 'classes'} ok` : 'ready';
-      diagTag.textContent = 'ok';
-      msg.textContent = toks.length
-        ? `All ${toks.length} classes parse at compile time.`
-        : 'Type a class like rounded-full or p-10.';
-    }
     statusPill.dataset.state = state;
     diagBox.dataset.state = state;
     fixBtn.hidden = !pendingFix;
@@ -1045,29 +662,6 @@ function initSandbox() {
     render();
   });
 
-  const laterBtn = $<HTMLButtonElement>('[data-sb-later]', box);
-  const reviewBtn = $<HTMLButtonElement>('[data-sb-review]', box);
-  if (laterBtn) {
-    let t = 0;
-    laterBtn.addEventListener('click', () => {
-      laterBtn.textContent = 'Snoozed';
-      clearTimeout(t);
-      t = window.setTimeout(() => {
-        laterBtn.textContent = 'Later';
-      }, 1500);
-    });
-  }
-  if (reviewBtn) {
-    let t = 0;
-    reviewBtn.addEventListener('click', () => {
-      reviewBtn.textContent = 'Reviewed';
-      clearTimeout(t);
-      t = window.setTimeout(() => {
-        reviewBtn.textContent = 'Review';
-      }, 1500);
-    });
-  }
-
   if (copyBtn) {
     let copyTimer = 0;
     copyBtn.addEventListener('click', () => {
@@ -1091,6 +685,7 @@ function initSandbox() {
   if (sb) input.value = sb;
   if (params.get('typed') === '1') setTab('typed');
   render();
+  onHomeWasmReady('landing-kibby-review', () => render());
 }
 
 /* ---------------- Moment 4: Kibby waves ---------------- */
@@ -1186,13 +781,13 @@ function initNavScroll() {
 
 export function boot() {
   initNavScroll();
+  initHomeWasm();
   initLooks();
   initRadioKeys();
   initUwu();
   initCopy();
   initTokens();
   initBento();
-  initXray();
   initCompareTabs();
   initSandbox();
   initCta();

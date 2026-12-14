@@ -1,12 +1,10 @@
 ---
 import Ico from './Ico.astro';
-import { xray, crates, rawIcedCode, rawIcedLines } from '../../data/landing';
-import { twCss } from '../../lib/tw-preview';
+import { xray, rawIcedCode, rawIcedLines } from '../../data/landing';
 import { highlightRust } from '../../lib/highlight-rust';
 
 const by = Object.fromEntries(xray.map((x) => [x.id, x]));
-const css = xray.map((x) => twCss(`[data-tw-id="c-${x.id}"]`, x.tw)).join('\n');
-const x = (id: string) => ({ 'data-tw-id': `c-${id}`, 'data-x': id, 'data-x-widget': by[id].widget, 'data-x-tw': by[id].tw });
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 const issSnippet = [
   'use iss::prelude::*;',
@@ -33,46 +31,53 @@ const issLines = issSnippet.split('\n').length;
 
 <section class="sec cmp-sec" id="compare" aria-labelledby="cmp-title">
   <div class="wrap sec-head sec-head-cmp">
-    <span class="eyebrow">Same native look</span>
+    <div class="sec-eyebrow-row">
+      <span class="eyebrow">Same native look</span>
+      <span class="wasm-badge" title="Rendered live with Rust, Iced, and ISS compiled to WebAssembly">
+        <span class="wasm-dot" aria-hidden="true"></span>
+        Live Rust + ISS WASM
+      </span>
+    </div>
     <h2 id="cmp-title" class="title">Same UI. A fraction of the Rust.</h2>
     <p class="sec-lede">
       Iced draws this exact panel when you write style closures by hand. ISS replaces those closures with checked
-      <code class="ic">tw!</code> calls. Hover any widget on the left to inspect its classes.
+      <code class="ic">tw!</code> calls. Interact with the live Rust panel on the left, or switch tabs to compare the code.
     </p>
   </div>
 
   <div class="wrap cmp-grid">
-    <!-- Left: Polished frosted Releases panel with DevTools-style X-ray hover -->
-    <div class="cmp-stage" data-xray-stage data-xray-root>
-      <div class="cmp-fit">
-        <div class="iss-tree" {...x('window')}>
-          <div {...x('head')}>
-            <span {...x('title')}>Releases</span>
-            <span {...x('pill')}>3 ready</span>
+    <!-- Left: Live Rust + Iced + ISS Releases panel rendered in WebAssembly -->
+    <div
+      class="cmp-stage cmp-stage-wasm home-wasm-host"
+      data-home-wasm="landing-releases-panel"
+      data-wasm-w="480"
+      data-wasm-h="360"
+      data-wasm-min-w="360"
+      data-base={base}
+    >
+      <div class="wasm-skel" aria-hidden="true">
+        <div class="wasm-skel-panel">
+          <div class="wasm-skel-head">
+            <span class="wasm-skel-bar w-36"></span>
+            <span class="wasm-skel-pill w-20"></span>
           </div>
-          <div {...x('card')}>
-            {
-              crates.map((c, i) => (
-                <div {...x('row')} class={i === crates.length - 1 ? 'last-row' : ''}>
-                  <span class="crate-name">{c.name}</span>
-                  <span {...x('meta')}>{c.size}</span>
-                </div>
-              ))
-            }
-            <div {...x('actions')}>
-              <button type="button" {...x('cancel')}>Cancel</button>
-              <button type="button" {...x('publish')}>Publish</button>
+          <div class="wasm-skel-card">
+            <span class="wasm-skel-bar w-full"></span>
+            <span class="wasm-skel-bar w-full"></span>
+            <span class="wasm-skel-bar w-full"></span>
+            <div class="wasm-skel-acts">
+              <span class="wasm-skel-pill w-20"></span>
+              <span class="wasm-skel-pill w-24"></span>
             </div>
           </div>
         </div>
       </div>
-
-      <style set:html={css}></style>
-
-      <div class="xray-tag" data-xray-tag aria-hidden="true">
-        <span class="xray-widget" data-xray-widget></span>
-        <code class="xray-code" data-xray-code></code>
-      </div>
+      <canvas
+        class="home-wasm-canvas"
+        tabindex="0"
+        aria-label="Live Rust and Iced Releases panel with interactive Cancel and Publish buttons rendered with ISS in WebAssembly"
+        data-iss-canvas
+      ></canvas>
     </div>
 
     <!-- Right: Single fluid Monokai code pane switching cleanly between idiomatic ISS Rust and Stock Iced -->

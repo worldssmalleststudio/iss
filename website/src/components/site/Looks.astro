@@ -1,12 +1,11 @@
 ---
 import Ico from './Ico.astro';
-import { looks, themeBlock, sandboxStart, sandboxAccept, presets } from '../../data/landing';
-import { twCss } from '../../lib/tw-preview';
+import { looks, themeBlock, sandboxStart, presets } from '../../data/landing';
 import { highlightRust } from '../../lib/highlight-rust';
 import { classSpans } from '../../lib/receipt';
 import { typedChain } from '../../lib/typed-builder';
 
-const css = twCss('[data-tw-id="sb-card"]', sandboxStart) + '\n' + twCss('[data-tw-id="sb-accept"]', sandboxAccept);
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const lookData = JSON.stringify(looks.map((l) => ({ id: l.id, name: l.name, scheme: l.scheme, ground: l.ground, block: themeBlock(l) })));
 const presetData = JSON.stringify(presets);
 const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
@@ -18,11 +17,11 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
     <h2 id="looks-title" class="title">Swap the theme. Keep every class.</h2>
     <p class="sec-lede">
       Each look is one <code class="ic">@theme</code> block. Edit <code class="ic">tw!</code> classes, inspect the
-      generated typed builder, or swap themes in one place while the whole page follows.
+      generated typed builder, or swap themes in one place while every live Rust canvas follows.
     </p>
   </div>
 
-  <!-- One unified fluid workbench: themes, tw!() editor, @theme, typed builder, and live glass preview -->
+  <!-- One unified fluid workbench: themes, tw!() editor, @theme, typed builder, and live Rust WASM preview -->
   <div class="wrap">
     <div class="wb-shell" data-sandbox data-presets={presetData} data-start={sandboxStart}>
       <div class="wb-bar">
@@ -47,10 +46,16 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
             ))
           }
         </div>
-        <button type="button" class="wb-status" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
-          <span class="wb-dot" aria-hidden="true"></span>
-          <span class="wb-status-txt" data-diag-badge>{initCount} classes ok</span>
-        </button>
+        <div class="wb-bar-meta">
+          <span class="wasm-badge" title="Parsed by real iss::parse_classes and rendered by Rust Iced in WebAssembly">
+            <span class="wasm-dot" aria-hidden="true"></span>
+            Live Rust + ISS WASM
+          </span>
+          <button type="button" class="wb-status" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
+            <span class="wb-dot" aria-hidden="true"></span>
+            <span class="wb-status-txt" data-diag-badge>{initCount} classes ok</span>
+          </button>
+        </div>
       </div>
 
       <div class="wb-grid">
@@ -83,7 +88,7 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
           </div>
 
           <div class="wb-panes">
-            <!-- Tab 1: Live tw!() class editor + inline cargo check diagnostic + quick chips -->
+            <!-- Tab 1: Live tw!() class editor + real Rust iss::parse_classes diagnostic + quick chips -->
             <div class="wb-pane is-active" role="tabpanel" id="wb-panel-tw" aria-labelledby="wb-tab-tw" data-wb-panel="tw">
               <div class="wb-editor" data-sb-bar>
                 <div class="wb-code-edge" aria-hidden="true">
@@ -139,20 +144,38 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
           </div>
         </div>
 
-        <!-- Right: live frosted preview card over the active 2D anime backdrop -->
-        <div class="sb-scene wb-stage">
-          <article class="sb-card" data-tw-id="sb-card" aria-label="Preview styled by the class string in the inspector">
-            <div class="sb-top">
-              <span class="sb-av" aria-hidden="true">K</span>
-              <span class="sb-who"><strong>Kibby</strong><span>wants to review your tw! strings</span></span>
+        <!-- Right: Live Rust + Iced + ISS Kibby review card rendered in WebAssembly -->
+        <div
+          class="sb-scene wb-stage wb-stage-wasm home-wasm-host"
+          data-home-wasm="landing-kibby-review"
+          data-wasm-w="480"
+          data-wasm-h="320"
+          data-wasm-min-w="360"
+          data-base={base}
+        >
+          <div class="wasm-skel" aria-hidden="true">
+            <div class="wasm-skel-card">
+              <div class="wasm-skel-row">
+                <span class="wasm-skel-dot wasm-skel-dot-lg"></span>
+                <span class="wasm-skel-lines">
+                  <span class="wasm-skel-bar w-36"></span>
+                  <span class="wasm-skel-bar w-64"></span>
+                </span>
+              </div>
+              <span class="wasm-skel-bar w-full"></span>
+              <span class="wasm-skel-bar w-72"></span>
+              <div class="wasm-skel-acts">
+                <span class="wasm-skel-pill w-20"></span>
+                <span class="wasm-skel-pill w-24"></span>
+              </div>
             </div>
-            <p class="sb-msg">Three widgets changed in settings.rs. Want a second look before you ship?</p>
-            <div class="sb-acts">
-              <button type="button" class="sb-ghost" data-sb-later>Later</button>
-              <button type="button" class="sb-accept" data-tw-id="sb-accept" data-sb-review>Review</button>
-            </div>
-          </article>
-          <style data-tw-style="sandbox" set:html={css}></style>
+          </div>
+          <canvas
+            class="home-wasm-canvas"
+            tabindex="0"
+            aria-label="Live Rust and Iced Kibby review card styled by the tw! class string in WebAssembly"
+            data-iss-canvas
+          ></canvas>
         </div>
       </div>
     </div>

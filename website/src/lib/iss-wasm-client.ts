@@ -28,6 +28,9 @@ export interface IssPreviewInstance {
   needs_tick(): boolean;
   state_mask(): number;
   set_params(a: number, b: number): void;
+  set_tw_classes?(classes: string): boolean;
+  tw_diagnostic?(): string;
+  set_blur_px?(blurPx: number): void;
   cursor(): string;
   rgba_ptr(): number;
   rgba_len(): number;
@@ -127,14 +130,26 @@ export interface MountOptions {
   /** Minimum logical CSS width before proportional downscaling on narrow mobile viewports */
   minLogicalWidth?: number;
   baseUrl: string;
-  onHydrated?: () => void;
+  /** Hydrate immediately without waiting for IntersectionObserver */
+  eager?: boolean;
+  onHydrated?: (controller: MountedController) => void;
   onStateChange?: (mask: number) => void;
   enableTabFocus?: boolean;
+}
+
+export interface TwClassResult {
+  ok: boolean;
+  diagnostic: string;
 }
 
 export interface MountedController {
   setDemo(nextId: string): void;
   setParams(a: number, b?: number): void;
+  setTwClasses(classes: string): TwClassResult | null;
+  getTwDiagnostic(): string;
+  setBlurPx(blurPx: number): void;
+  syncLook(): void;
+  isLive(): boolean;
   getStateMask(): number;
   destroy(): void;
 }
@@ -147,6 +162,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     logicalHeight,
     minLogicalWidth,
     baseUrl,
+    eager,
     onHydrated,
     onStateChange,
     enableTabFocus,
@@ -158,7 +174,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let memory: WebAssembly.Memory | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
   let imgData: ImageData | null = null;
-  let visible = false;
+  let visible = Boolean(eager);
   let destroyed = false;
   let hydrating = false;
   let tickRafId = 0;
@@ -170,35 +186,39 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let lastIcedScale = 0;
   let pendingMove: [number, number] | null = null;
   let pendingParams: [number, number] | null = null;
+  let pendingTwClasses: string | null = null;
+  let pendingBlurPx: number | null = null;
   let lastStateMask = -1;
   let lastTickTs = 0;
   let pointerFocusing = false;
+  let activePointerId: number | null = null;
 
   function computeSurfaceSize(): { physW: number; physH: number; icedScale: number } {
-    const rawDpr = Math.max(window.devicePixelRatio || 1, 0.5);
+    const rawDpr = Math.min(Math.max(window.devicePixelRatio || 1, 0.5), 3);
     const minLogW = minLogicalWidth ?? logicalWidth;
-    let physW: number;
-    let physH: number;
-    if (observedDevicePx && observedDevicePx.w > 1 && observedDevicePx.h > 1) {
-      physW = Math.max(1, Math.round(observedDevicePx.w));
-      physH = Math.max(1, Math.round(observedDevicePx.h));
-      if (canvas.style.width) canvas.style.width = '';
-      if (canvas.style.height) canvas.style.height = '';
-    } else {
-      const dpr = Math.min(Math.max(rawDpr, 1), 3);
-      const rect = measureTarget.getBoundingClientRect();
-      const cssW = rect.width > 1 ? rect.width : logicalWidth;
-      const cssH = rect.height > 1 ? rect.height : logicalHeight;
-      physW = Math.max(1, Math.round(cssW * dpr));
-      physH = Math.max(1, Math.round(cssH * dpr));
-      canvas.style.width = `${physW / dpr}px`;
-      canvas.style.height = `${physH / dpr}px`;
-      const effectiveCssW = physW / dpr;
-      const icedScale = effectiveCssW >= minLogW - 0.5 ? dpr : Math.max(0.25, physW / minLogW);
-      return { physW, physH, icedScale };
-    }
+    const rect = measureTarget.getBoundingClientRect();
+    const cssW = rect.width > 1 ? rect.width : logicalWidth;
+    const cssH = rect.height > 1 ? rect.height : logicalHeight;
+    const expectedPhysW = Math.max(1, Math.round(cssW * rawDpr));
+    const expectedPhysH = Math.max(1, Math.round(cssH * rawDpr));
+
+    // Only trust devicePixelContentBoxSize when it agrees with CSS size * DPR;
+    // some browsers and emulated HiDPI modes report unscaled 1x values here.
+    const useObserved =
+      observedDevicePx !== null &&
+      observedDevicePx.w > 1 &&
+      observedDevicePx.h > 1 &&
+      Math.abs(observedDevicePx.w - expectedPhysW) <= 2 &&
+      Math.abs(observedDevicePx.h - expectedPhysH) <= 2;
+
+    const physW = useObserved ? Math.max(1, Math.round(observedDevicePx!.w)) : expectedPhysW;
+    const physH = useObserved ? Math.max(1, Math.round(observedDevicePx!.h)) : expectedPhysH;
+    if (canvas.style.width) canvas.style.width = '';
+    if (canvas.style.height) canvas.style.height = '';
+
     const effectiveCssW = physW / rawDpr;
-    const icedScale = effectiveCssW >= minLogW - 0.5 ? rawDpr : Math.max(0.25, physW / minLogW);
+    const icedScale =
+      effectiveCssW >= minLogW - 0.5 ? rawDpr : Math.max(0.25, physW / minLogW);
     return { physW, physH, icedScale };
   }
 
@@ -364,6 +384,12 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       pointerFocusing = true;
       canvas.focus({ preventScroll: true });
       pointerFocusing = false;
+      activePointerId = e.pointerId;
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointerId to capture.
+      }
     }
     flushPendingMove();
     const [x, y] = toLogical(e);
@@ -374,11 +400,33 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
 
   const onPointerUp = (e: PointerEvent) => {
     if (!app) return;
+    if (activePointerId === e.pointerId) {
+      activePointerId = null;
+      try {
+        if (canvas.hasPointerCapture(e.pointerId)) {
+          canvas.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore capture release errors on synthetic events.
+      }
+    }
     flushPendingMove();
     const [x, y] = toLogical(e);
     app.pointer_up(x, y, e.button);
     renderAndBlit();
     scheduleTick();
+  };
+
+  const onPointerCancel = (e: PointerEvent) => {
+    if (activePointerId === e.pointerId) {
+      activePointerId = null;
+    }
+    if (!app) return;
+    flushPendingMove();
+    const [x, y] = toLogical(e);
+    app.pointer_up(x, y, e.button);
+    app.pointer_leave();
+    renderAndBlit();
   };
 
   const onPointerLeave = () => {
@@ -461,12 +509,21 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         app.set_params(pendingParams[0], pendingParams[1]);
         pendingParams = null;
       }
+      if (pendingBlurPx !== null && typeof app.set_blur_px === 'function') {
+        app.set_blur_px(pendingBlurPx);
+        pendingBlurPx = null;
+      }
+      if (pendingTwClasses !== null && typeof app.set_tw_classes === 'function') {
+        app.set_tw_classes(pendingTwClasses);
+        pendingTwClasses = null;
+      }
       renderAndBlit();
       host.classList.add('is-live');
       host.dataset.issLive = '1';
       canvas.addEventListener('pointermove', onPointerMove, { passive: true });
       canvas.addEventListener('pointerdown', onPointerDown);
       canvas.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('pointercancel', onPointerCancel);
       canvas.addEventListener('pointerleave', onPointerLeave, { passive: true });
       canvas.addEventListener('keydown', onKeyDown);
       if (enableTabFocus) {
@@ -502,7 +559,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           ro.observe(measureTarget);
         }
       }
-      onHydrated?.();
+      onHydrated?.(controller);
       scheduleTick();
     } catch (err) {
       console.error('ISS WASM preview hydration failed:', err);
@@ -527,11 +584,11 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         }
       }
     },
-    { rootMargin: '140px' },
+    { rootMargin: '240px' },
   );
   io.observe(host);
 
-  return {
+  const controller: MountedController = {
     setDemo(nextId: string) {
       currentDemo = nextId;
       pendingMove = null;
@@ -555,6 +612,39 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         pendingParams = [a >>> 0, b >>> 0];
       }
     },
+    setTwClasses(classes: string): TwClassResult | null {
+      if (app && typeof app.set_tw_classes === 'function') {
+        const ok = Boolean(app.set_tw_classes(classes));
+        const diagnostic = typeof app.tw_diagnostic === 'function' ? app.tw_diagnostic() : '';
+        renderAndBlit();
+        scheduleTick();
+        return { ok, diagnostic };
+      }
+      pendingTwClasses = classes;
+      return null;
+    },
+    getTwDiagnostic(): string {
+      if (app && typeof app.tw_diagnostic === 'function') {
+        return app.tw_diagnostic();
+      }
+      return '';
+    },
+    setBlurPx(blurPx: number) {
+      const clamped = Math.max(0, Math.min(32, Math.round(blurPx)));
+      if (app && typeof app.set_blur_px === 'function') {
+        app.set_blur_px(clamped);
+        renderAndBlit();
+        scheduleTick();
+      } else {
+        pendingBlurPx = clamped;
+      }
+    },
+    syncLook() {
+      syncLook();
+    },
+    isLive() {
+      return app !== null && !destroyed;
+    },
     getStateMask() {
       return app ? app.state_mask() >>> 0 : 0;
     },
@@ -573,10 +663,14 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       resizeRafId = 0;
       pendingMove = null;
       pendingParams = null;
+      pendingTwClasses = null;
+      pendingBlurPx = null;
+      activePointerId = null;
       imgData = null;
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('keydown', onKeyDown);
       if (enableTabFocus) {
@@ -593,4 +687,10 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       memory = null;
     },
   };
+
+  if (eager) {
+    void hydrate();
+  }
+
+  return controller;
 }

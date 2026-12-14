@@ -1,68 +1,66 @@
 ---
-import Ico from '../Ico.astro';
 import type { BentoSnippet } from '../../../data/landing';
 
 interface Props {
   meta: BentoSnippet;
 }
 const { meta } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const blurPresets = [
+  { px: 0, token: 'blur-none' },
+  { px: 8, token: 'blur-sm' },
+  { px: 16, token: 'blur-lg' },
+  { px: 24, token: 'blur-xl' },
+  { px: 32, token: 'blur-2xl' },
+];
 ---
 
 <article
-  class="bcard bcard-stage bcard-depth bcard-fill"
+  class="bcard bcard-stage bcard-depth bcard-fill bcard-wasm bcard-wasm-glass"
   data-bento-card={meta.id}
   data-bento-label={meta.label}
   data-bento-widget={meta.widget}
   data-bento-tw={meta.tw}
 >
-  <!-- Pointer-tracked 3D specular frosted glass pass over high-contrast optical refraction stage -->
-  <div class="depth-stage" data-depth-stage>
-    <div class="depth-bg" aria-hidden="true">
-      <span class="depth-watermark">ISS · 0.2</span>
+  <div
+    class="depth-stage depth-stage-wasm home-wasm-host"
+    data-home-wasm="landing-glass-pass"
+    data-wasm-eager="1"
+    data-wasm-w="480"
+    data-wasm-h="320"
+    data-wasm-min-w="340"
+    data-base={base}
+  >
+    <div class="wasm-skel wasm-skel-glass" aria-hidden="true">
+      <div class="wasm-skel-card">
+        <span class="wasm-skel-pill w-28"></span>
+        <span class="wasm-skel-bar w-44"></span>
+        <span class="wasm-skel-bar w-72"></span>
+      </div>
+      <span class="wasm-skel-bar w-full"></span>
     </div>
-
-    <div class="depth-card" data-depth-card style="--rx: 0deg; --ry: 0deg; --gx: 50%; --gy: 30%; --blur-px: 20px">
-      <span class="depth-glare" aria-hidden="true"></span>
-      <div class="depth-top">
-        <span class="depth-chip">
-          <Ico name="layers" size={13} />
-          Backdrop blur
-        </span>
-        <span class="depth-notch" aria-hidden="true">
-          <Ico name="check" size={12} />
-        </span>
-      </div>
-      <div class="depth-mid">
-        <strong>184 / 184</strong>
-        <span>Tailwind v4 utilities verified</span>
-      </div>
-      <div class="depth-bot">
-        <span>Compile-time</span>
-        <span>tw!() checked</span>
-      </div>
-    </div>
+    <canvas
+      class="home-wasm-canvas"
+      tabindex="0"
+      aria-label="Live Rust and Iced frosted backdrop blur pass with interactive optical blur slider rendered in WebAssembly"
+      data-iss-canvas
+    ></canvas>
   </div>
 
-  <!-- Custom pointer-draggable optical blur scrubber (zero native <input type="range">) -->
-  <div class="opt-ctrl" data-blur-ctrl>
-    <div class="opt-head">
-      <span class="opt-title">Optical blur</span>
-      <code class="opt-tok" data-blur-tok>backdrop-blur-xl</code>
-      <span class="opt-px" data-blur-val>20px</span>
-    </div>
-    <div
-      class="opt-track"
-      data-blur-track
-      role="slider"
-      tabindex="0"
-      aria-label="Backdrop blur radius in pixels"
-      aria-valuemin="0"
-      aria-valuemax="32"
-      aria-valuenow="20"
-    >
-      <span class="opt-marks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-      <span class="opt-fill" data-blur-fill style="width: 62.5%"></span>
-      <span class="opt-thumb" data-blur-thumb style="left: 62.5%"></span>
-    </div>
+  <div class="blur-presets" role="group" aria-label="Backdrop blur presets for live Rust glass pass" data-blur-presets>
+    <span class="blur-presets-lbl" aria-hidden="true">backdrop-</span>
+    {
+      blurPresets.map((p) => (
+        <button
+          type="button"
+          class="blur-preset"
+          data-blur-px={p.px}
+          aria-pressed={p.px === 24 ? 'true' : 'false'}
+        >
+          {p.token}
+        </button>
+      ))
+    }
   </div>
 </article>
