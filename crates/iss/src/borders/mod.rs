@@ -1,8 +1,10 @@
 //! Section 7 Borders, Outlines, and Dividers (`#98..#105`).
 
+mod border_image;
 mod divider;
 pub(crate) mod patterned;
 
+pub(crate) use border_image::draw_border_image;
 pub(crate) use divider::draw_divider_rect;
 
 use iced::advanced::image as adv_image;
@@ -11,10 +13,12 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
 
-use iss_core::{BorderStyle, OutlineStyle, ResolvedCorners};
+use iss_core::{BorderStyle, OutlineStyle, ResolvedCorners, ResolvedEllipticalCorners};
 
 use crate::decorators::corners_to_radius;
-use patterned::{draw_dashed_borders, draw_dotted_borders};
+use patterned::{
+    draw_dashed_borders, draw_dotted_borders, draw_elliptical_solid_or_double_borders,
+};
 
 pub(super) fn colors_equal(a: Color, b: Color) -> bool {
     (a.r - b.r).abs() < 1e-4
@@ -74,14 +78,14 @@ pub(super) fn blink_dash_and_gap(thickness: f32) -> (f32, f32) {
 }
 
 /// Draws box borders (`solid`, `dashed`, `dotted`, `double`, `hidden`, `none`) with full support
-/// for per-side widths, per-side colors, and per-corner border radii.
+/// for per-side widths, per-side colors, and per-corner circular or elliptical border radii.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_borders<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
-    eff_radius: ResolvedCorners,
+    eff_radius: ResolvedEllipticalCorners,
     style: BorderStyle,
     viewport: &Rectangle,
 ) where
@@ -98,11 +102,42 @@ pub(crate) fn draw_borders<Renderer>(
     }
 
     let snapped = snap_rect(bounds);
+    let clamped = eff_radius.clamp_for_size(snapped.width, snapped.height);
     match style {
-        BorderStyle::Solid => draw_solid_borders(renderer, snapped, widths, colors, eff_radius, viewport),
-        BorderStyle::Double => draw_double_borders(renderer, snapped, widths, colors, eff_radius, viewport),
-        BorderStyle::Dashed => draw_dashed_borders(renderer, snapped, widths, colors, eff_radius),
-        BorderStyle::Dotted => draw_dotted_borders(renderer, snapped, widths, colors, eff_radius),
+        BorderStyle::Solid => {
+            if !clamped.fits_native_quad(snapped.width, snapped.height) {
+                draw_elliptical_solid_or_double_borders(
+                    renderer, snapped, widths, colors, clamped, false,
+                );
+            } else {
+                draw_solid_borders(
+                    renderer,
+                    snapped,
+                    widths,
+                    colors,
+                    clamped.to_circular(),
+                    viewport,
+                );
+            }
+        }
+        BorderStyle::Double => {
+            if !clamped.fits_native_quad(snapped.width, snapped.height) {
+                draw_elliptical_solid_or_double_borders(
+                    renderer, snapped, widths, colors, clamped, true,
+                );
+            } else {
+                draw_double_borders(
+                    renderer,
+                    snapped,
+                    widths,
+                    colors,
+                    clamped.to_circular(),
+                    viewport,
+                );
+            }
+        }
+        BorderStyle::Dashed => draw_dashed_borders(renderer, snapped, widths, colors, clamped),
+        BorderStyle::Dotted => draw_dotted_borders(renderer, snapped, widths, colors, clamped),
         BorderStyle::None | BorderStyle::Hidden => {}
     }
 }
@@ -113,7 +148,7 @@ pub(crate) fn draw_borders<Renderer>(
 pub(crate) fn draw_outline<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    border_radius: ResolvedCorners,
+    border_radius: ResolvedEllipticalCorners,
     width: f32,
     style: OutlineStyle,
     color: Color,
@@ -144,21 +179,24 @@ pub(crate) fn draw_outline<Renderer>(
         return;
     }
 
-    let max_box_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-    let max_out_r = (out_bounds.width.min(out_bounds.height) * 0.5).max(0.0);
-    let out_radius = ResolvedCorners::from_px(border_radius.to_array().map(|r| {
-        let eff = r.min(max_box_r);
-        if eff > 0.0 {
-            let inner = eff + offset;
-            if inner > 0.0 {
-                (inner + width).min(max_out_r)
-            } else {
-                0.0
-            }
+    // Per CSS UI Level 4 §4.5 & Blink outline geometry:
+    // First apply W3C §5.5 clamping to the element's border-box radii, then compute the
+    // outline's outer corner radius as `max(0, r + offset + width)` whenever `r > 0`
+    // (so negative offsets with `r + offset <= 0 < r + offset + width` keep a rounded outer
+    // corner while sharpening the inner edge to 0), and W3C §5.5-clamp against `out_bounds`.
+    let clamped_box = border_radius.clamp_for_size(bounds.width, bounds.height);
+    let adjust_axis = |r: f32| -> f32 {
+        if r > 0.0 {
+            (r + offset + width).max(0.0)
         } else {
             0.0
         }
-    }));
+    };
+    let out_radius = ResolvedEllipticalCorners::from_xy(
+        clamped_box.rx.map(adjust_axis),
+        clamped_box.ry.map(adjust_axis),
+    )
+    .clamp_for_size(out_bounds.width, out_bounds.height);
 
     draw_borders(
         renderer,

@@ -1033,11 +1033,12 @@ pub(crate) trait StyleSink {
             _ => PropertyOrder::RADIUS_CORNER,
         };
         let to_len = |v: f32| {
-            if v < 0.0 {
+            let l = if v < 0.0 {
                 LengthExpr::Percent(-v)
             } else {
                 LengthExpr::Px(v)
-            }
+            };
+            crate::values::CornerRadiusExpr::uniform(l)
         };
         if let Some(v) = corners[0] {
             self.push_base_order(PropValue::BorderTopLeftRadius(to_len(v)), order);
@@ -1062,11 +1063,12 @@ pub(crate) trait StyleSink {
             _ => PropertyOrder::RADIUS_CORNER,
         };
         let to_len = |v: f32| {
-            if v < 0.0 {
+            let l = if v < 0.0 {
                 LengthExpr::Percent(-v)
             } else {
                 LengthExpr::Px(v)
-            }
+            };
+            crate::values::CornerRadiusExpr::uniform(l)
         };
         if let Some(v) = corners[0] {
             self.push_prop(PropValue::BorderTopLeftRadius(to_len(v)), DirMask::Ltr, order);
@@ -1378,12 +1380,6 @@ pub(crate) trait StyleSink {
         self.push_box_shadow_slot(s);
     }
     #[inline]
-    fn set_shadow_custom(&mut self, s: CompactShadow) {
-        self.push_base(PropValue::BoxShadow(BoxShadowDecl::Explicit(Arc::from([
-            compact_shadow_to_spec(s, false),
-        ]))));
-    }
-    #[inline]
     fn set_inset_shadow(&mut self, sh: InsetShadowPreset) {
         let preset = match sh {
             InsetShadowPreset::None => ShadowPreset::None,
@@ -1407,12 +1403,6 @@ pub(crate) trait StyleSink {
         let mut s = BoxShadowSlots::empty();
         s.inset_alpha = Some(a);
         self.push_box_shadow_slot(s);
-    }
-    #[inline]
-    fn set_inset_shadow_custom(&mut self, s: CompactShadow) {
-        self.push_base(PropValue::BoxShadow(BoxShadowDecl::Explicit(Arc::from([
-            compact_shadow_to_spec(s, true),
-        ]))));
     }
     #[inline]
     fn push_text_shadow_slot(&mut self, slots: BoxShadowSlots<OwnedStorage>) {

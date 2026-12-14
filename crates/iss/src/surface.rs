@@ -103,7 +103,7 @@ struct SurfaceQuadParams {
     ring_color: Option<Color>,
     inset_ring_width: f32,
     inset_ring_color: Option<Color>,
-    outline: Option<(f32, Option<Color>, f32)>,
+    outline: Option<(f32, iss_core::OutlineStyle, Option<Color>, f32)>,
 }
 
 fn paint_surface_quads<R: iced::advanced::Renderer>(
@@ -307,10 +307,17 @@ fn paint_surface_quads<R: iced::advanced::Renderer>(
         );
     }
 
-    // Outline (`outline-*` / `outline-offset-*`)
-    if let Some((ow, opt_ocolor, ooffset)) = params.outline {
+    // Outline (`outline-*` / `outline-offset-*`, preserving `OutlineStyle` and CSS UI §4.5
+    // negative-offset outer radius clamping).
+    if let Some((ow, ostyle, opt_ocolor, ooffset)) = params.outline {
         let ocolor = opt_ocolor.unwrap_or(resolved_text_color);
-        if ow > 0.0 && ocolor.a > 0.001 {
+        if ow > 0.0
+            && ocolor.a > 0.001
+            && !matches!(
+                ostyle,
+                iss_core::OutlineStyle::None | iss_core::OutlineStyle::Hidden
+            )
+        {
             let expand = ow + ooffset;
             let o_bounds = Rectangle {
                 x: bounds.x - expand,
@@ -318,24 +325,117 @@ fn paint_surface_quads<R: iced::advanced::Renderer>(
                 width: (bounds.width + expand * 2.0).max(0.0),
                 height: (bounds.height + expand * 2.0).max(0.0),
             };
-            let o_radii = ResolvedCorners::from_px(
-                resolved_radius
-                    .to_array()
-                    .map(|r| if r > 0.0 { (r + expand).max(0.0) } else { 0.0 }),
-            );
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: o_bounds,
-                    border: Border {
-                        color: scale_alpha(ocolor, op),
-                        width: ow,
-                        radius: corners_to_radius(o_radii),
-                    },
-                    shadow: Shadow::default(),
-                    snap: true,
-                },
-                Background::Color(Color::TRANSPARENT),
-            );
+            if o_bounds.width > 0.0 && o_bounds.height > 0.0 {
+                let clamped_box = resolved_radius.clamp_for_size(bounds.width, bounds.height);
+                let o_radii = ResolvedCorners::from_px(
+                    clamped_box
+                        .to_array()
+                        .map(|r| if r > 0.0 { (r + expand).max(0.0) } else { 0.0 }),
+                )
+                .clamp_for_size(o_bounds.width, o_bounds.height);
+                let eff_col = scale_alpha(ocolor, op);
+                match ostyle {
+                    iss_core::OutlineStyle::Solid => {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: o_bounds,
+                                border: Border {
+                                    color: eff_col,
+                                    width: ow,
+                                    radius: corners_to_radius(o_radii),
+                                },
+                                shadow: Shadow::default(),
+                                snap: true,
+                            },
+                            Background::Color(Color::TRANSPARENT),
+                        );
+                    }
+                    iss_core::OutlineStyle::Double => {
+                        let stripe = if ow >= 3.0 {
+                            ((ow + 1.0) / 3.0).floor().max(1.0)
+                        } else {
+                            ow
+                        };
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: o_bounds,
+                                border: Border {
+                                    color: eff_col,
+                                    width: stripe,
+                                    radius: corners_to_radius(o_radii),
+                                },
+                                shadow: Shadow::default(),
+                                snap: true,
+                            },
+                            Background::Color(Color::TRANSPARENT),
+                        );
+                        if ow >= 3.0 {
+                            let inset = ow - stripe;
+                            let in_b = Rectangle {
+                                x: o_bounds.x + inset,
+                                y: o_bounds.y + inset,
+                                width: (o_bounds.width - inset * 2.0).max(0.0),
+                                height: (o_bounds.height - inset * 2.0).max(0.0),
+                            };
+                            if in_b.width > 0.0 && in_b.height > 0.0 {
+                                renderer.fill_quad(
+                                    renderer::Quad {
+                                        bounds: in_b,
+                                        border: Border {
+                                            color: eff_col,
+                                            width: stripe,
+                                            radius: corners_to_radius(o_radii.inset(inset)),
+                                        },
+                                        shadow: Shadow::default(),
+                                        snap: true,
+                                    },
+                                    Background::Color(Color::TRANSPARENT),
+                                );
+                            }
+                        }
+                    }
+                    iss_core::OutlineStyle::Dashed | iss_core::OutlineStyle::Dotted => {
+                        let is_dotted = matches!(ostyle, iss_core::OutlineStyle::Dotted);
+                        crate::borders::patterned::draw_h_dash_run(
+                            renderer,
+                            o_bounds.x,
+                            o_bounds.x + o_bounds.width,
+                            o_bounds.y,
+                            ow,
+                            eff_col,
+                            is_dotted,
+                        );
+                        crate::borders::patterned::draw_h_dash_run(
+                            renderer,
+                            o_bounds.x,
+                            o_bounds.x + o_bounds.width,
+                            o_bounds.y + o_bounds.height - ow,
+                            ow,
+                            eff_col,
+                            is_dotted,
+                        );
+                        crate::borders::patterned::draw_v_dash_run(
+                            renderer,
+                            o_bounds.x,
+                            o_bounds.y + ow,
+                            o_bounds.y + o_bounds.height - ow,
+                            ow,
+                            eff_col,
+                            is_dotted,
+                        );
+                        crate::borders::patterned::draw_v_dash_run(
+                            renderer,
+                            o_bounds.x + o_bounds.width - ow,
+                            o_bounds.y + ow,
+                            o_bounds.y + o_bounds.height - ow,
+                            ow,
+                            eff_col,
+                            is_dotted,
+                        );
+                    }
+                    iss_core::OutlineStyle::None | iss_core::OutlineStyle::Hidden => {}
+                }
+            }
         }
     }
 }
@@ -454,7 +554,7 @@ pub fn paint_surface<R: iced::advanced::Renderer>(
             Some(iss_core::OutlineColor::Color(c)) => Some(crate::to_iced_color(c)),
             Some(iss_core::OutlineColor::Current | iss_core::OutlineColor::Inherit) | None => None,
         };
-        (o.width_px, opt_col, o.offset_px)
+        (o.width_px, o.style, opt_col, o.offset_px)
     });
 
     let params = SurfaceQuadParams {
@@ -1193,7 +1293,7 @@ where
             ring_color: cfg.ring_color,
             inset_ring_width: cfg.inset_ring_width,
             inset_ring_color: cfg.inset_ring_color,
-            outline: cfg.outline.map(|(ow, _ost, col, ooff)| (ow, col, ooff)),
+            outline: cfg.outline,
         };
         paint_surface_quads(&params, bounds, resolved_text_color, renderer);
     }

@@ -88,6 +88,7 @@ pub(crate) struct FrameContext {
     pub(crate) theme_token_depth: Cell<u32>,
     pub(crate) theme_token_stack: RefCell<Vec<Arc<IssTheme>>>,
     pub(crate) perspective_stack: RefCell<Vec<Option<PerspectiveCtx>>>,
+    pub(crate) scene_3d_stack: RefCell<Vec<crate::transforms::Scene3DFrame>>,
 
     // 4. Typography environment, shaping cache, and L1 Weak<ct::Buffer> pin pools
     pub(crate) list_inside_first_line_indent: Cell<f32>,
@@ -159,6 +160,7 @@ impl FrameContext {
             theme_token_depth: Cell::new(0),
             theme_token_stack: RefCell::new(Vec::new()),
             perspective_stack: RefCell::new(Vec::new()),
+            scene_3d_stack: RefCell::new(Vec::new()),
             list_inside_first_line_indent: Cell::new(0.0),
             text_env_lh_stack: RefCell::new(Vec::new()),
             bg_clip_text_stack: RefCell::new(Vec::new()),

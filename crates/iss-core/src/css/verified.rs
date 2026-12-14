@@ -729,6 +729,13 @@ fn same_side_val<S: Storage>(a: &PropValue<S>, b: &PropValue<S>) -> bool {
     }
 }
 
+fn fmt_corner_radius_expr<S: Storage>(cr: &crate::values::CornerRadiusExpr<S>) -> String {
+    match &cr.y {
+        Some(y) if y != &cr.x => format!("{} {}", fmt_length_expr(&cr.x), fmt_length_expr(y)),
+        _ => fmt_length_expr(&cr.x),
+    }
+}
+
 #[allow(clippy::wildcard_enum_match_arm)]
 fn fmt_side_val<S: Storage>(v: &PropValue<S>) -> Option<String> {
     match v {
@@ -740,10 +747,6 @@ fn fmt_side_val<S: Storage>(v: &PropValue<S>) -> Option<String> {
         | PropValue::BorderRightWidth(l)
         | PropValue::BorderBottomWidth(l)
         | PropValue::BorderLeftWidth(l)
-        | PropValue::BorderTopLeftRadius(l)
-        | PropValue::BorderTopRightRadius(l)
-        | PropValue::BorderBottomRightRadius(l)
-        | PropValue::BorderBottomLeftRadius(l)
         | PropValue::ScrollMarginTop(l)
         | PropValue::ScrollMarginRight(l)
         | PropValue::ScrollMarginBottom(l)
@@ -752,6 +755,10 @@ fn fmt_side_val<S: Storage>(v: &PropValue<S>) -> Option<String> {
         | PropValue::ScrollPaddingRight(l)
         | PropValue::ScrollPaddingBottom(l)
         | PropValue::ScrollPaddingLeft(l) => Some(fmt_length_expr(l)),
+        PropValue::BorderTopLeftRadius(cr)
+        | PropValue::BorderTopRightRadius(cr)
+        | PropValue::BorderBottomRightRadius(cr)
+        | PropValue::BorderBottomLeftRadius(cr) => Some(fmt_corner_radius_expr(cr)),
         PropValue::MarginTop(o)
         | PropValue::MarginRight(o)
         | PropValue::MarginBottom(o)
@@ -1146,19 +1153,94 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
             out.push(format!("border-style: {}{imp}", fmt_border_style(*v)))
         }
         PropValue::BorderTopLeftRadius(v) => {
-            out.push(format!("border-top-left-radius: {}{imp}", fmt_length_expr(v)))
+            out.push(format!(
+                "border-top-left-radius: {}{imp}",
+                fmt_corner_radius_expr(v)
+            ))
         }
         PropValue::BorderTopRightRadius(v) => {
-            out.push(format!("border-top-right-radius: {}{imp}", fmt_length_expr(v)))
+            out.push(format!(
+                "border-top-right-radius: {}{imp}",
+                fmt_corner_radius_expr(v)
+            ))
         }
         PropValue::BorderBottomRightRadius(v) => out.push(format!(
             "border-bottom-right-radius: {}{imp}",
-            fmt_length_expr(v)
+            fmt_corner_radius_expr(v)
         )),
         PropValue::BorderBottomLeftRadius(v) => out.push(format!(
             "border-bottom-left-radius: {}{imp}",
-            fmt_length_expr(v)
+            fmt_corner_radius_expr(v)
         )),
+        PropValue::BorderImageSource(v) => match v {
+            crate::values::BorderImageSourceSpec::None => {
+                out.push(format!("border-image-source: none{imp}"))
+            }
+            crate::values::BorderImageSourceSpec::Image(img) => {
+                out.push(format!(
+                    "border-image-source: {}{imp}",
+                    fmt_paint_image(&**img)
+                ))
+            }
+        },
+        PropValue::BorderImageSlice(v) => {
+            let fmt_dim = |d: crate::values::BorderImageSliceDim| match d {
+                crate::values::BorderImageSliceDim::Number(n) => fmt_num(n),
+                crate::values::BorderImageSliceDim::Percent(p) => format!("{}%", fmt_num(p)),
+            };
+            let fill = if v.fill { " fill" } else { "" };
+            out.push(format!(
+                "border-image-slice: {} {} {} {}{fill}{imp}",
+                fmt_dim(v.sides[0]),
+                fmt_dim(v.sides[1]),
+                fmt_dim(v.sides[2]),
+                fmt_dim(v.sides[3])
+            ));
+        }
+        PropValue::BorderImageWidth(v) => {
+            let fmt_dim = |d: &crate::values::BorderImageWidthDim<S>| match d {
+                crate::values::BorderImageWidthDim::Number(n) => fmt_num(*n),
+                crate::values::BorderImageWidthDim::Length(l) => fmt_length_expr(l),
+                crate::values::BorderImageWidthDim::Auto => "auto".to_string(),
+            };
+            out.push(format!(
+                "border-image-width: {} {} {} {}{imp}",
+                fmt_dim(&v.sides[0]),
+                fmt_dim(&v.sides[1]),
+                fmt_dim(&v.sides[2]),
+                fmt_dim(&v.sides[3])
+            ));
+        }
+        PropValue::BorderImageOutset(v) => {
+            let fmt_dim = |d: &crate::values::BorderImageOutsetDim<S>| match d {
+                crate::values::BorderImageOutsetDim::Number(n) => fmt_num(*n),
+                crate::values::BorderImageOutsetDim::Length(l) => fmt_length_expr(l),
+            };
+            out.push(format!(
+                "border-image-outset: {} {} {} {}{imp}",
+                fmt_dim(&v.sides[0]),
+                fmt_dim(&v.sides[1]),
+                fmt_dim(&v.sides[2]),
+                fmt_dim(&v.sides[3])
+            ));
+        }
+        PropValue::BorderImageRepeat(v) => {
+            let fmt_m = |m: crate::values::BorderImageRepeatMode| match m {
+                crate::values::BorderImageRepeatMode::Stretch => "stretch",
+                crate::values::BorderImageRepeatMode::Repeat => "repeat",
+                crate::values::BorderImageRepeatMode::Round => "round",
+                crate::values::BorderImageRepeatMode::Space => "space",
+            };
+            if v.x == v.y {
+                out.push(format!("border-image-repeat: {}{imp}", fmt_m(v.x)));
+            } else {
+                out.push(format!(
+                    "border-image-repeat: {} {}{imp}",
+                    fmt_m(v.x),
+                    fmt_m(v.y)
+                ));
+            }
+        }
         PropValue::BoxShadow(decl) => emit_box_shadow_decl("box-shadow", decl, imp, out),
         PropValue::OutlineWidth(v) => {
             out.push(format!("outline-width: {}{imp}", fmt_length_expr(v)))
@@ -2944,17 +3026,7 @@ fn emit_box_shadow_decl<S: Storage>(
                 }
             }
             if let Some(p) = slots.inset_preset {
-                let inset_layers: &[(f32, f32, f32, f32, f32)] = match p {
-                    crate::ShadowPreset::TwoXs => &[(0.0, 1.0, 0.0, 0.0, 0.05)],
-                    crate::ShadowPreset::Xs => &[(0.0, 1.0, 1.0, 0.0, 0.05)],
-                    crate::ShadowPreset::Sm => &[(0.0, 2.0, 4.0, 0.0, 0.05)],
-                    crate::ShadowPreset::None
-                    | crate::ShadowPreset::Md
-                    | crate::ShadowPreset::Lg
-                    | crate::ShadowPreset::Xl
-                    | crate::ShadowPreset::TwoXl
-                    | crate::ShadowPreset::Custom => p.layers(),
-                };
+                let inset_layers = p.inset_layers();
                 for &(ox, oy, blur, spread, da) in inset_layers {
                     let col = match &slots.inset_color {
                         Some(c) => fmt_color_expr(c),

@@ -910,7 +910,7 @@ mod tests {
         assert_eq!(c_mobile.layout.padding.top, ResolvedLength::Px(20.0));
         assert_eq!(
             c_mobile.surface.border_radius.top_left,
-            ResolvedLength::Px(12.0)
+            crate::values::ResolvedCornerRadius::uniform(ResolvedLength::Px(12.0))
         );
 
         let c_desktop = spec.compute(&parent, &desktop_hover);

@@ -1031,8 +1031,234 @@ impl<S: Storage> DurationExpr<S> {
     }
 }
 
+/// Authored `border-image-source` (`none` or typed gradient/image).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BorderImageSourceSpec<S: Storage> {
+    None,
+    Image(S::Ref<super::PaintImageSpec<S>>),
+}
+
+impl Copy for BorderImageSourceSpec<StaticStorage> {}
+
+impl<S: Storage> BorderImageSourceSpec<S> {
+    pub fn to_owned_spec(&self) -> BorderImageSourceSpec<OwnedStorage> {
+        match self {
+            Self::None => BorderImageSourceSpec::None,
+            Self::Image(img) => BorderImageSourceSpec::Image(Arc::new((**img).to_owned_spec())),
+        }
+    }
+}
+
+/// One side of CSS `border-image-slice` (`<number>` or `<percentage>`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BorderImageSliceDim {
+    Number(f32),
+    Percent(f32),
+}
+
+/// Authored & resolved CSS `border-image-slice` (`[top, right, bottom, left]` + `fill`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BorderImageSliceSpec {
+    pub sides: [BorderImageSliceDim; 4],
+    pub fill: bool,
+}
+
+impl BorderImageSliceSpec {
+    pub const DEFAULT: Self = Self {
+        sides: [BorderImageSliceDim::Percent(100.0); 4],
+        fill: false,
+    };
+}
+
+impl Default for BorderImageSliceSpec {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// One side of authored CSS `border-image-width`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BorderImageWidthDim<S: Storage> {
+    Number(f32),
+    Length(LengthExpr<S>),
+    Auto,
+}
+
+impl Copy for BorderImageWidthDim<StaticStorage> {}
+
+impl<S: Storage> BorderImageWidthDim<S> {
+    pub fn to_owned_dim(&self) -> BorderImageWidthDim<OwnedStorage> {
+        match self {
+            Self::Number(n) => BorderImageWidthDim::Number(*n),
+            Self::Length(l) => BorderImageWidthDim::Length(l.to_owned_expr()),
+            Self::Auto => BorderImageWidthDim::Auto,
+        }
+    }
+}
+
+/// Authored CSS `border-image-width` (`[top, right, bottom, left]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderImageWidthSpec<S: Storage> {
+    pub sides: [BorderImageWidthDim<S>; 4],
+}
+
+impl Copy for BorderImageWidthSpec<StaticStorage> {}
+
+impl<S: Storage> BorderImageWidthSpec<S> {
+    pub fn to_owned_spec(&self) -> BorderImageWidthSpec<OwnedStorage> {
+        BorderImageWidthSpec {
+            sides: [
+                self.sides[0].to_owned_dim(),
+                self.sides[1].to_owned_dim(),
+                self.sides[2].to_owned_dim(),
+                self.sides[3].to_owned_dim(),
+            ],
+        }
+    }
+}
+
+/// One side of resolved CSS `border-image-width`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResolvedBorderImageWidthDim {
+    Number(f32),
+    Length(ResolvedLength),
+    Auto,
+}
+
+/// Resolved CSS `border-image-width` (`[top, right, bottom, left]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedBorderImageWidth {
+    pub sides: [ResolvedBorderImageWidthDim; 4],
+}
+
+impl ResolvedBorderImageWidth {
+    pub const ONE: Self = Self {
+        sides: [
+            ResolvedBorderImageWidthDim::Number(1.0),
+            ResolvedBorderImageWidthDim::Number(1.0),
+            ResolvedBorderImageWidthDim::Number(1.0),
+            ResolvedBorderImageWidthDim::Number(1.0),
+        ],
+    };
+}
+
+impl Default for ResolvedBorderImageWidth {
+    fn default() -> Self {
+        Self::ONE
+    }
+}
+
+/// One side of authored CSS `border-image-outset`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BorderImageOutsetDim<S: Storage> {
+    Number(f32),
+    Length(LengthExpr<S>),
+}
+
+impl Copy for BorderImageOutsetDim<StaticStorage> {}
+
+impl<S: Storage> BorderImageOutsetDim<S> {
+    pub fn to_owned_dim(&self) -> BorderImageOutsetDim<OwnedStorage> {
+        match self {
+            Self::Number(n) => BorderImageOutsetDim::Number(*n),
+            Self::Length(l) => BorderImageOutsetDim::Length(l.to_owned_expr()),
+        }
+    }
+}
+
+/// Authored CSS `border-image-outset` (`[top, right, bottom, left]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderImageOutsetSpec<S: Storage> {
+    pub sides: [BorderImageOutsetDim<S>; 4],
+}
+
+impl Copy for BorderImageOutsetSpec<StaticStorage> {}
+
+impl<S: Storage> BorderImageOutsetSpec<S> {
+    pub fn to_owned_spec(&self) -> BorderImageOutsetSpec<OwnedStorage> {
+        BorderImageOutsetSpec {
+            sides: [
+                self.sides[0].to_owned_dim(),
+                self.sides[1].to_owned_dim(),
+                self.sides[2].to_owned_dim(),
+                self.sides[3].to_owned_dim(),
+            ],
+        }
+    }
+}
+
+/// One side of resolved CSS `border-image-outset`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ResolvedBorderImageOutsetDim {
+    Number(f32),
+    Px(f32),
+}
+
+/// Resolved CSS `border-image-outset` (`[top, right, bottom, left]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedBorderImageOutset {
+    pub sides: [ResolvedBorderImageOutsetDim; 4],
+}
+
+impl ResolvedBorderImageOutset {
+    pub const ZERO: Self = Self {
+        sides: [ResolvedBorderImageOutsetDim::Number(0.0); 4],
+    };
+}
+
+impl Default for ResolvedBorderImageOutset {
+    fn default() -> Self {
+        Self::ZERO
+    }
+}
+
+/// CSS `border-image-repeat` tiling keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderImageRepeatMode {
+    #[default]
+    Stretch,
+    Repeat,
+    Round,
+    Space,
+}
+
+/// Authored & resolved CSS `border-image-repeat` (`x` horizontal, `y` vertical).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BorderImageRepeatSpec {
+    pub x: BorderImageRepeatMode,
+    pub y: BorderImageRepeatMode,
+}
+
+impl BorderImageRepeatSpec {
+    pub const STRETCH: Self = Self {
+        x: BorderImageRepeatMode::Stretch,
+        y: BorderImageRepeatMode::Stretch,
+    };
+}
+
+impl Default for BorderImageRepeatSpec {
+    fn default() -> Self {
+        Self::STRETCH
+    }
+}
+
+/// Resolved CSS `border-image` bundle stored in `ComputedSurface`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ResolvedBorderImage {
+    pub source: Option<super::PaintImage>,
+    pub slice: BorderImageSliceSpec,
+    pub width: ResolvedBorderImageWidth,
+    pub outset: ResolvedBorderImageOutset,
+    pub repeat: BorderImageRepeatSpec,
+}
+
 // Compile-time `.rodata` promotion invariants for all schema value types.
 const _: () = assert!(!core::mem::needs_drop::<DurationExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<BorderImageSourceSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<BorderImageSliceSpec>());
+const _: () = assert!(!core::mem::needs_drop::<BorderImageWidthSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<BorderImageOutsetSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<BorderImageRepeatSpec>());
 const _: () = assert!(!core::mem::needs_drop::<BoxShadowDecl<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<SizeExpr<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<OffsetExpr<StaticStorage>>());

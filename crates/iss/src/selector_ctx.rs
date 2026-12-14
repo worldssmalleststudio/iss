@@ -582,17 +582,17 @@ impl IssNativeStyleHint {
         }
         if (self.flags & Self::HAS_RAD) != 0 {
             let [tl, tr, br, bl] = self.radius_q2;
-            rules.push(Rule::base(PropValue::BorderTopLeftRadius(LengthExpr::Px(
-                f32::from(tl) / 2.0,
-            ))));
-            rules.push(Rule::base(PropValue::BorderTopRightRadius(LengthExpr::Px(
-                f32::from(tr) / 2.0,
-            ))));
+            rules.push(Rule::base(PropValue::BorderTopLeftRadius(
+                iss_core::values::CornerRadiusExpr::px(f32::from(tl) / 2.0),
+            )));
+            rules.push(Rule::base(PropValue::BorderTopRightRadius(
+                iss_core::values::CornerRadiusExpr::px(f32::from(tr) / 2.0),
+            )));
             rules.push(Rule::base(PropValue::BorderBottomRightRadius(
-                LengthExpr::Px(f32::from(br) / 2.0),
+                iss_core::values::CornerRadiusExpr::px(f32::from(br) / 2.0),
             )));
             rules.push(Rule::base(PropValue::BorderBottomLeftRadius(
-                LengthExpr::Px(f32::from(bl) / 2.0),
+                iss_core::values::CornerRadiusExpr::px(f32::from(bl) / 2.0),
             )));
         }
         if (self.flags & Self::HAS_TC) != 0 {

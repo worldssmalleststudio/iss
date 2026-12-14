@@ -648,48 +648,50 @@ fn emit_var_target<T: StyleSink + ?Sized>(
             let Some(len) = parsed_var_to_length_expr(v, false) else {
                 return false;
             };
+            let cr = crate::values::CornerRadiusExpr::uniform(len);
             let order = match mask.count_ones() {
                 4 => PropertyOrder::RADIUS_ALL,
                 2 => PropertyOrder::RADIUS_SIDE,
                 _ => PropertyOrder::RADIUS_CORNER,
             };
             if (mask & 0b0001) != 0 {
-                sink.push_base_order(PropValue::BorderTopLeftRadius(len.clone()), order);
+                sink.push_base_order(PropValue::BorderTopLeftRadius(cr.clone()), order);
             }
             if (mask & 0b0010) != 0 {
-                sink.push_base_order(PropValue::BorderTopRightRadius(len.clone()), order);
+                sink.push_base_order(PropValue::BorderTopRightRadius(cr.clone()), order);
             }
             if (mask & 0b0100) != 0 {
-                sink.push_base_order(PropValue::BorderBottomRightRadius(len.clone()), order);
+                sink.push_base_order(PropValue::BorderBottomRightRadius(cr.clone()), order);
             }
             if (mask & 0b1000) != 0 {
-                sink.push_base_order(PropValue::BorderBottomLeftRadius(len), order);
+                sink.push_base_order(PropValue::BorderBottomLeftRadius(cr), order);
             }
         }
         VarTarget::BorderRadiusLogical => {
             let Some(len) = parsed_var_to_length_expr(v, false) else {
                 return false;
             };
+            let cr = crate::values::CornerRadiusExpr::uniform(len);
             let order = match mask.count_ones() {
                 4 => PropertyOrder::RADIUS_ALL,
                 2 => PropertyOrder::RADIUS_SIDE,
                 _ => PropertyOrder::RADIUS_CORNER,
             };
             if (mask & 0b0001) != 0 {
-                sink.push_prop(PropValue::BorderTopLeftRadius(len.clone()), DirMask::Ltr, order);
-                sink.push_prop(PropValue::BorderTopRightRadius(len.clone()), DirMask::Rtl, order);
+                sink.push_prop(PropValue::BorderTopLeftRadius(cr.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderTopRightRadius(cr.clone()), DirMask::Rtl, order);
             }
             if (mask & 0b0010) != 0 {
-                sink.push_prop(PropValue::BorderTopRightRadius(len.clone()), DirMask::Ltr, order);
-                sink.push_prop(PropValue::BorderTopLeftRadius(len.clone()), DirMask::Rtl, order);
+                sink.push_prop(PropValue::BorderTopRightRadius(cr.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderTopLeftRadius(cr.clone()), DirMask::Rtl, order);
             }
             if (mask & 0b0100) != 0 {
-                sink.push_prop(PropValue::BorderBottomRightRadius(len.clone()), DirMask::Ltr, order);
-                sink.push_prop(PropValue::BorderBottomLeftRadius(len.clone()), DirMask::Rtl, order);
+                sink.push_prop(PropValue::BorderBottomRightRadius(cr.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderBottomLeftRadius(cr.clone()), DirMask::Rtl, order);
             }
             if (mask & 0b1000) != 0 {
-                sink.push_prop(PropValue::BorderBottomLeftRadius(len.clone()), DirMask::Ltr, order);
-                sink.push_prop(PropValue::BorderBottomRightRadius(len), DirMask::Rtl, order);
+                sink.push_prop(PropValue::BorderBottomLeftRadius(cr.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderBottomRightRadius(cr), DirMask::Rtl, order);
             }
         }
         VarTarget::RingColor => {

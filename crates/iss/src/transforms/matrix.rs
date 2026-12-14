@@ -74,25 +74,35 @@ impl Mat4 {
     }
 
     #[inline]
-    pub fn skew_x(deg: f32) -> Self {
-        let t = deg.to_radians().tan();
+    pub fn skew(kx_deg: f32, ky_deg: f32) -> Self {
+        let tx = if kx_deg != 0.0 {
+            kx_deg.to_radians().tan()
+        } else {
+            0.0
+        };
+        let ty = if ky_deg != 0.0 {
+            ky_deg.to_radians().tan()
+        } else {
+            0.0
+        };
         Self([
-            1.0, t, 0.0, 0.0, //
-            0.0, 1.0, 0.0, 0.0, //
+            1.0, tx, 0.0, 0.0, //
+            ty, 1.0, 0.0, 0.0, //
             0.0, 0.0, 1.0, 0.0, //
             0.0, 0.0, 0.0, 1.0,
         ])
     }
 
     #[inline]
-    pub fn skew_y(deg: f32) -> Self {
-        let t = deg.to_radians().tan();
-        Self([
-            1.0, 0.0, 0.0, 0.0, //
-            t, 1.0, 0.0, 0.0, //
-            0.0, 0.0, 1.0, 0.0, //
-            0.0, 0.0, 0.0, 1.0,
-        ])
+    pub fn transform_point_z(self, x: f32, y: f32) -> f32 {
+        let m = self.0;
+        let z = m[8] * x + m[9] * y + m[11];
+        let w = m[12] * x + m[13] * y + m[15];
+        if w.abs() > 1e-6 {
+            z / w
+        } else {
+            z
+        }
     }
 
     #[inline]
@@ -377,14 +387,17 @@ pub(crate) fn perspective_ctx_for_container(
     Some(PerspectiveCtx { ox, oy, d })
 }
 
-/// Composes the exact CSS Transforms Level 2 screen-space 4x4 matrix for an element:
-/// `M_parent_perspective * T(origin) * ops * T(-origin)`,
-/// returning `(full_matrix, pre_perspective_linear_det3)`.
-pub(crate) fn compose_screen_matrix(
-    eff: &ComputedEffects,
-    bounds: Rectangle,
-    parent_persp: Option<PerspectiveCtx>,
-) -> (Mat4, f32) {
+/// Builds the 4x4 screen-space perspective matrix `T(ox, oy, 0) * Persp(d) * T(-ox, -oy, 0)`.
+#[inline]
+pub(crate) fn perspective_matrix(p: PerspectiveCtx) -> Mat4 {
+    Mat4::translate(p.ox, p.oy, 0.0)
+        .mul(Mat4::perspective(p.d))
+        .mul(Mat4::translate(-p.ox, -p.oy, 0.0))
+}
+
+/// Composes the local 4x4 matrix `T(origin) * ops * T(-origin)` for an element in screen coordinates,
+/// without applying ancestor `perspective`.
+pub(crate) fn compose_local_matrix(eff: &ComputedEffects, bounds: Rectangle) -> Mat4 {
     let ox = bounds.x + eff.transform_origin[0].resolve_px(bounds.width);
     let oy = bounds.y + eff.transform_origin[1].resolve_px(bounds.height);
     let oz = eff.transform_origin[2].resolve_px(0.0);
@@ -422,14 +435,10 @@ pub(crate) fn compose_screen_matrix(
                 Mat4::rotate_3d(x, y, z, deg)
             }
             TransformOp::Skew(kx, ky) => {
-                let mut sm = Mat4::IDENTITY;
-                if kx != 0.0 {
-                    sm = sm.mul(Mat4::skew_x(kx));
+                if kx == 0.0 && ky == 0.0 {
+                    continue;
                 }
-                if ky != 0.0 {
-                    sm = sm.mul(Mat4::skew_y(ky));
-                }
-                sm
+                Mat4::skew(kx, ky)
             }
             TransformOp::Perspective(d) => Mat4::perspective(d),
             TransformOp::Matrix3d(v) => Mat4([
@@ -442,16 +451,23 @@ pub(crate) fn compose_screen_matrix(
         m = m.mul(step);
     }
 
-    // Reverse origin shift (pre-perspective local 4x4 matrix)
-    m = m.mul(Mat4::translate(-ox, -oy, -oz));
+    m.mul(Mat4::translate(-ox, -oy, -oz))
+}
+
+/// Composes the exact CSS Transforms Level 2 screen-space 4x4 matrix for an element:
+/// `M_parent_perspective * T(origin) * ops * T(-origin)`,
+/// returning `(full_matrix, pre_perspective_linear_det3)`.
+pub(crate) fn compose_screen_matrix(
+    eff: &ComputedEffects,
+    bounds: Rectangle,
+    parent_persp: Option<PerspectiveCtx>,
+) -> (Mat4, f32) {
+    let m = compose_local_matrix(eff, bounds);
     let local_det3 = m.linear_det3();
 
     // Apply parent `perspective` around parent's `perspective-origin`
     let full = if let Some(p) = parent_persp {
-        let p_mat = Mat4::translate(p.ox, p.oy, 0.0)
-            .mul(Mat4::perspective(p.d))
-            .mul(Mat4::translate(-p.ox, -p.oy, 0.0));
-        p_mat.mul(m)
+        perspective_matrix(p).mul(m)
     } else {
         m
     };

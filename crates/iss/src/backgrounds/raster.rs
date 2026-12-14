@@ -384,19 +384,19 @@ pub(super) fn eval_prepared_bg_stack_at(
 pub(super) fn rasterize_composited_bg_stack_rgba(
     w: u32,
     h: u32,
-    clip_radii: ResolvedCorners,
+    clip_radii: iss_core::ResolvedEllipticalCorners,
     bg_color: Option<Color>,
     layers_back_to_front: &[PreparedBgLayer],
     opacity: f32,
 ) -> Vec<u8> {
     let wf = w as f32;
     let hf = h as f32;
-    let has_radii = !clip_radii.is_zero();
-    let radii_arr = clip_radii.to_array();
-    let max_top_r = radii_arr[0].max(radii_arr[1]) + 1.5;
-    let max_bot_r = radii_arr[2].max(radii_arr[3]) + 1.5;
-    let max_left_r = radii_arr[0].max(radii_arr[3]) + 1.5;
-    let max_right_r = radii_arr[1].max(radii_arr[2]) + 1.5;
+    let clamped = clip_radii.clamp_for_size(wf, hf);
+    let has_radii = !clamped.is_zero();
+    let max_top_r = clamped.ry[0].max(clamped.ry[1]) + 1.5;
+    let max_bot_r = clamped.ry[2].max(clamped.ry[3]) + 1.5;
+    let max_left_r = clamped.rx[0].max(clamped.rx[3]) + 1.5;
+    let max_right_r = clamped.rx[1].max(clamped.rx[2]) + 1.5;
 
     let mut out = vec![0u8; (w * h * 4) as usize];
     for py in 0..h {
@@ -406,7 +406,7 @@ pub(super) fn rasterize_composited_bg_stack_rgba(
         for px in 0..w {
             let x = px as f32 + 0.5;
             let cov = if near_y_corner && (x < max_left_r || x > (wf - max_right_r)) {
-                (0.5 - rounded_rect_sdf(x, y, wf, hf, clip_radii)).clamp(0.0, 1.0)
+                (0.5 - clamped.sdf(x, y, wf, hf)).clamp(0.0, 1.0)
             } else {
                 1.0
             };

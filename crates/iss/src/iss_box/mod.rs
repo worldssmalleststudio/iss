@@ -1136,7 +1136,6 @@ impl IssBoxConfig {
             .filter(|c| !c.is_none())
     }
 
-    #[cfg(feature = "wgpu")]
     #[inline]
     pub(super) fn has_active_clip_path(&self) -> bool {
         self.clip_path().is_some()
@@ -1860,6 +1859,13 @@ pub(crate) fn is_opaque_box_surface(
 
 /// Returns `true` if any descendant within the current isolation / opaque backdrop boundary
 /// uses `mix-blend-mode != normal` or an active `backdrop-filter`.
+pub(crate) fn subtree_has_box_descendant(tree: &Tree) -> bool {
+    if downcast_box_tree_state(tree).is_some() {
+        return true;
+    }
+    tree.children.iter().any(subtree_has_box_descendant)
+}
+
 pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
     if !read_subtree_flags(tree).has_backdrop_or_blend() {
         return false;

@@ -25,9 +25,10 @@ use crate::token::TokenTable;
 pub use crate::values::{InheritedInteraction, ResolvedLineHeight, TextEnv};
 use crate::values::{
     BackgroundStack, BoxShadowList, ClipShape, CompositorHint, EasingSpec, FilterChain, MaskStack,
-    ResolvedAnimationSpec, ResolvedContent, ResolvedCursor, ResolvedGridTemplate,
-    ResolvedGridTrack, ResolvedLength, ResolvedOffset, ResolvedOutline, ResolvedRing,
-    ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, TransformList,
+    ResolvedAnimationSpec, ResolvedBorderImage, ResolvedContent, ResolvedCornerRadius,
+    ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack, ResolvedLength, ResolvedOffset,
+    ResolvedOutline, ResolvedRing, ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget,
+    TransformList,
 };
 
 /// Evaluation environment for [`crate::style::spec::StyleSpec::compute`].
@@ -295,7 +296,8 @@ pub struct ComputedSurface {
     pub border_widths: Sides<f32>,
     pub border_colors: Sides<IssColor>,
     pub border_style: BorderStyle,
-    pub border_radius: Corners<ResolvedLength>,
+    pub border_radius: Corners<ResolvedCornerRadius>,
+    pub border_image: Option<Arc<ResolvedBorderImage>>,
     pub box_shadows: BoxShadowList,
     pub outline: Option<ResolvedOutline>,
     pub ring: Option<ResolvedRing>,
@@ -320,11 +322,12 @@ impl ComputedSurface {
             border_colors: Sides::splat(current_color),
             border_style: BorderStyle::Solid,
             border_radius: Corners::new(
-                ResolvedLength::ZERO,
-                ResolvedLength::ZERO,
-                ResolvedLength::ZERO,
-                ResolvedLength::ZERO,
+                ResolvedCornerRadius::ZERO,
+                ResolvedCornerRadius::ZERO,
+                ResolvedCornerRadius::ZERO,
+                ResolvedCornerRadius::ZERO,
             ),
+            border_image: None,
             box_shadows: BoxShadowList::EMPTY,
             outline: None,
             ring: None,

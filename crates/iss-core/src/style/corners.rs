@@ -292,6 +292,280 @@ impl ResolvedCorners {
             self.0[3].max(other.0[3]),
         ])
     }
+
+    /// W3C CSS Backgrounds & Borders Level 3 §5.5 proportional overlap clamping:
+    /// scales all four radii uniformly by `f = min(1, w/(tl+tr), w/(bl+br), h/(tl+bl), h/(tr+br))`
+    /// whenever adjacent corner radii sum to more than the box edge length.
+    #[inline]
+    pub fn clamp_for_size(self, width: f32, height: f32) -> Self {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Self::ZERO;
+        }
+        let [tl, tr, br, bl] = self.0;
+        let mut f = 1.0f32;
+        if tl + tr > 0.0 {
+            f = f.min(width / (tl + tr));
+        }
+        if bl + br > 0.0 {
+            f = f.min(width / (bl + br));
+        }
+        if tl + bl > 0.0 {
+            f = f.min(height / (tl + bl));
+        }
+        if tr + br > 0.0 {
+            f = f.min(height / (tr + br));
+        }
+        if f < 1.0 {
+            self.scale(f.max(0.0))
+        } else {
+            self
+        }
+    }
+}
+
+/// Guaranteed finite, non-negative elliptical corner radii (`rx[4]` horizontal, `ry[4]` vertical
+/// in `[top_left, top_right, bottom_right, bottom_left]` order) obeying W3C CSS Backgrounds &
+/// Borders Level 3 §5.1 `(width, height)` percentage resolution and §5.5 proportional overlap
+/// clamping.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ResolvedEllipticalCorners {
+    pub rx: [f32; 4],
+    pub ry: [f32; 4],
+}
+
+impl ResolvedEllipticalCorners {
+    pub const ZERO: Self = Self {
+        rx: [0.0; 4],
+        ry: [0.0; 4],
+    };
+
+    #[inline]
+    pub const fn from_xy(rx: [f32; 4], ry: [f32; 4]) -> Self {
+        Self {
+            rx: [
+                sanitize_nonneg(rx[0]),
+                sanitize_nonneg(rx[1]),
+                sanitize_nonneg(rx[2]),
+                sanitize_nonneg(rx[3]),
+            ],
+            ry: [
+                sanitize_nonneg(ry[0]),
+                sanitize_nonneg(ry[1]),
+                sanitize_nonneg(ry[2]),
+                sanitize_nonneg(ry[3]),
+            ],
+        }
+    }
+
+    #[inline]
+    pub const fn from_circular(c: ResolvedCorners) -> Self {
+        let a = c.to_array();
+        Self { rx: a, ry: a }
+    }
+
+    /// Resolves computed corner radii against concrete box `(width, height)` per W3C §5.1
+    /// (`rx` against `width`, `ry` against `height`) and applies W3C §5.5 proportional overlap
+    /// clamping across all four edges.
+    #[inline]
+    pub fn from_computed(
+        corners: &crate::Corners<crate::values::ResolvedCornerRadius>,
+        width: f32,
+        height: f32,
+    ) -> Self {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Self::ZERO;
+        }
+        let (rx0, ry0) = corners.top_left.resolve_xy(width, height);
+        let (rx1, ry1) = corners.top_right.resolve_xy(width, height);
+        let (rx2, ry2) = corners.bottom_right.resolve_xy(width, height);
+        let (rx3, ry3) = corners.bottom_left.resolve_xy(width, height);
+        Self::from_xy([rx0, rx1, rx2, rx3], [ry0, ry1, ry2, ry3]).clamp_for_size(width, height)
+    }
+
+    /// Applies W3C CSS Backgrounds & Borders Level 3 §5.5 proportional overlap clamping:
+    /// `f = min(1, w/(tl_x+tr_x), w/(bl_x+br_x), h/(tl_y+bl_y), h/(tr_y+br_y))`.
+    #[inline]
+    pub fn clamp_for_size(self, width: f32, height: f32) -> Self {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Self::ZERO;
+        }
+        let mut f = 1.0f32;
+        let top_sum = self.rx[0] + self.rx[1];
+        if top_sum > 0.0 {
+            f = f.min(width / top_sum);
+        }
+        let bot_sum = self.rx[3] + self.rx[2];
+        if bot_sum > 0.0 {
+            f = f.min(width / bot_sum);
+        }
+        let left_sum = self.ry[0] + self.ry[3];
+        if left_sum > 0.0 {
+            f = f.min(height / left_sum);
+        }
+        let right_sum = self.ry[1] + self.ry[2];
+        if right_sum > 0.0 {
+            f = f.min(height / right_sum);
+        }
+        if f < 1.0 {
+            self.scale(f.max(0.0))
+        } else {
+            self
+        }
+    }
+
+    #[inline]
+    pub const fn is_zero(self) -> bool {
+        self.rx[0] == 0.0
+            && self.rx[1] == 0.0
+            && self.rx[2] == 0.0
+            && self.rx[3] == 0.0
+            && self.ry[0] == 0.0
+            && self.ry[1] == 0.0
+            && self.ry[2] == 0.0
+            && self.ry[3] == 0.0
+    }
+
+    #[inline]
+    pub fn is_circular(self) -> bool {
+        (self.rx[0] - self.ry[0]).abs() <= 1e-3
+            && (self.rx[1] - self.ry[1]).abs() <= 1e-3
+            && (self.rx[2] - self.ry[2]).abs() <= 1e-3
+            && (self.rx[3] - self.ry[3]).abs() <= 1e-3
+    }
+
+    /// Returns `true` when every corner is circular (`rx == ry`) AND does not exceed
+    /// `min(width, height) * 0.5` (the hard per-corner clamp baked into native Iced quads).
+    #[inline]
+    pub fn fits_native_quad(self, width: f32, height: f32) -> bool {
+        if !self.is_circular() {
+            return false;
+        }
+        let half_min = width.min(height) * 0.5 + 1e-3;
+        self.rx[0] <= half_min
+            && self.rx[1] <= half_min
+            && self.rx[2] <= half_min
+            && self.rx[3] <= half_min
+    }
+
+    #[inline]
+    pub fn scale(self, factor: f32) -> Self {
+        if !factor.is_finite() || factor <= 0.0 {
+            return Self::ZERO;
+        }
+        Self::from_xy(
+            [
+                self.rx[0] * factor,
+                self.rx[1] * factor,
+                self.rx[2] * factor,
+                self.rx[3] * factor,
+            ],
+            [
+                self.ry[0] * factor,
+                self.ry[1] * factor,
+                self.ry[2] * factor,
+                self.ry[3] * factor,
+            ],
+        )
+    }
+
+    /// Insets each corner's `(rx, ry)` by its adjacent horizontal (`left`/`right`) and vertical
+    /// (`top`/`bottom`) border thicknesses per W3C Backgrounds & Borders Level 3 §5.3.
+    #[inline]
+    pub fn inset_edges(self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        let t = sanitize_nonneg(top);
+        let r = sanitize_nonneg(right);
+        let b = sanitize_nonneg(bottom);
+        let l = sanitize_nonneg(left);
+        Self::from_xy(
+            [
+                self.rx[0] - l,
+                self.rx[1] - r,
+                self.rx[2] - r,
+                self.rx[3] - l,
+            ],
+            [
+                self.ry[0] - t,
+                self.ry[1] - t,
+                self.ry[2] - b,
+                self.ry[3] - b,
+            ],
+        )
+    }
+
+    /// Circular projection (`min(rx, ry)` per corner) for APIs requiring circular `ResolvedCorners`.
+    #[inline]
+    pub fn to_circular(self) -> ResolvedCorners {
+        ResolvedCorners::from_px([
+            self.rx[0].min(self.ry[0]),
+            self.rx[1].min(self.ry[1]),
+            self.rx[2].min(self.ry[2]),
+            self.rx[3].min(self.ry[3]),
+        ])
+    }
+
+    /// Exact C1-continuous signed distance field for an arbitrary W3C §5.5-clamped elliptical
+    /// rounded rectangle `[0, width] x [0, height]` (including corners exceeding `min(w, h) / 2`).
+    #[inline]
+    pub fn sdf(self, px: f32, py: f32, width: f32, height: f32) -> f32 {
+        let corner = if px < self.rx[0] && py < self.ry[0] && self.rx[0] > 0.0 && self.ry[0] > 0.0 {
+            Some((self.rx[0] - px, self.ry[0] - py, self.rx[0], self.ry[0]))
+        } else if px > width - self.rx[1]
+            && py < self.ry[1]
+            && self.rx[1] > 0.0
+            && self.ry[1] > 0.0
+        {
+            Some((
+                px - (width - self.rx[1]),
+                self.ry[1] - py,
+                self.rx[1],
+                self.ry[1],
+            ))
+        } else if px > width - self.rx[2]
+            && py > height - self.ry[2]
+            && self.rx[2] > 0.0
+            && self.ry[2] > 0.0
+        {
+            Some((
+                px - (width - self.rx[2]),
+                py - (height - self.ry[2]),
+                self.rx[2],
+                self.ry[2],
+            ))
+        } else if px < self.rx[3]
+            && py > height - self.ry[3]
+            && self.rx[3] > 0.0
+            && self.ry[3] > 0.0
+        {
+            Some((
+                self.rx[3] - px,
+                py - (height - self.ry[3]),
+                self.rx[3],
+                self.ry[3],
+            ))
+        } else {
+            None
+        };
+        if let Some((dx, dy, a, b)) = corner {
+            if (a - b).abs() <= 1e-4 {
+                return (dx * dx + dy * dy).sqrt() - a;
+            }
+            let nx = dx / a;
+            let ny = dy / b;
+            let k0 = (nx * nx + ny * ny).sqrt();
+            if k0 <= 1e-6 {
+                return -a.min(b);
+            }
+            let k1 = ((nx / a) * (nx / a) + (ny / b) * (ny / b)).sqrt();
+            return k0 * (k0 - 1.0) / k1;
+        }
+        let dx = (-px).max(px - width);
+        let dy = (-py).max(py - height);
+        if dx > 0.0 && dy > 0.0 {
+            (dx * dx + dy * dy).sqrt()
+        } else {
+            dx.max(dy)
+        }
+    }
 }
 
 /// Resolves authored corner radii (`>= 0.0` in px, `< 0.0` as negative percentage `-pct`)

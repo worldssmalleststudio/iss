@@ -180,7 +180,12 @@ impl CellStyleCfg {
         ];
         for (i, r) in self.border_radius.as_authored_raw().into_iter().enumerate() {
             if r != 0.0 {
-                rules.push(Rule::base(rad_props[i](LengthExpr::Px(r))));
+                let cr = if r < 0.0 {
+                    iss_core::values::CornerRadiusExpr::uniform(LengthExpr::Percent(-r))
+                } else {
+                    iss_core::values::CornerRadiusExpr::px(r)
+                };
+                rules.push(Rule::base(rad_props[i](cr)));
             }
         }
         if let Some(ta) = self.text_align {

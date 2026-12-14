@@ -1111,16 +1111,13 @@ pub(super) fn apply_outer_shadow_rest<T: StyleSink>(
                 sink.set_shadow_color(ShadowColor::Color(c.with_opacity(a)));
                 return Ok(());
             }
-            if let Some((is_inset, cs)) = parse_arbitrary_shadow(inner, true) {
-                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
-                if is_inset {
-                    sink.set_inset_shadow_custom(cs);
-                    sink.set_inset_shadow_alpha(a);
-                } else {
-                    sink.set_shadow_custom(cs);
-                    sink.set_shadow_alpha(a);
+            if let Some(a) = parse_alpha_modifier(rhs) {
+                if let Some(decl) =
+                    super::spec_ast::parse_box_shadow_list_with_opts(inner, false, Some(a))
+                {
+                    sink.push_base(crate::schema::PropValue::BoxShadow(decl));
+                    return Ok(());
                 }
-                return Ok(());
             }
         }
     }
@@ -1137,14 +1134,6 @@ pub(super) fn apply_outer_shadow_rest<T: StyleSink>(
         }
         if let Some(c) = parse_css_color_value(inner) {
             sink.set_shadow_color(ShadowColor::Color(c));
-            return Ok(());
-        }
-        if let Some((is_inset, cs)) = parse_arbitrary_shadow(inner, true) {
-            if is_inset {
-                sink.set_inset_shadow_custom(cs);
-            } else {
-                sink.set_shadow_custom(cs);
-            }
             return Ok(());
         }
         if let Some(decl) = super::spec_ast::parse_box_shadow_list(inner) {
@@ -1195,11 +1184,13 @@ fn apply_inset_shadow_rest<T: StyleSink>(
                 sink.set_inset_shadow_color(ShadowColor::Color(c.with_opacity(a)));
                 return Ok(());
             }
-            if let Some((_, cs)) = parse_arbitrary_shadow(inner, true) {
-                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
-                sink.set_inset_shadow_custom(cs);
-                sink.set_inset_shadow_alpha(a);
-                return Ok(());
+            if let Some(a) = parse_alpha_modifier(rhs) {
+                if let Some(decl) =
+                    super::spec_ast::parse_box_shadow_list_with_opts(inner, true, Some(a))
+                {
+                    sink.push_base(crate::schema::PropValue::BoxShadow(decl));
+                    return Ok(());
+                }
             }
         }
     }
@@ -1218,8 +1209,10 @@ fn apply_inset_shadow_rest<T: StyleSink>(
             sink.set_inset_shadow_color(ShadowColor::Color(c));
             return Ok(());
         }
-        if let Some((_, cs)) = parse_arbitrary_shadow(inner, true) {
-            sink.set_inset_shadow_custom(cs);
+        if let Some(decl) =
+            super::spec_ast::parse_box_shadow_list_with_opts(inner, true, None)
+        {
+            sink.push_base(crate::schema::PropValue::BoxShadow(decl));
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));

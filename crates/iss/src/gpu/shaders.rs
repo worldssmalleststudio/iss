@@ -52,17 +52,29 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 }
 
 fn rounded_box_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let max_r = min(half_size.x, half_size.y);
-    let clamped = clamp(radii, vec4<f32>(0.0), vec4<f32>(max_r));
-    // radii: x = top-left, y = top-right, z = bottom-right, w = bottom-left
-    let tb = select(
-        vec2<f32>(clamped.x, clamped.w),
-        vec2<f32>(clamped.y, clamped.z),
-        p.x > 0.0,
-    );
-    let r = select(tb.x, tb.y, p.y > 0.0);
-    let q = abs(p) - half_size + vec2<f32>(r);
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
+    let size = max(half_size * 2.0, vec2<f32>(1e-4, 1e-4));
+    var r = max(radii, vec4<f32>(0.0));
+    var f = 1.0;
+    if (r.x + r.y > 0.0) { f = min(f, size.x / (r.x + r.y)); }
+    if (r.w + r.z > 0.0) { f = min(f, size.x / (r.w + r.z)); }
+    if (r.x + r.w > 0.0) { f = min(f, size.y / (r.x + r.w)); }
+    if (r.y + r.z > 0.0) { f = min(f, size.y / (r.y + r.z)); }
+    if (f < 1.0) { r = r * max(f, 0.0); }
+    let local = p + half_size;
+    if (local.x < r.x && local.y < r.x && r.x > 0.0) {
+        return length(vec2<f32>(r.x - local.x, r.x - local.y)) - r.x;
+    }
+    if (local.x > size.x - r.y && local.y < r.y && r.y > 0.0) {
+        return length(vec2<f32>(local.x - (size.x - r.y), r.y - local.y)) - r.y;
+    }
+    if (local.x > size.x - r.z && local.y > size.y - r.z && r.z > 0.0) {
+        return length(vec2<f32>(local.x - (size.x - r.z), local.y - (size.y - r.z))) - r.z;
+    }
+    if (local.x < r.w && local.y > size.y - r.w && r.w > 0.0) {
+        return length(vec2<f32>(r.w - local.x, local.y - (size.y - r.w))) - r.w;
+    }
+    let d = abs(p) - half_size;
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0)));
 }
 
 @fragment
@@ -976,13 +988,29 @@ fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn rounded_rect_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let r_right = select(radii.y, radii.z, p.y > 0.0);
-    let r_left = select(radii.x, radii.w, p.y > 0.0);
-    let r = select(r_left, r_right, p.x > 0.0);
-    let max_r = min(half_size.x, half_size.y);
-    let clamped_r = clamp(r, 0.0, max_r);
-    let q = abs(p) - half_size + vec2<f32>(clamped_r, clamped_r);
-    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - clamped_r;
+    let size = max(half_size * 2.0, vec2<f32>(1e-4, 1e-4));
+    var r = max(radii, vec4<f32>(0.0));
+    var f = 1.0;
+    if (r.x + r.y > 0.0) { f = min(f, size.x / (r.x + r.y)); }
+    if (r.w + r.z > 0.0) { f = min(f, size.x / (r.w + r.z)); }
+    if (r.x + r.w > 0.0) { f = min(f, size.y / (r.x + r.w)); }
+    if (r.y + r.z > 0.0) { f = min(f, size.y / (r.y + r.z)); }
+    if (f < 1.0) { r = r * max(f, 0.0); }
+    let local = p + half_size;
+    if (local.x < r.x && local.y < r.x && r.x > 0.0) {
+        return length(vec2<f32>(r.x - local.x, r.x - local.y)) - r.x;
+    }
+    if (local.x > size.x - r.y && local.y < r.y && r.y > 0.0) {
+        return length(vec2<f32>(local.x - (size.x - r.y), r.y - local.y)) - r.y;
+    }
+    if (local.x > size.x - r.z && local.y > size.y - r.z && r.z > 0.0) {
+        return length(vec2<f32>(local.x - (size.x - r.z), local.y - (size.y - r.z))) - r.z;
+    }
+    if (local.x < r.w && local.y > size.y - r.w && r.w > 0.0) {
+        return length(vec2<f32>(r.w - local.x, local.y - (size.y - r.w))) - r.w;
+    }
+    let d = abs(p) - half_size;
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0, 0.0)));
 }
 
 @fragment
@@ -1381,11 +1409,29 @@ fn single_stop_to_srgb(c: vec4<f32>, space: u32) -> vec4<f32> {
 }
 
 fn rounded_rect_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let r_right = select(radii.z, radii.y, p.y < 0.0);
-    let r_left  = select(radii.w, radii.x, p.y < 0.0);
-    let r = min(select(r_right, r_left, p.x < 0.0), min(half_size.x, half_size.y));
-    let q = abs(p) - half_size + vec2<f32>(r, r);
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
+    let size = max(half_size * 2.0, vec2<f32>(1e-4, 1e-4));
+    var r = max(radii, vec4<f32>(0.0));
+    var f = 1.0;
+    if (r.x + r.y > 0.0) { f = min(f, size.x / (r.x + r.y)); }
+    if (r.w + r.z > 0.0) { f = min(f, size.x / (r.w + r.z)); }
+    if (r.x + r.w > 0.0) { f = min(f, size.y / (r.x + r.w)); }
+    if (r.y + r.z > 0.0) { f = min(f, size.y / (r.y + r.z)); }
+    if (f < 1.0) { r = r * max(f, 0.0); }
+    let local = p + half_size;
+    if (local.x < r.x && local.y < r.x && r.x > 0.0) {
+        return length(vec2<f32>(r.x - local.x, r.x - local.y)) - r.x;
+    }
+    if (local.x > size.x - r.y && local.y < r.y && r.y > 0.0) {
+        return length(vec2<f32>(local.x - (size.x - r.y), r.y - local.y)) - r.y;
+    }
+    if (local.x > size.x - r.z && local.y > size.y - r.z && r.z > 0.0) {
+        return length(vec2<f32>(local.x - (size.x - r.z), local.y - (size.y - r.z))) - r.z;
+    }
+    if (local.x < r.w && local.y > size.y - r.w && r.w > 0.0) {
+        return length(vec2<f32>(r.w - local.x, local.y - (size.y - r.w))) - r.w;
+    }
+    let d = abs(p) - half_size;
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0, 0.0)));
 }
 
 @fragment

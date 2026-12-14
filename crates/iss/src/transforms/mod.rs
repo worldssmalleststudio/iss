@@ -4,10 +4,15 @@ pub(crate) mod matrix;
 mod raster;
 
 pub(crate) use matrix::{
-    child_perspective_update, inverse_map_cursor_and_viewport, perspective_ctx_for_container,
-    pure_2d_translation, transformed_screen_aabb, PerspectiveGuard,
+    child_perspective_update, compose_local_matrix, inverse_map_cursor_and_viewport,
+    perspective_ctx_for_container, perspective_matrix, pure_2d_translation, transformed_screen_aabb,
+    Mat4, PerspectiveGuard,
 };
-pub(crate) use raster::{draw_subtree_with_transform, draw_subtree_with_zoom};
+pub(crate) use raster::{
+    active_scene_3d_matrices, blit_scene_3d_planes, capture_and_push_plane_3d,
+    draw_subtree_with_transform, draw_subtree_with_zoom, has_active_scene_3d, Scene3DFrame,
+    Scene3DModelGuard, Scene3DRootGuard,
+};
 
 #[cfg(test)]
 mod tests {

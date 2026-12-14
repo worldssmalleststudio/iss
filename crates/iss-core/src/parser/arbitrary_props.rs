@@ -23,12 +23,19 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "accent-color",
     "animation",
     "backdrop-filter",
+    "backface-visibility",
     "background",
     "background-blend-mode",
     "background-clip",
     "background-color",
     "background-image",
     "border-color",
+    "border-image",
+    "border-image-outset",
+    "border-image-repeat",
+    "border-image-slice",
+    "border-image-source",
+    "border-image-width",
     "border-radius",
     "box-shadow",
     "caret-color",
@@ -54,17 +61,25 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "min-height",
     "min-width",
     "opacity",
+    "outline",
+    "outline-color",
+    "outline-offset",
+    "outline-style",
+    "outline-width",
     "overflow",
     "overflow-clip-margin",
     "overflow-x",
     "overflow-y",
     "padding",
+    "perspective",
+    "perspective-origin",
     "pointer-events",
     "scrollbar-color",
     "scrollbar-gutter",
     "scrollbar-width",
     "transform",
     "transform-origin",
+    "transform-style",
     "transition-delay",
     "transition-duration",
     "transition-property",
@@ -102,9 +117,6 @@ fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
             Some("use inset utilities 'top-[...]', 'right-[...]', 'bottom-[...]', or 'left-[...]'")
         }
         "mix-blend-mode" => Some("use 'mix-blend-multiply', 'mix-blend-screen', 'mix-blend-difference', etc."),
-        "outline-color" | "outline-width" | "outline-offset" => {
-            Some("use 'outline-[...]' or 'outline-offset-[...]'")
-        }
         "text-shadow" => Some("use 'text-shadow-sm', 'text-shadow-md', or 'text-shadow-[...]'"),
         _ => None,
     }
@@ -318,26 +330,197 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             })?;
             sink.set_border_color_expr_sides(0b1111, expr);
         }
-        "border-radius" => {
-            let len = parse_css_length_expr(val).ok_or_else(|| {
-                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS length, percentage, or calc(...)")
+        "border-image" => {
+            let parsed = parse_border_image_shorthand(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or '<source> <slice> [/ <width> [/ <outset>]] [stretch|repeat|round|space]'",
+                )
             })?;
             sink.push_base_order(
-                PropValue::BorderTopLeftRadius(len.clone()),
-                PropertyOrder::RADIUS_ALL,
+                PropValue::BorderImageSource(parsed.source),
+                PropertyOrder::BORDER_IMAGE_SHORTHAND,
             );
             sink.push_base_order(
-                PropValue::BorderTopRightRadius(len.clone()),
-                PropertyOrder::RADIUS_ALL,
+                PropValue::BorderImageSlice(parsed.slice),
+                PropertyOrder::BORDER_IMAGE_SHORTHAND,
             );
             sink.push_base_order(
-                PropValue::BorderBottomRightRadius(len.clone()),
-                PropertyOrder::RADIUS_ALL,
+                PropValue::BorderImageWidth(parsed.width),
+                PropertyOrder::BORDER_IMAGE_SHORTHAND,
             );
             sink.push_base_order(
-                PropValue::BorderBottomLeftRadius(len),
+                PropValue::BorderImageOutset(parsed.outset),
+                PropertyOrder::BORDER_IMAGE_SHORTHAND,
+            );
+            sink.push_base_order(
+                PropValue::BorderImageRepeat(parsed.repeat),
+                PropertyOrder::BORDER_IMAGE_SHORTHAND,
+            );
+        }
+        "border-image-source" => {
+            let spec = parse_border_image_source_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', a CSS gradient (linear/radial/conic/repeating-*), or url(...)",
+                )
+            })?;
+            sink.push_base_order(
+                PropValue::BorderImageSource(spec),
+                PropertyOrder::BORDER_IMAGE_LONGHAND,
+            );
+        }
+        "border-image-slice" => {
+            let spec = parse_border_image_slice_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "1 to 4 non-negative numbers or percentages with optional 'fill'",
+                )
+            })?;
+            sink.push_base_order(
+                PropValue::BorderImageSlice(spec),
+                PropertyOrder::BORDER_IMAGE_LONGHAND,
+            );
+        }
+        "border-image-width" => {
+            let spec = parse_border_image_width_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "1 to 4 lengths, percentages, numbers, or 'auto'",
+                )
+            })?;
+            sink.push_base_order(
+                PropValue::BorderImageWidth(spec),
+                PropertyOrder::BORDER_IMAGE_LONGHAND,
+            );
+        }
+        "border-image-outset" => {
+            let spec = parse_border_image_outset_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "1 to 4 non-negative lengths or numbers",
+                )
+            })?;
+            sink.push_base_order(
+                PropValue::BorderImageOutset(spec),
+                PropertyOrder::BORDER_IMAGE_LONGHAND,
+            );
+        }
+        "border-image-repeat" => {
+            let spec = parse_border_image_repeat_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "one or two of 'stretch', 'repeat', 'round', or 'space'",
+                )
+            })?;
+            sink.push_base_order(
+                PropValue::BorderImageRepeat(spec),
+                PropertyOrder::BORDER_IMAGE_LONGHAND,
+            );
+        }
+        "outline" => {
+            let (width, style, color) = parse_outline_shorthand(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "CSS outline shorthand like '2px solid #38bdf8', '3px dotted #38bdf8', or 'none'",
+                )
+            })?;
+            let eff_style = style.unwrap_or(OutlineStyle::None);
+            sink.push_base_order(
+                PropValue::OutlineStyle(eff_style),
+                PropertyOrder::OUTLINE_SHORTHAND,
+            );
+            if let Some(w) = width {
+                sink.push_base_order(PropValue::OutlineWidth(w), PropertyOrder::OUTLINE_SHORTHAND);
+            } else if matches!(eff_style, OutlineStyle::None | OutlineStyle::Hidden) {
+                sink.push_base_order(
+                    PropValue::OutlineWidth(LengthExpr::Px(0.0)),
+                    PropertyOrder::OUTLINE_SHORTHAND,
+                );
+            } else {
+                // Per CSS UI Level 4, omitted width in outline shorthand defaults to `medium` (3px).
+                sink.push_base_order(
+                    PropValue::OutlineWidth(LengthExpr::Px(3.0)),
+                    PropertyOrder::OUTLINE_SHORTHAND,
+                );
+            }
+            if let Some(c) = color {
+                sink.push_base_order(PropValue::OutlineColor(c), PropertyOrder::OUTLINE_SHORTHAND);
+            }
+        }
+        "outline-width" => {
+            let w = parse_outline_width_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'thin', 'medium', 'thick', or a non-negative CSS length",
+                )
+            })?;
+            sink.push_base_order(PropValue::OutlineWidth(w), PropertyOrder::OUTLINE_LONGHAND);
+        }
+        "outline-style" => {
+            let st = parse_outline_style_kw(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'hidden', 'solid', 'dashed', 'dotted', or 'double'",
+                )
+            })?;
+            sink.push_base_order(PropValue::OutlineStyle(st), PropertyOrder::OUTLINE_LONGHAND);
+        }
+        "outline-color" => {
+            let c = if val.eq_ignore_ascii_case("invert") {
+                crate::values::ColorExpr::CurrentColor { alpha: None }
+            } else {
+                parse_css_color_expr(val, None).ok_or_else(|| {
+                    invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "a valid CSS color, 'currentColor', or 'invert'",
+                    )
+                })?
+            };
+            sink.push_base_order(PropValue::OutlineColor(c), PropertyOrder::OUTLINE_LONGHAND);
+        }
+        "outline-offset" => {
+            let l = parse_css_length_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS length like '5px' or '-4px'")
+            })?;
+            sink.push_base_order(PropValue::OutlineOffset(l), PropertyOrder::OUTLINE_LONGHAND);
+        }
+        "border-radius" => {
+            let [tl, tr, br, bl] = parse_css_border_radius_shorthand(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "CSS border-radius lengths/percentages (e.g. '12px', '50%', or '56px / 20px')",
+                )
+            })?;
+            sink.push_base_order(PropValue::BorderTopLeftRadius(tl), PropertyOrder::RADIUS_ALL);
+            sink.push_base_order(PropValue::BorderTopRightRadius(tr), PropertyOrder::RADIUS_ALL);
+            sink.push_base_order(
+                PropValue::BorderBottomRightRadius(br),
                 PropertyOrder::RADIUS_ALL,
             );
+            sink.push_base_order(PropValue::BorderBottomLeftRadius(bl), PropertyOrder::RADIUS_ALL);
         }
         "opacity" => {
             let v: f32 = if let Some(p) = val.strip_suffix('%') {
@@ -530,6 +713,64 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 LengthExpr::Px(0.0),
             ]));
         }
+        "perspective" => {
+            if val.eq_ignore_ascii_case("none") {
+                sink.push_base(PropValue::Perspective(None));
+            } else {
+                let len = parse_css_length_expr(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "'none' or a positive CSS length like '220px'")
+                })?;
+                if let LengthExpr::Px(px) = len {
+                    if !px.is_finite() || px < 0.0 {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'none' or a non-negative CSS length like '220px'",
+                        ));
+                    }
+                }
+                sink.push_base(PropValue::Perspective(Some(len)));
+            }
+        }
+        "perspective-origin" => {
+            let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "position coordinates like 'center', '20% 30%', or 'top left'",
+                )
+            })?;
+            sink.push_base(PropValue::PerspectiveOrigin([
+                bg_coord_to_length_expr(x),
+                bg_coord_to_length_expr(y),
+            ]));
+        }
+        "transform-style" => match val {
+            "flat" => sink.push_base(PropValue::TransformStyle(TransformStyle::Flat)),
+            "preserve-3d" => sink.push_base(PropValue::TransformStyle(TransformStyle::Preserve3d)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'flat' or 'preserve-3d'",
+                ));
+            }
+        },
+        "backface-visibility" => match val {
+            "visible" => sink.push_base(PropValue::BackfaceVisibility(BackfaceVisibility::Visible)),
+            "hidden" => sink.push_base(PropValue::BackfaceVisibility(BackfaceVisibility::Hidden)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'visible' or 'hidden'",
+                ));
+            }
+        },
         "box-shadow" => {
             let decl = parse_box_shadow_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(raw_token, prop, val, "'none' or CSS box-shadow syntax '<x> <y> [blur] [spread] <color>'")

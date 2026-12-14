@@ -32,15 +32,19 @@ pub use length::{
     CalcOp, ContainerUnit, LengthExpr, ResolvedCalcOp, ResolvedLength, ViewportUnit,
 };
 pub use schema_types::{
-    AnimationSpec, BoxShadowDecl, BoxShadowItemSpec, BoxShadowList, BoxShadowSlots, ClipPathSpec,
-    ColorOrAuto, ContainerNameSpec, ContentSpec, CursorSpec, DurationExpr, EasingSpec,
-    FontFamilyEntrySpec,
-    FontFamilyStackSpec, FontFeatureListSpec, GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec,
-    LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, OffsetExpr, ResolvedAnimationSpec,
-    ResolvedBoxShadow, ResolvedContent, ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack,
-    ResolvedGridTrackBound, ResolvedListStyleType, ResolvedOffset, ResolvedOutline, ResolvedRing,
-    ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, RingDecl, ScrollbarColorsSpec,
-    SizeExpr, SvgPaintSpec, TransitionTargetSpec,
+    AnimationSpec, BorderImageOutsetDim, BorderImageOutsetSpec, BorderImageRepeatMode,
+    BorderImageRepeatSpec, BorderImageSliceDim, BorderImageSliceSpec, BorderImageSourceSpec,
+    BorderImageWidthDim, BorderImageWidthSpec, BoxShadowDecl, BoxShadowItemSpec, BoxShadowList,
+    BoxShadowSlots, ClipPathSpec, ColorOrAuto, ContainerNameSpec, ContentSpec, CursorSpec,
+    DurationExpr, EasingSpec, FontFamilyEntrySpec, FontFamilyStackSpec, FontFeatureListSpec,
+    GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, LetterSpacingExpr, LineHeightExpr,
+    ListStyleTypeSpec, OffsetExpr, ResolvedAnimationSpec, ResolvedBorderImage,
+    ResolvedBorderImageOutset, ResolvedBorderImageOutsetDim, ResolvedBorderImageWidth,
+    ResolvedBorderImageWidthDim, ResolvedBoxShadow, ResolvedContent, ResolvedCursor,
+    ResolvedGridTemplate, ResolvedGridTrack, ResolvedGridTrackBound, ResolvedListStyleType,
+    ResolvedOffset, ResolvedOutline, ResolvedRing, ResolvedScrollbarColors, ResolvedSize,
+    ResolvedTransitionTarget, RingDecl, ScrollbarColorsSpec, SizeExpr, SvgPaintSpec,
+    TransitionTargetSpec,
 };
 pub use transform::{
     CompositorHint, TransformDecl, TransformList, TransformOp, TransformOpSpec, TransformSlots,
@@ -336,9 +340,103 @@ impl Default for TextEnv {
     }
 }
 
+/// Authored CSS corner radius (`rx` and optional vertical `ry` for elliptical `rx / ry` corners).
+/// When `y` is `None`, horizontal radius resolves `x` against box width and vertical radius
+/// resolves `x` against box height (per W3C CSS Backgrounds & Borders Level 3 §5.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CornerRadiusExpr<S: Storage> {
+    pub x: LengthExpr<S>,
+    pub y: Option<LengthExpr<S>>,
+}
+
+impl Copy for CornerRadiusExpr<StaticStorage> {}
+
+impl<S: Storage> CornerRadiusExpr<S> {
+    #[inline]
+    pub const fn uniform(x: LengthExpr<S>) -> Self {
+        Self { x, y: None }
+    }
+
+    #[inline]
+    pub const fn elliptical(x: LengthExpr<S>, y: LengthExpr<S>) -> Self {
+        Self { x, y: Some(y) }
+    }
+
+    #[inline]
+    pub const fn px(v: f32) -> Self {
+        Self {
+            x: LengthExpr::Px(v),
+            y: None,
+        }
+    }
+
+    #[inline]
+    pub fn to_owned_expr(&self) -> CornerRadiusExpr<OwnedStorage> {
+        CornerRadiusExpr {
+            x: self.x.to_owned_expr(),
+            y: self.y.as_ref().map(LengthExpr::to_owned_expr),
+        }
+    }
+}
+
+/// Resolved CSS corner radius (`x` resolves against box width, `y` resolves against box height).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedCornerRadius {
+    pub x: ResolvedLength,
+    pub y: ResolvedLength,
+}
+
+impl ResolvedCornerRadius {
+    pub const ZERO: Self = Self {
+        x: ResolvedLength::ZERO,
+        y: ResolvedLength::ZERO,
+    };
+
+    #[inline]
+    pub fn uniform(v: ResolvedLength) -> Self {
+        Self { x: v.clone(), y: v }
+    }
+
+    #[inline]
+    pub const fn elliptical(x: ResolvedLength, y: ResolvedLength) -> Self {
+        Self { x, y }
+    }
+
+    #[inline]
+    pub fn resolve_xy(&self, width: f32, height: f32) -> (f32, f32) {
+        let rx = if width.is_finite() && width > 0.0 {
+            let v = self.x.resolve_px(width);
+            if v.is_finite() && v > 0.0 { v } else { 0.0 }
+        } else {
+            0.0
+        };
+        let ry = if height.is_finite() && height > 0.0 {
+            let v = self.y.resolve_px(height);
+            if v.is_finite() && v > 0.0 { v } else { 0.0 }
+        } else {
+            0.0
+        };
+        (rx, ry)
+    }
+
+    #[inline]
+    pub fn has_percent(&self) -> bool {
+        matches!(self.x, ResolvedLength::Percent(_) | ResolvedLength::Linear { .. })
+            || matches!(self.y, ResolvedLength::Percent(_) | ResolvedLength::Linear { .. })
+    }
+}
+
+impl Default for ResolvedCornerRadius {
+    #[inline]
+    fn default() -> Self {
+        Self::ZERO
+    }
+}
+
 // Compile-time `.rodata` promotion invariants across all value ASTs.
 const _: () = assert!(!core::mem::needs_drop::<ColorExpr<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<LengthExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<CornerRadiusExpr<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<CalcOp<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<FilterDecl<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<FilterChainSpec<StaticStorage>>());

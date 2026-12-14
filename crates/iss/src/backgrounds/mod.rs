@@ -8,7 +8,7 @@ mod url_image;
 #[cfg(feature = "wgpu")]
 pub(crate) use color_interp::{gpu_interp_code, prepare_gpu_stop_color};
 pub(crate) use color_interp::{
-    eval_concrete_gradient_at, lerp_color_css4, sample_bg_gradient_color,
+    eval_concrete_gradient_at, lerp_color_css4, sample_bg_gradient_color, scale_unit_gradient,
 };
 pub(crate) use url_image::{load_resolved_image_cached, resolve_bg_image_tile_size, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
@@ -23,11 +23,11 @@ use iced::{Background, Color, Padding, Rectangle, Shadow};
 use iss_core::values::{BackgroundStack, ConcreteGradient, PaintImage};
 use iss_core::{
     BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BgSizeDim, ResolvedCorners,
+    ResolvedEllipticalCorners,
 };
 
 use crate::decorators::corners_to_radius;
 use crate::effects::{f32_q, fnv1a_u64};
-use color_interp::scale_unit_gradient;
 use raster::{
     eval_prepared_bg_stack_at, rasterize_composited_bg_stack_rgba,
     rasterize_concrete_gradient_rgba, resolve_tile_layout, PreparedBgLayer, PreparedBgSource,
@@ -230,7 +230,7 @@ pub(crate) fn draw_background<Renderer>(
     own_scroll: Option<crate::snap_scroll::ScrollContext>,
     border_widths: [f32; 4],
     user_pad: Padding,
-    eff_radius: ResolvedCorners,
+    ellip_radius: ResolvedEllipticalCorners,
     bg_color: Option<Color>,
     bg_clip: BgClip,
     shadow: Shadow,
@@ -239,6 +239,7 @@ pub(crate) fn draw_background<Renderer>(
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    let eff_radius = ellip_radius.to_circular();
     let has_shadow = shadow.color.a > 0.0;
     let first = layers.get(0);
     let clip_mode = first.map_or(bg_clip, |l| l.clip);
@@ -249,13 +250,42 @@ pub(crate) fn draw_background<Renderer>(
     let has_multi_blend =
         layers.len() >= 2 && layers.iter().any(|l| l.blend != BgBlendMode::Normal);
     let has_image_layer = layers.iter().any(|l| matches!(l.source, PaintImage::Image(_)));
-    let use_unified_stack = has_multi_blend || has_image_layer;
+
+    let (clip_rect, clip_radii) = box_for_area(
+        bounds,
+        eff_radius,
+        border_widths,
+        user_pad,
+        clip_mode == BgClip::Padding,
+        clip_mode == BgClip::Content,
+    );
+    let ellip_clip_radii = if clip_mode == BgClip::Content {
+        ellip_radius.inset_edges(
+            border_widths[0] + user_pad.top,
+            border_widths[1] + user_pad.right,
+            border_widths[2] + user_pad.bottom,
+            border_widths[3] + user_pad.left,
+        )
+    } else if clip_mode == BgClip::Padding {
+        ellip_radius.inset_edges(
+            border_widths[0],
+            border_widths[1],
+            border_widths[2],
+            border_widths[3],
+        )
+    } else {
+        ellip_radius
+    }
+    .clamp_for_size(clip_rect.width, clip_rect.height);
+
+    let needs_ellip = !ellip_clip_radii.fits_native_quad(clip_rect.width, clip_rect.height);
+    let use_unified_stack = has_multi_blend || has_image_layer || needs_ellip;
     let blend_solid_with_layer =
         use_unified_stack || (blend_mode.is_some() && bg_color.is_some() && has_layers);
 
     if has_shadow {
         let paint_solid_together =
-            clip_mode == BgClip::Border && bg_color.is_some() && !has_layers;
+            !needs_ellip && clip_mode == BgClip::Border && bg_color.is_some() && !has_layers;
         if paint_solid_together {
             renderer.fill_quad(
                 renderer::Quad {
@@ -291,16 +321,27 @@ pub(crate) fn draw_background<Renderer>(
         return;
     }
 
-    let (clip_rect, clip_radii) = box_for_area(
-        bounds,
-        eff_radius,
-        border_widths,
-        user_pad,
-        clip_mode == BgClip::Padding,
-        clip_mode == BgClip::Content,
-    );
-
     if clip_rect.width <= 0.0 || clip_rect.height <= 0.0 {
+        return;
+    }
+
+    if use_unified_stack {
+        if has_layers || bg_color.is_some_and(|c| c.a > 0.0) {
+            draw_composited_background_stack(
+                renderer,
+                bounds,
+                viewport,
+                own_scroll,
+                border_widths,
+                user_pad,
+                eff_radius,
+                clip_rect,
+                ellip_clip_radii,
+                bg_color,
+                layers,
+                opacity,
+            );
+        }
         return;
     }
 
@@ -325,24 +366,6 @@ pub(crate) fn draw_background<Renderer>(
     }
 
     if layers.is_empty() {
-        return;
-    }
-
-    if use_unified_stack {
-        draw_composited_background_stack(
-            renderer,
-            bounds,
-            viewport,
-            own_scroll,
-            border_widths,
-            user_pad,
-            eff_radius,
-            clip_rect,
-            clip_radii,
-            bg_color,
-            layers,
-            opacity,
-        );
         return;
     }
 
@@ -550,7 +573,7 @@ fn draw_concrete_gradient_layer<Renderer>(
 
 const MAX_RASTER_DIM: u32 = 4096;
 
-fn scale_concrete_gradient(grad: &ConcreteGradient, s: f32) -> ConcreteGradient {
+pub(crate) fn scale_concrete_gradient(grad: &ConcreteGradient, s: f32) -> ConcreteGradient {
     if (s - 1.0).abs() < 1e-4 {
         return grad.clone();
     }
@@ -580,7 +603,7 @@ fn scale_concrete_gradient(grad: &ConcreteGradient, s: f32) -> ConcreteGradient 
     out
 }
 
-fn hash_concrete_gradient(grad: &ConcreteGradient) -> u64 {
+pub(crate) fn hash_concrete_gradient(grad: &ConcreteGradient) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     match grad.kind {
         iss_core::values::ResolvedGradientKind::Linear { p0, p1 } => {
@@ -843,7 +866,7 @@ fn draw_composited_background_stack<Renderer>(
     user_pad: Padding,
     eff_radius: ResolvedCorners,
     clip_rect: Rectangle,
-    clip_radii: ResolvedCorners,
+    clip_radii: ResolvedEllipticalCorners,
     bg_color: Option<Color>,
     layers: &BackgroundStack,
     opacity: f32,
@@ -874,7 +897,7 @@ fn draw_composited_background_stack<Renderer>(
     }
 
     let mut spec_hash = hash_bg_stack(layers);
-    fnv1a_u64(&mut spec_hash, b"MULTI_STACK_V1");
+    fnv1a_u64(&mut spec_hash, b"MULTI_STACK_V2");
     if let Some(bc) = bg_color {
         fnv1a_u64(&mut spec_hash, &[1]);
         fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
@@ -895,17 +918,19 @@ fn draw_composited_background_stack<Renderer>(
         fnv1a_u64(&mut spec_hash, &f32_q(sc.scroll_offset.y).to_le_bytes());
     }
 
-    let clip_radii_phys = clip_radii.scale(s);
-    let clip_radii_arr = clip_radii_phys.to_array();
+    let clip_radii_phys = clip_radii.scale(s).clamp_for_size(w as f32, h as f32);
+    for ry in clip_radii_phys.ry {
+        fnv1a_u64(&mut spec_hash, &f32_q(ry).to_le_bytes());
+    }
     let key = BgCacheKey {
         w,
         h,
         scale_q,
         clip_radii_bits: [
-            f32_q(clip_radii_arr[0]),
-            f32_q(clip_radii_arr[1]),
-            f32_q(clip_radii_arr[2]),
-            f32_q(clip_radii_arr[3]),
+            f32_q(clip_radii_phys.rx[0]),
+            f32_q(clip_radii_phys.rx[1]),
+            f32_q(clip_radii_phys.rx[2]),
+            f32_q(clip_radii_phys.rx[3]),
         ],
         origin_off_x_bits: f32_q((bounds.x - clip_rect.x) * s),
         origin_off_y_bits: f32_q((bounds.y - clip_rect.y) * s),

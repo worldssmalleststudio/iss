@@ -883,13 +883,13 @@ impl IssImage {
     }
 
     /// Computes effective resolved per-corner radii for `bounds` by combining this image's own
-    /// `rounded-*` radii with any enclosing `RoundedClipGuard` ancestor and clamping to `min(w, h) / 2`.
+    /// `rounded-*` radii with any enclosing `RoundedClipGuard` ancestor and applying W3C §5.5
+    /// proportional overlap clamping.
     #[inline]
     pub fn effective_border_radius(&self, bounds: Rectangle) -> iss_core::ResolvedCorners {
         let own = self.border_radius.resolve(bounds.width, bounds.height);
         let combined = crate::decorators::clamp_radii_to_clip_stack(bounds, own);
-        let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-        iss_core::ResolvedCorners::from_px(combined.to_array().map(|r| r.clamp(0.0, max_r)))
+        combined.clamp_for_size(bounds.width, bounds.height)
     }
 
     /// Computes exact CSS `object-fit` + `object-position` drawing rectangle inside `bounds`.

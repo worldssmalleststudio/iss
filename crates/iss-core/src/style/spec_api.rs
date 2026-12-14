@@ -660,10 +660,30 @@ fn fold_prop_tokens(
         PropValue::BorderRightWidth(v) => PropValue::BorderRightWidth(fold_len(v)),
         PropValue::BorderBottomWidth(v) => PropValue::BorderBottomWidth(fold_len(v)),
         PropValue::BorderLeftWidth(v) => PropValue::BorderLeftWidth(fold_len(v)),
-        PropValue::BorderTopLeftRadius(v) => PropValue::BorderTopLeftRadius(fold_len(v)),
-        PropValue::BorderTopRightRadius(v) => PropValue::BorderTopRightRadius(fold_len(v)),
-        PropValue::BorderBottomRightRadius(v) => PropValue::BorderBottomRightRadius(fold_len(v)),
-        PropValue::BorderBottomLeftRadius(v) => PropValue::BorderBottomLeftRadius(fold_len(v)),
+        PropValue::BorderTopLeftRadius(v) => PropValue::BorderTopLeftRadius(
+            crate::values::CornerRadiusExpr {
+                x: fold_len(v.x),
+                y: v.y.map(&fold_len),
+            },
+        ),
+        PropValue::BorderTopRightRadius(v) => PropValue::BorderTopRightRadius(
+            crate::values::CornerRadiusExpr {
+                x: fold_len(v.x),
+                y: v.y.map(&fold_len),
+            },
+        ),
+        PropValue::BorderBottomRightRadius(v) => PropValue::BorderBottomRightRadius(
+            crate::values::CornerRadiusExpr {
+                x: fold_len(v.x),
+                y: v.y.map(&fold_len),
+            },
+        ),
+        PropValue::BorderBottomLeftRadius(v) => PropValue::BorderBottomLeftRadius(
+            crate::values::CornerRadiusExpr {
+                x: fold_len(v.x),
+                y: v.y.map(&fold_len),
+            },
+        ),
         PropValue::OutlineWidth(v) => PropValue::OutlineWidth(fold_len(v)),
         PropValue::OutlineOffset(v) => PropValue::OutlineOffset(fold_len(v)),
         PropValue::OutlineColor(c) => PropValue::OutlineColor(fold_col(c)),
@@ -4162,10 +4182,10 @@ fn extract_len_px<S: Storage>(pv: &PropValue<S>) -> Option<f32> {
 
 fn extract_radius_authored<S: Storage>(pv: &PropValue<S>) -> f32 {
     match pv {
-        PropValue::BorderTopLeftRadius(l)
-        | PropValue::BorderTopRightRadius(l)
-        | PropValue::BorderBottomRightRadius(l)
-        | PropValue::BorderBottomLeftRadius(l) => match l {
+        PropValue::BorderTopLeftRadius(cr)
+        | PropValue::BorderTopRightRadius(cr)
+        | PropValue::BorderBottomRightRadius(cr)
+        | PropValue::BorderBottomLeftRadius(cr) => match &cr.x {
             LengthExpr::Percent(p) => -*p,
             other => eval_len_px(other).unwrap_or(0.0),
         },
@@ -4236,10 +4256,6 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::BorderRightWidth(v)
         | PropValue::BorderBottomWidth(v)
         | PropValue::BorderLeftWidth(v)
-        | PropValue::BorderTopLeftRadius(v)
-        | PropValue::BorderTopRightRadius(v)
-        | PropValue::BorderBottomRightRadius(v)
-        | PropValue::BorderBottomLeftRadius(v)
         | PropValue::OutlineWidth(v)
         | PropValue::OutlineOffset(v)
         | PropValue::FontSize(v)
@@ -4252,6 +4268,12 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::ScrollPaddingRight(v)
         | PropValue::ScrollPaddingBottom(v)
         | PropValue::ScrollPaddingLeft(v) => len_has_var(v),
+        PropValue::BorderTopLeftRadius(cr)
+        | PropValue::BorderTopRightRadius(cr)
+        | PropValue::BorderBottomRightRadius(cr)
+        | PropValue::BorderBottomLeftRadius(cr) => {
+            len_has_var(&cr.x) || cr.y.as_ref().is_some_and(len_has_var)
+        }
         PropValue::MarginTop(OffsetExpr::Length(v))
         | PropValue::MarginRight(OffsetExpr::Length(v))
         | PropValue::MarginBottom(OffsetExpr::Length(v))
@@ -5001,19 +5023,10 @@ impl StyleSpec {
     pub fn has_percent_border_radius(&self) -> bool {
         let c = self.compute_default();
         let r = &c.surface.border_radius;
-        matches!(
-            r.top_left,
-            ResolvedLength::Percent(_) | ResolvedLength::Linear { .. }
-        ) || matches!(
-            r.top_right,
-            ResolvedLength::Percent(_) | ResolvedLength::Linear { .. }
-        ) || matches!(
-            r.bottom_right,
-            ResolvedLength::Percent(_) | ResolvedLength::Linear { .. }
-        ) || matches!(
-            r.bottom_left,
-            ResolvedLength::Percent(_) | ResolvedLength::Linear { .. }
-        )
+        r.top_left.has_percent()
+            || r.top_right.has_percent()
+            || r.bottom_right.has_percent()
+            || r.bottom_left.has_percent()
     }
 
     /// Returns `true` when either axis has `overflow: auto` or `overflow: scroll`.

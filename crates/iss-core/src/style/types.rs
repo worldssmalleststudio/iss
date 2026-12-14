@@ -242,6 +242,18 @@ impl ShadowPreset {
         }
     }
 
+    /// Exact Tailwind CSS v4 inset shadow layers `(offset_x, offset_y, blur, spread, default_alpha)`.
+    pub const fn inset_layers(self) -> &'static [(f32, f32, f32, f32, f32)] {
+        match self {
+            Self::TwoXs => crate::InsetShadowPreset::TwoXs.layers(),
+            Self::Xs => crate::InsetShadowPreset::Xs.layers(),
+            Self::Sm => crate::InsetShadowPreset::Sm.layers(),
+            Self::None | Self::Md | Self::Lg | Self::Xl | Self::TwoXl | Self::Custom => {
+                self.layers()
+            }
+        }
+    }
+
     pub const fn to_css(self) -> &'static str {
         match self {
             Self::None => "none",

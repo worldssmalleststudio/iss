@@ -31,9 +31,11 @@ use iss_core::style::{
     ComputedSurface, ComputedTextReset, InheritedEnv, TextEnv,
 };
 use iss_core::values::{
-    BackgroundStack, BoxShadowList, ClipShape, CompositorHint, EasingSpec, FilterChain,
-    FontFamilyEntry, FontFeatureTag, MaskStack, ResolvedAnimationSpec, ResolvedContent,
-    ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack, ResolvedImageSource, ResolvedLength,
+    BackgroundStack, BorderImageRepeatSpec, BorderImageSliceSpec, BoxShadowList, ClipShape,
+    CompositorHint, EasingSpec, FilterChain, FontFamilyEntry, FontFeatureTag, MaskStack,
+    PaintImage, ResolvedAnimationSpec, ResolvedBorderImage, ResolvedBorderImageOutset,
+    ResolvedBorderImageWidth, ResolvedContent, ResolvedCornerRadius, ResolvedCursor,
+    ResolvedGridTemplate, ResolvedGridTrack, ResolvedImageSource, ResolvedLength,
     ResolvedLineHeight, ResolvedListStyleType, ResolvedOffset, ResolvedOutline, ResolvedRing,
     ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, TransformList,
 };
@@ -430,30 +432,100 @@ impl PaintStyleSink for PaintPlanBuilder {
     }
     fn border_top_left_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderTopLeftRadius> {
         self.surface.border_radius.top_left = v.clone();
         Handled::prove(runtime_witness())
     }
     fn border_top_right_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderTopRightRadius> {
         self.surface.border_radius.top_right = v.clone();
         Handled::prove(runtime_witness())
     }
     fn border_bottom_right_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderBottomRightRadius> {
         self.surface.border_radius.bottom_right = v.clone();
         Handled::prove(runtime_witness())
     }
     fn border_bottom_left_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderBottomLeftRadius> {
         self.surface.border_radius.bottom_left = v.clone();
+        Handled::prove(runtime_witness())
+    }
+    fn border_image_source(
+        &mut self,
+        v: &Option<PaintImage>,
+    ) -> Handled<prop_tags::BorderImageSource> {
+        if v.is_some() || self.surface.border_image.is_some() {
+            std::sync::Arc::make_mut(
+                self.surface
+                    .border_image
+                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
+            )
+            .source = v.clone();
+        }
+        Handled::prove(runtime_witness())
+    }
+    fn border_image_slice(
+        &mut self,
+        v: &BorderImageSliceSpec,
+    ) -> Handled<prop_tags::BorderImageSlice> {
+        if *v != BorderImageSliceSpec::DEFAULT || self.surface.border_image.is_some() {
+            std::sync::Arc::make_mut(
+                self.surface
+                    .border_image
+                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
+            )
+            .slice = *v;
+        }
+        Handled::prove(runtime_witness())
+    }
+    fn border_image_width(
+        &mut self,
+        v: &ResolvedBorderImageWidth,
+    ) -> Handled<prop_tags::BorderImageWidth> {
+        if *v != ResolvedBorderImageWidth::ONE || self.surface.border_image.is_some() {
+            std::sync::Arc::make_mut(
+                self.surface
+                    .border_image
+                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
+            )
+            .width = v.clone();
+        }
+        Handled::prove(runtime_witness())
+    }
+    fn border_image_outset(
+        &mut self,
+        v: &ResolvedBorderImageOutset,
+    ) -> Handled<prop_tags::BorderImageOutset> {
+        if *v != ResolvedBorderImageOutset::ZERO || self.surface.border_image.is_some() {
+            std::sync::Arc::make_mut(
+                self.surface
+                    .border_image
+                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
+            )
+            .outset = *v;
+        }
+        Handled::prove(runtime_witness())
+    }
+    fn border_image_repeat(
+        &mut self,
+        v: &BorderImageRepeatSpec,
+    ) -> Handled<prop_tags::BorderImageRepeat> {
+        if *v != BorderImageRepeatSpec::STRETCH || self.surface.border_image.is_some() {
+            std::sync::Arc::make_mut(
+                self.surface
+                    .border_image
+                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
+            )
+            .repeat = *v;
+        }
         Handled::prove(runtime_witness())
     }
     fn box_shadow(&mut self, v: &BoxShadowList) -> Handled<prop_tags::BoxShadow> {
@@ -1095,6 +1167,19 @@ impl IssRuntime {
         let _ = self.border_top_right_radius(&s.border_radius.top_right);
         let _ = self.border_bottom_right_radius(&s.border_radius.bottom_right);
         let _ = self.border_bottom_left_radius(&s.border_radius.bottom_left);
+        if let Some(bi) = &s.border_image {
+            let _ = self.border_image_source(&bi.source);
+            let _ = self.border_image_slice(&bi.slice);
+            let _ = self.border_image_width(&bi.width);
+            let _ = self.border_image_outset(&bi.outset);
+            let _ = self.border_image_repeat(&bi.repeat);
+        } else {
+            let _ = self.border_image_source(&None);
+            let _ = self.border_image_slice(&BorderImageSliceSpec::DEFAULT);
+            let _ = self.border_image_width(&ResolvedBorderImageWidth::ONE);
+            let _ = self.border_image_outset(&ResolvedBorderImageOutset::ZERO);
+            let _ = self.border_image_repeat(&BorderImageRepeatSpec::STRETCH);
+        }
         let _ = self.box_shadow(&s.box_shadows);
         if let Some(ref ol) = s.outline {
             let _ = self.outline_width(&ol.width_px);
@@ -1484,27 +1569,57 @@ impl PaintStyleSink for IssRuntime {
     }
     fn border_top_left_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderTopLeftRadius> {
         self.paint.border_top_left_radius(v)
     }
     fn border_top_right_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderTopRightRadius> {
         self.paint.border_top_right_radius(v)
     }
     fn border_bottom_right_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderBottomRightRadius> {
         self.paint.border_bottom_right_radius(v)
     }
     fn border_bottom_left_radius(
         &mut self,
-        v: &ResolvedLength,
+        v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderBottomLeftRadius> {
         self.paint.border_bottom_left_radius(v)
+    }
+    fn border_image_source(
+        &mut self,
+        v: &Option<PaintImage>,
+    ) -> Handled<prop_tags::BorderImageSource> {
+        self.paint.border_image_source(v)
+    }
+    fn border_image_slice(
+        &mut self,
+        v: &BorderImageSliceSpec,
+    ) -> Handled<prop_tags::BorderImageSlice> {
+        self.paint.border_image_slice(v)
+    }
+    fn border_image_width(
+        &mut self,
+        v: &ResolvedBorderImageWidth,
+    ) -> Handled<prop_tags::BorderImageWidth> {
+        self.paint.border_image_width(v)
+    }
+    fn border_image_outset(
+        &mut self,
+        v: &ResolvedBorderImageOutset,
+    ) -> Handled<prop_tags::BorderImageOutset> {
+        self.paint.border_image_outset(v)
+    }
+    fn border_image_repeat(
+        &mut self,
+        v: &BorderImageRepeatSpec,
+    ) -> Handled<prop_tags::BorderImageRepeat> {
+        self.paint.border_image_repeat(v)
     }
     fn box_shadow(&mut self, v: &BoxShadowList) -> Handled<prop_tags::BoxShadow> {
         self.paint.box_shadow(v)

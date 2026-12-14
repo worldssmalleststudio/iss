@@ -1404,11 +1404,12 @@ pub fn interpolate_styles<'a, 'b>(
                 .interpolate(to_ref.authored_border_radius(), e)
                 .as_authored_raw();
             let rad_len = |v: f32| {
-                if v < 0.0 {
+                let l = if v < 0.0 {
                     LengthExpr::Percent(-v)
                 } else {
                     LengthExpr::Px(v)
-                }
+                };
+                iss_core::values::CornerRadiusExpr::uniform(l)
             };
             rules.push(Rule::base(PropValue::BorderTopLeftRadius(rad_len(interp[0]))));
             rules.push(Rule::base(PropValue::BorderTopRightRadius(rad_len(interp[1]))));

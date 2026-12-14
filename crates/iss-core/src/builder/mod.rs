@@ -286,39 +286,41 @@ pub(super) trait SpecBuilderSink {
 
     #[inline]
     fn push_radius(&mut self, mask: u8, l: LengthExpr<OwnedStorage>) {
+        let cr = crate::values::CornerRadiusExpr::uniform(l);
         if (mask & 0b0001) != 0 {
-            self.push_prop(PropValue::BorderTopLeftRadius(l.clone()));
+            self.push_prop(PropValue::BorderTopLeftRadius(cr.clone()));
         }
         if (mask & 0b0010) != 0 {
-            self.push_prop(PropValue::BorderTopRightRadius(l.clone()));
+            self.push_prop(PropValue::BorderTopRightRadius(cr.clone()));
         }
         if (mask & 0b0100) != 0 {
-            self.push_prop(PropValue::BorderBottomRightRadius(l.clone()));
+            self.push_prop(PropValue::BorderBottomRightRadius(cr.clone()));
         }
         if (mask & 0b1000) != 0 {
-            self.push_prop(PropValue::BorderBottomLeftRadius(l));
+            self.push_prop(PropValue::BorderBottomLeftRadius(cr));
         }
     }
 
     #[inline]
     fn push_radius_logical(&mut self, mask: u8, l: LengthExpr<OwnedStorage>) {
+        let cr = crate::values::CornerRadiusExpr::uniform(l);
         // mask bits: 0=ss (TL in LTR, TR in RTL), 1=se (TR in LTR, TL in RTL),
         //            2=ee (BR in LTR, BL in RTL), 3=es (BL in LTR, BR in RTL).
         if (mask & 0b0001) != 0 {
-            self.push_dir_prop(DirMask::Ltr, PropValue::BorderTopLeftRadius(l.clone()));
-            self.push_dir_prop(DirMask::Rtl, PropValue::BorderTopRightRadius(l.clone()));
+            self.push_dir_prop(DirMask::Ltr, PropValue::BorderTopLeftRadius(cr.clone()));
+            self.push_dir_prop(DirMask::Rtl, PropValue::BorderTopRightRadius(cr.clone()));
         }
         if (mask & 0b0010) != 0 {
-            self.push_dir_prop(DirMask::Ltr, PropValue::BorderTopRightRadius(l.clone()));
-            self.push_dir_prop(DirMask::Rtl, PropValue::BorderTopLeftRadius(l.clone()));
+            self.push_dir_prop(DirMask::Ltr, PropValue::BorderTopRightRadius(cr.clone()));
+            self.push_dir_prop(DirMask::Rtl, PropValue::BorderTopLeftRadius(cr.clone()));
         }
         if (mask & 0b0100) != 0 {
-            self.push_dir_prop(DirMask::Ltr, PropValue::BorderBottomRightRadius(l.clone()));
-            self.push_dir_prop(DirMask::Rtl, PropValue::BorderBottomLeftRadius(l.clone()));
+            self.push_dir_prop(DirMask::Ltr, PropValue::BorderBottomRightRadius(cr.clone()));
+            self.push_dir_prop(DirMask::Rtl, PropValue::BorderBottomLeftRadius(cr.clone()));
         }
         if (mask & 0b1000) != 0 {
-            self.push_dir_prop(DirMask::Ltr, PropValue::BorderBottomLeftRadius(l.clone()));
-            self.push_dir_prop(DirMask::Rtl, PropValue::BorderBottomRightRadius(l));
+            self.push_dir_prop(DirMask::Ltr, PropValue::BorderBottomLeftRadius(cr.clone()));
+            self.push_dir_prop(DirMask::Rtl, PropValue::BorderBottomRightRadius(cr));
         }
     }
 

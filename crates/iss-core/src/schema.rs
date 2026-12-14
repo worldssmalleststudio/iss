@@ -16,16 +16,19 @@ use core::marker::PhantomData;
 use crate::color::IssColor;
 use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage, Storage};
 use crate::values::{
-    AnimationSpec, BackdropFilterDecl, BackgroundStack, BgImageDecl, BoxShadowDecl, BoxShadowList,
-    ClipPathSpec, ClipShape, ColorExpr, ColorOrAuto, CompositorHint, ContainerNameSpec,
-    ContentSpec, CursorSpec, DurationExpr, EasingSpec, FilterChain, FilterDecl, FontFamilyEntry,
-    FontFamilyStackSpec, FontFeatureListSpec, FontFeatureTag, GridTemplateSpec, GridTrackSpec,
-    ImageSource, LengthExpr, LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, MaskImageDecl,
-    MaskStack, OffsetExpr, ResolvedAnimationSpec, ResolvedContent, ResolvedCursor,
-    ResolvedGridTemplate, ResolvedGridTrack, ResolvedImageSource, ResolvedLength,
-    ResolvedLineHeight, ResolvedListStyleType, ResolvedOffset, ResolvedRing,
-    ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, RingDecl, ScrollbarColorsSpec,
-    SizeExpr, SvgPaintSpec, TransformDecl, TransformList, TransitionTargetSpec,
+    AnimationSpec, BackdropFilterDecl, BackgroundStack, BgImageDecl, BorderImageOutsetSpec,
+    BorderImageRepeatSpec, BorderImageSliceSpec, BorderImageSourceSpec, BorderImageWidthSpec,
+    BoxShadowDecl, BoxShadowList, ClipPathSpec, ClipShape, ColorExpr, ColorOrAuto, CompositorHint,
+    ContainerNameSpec, ContentSpec, CornerRadiusExpr, CursorSpec, DurationExpr, EasingSpec,
+    FilterChain, FilterDecl, FontFamilyEntry, FontFamilyStackSpec, FontFeatureListSpec,
+    FontFeatureTag, GridTemplateSpec, GridTrackSpec, ImageSource, LengthExpr, LetterSpacingExpr,
+    LineHeightExpr, ListStyleTypeSpec, MaskImageDecl, MaskStack, OffsetExpr, PaintImage,
+    ResolvedAnimationSpec, ResolvedBorderImageOutset, ResolvedBorderImageWidth, ResolvedContent,
+    ResolvedCornerRadius, ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack,
+    ResolvedImageSource, ResolvedLength, ResolvedLineHeight, ResolvedListStyleType, ResolvedOffset,
+    ResolvedRing, ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, RingDecl,
+    ScrollbarColorsSpec, SizeExpr, SvgPaintSpec, TransformDecl, TransformList,
+    TransitionTargetSpec,
 };
 use crate::{
     AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility,
@@ -292,6 +295,14 @@ impl<S: Storage> ToOwnedProp<S> for OffsetExpr<S> {
     }
 }
 
+impl<S: Storage> ToOwnedProp<S> for CornerRadiusExpr<S> {
+    type Owned = CornerRadiusExpr<OwnedStorage>;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        self.to_owned_expr()
+    }
+}
+
 impl<S: Storage> ToOwnedProp<S> for LineHeightExpr<S> {
     type Owned = LineHeightExpr<OwnedStorage>;
     #[inline]
@@ -337,6 +348,46 @@ impl<S: Storage> ToOwnedProp<S> for TransformDecl<S> {
     #[inline]
     fn to_owned_prop(&self) -> Self::Owned {
         self.to_owned_decl()
+    }
+}
+
+impl<S: Storage> ToOwnedProp<S> for BorderImageSourceSpec<S> {
+    type Owned = BorderImageSourceSpec<OwnedStorage>;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        self.to_owned_spec()
+    }
+}
+
+impl<S: Storage> ToOwnedProp<S> for BorderImageSliceSpec {
+    type Owned = Self;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        *self
+    }
+}
+
+impl<S: Storage> ToOwnedProp<S> for BorderImageWidthSpec<S> {
+    type Owned = BorderImageWidthSpec<OwnedStorage>;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        self.to_owned_spec()
+    }
+}
+
+impl<S: Storage> ToOwnedProp<S> for BorderImageOutsetSpec<S> {
+    type Owned = BorderImageOutsetSpec<OwnedStorage>;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        self.to_owned_spec()
+    }
+}
+
+impl<S: Storage> ToOwnedProp<S> for BorderImageRepeatSpec {
+    type Owned = Self;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        *self
     }
 }
 
@@ -2398,8 +2449,8 @@ define_css_properties! {
             initial: BorderStyle::Solid,
         },
         border_top_left_radius => BorderTopLeftRadius {
-            authored: LengthExpr<S>,
-            resolved: ResolvedLength,
+            authored: CornerRadiusExpr<S>,
+            resolved: ResolvedCornerRadius,
             order: RADIUS_CORNER,
             anim: ByComputedValue,
             affects_layout: false,
@@ -2408,11 +2459,11 @@ define_css_properties! {
             affects_hit_test: true,
             phase: Standard,
             css: "border-top-left-radius",
-            initial: ResolvedLength::ZERO,
+            initial: ResolvedCornerRadius::ZERO,
         },
         border_top_right_radius => BorderTopRightRadius {
-            authored: LengthExpr<S>,
-            resolved: ResolvedLength,
+            authored: CornerRadiusExpr<S>,
+            resolved: ResolvedCornerRadius,
             order: RADIUS_CORNER,
             anim: ByComputedValue,
             affects_layout: false,
@@ -2421,11 +2472,11 @@ define_css_properties! {
             affects_hit_test: true,
             phase: Standard,
             css: "border-top-right-radius",
-            initial: ResolvedLength::ZERO,
+            initial: ResolvedCornerRadius::ZERO,
         },
         border_bottom_right_radius => BorderBottomRightRadius {
-            authored: LengthExpr<S>,
-            resolved: ResolvedLength,
+            authored: CornerRadiusExpr<S>,
+            resolved: ResolvedCornerRadius,
             order: RADIUS_CORNER,
             anim: ByComputedValue,
             affects_layout: false,
@@ -2434,11 +2485,11 @@ define_css_properties! {
             affects_hit_test: true,
             phase: Standard,
             css: "border-bottom-right-radius",
-            initial: ResolvedLength::ZERO,
+            initial: ResolvedCornerRadius::ZERO,
         },
         border_bottom_left_radius => BorderBottomLeftRadius {
-            authored: LengthExpr<S>,
-            resolved: ResolvedLength,
+            authored: CornerRadiusExpr<S>,
+            resolved: ResolvedCornerRadius,
             order: RADIUS_CORNER,
             anim: ByComputedValue,
             affects_layout: false,
@@ -2447,7 +2498,72 @@ define_css_properties! {
             affects_hit_test: true,
             phase: Standard,
             css: "border-bottom-left-radius",
-            initial: ResolvedLength::ZERO,
+            initial: ResolvedCornerRadius::ZERO,
+        },
+        border_image_source => BorderImageSource {
+            authored: BorderImageSourceSpec<S>,
+            resolved: Option<PaintImage>,
+            order: BORDER_IMAGE_LONGHAND,
+            anim: Discrete,
+            affects_layout: false,
+            affects_effects: false,
+            affects_stacking: false,
+            affects_hit_test: false,
+            phase: Standard,
+            css: "border-image-source",
+            initial: None,
+        },
+        border_image_slice => BorderImageSlice {
+            authored: BorderImageSliceSpec,
+            resolved: BorderImageSliceSpec,
+            order: BORDER_IMAGE_LONGHAND,
+            anim: Discrete,
+            affects_layout: false,
+            affects_effects: false,
+            affects_stacking: false,
+            affects_hit_test: false,
+            phase: Standard,
+            css: "border-image-slice",
+            initial: BorderImageSliceSpec::DEFAULT,
+        },
+        border_image_width => BorderImageWidth {
+            authored: BorderImageWidthSpec<S>,
+            resolved: ResolvedBorderImageWidth,
+            order: BORDER_IMAGE_LONGHAND,
+            anim: Discrete,
+            affects_layout: false,
+            affects_effects: false,
+            affects_stacking: false,
+            affects_hit_test: false,
+            phase: Standard,
+            css: "border-image-width",
+            initial: ResolvedBorderImageWidth::ONE,
+        },
+        border_image_outset => BorderImageOutset {
+            authored: BorderImageOutsetSpec<S>,
+            resolved: ResolvedBorderImageOutset,
+            order: BORDER_IMAGE_LONGHAND,
+            anim: Discrete,
+            affects_layout: false,
+            affects_effects: false,
+            affects_stacking: false,
+            affects_hit_test: false,
+            phase: Standard,
+            css: "border-image-outset",
+            initial: ResolvedBorderImageOutset::ZERO,
+        },
+        border_image_repeat => BorderImageRepeat {
+            authored: BorderImageRepeatSpec,
+            resolved: BorderImageRepeatSpec,
+            order: BORDER_IMAGE_LONGHAND,
+            anim: Discrete,
+            affects_layout: false,
+            affects_effects: false,
+            affects_stacking: false,
+            affects_hit_test: false,
+            phase: Standard,
+            css: "border-image-repeat",
+            initial: BorderImageRepeatSpec::STRETCH,
         },
         box_shadow => BoxShadow {
             authored: BoxShadowDecl<S>,

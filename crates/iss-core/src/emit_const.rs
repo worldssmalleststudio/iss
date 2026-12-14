@@ -11,10 +11,14 @@ use crate::schema::{PropBitSet, PropId};
 use crate::storage::OwnedStorage;
 use crate::token::{TokenExpr, TokenId, TokenRef};
 use crate::values::{
-    AlphaMod, AnimationSpec, BgGradientSlots, BgImageDecl, BgLayerSpec, BoxShadowDecl,
+    AlphaMod, AnimationSpec, BgGradientSlots, BgImageDecl, BgLayerSpec, BorderImageOutsetDim,
+    BorderImageOutsetSpec, BorderImageRepeatMode, BorderImageRepeatSpec, BorderImageSliceDim,
+    BorderImageSliceSpec, BorderImageSourceSpec, BorderImageWidthDim, BorderImageWidthSpec,
+    BoxShadowDecl,
     BoxShadowItemSpec, BoxShadowSlots, CalcOp, ClipBoxRef, ClipFillRule, ClipPathSpec,
     ClipRadiusSpec, ClipShapeSpec, ColorExpr, ColorOrAuto, CompositorHint, ContainerNameSpec,
-    ContainerUnit, ContentSpec, CursorSpec, DropShadowOp, EasingSpec, FilterChainSpec, FilterDecl,
+    ContainerUnit, ContentSpec, CornerRadiusExpr, CursorSpec, DropShadowOp, EasingSpec,
+    FilterChainSpec, FilterDecl,
     FilterOp, FilterOpSpec, FilterSlots, FontFamilyEntrySpec, FontFamilyStackSpec,
     FontFeatureListSpec, FontFeatureTag, GradientKind, GradientSpec, GradientStopSpec,
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
@@ -767,6 +771,19 @@ impl EmitConst for CalcOp<OwnedStorage> {
                 let _ = write!(out, "{p}::Clamp");
             }
         }
+    }
+}
+
+impl EmitConst for CornerRadiusExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::CornerRadiusExpr::<{root}::storage::StaticStorage> {{ x: "
+        );
+        self.x.emit_const(out, root);
+        out.push_str(", y: ");
+        self.y.emit_const(out, root);
+        out.push_str(" }");
     }
 }
 
@@ -2185,6 +2202,146 @@ impl EmitConst for TransformDecl<OwnedStorage> {
                 out.push_str(" }");
             }
         }
+    }
+}
+
+impl EmitConst for BorderImageSourceSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::BorderImageSourceSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Image(img) => {
+                let _ = write!(out, "{p}::Image(&");
+                img.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for BorderImageSliceDim {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::BorderImageSliceDim");
+        match self {
+            Self::Number(v) => {
+                let _ = write!(out, "{p}::Number(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Percent(v) => {
+                let _ = write!(out, "{p}::Percent(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for BorderImageSliceSpec {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::values::BorderImageSliceSpec {{ sides: [");
+        for (i, s) in self.sides.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            s.emit_const(out, root);
+        }
+        let _ = write!(out, "], fill: {} }}", self.fill);
+    }
+}
+
+impl EmitConst for BorderImageWidthDim<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::BorderImageWidthDim::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Number(v) => {
+                let _ = write!(out, "{p}::Number(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+        }
+    }
+}
+
+impl EmitConst for BorderImageWidthSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BorderImageWidthSpec::<{root}::storage::StaticStorage> {{ sides: ["
+        );
+        for (i, s) in self.sides.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            s.emit_const(out, root);
+        }
+        out.push_str("] }");
+    }
+}
+
+impl EmitConst for BorderImageOutsetDim<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::BorderImageOutsetDim::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Number(v) => {
+                let _ = write!(out, "{p}::Number(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for BorderImageOutsetSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BorderImageOutsetSpec::<{root}::storage::StaticStorage> {{ sides: ["
+        );
+        for (i, s) in self.sides.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            s.emit_const(out, root);
+        }
+        out.push_str("] }");
+    }
+}
+
+impl EmitConst for BorderImageRepeatMode {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let v = match self {
+            Self::Stretch => "Stretch",
+            Self::Repeat => "Repeat",
+            Self::Round => "Round",
+            Self::Space => "Space",
+        };
+        let _ = write!(out, "{root}::values::BorderImageRepeatMode::{v}");
+    }
+}
+
+impl EmitConst for BorderImageRepeatSpec {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::values::BorderImageRepeatSpec {{ x: ");
+        self.x.emit_const(out, root);
+        out.push_str(", y: ");
+        self.y.emit_const(out, root);
+        out.push_str(" }");
     }
 }
 

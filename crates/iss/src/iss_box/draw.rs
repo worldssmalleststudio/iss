@@ -990,6 +990,256 @@ where
         };
 
         let draw_transformed_surface = |r: &mut Renderer, vp: &Rectangle| {
+            let in_scene_3d = crate::transforms::has_active_scene_3d();
+            let has_flattening_effect = eff_opacity_top < 0.999
+                || cfg.is_clipped
+                || cfg.has_active_mask()
+                || cfg.has_active_clip_path()
+                || !cfg.filter_chain.is_empty()
+                || !cfg.backdrop_filter_chain.is_empty()
+                || eff_opt.is_some_and(|e| e.mix_blend_mode != MixBlendMode::Normal)
+                || zoom_opt.is_some();
+            let is_preserve_3d = eff_opt
+                .is_some_and(|e| e.transform_style == iss_core::TransformStyle::Preserve3d)
+                && !has_flattening_effect;
+            let has_3d_child = is_preserve_3d
+                && tree
+                    .children
+                    .first()
+                    .is_some_and(super::subtree_has_box_descendant);
+            let has_own_chrome = cfg.background.is_some()
+                || cfg.bg_is_current
+                || !cfg.computed.surface.background_layers.is_empty()
+                || cfg.border_widths.iter().any(|&w| w > 0.0)
+                || cfg.shadow.color.a > 0.0
+                || !cfg.computed.surface.box_shadows.is_empty()
+                || cfg.ring_width > 0.0
+                || cfg.inset_ring_width > 0.0
+                || cfg.outline.is_some()
+                || inflow.is_some();
+
+            // 1. Root of a CSS `transform-style: preserve-3d` 3D rendering context:
+            // accumulate child 4x4 matrices and depth-sort leaf planes without flattening to 2D.
+            if !in_scene_3d && is_preserve_3d && has_3d_child {
+                let eff = eff_opt.expect("checked");
+                let (root_guard, persp_mat, local_mat) =
+                    crate::transforms::Scene3DRootGuard::enter(eff, eff_bounds, *vp);
+                if has_own_chrome {
+                    let full_mat = persp_mat.mul(local_mat);
+                    let capture_pad = cfg.transform_capture_pad();
+                    #[cfg(feature = "wgpu")]
+                    let _cache_guard = crate::gpu::is_wgpu_renderer(r).then(|| {
+                        crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<
+                            Renderer,
+                        >(
+                            cfg,
+                            tree,
+                            inflow,
+                            surface_layout,
+                            bounds,
+                            eff_cursor,
+                            hit_viewport,
+                            style,
+                            false,
+                            true,
+                            true,
+                            11,
+                        ))
+                    });
+                    let _ = crate::transforms::capture_and_push_plane_3d(
+                        r,
+                        eff_bounds,
+                        full_mat,
+                        local_mat,
+                        eff.backface_visibility,
+                        vp,
+                        1.0,
+                        capture_pad,
+                        |tr, tvp| {
+                            self.draw_surface_raw(
+                                cfg,
+                                tree,
+                                inflow,
+                                tr,
+                                theme,
+                                style,
+                                surface_layout,
+                                bounds,
+                                eff_cursor,
+                                tvp,
+                                1.0,
+                                1.0,
+                                false,
+                                true,
+                            );
+                        },
+                    );
+                }
+                if let (Some(child_tree), Some(content_layout)) =
+                    (tree.children.first(), surface_layout.children().next())
+                {
+                    let child_style = renderer::Style {
+                        text_color: cfg.text_color.unwrap_or(style.text_color),
+                    };
+                    self.content.as_widget().draw(
+                        child_tree,
+                        r,
+                        theme,
+                        &child_style,
+                        content_layout,
+                        eff_cursor,
+                        vp,
+                    );
+                }
+                if let Some(frame) = root_guard.finish() {
+                    crate::transforms::blit_scene_3d_planes(r, frame);
+                }
+                return;
+            }
+
+            // 2. Participant inside an active `preserve-3d` 3D rendering context:
+            // compose this element's local 4x4 matrix onto the parent's accumulated 3D matrix.
+            if in_scene_3d {
+                if let Some((persp_mat, parent_model, scene_vp)) =
+                    crate::transforms::active_scene_3d_matrices()
+                {
+                    let local_mat = if has_transform {
+                        crate::transforms::compose_local_matrix(
+                            eff_opt.expect("checked"),
+                            eff_bounds,
+                        )
+                    } else {
+                        crate::transforms::Mat4::IDENTITY
+                    };
+                    let accum_model = parent_model.mul(local_mat);
+                    let full_mat = persp_mat.mul(accum_model);
+                    let backface = eff_opt.map_or(
+                        iss_core::BackfaceVisibility::Visible,
+                        |e| e.backface_visibility,
+                    );
+
+                    if is_preserve_3d && has_3d_child {
+                        let eff = eff_opt.expect("checked");
+                        let child_model = if let Some(own_p) =
+                            crate::transforms::perspective_ctx_for_container(eff, eff_bounds)
+                        {
+                            accum_model.mul(crate::transforms::perspective_matrix(own_p))
+                        } else {
+                            accum_model
+                        };
+                        if has_own_chrome {
+                            let capture_pad = cfg.transform_capture_pad();
+                            #[cfg(feature = "wgpu")]
+                            let _cache_guard = crate::gpu::is_wgpu_renderer(r).then(|| {
+                                crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<
+                                    Renderer,
+                                >(
+                                    cfg,
+                                    tree,
+                                    inflow,
+                                    surface_layout,
+                                    bounds,
+                                    eff_cursor,
+                                    hit_viewport,
+                                    style,
+                                    false,
+                                    true,
+                                    true,
+                                    12,
+                                ))
+                            });
+                            let _ = crate::transforms::capture_and_push_plane_3d(
+                                r,
+                                eff_bounds,
+                                full_mat,
+                                accum_model,
+                                backface,
+                                &scene_vp,
+                                1.0,
+                                capture_pad,
+                                |tr, tvp| {
+                                    self.draw_surface_raw(
+                                        cfg,
+                                        tree,
+                                        inflow,
+                                        tr,
+                                        theme,
+                                        style,
+                                        surface_layout,
+                                        bounds,
+                                        eff_cursor,
+                                        tvp,
+                                        1.0,
+                                        1.0,
+                                        false,
+                                        true,
+                                    );
+                                },
+                            );
+                        }
+                        let _m_guard = crate::transforms::Scene3DModelGuard::push(child_model);
+                        if let (Some(child_tree), Some(content_layout)) =
+                            (tree.children.first(), surface_layout.children().next())
+                        {
+                            let child_style = renderer::Style {
+                                text_color: cfg.text_color.unwrap_or(style.text_color),
+                            };
+                            self.content.as_widget().draw(
+                                child_tree,
+                                r,
+                                theme,
+                                &child_style,
+                                content_layout,
+                                eff_cursor,
+                                vp,
+                            );
+                        }
+                        return;
+                    }
+
+                    // Leaf 3D plane (flattened or terminal box inside `preserve-3d`):
+                    // capture once at unwarped bounds and project once with `P * M_accum`.
+                    #[cfg(feature = "wgpu")]
+                    let _cache_guard = crate::gpu::is_wgpu_renderer(r).then(|| {
+                        crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<
+                            Renderer,
+                        >(
+                            cfg,
+                            tree,
+                            inflow,
+                            surface_layout,
+                            bounds,
+                            eff_cursor,
+                            hit_viewport,
+                            style,
+                            false,
+                            !fold_opacity_in_transform,
+                            true,
+                            13,
+                        ))
+                    });
+                    let transform_op = if fold_opacity_in_transform {
+                        eff_opacity_top
+                    } else {
+                        1.0
+                    };
+                    let capture_pad = cfg.transform_capture_pad();
+                    if crate::transforms::capture_and_push_plane_3d(
+                        r,
+                        eff_bounds,
+                        full_mat,
+                        accum_model,
+                        backface,
+                        &scene_vp,
+                        transform_op,
+                        capture_pad,
+                        |tr, tvp| draw_with_zoom_and_effects(tr, tvp, fold_opacity_in_transform),
+                    ) {
+                        return;
+                    }
+                }
+            }
+
             if has_transform {
                 let eff = eff_opt.expect("checked");
                 #[cfg(feature = "wgpu")]
@@ -1426,6 +1676,7 @@ where
                         fallback_opacity,
                         own_fallback,
                         flushed_backdrop,
+                        false,
                     );
                 },
             ) {
@@ -1447,6 +1698,7 @@ where
             fallback_opacity,
             own_fallback,
             flushed_backdrop,
+            false,
         );
     }
 
@@ -1466,6 +1718,7 @@ where
         fallback_opacity: f32,
         own_fallback: f32,
         flushed_backdrop: bool,
+        skip_children: bool,
     ) {
         let Some(child_tree) = tree.children.first() else {
             return;
@@ -1518,19 +1771,28 @@ where
         } else {
             bounds
         };
-        let raw_radius = cfg.border_radius.resolve(bounds.width, bounds.height);
+        let raw_ellip_radius = iss_core::ResolvedEllipticalCorners::from_computed(
+            &cfg.computed.surface.border_radius,
+            bounds.width,
+            bounds.height,
+        );
+        let raw_radius = raw_ellip_radius.to_circular();
         let parent_backdrop_clip = crate::effects::active_backdrop_rounded_clip();
         // When an enclosing rounded backdrop group already applies its parent rounded clip on
         // exit, a `backdrop-filter` child with zero own radius (`raw_radius.is_zero()`) must NOT
         // inherit the parent radius a second time onto its own quad (which double-AAs the arc).
-        let eff_radius = if has_active_backdrop
+        let (eff_radius, eff_ellip_radius) = if has_active_backdrop
             && parent_backdrop_clip.is_some()
-            && raw_radius.is_zero()
+            && raw_ellip_radius.is_zero()
         {
-            ResolvedCorners::ZERO
+            (ResolvedCorners::ZERO, iss_core::ResolvedEllipticalCorners::ZERO)
+        } else if !raw_ellip_radius.fits_native_quad(bounds.width, bounds.height) {
+            (raw_radius, raw_ellip_radius)
         } else {
-            clamp_radii_to_clip_stack(bounds, raw_radius)
+            let clamped = clamp_radii_to_clip_stack(bounds, raw_radius);
+            (clamped, iss_core::ResolvedEllipticalCorners::from_circular(clamped))
         };
+        let needs_elliptical_surface = !eff_ellip_radius.fits_native_quad(bounds.width, bounds.height);
 
         let _fca_guard =
             crate::selector_ctx::ForcedColorAdjustGuard::enter(cfg.forced_color_adjust);
@@ -1551,7 +1813,10 @@ where
             width: (bounds.width - bl - br).max(0.0),
             height: (bounds.height - bt - bb).max(0.0),
         };
-        let inner_radius = eff_radius.inset_edges(bt, br, bb, bl);
+        let inner_ellip_radius = eff_ellip_radius
+            .inset_edges(bt, br, bb, bl)
+            .clamp_for_size(inner_bounds.width, inner_bounds.height);
+        let inner_radius = inner_ellip_radius.to_circular();
 
         // Per W3C Forced Colors Mode Level 1, `box-shadow` is forced to `none` unless opted out.
         let custom_outer = forced_pal.is_none()
@@ -1622,13 +1887,29 @@ where
 
         let has_custom_bg = forced_pal.is_none()
             && (!cfg.computed.surface.background_layers.is_empty()
-                || cfg.computed.surface.background_clip != iss_core::BgClip::Border);
+                || cfg.computed.surface.background_clip != iss_core::BgClip::Border
+                || (needs_elliptical_surface && bg_color.is_some_and(|c| c.a > 0.0)));
         let has_bg_or_inset = has_custom_bg || has_inset_ring_or_shadow;
-        let uniform_solid_border =
-            Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors);
+        let has_border_image = forced_pal.is_none()
+            && cfg
+                .computed
+                .surface
+                .border_image
+                .as_deref()
+                .is_some_and(|bi| bi.source.is_some())
+            && !matches!(
+                cfg.border_style,
+                BorderStyle::None | BorderStyle::Hidden
+            );
+        let uniform_solid_border = if needs_elliptical_surface || has_border_image {
+            None
+        } else {
+            Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors)
+        };
         let skip_layer_for_backdrop =
             crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
-        let has_any_border = uniform_solid_border.is_some_and(|(bw, bcol)| bw > 0.0 && bcol.a > 0.0)
+        let has_any_border = has_border_image
+            || uniform_solid_border.is_some_and(|(bw, bcol)| bw > 0.0 && bcol.a > 0.0)
             || (uniform_solid_border.is_none() && eff_border_widths.iter().any(|&w| w > 0.0));
         let has_outline = cfg.outline.is_some();
 
@@ -1798,15 +2079,17 @@ where
                     );
                 }
             }
-            self.content.as_widget().draw(
-                child_tree,
-                renderer,
-                theme,
-                &child_style,
-                content_layout,
-                cursor,
-                vp,
-            );
+            if !skip_children {
+                self.content.as_widget().draw(
+                    child_tree,
+                    renderer,
+                    theme,
+                    &child_style,
+                    content_layout,
+                    cursor,
+                    vp,
+                );
+            }
             if let Some(inf) = inflow {
                 if let (Some(ref ps), Some(al), Some(at)) =
                     (&inf.after, after_inflow_layout, tree.children.get(2))
@@ -1848,22 +2131,25 @@ where
             }
 
             // Strict CSS box paint order:
-            //   1. outer box shadow
-            //   2. outer ring (`ring-*` when not `ring-inset`)
+            //   1. outer box shadow (and outer ring when composed with custom outer shadows,
+            //      since CSS/Tailwind v4 places `--tw-ring-shadow` ABOVE `--tw-shadow` and
+            //      Iced batches `fill_quad` before `draw_image` within a layer)
+            //   2. outer ring (`ring-*` when not `ring-inset` and not folded into outer shadows)
             //   3. background (+ inset shadows / inset rings)
             //   4. clip -> 5. children
             //   6. border & 7. outline
             //   8. resize grip ticks
+            let has_outer_ring = !cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0;
+            let fold_outer_ring_into_shadow = custom_outer && has_outer_ring;
             if custom_outer {
                 builder.draw_box_shadow(BoxShadowPaintOp::OuterSlot(SLOT_OUTER_SHADOW));
             }
 
-            if !cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
-                let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-                let outer_r = ResolvedCorners::from_px(raw_radius.to_array().map(|r| {
-                    let eff = r.min(max_r);
-                    if eff > 0.0 {
-                        eff + eff_ring_width
+            if has_outer_ring && !fold_outer_ring_into_shadow {
+                let clamped_box = raw_radius.clamp_for_size(bounds.width, bounds.height);
+                let outer_r = ResolvedCorners::from_px(clamped_box.to_array().map(|r| {
+                    if r > 0.0 {
+                        r + eff_ring_width
                     } else {
                         0.0
                     }
@@ -2140,11 +2426,26 @@ where
             let plan = builder.finish();
             crate::backend::execute_plan(renderer, &plan, ctx, |slot, r| match slot {
                 SLOT_OUTER_SHADOW => {
-                    let layers = crate::effects::resolve_outer_shadow_layers(
+                    let mut layers = crate::effects::resolve_outer_shadow_layers(
                         &cfg.computed.surface.box_shadows,
                         fallback_opacity,
                     );
-                    crate::effects::draw_outer_shadows(r, bounds, eff_radius, &layers);
+                    if fold_outer_ring_into_shadow {
+                        let ring_col = scale_color_alpha(eff_ring_color, fallback_opacity);
+                        if ring_col.a > 0.0 {
+                            layers.insert(
+                                0,
+                                crate::effects::shadows::ResolvedShadowLayer {
+                                    dx: 0.0,
+                                    dy: 0.0,
+                                    blur: 0.0,
+                                    spread: eff_ring_width,
+                                    color: ring_col,
+                                },
+                            );
+                        }
+                    }
+                    crate::effects::draw_outer_shadows(r, bounds, eff_ellip_radius, &layers);
                 }
                 SLOT_CUSTOM_BG => {
                     let own_scroll = crate::snap_scroll::find_child_scroll_context(tree);
@@ -2175,7 +2476,7 @@ where
                         own_scroll,
                         eff_border_widths,
                         cfg.user_pad,
-                        eff_radius,
+                        eff_ellip_radius,
                         bg_color,
                         cfg.computed.surface.background_clip,
                         quad_shadow,
@@ -2184,7 +2485,12 @@ where
                     );
                 }
                 SLOT_INSET_SHADOW => {
-                    crate::effects::draw_inset_shadows(r, inner_bounds, inner_radius, &inset_layers);
+                    crate::effects::draw_inset_shadows(
+                        r,
+                        inner_bounds,
+                        inner_ellip_radius,
+                        &inset_layers,
+                    );
                 }
                 SLOT_CONTENT_VIEWPORT => {
                     draw_content(r, viewport);
@@ -2250,15 +2556,27 @@ where
                     }
                 }
                 SLOT_STYLED_BORDER => {
-                    crate::borders::draw_borders(
-                        r,
-                        bounds,
-                        eff_border_widths,
-                        border_colors,
-                        eff_radius,
-                        cfg.border_style,
-                        viewport,
-                    );
+                    let drew_bi = has_border_image
+                        && cfg.computed.surface.border_image.as_deref().is_some_and(|bi| {
+                            crate::borders::draw_border_image(
+                                r,
+                                bounds,
+                                eff_border_widths,
+                                bi,
+                                fallback_opacity,
+                            )
+                        });
+                    if !drew_bi {
+                        crate::borders::draw_borders(
+                            r,
+                            bounds,
+                            eff_border_widths,
+                            border_colors,
+                            eff_ellip_radius,
+                            cfg.border_style,
+                            viewport,
+                        );
+                    }
                 }
                 SLOT_OUTLINE => {
                     if let Some((ow, ostyle, bc, ooffset)) = cfg.outline {
@@ -2267,7 +2585,7 @@ where
                         crate::borders::draw_outline(
                             r,
                             bounds,
-                            raw_radius,
+                            raw_ellip_radius,
                             ow,
                             ostyle,
                             scale_color_alpha(eff_ocol, fallback_opacity),

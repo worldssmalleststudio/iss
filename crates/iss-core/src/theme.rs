@@ -836,16 +836,51 @@ impl IssTheme {
                     Some(TokenValue::FontStack(SmallCow::from_vec(entries)))
                 }
                 ThemeValue::Ease(b) => Some(TokenValue::Easing(EasingSpec::CubicBezier(*b))),
-                ThemeValue::Shadow(_) => entry.parsed_shadow.map(|cs| {
-                    TokenValue::Shadow(BoxShadowList::from_vec(vec![ResolvedBoxShadow {
-                        inset: false,
-                        offset_x: f32::from(cs.dx_q) / 16.0,
-                        offset_y: f32::from(cs.dy_q) / 16.0,
-                        blur: f32::from(cs.blur_q) / 16.0,
-                        spread: f32::from(cs.spread_q) / 16.0,
-                        color: cs.color,
-                    }]))
-                }),
+                ThemeValue::Shadow(raw) => {
+                    if let Some(crate::values::BoxShadowDecl::Explicit(items)) =
+                        crate::parser::spec_ast::parse_box_shadow_list(raw)
+                    {
+                        let resolved: Vec<ResolvedBoxShadow> = items
+                            .iter()
+                            .map(|item| ResolvedBoxShadow {
+                                inset: item.inset,
+                                offset_x: item
+                                    .offset_x
+                                    .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                    .resolve_px(0.0),
+                                offset_y: item
+                                    .offset_y
+                                    .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                    .resolve_px(0.0),
+                                blur: item
+                                    .blur
+                                    .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                    .resolve_px(0.0)
+                                    .max(0.0),
+                                spread: item
+                                    .spread
+                                    .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                    .resolve_px(0.0),
+                                color: match item.color {
+                                    crate::values::ColorExpr::Solid(c) => c,
+                                    _ => IssColor::BLACK,
+                                },
+                            })
+                            .collect();
+                        Some(TokenValue::Shadow(BoxShadowList::from_vec(resolved)))
+                    } else {
+                        entry.parsed_shadow.map(|cs| {
+                            TokenValue::Shadow(BoxShadowList::from_vec(vec![ResolvedBoxShadow {
+                                inset: false,
+                                offset_x: f32::from(cs.dx_q) / 16.0,
+                                offset_y: f32::from(cs.dy_q) / 16.0,
+                                blur: f32::from(cs.blur_q) / 16.0,
+                                spread: f32::from(cs.spread_q) / 16.0,
+                                color: cs.color,
+                            }]))
+                        })
+                    }
+                }
                 ThemeValue::Raw(raw) => {
                     if let Some(c) = self.get_color(&entry.key) {
                         Some(TokenValue::Color(c))
@@ -862,17 +897,52 @@ impl IssTheme {
                         Some(TokenValue::Number(ms))
                     } else if let Ok(n) = raw.trim().parse::<f32>() {
                         Some(TokenValue::Number(n))
+                    } else if entry.parsed_shadow.is_some() {
+                        if let Some(crate::values::BoxShadowDecl::Explicit(items)) =
+                            crate::parser::spec_ast::parse_box_shadow_list(raw)
+                        {
+                            let resolved: Vec<ResolvedBoxShadow> = items
+                                .iter()
+                                .map(|item| ResolvedBoxShadow {
+                                    inset: item.inset,
+                                    offset_x: item
+                                        .offset_x
+                                        .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                        .resolve_px(0.0),
+                                    offset_y: item
+                                        .offset_y
+                                        .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                        .resolve_px(0.0),
+                                    blur: item
+                                        .blur
+                                        .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                        .resolve_px(0.0)
+                                        .max(0.0),
+                                    spread: item
+                                        .spread
+                                        .resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h)
+                                        .resolve_px(0.0),
+                                    color: match item.color {
+                                        crate::values::ColorExpr::Solid(c) => c,
+                                        _ => IssColor::BLACK,
+                                    },
+                                })
+                                .collect();
+                            Some(TokenValue::Shadow(BoxShadowList::from_vec(resolved)))
+                        } else {
+                            entry.parsed_shadow.map(|cs| {
+                                TokenValue::Shadow(BoxShadowList::from_vec(vec![ResolvedBoxShadow {
+                                    inset: false,
+                                    offset_x: f32::from(cs.dx_q) / 16.0,
+                                    offset_y: f32::from(cs.dy_q) / 16.0,
+                                    blur: f32::from(cs.blur_q) / 16.0,
+                                    spread: f32::from(cs.spread_q) / 16.0,
+                                    color: cs.color,
+                                }]))
+                            })
+                        }
                     } else {
-                        entry.parsed_shadow.map(|cs| {
-                            TokenValue::Shadow(BoxShadowList::from_vec(vec![ResolvedBoxShadow {
-                                inset: false,
-                                offset_x: f32::from(cs.dx_q) / 16.0,
-                                offset_y: f32::from(cs.dy_q) / 16.0,
-                                blur: f32::from(cs.blur_q) / 16.0,
-                                spread: f32::from(cs.spread_q) / 16.0,
-                                color: cs.color,
-                            }]))
-                        })
+                        None
                     }
                 }
             };

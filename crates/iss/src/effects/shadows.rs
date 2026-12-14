@@ -260,46 +260,28 @@ pub(crate) fn fnv1a_u64(hash: &mut u64, bytes: &[u8]) {
 
 #[inline]
 pub(crate) fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: ResolvedCorners) -> f32 {
-    let half_w = w * 0.5;
-    let half_h = h * 0.5;
-    let max_r = half_w.min(half_h).max(0.0);
-    let qx = px - half_w;
-    let qy = py - half_h;
-    let r = if qx < 0.0 {
-        if qy < 0.0 {
-            radii.top_left()
-        } else {
-            radii.bottom_left()
-        }
-    } else if qy < 0.0 {
-        radii.top_right()
-    } else {
-        radii.bottom_right()
-    }
-    .min(max_r)
-    .max(0.0);
-
-    let bx = half_w - r;
-    let by = half_h - r;
-    let dx = qx.abs() - bx;
-    let dy = qy.abs() - by;
-    let out_d = (dx.max(0.0) * dx.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt();
-    let in_d = dx.max(dy).min(0.0);
-    out_d + in_d - r
+    iss_core::ResolvedEllipticalCorners::from_circular(radii)
+        .clamp_for_size(w, h)
+        .sdf(px, py, w, h)
 }
 
-/// CSS Backgrounds & Borders 3 spread corner radius adjustment (including cubic negative-spread rule).
+/// CSS Backgrounds & Borders Level 3 §7.1.1 continuous cubic spread corner radius adjustment
+/// for both positive (`r < spread`) and negative (`r < -spread`) spread distances.
 #[inline]
-fn adjust_radius_for_spread(r: f32, spread: f32) -> f32 {
-    if r <= 0.0 {
+pub(crate) fn adjust_radius_for_spread(r: f32, spread: f32) -> f32 {
+    if r <= 0.0 || !r.is_finite() {
         return 0.0;
     }
-    if spread >= 0.0 {
-        r + spread
+    if !spread.is_finite() || spread == 0.0 {
+        return r;
+    }
+    let abs_s = spread.abs();
+    if r < abs_s {
+        let ratio = r / abs_s;
+        let cubic = 1.0 + (ratio - 1.0).powi(3);
+        (r + spread * cubic).max(0.0)
     } else {
-        let neg = -spread;
-        let ratio = (r / neg).min(1.0);
-        (r + spread * (1.0 - (1.0 - ratio).powi(3))).max(0.0)
+        (r + spread).max(0.0)
     }
 }
 
@@ -667,7 +649,7 @@ fn compute_outer_shadow_pads(layers: &[ResolvedShadowLayer], scale: f32) -> (f32
 pub(crate) fn draw_outer_shadows<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    radii: ResolvedCorners,
+    radii: iss_core::ResolvedEllipticalCorners,
     layers: &[ResolvedShadowLayer],
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
@@ -698,20 +680,23 @@ pub(crate) fn draw_outer_shadows<Renderer>(
     let bh = (bounds.height * scale)
         .round()
         .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
-    let radii_phys = radii.scale(scale);
-    let radii_phys_arr = radii_phys.to_array();
+    let radii_phys = radii.scale(scale).clamp_for_size(bw as f32, bh as f32);
+    let mut spec_hash = hash_shadow_layers(layers);
+    for ry in radii_phys.ry {
+        fnv1a_u64(&mut spec_hash, &f32_q(ry).to_le_bytes());
+    }
     let key = ShadowCacheKey {
         is_inset: false,
         w: bw,
         h: bh,
         scale_q,
         radii_q: [
-            f32_q(radii_phys_arr[0]),
-            f32_q(radii_phys_arr[1]),
-            f32_q(radii_phys_arr[2]),
-            f32_q(radii_phys_arr[3]),
+            f32_q(radii_phys.rx[0]),
+            f32_q(radii_phys.rx[1]),
+            f32_q(radii_phys.rx[2]),
+            f32_q(radii_phys.rx[3]),
         ],
-        spec_hash: hash_shadow_layers(layers),
+        spec_hash,
     };
 
     let Some((handle, pad_left, pad_top, out_w, out_h)) = crate::frame_context::FrameContext::with(|ctx| {
@@ -750,19 +735,27 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                 if sw <= 0.0 || sh <= 0.0 {
                     continue;
                 }
-                let sr = ResolvedCorners::from_px([
-                    adjust_radius_for_spread(radii_phys_arr[0], spread_p),
-                    adjust_radius_for_spread(radii_phys_arr[1], spread_p),
-                    adjust_radius_for_spread(radii_phys_arr[2], spread_p),
-                    adjust_radius_for_spread(radii_phys_arr[3], spread_p),
-                ]);
-                let sr_arr = sr.to_array();
+                let sr = iss_core::ResolvedEllipticalCorners::from_xy(
+                    [
+                        adjust_radius_for_spread(radii_phys.rx[0], spread_p),
+                        adjust_radius_for_spread(radii_phys.rx[1], spread_p),
+                        adjust_radius_for_spread(radii_phys.rx[2], spread_p),
+                        adjust_radius_for_spread(radii_phys.rx[3], spread_p),
+                    ],
+                    [
+                        adjust_radius_for_spread(radii_phys.ry[0], spread_p),
+                        adjust_radius_for_spread(radii_phys.ry[1], spread_p),
+                        adjust_radius_for_spread(radii_phys.ry[2], spread_p),
+                        adjust_radius_for_spread(radii_phys.ry[3], spread_p),
+                    ],
+                )
+                .clamp_for_size(sw, sh);
                 let ox = pl + dx_p - spread_p;
                 let oy = pt + dy_p - spread_p;
-                let sr_top = sr_arr[0].max(sr_arr[1]) + 1.5;
-                let sr_bot = sr_arr[2].max(sr_arr[3]) + 1.5;
-                let sr_left = sr_arr[0].max(sr_arr[3]) + 1.5;
-                let sr_right = sr_arr[1].max(sr_arr[2]) + 1.5;
+                let sr_top = sr.ry[0].max(sr.ry[1]) + 1.5;
+                let sr_bot = sr.ry[2].max(sr.ry[3]) + 1.5;
+                let sr_left = sr.rx[0].max(sr.rx[3]) + 1.5;
+                let sr_right = sr.rx[1].max(sr.rx[2]) + 1.5;
 
                 for y in 0..ch {
                     let py = (y as f32 + 0.5) - oy;
@@ -782,7 +775,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                         {
                             sc.blur_buf[row + x] = 1.0;
                         } else {
-                            let d = rounded_rect_sdf(px, py, sw, sh, sr);
+                            let d = sr.sdf(px, py, sw, sh);
                             sc.blur_buf[row + x] = (0.5 - d).clamp(0.0, 1.0);
                         }
                     }
@@ -817,10 +810,10 @@ pub(crate) fn draw_outer_shadows<Renderer>(
             let mut rgba = vec![0u8; rgba_len];
             let bwf = bw as f32;
             let bhf = bh as f32;
-            let r_top = radii_phys_arr[0].max(radii_phys_arr[1]) + 1.5;
-            let r_bot = radii_phys_arr[2].max(radii_phys_arr[3]) + 1.5;
-            let r_left = radii_phys_arr[0].max(radii_phys_arr[3]) + 1.5;
-            let r_right = radii_phys_arr[1].max(radii_phys_arr[2]) + 1.5;
+            let r_top = radii_phys.ry[0].max(radii_phys.ry[1]) + 1.5;
+            let r_bot = radii_phys.ry[2].max(radii_phys.ry[3]) + 1.5;
+            let r_left = radii_phys.rx[0].max(radii_phys.rx[3]) + 1.5;
+            let r_right = radii_phys.rx[1].max(radii_phys.rx[2]) + 1.5;
             for y in 0..ch {
                 let py = (y as f32 + 0.5) - pt;
                 let row = y * cw;
@@ -840,7 +833,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                     {
                         continue;
                     } else {
-                        let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii_phys);
+                        let box_d = radii_phys.sdf(px, py, bwf, bhf);
                         (box_d + 0.5).clamp(0.0, 1.0)
                     };
                     let out_a = (p[3] * outside).clamp(0.0, 1.0);
@@ -910,7 +903,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
 pub(crate) fn draw_inset_shadows<Renderer>(
     renderer: &mut Renderer,
     inner_bounds: Rectangle,
-    inner_radii: ResolvedCorners,
+    inner_radii: iss_core::ResolvedEllipticalCorners,
     layers: &[ResolvedShadowLayer],
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
@@ -939,20 +932,23 @@ pub(crate) fn draw_inset_shadows<Renderer>(
     let bh = (inner_bounds.height * scale)
         .round()
         .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
-    let inner_radii_phys = inner_radii.scale(scale);
-    let inner_radii_phys_arr = inner_radii_phys.to_array();
+    let inner_radii_phys = inner_radii.scale(scale).clamp_for_size(bw as f32, bh as f32);
+    let mut spec_hash = hash_shadow_layers(layers);
+    for ry in inner_radii_phys.ry {
+        fnv1a_u64(&mut spec_hash, &f32_q(ry).to_le_bytes());
+    }
     let key = ShadowCacheKey {
         is_inset: true,
         w: bw,
         h: bh,
         scale_q,
         radii_q: [
-            f32_q(inner_radii_phys_arr[0]),
-            f32_q(inner_radii_phys_arr[1]),
-            f32_q(inner_radii_phys_arr[2]),
-            f32_q(inner_radii_phys_arr[3]),
+            f32_q(inner_radii_phys.rx[0]),
+            f32_q(inner_radii_phys.rx[1]),
+            f32_q(inner_radii_phys.rx[2]),
+            f32_q(inner_radii_phys.rx[3]),
         ],
-        spec_hash: hash_shadow_layers(layers),
+        spec_hash,
     };
 
     let Some(handle) = crate::frame_context::FrameContext::with(|ctx| {
@@ -980,12 +976,21 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                 let blur_p = l.blur * scale;
                 let hw = (bwf - 2.0 * spread_p).max(0.0);
                 let hh = (bhf - 2.0 * spread_p).max(0.0);
-                let hr = ResolvedCorners::from_px([
-                    adjust_radius_for_spread(inner_radii_phys_arr[0], -spread_p),
-                    adjust_radius_for_spread(inner_radii_phys_arr[1], -spread_p),
-                    adjust_radius_for_spread(inner_radii_phys_arr[2], -spread_p),
-                    adjust_radius_for_spread(inner_radii_phys_arr[3], -spread_p),
-                ]);
+                let hr = iss_core::ResolvedEllipticalCorners::from_xy(
+                    [
+                        adjust_radius_for_spread(inner_radii_phys.rx[0], -spread_p),
+                        adjust_radius_for_spread(inner_radii_phys.rx[1], -spread_p),
+                        adjust_radius_for_spread(inner_radii_phys.rx[2], -spread_p),
+                        adjust_radius_for_spread(inner_radii_phys.rx[3], -spread_p),
+                    ],
+                    [
+                        adjust_radius_for_spread(inner_radii_phys.ry[0], -spread_p),
+                        adjust_radius_for_spread(inner_radii_phys.ry[1], -spread_p),
+                        adjust_radius_for_spread(inner_radii_phys.ry[2], -spread_p),
+                        adjust_radius_for_spread(inner_radii_phys.ry[3], -spread_p),
+                    ],
+                )
+                .clamp_for_size(hw, hh);
                 let max_pad = (96.0 * scale).min(256.0);
                 let pad = ((blur_p * 1.5).ceil()
                     + dx_p.abs().ceil()
@@ -1013,7 +1018,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                     for x in 0..pw {
                         let px = (x as f32 - pad_f + 0.5) - ox;
                         let hole_cov = if hw > 0.0 && hh > 0.0 {
-                            let d = rounded_rect_sdf(px, py, hw, hh, hr);
+                            let d = hr.sdf(px, py, hw, hh);
                             (0.5 - d).clamp(0.0, 1.0)
                         } else {
                             0.0
@@ -1061,7 +1066,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                     if p[3] <= 1e-5 {
                         continue;
                     }
-                    let clip_d = rounded_rect_sdf(px, py, bwf, bhf, inner_radii_phys);
+                    let clip_d = inner_radii_phys.sdf(px, py, bwf, bhf);
                     let inside = (0.5 - clip_d).clamp(0.0, 1.0);
                     let out_a = (p[3] * inside).clamp(0.0, 1.0);
                     if out_a <= 1e-5 {

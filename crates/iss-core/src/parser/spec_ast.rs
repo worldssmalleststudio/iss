@@ -288,12 +288,10 @@ pub(crate) fn parse_css_length_expr(raw: &str) -> Option<LengthExpr<OwnedStorage
     }
 
     // Math function expression: `calc(...)`, `min(...)`, `max(...)`, `clamp(...)`
-    let lower_head = s.get(..6).unwrap_or(s);
-    if lower_head.len() >= 4
-        && (lower_head[..4].eq_ignore_ascii_case("min(")
-            || lower_head[..4].eq_ignore_ascii_case("max(")
-            || s.len() >= 5 && s[..5].eq_ignore_ascii_case("calc(")
-            || s.len() >= 6 && s[..6].eq_ignore_ascii_case("clamp("))
+    if s.get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("min(") || p.eq_ignore_ascii_case("max("))
+        || s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("calc("))
+        || s.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("clamp("))
     {
         return parse_calc_to_length_expr(s);
     }
@@ -1577,8 +1575,18 @@ pub(crate) fn parse_animation_spec(raw: &str) -> AnimationSpec<OwnedStorage> {
 }
 
 /// Parses CSS `box-shadow` / `text-shadow` list into [`BoxShadowDecl<OwnedStorage>`],
-/// supporting both concrete colors and `var(--*)` color tokens.
+/// supporting both concrete colors and `var(--*)` color tokens across all comma-separated layers.
 pub(crate) fn parse_box_shadow_list(raw: &str) -> Option<BoxShadowDecl<OwnedStorage>> {
+    parse_box_shadow_list_with_opts(raw, false, None)
+}
+
+/// Parses CSS `box-shadow` list with optional forced `inset` flag (for `inset-shadow-[...]`)
+/// and optional alpha override (for `shadow-[...]/alpha` and `inset-shadow-[...]/alpha`).
+pub(crate) fn parse_box_shadow_list_with_opts(
+    raw: &str,
+    force_inset: bool,
+    alpha_override: Option<f32>,
+) -> Option<BoxShadowDecl<OwnedStorage>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -1586,13 +1594,39 @@ pub(crate) fn parse_box_shadow_list(raw: &str) -> Option<BoxShadowDecl<OwnedStor
     if trimmed.eq_ignore_ascii_case("none") {
         return Some(BoxShadowDecl::None);
     }
+    let alpha_mod = alpha_override.map(AlphaMod::Fixed);
     let mut items = Vec::new();
     for part in split_top_level_commas(trimmed) {
-        if let Some((is_inset, cs)) = parse_arbitrary_shadow(part, true) {
-            items.push(compact_shadow_to_spec(cs, is_inset));
+        let mut item = if let Some((is_inset, cs)) = parse_arbitrary_shadow(part, true) {
+            compact_shadow_to_spec(cs, is_inset)
         } else {
-            items.push(parse_shadow_item_with_vars(part)?);
+            parse_shadow_item_with_vars(part)?
+        };
+        if force_inset {
+            item.inset = true;
         }
+        if let Some(a) = alpha_override {
+            item.color = match item.color {
+                ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),
+                ColorExpr::CurrentColor { .. } => ColorExpr::CurrentColor { alpha: alpha_mod },
+                ColorExpr::Inherit => ColorExpr::Inherit,
+                ColorExpr::Token {
+                    token, fallback, ..
+                } => ColorExpr::Token {
+                    token,
+                    alpha: alpha_mod,
+                    fallback: fallback.map(|c| c.with_opacity(a)),
+                },
+                ColorExpr::TokenChain {
+                    tokens, fallback, ..
+                } => ColorExpr::TokenChain {
+                    tokens,
+                    alpha: alpha_mod,
+                    fallback: fallback.map(|c| c.with_opacity(a)),
+                },
+            };
+        }
+        items.push(item);
     }
     if items.is_empty() {
         None
@@ -1656,6 +1690,573 @@ fn parse_shadow_item_with_vars(raw: &str) -> Option<BoxShadowItemSpec<OwnedStora
         spread: lengths.get(3).cloned().unwrap_or(LengthExpr::Px(0.0)),
         color: color.unwrap_or(ColorExpr::CurrentColor { alpha: None }),
     })
+}
+
+/// Parses a CSS `border-radius` shorthand value supporting 1..4 horizontal radii and optional
+/// `/` followed by 1..4 vertical radii (e.g. `56px / 20px`, `64px 12px 64px 12px / 28px 12px 28px 12px`,
+/// `50%`, `24px 8px`).
+pub(crate) fn parse_css_border_radius_shorthand(
+    raw: &str,
+) -> Option<[crate::values::CornerRadiusExpr<OwnedStorage>; 4]> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parse_len_nonneg = |tok: &str| -> Option<LengthExpr<OwnedStorage>> {
+        let l = parse_css_length_expr(tok)?;
+        match l {
+            LengthExpr::Px(v) | LengthExpr::Rem(v) | LengthExpr::Em(v) | LengthExpr::Percent(v)
+                if !v.is_finite() || v < 0.0 =>
+            {
+                None
+            }
+            _ => Some(l),
+        }
+    };
+    let expand4 = |parts: &[&str]| -> Option<[LengthExpr<OwnedStorage>; 4]> {
+        match parts.len() {
+            1 => {
+                let a = parse_len_nonneg(parts[0])?;
+                Some([a.clone(), a.clone(), a.clone(), a])
+            }
+            2 => {
+                let a = parse_len_nonneg(parts[0])?;
+                let b = parse_len_nonneg(parts[1])?;
+                Some([a.clone(), b.clone(), a, b])
+            }
+            3 => {
+                let a = parse_len_nonneg(parts[0])?;
+                let b = parse_len_nonneg(parts[1])?;
+                let c = parse_len_nonneg(parts[2])?;
+                Some([a, b.clone(), c, b])
+            }
+            4 => Some([
+                parse_len_nonneg(parts[0])?,
+                parse_len_nonneg(parts[1])?,
+                parse_len_nonneg(parts[2])?,
+                parse_len_nonneg(parts[3])?,
+            ]),
+            _ => None,
+        }
+    };
+    fn split_ws_top(s: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut depth = 0i32;
+        let mut start: Option<usize> = None;
+        for (i, b) in s.bytes().enumerate() {
+            match b {
+                b'(' => {
+                    if start.is_none() {
+                        start = Some(i);
+                    }
+                    depth += 1;
+                }
+                b')' => depth = depth.saturating_sub(1),
+                b' ' | b'\t' if depth == 0 => {
+                    if let Some(st) = start.take() {
+                        out.push(&s[st..i]);
+                    }
+                }
+                _ => {
+                    if start.is_none() {
+                        start = Some(i);
+                    }
+                }
+            }
+        }
+        if let Some(st) = start {
+            out.push(&s[st..]);
+        }
+        out
+    }
+    // Find at most one top-level `/` outside parentheses.
+    let mut slash_idx: Option<usize> = None;
+    let mut depth = 0i32;
+    for (i, b) in trimmed.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b'/' if depth == 0 => {
+                if slash_idx.is_some() {
+                    return None;
+                }
+                slash_idx = Some(i);
+            }
+            _ => {}
+        }
+    }
+    if let Some(si) = slash_idx {
+        let lhs = split_ws_top(trimmed[..si].trim());
+        let rhs = split_ws_top(trimmed[si + 1..].trim());
+        let xs = expand4(&lhs)?;
+        let ys = expand4(&rhs)?;
+        Some([
+            crate::values::CornerRadiusExpr::elliptical(xs[0].clone(), ys[0].clone()),
+            crate::values::CornerRadiusExpr::elliptical(xs[1].clone(), ys[1].clone()),
+            crate::values::CornerRadiusExpr::elliptical(xs[2].clone(), ys[2].clone()),
+            crate::values::CornerRadiusExpr::elliptical(xs[3].clone(), ys[3].clone()),
+        ])
+    } else {
+        let lhs = split_ws_top(trimmed);
+        let xs = expand4(&lhs)?;
+        Some([
+            crate::values::CornerRadiusExpr::uniform(xs[0].clone()),
+            crate::values::CornerRadiusExpr::uniform(xs[1].clone()),
+            crate::values::CornerRadiusExpr::uniform(xs[2].clone()),
+            crate::values::CornerRadiusExpr::uniform(xs[3].clone()),
+        ])
+    }
+}
+
+/// Splits a CSS value on whitespace outside parentheses and quotes.
+pub(crate) fn split_css_ws_top(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut start: Option<usize> = None;
+    for (i, b) in s.bytes().enumerate() {
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                quote = Some(b);
+            }
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
+pub(crate) fn parse_border_image_source_spec(
+    raw: &str,
+) -> Option<crate::values::BorderImageSourceSpec<OwnedStorage>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(crate::values::BorderImageSourceSpec::None);
+    }
+    let mut imgs = parse_css_paint_image_list(trimmed)?;
+    if imgs.len() != 1 {
+        return None;
+    }
+    Some(crate::values::BorderImageSourceSpec::Image(Arc::new(
+        imgs.remove(0),
+    )))
+}
+
+fn expand_four<T: Clone>(items: &[T]) -> Option<[T; 4]> {
+    match items.len() {
+        1 => Some([
+            items[0].clone(),
+            items[0].clone(),
+            items[0].clone(),
+            items[0].clone(),
+        ]),
+        2 => Some([
+            items[0].clone(),
+            items[1].clone(),
+            items[0].clone(),
+            items[1].clone(),
+        ]),
+        3 => Some([
+            items[0].clone(),
+            items[1].clone(),
+            items[2].clone(),
+            items[1].clone(),
+        ]),
+        4 => Some([
+            items[0].clone(),
+            items[1].clone(),
+            items[2].clone(),
+            items[3].clone(),
+        ]),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_border_image_slice_spec(raw: &str) -> Option<crate::values::BorderImageSliceSpec> {
+    let mut fill = false;
+    let mut vals = Vec::new();
+    for tok in split_css_ws_top(raw.trim()) {
+        if tok.eq_ignore_ascii_case("fill") {
+            if fill {
+                return None;
+            }
+            fill = true;
+            continue;
+        }
+        if let Some(p) = tok.strip_suffix('%') {
+            let v: f32 = p.trim().parse().ok()?;
+            if !v.is_finite() || v < 0.0 {
+                return None;
+            }
+            vals.push(crate::values::BorderImageSliceDim::Percent(v));
+        } else {
+            let v: f32 = tok.parse().ok()?;
+            if !v.is_finite() || v < 0.0 {
+                return None;
+            }
+            vals.push(crate::values::BorderImageSliceDim::Number(v));
+        }
+    }
+    let sides = expand_four(&vals)?;
+    Some(crate::values::BorderImageSliceSpec { sides, fill })
+}
+
+pub(crate) fn parse_border_image_width_spec(
+    raw: &str,
+) -> Option<crate::values::BorderImageWidthSpec<OwnedStorage>> {
+    let mut vals = Vec::new();
+    for tok in split_css_ws_top(raw.trim()) {
+        if tok.eq_ignore_ascii_case("auto") {
+            vals.push(crate::values::BorderImageWidthDim::Auto);
+        } else if let Ok(n) = tok.parse::<f32>() {
+            if !n.is_finite() || n < 0.0 {
+                return None;
+            }
+            vals.push(crate::values::BorderImageWidthDim::Number(n));
+        } else {
+            let l = parse_css_length_expr(tok)?;
+            vals.push(crate::values::BorderImageWidthDim::Length(l));
+        }
+    }
+    let sides = expand_four(&vals)?;
+    Some(crate::values::BorderImageWidthSpec { sides })
+}
+
+pub(crate) fn parse_border_image_outset_spec(
+    raw: &str,
+) -> Option<crate::values::BorderImageOutsetSpec<OwnedStorage>> {
+    let mut vals = Vec::new();
+    for tok in split_css_ws_top(raw.trim()) {
+        if let Ok(n) = tok.parse::<f32>() {
+            if !n.is_finite() || n < 0.0 {
+                return None;
+            }
+            vals.push(crate::values::BorderImageOutsetDim::Number(n));
+        } else {
+            let l = parse_css_length_expr(tok)?;
+            vals.push(crate::values::BorderImageOutsetDim::Length(l));
+        }
+    }
+    let sides = expand_four(&vals)?;
+    Some(crate::values::BorderImageOutsetSpec { sides })
+}
+
+fn parse_border_image_repeat_mode(tok: &str) -> Option<crate::values::BorderImageRepeatMode> {
+    match tok.to_ascii_lowercase().as_str() {
+        "stretch" => Some(crate::values::BorderImageRepeatMode::Stretch),
+        "repeat" => Some(crate::values::BorderImageRepeatMode::Repeat),
+        "round" => Some(crate::values::BorderImageRepeatMode::Round),
+        "space" => Some(crate::values::BorderImageRepeatMode::Space),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_border_image_repeat_spec(
+    raw: &str,
+) -> Option<crate::values::BorderImageRepeatSpec> {
+    let parts = split_css_ws_top(raw.trim());
+    match parts.as_slice() {
+        [a] => {
+            let m = parse_border_image_repeat_mode(a)?;
+            Some(crate::values::BorderImageRepeatSpec { x: m, y: m })
+        }
+        [a, b] => Some(crate::values::BorderImageRepeatSpec {
+            x: parse_border_image_repeat_mode(a)?,
+            y: parse_border_image_repeat_mode(b)?,
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) struct ParsedBorderImageShorthand {
+    pub source: crate::values::BorderImageSourceSpec<OwnedStorage>,
+    pub slice: crate::values::BorderImageSliceSpec,
+    pub width: crate::values::BorderImageWidthSpec<OwnedStorage>,
+    pub outset: crate::values::BorderImageOutsetSpec<OwnedStorage>,
+    pub repeat: crate::values::BorderImageRepeatSpec,
+}
+
+/// Parses CSS `border-image` shorthand:
+/// `<'border-image-source'> || <'border-image-slice'> [ / <'border-image-width'> | / <'border-image-width'>? / <'border-image-outset'> ]? || <'border-image-repeat'>`.
+pub(crate) fn parse_border_image_shorthand(raw: &str) -> Option<ParsedBorderImageShorthand> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(ParsedBorderImageShorthand {
+            source: crate::values::BorderImageSourceSpec::None,
+            slice: crate::values::BorderImageSliceSpec::DEFAULT,
+            width: crate::values::BorderImageWidthSpec {
+                sides: [
+                    crate::values::BorderImageWidthDim::Number(1.0),
+                    crate::values::BorderImageWidthDim::Number(1.0),
+                    crate::values::BorderImageWidthDim::Number(1.0),
+                    crate::values::BorderImageWidthDim::Number(1.0),
+                ],
+            },
+            outset: crate::values::BorderImageOutsetSpec {
+                sides: [
+                    crate::values::BorderImageOutsetDim::Number(0.0),
+                    crate::values::BorderImageOutsetDim::Number(0.0),
+                    crate::values::BorderImageOutsetDim::Number(0.0),
+                    crate::values::BorderImageOutsetDim::Number(0.0),
+                ],
+            },
+            repeat: crate::values::BorderImageRepeatSpec::STRETCH,
+        });
+    }
+
+    // Separate slash tokens even when attached (e.g. `1/6px` -> `1`, `/`, `6px`) outside parens.
+    let mut tokens: Vec<String> = Vec::new();
+    for raw_tok in split_css_ws_top(trimmed) {
+        if raw_tok.contains('(') || !raw_tok.contains('/') {
+            tokens.push(raw_tok.to_string());
+        } else {
+            let mut cur = String::new();
+            for ch in raw_tok.chars() {
+                if ch == '/' {
+                    if !cur.is_empty() {
+                        tokens.push(std::mem::take(&mut cur));
+                    }
+                    tokens.push("/".to_string());
+                } else {
+                    cur.push(ch);
+                }
+            }
+            if !cur.is_empty() {
+                tokens.push(cur);
+            }
+        }
+    }
+
+    let mut source: Option<crate::values::BorderImageSourceSpec<OwnedStorage>> = None;
+    let mut slice: Option<crate::values::BorderImageSliceSpec> = None;
+    let mut width: Option<crate::values::BorderImageWidthSpec<OwnedStorage>> = None;
+    let mut outset: Option<crate::values::BorderImageOutsetSpec<OwnedStorage>> = None;
+    let mut repeat_modes: Vec<crate::values::BorderImageRepeatMode> = Vec::new();
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let t = tokens[i].as_str();
+        if let Some(m) = parse_border_image_repeat_mode(t) {
+            if repeat_modes.len() >= 2 {
+                return None;
+            }
+            repeat_modes.push(m);
+            i += 1;
+            continue;
+        }
+        if t.eq_ignore_ascii_case("none") || t.contains('(') {
+            if source.is_some() {
+                return None;
+            }
+            source = Some(parse_border_image_source_spec(t)?);
+            i += 1;
+            continue;
+        }
+        // Otherwise parse `<slice> [ / <width>? [ / <outset> ]? ]?`
+        if slice.is_some() {
+            return None;
+        }
+        let mut slice_parts: Vec<&str> = Vec::new();
+        while i < tokens.len() {
+            let cur = tokens[i].as_str();
+            if cur == "/"
+                || parse_border_image_repeat_mode(cur).is_some()
+                || cur.contains('(')
+                || cur.eq_ignore_ascii_case("none")
+            {
+                break;
+            }
+            slice_parts.push(cur);
+            i += 1;
+        }
+        if slice_parts.is_empty() {
+            return None;
+        }
+        slice = Some(parse_border_image_slice_spec(&slice_parts.join(" "))?);
+
+        if i < tokens.len() && tokens[i] == "/" {
+            i += 1;
+            let mut width_parts: Vec<&str> = Vec::new();
+            while i < tokens.len() {
+                let cur = tokens[i].as_str();
+                if cur == "/"
+                    || parse_border_image_repeat_mode(cur).is_some()
+                    || cur.contains('(')
+                    || cur.eq_ignore_ascii_case("none")
+                {
+                    break;
+                }
+                width_parts.push(cur);
+                i += 1;
+            }
+            if !width_parts.is_empty() {
+                width = Some(parse_border_image_width_spec(&width_parts.join(" "))?);
+            }
+            if i < tokens.len() && tokens[i] == "/" {
+                i += 1;
+                let mut outset_parts: Vec<&str> = Vec::new();
+                while i < tokens.len() {
+                    let cur = tokens[i].as_str();
+                    if cur == "/"
+                        || parse_border_image_repeat_mode(cur).is_some()
+                        || cur.contains('(')
+                        || cur.eq_ignore_ascii_case("none")
+                    {
+                        break;
+                    }
+                    outset_parts.push(cur);
+                    i += 1;
+                }
+                if outset_parts.is_empty() {
+                    return None;
+                }
+                outset = Some(parse_border_image_outset_spec(&outset_parts.join(" "))?);
+            } else if width.is_none() {
+                return None;
+            }
+        }
+    }
+
+    if source.is_none() && slice.is_none() && repeat_modes.is_empty() {
+        return None;
+    }
+
+    let repeat = match repeat_modes.as_slice() {
+        [] => crate::values::BorderImageRepeatSpec::STRETCH,
+        [a] => crate::values::BorderImageRepeatSpec { x: *a, y: *a },
+        [a, b] => crate::values::BorderImageRepeatSpec { x: *a, y: *b },
+        _ => return None,
+    };
+
+    Some(ParsedBorderImageShorthand {
+        source: source.unwrap_or(crate::values::BorderImageSourceSpec::None),
+        slice: slice.unwrap_or(crate::values::BorderImageSliceSpec::DEFAULT),
+        width: width.unwrap_or(crate::values::BorderImageWidthSpec {
+            sides: [
+                crate::values::BorderImageWidthDim::Number(1.0),
+                crate::values::BorderImageWidthDim::Number(1.0),
+                crate::values::BorderImageWidthDim::Number(1.0),
+                crate::values::BorderImageWidthDim::Number(1.0),
+            ],
+        }),
+        outset: outset.unwrap_or(crate::values::BorderImageOutsetSpec {
+            sides: [
+                crate::values::BorderImageOutsetDim::Number(0.0),
+                crate::values::BorderImageOutsetDim::Number(0.0),
+                crate::values::BorderImageOutsetDim::Number(0.0),
+                crate::values::BorderImageOutsetDim::Number(0.0),
+            ],
+        }),
+        repeat,
+    })
+}
+
+use crate::OutlineStyle;
+
+/// Parses CSS `outline-style` keyword.
+pub(crate) fn parse_outline_style_kw(tok: &str) -> Option<OutlineStyle> {
+    match tok.to_ascii_lowercase().as_str() {
+        "none" => Some(OutlineStyle::None),
+        "hidden" => Some(OutlineStyle::Hidden),
+        "solid" => Some(OutlineStyle::Solid),
+        "dashed" => Some(OutlineStyle::Dashed),
+        "dotted" => Some(OutlineStyle::Dotted),
+        "double" => Some(OutlineStyle::Double),
+        _ => None,
+    }
+}
+
+/// Parses CSS `outline-width` keyword (`thin` / `medium` / `thick`) or length expression.
+pub(crate) fn parse_outline_width_expr(tok: &str) -> Option<LengthExpr<OwnedStorage>> {
+    match tok.to_ascii_lowercase().as_str() {
+        "thin" => Some(LengthExpr::Px(1.0)),
+        "medium" => Some(LengthExpr::Px(3.0)),
+        "thick" => Some(LengthExpr::Px(5.0)),
+        _ => {
+            let l = parse_css_length_expr(tok)?;
+            if let LengthExpr::Px(px) = l {
+                if !px.is_finite() || px < 0.0 {
+                    return None;
+                }
+            }
+            Some(l)
+        }
+    }
+}
+
+pub(crate) type ParsedOutlineShorthand = (
+    Option<LengthExpr<OwnedStorage>>,
+    Option<OutlineStyle>,
+    Option<ColorExpr<OwnedStorage>>,
+);
+
+/// Parses CSS `outline` shorthand (`<outline-width> || <outline-style> || <outline-color>`).
+pub(crate) fn parse_outline_shorthand(raw: &str) -> Option<ParsedOutlineShorthand> {
+    let parts = split_css_ws_top(raw.trim());
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let mut width: Option<LengthExpr<OwnedStorage>> = None;
+    let mut style: Option<OutlineStyle> = None;
+    let mut color: Option<ColorExpr<OwnedStorage>> = None;
+    for tok in parts {
+        if let Some(st) = parse_outline_style_kw(tok) {
+            if style.is_some() {
+                return None;
+            }
+            style = Some(st);
+        } else if let Some(w) = parse_outline_width_expr(tok) {
+            if width.is_some() {
+                return None;
+            }
+            width = Some(w);
+        } else if tok.eq_ignore_ascii_case("invert") {
+            if color.is_some() {
+                return None;
+            }
+            color = Some(ColorExpr::CurrentColor { alpha: None });
+        } else {
+            let c = parse_css_color_expr(tok, None)?;
+            if color.is_some() {
+                return None;
+            }
+            color = Some(c);
+        }
+    }
+    Some((width, style, color))
 }
 
 /// Parses CSS `list-style-type` value into [`ListStyleTypeSpec<OwnedStorage>`].

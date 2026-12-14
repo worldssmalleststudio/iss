@@ -37,7 +37,9 @@ use crate::values::{
     FilterOp, FilterOpSpec, FontFamilyEntry, GradientKind, GradientSpec, GradientStopSpec,
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, LengthExpr, LetterSpacingExpr,
     LineHeightExpr, LinearDirection, MaskImageDecl, MaskStack, OffsetExpr, PaintImage,
-    PaintImageSpec, RadialSizeSpec, ResolvedBoxShadow, ResolvedGradientKind, ResolvedGradientStop,
+    PaintImageSpec, RadialSizeSpec, ResolvedBorderImage, ResolvedBorderImageOutset,
+    ResolvedBorderImageOutsetDim, ResolvedBorderImageWidth, ResolvedBorderImageWidthDim,
+    ResolvedBoxShadow, ResolvedCornerRadius, ResolvedGradientKind, ResolvedGradientStop,
     ResolvedGridTemplate, ResolvedGridTrack, ResolvedGridTrackBound, ResolvedLength,
     ResolvedLineHeight, ResolvedOffset, ResolvedOutline, ResolvedRing, ResolvedScrollbarColors,
     ResolvedSize, RingDecl, ScrollbarColorsSpec, SizeExpr, TransformDecl, TransformList,
@@ -413,11 +415,11 @@ impl<'a> ResolveCtx<'a> {
                 if let Some(ry) = slots.rotate_y_deg {
                     ops.push(TransformOp::Rotate3d(0.0, 1.0, 0.0, ry));
                 }
-                if slots.skew_x_deg.is_some() || slots.skew_y_deg.is_some() {
-                    ops.push(TransformOp::Skew(
-                        slots.skew_x_deg.unwrap_or(0.0),
-                        slots.skew_y_deg.unwrap_or(0.0),
-                    ));
+                if let Some(kx) = slots.skew_x_deg {
+                    ops.push(TransformOp::Skew(kx, 0.0));
+                }
+                if let Some(ky) = slots.skew_y_deg {
+                    ops.push(TransformOp::Skew(0.0, ky));
                 }
                 SmallCopyCow::from_vec(ops)
             }
@@ -476,7 +478,7 @@ impl<'a> ResolveCtx<'a> {
                             .inset_color
                             .as_ref()
                             .and_then(|c| self.color(c));
-                        for &(ox, oy, blur, spread, default_alpha) in preset.layers() {
+                        for &(ox, oy, blur, spread, default_alpha) in preset.inset_layers() {
                             let color = match base_color {
                                 Some(c) => match slots.inset_alpha {
                                     Some(a) => c.with_opacity(a),
@@ -1574,15 +1576,90 @@ pub fn compute_data_with_ctx<S: Storage>(
                     }
                 }
                 PropValue::BorderStyle(v) => surface.border_style = *v,
-                PropValue::BorderTopLeftRadius(v) => surface.border_radius.top_left = ctx.length(v),
+                PropValue::BorderTopLeftRadius(v) => {
+                    let x = ctx.length(&v.x);
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    surface.border_radius.top_left = ResolvedCornerRadius::elliptical(x, y);
+                }
                 PropValue::BorderTopRightRadius(v) => {
-                    surface.border_radius.top_right = ctx.length(v);
+                    let x = ctx.length(&v.x);
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    surface.border_radius.top_right = ResolvedCornerRadius::elliptical(x, y);
                 }
                 PropValue::BorderBottomRightRadius(v) => {
-                    surface.border_radius.bottom_right = ctx.length(v);
+                    let x = ctx.length(&v.x);
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    surface.border_radius.bottom_right = ResolvedCornerRadius::elliptical(x, y);
                 }
                 PropValue::BorderBottomLeftRadius(v) => {
-                    surface.border_radius.bottom_left = ctx.length(v);
+                    let x = ctx.length(&v.x);
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    surface.border_radius.bottom_left = ResolvedCornerRadius::elliptical(x, y);
+                }
+                PropValue::BorderImageSource(v) => {
+                    let src = match v {
+                        crate::values::BorderImageSourceSpec::None => None,
+                        crate::values::BorderImageSourceSpec::Image(img) => {
+                            Some(ctx.paint_image(&**img))
+                        }
+                    };
+                    Arc::make_mut(
+                        surface
+                            .border_image
+                            .get_or_insert_with(|| Arc::new(ResolvedBorderImage::default())),
+                    )
+                    .source = src;
+                }
+                PropValue::BorderImageSlice(v) => {
+                    Arc::make_mut(
+                        surface
+                            .border_image
+                            .get_or_insert_with(|| Arc::new(ResolvedBorderImage::default())),
+                    )
+                    .slice = *v;
+                }
+                PropValue::BorderImageWidth(v) => {
+                    let sides = std::array::from_fn(|i| match &v.sides[i] {
+                        crate::values::BorderImageWidthDim::Number(n) => {
+                            ResolvedBorderImageWidthDim::Number(*n)
+                        }
+                        crate::values::BorderImageWidthDim::Length(l) => {
+                            ResolvedBorderImageWidthDim::Length(ctx.length(l))
+                        }
+                        crate::values::BorderImageWidthDim::Auto => {
+                            ResolvedBorderImageWidthDim::Auto
+                        }
+                    });
+                    Arc::make_mut(
+                        surface
+                            .border_image
+                            .get_or_insert_with(|| Arc::new(ResolvedBorderImage::default())),
+                    )
+                    .width = ResolvedBorderImageWidth { sides };
+                }
+                PropValue::BorderImageOutset(v) => {
+                    let sides = std::array::from_fn(|i| match &v.sides[i] {
+                        crate::values::BorderImageOutsetDim::Number(n) => {
+                            ResolvedBorderImageOutsetDim::Number(*n)
+                        }
+                        crate::values::BorderImageOutsetDim::Length(l) => {
+                            ResolvedBorderImageOutsetDim::Px(ctx.length_px(l).max(0.0))
+                        }
+                    });
+                    Arc::make_mut(
+                        surface
+                            .border_image
+                            .get_or_insert_with(|| Arc::new(ResolvedBorderImage::default())),
+                    )
+                    .outset = ResolvedBorderImageOutset { sides };
+                }
+                PropValue::BorderImageRepeat(v) => {
+                    Arc::make_mut(
+                        surface
+                            .border_image
+                            .get_or_insert_with(|| Arc::new(ResolvedBorderImage::default())),
+                    )
+                    .repeat = *v;
                 }
                 PropValue::BoxShadow(v) => surface.box_shadows = ctx.box_shadow_decl(v),
                 PropValue::OutlineWidth(v) => {

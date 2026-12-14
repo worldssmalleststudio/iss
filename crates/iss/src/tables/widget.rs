@@ -695,7 +695,7 @@ where
                 grid_bounds,
                 self.border_widths,
                 self.border_colors,
-                table_r,
+                iss_core::ResolvedEllipticalCorners::from_circular(table_r),
                 self.border_style,
                 viewport,
             );
@@ -861,7 +861,7 @@ where
                         cell_rect,
                         cell.cfg.border_widths,
                         cell.cfg.border_colors,
-                        cell_r,
+                        iss_core::ResolvedEllipticalCorners::from_circular(cell_r),
                         cell.cfg.border_style,
                         viewport,
                     );

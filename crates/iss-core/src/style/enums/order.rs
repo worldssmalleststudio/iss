@@ -33,10 +33,12 @@ impl PropertyOrder {
     pub const BORDER_COLOR_SIDE: Self = Self(127);
     pub const BORDER_STYLE: Self = Self(128);
 
-    // 5. Border radius
+    // 5. Border radius & border-image
     pub const RADIUS_ALL: Self = Self(130);
     pub const RADIUS_SIDE: Self = Self(131);
     pub const RADIUS_CORNER: Self = Self(132);
+    pub const BORDER_IMAGE_SHORTHAND: Self = Self(133);
+    pub const BORDER_IMAGE_LONGHAND: Self = Self(134);
 
     // 6. Inset / Positioning
     pub const POSITION: Self = Self(139);

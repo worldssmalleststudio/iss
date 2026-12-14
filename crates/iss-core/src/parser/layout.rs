@@ -35,6 +35,32 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
             }
             return Ok(true);
         }
+        // Arbitrary elliptical or multi-value shorthand: `rounded-[56px/20px]`, `rounded-[64px_12px/28px_12px]`
+        if let Some(inner) = token
+            .strip_prefix("rounded-[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let decoded = decode_tailwind_arbitrary_str(inner);
+            if let Some([tl, tr, br, bl]) =
+                super::spec_ast::parse_css_border_radius_shorthand(decoded.trim())
+            {
+                use crate::schema::PropValue;
+                style.push_base_order(PropValue::BorderTopLeftRadius(tl), PropertyOrder::RADIUS_ALL);
+                style.push_base_order(
+                    PropValue::BorderTopRightRadius(tr),
+                    PropertyOrder::RADIUS_ALL,
+                );
+                style.push_base_order(
+                    PropValue::BorderBottomRightRadius(br),
+                    PropertyOrder::RADIUS_ALL,
+                );
+                style.push_base_order(
+                    PropValue::BorderBottomLeftRadius(bl),
+                    PropertyOrder::RADIUS_ALL,
+                );
+                return Ok(true);
+            }
+        }
         return Err(ParseError::unknown(raw_token));
     }
 
