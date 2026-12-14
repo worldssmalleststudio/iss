@@ -22,6 +22,8 @@
   --sl-hue-green: 192;
 
   --iss-stage-bg: #111520;
+  --iss-muted: var(--sl-color-gray-3);
+  --iss-accent-soft: var(--iss-current-bg);
   --iss-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
