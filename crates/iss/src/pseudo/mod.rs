@@ -1,7 +1,7 @@
 //! Real rendered Tailwind CSS v4 pseudo-elements (`before:`, `after:`, `first-line:`,
 //! `first-letter:`) integrated directly into unified [`crate::IssBox`] and [`crate::IssText`].
 
-mod types;
+pub(crate) mod types;
 
 pub(crate) use types::{
     build_pseudo_box, extract_first_pseudo_config, extract_inline_pseudo_run, is_pseudo_absolute,

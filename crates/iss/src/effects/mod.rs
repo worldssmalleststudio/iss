@@ -6,11 +6,11 @@
 //! - Offscreen opacity, mask, and backdrop compositing (`tiny-skia` software compositor + safe `wgpu` fallback)
 
 mod blend;
-mod compositor;
-mod masks;
+pub(crate) mod compositor;
+pub(crate) mod masks;
 #[cfg(any(feature = "wgpu", feature = "tiny-skia", test))]
 mod pixel_rect;
-mod shadows;
+pub(crate) mod shadows;
 mod text_shadow;
 
 pub(crate) use blend::{bg_to_mix_blend, blend_rgba};

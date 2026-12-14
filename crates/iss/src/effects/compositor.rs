@@ -2,50 +2,27 @@
 
 #[cfg(feature = "tiny-skia")]
 use std::any::Any;
-use std::cell::Cell;
-#[cfg(feature = "tiny-skia")]
-use std::cell::RefCell;
 
-thread_local! {
-    static RENDER_SCALE: Cell<f32> = const { Cell::new(1.0) };
-    /// Inherited fallback opacity multiplier propagated to descendant widgets when an ancestor
-    /// opacity layer cannot use software offscreen compositing (e.g. `wgpu` backend).
-    static INHERITED_FALLBACK_OPACITY: Cell<f32> = const { Cell::new(1.0) };
-    /// Test-only hook allowing pixel tests on `tiny-skia` to exercise the exact `wgpu` fallback
-    /// opacity propagation path deterministically.
-    static FORCE_FALLBACK_OPACITY: Cell<bool> = const { Cell::new(false) };
-    /// Nesting depth of active `ScopedOverlay::draw` passes (Gap 8: enables cross-overlay
-    /// frosted-glass `backdrop-blur-*` on both `wgpu` and `tiny-skia`).
-    static OVERLAY_DRAW_DEPTH: Cell<u32> = const { Cell::new(0) };
-    static OVERLAY_DRAW_BOUNDS: Cell<Rectangle> = const {
-        Cell::new(Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: 0.0,
-            height: 0.0,
-        })
-    };
-    static OVERLAY_CONFIRMED_DEVICE_EPOCH: Cell<u64> = const { Cell::new(0) };
-}
+use crate::frame_context::FrameContext;
 
 /// Returns the confirmed `wgpu::Device` epoch of the enclosing `IssBackdropHost` (`0` if unconfirmed).
 #[cfg(feature = "wgpu")]
 #[inline]
 pub(crate) fn current_overlay_confirmed_device_epoch() -> u64 {
-    OVERLAY_CONFIRMED_DEVICE_EPOCH.with(Cell::get)
+    FrameContext::with(|ctx| ctx.overlay_confirmed_device_epoch.get())
 }
 
 /// Returns `true` when executing inside a `ScopedOverlay::draw` pass (Gap 8).
 #[inline]
 pub(crate) fn is_in_overlay_draw() -> bool {
-    OVERLAY_DRAW_DEPTH.with(|d| d.get() > 0)
+    FrameContext::with(|ctx| ctx.overlay_draw_depth.get() > 0)
 }
 
 /// Returns the bounding box of the currently drawing `ScopedOverlay`.
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(crate) fn current_overlay_draw_bounds() -> Rectangle {
-    OVERLAY_DRAW_BOUNDS.with(Cell::get)
+    FrameContext::with(|ctx| ctx.overlay_draw_bounds.get())
 }
 
 /// RAII guard entered around `ScopedOverlay::draw` so cross-overlay `backdrop-blur-*` can
@@ -59,23 +36,21 @@ pub(crate) struct OverlayDrawGuard {
 impl OverlayDrawGuard {
     #[inline]
     pub(crate) fn enter_with_device_epoch(bounds: Rectangle, device_epoch: u64) -> Self {
-        let prev_bounds = OVERLAY_DRAW_BOUNDS.with(|b| {
-            let prev = b.get();
-            if OVERLAY_DRAW_DEPTH.with(|d| d.get()) == 0 {
-                b.set(bounds);
+        let (prev_bounds, prev_device_epoch) = FrameContext::with(|ctx| {
+            let prev_b = ctx.overlay_draw_bounds.get();
+            if ctx.overlay_draw_depth.get() == 0 {
+                ctx.overlay_draw_bounds.set(bounds);
             } else {
-                b.set(prev.union(&bounds));
+                ctx.overlay_draw_bounds.set(prev_b.union(&bounds));
             }
-            prev
-        });
-        let prev_device_epoch = OVERLAY_CONFIRMED_DEVICE_EPOCH.with(|e| {
-            let prev = e.get();
+            let prev_e = ctx.overlay_confirmed_device_epoch.get();
             if device_epoch != 0 {
-                e.set(device_epoch);
+                ctx.overlay_confirmed_device_epoch.set(device_epoch);
             }
-            prev
+            ctx.overlay_draw_depth
+                .set(ctx.overlay_draw_depth.get().saturating_add(1));
+            (prev_b, prev_e)
         });
-        OVERLAY_DRAW_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
         Self {
             prev_bounds,
             prev_device_epoch,
@@ -86,27 +61,25 @@ impl OverlayDrawGuard {
 impl Drop for OverlayDrawGuard {
     #[inline]
     fn drop(&mut self) {
-        OVERLAY_DRAW_BOUNDS.with(|b| b.set(self.prev_bounds));
-        OVERLAY_CONFIRMED_DEVICE_EPOCH.with(|e| e.set(self.prev_device_epoch));
-        let remaining = OVERLAY_DRAW_DEPTH.with(|d| {
-            let next = d.get().saturating_sub(1);
-            d.set(next);
-            next
-        });
-        if remaining == 0 {
-            // Note: on `wgpu`, `OVERLAY_GPU_BACKDROP_CACHE` is keyed by `base_scene_sig` and
-            // cleared deterministically when `IssBackdropHost::overlay()` returns `None` (modal
-            // closed), so warm modal frames reuse the captured base backdrop with 0 re-renders!
-            #[cfg(feature = "tiny-skia")]
-            if let Some(old) = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| c.borrow_mut().take()) {
-                EFFECTS_SCRATCH.with(|sc| {
-                    let mut sc = sc.borrow_mut();
+        FrameContext::with(|ctx| {
+            ctx.overlay_draw_bounds.set(self.prev_bounds);
+            ctx.overlay_confirmed_device_epoch
+                .set(self.prev_device_epoch);
+            let remaining = ctx.overlay_draw_depth.get().saturating_sub(1);
+            ctx.overlay_draw_depth.set(remaining);
+            if remaining == 0 {
+                // Note: on `wgpu`, `OVERLAY_GPU_BACKDROP_CACHE` is keyed by `base_scene_sig` and
+                // cleared deterministically when `IssBackdropHost::overlay()` returns `None` (modal
+                // closed), so warm modal frames reuse the captured base backdrop with 0 re-renders!
+                #[cfg(feature = "tiny-skia")]
+                if let Some(old) = ctx.backend.skia.overlay_backdrop_cache.borrow_mut().take() {
+                    let mut sc = ctx.effects_scratch.borrow_mut();
                     if sc.backdrop_pool.len() < 4 {
                         sc.backdrop_pool.push(old.bgra);
                     }
-                });
+                }
             }
-        }
+        });
     }
 }
 
@@ -124,11 +97,7 @@ impl RenderScaleGuard {
         } else {
             1.0
         };
-        let prev = RENDER_SCALE.with(|c| {
-            let p = c.get();
-            c.set(clamped);
-            p
-        });
+        let prev = FrameContext::with(|ctx| ctx.render_scale.replace(clamped));
         Self { prev }
     }
 }
@@ -136,7 +105,7 @@ impl RenderScaleGuard {
 impl Drop for RenderScaleGuard {
     #[inline]
     fn drop(&mut self) {
-        RENDER_SCALE.with(|c| c.set(self.prev));
+        FrameContext::with(|ctx| ctx.render_scale.set(self.prev));
     }
 }
 
@@ -152,17 +121,17 @@ pub fn with_render_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
 /// [`with_render_scale`] (default `1.0`).
 #[inline]
 pub fn current_render_scale() -> f32 {
-    RENDER_SCALE.with(Cell::get)
+    FrameContext::with(|ctx| ctx.render_scale.get())
 }
 
 /// Returns the active inherited fallback opacity multiplier (`1.0` whenever offscreen compositing
 /// handled ancestor opacity, or `< 1.0` on `wgpu` / non-offscreen backends).
 #[inline]
 pub(crate) fn current_inherited_fallback_opacity() -> f32 {
-    INHERITED_FALLBACK_OPACITY.with(Cell::get)
+    FrameContext::with(|ctx| ctx.inherited_fallback_opacity.get())
 }
 
-/// RAII guard multiplying [`INHERITED_FALLBACK_OPACITY`] for descendant widgets when an ancestor
+/// RAII guard multiplying inherited fallback opacity for descendant widgets when an ancestor
 /// `opacity-*` layer falls back to per-primitive alpha scaling (e.g. on `wgpu`).
 pub(crate) struct FallbackOpacityGuard {
     prev: f32,
@@ -179,9 +148,10 @@ impl FallbackOpacityGuard {
             };
         }
         let f = factor.clamp(0.0, 1.0);
-        let prev = INHERITED_FALLBACK_OPACITY.with(|c| {
-            let p = c.get();
-            c.set((p * f).clamp(0.0, 1.0));
+        let prev = FrameContext::with(|ctx| {
+            let p = ctx.inherited_fallback_opacity.get();
+            ctx.inherited_fallback_opacity
+                .set((p * f).clamp(0.0, 1.0));
             p
         });
         Self { prev, active: true }
@@ -192,7 +162,7 @@ impl Drop for FallbackOpacityGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            INHERITED_FALLBACK_OPACITY.with(|c| c.set(self.prev));
+            FrameContext::with(|ctx| ctx.inherited_fallback_opacity.set(self.prev));
         }
     }
 }
@@ -200,7 +170,7 @@ impl Drop for FallbackOpacityGuard {
 #[inline]
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(crate) fn is_fallback_opacity_forced() -> bool {
-    FORCE_FALLBACK_OPACITY.with(Cell::get)
+    FrameContext::with(|ctx| ctx.force_fallback_opacity.get())
 }
 
 /// Internal test helper forcing pure-opacity layers onto the `wgpu` fallback propagation path so
@@ -210,14 +180,10 @@ pub fn with_fallback_opacity_mode<R>(f: impl FnOnce() -> R) -> R {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
-            FORCE_FALLBACK_OPACITY.with(|c| c.set(self.0));
+            FrameContext::with(|ctx| ctx.force_fallback_opacity.set(self.0));
         }
     }
-    let prev = FORCE_FALLBACK_OPACITY.with(|c| {
-        let p = c.get();
-        c.set(true);
-        p
-    });
+    let prev = FrameContext::with(|ctx| ctx.force_fallback_opacity.replace(true));
     let _g = Reset(prev);
     f()
 }
@@ -237,14 +203,14 @@ use super::masks::eval_mask_field;
 #[cfg(feature = "tiny-skia")]
 use super::pixel_rect::PixelRect;
 #[cfg(feature = "tiny-skia")]
-use super::shadows::{rounded_rect_sdf, EffectsScratch, PooledRenderer, EFFECTS_SCRATCH};
+use super::shadows::{rounded_rect_sdf, EffectsScratch, PooledRenderer};
 
 // ============================================================================
 // 5. Safe Offscreen Subtree Compositor (Opacity, Mask, Mix-Blend-Mode)
 // ============================================================================
 
 #[cfg(feature = "tiny-skia")]
-struct BackdropFrame {
+pub(crate) struct BackdropFrame {
     pixmap: Option<tiny_skia::Pixmap>,
     cached_bgra: Option<std::rc::Rc<Vec<u8>>>,
     full_w: u32,
@@ -295,8 +261,11 @@ impl BackdropFrame {
 
     fn ensure_pixmap_mut(&mut self) -> Option<&mut tiny_skia::Pixmap> {
         if self.pixmap.is_none() {
-            let mut pm = EFFECTS_SCRATCH
-                .with(|sc| sc.borrow_mut().acquire_backdrop_pixmap(self.full_w, self.full_h))?;
+            let mut pm = FrameContext::with(|ctx| {
+                ctx.effects_scratch
+                    .borrow_mut()
+                    .acquire_backdrop_pixmap(self.full_w, self.full_h)
+            })?;
             if let Some(bgra) = self.cached_bgra.take() {
                 if pm.data().len() == bgra.len() {
                     pm.data_mut().copy_from_slice(&bgra);
@@ -309,21 +278,11 @@ impl BackdropFrame {
 }
 
 #[cfg(feature = "tiny-skia")]
-struct OverlaySkiaBackdrop {
+pub(crate) struct OverlaySkiaBackdrop {
     bgra: Vec<u8>,
     full_w: u32,
     full_h: u32,
     scale: f32,
-}
-
-#[cfg(feature = "tiny-skia")]
-thread_local! {
-    static BACKDROP_STACK: RefCell<Vec<BackdropFrame>> = const { RefCell::new(Vec::new()) };
-    static OVERLAY_SKIA_BACKDROP_CACHE: RefCell<Option<OverlaySkiaBackdrop>> = const { RefCell::new(None) };
-    /// Nesting depth of `OffscreenBuffer::capture_with_scale`. While `> 0`, the active
-    /// `renderer` is a swapped offscreen capture buffer with a translation transform, NOT
-    /// the enclosing backdrop group renderer, so `flush_active_backdrop` must not swap it.
-    static OFFSCREEN_CAPTURE_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Returns `true` if a `mix-blend-mode` / `backdrop-filter` capture group is currently active.
@@ -335,7 +294,7 @@ pub(crate) fn has_active_backdrop() -> bool {
     }
     #[cfg(feature = "tiny-skia")]
     {
-        BACKDROP_STACK.with(|s| !s.borrow().is_empty())
+        FrameContext::with(|ctx| !ctx.backend.skia.backdrop_stack.borrow().is_empty())
     }
     #[cfg(not(feature = "tiny-skia"))]
     {
@@ -565,8 +524,8 @@ impl OffscreenBuffer {
     /// Active HiDPI render scale (active backdrop group scale if nested, else `current_render_scale().clamp(1.0, 3.0)`).
     #[inline]
     pub(crate) fn effective_scale() -> f32 {
-        BACKDROP_STACK.with(|s| {
-            if let Some(top) = s.borrow().last() {
+        FrameContext::with(|ctx| {
+            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow().last() {
                 top.scale
             } else {
                 current_render_scale().clamp(1.0, 3.0)
@@ -628,7 +587,10 @@ impl OffscreenBuffer {
                 if self.finished {
                     return;
                 }
-                let _ = OFFSCREEN_CAPTURE_DEPTH.try_with(|d| d.set(d.get().saturating_sub(1)));
+                let _ = FrameContext::try_with(|ctx| {
+                    let d = &ctx.backend.skia.offscreen_capture_depth;
+                    d.set(d.get().saturating_sub(1));
+                });
                 if let (Some(skia), Some(mut orig)) =
                     (downcast_skia_mut(self.renderer), self.offscreen.take())
                 {
@@ -639,7 +601,10 @@ impl OffscreenBuffer {
         impl<R: 'static> SkiaSwapBack<'_, R> {
             fn finish(mut self) -> PooledRenderer {
                 self.finished = true;
-                OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+                FrameContext::with(|ctx| {
+                    let d = &ctx.backend.skia.offscreen_capture_depth;
+                    d.set(d.get().saturating_sub(1));
+                });
                 let mut orig = self
                     .offscreen
                     .take()
@@ -655,7 +620,10 @@ impl OffscreenBuffer {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *offscreen);
         }
-        OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
+        FrameContext::with(|ctx| {
+            let d = &ctx.backend.skia.offscreen_capture_depth;
+            d.set(d.get().saturating_add(1));
+        });
         let guard = SkiaSwapBack {
             renderer,
             offscreen: Some(offscreen),
@@ -730,8 +698,8 @@ impl OffscreenBuffer {
             width: (phys_w as f32) / scale,
             height: (phys_h as f32) / scale,
         };
-        EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             let mut clip_mask = sc.take_clip_mask(phys_w, phys_h)?;
             let byte_len = (phys_w as usize).checked_mul(phys_h as usize)?.checked_mul(4)?;
             let pm_slice = sc.borrow_pixmap_bytes(phys_w, phys_h)?;
@@ -1142,7 +1110,7 @@ where
 }
 
 #[cfg(feature = "tiny-skia")]
-struct CachedFlush {
+pub(crate) struct CachedFlush {
     key: u64,
     w: u32,
     h: u32,
@@ -1150,17 +1118,11 @@ struct CachedFlush {
 }
 
 #[cfg(feature = "tiny-skia")]
-struct CachedBackdropImage {
+pub(crate) struct CachedBackdropImage {
     key: u64,
     w: u32,
     h: u32,
     handle: widget_image::Handle,
-}
-
-#[cfg(feature = "tiny-skia")]
-thread_local! {
-    static FLUSH_CACHE: RefCell<Vec<CachedFlush>> = const { RefCell::new(Vec::new()) };
-    static STATIC_BACKDROP_CACHE: RefCell<Vec<CachedBackdropImage>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -1381,8 +1343,8 @@ pub(crate) fn blend_rgba_straight_onto_active_backdrop(
     img_h: usize,
     rgba: &[u8],
 ) -> bool {
-    BACKDROP_STACK.with(|s| {
-        let mut stack = s.borrow_mut();
+    FrameContext::with(|ctx| {
+        let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
         let Some(top) = stack.last_mut() else {
             return false;
         };
@@ -1448,13 +1410,13 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     #[cfg(feature = "tiny-skia")]
     {
         if !has_active_backdrop()
-            || OFFSCREEN_CAPTURE_DEPTH.with(Cell::get) > 0
+            || FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get()) > 0
             || downcast_skia_mut(renderer).is_none()
         {
             return false;
         }
-    let (full_w, full_h, scale, default_font, default_size) = BACKDROP_STACK.with(|s| {
-        let stack = s.borrow();
+    let (full_w, full_h, scale, default_font, default_size) = FrameContext::with(|ctx| {
+        let stack = ctx.backend.skia.backdrop_stack.borrow();
         let top = stack.last().expect("active backdrop");
         (
             top.full_w,
@@ -1487,12 +1449,12 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
             .wrapping_mul(0x517c_c1b7_2722_0a95)
     });
     if let Some(key) = flush_key {
-        let hit = FLUSH_CACHE.with(|fc| {
-            let mut cache = fc.borrow_mut();
+        let hit = FrameContext::with(|ctx| {
+            let mut cache = ctx.backend.skia.flush_cache.borrow_mut();
             let pos = cache.iter().position(|e| e.key == key && e.w == full_w && e.h == full_h)?;
             let entry = cache.remove(pos);
-            BACKDROP_STACK.with(|s| {
-                let mut stack = s.borrow_mut();
+            {
+                let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
                 let top = stack.last_mut().expect("active backdrop");
                 let x0 = top.origin_x.max(0) as usize;
                 let y0 = top.origin_y.max(0) as usize;
@@ -1521,7 +1483,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                     top.flush_key = None;
                 }
                 top.is_empty = false;
-            });
+            }
             cache.push(entry);
             Some(())
         });
@@ -1530,8 +1492,8 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         }
     }
 
-    EFFECTS_SCRATCH.with(|sc_cell| {
-        let mut sc = sc_cell.borrow_mut();
+    FrameContext::with(|ctx| {
+        let mut sc = ctx.effects_scratch.borrow_mut();
         if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
             if let Some(byte_len) = (full_w as usize)
                 .checked_mul(full_h as usize)
@@ -1565,8 +1527,8 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                         } = *sc;
                         let slice = &pm_bytes[..byte_len];
                         let cached_rc = flush_key.map(|_| std::rc::Rc::new(slice.to_vec()));
-                        BACKDROP_STACK.with(|s| {
-                            let mut stack = s.borrow_mut();
+                        {
+                            let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
                             let top = stack.last_mut().expect("active backdrop");
                             let x0 = top.origin_x.max(0) as usize;
                             let y0 = top.origin_y.max(0) as usize;
@@ -1599,19 +1561,17 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                                 top.flush_key = None;
                             }
                             top.is_empty = false;
-                        });
+                        }
                         if let (Some(key), Some(bgra)) = (flush_key, cached_rc) {
-                            FLUSH_CACHE.with(|fc| {
-                                let mut cache = fc.borrow_mut();
-                                if cache.len() >= 12 {
-                                    cache.remove(0);
-                                }
-                                cache.push(CachedFlush {
-                                    key,
-                                    w: full_w,
-                                    h: full_h,
-                                    bgra,
-                                });
+                            let mut cache = ctx.backend.skia.flush_cache.borrow_mut();
+                            if cache.len() >= 12 {
+                                cache.remove(0);
+                            }
+                            cache.push(CachedFlush {
+                                key,
+                                w: full_w,
+                                h: full_h,
+                                bgra,
                             });
                         }
                     }
@@ -1633,7 +1593,14 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
 /// cached flush, allowing O(1) backdrop-filter cache lookups without hashing hundreds of KB.
 #[cfg(feature = "tiny-skia")]
 pub(crate) fn active_backdrop_flush_key() -> Option<u64> {
-    BACKDROP_STACK.with(|s| s.borrow().last().and_then(|top| top.flush_key))
+    FrameContext::with(|ctx| {
+        ctx.backend
+            .skia
+            .backdrop_stack
+            .borrow()
+            .last()
+            .and_then(|top| top.flush_key)
+    })
 }
 
 /// Provides read-only access to the active backdrop BGRA8 buffer `(data, full_w, full_h, origin_x, origin_y, width, height)`.
@@ -1651,8 +1618,8 @@ pub(crate) fn clear_active_backdrop_rounded(
     if op <= 1e-5 {
         return;
     }
-    BACKDROP_STACK.with(|s| {
-        let mut stack = s.borrow_mut();
+    FrameContext::with(|ctx| {
+        let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
         let Some(top) = stack.last_mut() else {
             return;
         };
@@ -1740,8 +1707,8 @@ pub(crate) fn clear_active_backdrop_rounded(
 pub(crate) fn with_active_backdrop<R>(
     f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32, f32) -> R,
 ) -> Option<R> {
-    BACKDROP_STACK.with(|s| {
-        let stack = s.borrow();
+    FrameContext::with(|ctx| {
+        let stack = ctx.backend.skia.backdrop_stack.borrow();
         let top = stack.last()?;
         if let Some(data) = top.data() {
             Some(f(
@@ -1796,16 +1763,19 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
     let req_w = (log_w * scale).ceil().clamp(1.0, 4096.0) as u32;
     let req_h = (log_h * scale).ceil().clamp(1.0, 4096.0) as u32;
 
-    let needs_capture = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
-        c.borrow()
+    let needs_capture = FrameContext::with(|ctx| {
+        ctx.backend
+            .skia
+            .overlay_backdrop_cache
+            .borrow()
             .as_ref()
             .is_none_or(|b| b.full_w < req_w || b.full_h < req_h || (b.scale - scale).abs() > 1e-3)
     });
 
     if needs_capture {
         let skia = downcast_skia_mut(renderer)?;
-        let (mut pm, mut clip_mask) = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        let (mut pm, mut clip_mask) = FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             let pm = sc.acquire_backdrop_pixmap(req_w, req_h)?;
             let Some(mask) = sc.take_clip_mask(req_w, req_h) else {
                 sc.recycle_backdrop_pixmap(pm);
@@ -1821,16 +1791,19 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
             height: (req_h as f32) / scale,
         };
         skia.draw(&mut pm.as_mut(), &mut clip_mask, &vp, &[damage], Color::TRANSPARENT);
-        let prev = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
-            c.borrow_mut().replace(OverlaySkiaBackdrop {
-                bgra: pm.take(),
-                full_w: req_w,
-                full_h: req_h,
-                scale,
-            })
-        });
-        EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        FrameContext::with(|ctx| {
+            let prev = ctx
+                .backend
+                .skia
+                .overlay_backdrop_cache
+                .borrow_mut()
+                .replace(OverlaySkiaBackdrop {
+                    bgra: pm.take(),
+                    full_w: req_w,
+                    full_h: req_h,
+                    scale,
+                });
+            let mut sc = ctx.effects_scratch.borrow_mut();
             sc.recycle_clip_mask(clip_mask);
             if let Some(old) = prev {
                 if sc.backdrop_pool.len() < 4 {
@@ -1840,8 +1813,8 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
         });
     }
 
-    OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
-        let guard = c.borrow();
+    FrameContext::with(|ctx| {
+        let guard = ctx.backend.skia.overlay_backdrop_cache.borrow();
         let snap = guard.as_ref()?;
         Some(f(
             &snap.bgra,
@@ -1927,8 +1900,8 @@ where
                 {
                     std::mem::swap(skia, &mut *group);
                 }
-                let _ = BACKDROP_STACK.try_with(|s| {
-                    let _ = s.borrow_mut().pop();
+                let _ = FrameContext::try_with(|ctx| {
+                    let _ = ctx.backend.skia.backdrop_stack.borrow_mut().pop();
                 });
             }
         }
@@ -1940,15 +1913,21 @@ where
                     let skia = downcast_skia_mut(self.renderer).expect("checked tiny-skia");
                     std::mem::swap(skia, &mut *group);
                 }
-                let frame = BACKDROP_STACK
-                    .with(|s| s.borrow_mut().pop().expect("balanced backdrop"));
+                let frame = FrameContext::with(|ctx| {
+                    ctx.backend
+                        .skia
+                        .backdrop_stack
+                        .borrow_mut()
+                        .pop()
+                        .expect("balanced backdrop")
+                });
                 (group, frame)
             }
         }
 
         let mut group_skia = PooledRenderer::acquire(default_font, default_size);
-        BACKDROP_STACK.with(|s| {
-            s.borrow_mut().push(BackdropFrame {
+        FrameContext::with(|ctx| {
+            ctx.backend.skia.backdrop_stack.borrow_mut().push(BackdropFrame {
                 pixmap: None,
                 cached_bgra: None,
                 full_w,
@@ -2085,8 +2064,8 @@ where
             // foreground layers directly onto `renderer` (zero intermediate software rasterization
             // and exact per-widget dirty-rect damage!).
             let can_replay = can_replay_skia_layers(group_skia.layers());
-            let (bg_handle_opt, fg_opt) = EFFECTS_SCRATCH.with(|sc_cell| {
-                let mut sc = sc_cell.borrow_mut();
+            let (bg_handle_opt, fg_opt) = FrameContext::with(|ctx| {
+                let mut sc = ctx.effects_scratch.borrow_mut();
                 let stride = full_w as usize;
 
                 let bg_handle = if out_w > 0 && out_h > 0 {
@@ -2111,30 +2090,30 @@ where
                             }
                             k
                         };
-                        let cached = STATIC_BACKDROP_CACHE.with(|c| {
-                            let mut cache = c.borrow_mut();
+                        let cached = {
+                            let mut cache = ctx.backend.skia.static_backdrop_cache.borrow_mut();
                             let pos = cache.iter().position(|e| {
                                 e.key == key && e.w == out_w as u32 && e.h == out_h as u32
-                            })?;
-                            let entry = cache.remove(pos);
-                            let h = entry.handle.clone();
-                            cache.push(entry);
-                            Some(h)
-                        });
+                            });
+                            pos.map(|pos| {
+                                let entry = cache.remove(pos);
+                                let h = entry.handle.clone();
+                                cache.push(entry);
+                                h
+                            })
+                        };
                         let h = cached.unwrap_or_else(|| {
                             let rgba = crop_bgra_to_rgba(src, stride, x0, y0, out_w, out_h);
                             let h = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
-                            STATIC_BACKDROP_CACHE.with(|c| {
-                                let mut cache = c.borrow_mut();
-                                if cache.len() >= 12 {
-                                    cache.remove(0);
-                                }
-                                cache.push(CachedBackdropImage {
-                                    key,
-                                    w: out_w as u32,
-                                    h: out_h as u32,
-                                    handle: h.clone(),
-                                });
+                            let mut cache = ctx.backend.skia.static_backdrop_cache.borrow_mut();
+                            if cache.len() >= 12 {
+                                cache.remove(0);
+                            }
+                            cache.push(CachedBackdropImage {
+                                key,
+                                w: out_w as u32,
+                                h: out_h as u32,
+                                handle: h.clone(),
                             });
                             h
                         });
@@ -2230,8 +2209,8 @@ where
             return true;
         }
 
-        let rgba_opt = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        let rgba_opt = FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
 
             if let Some((tx0, ty0, tx1, ty1)) = tail_bounds {
                 if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
@@ -2560,14 +2539,14 @@ where
     #[cfg(feature = "tiny-skia")]
     {
         if !has_active_backdrop()
-            || OFFSCREEN_CAPTURE_DEPTH.with(Cell::get) > 0
+            || FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get()) > 0
             || downcast_skia_mut(renderer).is_none()
         {
             return false;
         }
 
-        let (full_w, full_h, scale, default_font, default_size) = BACKDROP_STACK.with(|s| {
-            let stack = s.borrow();
+        let (full_w, full_h, scale, default_font, default_size) = FrameContext::with(|ctx| {
+            let stack = ctx.backend.skia.backdrop_stack.borrow();
             let top = stack.last().expect("active backdrop");
             (
                 top.full_w,
@@ -2586,8 +2565,8 @@ where
         }
 
         // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
-        EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
                 if let Some(byte_len) = (full_w as usize)
                     .checked_mul(full_h as usize)
@@ -2614,8 +2593,8 @@ where
                                 &[damage],
                                 Color::TRANSPARENT,
                             );
-                            BACKDROP_STACK.with(|s| {
-                                let mut stack = s.borrow_mut();
+                            {
+                                let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
                                 let top = stack.last_mut().expect("active backdrop");
                                 let x0 = top.origin_x.max(0) as usize;
                                 let y0 = top.origin_y.max(0) as usize;
@@ -2639,7 +2618,7 @@ where
                                 }
                                 top.is_empty = false;
                                 top.flush_key = None;
-                            });
+                            }
                         }
                     }
                 }
@@ -2658,8 +2637,8 @@ where
         }
 
         // 4. Rasterize `elem_skia` and blend over `backdrop` using exact `mode` via reused scratch!
-        EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
                 if let Some(byte_len) = (full_w as usize)
                     .checked_mul(full_h as usize)
@@ -2694,28 +2673,26 @@ where
                                 full_w,
                                 full_h,
                             ) {
-                                BACKDROP_STACK.with(|s| {
-                                    let mut stack = s.borrow_mut();
-                                    let top = stack.last_mut().expect("active backdrop");
-                                    let EffectsScratch {
-                                        ref pm_bytes,
-                                        ref mut backdrop_pool,
-                                        ..
-                                    } = *sc;
-                                    if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
-                                        blend_pixmap_region(
-                                            pm,
-                                            &pm_bytes[..byte_len],
-                                            mode,
-                                            blend_rect.x0() as usize,
-                                            blend_rect.y0() as usize,
-                                            blend_rect.x1() as usize,
-                                            blend_rect.y1() as usize,
-                                        );
-                                    }
-                                    top.is_empty = false;
-                                    top.flush_key = None;
-                                });
+                                let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
+                                let top = stack.last_mut().expect("active backdrop");
+                                let EffectsScratch {
+                                    ref pm_bytes,
+                                    ref mut backdrop_pool,
+                                    ..
+                                } = *sc;
+                                if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                    blend_pixmap_region(
+                                        pm,
+                                        &pm_bytes[..byte_len],
+                                        mode,
+                                        blend_rect.x0() as usize,
+                                        blend_rect.y0() as usize,
+                                        blend_rect.x1() as usize,
+                                        blend_rect.y1() as usize,
+                                    );
+                                }
+                                top.is_empty = false;
+                                top.flush_key = None;
                             }
                         }
                     }

@@ -1,7 +1,6 @@
 //! Dual-backend anti-aliased `ClipShape` rasterization (`R8Unorm` + `tiny_skia::Mask` + analytical
 //! SDF dispatch) and ancestor geometric clip hit-test stack.
 
-use std::cell::RefCell;
 #[cfg(feature = "wgpu")]
 use std::sync::Arc;
 
@@ -18,13 +17,9 @@ use crate::effects::{f32_q, fnv1a_u64};
 // 1. Ancestor Geometric Clip Hit-Test Stack (RAII)
 // ============================================================================
 
-struct ActiveClipEntry {
+pub(crate) struct ActiveClipEntry {
     ref_origin: [f32; 2],
     geom: ResolvedClipGeometry,
-}
-
-thread_local! {
-    static ACTIVE_CLIP_STACK: RefCell<Vec<ActiveClipEntry>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) struct ActiveClipGuard {
@@ -33,8 +28,8 @@ pub(crate) struct ActiveClipGuard {
 
 impl ActiveClipGuard {
     pub(crate) fn push(ref_box: Rectangle, geom: ResolvedClipGeometry) -> Self {
-        let prev_len = ACTIVE_CLIP_STACK.with(|st| {
-            let mut s = st.borrow_mut();
+        let prev_len = crate::frame_context::FrameContext::with(|ctx| {
+            let mut s = ctx.active_clip_stack.borrow_mut();
             let len = s.len();
             s.push(ActiveClipEntry {
                 ref_origin: [ref_box.x, ref_box.y],
@@ -48,8 +43,8 @@ impl ActiveClipGuard {
 
 impl Drop for ActiveClipGuard {
     fn drop(&mut self) {
-        ACTIVE_CLIP_STACK.with(|st| {
-            st.borrow_mut().truncate(self.prev_len);
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.active_clip_stack.borrow_mut().truncate(self.prev_len);
         });
     }
 }
@@ -57,8 +52,8 @@ impl Drop for ActiveClipGuard {
 /// Returns `true` iff `pt` lies inside every active ancestor `clip-path` geometry on the stack.
 #[inline]
 pub(crate) fn point_inside_ancestor_clips(pt: Point) -> bool {
-    ACTIVE_CLIP_STACK.with(|st| {
-        let s = st.borrow();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let s = ctx.active_clip_stack.borrow();
         for entry in s.iter() {
             if !entry
                 .geom
@@ -524,16 +519,11 @@ fn rasterize_clip_mask_tiny_skia_f32(
 // ============================================================================
 
 #[cfg(feature = "wgpu")]
-struct CachedClipMaskEntry {
+pub(crate) struct CachedClipMaskEntry {
     key: u64,
     w: u32,
     h: u32,
     r8: Arc<[u8]>,
-}
-
-#[cfg(feature = "wgpu")]
-thread_local! {
-    static GPU_CLIP_MASK_CACHE: RefCell<Vec<CachedClipMaskEntry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(feature = "wgpu")]
@@ -631,8 +621,8 @@ pub(crate) fn cached_gpu_clip_mask_r8(
 ) -> Arc<[u8]> {
     const MAX_ENTRIES: usize = 64;
     let key = hash_clip_geom_key(geom, ref_box, origin_x, origin_y, out_w, out_h, scale);
-    GPU_CLIP_MASK_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.wgpu.clip_mask_cache.borrow_mut();
         if let Some(pos) = cache
             .iter()
             .position(|e| e.key == key && e.w == out_w && e.h == out_h)

@@ -11,8 +11,6 @@
 //! - 100% safe (zero-`unsafe`) reusing M10's offscreen `iced_tiny_skia::Renderer` swap and
 //!   thread-local scratch buffers, with graceful fallback on non-`tiny-skia` (`wgpu`) renderers.
 
-#[cfg(feature = "tiny-skia")]
-use std::cell::RefCell;
 #[cfg(feature = "wgpu")]
 use std::sync::Arc;
 
@@ -35,7 +33,7 @@ struct CachedFilterImage {
 
 #[cfg(feature = "tiny-skia")]
 #[derive(Default)]
-struct FiltersScratch {
+pub(crate) struct FiltersScratch {
     kernel: Vec<f32>,
     rgba_f32: Vec<[f32; 4]>,
     tmp_f32: Vec<[f32; 4]>,
@@ -121,11 +119,6 @@ impl FiltersScratch {
         }
         self.image_cache.push(CachedFilterImage { key, handle });
     }
-}
-
-#[cfg(feature = "tiny-skia")]
-thread_local! {
-    static FILTERS_SCRATCH: RefCell<FiltersScratch> = RefCell::new(FiltersScratch::default());
 }
 
 // ============================================================================
@@ -1349,7 +1342,9 @@ where
             None
         };
         if let Some(key) = pre_cache_key {
-            if let Some(hit) = FILTERS_SCRATCH.with(|sc| sc.borrow_mut().lookup_cached_image(key)) {
+            if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+                ctx.backend.skia.filters_scratch.borrow_mut().lookup_cached_image(key)
+            }) {
                 crate::effects::OffscreenBuffer::blit_handle(
                     renderer,
                     x0,
@@ -1364,8 +1359,8 @@ where
         }
 
         let handle_opt = buf.rasterize_bgra(|src| {
-            FILTERS_SCRATCH.with(|sc_cell| {
-                let mut sc = sc_cell.borrow_mut();
+            crate::frame_context::FrameContext::with(|ctx| {
+                let mut sc = ctx.backend.skia.filters_scratch.borrow_mut();
 
                 let cache_key = if pre_cache_key.is_some() {
                     pre_cache_key
@@ -1763,8 +1758,8 @@ where
             let snap_h = out_h as f32;
             let stride = pm_w_u32 as usize;
 
-            let handle = FILTERS_SCRATCH.with(|sc_cell| {
-                let mut sc = sc_cell.borrow_mut();
+            let handle = crate::frame_context::FrameContext::with(|ctx| {
+                let mut sc = ctx.backend.skia.filters_scratch.borrow_mut();
 
                 let eff_r_arr = eff_radius.to_array();
                 let cache_key = {

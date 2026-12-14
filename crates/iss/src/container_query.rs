@@ -9,7 +9,6 @@
 //! nearest matching ancestor container's live width with zero `unsafe` and a single-branch O(1)
 //! fast-skip (`CQ_DEPTH == 0`) for plain widgets.
 
-use std::cell::{Cell, RefCell};
 
 use iced::advanced::layout;
 
@@ -56,8 +55,8 @@ impl ContainerQueryStack {
         if !has_active_container_query() {
             return Self { frames: Vec::new() };
         }
-        CQ_STACK.with(|s| Self {
-            frames: s.borrow().clone(),
+        crate::frame_context::FrameContext::with(|ctx| Self {
+            frames: ctx.cq_stack.borrow().clone(),
         })
     }
 
@@ -149,16 +148,10 @@ impl DynamicLayoutOverride {
     }
 }
 
-thread_local! {
-    static CQ_DEPTH: Cell<u32> = const { Cell::new(0) };
-    static CQ_STACK: RefCell<Vec<ContainerQueryFrame>> = const { RefCell::new(Vec::new()) };
-    static PENDING_LAYOUT_OVERRIDE: Cell<Option<DynamicLayoutOverride>> = const { Cell::new(None) };
-}
-
 /// Fast O(1) check returning `true` only when inside at least one `@container` ancestor.
 #[inline]
 pub(crate) fn has_active_container_query() -> bool {
-    CQ_DEPTH.with(Cell::get) > 0
+    crate::frame_context::FrameContext::with(|ctx| ctx.cq_depth.get() > 0)
 }
 
 /// Copies the active container query stack widths into `ctx` (zero work when stack is empty).
@@ -167,8 +160,8 @@ pub(crate) fn snapshot_containers_into(ctx: &mut SelectorEvalContext) {
     if !has_active_container_query() {
         return;
     }
-    CQ_STACK.with(|s| {
-        let stack = s.borrow();
+    crate::frame_context::FrameContext::with(|fc| {
+        let stack = fc.cq_stack.borrow();
         if let Some(nearest) = stack.last() {
             ctx.container_width = Some(nearest.width);
         }
@@ -188,10 +181,13 @@ pub(crate) struct ContainerQueryGuard {
 impl ContainerQueryGuard {
     #[inline]
     pub(crate) fn enter(width: f32, name: Option<&str>) -> Self {
-        CQ_DEPTH.with(|d| d.set(d.get() + 1));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.cq_depth.set(ctx.cq_depth.get() + 1);
+        });
         crate::selector_ctx::inc_selector_depth();
-        CQ_STACK.with(|s| {
-            s.borrow_mut()
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.cq_stack
+                .borrow_mut()
                 .push(ContainerQueryFrame::new(width, name));
         });
         Self { active: true }
@@ -207,10 +203,10 @@ impl Drop for ContainerQueryGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            CQ_STACK.with(|s| {
-                s.borrow_mut().pop();
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.cq_stack.borrow_mut().pop();
+                ctx.cq_depth.set(ctx.cq_depth.get().saturating_sub(1));
             });
-            CQ_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
             crate::selector_ctx::dec_selector_depth();
         }
     }
@@ -226,7 +222,9 @@ pub(crate) struct PendingLayoutOverrideGuard {
 impl PendingLayoutOverrideGuard {
     #[inline]
     pub(crate) fn enter(ov: DynamicLayoutOverride) -> Self {
-        let prev = PENDING_LAYOUT_OVERRIDE.with(|c| c.replace(Some(ov)));
+        let prev = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.pending_layout_override.replace(Some(ov))
+        });
         Self { prev, active: true }
     }
 
@@ -243,7 +241,9 @@ impl Drop for PendingLayoutOverrideGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            PENDING_LAYOUT_OVERRIDE.with(|c| c.set(self.prev));
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.pending_layout_override.set(self.prev);
+            });
         }
     }
 }
@@ -251,7 +251,7 @@ impl Drop for PendingLayoutOverrideGuard {
 /// Consumes any pending dynamic layout override passed by an enclosing selector box.
 #[inline]
 pub(crate) fn take_pending_layout_override() -> Option<DynamicLayoutOverride> {
-    PENDING_LAYOUT_OVERRIDE.with(Cell::take)
+    crate::frame_context::FrameContext::with(|ctx| ctx.pending_layout_override.take())
 }
 
 /// Computes the CSS content-box inline width of a `@container` box from its [`IssBoxConfig`] and

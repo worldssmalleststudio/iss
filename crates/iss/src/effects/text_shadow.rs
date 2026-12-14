@@ -22,7 +22,7 @@ use super::shadows::{f32_q, fnv1a_u64};
 #[cfg(feature = "tiny-skia")]
 use super::shadows::{
     gaussian_blur_alpha, CachedTextShadowEntry, EffectsScratch, TextShadowCacheKey,
-    EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIES, TEXT_SHADOW_CACHE,
+    MAX_EFFECTS_CACHE_ENTRIES,
 };
 
 // ============================================================================
@@ -269,8 +269,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                     let default_font = skia.default_font();
                     let default_size = skia.default_size();
 
-                    let cached = TEXT_SHADOW_CACHE.with(|cache| {
-                        let mut cache = cache.borrow_mut();
+                    let cached = crate::frame_context::FrameContext::with(|ctx| {
+                        let mut cache = ctx.backend.skia.text_shadow_cache.borrow_mut();
                         if let Some(pos_idx) = cache.iter().position(|e| e.key == key) {
                             let last = cache.len() - 1;
                             if pos_idx != last {
@@ -300,8 +300,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                             local_clip,
                         );
 
-                        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
-                            let mut sc = sc_cell.borrow_mut();
+                        let rgba = crate::frame_context::FrameContext::with(|ctx| {
+                            let mut sc = ctx.effects_scratch.borrow_mut();
                             let mut clip_mask = sc.take_clip_mask(cw as u32, ch as u32)?;
                             let Some(pm_slice) = sc.borrow_pixmap_bytes(cw as u32, ch as u32) else {
                                 sc.recycle_clip_mask(clip_mask);

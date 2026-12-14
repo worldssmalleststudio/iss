@@ -5,7 +5,7 @@ mod extended;
 mod features;
 mod list;
 pub(crate) mod shaper;
-mod wrap;
+pub(crate) mod wrap;
 
 pub use decorations::{
     iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count, IssText,
@@ -18,7 +18,6 @@ pub use shaper::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
 pub use list::IssList;
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::sync::{Mutex, OnceLock};
 
 use iced::alignment;
@@ -30,19 +29,12 @@ use iss_core::{
     OverflowWrap, WhiteSpace, WordBreak,
 };
 
-thread_local! {
-    /// Active first-line indent injected by [`IssList`] when `list-style-position: inside` is used.
-    static LIST_INSIDE_FIRST_LINE_INDENT: Cell<f32> = const { Cell::new(0.0) };
-}
-
 pub(super) struct ListInsideIndentGuard(f32);
 
 impl ListInsideIndentGuard {
     fn push(indent: f32) -> Self {
-        let prev = LIST_INSIDE_FIRST_LINE_INDENT.with(|c| {
-            let p = c.get();
-            c.set(indent);
-            p
+        let prev = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.list_inside_first_line_indent.replace(indent)
         });
         Self(prev)
     }
@@ -50,13 +42,15 @@ impl ListInsideIndentGuard {
 
 impl Drop for ListInsideIndentGuard {
     fn drop(&mut self) {
-        LIST_INSIDE_FIRST_LINE_INDENT.with(|c| c.set(self.0));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.list_inside_first_line_indent.set(self.0);
+        });
     }
 }
 
 #[inline]
 pub(super) fn current_list_inside_indent() -> f32 {
-    LIST_INSIDE_FIRST_LINE_INDENT.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.list_inside_first_line_indent.get())
 }
 
 const MAX_INTERNED_FONTS: usize = 512;

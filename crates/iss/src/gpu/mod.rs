@@ -18,7 +18,7 @@ mod pool;
 #[allow(dead_code)]
 mod shaders;
 #[allow(dead_code)]
-mod subtree;
+pub(crate) mod subtree;
 
 use std::any::{Any, TypeId};
 use std::sync::atomic::AtomicU64;

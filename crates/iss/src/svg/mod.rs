@@ -5,10 +5,6 @@ mod path;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 mod raster;
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use std::cell::RefCell;
-#[cfg(feature = "wgpu")]
-use std::cell::Cell;
 
 use iced::advanced::image as adv_image;
 use iced::advanced::layout::{self, Layout};
@@ -344,14 +340,14 @@ struct CachedSvgWgpuImageEntry {
 }
 
 #[cfg(feature = "wgpu")]
-struct SvgWgpuImageCache {
+pub(crate) struct SvgWgpuImageCache {
     entries: Vec<CachedSvgWgpuImageEntry>,
     total_bytes: usize,
 }
 
 #[cfg(feature = "wgpu")]
 impl SvgWgpuImageCache {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             entries: Vec::new(),
             total_bytes: 0,
@@ -369,28 +365,21 @@ struct SvgWgpuCacheKey {
 }
 
 #[cfg(all(test, feature = "wgpu"))]
-struct CachedSvgWgpuEntry {
+pub(crate) struct CachedSvgWgpuEntry {
     key: SvgWgpuCacheKey,
     handle: widget_svg::Handle,
-}
-
-#[cfg(feature = "wgpu")]
-thread_local! {
-    static SVG_WGPU_IMAGE_CACHE: RefCell<SvgWgpuImageCache> = const { RefCell::new(SvgWgpuImageCache::new()) };
-    #[cfg(test)]
-    static SVG_WGPU_HANDLE_CACHE: RefCell<Vec<CachedSvgWgpuEntry>> = const { RefCell::new(Vec::new()) };
-    static SVG_WGPU_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
-    static SVG_WGPU_CACHE_MISSES: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Returns `(hits, misses)` for the thread-local `wgpu` SVG LRU cache.
 #[cfg(feature = "wgpu")]
 #[doc(hidden)]
 pub fn _svg_wgpu_cache_stats() -> (u64, u64) {
-    (
-        SVG_WGPU_CACHE_HITS.with(Cell::get),
-        SVG_WGPU_CACHE_MISSES.with(Cell::get),
-    )
+    crate::frame_context::FrameContext::with(|ctx| {
+        (
+            ctx.backend.wgpu.svg_wgpu_cache_hits.get(),
+            ctx.backend.wgpu.svg_wgpu_cache_misses.get(),
+        )
+    })
 }
 
 #[cfg(feature = "wgpu")]
@@ -431,18 +420,24 @@ fn rasterize_svg_wgpu_cached(
         scene_hash,
     };
 
-    SVG_WGPU_IMAGE_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.wgpu.svg_wgpu_image_cache.borrow_mut();
         if let Some(pos) = cache.entries.iter().position(|e| e.key == key) {
             let last = cache.entries.len() - 1;
             if pos != last {
                 cache.entries[pos..].rotate_left(1);
             }
-            SVG_WGPU_CACHE_HITS.with(|c| c.set(c.get() + 1));
+            ctx.backend
+                .wgpu
+                .svg_wgpu_cache_hits
+                .set(ctx.backend.wgpu.svg_wgpu_cache_hits.get() + 1);
             return Some(cache.entries[last].handle.clone());
         }
 
-        SVG_WGPU_CACHE_MISSES.with(|c| c.set(c.get() + 1));
+        ctx.backend
+            .wgpu
+            .svg_wgpu_cache_misses
+            .set(ctx.backend.wgpu.svg_wgpu_cache_misses.get() + 1);
         let handle = rasterize_svg_scene_pure(scene, w_px, h_px, fill, stroke, eff_sw)?;
         let byte_size = (w_px as usize)
             .saturating_mul(h_px as usize)
@@ -550,18 +545,24 @@ fn build_svg_wgpu_handle_cached(
         scene_hash,
     };
 
-    SVG_WGPU_HANDLE_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.wgpu.svg_wgpu_handle_cache.borrow_mut();
         if let Some(pos) = cache.iter().position(|e| e.key == key) {
             let last = cache.len() - 1;
             if pos != last {
                 cache[pos..].rotate_left(1);
             }
-            SVG_WGPU_CACHE_HITS.with(|c| c.set(c.get() + 1));
+            ctx.backend
+                .wgpu
+                .svg_wgpu_cache_hits
+                .set(ctx.backend.wgpu.svg_wgpu_cache_hits.get() + 1);
             return Some(cache[last].handle.clone());
         }
 
-        SVG_WGPU_CACHE_MISSES.with(|c| c.set(c.get() + 1));
+        ctx.backend
+            .wgpu
+            .svg_wgpu_cache_misses
+            .set(ctx.backend.wgpu.svg_wgpu_cache_misses.get() + 1);
         let bytes = build_svg_wgpu_document(scene, fill, stroke, eff_sw);
         let handle = widget_svg::Handle::from_memory(bytes);
         if cache.len() >= MAX_SVG_CACHE_ENTRIES {
@@ -587,14 +588,9 @@ pub(super) struct SvgCacheKey {
 }
 
 #[cfg(feature = "tiny-skia")]
-pub(super) struct CachedSvgEntry {
+pub(crate) struct CachedSvgEntry {
     pub(super) key: SvgCacheKey,
     pub(super) handle: widget_image::Handle,
-}
-
-#[cfg(feature = "tiny-skia")]
-thread_local! {
-    pub(super) static SVG_RASTER_CACHE: RefCell<Vec<CachedSvgEntry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]

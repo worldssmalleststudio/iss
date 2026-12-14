@@ -1,6 +1,5 @@
 //! 4x4/3x3 transform matrices, perspective context stack, and CSS transform string parsing.
 
-use std::cell::RefCell;
 
 use iced::Rectangle;
 
@@ -296,31 +295,29 @@ pub(crate) struct PerspectiveCtx {
     pub(crate) d: f32,
 }
 
-thread_local! {
-    static PERSPECTIVE_STACK: RefCell<Vec<Option<PerspectiveCtx>>> = const { RefCell::new(Vec::new()) };
-}
-
 /// RAII guard pushing or clearing the active ancestor `perspective` context for child elements.
 pub(crate) struct PerspectiveGuard;
 
 impl PerspectiveGuard {
     pub(crate) fn push(ctx: Option<PerspectiveCtx>) -> Self {
-        PERSPECTIVE_STACK.with(|s| s.borrow_mut().push(ctx));
+        crate::frame_context::FrameContext::with(|fc| fc.perspective_stack.borrow_mut().push(ctx));
         Self
     }
 }
 
 impl Drop for PerspectiveGuard {
     fn drop(&mut self) {
-        PERSPECTIVE_STACK.with(|s| {
-            let _ = s.borrow_mut().pop();
+        crate::frame_context::FrameContext::with(|fc| {
+            let _ = fc.perspective_stack.borrow_mut().pop();
         });
     }
 }
 
 #[inline]
 pub(crate) fn current_perspective() -> Option<PerspectiveCtx> {
-    PERSPECTIVE_STACK.with(|s| s.borrow().last().copied().flatten())
+    crate::frame_context::FrameContext::with(|fc| {
+        fc.perspective_stack.borrow().last().copied().flatten()
+    })
 }
 
 #[inline]

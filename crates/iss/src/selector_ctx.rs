@@ -7,7 +7,6 @@
 //! - Scoped directionality (`dir_rtl`, `dir_ltr`, `with_direction`) and media preferences (`with_media_prefs`)
 //! - Deterministic [`IssNodeState`] & [`IssGroupState`] hooks for both live interactive apps and static renders.
 
-use std::cell::{Cell, RefCell};
 
 use iced::advanced::widget::tree::{self, Tree};
 
@@ -384,21 +383,12 @@ pub(crate) struct DirectChildFrame {
 }
 
 #[derive(Default)]
-struct SelectorTls {
+pub(crate) struct SelectorTls {
     ancestors: Vec<AncestorFrame>,
     descendant_ops_stack: Vec<Vec<InheritedDecl>>,
     pending_direct_ops: Vec<InheritedDecl>,
     current_direct: Option<DirectChildFrame>,
     media_override: Option<ViewportResolveCtx>,
-}
-
-thread_local! {
-    static SELECTOR_ACTIVE_DEPTH: Cell<u32> = const { Cell::new(0) };
-    static CURRENT_DIR_RTL: Cell<bool> = const { Cell::new(false) };
-    static HAS_MEDIA_OVERRIDE: Cell<bool> = const { Cell::new(false) };
-    static DESCENDANT_HOVER_OBSERVERS: Cell<u32> = const { Cell::new(0) };
-    static SELECTOR_TLS: RefCell<SelectorTls> = RefCell::new(SelectorTls::default());
-    static SUPPRESS_NATIVE_CHILD_SURFACE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Zero-overhead RAII guard set during `update()` on ancestors carrying `has-*` selectors so
@@ -409,7 +399,10 @@ impl DescendantHoverObserverGuard {
     #[inline]
     pub(crate) fn enter(active: bool) -> Self {
         if active {
-            DESCENDANT_HOVER_OBSERVERS.with(|c| c.set(c.get() + 1));
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.descendant_hover_observers
+                    .set(ctx.descendant_hover_observers.get() + 1);
+            });
         }
         Self(active)
     }
@@ -419,7 +412,10 @@ impl Drop for DescendantHoverObserverGuard {
     #[inline]
     fn drop(&mut self) {
         if self.0 {
-            DESCENDANT_HOVER_OBSERVERS.with(|c| c.set(c.get().saturating_sub(1)));
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.descendant_hover_observers
+                    .set(ctx.descendant_hover_observers.get().saturating_sub(1));
+            });
         }
     }
 }
@@ -624,10 +620,8 @@ pub(crate) struct SuppressNativeChildSurfaceGuard(bool);
 impl SuppressNativeChildSurfaceGuard {
     #[inline]
     pub(crate) fn enter(suppress: bool) -> Self {
-        let prev = SUPPRESS_NATIVE_CHILD_SURFACE.with(|c| {
-            let p = c.get();
-            c.set(suppress);
-            p
+        let prev = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.suppress_native_child_surface.replace(suppress)
         });
         Self(prev)
     }
@@ -636,26 +630,28 @@ impl SuppressNativeChildSurfaceGuard {
 impl Drop for SuppressNativeChildSurfaceGuard {
     #[inline]
     fn drop(&mut self) {
-        SUPPRESS_NATIVE_CHILD_SURFACE.with(|c| c.set(self.0));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.suppress_native_child_surface.set(self.0);
+        });
     }
 }
 
 #[inline]
 pub(crate) fn is_suppressing_native_child_surface() -> bool {
-    SUPPRESS_NATIVE_CHILD_SURFACE.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.suppress_native_child_surface.get())
 }
 
 /// Consumes a one-shot native child surface suppression flag inside a direct child's
 /// `Container::style` closure so deeper `IssNativeContainer` descendants are never suppressed.
 #[inline]
 pub(crate) fn take_suppress_native_child_surface() -> bool {
-    SUPPRESS_NATIVE_CHILD_SURFACE.with(|c| c.replace(false))
+    crate::frame_context::FrameContext::with(|ctx| ctx.suppress_native_child_surface.replace(false))
 }
 
 /// Fast O(1) check returning `true` only when a selector scope is active on the current thread.
 #[inline]
 pub(crate) fn has_active_selector_context() -> bool {
-    SELECTOR_ACTIVE_DEPTH.with(Cell::get) > 0
+    crate::frame_context::FrameContext::with(|ctx| ctx.selector_active_depth.get() > 0)
 }
 
 /// Returns `true` when an enclosing ancestor pushed `*:*` direct-child or `**:*` descendant ops.
@@ -665,8 +661,8 @@ pub(crate) fn has_active_inherited_ops() -> bool {
     if !has_active_selector_context() {
         return false;
     }
-    SELECTOR_TLS.with(|tls| {
-        let st = tls.borrow();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let st = ctx.selector_tls.borrow();
         !st.descendant_ops_stack.is_empty()
             || st
                 .current_direct
@@ -741,14 +737,14 @@ pub(crate) fn style_has_focus_within(style: &iss_core::IssStyle) -> bool {
 /// or an enclosing `has-*` ancestor is observing descendant states.
 #[inline]
 pub(crate) fn has_active_inherited_hover_ops() -> bool {
-    if DESCENDANT_HOVER_OBSERVERS.with(Cell::get) > 0 {
+    if crate::frame_context::FrameContext::with(|ctx| ctx.descendant_hover_observers.get() > 0) {
         return true;
     }
     if !has_active_selector_context() {
         return false;
     }
-    SELECTOR_TLS.with(|tls| {
-        let st = tls.borrow();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let st = ctx.selector_tls.borrow();
         let decl_has_hover = |d: &InheritedDecl| -> bool {
             (d.key.0 & (iss_core::VariantKey::HOVER.0 | iss_core::VariantKey::ACTIVE.0)) != 0
                 || is_hover_or_active_chain(&d.chain)
@@ -770,11 +766,12 @@ pub(crate) fn current_effective_dark() -> bool {
     if let Some(explicit) = crate::theme_scope::current_theme_scope() {
         return explicit;
     }
-    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
-        return false;
-    }
-    SELECTOR_TLS.with(|tls| {
-        tls.borrow()
+    crate::frame_context::FrameContext::with(|ctx| {
+        if !ctx.has_media_override.get() {
+            return false;
+        }
+        ctx.selector_tls
+            .borrow()
             .media_override
             .is_some_and(|vp| matches!(vp.theme_mode, IssThemeMode::System) && vp.is_dark)
     })
@@ -782,12 +779,18 @@ pub(crate) fn current_effective_dark() -> bool {
 
 #[inline]
 pub(crate) fn inc_selector_depth() {
-    SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
+    crate::frame_context::FrameContext::with(|ctx| {
+        ctx.selector_active_depth
+            .set(ctx.selector_active_depth.get() + 1);
+    });
 }
 
 #[inline]
 pub(crate) fn dec_selector_depth() {
-    SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    crate::frame_context::FrameContext::with(|ctx| {
+        ctx.selector_active_depth
+            .set(ctx.selector_active_depth.get().saturating_sub(1));
+    });
 }
 
 /// Resolves whether a node's own state flags, explicit `.dark()`/`.light()` scope, or
@@ -842,7 +845,7 @@ pub(crate) fn is_selector_tree_hidden(tree: &Tree) -> bool {
 /// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.
 #[inline]
 pub fn is_current_direction_rtl() -> bool {
-    CURRENT_DIR_RTL.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.current_dir_rtl.get())
 }
 
 /// Returns the active ambient writing direction (`IssDirection::Rtl` inside `dir_rtl` /
@@ -862,12 +865,12 @@ pub(crate) struct DirectionGuard(bool);
 impl DirectionGuard {
     #[inline]
     pub(crate) fn enter(dir: IssDirection) -> Self {
-        let prev = CURRENT_DIR_RTL.with(|c| {
-            let p = c.get();
-            c.set(dir.is_rtl());
+        let prev = crate::frame_context::FrameContext::with(|ctx| {
+            let p = ctx.current_dir_rtl.replace(dir.is_rtl());
+            ctx.selector_active_depth
+                .set(ctx.selector_active_depth.get() + 1);
             p
         });
-        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
         Self(prev)
     }
 }
@@ -875,8 +878,11 @@ impl DirectionGuard {
 impl Drop for DirectionGuard {
     #[inline]
     fn drop(&mut self) {
-        CURRENT_DIR_RTL.with(|c| c.set(self.0));
-        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.current_dir_rtl.set(self.0);
+            ctx.selector_active_depth
+                .set(ctx.selector_active_depth.get().saturating_sub(1));
+        });
     }
 }
 
@@ -991,7 +997,9 @@ pub(crate) fn take_pending_direct_ops() -> Vec<InheritedDecl> {
     if !has_active_selector_context() {
         return Vec::new();
     }
-    SELECTOR_TLS.with(|tls| core::mem::take(&mut tls.borrow_mut().pending_direct_ops))
+    crate::frame_context::FrameContext::with(|ctx| {
+        core::mem::take(&mut ctx.selector_tls.borrow_mut().pending_direct_ops)
+    })
 }
 
 /// RAII guard pushing ancestor group/state/attr info and optional `**:*` / pending `*:*` ops.
@@ -1017,26 +1025,22 @@ impl AncestorScopeGuard {
         content_is_layout_delegate: bool,
         theme_scope_raw: u8,
     ) -> Self {
-        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
-        let prev_dir_rtl = if self_states.contains(NodeStateFlags::RTL) {
-            Some(CURRENT_DIR_RTL.with(|c| {
-                let p = c.get();
-                c.set(true);
-                p
-            }))
-        } else if self_states.contains(NodeStateFlags::LTR) {
-            Some(CURRENT_DIR_RTL.with(|c| {
-                let p = c.get();
-                c.set(false);
-                p
-            }))
-        } else {
-            None
-        };
-        let active_mode = SELECTOR_TLS.with(|tls| {
-            tls.borrow()
+        let (prev_dir_rtl, active_mode) = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.selector_active_depth
+                .set(ctx.selector_active_depth.get() + 1);
+            let prev_dir = if self_states.contains(NodeStateFlags::RTL) {
+                Some(ctx.current_dir_rtl.replace(true))
+            } else if self_states.contains(NodeStateFlags::LTR) {
+                Some(ctx.current_dir_rtl.replace(false))
+            } else {
+                None
+            };
+            let mode = ctx
+                .selector_tls
+                .borrow()
                 .media_override
-                .map_or(IssThemeMode::System, |v| v.theme_mode)
+                .map_or(IssThemeMode::System, |v| v.theme_mode);
+            (prev_dir, mode)
         });
         let theme_guard = match resolve_node_theme_override(
             self_states,
@@ -1047,8 +1051,8 @@ impl AncestorScopeGuard {
             Some(is_dark) => crate::theme_scope::ThemeScopeGuard::enter(is_dark),
             None => crate::theme_scope::ThemeScopeGuard::none(),
         };
-        SELECTOR_TLS.with(|tls| {
-            let mut st = tls.borrow_mut();
+        crate::frame_context::FrameContext::with(|ctx| {
+            let mut st = ctx.selector_tls.borrow_mut();
             let pushed_ancestor = !markers.is_empty()
                 || !self_states.is_empty()
                 || !desc_states.is_empty()
@@ -1091,21 +1095,24 @@ impl AncestorScopeGuard {
 
 impl Drop for AncestorScopeGuard {
     fn drop(&mut self) {
-        if let Some(prev) = self.prev_dir_rtl {
-            CURRENT_DIR_RTL.with(|c| c.set(prev));
-        }
-        SELECTOR_TLS.with(|tls| {
-            let mut st = tls.borrow_mut();
-            if self.pushed_ancestor {
-                st.ancestors.pop();
+        crate::frame_context::FrameContext::with(|ctx| {
+            if let Some(prev) = self.prev_dir_rtl {
+                ctx.current_dir_rtl.set(prev);
             }
-            if self.pushed_desc_ops {
-                st.descendant_ops_stack.pop();
+            {
+                let mut st = ctx.selector_tls.borrow_mut();
+                if self.pushed_ancestor {
+                    st.ancestors.pop();
+                }
+                if self.pushed_desc_ops {
+                    st.descendant_ops_stack.pop();
+                }
+                st.pending_direct_ops = core::mem::take(&mut self.prev_pending_direct);
+                st.current_direct = self.prev_current_direct.take();
             }
-            st.pending_direct_ops = core::mem::take(&mut self.prev_pending_direct);
-            st.current_direct = self.prev_current_direct.take();
+            ctx.selector_active_depth
+                .set(ctx.selector_active_depth.get().saturating_sub(1));
         });
-        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
     }
 }
 
@@ -1144,8 +1151,8 @@ impl StaticForwardGuard {
     #[cold]
     fn enter_slow(content_is_layout_delegate: bool, self_states: NodeStateFlags) -> Self {
         let has_nested = has_active_selector_context()
-            && SELECTOR_TLS.with(|tls| {
-                let st = tls.borrow();
+            && crate::frame_context::FrameContext::with(|ctx| {
+                let st = ctx.selector_tls.borrow();
                 st.descendant_ops_stack.iter().any(|ops| {
                     ops.iter().any(|d| {
                         d.chain.contains_direct_child() || d.chain.contains_all_descendants()
@@ -1205,9 +1212,10 @@ impl ChildSelectorGuard {
         direct_ops: &[InheritedDecl],
         peers: &[PeerSnapshot],
     ) -> Self {
-        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
-        SELECTOR_TLS.with(|tls| {
-            let mut st = tls.borrow_mut();
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.selector_active_depth
+                .set(ctx.selector_active_depth.get() + 1);
+            let mut st = ctx.selector_tls.borrow_mut();
             let prev_direct = st.current_direct.take();
             let prev_pending = core::mem::take(&mut st.pending_direct_ops);
             st.current_direct = Some(DirectChildFrame {
@@ -1225,12 +1233,15 @@ impl ChildSelectorGuard {
 
 impl Drop for ChildSelectorGuard {
     fn drop(&mut self) {
-        SELECTOR_TLS.with(|tls| {
-            let mut st = tls.borrow_mut();
-            st.current_direct = self.prev_direct.take();
-            st.pending_direct_ops = core::mem::take(&mut self.prev_pending);
+        crate::frame_context::FrameContext::with(|ctx| {
+            {
+                let mut st = ctx.selector_tls.borrow_mut();
+                st.current_direct = self.prev_direct.take();
+                st.pending_direct_ops = core::mem::take(&mut self.prev_pending);
+            }
+            ctx.selector_active_depth
+                .set(ctx.selector_active_depth.get().saturating_sub(1));
         });
-        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
     }
 }
 
@@ -1304,15 +1315,17 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
         IssThemeMode::System,
     );
 
-    if !has_active_selector_context() && !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+    if !has_active_selector_context()
+        && !crate::frame_context::FrameContext::with(|fc| fc.has_media_override.get())
+    {
         ctx.is_dark = Some(self_theme.unwrap_or(false));
         return (ctx, Vec::new(), Vec::new());
     }
 
     crate::container_query::snapshot_containers_into(&mut ctx);
 
-    SELECTOR_TLS.with(|tls| {
-        let st = tls.borrow();
+    crate::frame_context::FrameContext::with(|fc| {
+        let st = fc.selector_tls.borrow();
         let active_mode = st
             .media_override
             .map_or(IssThemeMode::System, |v| v.theme_mode);
@@ -1534,7 +1547,9 @@ pub(crate) fn compute_resolve_env_key(
         h.u64(theme_h);
     }
 
-    if !has_active_selector_context() && !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+    if !has_active_selector_context()
+        && !crate::frame_context::FrameContext::with(|fc| fc.has_media_override.get())
+    {
         return h.0;
     }
 
@@ -1551,8 +1566,8 @@ pub(crate) fn compute_resolve_env_key(
         }
     }
 
-    SELECTOR_TLS.with(|tls| {
-        let st = tls.borrow();
+    crate::frame_context::FrameContext::with(|fc| {
+        let st = fc.selector_tls.borrow();
         if let Some(vp) = st.media_override {
             h.u64(0x4ED1);
             h.u64(u64::from(vp.width.to_bits()) | (u64::from(vp.height.to_bits()) << 32));
@@ -1692,12 +1707,12 @@ pub(crate) struct CapturedSelectorSnapshot {
 impl CapturedSelectorSnapshot {
     pub(crate) fn capture() -> Self {
         let has_sel = has_active_selector_context();
-        let has_media = HAS_MEDIA_OVERRIDE.with(Cell::get);
+        let has_media = crate::frame_context::FrameContext::with(|ctx| ctx.has_media_override.get());
         if !has_sel && !has_media {
             return Self::default();
         }
-        SELECTOR_TLS.with(|tls| {
-            let st = tls.borrow();
+        crate::frame_context::FrameContext::with(|ctx| {
+            let st = ctx.selector_tls.borrow();
             Self {
                 ancestors: st.ancestors.clone(),
                 descendant_ops_stack: st.descendant_ops_stack.clone(),
@@ -1738,33 +1753,30 @@ impl CapturedSelectorGuard {
         }
         inc_selector_depth();
         let has_media = snap.media_override.is_some();
-        let prev_media_flag = if has_media {
-            HAS_MEDIA_OVERRIDE.with(|c| {
-                let p = c.get();
-                c.set(true);
-                p
-            })
-        } else {
-            false
-        };
-        let (ancestors_pushed, desc_ops_pushed, prev_media_override) = SELECTOR_TLS.with(|tls| {
-            let mut st = tls.borrow_mut();
-            let a_n = snap.ancestors.len();
-            if a_n > 0 {
-                st.ancestors.extend(snap.ancestors.iter().cloned());
-            }
-            let d_n = snap.descendant_ops_stack.len();
-            if d_n > 0 {
-                st.descendant_ops_stack
-                    .extend(snap.descendant_ops_stack.iter().cloned());
-            }
-            let prev_m = if let Some(vp) = snap.media_override {
-                st.media_override.replace(vp)
-            } else {
-                None
-            };
-            (a_n, d_n, prev_m)
-        });
+        let (prev_media_flag, ancestors_pushed, desc_ops_pushed, prev_media_override) =
+            crate::frame_context::FrameContext::with(|ctx| {
+                let prev_flag = if has_media {
+                    ctx.has_media_override.replace(true)
+                } else {
+                    false
+                };
+                let mut st = ctx.selector_tls.borrow_mut();
+                let a_n = snap.ancestors.len();
+                if a_n > 0 {
+                    st.ancestors.extend(snap.ancestors.iter().cloned());
+                }
+                let d_n = snap.descendant_ops_stack.len();
+                if d_n > 0 {
+                    st.descendant_ops_stack
+                        .extend(snap.descendant_ops_stack.iter().cloned());
+                }
+                let prev_m = if let Some(vp) = snap.media_override {
+                    st.media_override.replace(vp)
+                } else {
+                    None
+                };
+                (prev_flag, a_n, d_n, prev_m)
+            });
         Self {
             active: true,
             ancestors_pushed,
@@ -1781,11 +1793,11 @@ impl Drop for CapturedSelectorGuard {
         if !self.active {
             return;
         }
-        if self.has_media {
-            HAS_MEDIA_OVERRIDE.with(|c| c.set(self.prev_media_flag));
-        }
-        SELECTOR_TLS.with(|tls| {
-            let mut st = tls.borrow_mut();
+        crate::frame_context::FrameContext::with(|ctx| {
+            if self.has_media {
+                ctx.has_media_override.set(self.prev_media_flag);
+            }
+            let mut st = ctx.selector_tls.borrow_mut();
             let new_a_len = st.ancestors.len().saturating_sub(self.ancestors_pushed);
             st.ancestors.truncate(new_a_len);
             let new_d_len = st
@@ -1875,11 +1887,12 @@ pub struct ForcedColorsPalette {
 /// (single thread-local `Cell` check when no media override is active).
 #[inline]
 pub fn is_current_forced_colors() -> bool {
-    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
-        return false;
-    }
-    SELECTOR_TLS.with(|tls| {
-        tls.borrow()
+    crate::frame_context::FrameContext::with(|ctx| {
+        if !ctx.has_media_override.get() {
+            return false;
+        }
+        ctx.selector_tls
+            .borrow()
             .media_override
             .is_some_and(|vp| vp.forced_colors)
     })
@@ -1889,11 +1902,12 @@ pub fn is_current_forced_colors() -> bool {
 /// when `forced-colors` is active on the current thread, respecting dark vs light mode.
 #[inline]
 pub fn current_forced_colors_palette() -> Option<ForcedColorsPalette> {
-    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
-        return None;
-    }
-    let (forced, vp_dark) = SELECTOR_TLS.with(|tls| {
-        tls.borrow()
+    let (forced, vp_dark) = crate::frame_context::FrameContext::with(|ctx| {
+        if !ctx.has_media_override.get() {
+            return (false, false);
+        }
+        ctx.selector_tls
+            .borrow()
             .media_override
             .map_or((false, false), |vp| (vp.forced_colors, vp.is_dark))
     });
@@ -1916,10 +1930,6 @@ pub fn current_forced_colors_palette() -> Option<ForcedColorsPalette> {
     }
 }
 
-thread_local! {
-    static FORCED_COLOR_ADJUST_OPT_OUT: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Zero-`unsafe` RAII guard propagating CSS `forced-color-adjust: none | auto` inheritance
 /// down widget subtrees during `draw()` (`#184`).
 pub(crate) struct ForcedColorAdjustGuard {
@@ -1934,7 +1944,9 @@ impl ForcedColorAdjustGuard {
             Some(iss_core::ForcedColorAdjust::Auto) => false,
             None => return None,
         };
-        let prev = FORCED_COLOR_ADJUST_OPT_OUT.with(|c| c.replace(next));
+        let prev = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.forced_color_adjust_opt_out.replace(next)
+        });
         Some(Self { prev })
     }
 }
@@ -1942,7 +1954,9 @@ impl ForcedColorAdjustGuard {
 impl Drop for ForcedColorAdjustGuard {
     #[inline]
     fn drop(&mut self) {
-        FORCED_COLOR_ADJUST_OPT_OUT.with(|c| c.set(self.prev));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.forced_color_adjust_opt_out.set(self.prev);
+        });
     }
 }
 
@@ -1952,14 +1966,16 @@ impl Drop for ForcedColorAdjustGuard {
 pub fn effective_forced_colors_palette(
     local: Option<iss_core::ForcedColorAdjust>,
 ) -> Option<ForcedColorsPalette> {
-    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
-        return None;
-    }
-    let opted_out = match local {
-        Some(iss_core::ForcedColorAdjust::None) => true,
-        Some(iss_core::ForcedColorAdjust::Auto) => false,
-        None => FORCED_COLOR_ADJUST_OPT_OUT.with(Cell::get),
-    };
+    let opted_out = crate::frame_context::FrameContext::with(|ctx| {
+        if !ctx.has_media_override.get() {
+            return Some(true);
+        }
+        Some(match local {
+            Some(iss_core::ForcedColorAdjust::None) => true,
+            Some(iss_core::ForcedColorAdjust::Auto) => false,
+            None => ctx.forced_color_adjust_opt_out.get(),
+        })
+    })?;
     if opted_out {
         return None;
     }
@@ -1969,18 +1985,23 @@ pub fn effective_forced_colors_palette(
 /// Runs a closure with viewport media preferences (`motion-reduce`, `contrast-more`, `forced-colors`,
 /// `portrait`/`landscape`, `print`, `noscript`) active on the current thread.
 pub fn with_media_prefs<R>(vp: &crate::IssViewport, f: impl FnOnce() -> R) -> R {
-    let prev_flag = HAS_MEDIA_OVERRIDE.with(|c| {
-        let p = c.get();
-        c.set(true);
-        p
+    let (prev_flag, prev_vp) = crate::frame_context::FrameContext::with(|ctx| {
+        let pf = ctx.has_media_override.replace(true);
+        let pv = ctx
+            .selector_tls
+            .borrow_mut()
+            .media_override
+            .replace(vp.to_resolve_ctx());
+        (pf, pv)
     });
-    let prev_vp = SELECTOR_TLS.with(|tls| tls.borrow_mut().media_override.replace(vp.to_resolve_ctx()));
     let _dir_g = DirectionGuard::enter(vp.direction);
     struct Reset(bool, Option<ViewportResolveCtx>);
     impl Drop for Reset {
         fn drop(&mut self) {
-            HAS_MEDIA_OVERRIDE.with(|c| c.set(self.0));
-            SELECTOR_TLS.with(|tls| tls.borrow_mut().media_override = self.1);
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.has_media_override.set(self.0);
+                ctx.selector_tls.borrow_mut().media_override = self.1;
+            });
         }
     }
     let _reset = Reset(prev_flag, prev_vp);

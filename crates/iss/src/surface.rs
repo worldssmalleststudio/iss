@@ -10,7 +10,6 @@
 //! `peer-*`, `focus:*`, `focus-within:*`, `@container`, `data-[...]`, and `aria-*` work
 //! seamlessly across both `iss::surface::*` and full `iss::box_tw`/`row_tw`/`col_tw`.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use iced::advanced::layout::{self, Layout};
@@ -58,25 +57,17 @@ use crate::widgets::{
 };
 use crate::IntoIss;
 
-thread_local! {
-    /// Tracks whether a descendant [`crate::IssBox`], [`IssSurface`], or custom widget's
-    /// `mouse_interaction` returned an explicitly authored cursor (as opposed to a native Iced
-    /// control's default cursor), so an outer container with an explicit `cursor-*` overrides
-    /// native control defaults while respecting an inner widget's own explicit cursor.
-    static CHILD_CURSOR_EXPLICIT: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Signals to an enclosing [`crate::IssBox`] or [`IssSurface`] during `Widget::mouse_interaction`
 /// that the returned non-`None` [`mouse::Interaction`] is an explicitly authored cursor that must
 /// take precedence over an ancestor container's `cursor-*` utility.
 #[inline]
 pub fn report_cursor_explicit() {
-    CHILD_CURSOR_EXPLICIT.with(|c| c.set(true));
+    crate::frame_context::FrameContext::with(|ctx| ctx.child_cursor_explicit.set(true));
 }
 
 #[inline]
 pub(crate) fn replace_child_cursor_explicit(val: bool) -> bool {
-    CHILD_CURSOR_EXPLICIT.with(|c| c.replace(val))
+    crate::frame_context::FrameContext::with(|ctx| ctx.child_cursor_explicit.replace(val))
 }
 
 #[inline]

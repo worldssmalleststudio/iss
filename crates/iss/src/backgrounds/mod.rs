@@ -13,7 +13,6 @@ pub(crate) use color_interp::{
 pub(crate) use url_image::{load_resolved_image_cached, load_url_image_cached, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
-use std::cell::RefCell;
 
 use iced::advanced::image as adv_image;
 use iced::advanced::renderer;
@@ -58,13 +57,13 @@ struct CachedBgEntry {
     byte_size: usize,
 }
 
-struct BgRasterCache {
+pub(crate) struct BgRasterCache {
     entries: Vec<CachedBgEntry>,
     total_bytes: usize,
 }
 
 impl BgRasterCache {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             entries: Vec::new(),
             total_bytes: 0,
@@ -94,10 +93,6 @@ impl BgRasterCache {
         self.total_bytes = self.total_bytes.saturating_add(entry.byte_size);
         self.entries.push(entry);
     }
-}
-
-thread_local! {
-    static BG_RASTER_CACHE: RefCell<BgRasterCache> = const { RefCell::new(BgRasterCache::new()) };
 }
 
 pub(crate) fn hash_cold_bg(b: &ColdBackground) -> u64 {
@@ -774,8 +769,8 @@ fn get_or_rasterize_concrete_bg(
         spec_hash,
     };
 
-    BG_RASTER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.bg_raster_cache.borrow_mut();
         if let Some(handle) = cache.get(key) {
             return Some(handle);
         }

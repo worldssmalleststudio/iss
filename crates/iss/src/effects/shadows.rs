@@ -1,6 +1,5 @@
 //! Outer box shadows, inset box shadows, inset rings, SDF helpers, and Gaussian blur.
 
-use std::cell::RefCell;
 
 use iced::advanced::image as adv_image;
 use iced::advanced::renderer;
@@ -40,13 +39,13 @@ struct CachedShadowEntry {
     pub(super) byte_size: usize,
 }
 
-struct ShadowCache {
+pub(crate) struct ShadowCache {
     entries: Vec<CachedShadowEntry>,
     total_bytes: usize,
 }
 
 impl ShadowCache {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             entries: Vec::new(),
             total_bytes: 0,
@@ -79,13 +78,6 @@ impl ShadowCache {
     }
 }
 
-thread_local! {
-    static SHADOW_CACHE: RefCell<ShadowCache> = const { RefCell::new(ShadowCache::new()) };
-    #[cfg(feature = "tiny-skia")]
-    pub(super) static TEXT_SHADOW_CACHE: RefCell<Vec<CachedTextShadowEntry>> = const { RefCell::new(Vec::new()) };
-    pub(super) static EFFECTS_SCRATCH: RefCell<EffectsScratch> = RefCell::new(EffectsScratch::default());
-}
-
 #[cfg(feature = "tiny-skia")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TextShadowCacheKey {
@@ -98,7 +90,7 @@ pub(super) struct TextShadowCacheKey {
 }
 
 #[cfg(feature = "tiny-skia")]
-pub(super) struct CachedTextShadowEntry {
+pub(crate) struct CachedTextShadowEntry {
     pub(super) key: TextShadowCacheKey,
     pub(super) handle: widget_image::Handle,
     pub(super) pad_left: f32,
@@ -108,7 +100,7 @@ pub(super) struct CachedTextShadowEntry {
 }
 
 #[derive(Default)]
-pub(super) struct EffectsScratch {
+pub(crate) struct EffectsScratch {
     pub(super) kernel: Vec<f32>,
     pub(super) blur_buf: Vec<f32>,
     pub(super) blur_tmp: Vec<f32>,
@@ -177,15 +169,6 @@ impl EffectsScratch {
     }
 }
 
-#[cfg(feature = "tiny-skia")]
-thread_local! {
-    /// Pool of offscreen `iced_tiny_skia::Renderer` instances so their internal `swash` font
-    /// glyph cache and `raster` image cache stay warm across frames instead of re-rasterizing
-    /// every glyph from scratch on every hover/interaction.
-    static OFFSCREEN_RENDERER_POOL: std::cell::RefCell<Vec<iced_tiny_skia::Renderer>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// Acquires a cleared offscreen `iced_tiny_skia::Renderer` matching `(default_font, default_size)`
 /// from the thread-local pool, or allocates a fresh one if none match.
 #[cfg(feature = "tiny-skia")]
@@ -196,8 +179,8 @@ pub(crate) fn take_offscreen_renderer(
     use iced::advanced::text::Renderer as TextRenderer;
     use iced::advanced::Renderer as CoreRenderer;
 
-    OFFSCREEN_RENDERER_POOL.with(|pool| {
-        let mut p = pool.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut p = ctx.backend.skia.offscreen_renderer_pool.borrow_mut();
         if let Some(pos) = p
             .iter()
             .position(|r| r.default_font() == default_font && r.default_size() == default_size)
@@ -253,8 +236,8 @@ pub(crate) fn recycle_offscreen_renderer(mut r: iced_tiny_skia::Renderer) {
     use iced::advanced::Renderer as CoreRenderer;
 
     r.reset(Rectangle::INFINITE);
-    OFFSCREEN_RENDERER_POOL.with(|pool| {
-        let mut p = pool.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut p = ctx.backend.skia.offscreen_renderer_pool.borrow_mut();
         if p.len() < 6 {
             p.push(r);
         }
@@ -784,8 +767,8 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         spec_hash: hash_shadow_layers(layers),
     };
 
-    let Some((handle, pad_left, pad_top, out_w, out_h)) = SHADOW_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    let Some((handle, pad_left, pad_top, out_w, out_h)) = crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.shadow_cache.borrow_mut();
         if let Some(hit) = cache.get(key) {
             return Some(hit);
         }
@@ -822,8 +805,8 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         let n = cw.checked_mul(ch)?;
         let rgba_len = n.checked_mul(4)?;
 
-        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        let rgba = crate::frame_context::FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             sc.accum.clear();
             sc.accum.resize(n, [0.0f32; 4]);
             sc.blur_buf.clear();
@@ -1036,8 +1019,8 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         spec_hash: hash_shadow_layers(layers),
     };
 
-    let Some(handle) = SHADOW_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    let Some(handle) = crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.shadow_cache.borrow_mut();
         if let Some((h, _, _, _, _)) = cache.get(key) {
             return Some(h);
         }
@@ -1049,8 +1032,8 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         let n = cw.checked_mul(ch)?;
         let rgba_len = n.checked_mul(4)?;
 
-        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        let rgba = crate::frame_context::FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             sc.accum.clear();
             sc.accum.resize(n, [0.0f32; 4]);
 

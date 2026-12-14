@@ -1,7 +1,5 @@
 //! CSS mask image evaluation (`linear`, `radial`, `conic`, edge gradients, clip/origin/size/repeat/composite).
 
-#[cfg(feature = "wgpu")]
-use std::cell::RefCell;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -12,7 +10,7 @@ use iced::{Padding, Rectangle};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::shadows::rounded_rect_sdf;
 #[cfg(feature = "wgpu")]
-use super::shadows::{f32_q, fnv1a_u64, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIES};
+use super::shadows::{f32_q, fnv1a_u64, MAX_EFFECTS_CACHE_ENTRIES};
 
 use iss_core::storage::OwnedStorage;
 use iss_core::values::{parse_css_paint_image_list, PaintImageSpec};
@@ -664,16 +662,11 @@ pub(crate) fn eval_mask_field(
 }
 
 #[cfg(feature = "wgpu")]
-struct CachedGpuMaskEntry {
+pub(crate) struct CachedGpuMaskEntry {
     key: u64,
     w: u32,
     h: u32,
     r8: Arc<[u8]>,
-}
-
-#[cfg(feature = "wgpu")]
-thread_local! {
-    static GPU_MASK_CACHE: RefCell<Vec<CachedGpuMaskEntry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(feature = "wgpu")]
@@ -865,8 +858,8 @@ pub(crate) fn cached_gpu_mask_r8(
         out_h,
         scale,
     );
-    GPU_MASK_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.wgpu.mask_cache.borrow_mut();
         if let Some(pos) = cache
             .iter()
             .position(|e| e.key == key && e.w == out_w && e.h == out_h)
@@ -879,8 +872,8 @@ pub(crate) fn cached_gpu_mask_r8(
         }
         let w_us = out_w as usize;
         let h_us = out_h as usize;
-        let r8_vec = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
+        let r8_vec = crate::frame_context::FrameContext::with(|ctx| {
+            let mut sc = ctx.effects_scratch.borrow_mut();
             eval_mask_field(
                 effects,
                 custom_mask_specs,

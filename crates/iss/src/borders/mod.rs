@@ -1,7 +1,7 @@
 //! Section 7 Borders, Outlines, and Dividers (`#98..#105`).
 
 mod divider;
-mod patterned;
+pub(crate) mod patterned;
 
 pub(crate) use divider::draw_divider_rect;
 

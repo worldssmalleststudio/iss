@@ -1,6 +1,5 @@
 //! Styled text, list, button, and text-input constructors plus [`InteractiveSnapshot`].
 
-use std::cell::RefCell;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
@@ -1386,12 +1385,7 @@ where
     }
 }
 
-type FieldWidthCacheKey = (&'static str, Font, u32, u8, u32, String);
-
-thread_local! {
-    static FIELD_CONTENT_WIDTH_CACHE: RefCell<Vec<(FieldWidthCacheKey, f32)>> =
-        const { RefCell::new(Vec::new()) };
-}
+pub(crate) type FieldWidthCacheKey = (&'static str, Font, u32, u8, u32, String);
 
 /// Measures the exact rendered pixel width of `text` using the active renderer's
 /// `Paragraph` (`cosmic-text` / `Shaping::Advanced`, matching `iced::widget::TextInput::layout`),
@@ -1415,8 +1409,8 @@ fn measure_text_advance<P: adv_text::Paragraph<Font = Font>>(
         adv_text::LineHeight::Absolute(Pixels(px)) => (1u8, px.to_bits()),
     };
 
-    if let Some(cached) = FIELD_CONTENT_WIDTH_CACHE.with(|c| {
-        let entries = c.borrow();
+    if let Some(cached) = crate::frame_context::FrameContext::with(|ctx| {
+        let entries = ctx.field_content_width_cache.borrow();
         entries.iter().rev().find_map(|(k, w)| {
             if k.0 == p_name
                 && k.1 == font
@@ -1465,8 +1459,8 @@ fn measure_text_advance<P: adv_text::Paragraph<Font = Font>>(
         }
     }
 
-    FIELD_CONTENT_WIDTH_CACHE.with(|c| {
-        let mut entries = c.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut entries = ctx.field_content_width_cache.borrow_mut();
         if entries.len() >= 128 {
             entries.remove(0);
         }

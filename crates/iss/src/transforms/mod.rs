@@ -1,6 +1,6 @@
 //! Section 12 2D/3D CSS Transforms, perspective context, and CSS `zoom` compositing.
 
-mod matrix;
+pub(crate) mod matrix;
 mod raster;
 
 pub(crate) use matrix::{

@@ -1,7 +1,6 @@
 //! Extracted pseudo-element metadata and lightweight leaf widgets for [`super::IssPseudoBox`]
 //! and [`crate::IssText`].
 
-use std::cell::RefCell;
 
 use iced::advanced::image as adv_image;
 use iced::advanced::layout::{self, Layout};
@@ -371,13 +370,13 @@ struct CachedPseudoSolidEntry {
     byte_size: usize,
 }
 
-struct PseudoSolidCache {
+pub(crate) struct PseudoSolidCache {
     entries: Vec<CachedPseudoSolidEntry>,
     total_bytes: usize,
 }
 
 impl PseudoSolidCache {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             entries: Vec::new(),
             total_bytes: 0,
@@ -408,10 +407,6 @@ impl PseudoSolidCache {
         self.total_bytes = self.total_bytes.saturating_add(entry.byte_size);
         self.entries.push(entry);
     }
-}
-
-thread_local! {
-    static PSEUDO_SOLID_CACHE: RefCell<PseudoSolidCache> = const { RefCell::new(PseudoSolidCache::new()) };
 }
 
 /// Rasterizes a solid-color decorative absolute `::before`/`::after` pseudo-element clipped
@@ -497,8 +492,8 @@ where
         base_a_bits: f32_norm_bits(base_a),
     };
 
-    let handle = PSEUDO_SOLID_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    let handle = crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.pseudo_solid_cache.borrow_mut();
         if let Some(cached) = cache.get(cache_key) {
             return cached;
         }

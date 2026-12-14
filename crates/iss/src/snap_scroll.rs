@@ -2,7 +2,6 @@
 //! `#176 scroll-snap-stop`, `#177 scroll-snap-type`), Smooth Scroll (`#169 scroll-behavior`),
 //! and ambient scroll-offset tracking for `position: sticky` and `position: fixed` (`#16`).
 
-use std::cell::RefCell;
 use iced::time::Instant;
 
 use iced::advanced::layout::{self, Layout};
@@ -35,14 +34,10 @@ pub(crate) struct ScrollContext {
     pub(crate) scroll_offset: Vector,
 }
 
-thread_local! {
-    static SCROLL_CTX_STACK: RefCell<Vec<ScrollContext>> = const { RefCell::new(Vec::new()) };
-}
-
 /// Returns the innermost active [`ScrollContext`], if currently inside a scroll container.
 #[inline]
 pub(crate) fn current_scroll_context() -> Option<ScrollContext> {
-    SCROLL_CTX_STACK.with(|s| s.borrow().last().copied())
+    crate::frame_context::FrameContext::with(|ctx| ctx.scroll_ctx_stack.borrow().last().copied())
 }
 
 /// Inspects a widget subtree (up to depth 3 along single-child wrappers) for a nested
@@ -79,15 +74,15 @@ pub(crate) struct ScrollContextGuard {
 impl ScrollContextGuard {
     #[inline]
     pub(crate) fn enter(ctx: ScrollContext) -> Self {
-        SCROLL_CTX_STACK.with(|s| s.borrow_mut().push(ctx));
+        crate::frame_context::FrameContext::with(|fc| fc.scroll_ctx_stack.borrow_mut().push(ctx));
         Self { _private: () }
     }
 }
 
 impl Drop for ScrollContextGuard {
     fn drop(&mut self) {
-        SCROLL_CTX_STACK.with(|s| {
-            let _ = s.borrow_mut().pop();
+        crate::frame_context::FrameContext::with(|fc| {
+            let _ = fc.scroll_ctx_stack.borrow_mut().pop();
         });
     }
 }

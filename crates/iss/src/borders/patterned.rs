@@ -1,6 +1,5 @@
 //! Dashed and dotted border rendering (straight runs, rounded corner arcs, and raster cache).
 
-use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use iced::advanced::image as adv_image;
@@ -24,13 +23,9 @@ struct BorderRasterKey {
     is_dotted: bool,
 }
 
-struct CachedBorderEntry {
+pub(crate) struct CachedBorderEntry {
     key: BorderRasterKey,
     handle: widget_image::Handle,
-}
-
-thread_local! {
-    static BORDER_RASTER_CACHE: RefCell<Vec<CachedBorderEntry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[inline]
@@ -331,8 +326,8 @@ fn get_or_rasterize_patterned_border(
         is_dotted,
     };
 
-    if let Some(hit) = BORDER_RASTER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.border_raster_cache.borrow_mut();
         if let Some(pos) = cache.iter().position(|e| e.key == key) {
             let last = cache.len() - 1;
             if pos != last {
@@ -491,8 +486,8 @@ fn get_or_rasterize_patterned_border(
     }
 
     let handle = widget_image::Handle::from_rgba(w, h, data);
-    BORDER_RASTER_CACHE.with(|cache| {
-        let mut list = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut list = ctx.border_raster_cache.borrow_mut();
         if list.len() >= MAX_BORDER_CACHE_ENTRIES {
             list.remove(0);
         }

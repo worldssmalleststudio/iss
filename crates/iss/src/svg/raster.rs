@@ -10,7 +10,7 @@ use super::path::build_shape_path;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::path::{shape_to_verbs, PathVerb};
 #[cfg(feature = "tiny-skia")]
-use super::{color_to_rgba8, CachedSvgEntry, SvgCacheKey, MAX_SVG_CACHE_ENTRIES, SVG_RASTER_CACHE};
+use super::{color_to_rgba8, CachedSvgEntry, SvgCacheKey, MAX_SVG_CACHE_ENTRIES};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::{SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape, MAX_RASTER_DIM};
 
@@ -44,8 +44,8 @@ pub(super) fn rasterize_svg_scene_cached(
         scene_hash,
     };
 
-    SVG_RASTER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.skia.svg_raster_cache.borrow_mut();
         if let Some(pos) = cache.iter().position(|e| e.key == key) {
             let last = cache.len() - 1;
             if pos != last {

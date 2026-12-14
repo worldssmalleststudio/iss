@@ -7,7 +7,6 @@
 //! and nested CSS custom property (`@theme` / `var(--*)` / `(--*)`) inheritance during
 //! layout, draw, and event dispatch without recompiling or re-parsing styles.
 
-use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use iss_core::{IssStyle, IssTheme};
@@ -20,17 +19,11 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::{mouse, Element, Event, Length, Rectangle, Size, Vector};
 
-thread_local! {
-    /// Active scoped theme override on the current thread:
-    /// `0 = unset`, `1 = light`, `2 = dark`.
-    static CURRENT_THEME_SCOPE: Cell<u8> = const { Cell::new(0) };
-}
-
 /// Returns the nearest enclosing scoped dark/light theme override (`Some(true)` = dark,
 /// `Some(false)` = light, `None` = inherit viewport/system).
 #[inline]
 pub fn current_theme_scope() -> Option<bool> {
-    match CURRENT_THEME_SCOPE.with(Cell::get) {
+    match crate::frame_context::FrameContext::with(|ctx| ctx.current_theme_scope.get()) {
         1 => Some(false),
         2 => Some(true),
         _ => None,
@@ -47,11 +40,8 @@ impl ThemeScopeGuard {
     #[inline]
     pub(crate) fn enter(is_dark: bool) -> Self {
         let next = if is_dark { 2 } else { 1 };
-        let prev = CURRENT_THEME_SCOPE.with(|c| {
-            let p = c.get();
-            c.set(next);
-            p
-        });
+        let prev =
+            crate::frame_context::FrameContext::with(|ctx| ctx.current_theme_scope.replace(next));
         crate::selector_ctx::inc_selector_depth();
         Self { prev, active: true }
     }
@@ -69,7 +59,7 @@ impl Drop for ThemeScopeGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            CURRENT_THEME_SCOPE.with(|c| c.set(self.prev));
+            crate::frame_context::FrameContext::with(|ctx| ctx.current_theme_scope.set(self.prev));
             crate::selector_ctx::dec_selector_depth();
         }
     }
@@ -225,13 +215,14 @@ impl IssThemeTokenStackGuard {
         if themes.is_empty() {
             return Self { pushed: 0 };
         }
-        THEME_TOKEN_STACK.with(|s| {
-            let mut st = s.borrow_mut();
+        crate::frame_context::FrameContext::with(|ctx| {
+            let mut st = ctx.theme_token_stack.borrow_mut();
             for t in themes {
                 st.push(Arc::clone(t));
             }
+            ctx.theme_token_depth
+                .set(ctx.theme_token_depth.get() + themes.len() as u32);
         });
-        THEME_TOKEN_DEPTH.with(|d| d.set(d.get() + themes.len() as u32));
         Self {
             pushed: themes.len(),
         }
@@ -243,9 +234,10 @@ impl Drop for IssThemeTokenStackGuard {
         if self.pushed == 0 {
             return;
         }
-        THEME_TOKEN_DEPTH.with(|d| d.set(d.get().saturating_sub(self.pushed as u32)));
-        THEME_TOKEN_STACK.with(|s| {
-            let mut st = s.borrow_mut();
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.theme_token_depth
+                .set(ctx.theme_token_depth.get().saturating_sub(self.pushed as u32));
+            let mut st = ctx.theme_token_stack.borrow_mut();
             let next_len = st.len().saturating_sub(self.pushed);
             st.truncate(next_len);
         });
@@ -256,7 +248,7 @@ impl CapturedOverlayScope {
     /// Captures the currently active ambient ISS scope stack on this thread.
     pub fn capture() -> Self {
         let theme_tokens = if has_active_iss_theme() {
-            THEME_TOKEN_STACK.with(|s| s.borrow().clone())
+            crate::frame_context::FrameContext::with(|ctx| ctx.theme_token_stack.borrow().clone())
         } else {
             Vec::new()
         };
@@ -888,18 +880,11 @@ where
     IssDirScope::new(content, iss_core::IssDirection::Ltr).into()
 }
 
-thread_local! {
-    /// Active scoped [`IssTheme`] token stack depth (`0` = no provider active; O(1) fast skip).
-    static THEME_TOKEN_DEPTH: Cell<u32> = const { Cell::new(0) };
-    /// Nested [`IssTheme`] token stack (outermost first, innermost last for CSS inheritance).
-    static THEME_TOKEN_STACK: RefCell<Vec<Arc<IssTheme>>> = const { RefCell::new(Vec::new()) };
-}
-
 /// Fast O(1) check returning `true` only when at least one [`IssThemeProvider`] or
 /// [`with_iss_theme`] scope is active on the current thread.
 #[inline]
 pub(crate) fn has_active_iss_theme() -> bool {
-    THEME_TOKEN_DEPTH.with(Cell::get) > 0
+    crate::frame_context::FrameContext::with(|ctx| ctx.theme_token_depth.get() > 0)
 }
 
 /// Computes a fast deterministic 64-bit fingerprint of the currently active `@theme` stack
@@ -909,8 +894,8 @@ pub(crate) fn current_theme_stack_hash() -> u64 {
     if !has_active_iss_theme() {
         return 0;
     }
-    THEME_TOKEN_STACK.with(|stack| {
-        let borrow = stack.borrow();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let borrow = ctx.theme_token_stack.borrow();
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for t in borrow.iter() {
             h ^= Arc::as_ptr(t) as usize as u64;
@@ -936,8 +921,8 @@ impl ThemeCacheGuard {
         if !has_active_iss_theme() {
             return Self::default();
         }
-        THEME_TOKEN_STACK.with(|stack| {
-            let borrow = stack.borrow();
+        crate::frame_context::FrameContext::with(|ctx| {
+            let borrow = ctx.theme_token_stack.borrow();
             let mut iter = borrow.iter();
             let first = iter.next().map(Arc::downgrade);
             let rest = if borrow.len() > 1 {
@@ -971,8 +956,8 @@ pub(crate) fn with_active_theme_refs<R>(f: impl FnOnce(&[&IssTheme]) -> R) -> R 
     if !has_active_iss_theme() {
         return f(&[]);
     }
-    THEME_TOKEN_STACK.with(|stack| {
-        let borrow = stack.borrow();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let borrow = ctx.theme_token_stack.borrow();
         let refs: Vec<&IssTheme> = borrow.iter().map(Arc::as_ref).collect();
         f(&refs)
     })
@@ -995,8 +980,10 @@ pub(crate) struct IssThemeTokenGuard {
 impl IssThemeTokenGuard {
     #[inline]
     pub(crate) fn enter(theme: Arc<IssTheme>) -> Self {
-        THEME_TOKEN_STACK.with(|s| s.borrow_mut().push(theme));
-        THEME_TOKEN_DEPTH.with(|d| d.set(d.get() + 1));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.theme_token_stack.borrow_mut().push(theme);
+            ctx.theme_token_depth.set(ctx.theme_token_depth.get() + 1);
+        });
         Self { active: true }
     }
 }
@@ -1005,9 +992,10 @@ impl Drop for IssThemeTokenGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            THEME_TOKEN_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
-            THEME_TOKEN_STACK.with(|s| {
-                s.borrow_mut().pop();
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.theme_token_depth
+                    .set(ctx.theme_token_depth.get().saturating_sub(1));
+                ctx.theme_token_stack.borrow_mut().pop();
             });
         }
     }

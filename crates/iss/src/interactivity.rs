@@ -8,7 +8,6 @@
 //! - Styled form control helper ([`checkbox_tw`]) honoring `accent-color`, `color-scheme`, and `appearance-none`
 //! - Pure CSS Scroll Snap target solver ([`snap_offset_for_items`])
 
-use std::cell::Cell;
 
 use iced::advanced::widget::tree::Tree;
 use iced::border::{Border, Radius};
@@ -110,16 +109,11 @@ pub fn cursor_with_custom_to_iced_interaction(
     }
 }
 
-thread_local! {
-    static PE_SUPPRESSED: Cell<bool> = const { Cell::new(false) };
-    static PE_SAVED_CURSOR: Cell<mouse::Cursor> = const { Cell::new(mouse::Cursor::Unavailable) };
-}
-
 /// Fast-path check returning `true` only while an ancestor [`crate::IssBox`] has suppressed
 /// pointer events via `pointer-events-none`.
 #[inline]
 pub(crate) fn is_pointer_events_suppressed() -> bool {
-    PE_SUPPRESSED.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.pe_suppressed.get())
 }
 
 /// Zero-`unsafe` RAII guard propagating CSS `pointer-events: none` inheritance while preserving
@@ -136,8 +130,9 @@ impl PointerEventsGuard {
         local: Option<PointerEvents>,
         incoming_cursor: mouse::Cursor,
     ) -> (Self, bool, mouse::Cursor) {
-        let prev_suppressed = PE_SUPPRESSED.with(Cell::get);
-        let prev_cursor = PE_SAVED_CURSOR.with(Cell::get);
+        let (prev_suppressed, prev_cursor) = crate::frame_context::FrameContext::with(|ctx| {
+            (ctx.pe_suppressed.get(), ctx.pe_saved_cursor.get())
+        });
 
         // Preserve the outermost available cursor so nested `pointer-events-auto` restores it.
         let real_cursor = if matches!(incoming_cursor, mouse::Cursor::Available(_)) {
@@ -152,8 +147,10 @@ impl PointerEventsGuard {
             None => prev_suppressed,
         };
 
-        PE_SUPPRESSED.with(|c| c.set(next_suppressed));
-        PE_SAVED_CURSOR.with(|c| c.set(real_cursor));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.pe_suppressed.set(next_suppressed);
+            ctx.pe_saved_cursor.set(real_cursor);
+        });
 
         let effective_cursor = if next_suppressed {
             mouse::Cursor::Unavailable
@@ -175,8 +172,10 @@ impl PointerEventsGuard {
 impl Drop for PointerEventsGuard {
     #[inline]
     fn drop(&mut self) {
-        PE_SUPPRESSED.with(|c| c.set(self.prev_suppressed));
-        PE_SAVED_CURSOR.with(|c| c.set(self.prev_cursor));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.pe_suppressed.set(self.prev_suppressed);
+            ctx.pe_saved_cursor.set(self.prev_cursor);
+        });
     }
 }
 
@@ -359,15 +358,11 @@ pub(crate) fn filter_touch_action_event(
 // CSS `will-change` (`#180`) Ambient GPU Texture Pin Scope (Dual-Backend Safe)
 // ============================================================================
 
-thread_local! {
-    static WILL_CHANGE_PIN_KEY: Cell<Option<u64>> = const { Cell::new(None) };
-}
-
 /// Returns the active `will-change` compositor surface pin key, if inside a promoted layer.
 #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
 #[inline]
 pub(crate) fn current_will_change_pin_key() -> Option<u64> {
-    WILL_CHANGE_PIN_KEY.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.will_change_pin_key.get())
 }
 
 /// Zero-`unsafe` RAII guard scoping a `will-change` texture pool pin key during `draw()`.
@@ -378,7 +373,8 @@ pub(crate) struct WillChangePinGuard {
 impl WillChangePinGuard {
     #[inline]
     pub(crate) fn enter(pin_key: Option<u64>) -> Self {
-        let prev = WILL_CHANGE_PIN_KEY.with(|c| c.replace(pin_key));
+        let prev =
+            crate::frame_context::FrameContext::with(|ctx| ctx.will_change_pin_key.replace(pin_key));
         Self { prev }
     }
 }
@@ -386,7 +382,7 @@ impl WillChangePinGuard {
 impl Drop for WillChangePinGuard {
     #[inline]
     fn drop(&mut self) {
-        WILL_CHANGE_PIN_KEY.with(|c| c.set(self.prev));
+        crate::frame_context::FrameContext::with(|ctx| ctx.will_change_pin_key.set(self.prev));
     }
 }
 
@@ -1488,11 +1484,6 @@ pub(crate) struct CapturedVerticalRail {
     pub(crate) is_disabled: bool,
 }
 
-thread_local! {
-    static INTERCEPT_VERTICAL_RAIL_STACK: std::cell::RefCell<Vec<Option<CapturedVerticalRail>>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
 pub(crate) struct VerticalRailInterceptGuard {
     _private: (),
 }
@@ -1500,13 +1491,20 @@ pub(crate) struct VerticalRailInterceptGuard {
 impl VerticalRailInterceptGuard {
     #[inline]
     pub(crate) fn enter() -> Self {
-        INTERCEPT_VERTICAL_RAIL_STACK.with(|s| s.borrow_mut().push(None));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.intercept_vertical_rail_stack.borrow_mut().push(None);
+        });
         Self { _private: () }
     }
 
     #[inline]
     pub(crate) fn take(self) -> Option<CapturedVerticalRail> {
-        let captured = INTERCEPT_VERTICAL_RAIL_STACK.with(|s| s.borrow_mut().pop().flatten());
+        let captured = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.intercept_vertical_rail_stack
+                .borrow_mut()
+                .pop()
+                .flatten()
+        });
         std::mem::forget(self);
         captured
     }
@@ -1515,8 +1513,8 @@ impl VerticalRailInterceptGuard {
 impl Drop for VerticalRailInterceptGuard {
     #[inline]
     fn drop(&mut self) {
-        INTERCEPT_VERTICAL_RAIL_STACK.with(|s| {
-            let _ = s.borrow_mut().pop();
+        crate::frame_context::FrameContext::with(|ctx| {
+            let _ = ctx.intercept_vertical_rail_stack.borrow_mut().pop();
         });
     }
 }
@@ -1546,8 +1544,8 @@ fn maybe_intercept_vertical_rail(
             ..
         } => is_vertical_scrollbar_disabled,
     };
-    let intercepted = INTERCEPT_VERTICAL_RAIL_STACK.with(|s| {
-        let mut stack = s.borrow_mut();
+    let intercepted = crate::frame_context::FrameContext::with(|ctx| {
+        let mut stack = ctx.intercept_vertical_rail_stack.borrow_mut();
         if let Some(slot) = stack.last_mut() {
             *slot = Some(CapturedVerticalRail {
                 rail: style.vertical_rail,

@@ -44,6 +44,7 @@ mod decorators;
 mod effects;
 mod filters;
 mod flex_grid;
+pub(crate) mod frame_context;
 #[cfg(feature = "wgpu")]
 pub(crate) mod gpu;
 mod interactivity;

@@ -1,7 +1,6 @@
 //! Unified `cosmic-text 0.15` + `harfrust` text shaper, `TextEnv::TAILWIND_PREFLIGHT`
 //! inheritance stack, and L1 `Weak<ct::Buffer>` frame-lifetime pinning.
 
-use std::cell::RefCell;
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use std::any::Any;
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -23,12 +22,6 @@ use iss_core::values::{ResolvedLineHeight, TextEnv};
 use iss_core::FontSmoothing;
 use iss_core::LineHeight;
 
-thread_local! {
-    /// Inherited `TextEnv::line_height` stack rooted at `TextEnv::TAILWIND_PREFLIGHT` (`1.5`).
-    static TEXT_ENV_LH_STACK: RefCell<Vec<ResolvedLineHeight>> =
-        const { RefCell::new(Vec::new()) };
-}
-
 /// RAII scope guard for inherited `TextEnv` line-height propagation.
 pub(crate) struct TextEnvLineHeightGuard {
     pushed: bool,
@@ -44,7 +37,9 @@ impl TextEnvLineHeightGuard {
             LineHeight::Relative(r) => ResolvedLineHeight::Relative(r),
             LineHeight::Absolute(px) => ResolvedLineHeight::AbsolutePx(px),
         };
-        TEXT_ENV_LH_STACK.with(|s| s.borrow_mut().push(resolved));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.text_env_lh_stack.borrow_mut().push(resolved);
+        });
         Self { pushed: true }
     }
 }
@@ -52,8 +47,8 @@ impl TextEnvLineHeightGuard {
 impl Drop for TextEnvLineHeightGuard {
     fn drop(&mut self) {
         if self.pushed {
-            TEXT_ENV_LH_STACK.with(|s| {
-                s.borrow_mut().pop();
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.text_env_lh_stack.borrow_mut().pop();
             });
         }
     }
@@ -62,8 +57,9 @@ impl Drop for TextEnvLineHeightGuard {
 /// Returns the active inherited `line-height`, defaulting to `TextEnv::TAILWIND_PREFLIGHT` (`1.5`).
 #[inline]
 pub(crate) fn current_inherited_line_height() -> ResolvedLineHeight {
-    TEXT_ENV_LH_STACK.with(|s| {
-        s.borrow()
+    crate::frame_context::FrameContext::with(|ctx| {
+        ctx.text_env_lh_stack
+            .borrow()
             .last()
             .copied()
             .unwrap_or(TextEnv::TAILWIND_PREFLIGHT.line_height)
@@ -125,7 +121,7 @@ pub(crate) fn resolve_iced_line_height(lh: Option<LineHeight>, font_sz: f32) -> 
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[derive(Clone)]
-pub(super) struct RawTextBuffer {
+pub(crate) struct RawTextBuffer {
     pub(super) buffer: Arc<iced_graphics::text::cosmic_text::Buffer>,
     pub(super) min_bounds: Size,
     pub(super) align_x: adv_text::Alignment,
@@ -137,7 +133,7 @@ pub(super) struct RawTextBuffer {
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[derive(Clone, PartialEq, Eq)]
-struct RawTextCacheKey {
+pub(crate) struct RawTextCacheKey {
     content: String,
     font: Font,
     font_size_bits: u32,
@@ -154,23 +150,6 @@ struct RawTextCacheKey {
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 const MAX_RAW_TEXT_CACHE: usize = 256;
-
-/// Upper bound safety valve if an application never calls `end_text_frame()`.
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-const MAX_UNROTATED_PINS: usize = 16_384;
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-thread_local! {
-    static RAW_TEXT_CACHE: RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>> =
-        const { RefCell::new(Vec::new()) };
-    /// L1 safety: pins every `Arc<ct::Buffer>` submitted to `fill_raw` during the current frame
-    /// so LRU eviction can never drop a live `Weak<ct::Buffer>`.
-    static FRAME_PINNED_BUFFERS: RefCell<Vec<Arc<iced_graphics::text::cosmic_text::Buffer>>> =
-        const { RefCell::new(Vec::new()) };
-    /// L1 safety: retains previous frame's buffers across 1 extra frame (for damage diffing).
-    static PREV_FRAME_PINNED_BUFFERS: RefCell<Vec<Arc<iced_graphics::text::cosmic_text::Buffer>>> =
-        const { RefCell::new(Vec::new()) };
-}
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 static RAW_TEXT_SHAPE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -195,32 +174,12 @@ pub fn _reset_raw_text_shape_stats() {
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[inline]
 pub(crate) fn pin_text_buffer(buf: &Arc<iced_graphics::text::cosmic_text::Buffer>) {
-    FRAME_PINNED_BUFFERS.with(|pins| {
-        let mut guard = pins.borrow_mut();
-        if guard.last().is_some_and(|prev| Arc::ptr_eq(prev, buf)) {
-            return;
-        }
-        if guard.len() >= MAX_UNROTATED_PINS {
-            let drain_n = guard.len() / 2;
-            guard.drain(..drain_n);
-        }
-        guard.push(Arc::clone(buf));
-    });
+    crate::frame_context::FrameContext::with(|ctx| ctx.pin_text_buffer(buf));
 }
 
 /// Rotates L1 text buffer pin pools at frame end (`frame_pinned -> prev_frame_pinned`).
 pub fn end_text_frame() {
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-    {
-        FRAME_PINNED_BUFFERS.with(|cur| {
-            PREV_FRAME_PINNED_BUFFERS.with(|prev| {
-                let mut cur_g = cur.borrow_mut();
-                let mut prev_g = prev.borrow_mut();
-                std::mem::swap(&mut *prev_g, &mut *cur_g);
-                cur_g.clear();
-            });
-        });
-    }
+    crate::frame_context::FrameContext::with(crate::frame_context::FrameContext::end_frame);
 }
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -303,8 +262,8 @@ pub(super) fn shape_raw_text_buffer(
         smoothing: sm_tag,
         features_sig,
     };
-    if let Some(hit) = RAW_TEXT_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
+    if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.raw_text_cache.borrow_mut();
         let pos = cache.iter().position(|(k, _)| *k == key)?;
         let entry = cache.remove(pos);
         let out = entry.1.clone();
@@ -370,8 +329,8 @@ pub(super) fn shape_raw_text_buffer(
         align_y,
         blink_y_offset,
     };
-    RAW_TEXT_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.raw_text_cache.borrow_mut();
         if cache.len() >= MAX_RAW_TEXT_CACHE {
             cache.remove(0);
         }

@@ -2,8 +2,6 @@
 //! and standalone layout widgets ([`IssRoundedClip`], [`IssAlignSnap`], [`IssStack`],
 //! and [`IssClipRadiusHook`]).
 
-use std::cell::{Cell, RefCell};
-
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
@@ -16,17 +14,9 @@ use iss_core::{AuthoredCorners, ResolvedCorners};
 
 use crate::iss_box::{downcast_box_tree_state, read_iss_item_meta};
 
-// Active z-index paint pass for CSS stacking contexts (`isolation: isolate` vs `isolation: auto`).
-thread_local! {
-    static ACTIVE_Z_PASS: Cell<Option<i16>> = const { Cell::new(None) };
-    static ROUNDED_CLIP_STACK: RefCell<Vec<RoundedClipRect>> = const { RefCell::new(Vec::new()) };
-    static ROUNDED_SURFACE_STACK: RefCell<Vec<RoundedClipRect>> = const { RefCell::new(Vec::new()) };
-    static CHILD_CLAMP_RADIUS: Cell<Option<ResolvedCorners>> = const { Cell::new(None) };
-}
-
 #[inline]
 pub(crate) fn current_z_pass() -> Option<i16> {
-    ACTIVE_Z_PASS.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.active_z_pass.get())
 }
 
 pub(crate) struct ZPassGuard {
@@ -36,11 +26,7 @@ pub(crate) struct ZPassGuard {
 impl ZPassGuard {
     #[inline]
     pub(crate) fn set(next: Option<i16>) -> Self {
-        let prev = ACTIVE_Z_PASS.with(|cell| {
-            let old = cell.get();
-            cell.set(next);
-            old
-        });
+        let prev = crate::frame_context::FrameContext::with(|ctx| ctx.active_z_pass.replace(next));
         Self { prev }
     }
 }
@@ -48,7 +34,7 @@ impl ZPassGuard {
 impl Drop for ZPassGuard {
     #[inline]
     fn drop(&mut self) {
-        ACTIVE_Z_PASS.with(|cell| cell.set(self.prev));
+        crate::frame_context::FrameContext::with(|ctx| ctx.active_z_pass.set(self.prev));
     }
 }
 
@@ -65,7 +51,7 @@ pub(crate) struct RoundedClipGuard;
 impl RoundedClipGuard {
     #[inline]
     pub(crate) fn push(rect: RoundedClipRect) -> Self {
-        ROUNDED_CLIP_STACK.with(|stack| stack.borrow_mut().push(rect));
+        crate::frame_context::FrameContext::with(|ctx| ctx.rounded_clip_stack.borrow_mut().push(rect));
         Self
     }
 }
@@ -73,8 +59,8 @@ impl RoundedClipGuard {
 impl Drop for RoundedClipGuard {
     #[inline]
     fn drop(&mut self) {
-        ROUNDED_CLIP_STACK.with(|stack| {
-            stack.borrow_mut().pop();
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.rounded_clip_stack.borrow_mut().pop();
         });
     }
 }
@@ -87,7 +73,9 @@ pub(crate) struct RoundedSurfaceGuard;
 impl RoundedSurfaceGuard {
     #[inline]
     pub(crate) fn push(rect: RoundedClipRect) -> Self {
-        ROUNDED_SURFACE_STACK.with(|stack| stack.borrow_mut().push(rect));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.rounded_surface_stack.borrow_mut().push(rect);
+        });
         Self
     }
 }
@@ -95,20 +83,20 @@ impl RoundedSurfaceGuard {
 impl Drop for RoundedSurfaceGuard {
     #[inline]
     fn drop(&mut self) {
-        ROUNDED_SURFACE_STACK.with(|stack| {
-            stack.borrow_mut().pop();
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.rounded_surface_stack.borrow_mut().pop();
         });
     }
 }
 
 #[inline]
 pub(crate) fn has_active_rounded_clip() -> bool {
-    ROUNDED_CLIP_STACK.with(|stack| !stack.borrow().is_empty())
+    crate::frame_context::FrameContext::with(|ctx| !ctx.rounded_clip_stack.borrow().is_empty())
 }
 
 #[inline]
 pub(crate) fn current_child_clamp_radius() -> Option<ResolvedCorners> {
-    CHILD_CLAMP_RADIUS.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.child_clamp_radius.get())
 }
 
 pub(crate) struct ChildClampRadiusGuard {
@@ -128,11 +116,8 @@ impl ChildClampRadiusGuard {
         } else {
             None
         };
-        let prev = CHILD_CLAMP_RADIUS.with(|cell| {
-            let old = cell.get();
-            cell.set(next);
-            old
-        });
+        let prev =
+            crate::frame_context::FrameContext::with(|ctx| ctx.child_clamp_radius.replace(next));
         Self { prev }
     }
 }
@@ -140,7 +125,7 @@ impl ChildClampRadiusGuard {
 impl Drop for ChildClampRadiusGuard {
     #[inline]
     fn drop(&mut self) {
-        CHILD_CLAMP_RADIUS.with(|cell| cell.set(self.prev));
+        crate::frame_context::FrameContext::with(|ctx| ctx.child_clamp_radius.set(self.prev));
     }
 }
 
@@ -204,19 +189,21 @@ fn clamp_radii_against_rects(
 /// Clamps a child quad's corner radii against all enclosing `overflow-hidden` rounded ancestors
 /// so flush edge children cannot poke square corners outside a parent's rounded arc.
 pub(crate) fn clamp_radii_to_clip_stack(bounds: Rectangle, base: ResolvedCorners) -> ResolvedCorners {
-    ROUNDED_CLIP_STACK.with(|stack| clamp_radii_against_rects(&stack.borrow(), bounds, base))
+    crate::frame_context::FrameContext::with(|ctx| {
+        clamp_radii_against_rects(&ctx.rounded_clip_stack.borrow(), bounds, base)
+    })
 }
 
 /// Resolves the effective enclosing corner radii at `bounds` by combining `base` with both
-/// `ROUNDED_CLIP_STACK` (`overflow-hidden rounded-*`) and `ROUNDED_SURFACE_STACK` (`rounded-*`).
+/// `rounded_clip_stack` (`overflow-hidden rounded-*`) and `rounded_surface_stack` (`rounded-*`).
 pub(crate) fn effective_rounded_corners_for_bounds(
     bounds: Rectangle,
     base: ResolvedCorners,
 ) -> ResolvedCorners {
-    let from_clip =
-        ROUNDED_CLIP_STACK.with(|stack| clamp_radii_against_rects(&stack.borrow(), bounds, base));
-    ROUNDED_SURFACE_STACK
-        .with(|stack| clamp_radii_against_rects(&stack.borrow(), bounds, from_clip))
+    crate::frame_context::FrameContext::with(|ctx| {
+        let from_clip = clamp_radii_against_rects(&ctx.rounded_clip_stack.borrow(), bounds, base);
+        clamp_radii_against_rects(&ctx.rounded_surface_stack.borrow(), bounds, from_clip)
+    })
 }
 
 /// Tree metadata for stacking context containers (`IssStack`).

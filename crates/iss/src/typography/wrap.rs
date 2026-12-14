@@ -1,7 +1,5 @@
 //! Paragraph measurement, word/character wrapping, ellipsis truncation, and unified cosmic-text spans.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 
 use iced::advanced::text::{self as adv_text, Paragraph};
 use iced::alignment;
@@ -16,12 +14,7 @@ use super::extended::{PlacedSpan, SpanExtra};
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use super::shaper::shape_raw_text_buffer;
 
-type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32);
-
-thread_local! {
-    static MEASURE_WIDTH_CACHE: RefCell<HashMap<u64, MeasureWidthEntry>> =
-        RefCell::new(HashMap::new());
-}
+pub(crate) type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32);
 
 #[inline]
 fn hash_measure_key(
@@ -123,8 +116,8 @@ pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
         adv_text::LineHeight::Absolute(px) => (1u8, px.0.to_bits()),
     };
     let h = hash_measure_key(p_name, font, size_bits, lh_tag, lh_bits, s);
-    if let Some(hit) = MEASURE_WIDTH_CACHE.with(|c| {
-        let map = c.borrow();
+    if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+        let map = ctx.measure_width_cache.borrow();
         map.get(&h).and_then(|e| {
             if e.0 == p_name
                 && e.1 == font
@@ -142,8 +135,8 @@ pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
         return hit;
     }
     let (w, _) = measure_str_plain::<P>(s, font, size, line_height);
-    MEASURE_WIDTH_CACHE.with(|c| {
-        let mut map = c.borrow_mut();
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut map = ctx.measure_width_cache.borrow_mut();
         if map.len() >= 2048 {
             map.clear();
         }

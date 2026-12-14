@@ -17,7 +17,7 @@ mod draw;
 mod layout;
 mod widget;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -3395,11 +3395,6 @@ const FOCUS_BIT_DIRECT_VISIBLE: u8 = 1 << 2;
 const FOCUS_BIT_DESCENDANT_FOCUSED: u8 = 1 << 3;
 const FOCUS_BIT_HAS_DESCENDANT_REPORT: u8 = 1 << 4;
 
-thread_local! {
-    static FOCUS_REPORT_SLOT: Cell<u8> = const { Cell::new(0) };
-    static IN_FOCUS_PROBE: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Reports live focus state from a custom focusable widget during `Widget::update` or
 /// `Widget::operate` so an enclosing [`IssBox`] or [`crate::IssSurface`] activates `focus:*`,
 /// `focus-visible:*`, and ancestor `focus-within:*` automatically.
@@ -3417,7 +3412,8 @@ pub fn report_focused(focused: bool) {
 /// (`focused = true, focus_visible = true`).
 #[inline]
 pub fn report_focus_visible(focused: bool, focus_visible: bool) {
-    FOCUS_REPORT_SLOT.with(|slot| {
+    crate::frame_context::FrameContext::with(|ctx| {
+        let slot = &ctx.focus_report_slot;
         let mut bits =
             slot.get() & (FOCUS_BIT_DESCENDANT_FOCUSED | FOCUS_BIT_HAS_DESCENDANT_REPORT);
         bits |= FOCUS_BIT_HAS_DIRECT;
@@ -3449,11 +3445,7 @@ pub(crate) struct FocusReportGuard {
 impl FocusReportGuard {
     #[inline]
     pub(crate) fn enter() -> Self {
-        let prev = FOCUS_REPORT_SLOT.with(|s| {
-            let p = s.get();
-            s.set(0);
-            p
-        });
+        let prev = crate::frame_context::FrameContext::with(|ctx| ctx.focus_report_slot.replace(0));
         Self {
             prev,
             finished: false,
@@ -3463,7 +3455,8 @@ impl FocusReportGuard {
     #[inline]
     pub(crate) fn finish(mut self) -> FocusReport {
         self.finished = true;
-        let cur = FOCUS_REPORT_SLOT.with(|s| {
+        let cur = crate::frame_context::FrameContext::with(|ctx| {
+            let s = &ctx.focus_report_slot;
             let c = s.get();
             let mut next_parent = self.prev;
             if (c & (FOCUS_BIT_HAS_DIRECT | FOCUS_BIT_HAS_DESCENDANT_REPORT)) != 0 {
@@ -3487,7 +3480,8 @@ impl FocusReportGuard {
     /// Marks the currently active parent focus-report slot as having a focused descendant.
     #[inline]
     pub(crate) fn propagate_descendant_focused() {
-        FOCUS_REPORT_SLOT.with(|s| {
+        crate::frame_context::FrameContext::with(|ctx| {
+            let s = &ctx.focus_report_slot;
             s.set(s.get() | FOCUS_BIT_DESCENDANT_FOCUSED | FOCUS_BIT_HAS_DESCENDANT_REPORT);
         });
     }
@@ -3497,14 +3491,14 @@ impl Drop for FocusReportGuard {
     #[inline]
     fn drop(&mut self) {
         if !self.finished {
-            FOCUS_REPORT_SLOT.with(|s| s.set(self.prev));
+            crate::frame_context::FrameContext::with(|ctx| ctx.focus_report_slot.set(self.prev));
         }
     }
 }
 
 #[inline]
 pub(crate) fn in_focus_probe() -> bool {
-    IN_FOCUS_PROBE.with(Cell::get)
+    crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.get())
 }
 
 #[inline]
@@ -3566,14 +3560,10 @@ where
     impl Drop for ProbeGuard {
         #[inline]
         fn drop(&mut self) {
-            IN_FOCUS_PROBE.with(|c| c.set(self.0));
+            crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.set(self.0));
         }
     }
-    let prev = IN_FOCUS_PROBE.with(|c| {
-        let p = c.get();
-        c.set(true);
-        p
-    });
+    let prev = crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.replace(true));
     let _g = ProbeGuard(prev);
     let mut probe = FocusProbe {
         depth: 0,

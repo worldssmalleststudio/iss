@@ -2,7 +2,7 @@
 
 mod container;
 mod layout_builders;
-mod text_and_controls;
+pub(crate) mod text_and_controls;
 mod tw_ext;
 mod tw_ext_more;
 

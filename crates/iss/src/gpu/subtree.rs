@@ -12,7 +12,6 @@
 //!   `wgpu::Device` mid-process), falls back transparently to `screenshot()` / one-shot readback
 //!   without ever panicking.
 
-use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::ThreadId;
@@ -1057,18 +1056,22 @@ impl GpuDeviceContext {
 struct FallbackCaptureScope(bool);
 impl FallbackCaptureScope {
     fn enter() -> Self {
-        let prev = IN_FALLBACK_CAPTURE.with(|c| c.replace(true));
+        let prev = crate::frame_context::FrameContext::with(|ctx| {
+            ctx.backend.wgpu.in_fallback_capture.replace(true)
+        });
         Self(prev)
     }
 }
 impl Drop for FallbackCaptureScope {
     fn drop(&mut self) {
-        IN_FALLBACK_CAPTURE.with(|c| c.set(self.0));
+        crate::frame_context::FrameContext::with(|ctx| {
+            ctx.backend.wgpu.in_fallback_capture.set(self.0);
+        });
     }
 }
 
 #[derive(Clone, Default)]
-struct ActiveGpuScope {
+pub(crate) struct ActiveGpuScope {
     ctx: Option<Weak<GpuDeviceContext>>,
     explicit_scope: bool,
     in_offscreen_present: bool,
@@ -1086,8 +1089,8 @@ impl ActiveGpuScopeGuard {
     #[inline]
     pub fn enter(ctx: Option<Arc<GpuDeviceContext>>) -> Self {
         let weak = ctx.as_ref().map(Arc::downgrade);
-        let prev = ACTIVE_GPU_SCOPE.with(|cell| {
-            let mut slot = cell.borrow_mut();
+        let prev = crate::frame_context::FrameContext::with(|fc| {
+            let mut slot = fc.backend.wgpu.active_gpu_scope.borrow_mut();
             std::mem::replace(
                 &mut *slot,
                 ActiveGpuScope {
@@ -1111,8 +1114,8 @@ impl ActiveGpuScopeGuard {
     #[inline]
     fn enter_offscreen_present(ctx: Arc<GpuDeviceContext>) -> Self {
         let weak = Arc::downgrade(&ctx);
-        let prev = ACTIVE_GPU_SCOPE.with(|cell| {
-            let mut slot = cell.borrow_mut();
+        let prev = crate::frame_context::FrameContext::with(|fc| {
+            let mut slot = fc.backend.wgpu.active_gpu_scope.borrow_mut();
             std::mem::replace(
                 &mut *slot,
                 ActiveGpuScope {
@@ -1130,9 +1133,10 @@ impl Drop for ActiveGpuScopeGuard {
     #[inline]
     fn drop(&mut self) {
         let prev = std::mem::take(&mut self.prev);
-        let replaced = ACTIVE_GPU_SCOPE
-            .try_with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
-            .ok();
+        let replaced = crate::frame_context::FrameContext::try_with(|fc| {
+            std::mem::replace(&mut *fc.backend.wgpu.active_gpu_scope.borrow_mut(), prev)
+        })
+        .ok();
         drop(replaced);
     }
 }
@@ -1140,17 +1144,16 @@ impl Drop for ActiveGpuScopeGuard {
 #[inline]
 fn set_thread_active_gpu_context(ctx: Option<Arc<GpuDeviceContext>>) {
     let mut weak = ctx.as_ref().map(Arc::downgrade);
-    let prev = ACTIVE_GPU_SCOPE
-        .try_with(|cell| {
-            let mut slot = cell.borrow_mut();
-            if !slot.explicit_scope {
-                std::mem::replace(&mut slot.ctx, weak.take())
-            } else {
-                None
-            }
-        })
-        .ok()
-        .flatten();
+    let prev = crate::frame_context::FrameContext::try_with(|fc| {
+        let mut slot = fc.backend.wgpu.active_gpu_scope.borrow_mut();
+        if !slot.explicit_scope {
+            std::mem::replace(&mut slot.ctx, weak.take())
+        } else {
+            None
+        }
+    })
+    .ok()
+    .flatten();
     drop(weak);
     drop(prev);
 }
@@ -1159,8 +1162,8 @@ fn set_thread_active_gpu_context(ctx: Option<Arc<GpuDeviceContext>>) {
 /// across threads or guessing across multiple concurrent live engines on the same thread.
 #[inline]
 pub fn current_active_gpu_context() -> Option<Arc<GpuDeviceContext>> {
-    let (explicit_scope, upgraded, stale) = ACTIVE_GPU_SCOPE.with(|cell| {
-        let mut slot = cell.borrow_mut();
+    let (explicit_scope, upgraded, stale) = crate::frame_context::FrameContext::with(|fc| {
+        let mut slot = fc.backend.wgpu.active_gpu_scope.borrow_mut();
         let upgraded = slot.ctx.as_ref().and_then(Weak::upgrade);
         let is_live = upgraded.as_ref().is_some_and(|c| c.is_alive());
         let stale = if slot.ctx.is_some() && !is_live {
@@ -1206,9 +1209,16 @@ fn lookup_gpu_device_context_by_epoch(epoch: u64) -> Option<Arc<GpuDeviceContext
     if epoch == 0 {
         return None;
     }
-    if let Some(ctx) = ACTIVE_GPU_SCOPE
-        .with(|cell| cell.borrow().ctx.as_ref().and_then(Weak::upgrade))
-        .filter(|c| c.epoch == epoch && c.is_alive())
+    if let Some(ctx) = crate::frame_context::FrameContext::with(|fc| {
+        fc.backend
+            .wgpu
+            .active_gpu_scope
+            .borrow()
+            .ctx
+            .as_ref()
+            .and_then(Weak::upgrade)
+    })
+    .filter(|c| c.epoch == epoch && c.is_alive())
     {
         return Some(ctx);
     }
@@ -1295,11 +1305,11 @@ pub(super) fn get_or_register_live_gpu_device(
     format: wgpu::TextureFormat,
     make_layout: impl FnOnce() -> wgpu::BindGroupLayout,
 ) -> (RegisteredGpuContext, wgpu::BindGroupLayout) {
-    if IN_FALLBACK_CAPTURE.with(Cell::get) {
+    if crate::frame_context::FrameContext::with(|fc| fc.backend.wgpu.in_fallback_capture.get()) {
         return (RegisteredGpuContext::None, make_layout());
     }
-    let nested_ctx = ACTIVE_GPU_SCOPE.with(|cell| {
-        let s = cell.borrow();
+    let nested_ctx = crate::frame_context::FrameContext::with(|fc| {
+        let s = fc.backend.wgpu.active_gpu_scope.borrow();
         if s.in_offscreen_present {
             s.ctx.as_ref().and_then(Weak::upgrade)
         } else {
@@ -1374,18 +1384,17 @@ pub(super) fn release_live_gpu_device(ctx: &Arc<GpuDeviceContext>) {
             .position(|(_, c)| Arc::ptr_eq(c, ctx) || c.epoch == ctx.epoch)
             .map(|pos| reg.remove(pos))
     };
-    let (cleared, upgraded) = ACTIVE_GPU_SCOPE
-        .try_with(|cell| {
-            let mut slot = cell.borrow_mut();
-            let upgraded = slot.ctx.as_ref().and_then(Weak::upgrade);
-            let should_clear = match &upgraded {
-                Some(c) => c.epoch == ctx.epoch,
-                None => slot.ctx.is_some(),
-            };
-            let cleared = if should_clear { slot.ctx.take() } else { None };
-            (cleared, upgraded)
-        })
-        .unwrap_or((None, None));
+    let (cleared, upgraded) = crate::frame_context::FrameContext::try_with(|fc| {
+        let mut slot = fc.backend.wgpu.active_gpu_scope.borrow_mut();
+        let upgraded = slot.ctx.as_ref().and_then(Weak::upgrade);
+        let should_clear = match &upgraded {
+            Some(c) => c.epoch == ctx.epoch,
+            None => slot.ctx.is_some(),
+        };
+        let cleared = if should_clear { slot.ctx.take() } else { None };
+        (cleared, upgraded)
+    })
+    .unwrap_or((None, None));
     drop(cleared);
     drop(upgraded);
     ctx.invalidate();
@@ -1398,7 +1407,9 @@ pub(super) fn ensure_live_gpu_device_active(ctx: Option<&Arc<GpuDeviceContext>>)
     let Some(ctx) = ctx else {
         return 0;
     };
-    if !ctx.is_alive() || IN_FALLBACK_CAPTURE.with(Cell::get) {
+    if !ctx.is_alive()
+        || crate::frame_context::FrameContext::with(|fc| fc.backend.wgpu.in_fallback_capture.get())
+    {
         return 0;
     }
     set_thread_active_gpu_context(Some(Arc::clone(ctx)));
@@ -1518,7 +1529,9 @@ pub struct CaptureCacheKeyGuard {
 impl CaptureCacheKeyGuard {
     #[inline]
     pub fn enter(key: Option<u64>) -> Self {
-        let prev = PENDING_CAPTURE_CACHE_KEY.with(|c| c.replace(key));
+        let prev = crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.pending_capture_cache_key.replace(key)
+        });
         Self { prev }
     }
 }
@@ -1526,13 +1539,15 @@ impl CaptureCacheKeyGuard {
 impl Drop for CaptureCacheKeyGuard {
     #[inline]
     fn drop(&mut self) {
-        PENDING_CAPTURE_CACHE_KEY.with(|c| c.set(self.prev));
+        crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.pending_capture_cache_key.set(self.prev);
+        });
     }
 }
 
 #[inline]
 fn take_pending_cache_key() -> Option<u64> {
-    PENDING_CAPTURE_CACHE_KEY.with(Cell::take)
+    crate::frame_context::FrameContext::with(|fc| fc.backend.wgpu.pending_capture_cache_key.take())
 }
 
 #[inline]
@@ -1626,7 +1641,9 @@ pub struct FrameZeroHandshakeGuard(bool);
 impl FrameZeroHandshakeGuard {
     #[inline]
     pub fn enter(active: bool) -> Self {
-        let prev = IN_FRAME0_HANDSHAKE.with(|c| c.replace(active));
+        let prev = crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.in_frame0_handshake.replace(active)
+        });
         Self(prev)
     }
 }
@@ -1634,7 +1651,9 @@ impl FrameZeroHandshakeGuard {
 impl Drop for FrameZeroHandshakeGuard {
     #[inline]
     fn drop(&mut self) {
-        IN_FRAME0_HANDSHAKE.with(|c| c.set(self.0));
+        crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.in_frame0_handshake.set(self.0);
+        });
     }
 }
 
@@ -1648,8 +1667,12 @@ pub struct BackdropPreGlassKeyGuard {
 impl BackdropPreGlassKeyGuard {
     #[inline]
     pub fn enter(pre_glass_key: Option<u64>, single_pass: bool) -> Self {
-        let prev =
-            PENDING_BACKDROP_PRE_GLASS_HINT.with(|c| c.replace(Some((pre_glass_key, single_pass))));
+        let prev = crate::frame_context::FrameContext::with(|fc| {
+            fc.backend
+                .wgpu
+                .pending_backdrop_pre_glass_hint
+                .replace(Some((pre_glass_key, single_pass)))
+        });
         Self { prev }
     }
 }
@@ -1657,22 +1680,30 @@ impl BackdropPreGlassKeyGuard {
 impl Drop for BackdropPreGlassKeyGuard {
     #[inline]
     fn drop(&mut self) {
-        PENDING_BACKDROP_PRE_GLASS_HINT.with(|c| c.set(self.prev));
+        crate::frame_context::FrameContext::with(|fc| {
+            fc.backend
+                .wgpu
+                .pending_backdrop_pre_glass_hint
+                .set(self.prev);
+        });
     }
 }
 
 #[inline]
 fn take_pending_pre_glass_hint() -> (Option<u64>, bool) {
-    PENDING_BACKDROP_PRE_GLASS_HINT
-        .with(Cell::take)
-        .unwrap_or((None, false))
+    crate::frame_context::FrameContext::with(|fc| {
+        fc.backend.wgpu.pending_backdrop_pre_glass_hint.take()
+    })
+    .unwrap_or((None, false))
 }
 
 /// Records the active base-scene signature for persistent `OVERLAY_GPU_BACKDROP_CACHE` reuse
 /// across unchanged warm modal frames.
 #[inline]
 pub fn set_overlay_base_scene_sig(sig: u64) {
-    CURRENT_OVERLAY_BASE_SIG.with(|c| c.set(sig));
+    crate::frame_context::FrameContext::with(|fc| {
+        fc.backend.wgpu.current_overlay_base_sig.set(sig);
+    });
 }
 
 // Process-global GPU device registry and Frame 0 CPU fallback pools (`OnceLock<Mutex<...>>`) so
@@ -1751,23 +1782,6 @@ fn fallback_overlay_backdrop_cache() -> &'static Mutex<Option<(u64, GpuBackdropS
     FALLBACK_OVERLAY_BACKDROP_CACHE.get_or_init(|| Mutex::new(None))
 }
 
-thread_local! {
-    static IN_FALLBACK_CAPTURE: Cell<bool> = const { Cell::new(false) };
-    static ACTIVE_GPU_SCOPE: RefCell<ActiveGpuScope> = const {
-        RefCell::new(ActiveGpuScope {
-            ctx: None,
-            explicit_scope: false,
-            in_offscreen_present: false,
-        })
-    };
-    static OFFSCREEN_CAPTURE_DEPTH: Cell<u32> = const { Cell::new(0) };
-    static IN_FRAME0_HANDSHAKE: Cell<bool> = const { Cell::new(false) };
-    static PENDING_CAPTURE_CACHE_KEY: Cell<Option<u64>> = const { Cell::new(None) };
-    static PENDING_BACKDROP_PRE_GLASS_HINT: Cell<Option<(Option<u64>, bool)>> = const { Cell::new(None) };
-    static GPU_BACKDROP_STACK: RefCell<Vec<GpuBackdropFrame>> = const { RefCell::new(Vec::new()) };
-    static CURRENT_OVERLAY_BASE_SIG: Cell<u64> = const { Cell::new(0) };
-}
-
 /// Active GPU backdrop capture frame for `mix-blend-mode` (G4) and `backdrop-filter` (G5).
 #[derive(Clone)]
 pub struct GpuBackdropSnapshot {
@@ -1782,7 +1796,7 @@ pub struct GpuBackdropSnapshot {
     pub is_srgb: bool,
 }
 
-struct GpuBackdropFrame {
+pub(crate) struct GpuBackdropFrame {
     origin_x: f32,
     origin_y: f32,
     log_w: f32,
@@ -1814,8 +1828,8 @@ pub struct GpuBackdropClipGuard {
 impl GpuBackdropClipGuard {
     #[inline]
     pub fn push(clip: Rectangle) -> Self {
-        let pushed = GPU_BACKDROP_STACK.with(|s| {
-            if let Some(top) = s.borrow_mut().last_mut() {
+        let pushed = crate::frame_context::FrameContext::with(|fc| {
+            if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                 top.active_clips.push(clip);
                 true
             } else {
@@ -1830,8 +1844,8 @@ impl Drop for GpuBackdropClipGuard {
     #[inline]
     fn drop(&mut self) {
         if self.pushed {
-            GPU_BACKDROP_STACK.with(|s| {
-                if let Some(top) = s.borrow_mut().last_mut() {
+            crate::frame_context::FrameContext::with(|fc| {
+                if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                     let _ = top.active_clips.pop();
                 }
             });
@@ -1900,7 +1914,7 @@ impl SubRendererGuard {
                 is_srgb,
             });
         }
-        if IN_FRAME0_HANDSHAKE.with(Cell::get) {
+        if crate::frame_context::FrameContext::with(|fc| fc.backend.wgpu.in_frame0_handshake.get()) {
             return None;
         }
         let renderer = FallbackSubtreeRendererPool::acquire_from_global(font, size)?;
@@ -2191,13 +2205,19 @@ impl GpuSubtreeCapture {
         struct OffscreenCaptureDepthGuard;
         impl OffscreenCaptureDepthGuard {
             fn enter() -> Self {
-                OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
+                crate::frame_context::FrameContext::with(|fc| {
+                    let d = &fc.backend.wgpu.offscreen_capture_depth;
+                    d.set(d.get().saturating_add(1));
+                });
                 Self
             }
         }
         impl Drop for OffscreenCaptureDepthGuard {
             fn drop(&mut self) {
-                OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+                crate::frame_context::FrameContext::with(|fc| {
+                    let d = &fc.backend.wgpu.offscreen_capture_depth;
+                    d.set(d.get().saturating_sub(1));
+                });
             }
         }
 
@@ -2245,7 +2265,7 @@ impl GpuSubtreeCapture {
 /// Returns `true` when a GPU backdrop capture group is active on the current thread.
 #[inline]
 pub fn has_active_gpu_backdrop() -> bool {
-    GPU_BACKDROP_STACK.with(|s| !s.borrow().is_empty())
+    crate::frame_context::FrameContext::with(|fc| !fc.backend.wgpu.gpu_backdrop_stack.borrow().is_empty())
 }
 
 /// Flushes the currently accumulated GPU backdrop group into a cached GPU texture (or CPU fallback
@@ -2264,8 +2284,8 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
     let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
         return false;
     };
-    let meta = GPU_BACKDROP_STACK.with(|s| {
-        s.borrow().last().map(|f| {
+    let meta = crate::frame_context::FrameContext::with(|fc| {
+        fc.backend.wgpu.gpu_backdrop_stack.borrow().last().map(|f| {
             (
                 f.origin_x,
                 f.origin_y,
@@ -2384,21 +2404,26 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
     if single_pass
         && uses_live_gpu
         && !full_cover
-        && OFFSCREEN_CAPTURE_DEPTH.with(Cell::get) == 0
+        && crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.offscreen_capture_depth.get() == 0
+        })
     {
         // Promote directly back to `main_renderer`! Blit the rounded-clipped backdrop onto
         // `main_renderer`, then re-push `active_clips` so `draw_backdrop_filter` and foreground
         // text draw directly onto `main_renderer` with ZERO 2nd offscreen `present()`!
-        let main_r = GPU_BACKDROP_STACK.with(|s| {
-            s.borrow_mut()
+        let main_r = crate::frame_context::FrameContext::with(|fc| {
+            fc.backend
+                .wgpu
+                .gpu_backdrop_stack
+                .borrow_mut()
                 .last_mut()
                 .and_then(|top| top.stashed_renderer.take())
         });
         if let Some(main_r) = main_r {
             let clips = suspended.disarm();
             let group_r = std::mem::replace(wgpu_r, main_r);
-            GPU_BACKDROP_STACK.with(|s| {
-                if let Some(top) = s.borrow_mut().last_mut() {
+            crate::frame_context::FrameContext::with(|fc| {
+                if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                     top.stashed_renderer = Some(group_r);
                     top.promoted_to_main = true;
                     top.flushed = Some(flushed.clone());
@@ -2440,8 +2465,8 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
     }
     // `suspended` drops here and restores `Transformation::translate(-ox, -oy)` + every clip layer.
     drop(suspended);
-    GPU_BACKDROP_STACK.with(|s| {
-        if let Some(top) = s.borrow_mut().last_mut() {
+    crate::frame_context::FrameContext::with(|fc| {
+        if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
             top.flushed = Some(flushed);
         }
     });
@@ -2450,8 +2475,8 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
 
 /// Returns the latest flushed GPU backdrop snapshot if a GPU backdrop group is active.
 pub fn current_gpu_backdrop_snapshot() -> Option<GpuBackdropSnapshot> {
-    GPU_BACKDROP_STACK.with(|s| {
-        let stack = s.borrow();
+    crate::frame_context::FrameContext::with(|fc| {
+        let stack = fc.backend.wgpu.gpu_backdrop_stack.borrow();
         let top = stack.last()?;
         let pixels = top.flushed.clone()?;
         Some(GpuBackdropSnapshot {
@@ -2519,7 +2544,8 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
     if !req_w.is_finite() || !req_h.is_finite() {
         return None;
     }
-    let base_sig = CURRENT_OVERLAY_BASE_SIG.with(Cell::get);
+    let base_sig =
+        crate::frame_context::FrameContext::with(|fc| fc.backend.wgpu.current_overlay_base_sig.get());
     let confirmed_epoch = crate::effects::current_overlay_confirmed_device_epoch();
     let confirmed_ctx = lookup_gpu_device_context_by_epoch(confirmed_epoch);
     if let Some(ref ctx) = confirmed_ctx {
@@ -2846,7 +2872,11 @@ where
             if self.finished {
                 return;
             }
-            let popped = GPU_BACKDROP_STACK.with(|s| s.borrow_mut().pop());
+            let popped = crate::frame_context::FrameContext::try_with(|fc| {
+                fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().pop()
+            })
+            .ok()
+            .flatten();
             if let Some(frame) = popped {
                 if self.use_single_pass {
                     // If `flush_active_gpu_backdrop` did NOT promote yet (e.g. panic or no glass),
@@ -2875,7 +2905,11 @@ where
     impl<R: 'static> BackdropGuard<'_, R> {
         fn finish(mut self) -> bool {
             self.finished = true;
-            let popped = GPU_BACKDROP_STACK.with(|s| s.borrow_mut().pop());
+            let popped = crate::frame_context::FrameContext::try_with(|fc| {
+                fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().pop()
+            })
+            .ok()
+            .flatten();
             if self.use_single_pass {
                 if let Some(mut frame) = popped {
                     if frame.promoted_to_main {
@@ -2914,8 +2948,8 @@ where
         (None, Some(main_saved))
     };
 
-    GPU_BACKDROP_STACK.with(|s| {
-        s.borrow_mut().push(GpuBackdropFrame {
+    crate::frame_context::FrameContext::with(|fc| {
+        fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().push(GpuBackdropFrame {
             origin_x: ox,
             origin_y: oy,
             log_w,
@@ -3009,8 +3043,8 @@ where
     if downcast_wgpu_mut(renderer).is_none() {
         return false;
     }
-    let meta = GPU_BACKDROP_STACK.with(|s| {
-        s.borrow().last().map(|f| {
+    let meta = crate::frame_context::FrameContext::with(|fc| {
+        fc.backend.wgpu.gpu_backdrop_stack.borrow().last().map(|f| {
             (
                 f.origin_x,
                 f.origin_y,
@@ -3182,8 +3216,8 @@ where
             wgpu_r.start_layer(clip);
         }
     }
-    GPU_BACKDROP_STACK.with(|s| {
-        if let Some(top) = s.borrow_mut().last_mut() {
+    crate::frame_context::FrameContext::with(|fc| {
+        if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
             top.flushed = None;
         }
     });
