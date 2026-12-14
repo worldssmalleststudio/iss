@@ -24,6 +24,8 @@ default = ["wgpu", "tiny-skia"]
 wgpu = ["iced/wgpu", "dep:iced_wgpu", "dep:iced_graphics"]
 tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:tiny-skia"]
 web-colors = ["iced/web-colors", "iced_wgpu?/web-colors", "iced_graphics?/web-colors"]
+tw-lint-warn = ["iss-macros/tw-lint-warn"]
+tw-lint-deny = ["iss-macros/tw-lint-deny"]
 
 [dependencies]
 iss-core = { version = "0.2.0", path = "../iss-core" }

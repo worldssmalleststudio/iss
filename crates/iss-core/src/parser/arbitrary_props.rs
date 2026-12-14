@@ -14,9 +14,140 @@ use crate::token::TokenRef;
 use crate::values::{
     ContainerNameSpec, LengthExpr, OffsetExpr, SizeExpr,
 };
+use super::helpers::levenshtein_bounded;
 use super::spec_ast::*;
 use super::typography::decode_tailwind_arbitrary_str;
 use super::{ParseError, StyleSink};
+
+const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
+    "accent-color",
+    "animation",
+    "backdrop-filter",
+    "background",
+    "background-color",
+    "background-image",
+    "border-color",
+    "border-radius",
+    "box-shadow",
+    "caret-color",
+    "clip-path",
+    "color",
+    "color-scheme",
+    "container-name",
+    "container-type",
+    "cursor",
+    "filter",
+    "flex-grow",
+    "flex-shrink",
+    "font-feature-settings",
+    "gap",
+    "grid-template-columns",
+    "grid-template-rows",
+    "height",
+    "margin",
+    "mask",
+    "mask-image",
+    "max-height",
+    "max-width",
+    "min-height",
+    "min-width",
+    "opacity",
+    "padding",
+    "pointer-events",
+    "scrollbar-color",
+    "scrollbar-gutter",
+    "scrollbar-width",
+    "transform",
+    "transform-origin",
+    "transition-delay",
+    "transition-duration",
+    "transition-property",
+    "transition-timing-function",
+    "user-select",
+    "visibility",
+    "width",
+    "will-change",
+    "z-index",
+];
+
+fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
+    match prop {
+        "display" => Some("use Tailwind display utilities like 'flex', 'grid', 'block', 'inline-flex', or 'hidden'"),
+        "flex-direction" => Some("use 'flex-row', 'flex-col', 'flex-row-reverse', or 'flex-col-reverse'"),
+        "flex-wrap" => Some("use 'flex-wrap', 'flex-nowrap', or 'flex-wrap-reverse'"),
+        "justify-content" => Some("use 'justify-start', 'justify-center', 'justify-between', or 'justify-end'"),
+        "align-items" => Some("use 'items-start', 'items-center', 'items-end', or 'items-stretch'"),
+        "position" => Some("use 'relative', 'absolute', 'fixed', 'sticky', or 'static'"),
+        "overflow" | "overflow-x" | "overflow-y" => {
+            Some("use 'overflow-hidden', 'overflow-clip', 'overflow-auto', or 'overflow-scroll'")
+        }
+        "font-size" => Some("use 'text-sm', 'text-base', or arbitrary 'text-[14px]'"),
+        "font-weight" => Some("use 'font-medium', 'font-semibold', 'font-bold', or 'font-[600]'"),
+        "font-family" => Some("use 'font-sans', 'font-mono', or arbitrary 'font-[Inter]'"),
+        "line-height" => Some("use 'leading-none', 'leading-normal', or arbitrary 'leading-[1.5]'"),
+        "letter-spacing" => Some("use 'tracking-tight', 'tracking-wider', or arbitrary 'tracking-[0.04em]'"),
+        "text-align" => Some("use 'text-left', 'text-center', 'text-right', or 'text-justify'"),
+        "border-width" => Some("use 'border', 'border-2', or arbitrary 'border-[1.5px]'"),
+        "border-style" => Some("use 'border-solid', 'border-dashed', 'border-dotted', or 'border-none'"),
+        "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
+            Some("use side padding utilities 'pt-[...]', 'pr-[...]', 'pb-[...]', or 'pl-[...]'")
+        }
+        "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
+            Some("use side margin utilities 'mt-[...]', 'mr-[...]', 'mb-[...]', or 'ml-[...]'")
+        }
+        "top" | "right" | "bottom" | "left" => {
+            Some("use inset utilities 'top-[...]', 'right-[...]', 'bottom-[...]', or 'left-[...]'")
+        }
+        "mix-blend-mode" => Some("use 'mix-blend-multiply', 'mix-blend-screen', 'mix-blend-difference', etc."),
+        "outline-color" | "outline-width" | "outline-offset" => {
+            Some("use 'outline-[...]' or 'outline-offset-[...]'")
+        }
+        "text-shadow" => Some("use 'text-shadow-sm', 'text-shadow-md', or 'text-shadow-[...]'"),
+        _ => None,
+    }
+}
+
+fn unknown_arbitrary_prop_error(raw_token: &str, prop: &str, raw_val: &str) -> ParseError {
+    let max_d = if prop.len() <= 4 { 1 } else { 2 };
+    let mut best: Option<(&str, usize)> = None;
+    for &cand in SUPPORTED_ARBITRARY_PROPS {
+        if let Some(d) = levenshtein_bounded(prop, cand, max_d) {
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((cand, d));
+            }
+        }
+    }
+    if let Some((cand, _)) = best {
+        return ParseError::invalid(
+            raw_token,
+            &format!("unknown CSS property '{prop}' (did you mean '[{cand}:{raw_val}]'?)"),
+        );
+    }
+    if let Some(util_hint) = suggest_utility_for_css_prop(prop) {
+        return ParseError::invalid(
+            raw_token,
+            &format!("unsupported arbitrary CSS property '{prop}' (hint: {util_hint})"),
+        );
+    }
+    ParseError::invalid(
+        raw_token,
+        &format!(
+            "unregistered CSS property '{prop}' (hint: declare a custom property with '[--{prop}:{raw_val}]' or use a schema-registered property like clip-path, backdrop-filter, filter, background-image, mask-image, transform, box-shadow)"
+        ),
+    )
+}
+
+fn invalid_arbitrary_val_error(
+    raw_token: &str,
+    prop: &str,
+    val: &str,
+    expected: &str,
+) -> ParseError {
+    ParseError::invalid(
+        raw_token,
+        &format!("invalid value '{val}' for CSS property '{prop}' (hint: expected {expected})"),
+    )
+}
 
 fn split_top_level_prop_colon(s: &str) -> Option<(&str, &str)> {
     let mut depth = 0i32;
@@ -99,11 +230,19 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             "auto" => sink.push_base(PropValue::ScrollbarWidth(ScrollbarWidth::Auto)),
             "thin" => sink.push_base(PropValue::ScrollbarWidth(ScrollbarWidth::Thin)),
             "none" => sink.push_base(PropValue::ScrollbarWidth(ScrollbarWidth::None)),
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'thin', or 'none'",
+                ));
+            }
         },
         "scrollbar-color" => {
-            let spec = parse_scrollbar_colors_spec(val)
-                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            let spec = parse_scrollbar_colors_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "'auto' or '<thumb> <track>' colors")
+            })?;
             sink.push_base(PropValue::ScrollbarColor(spec));
         }
         "scrollbar-gutter" => match val {
@@ -112,44 +251,74 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             "stable both-edges" => {
                 sink.push_base(PropValue::ScrollbarGutter(ScrollbarGutter::StableBothEdges))
             }
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'stable', or 'stable both-edges'",
+                ));
+            }
         },
         "color" => {
-            let expr =
-                parse_css_color_expr(val, None).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let expr = parse_css_color_expr(val, None).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a valid CSS color or var(--token)")
+            })?;
             sink.push_base(PropValue::Color(expr));
         }
         "background-color" => {
-            let expr =
-                parse_css_color_expr(val, None).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let expr = parse_css_color_expr(val, None).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a valid CSS color or var(--token)")
+            })?;
             sink.push_base(PropValue::BackgroundColor(expr));
         }
         "background-image" | "background" => {
             if let Some(expr) = parse_css_color_expr(val, None) {
                 sink.push_base(PropValue::BackgroundColor(expr));
             } else {
-                let decl = parse_bg_image_decl_str(val)
-                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                let decl = parse_bg_image_decl_str(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'none', a CSS gradient (linear/radial/conic/repeating-*), or url(...)",
+                    )
+                })?;
                 sink.set_bg_image_decl(decl);
             }
         }
         "mask-image" | "mask" => {
-            let decl = parse_mask_image_decl_str(val)
-                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            let decl = parse_mask_image_decl_str(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', a CSS gradient, or url(...)",
+                )
+            })?;
             sink.set_mask_image_decl(decl);
         }
         "clip-path" => {
-            let shape =
-                parse_clip_shape_spec(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let shape = parse_clip_shape_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', inset(...), circle(...), ellipse(...), polygon(...), or path(...)",
+                )
+            })?;
             sink.set_clip_path(shape);
         }
         "border-color" => {
-            let expr =
-                parse_css_color_expr(val, None).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let expr = parse_css_color_expr(val, None).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a valid CSS color or var(--token)")
+            })?;
             sink.set_border_color_expr_sides(0b1111, expr);
         }
         "border-radius" => {
-            let len = parse_css_length_expr(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let len = parse_css_length_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS length, percentage, or calc(...)")
+            })?;
             sink.push_base_order(
                 PropValue::BorderTopLeftRadius(len.clone()),
                 PropertyOrder::RADIUS_ALL,
@@ -169,18 +338,23 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         }
         "opacity" => {
             let v: f32 = if let Some(p) = val.strip_suffix('%') {
-                p.trim()
-                    .parse::<f32>()
-                    .map(|n| n / 100.0)
-                    .map_err(|_| ParseError::unknown(raw_token))?
+                p.trim().parse::<f32>().map(|n| n / 100.0).map_err(|_| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "a number in 0..=1 or percentage")
+                })?
             } else {
-                val.parse::<f32>()
-                    .map_err(|_| ParseError::unknown(raw_token))?
+                val.parse::<f32>().map_err(|_| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "a number in 0..=1 or percentage")
+                })?
             };
             if v.is_finite() {
                 sink.push_base(PropValue::Opacity(v.clamp(0.0, 1.0)));
             } else {
-                return Err(ParseError::unknown(raw_token));
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a finite number in 0..=1 or percentage",
+                ));
             }
         }
         "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" => {
@@ -190,9 +364,14 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 "min-content" => SizeExpr::MinContent,
                 "max-content" => SizeExpr::MaxContent,
                 "fit-content" => SizeExpr::FitContent,
-                _ => SizeExpr::Length(
-                    parse_css_length_expr(val).ok_or_else(|| ParseError::unknown(raw_token))?,
-                ),
+                _ => SizeExpr::Length(parse_css_length_expr(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'auto', 'none', 'min-content', 'max-content', 'fit-content', or a CSS length/calc(...)",
+                    )
+                })?),
             };
             let pv = match prop {
                 "width" => PropValue::Width(size),
@@ -205,7 +384,9 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.push_base(pv);
         }
         "padding" => {
-            let len = parse_css_length_expr(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let len = parse_css_length_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS length, percentage, or calc(...)")
+            })?;
             sink.push_base_order(PropValue::PaddingTop(len.clone()), PropertyOrder::PADDING_ALL);
             sink.push_base_order(PropValue::PaddingRight(len.clone()), PropertyOrder::PADDING_ALL);
             sink.push_base_order(PropValue::PaddingBottom(len.clone()), PropertyOrder::PADDING_ALL);
@@ -215,9 +396,14 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             let off = if val == "auto" {
                 OffsetExpr::Auto
             } else {
-                OffsetExpr::Length(
-                    parse_css_length_expr(val).ok_or_else(|| ParseError::unknown(raw_token))?,
-                )
+                OffsetExpr::Length(parse_css_length_expr(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'auto', a CSS length, percentage, or calc(...)",
+                    )
+                })?)
             };
             sink.push_base_order(PropValue::MarginTop(off.clone()), PropertyOrder::MARGIN_ALL);
             sink.push_base_order(PropValue::MarginRight(off.clone()), PropertyOrder::MARGIN_ALL);
@@ -225,7 +411,9 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.push_base_order(PropValue::MarginLeft(off), PropertyOrder::MARGIN_ALL);
         }
         "gap" => {
-            let len = parse_css_length_expr(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let len = parse_css_length_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS length, percentage, or calc(...)")
+            })?;
             sink.push_base_order(PropValue::GapX(len.clone()), PropertyOrder::GAP_ALL);
             sink.push_base_order(PropValue::GapY(len), PropertyOrder::GAP_ALL);
         }
@@ -235,52 +423,104 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             } else if let Ok(z) = val.parse::<i16>() {
                 sink.push_base(PropValue::ZIndex(ZIndex::Value(z)));
             } else {
-                return Err(ParseError::unknown(raw_token));
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto' or an integer",
+                ));
             }
         }
         "visibility" => match val {
             "visible" => sink.push_base(PropValue::Visibility(Visibility::Visible)),
             "hidden" => sink.push_base(PropValue::Visibility(Visibility::Hidden)),
             "collapse" => sink.push_base(PropValue::Visibility(Visibility::Collapse)),
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'visible', 'hidden', or 'collapse'",
+                ));
+            }
         },
         "pointer-events" => match val {
             "none" => sink.push_base(PropValue::PointerEvents(PointerEvents::None)),
             "auto" => sink.push_base(PropValue::PointerEvents(PointerEvents::Auto)),
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto' or 'none'",
+                ));
+            }
         },
         "user-select" => match val {
             "none" => sink.push_base(PropValue::UserSelect(UserSelect::None)),
             "text" => sink.push_base(PropValue::UserSelect(UserSelect::Text)),
             "all" => sink.push_base(PropValue::UserSelect(UserSelect::All)),
             "auto" => sink.push_base(PropValue::UserSelect(UserSelect::Auto)),
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'none', 'text', or 'all'",
+                ));
+            }
         },
         "cursor" => {
-            let spec = parse_cursor_spec(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let spec = parse_cursor_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a standard CSS cursor keyword or url(...)",
+                )
+            })?;
             sink.push_base(PropValue::Cursor(spec));
         }
         "font-feature-settings" => {
             sink.push_base(PropValue::FontFeatures(parse_font_feature_list(val)));
         }
         "filter" => {
-            let decl =
-                parse_filter_decl_str(val, false).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let decl = parse_filter_decl_str(val, false).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or CSS filter functions like blur(4px), brightness(120%), contrast(150%)",
+                )
+            })?;
             sink.push_base(PropValue::Filter(decl));
         }
         "backdrop-filter" => {
-            let decl =
-                parse_filter_decl_str(val, true).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let decl = parse_filter_decl_str(val, true).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or CSS filter functions like blur(8px), invert(90%), sepia(85%), hue-rotate(150deg)",
+                )
+            })?;
             sink.push_base(PropValue::BackdropFilter(decl));
         }
         "transform" => {
-            let decl =
-                parse_transform_decl_str(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let decl = parse_transform_decl_str(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or CSS transform functions like translateX(8px), rotate(12deg), scale(1.1)",
+                )
+            })?;
             sink.push_base(PropValue::Transform(decl));
         }
         "transform-origin" => {
-            let (x, y) = super::visual::parse_bg_position_arbitrary(val)
-                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "position coordinates like 'center', '50% 50%', or 'top left'")
+            })?;
             sink.push_base(PropValue::TransformOrigin([
                 bg_coord_to_length_expr(x),
                 bg_coord_to_length_expr(y),
@@ -288,19 +528,24 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             ]));
         }
         "box-shadow" => {
-            let decl =
-                parse_box_shadow_list(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let decl = parse_box_shadow_list(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "'none' or CSS box-shadow syntax '<x> <y> [blur] [spread] <color>'")
+            })?;
             sink.push_base(PropValue::BoxShadow(decl));
         }
         "will-change" => {
             sink.set_compositor_hint(parse_will_change_hint(val));
         }
         "accent-color" => {
-            let v = parse_color_or_auto(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let v = parse_color_or_auto(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "'auto' or a valid CSS color")
+            })?;
             sink.push_base(PropValue::AccentColor(v));
         }
         "caret-color" => {
-            let v = parse_color_or_auto(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let v = parse_color_or_auto(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "'auto' or a valid CSS color")
+            })?;
             sink.push_base(PropValue::CaretColor(v));
         }
         "animation" => {
@@ -312,7 +557,12 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         "transition-duration" => {
             if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(val) {
                 if !var_name.starts_with("--") || var_name.len() <= 2 {
-                    return Err(ParseError::unknown(raw_token));
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "var(--token) or a CSS duration like '150ms' or '0.2s'",
+                    ));
                 }
                 let fallback_ms = fb.and_then(|f| parse_time_ms(f.trim()));
                 sink.push_base(PropValue::TransitionDuration(
@@ -322,7 +572,9 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     },
                 ));
             } else {
-                let ms = parse_time_ms(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+                let ms = parse_time_ms(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "a CSS duration like '150ms' or '0.2s'")
+                })?;
                 sink.push_base(PropValue::TransitionDuration(
                     crate::values::DurationExpr::Ms(ms.max(0.0)),
                 ));
@@ -331,7 +583,12 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         "transition-delay" => {
             if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(val) {
                 if !var_name.starts_with("--") || var_name.len() <= 2 {
-                    return Err(ParseError::unknown(raw_token));
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "var(--token) or a CSS duration like '100ms' or '0.1s'",
+                    ));
                 }
                 let fallback_ms = fb.and_then(|f| parse_time_ms(f.trim()));
                 sink.push_base(PropValue::TransitionDelay(
@@ -341,14 +598,23 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     },
                 ));
             } else {
-                let ms = parse_time_ms(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+                let ms = parse_time_ms(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "a CSS duration like '100ms' or '0.1s'")
+                })?;
                 sink.push_base(PropValue::TransitionDelay(
                     crate::values::DurationExpr::Ms(ms),
                 ));
             }
         }
         "transition-timing-function" => {
-            let e = parse_easing_spec(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+            let e = parse_easing_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'linear', 'ease', 'ease-in-out', cubic-bezier(...), or steps(...)",
+                )
+            })?;
             sink.push_base(PropValue::TransitionTiming(e));
         }
         "container-name" => {
@@ -362,7 +628,14 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         "container-type" => match val {
             "normal" => sink.push_base(PropValue::ContainerType(ContainerType::Normal)),
             "inline-size" => sink.push_base(PropValue::ContainerType(ContainerType::InlineSize)),
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal' or 'inline-size'",
+                ));
+            }
         },
         "grid-template-columns" | "grid-template-rows" => {
             let bracketed = format!("[{val}]");
@@ -379,23 +652,42 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     sink.push_base(PropValue::GridTemplateRows(spec));
                 }
             } else {
-                return Err(ParseError::unknown(raw_token));
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "grid tracks like '240px 1fr' or 'repeat(3, minmax(0, 1fr))'",
+                ));
             }
         }
         "flex-grow" => {
-            let g: f32 = val.parse().map_err(|_| ParseError::unknown(raw_token))?;
+            let g: f32 = val.parse().map_err(|_| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a non-negative number")
+            })?;
             if g.is_finite() && g >= 0.0 {
                 sink.push_base(PropValue::FlexGrow(g));
             } else {
-                return Err(ParseError::unknown(raw_token));
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a non-negative finite number",
+                ));
             }
         }
         "flex-shrink" => {
-            let s: f32 = val.parse().map_err(|_| ParseError::unknown(raw_token))?;
+            let s: f32 = val.parse().map_err(|_| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a non-negative number")
+            })?;
             if s.is_finite() && s >= 0.0 {
                 sink.push_base(PropValue::FlexShrink(s));
             } else {
-                return Err(ParseError::unknown(raw_token));
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a non-negative finite number",
+                ));
             }
         }
         "color-scheme" => match val {
@@ -405,9 +697,16 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             "light dark" => sink.push_base(PropValue::ColorScheme(ColorScheme::LightDark)),
             "only dark" => sink.push_base(PropValue::ColorScheme(ColorScheme::OnlyDark)),
             "only light" => sink.push_base(PropValue::ColorScheme(ColorScheme::OnlyLight)),
-            _ => return Err(ParseError::unknown(raw_token)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal', 'light', 'dark', 'light dark', 'only light', or 'only dark'",
+                ));
+            }
         },
-        _ => return Err(ParseError::unknown(raw_token)),
+        _ => return Err(unknown_arbitrary_prop_error(raw_token, prop, raw_val)),
     }
 
     Ok(true)

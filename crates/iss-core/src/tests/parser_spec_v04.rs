@@ -181,3 +181,109 @@ fn p3_3_scoped_tokens_calc_and_cascade_compute_cleanly() {
         PropValue::Width(crate::values::SizeExpr::Length(LengthExpr::Calc(_)))
     ));
 }
+
+#[test]
+fn tw_intra_string_lints_detect_shadowed_and_duplicate_without_false_positives() {
+    use crate::{lint_classes, TwLintKind};
+
+    // 1. Clean partial override (`p-4 px-6` leaves top/bottom active) -> 0 lints!
+    assert!(lint_classes("p-4 px-6 bg-slate-900 rounded-xl").unwrap().is_empty());
+
+    // 2. Clean composable slot utilities (filters, gradients, shadows, transforms) -> 0 lints!
+    assert!(lint_classes(
+        "blur-sm brightness-110 contrast-125 bg-linear-to-r from-sky-500 to-amber-500 shadow-md shadow-sky-500/30 rotate-6 scale-110"
+    )
+    .unwrap()
+    .is_empty());
+
+    // 3. Clean disjoint predicates & directions -> 0 lints!
+    assert!(lint_classes("p-4 md:p-6 hover:bg-sky-500 bg-slate-900 ltr:pl-4 rtl:pl-6")
+        .unwrap()
+        .is_empty());
+
+    // 4. Shadowed shorthand (`p-4 p-6`) -> flags `p-4` shadowed by `p-6`!
+    let l1 = lint_classes("p-4 p-6").unwrap();
+    assert_eq!(l1.len(), 1, "expected 1 lint, got {l1:?}");
+    assert_eq!(l1[0].kind, TwLintKind::ShadowedUtility);
+    assert_eq!(l1[0].token, "p-4");
+    assert_eq!(l1[0].shadowed_by.as_deref(), Some("p-6"));
+
+    // 5. Exact duplicate class (`p-4 bg-white p-4`) -> flags `DuplicateClass`!
+    let l2 = lint_classes("p-4 bg-white p-4").unwrap();
+    assert_eq!(l2.len(), 1, "expected 1 duplicate lint, got {l2:?}");
+    assert_eq!(l2[0].kind, TwLintKind::DuplicateClass);
+    assert_eq!(l2[0].token, "p-4");
+
+    // 6. Tailwind v4 PropertyOrder dead shorthand (`px-4 py-4 p-6` -> `p-6` is completely dead!)
+    let l3 = lint_classes("px-4 py-4 p-6").unwrap();
+    assert_eq!(l3.len(), 1, "expected 1 dead shorthand lint, got {l3:?}");
+    assert_eq!(l3[0].kind, TwLintKind::ShadowedUtility);
+    assert_eq!(l3[0].token, "p-6");
+
+    // 7. `!important` shadowing (`p-4! p-6` -> `p-6` is completely dead!)
+    let l4 = lint_classes("p-4! p-6").unwrap();
+    assert_eq!(l4.len(), 1, "expected 1 important-shadowed lint, got {l4:?}");
+    assert_eq!(l4[0].kind, TwLintKind::ShadowedUtility);
+    assert_eq!(l4[0].token, "p-6");
+    assert_eq!(l4[0].shadowed_by.as_deref(), Some("p-4!"));
+
+    // 8. Same sub-slot overwrite (`blur-sm blur-md`) and explicit reset (`blur-sm filter-none`)!
+    let l5 = lint_classes("blur-sm blur-md").unwrap();
+    assert_eq!(l5.len(), 1);
+    assert_eq!(l5[0].token, "blur-sm");
+    assert_eq!(l5[0].shadowed_by.as_deref(), Some("blur-md"));
+
+    let l6 = lint_classes("blur-sm filter-none").unwrap();
+    assert_eq!(l6.len(), 1);
+    assert_eq!(l6[0].token, "blur-sm");
+    assert_eq!(l6[0].shadowed_by.as_deref(), Some("filter-none"));
+
+    // 9. Duplicate custom property override (`[--side-w:216px] [--side-w:280px]`)!
+    let l7 = lint_classes("[--side-w:216px] [--side-w:280px]").unwrap();
+    assert_eq!(l7.len(), 1);
+    assert_eq!(l7[0].kind, TwLintKind::ShadowedUtility);
+    assert_eq!(l7[0].token, "[--side-w:216px]");
+    assert_eq!(l7[0].shadowed_by.as_deref(), Some("[--side-w:280px]"));
+}
+
+#[test]
+fn arbitrary_prop_diagnostics_emit_actionable_suggestions() {
+    // 1. Typo of a registered arbitrary CSS property suggests the right property.
+    let err_typo = parse_classes_spec("[clip-pth:polygon(0_0,100%_0,0_100%)]").unwrap_err();
+    let diag_typo = err_typo.diagnostic();
+    assert!(
+        diag_typo.contains("did you mean '[clip-path:polygon(0_0,100%_0,0_100%)]'?"),
+        "expected clip-path suggestion, got: {diag_typo}"
+    );
+
+    let err_bd = parse_classes_spec("[backdrp-filter:blur(4px)]").unwrap_err();
+    assert!(
+        err_bd.diagnostic().contains("did you mean '[backdrop-filter:blur(4px)]'?"),
+        "expected backdrop-filter suggestion, got: {}",
+        err_bd.diagnostic()
+    );
+
+    // 2. CSS property with a first-class Tailwind utility points to the Tailwind utility.
+    let err_util = parse_classes_spec("[display:flex]").unwrap_err();
+    assert!(
+        err_util.diagnostic().contains("flex"),
+        "expected Tailwind display utility hint, got: {}",
+        err_util.diagnostic()
+    );
+
+    // 3. Completely unregistered property suggests custom property syntax `--prop`.
+    let err_unreg = parse_classes_spec("[foo-bar:baz]").unwrap_err();
+    assert!(
+        err_unreg.diagnostic().contains("[--foo-bar:baz]"),
+        "expected custom property hint, got: {}",
+        err_unreg.diagnostic()
+    );
+
+    // 4. Registered property with invalid value explains expected syntax.
+    let err_val = parse_classes_spec("[visibility:bogus]").unwrap_err();
+    assert!(
+        err_val.diagnostic().contains("'visible', 'hidden', or 'collapse'"),
+        "expected valid visibility keywords hint, got: {}",
+        err_val.diagnostic()
+    );
+}

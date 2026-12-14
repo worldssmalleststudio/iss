@@ -8,8 +8,35 @@
 
 mod emit;
 
-use iss_core::{parse_classes_spec, parse_classes_spec_with_theme, IssTheme};
+use iss_core::{
+    parse_classes_spec, parse_classes_spec_with_lints, parse_classes_spec_with_theme,
+    parse_classes_spec_with_theme_and_lints, IssTheme,
+};
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LintMode {
+    Allow,
+    Warn,
+    Deny,
+}
+
+impl LintMode {
+    const fn default_from_features() -> Self {
+        #[cfg(feature = "tw-lint-deny")]
+        {
+            Self::Deny
+        }
+        #[cfg(all(not(feature = "tw-lint-deny"), feature = "tw-lint-warn"))]
+        {
+            Self::Warn
+        }
+        #[cfg(not(any(feature = "tw-lint-deny", feature = "tw-lint-warn")))]
+        {
+            Self::Allow
+        }
+    }
+}
 
 /// Parses Tailwind CSS v4 utility classes at compile time and returns a `Copy` `TwStyle` handle.
 ///
@@ -62,56 +89,118 @@ pub fn __private_tw_themed(input: TokenStream) -> TokenStream {
         Err((msg, span)) => return compile_error_tokens(&msg, span),
     };
     let theme = IssTheme::from_css_vars(&theme_css);
-    let spec = match parse_classes_spec_with_theme(&class_str, &theme) {
-        Ok(s) => s,
+    emit_parsed_with_lints(&class_str, Some(&theme), LintMode::default_from_features(), &root_tokens, lit_span)
+}
+
+fn emit_parsed_with_lints(
+    class_str: &str,
+    theme: Option<&IssTheme>,
+    lint_mode: LintMode,
+    root_tokens: &[TokenTree],
+    lit_span: Span,
+) -> TokenStream {
+    if lint_mode == LintMode::Allow {
+        let spec = match theme {
+            Some(th) => parse_classes_spec_with_theme(class_str, th),
+            None => parse_classes_spec(class_str),
+        };
+        return match spec {
+            Ok(s) => emit::emit_style_spec_tokens(&s, root_tokens, &[]),
+            Err(err) => compile_error_tokens(&err.diagnostic(), lit_span),
+        };
+    }
+
+    let parsed = match theme {
+        Some(th) => parse_classes_spec_with_theme_and_lints(class_str, th),
+        None => parse_classes_spec_with_lints(class_str),
+    };
+    let (spec, lints) = match parsed {
+        Ok(pair) => pair,
         Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
     };
-    emit::emit_style_spec_tokens(&spec, &root_tokens)
+
+    if !lints.is_empty() && lint_mode == LintMode::Deny {
+        let joined = lints
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        return compile_error_tokens(&format!("tw! lint error: {joined}"), lit_span);
+    }
+
+    let warnings: Vec<String> = lints.into_iter().map(|d| d.message).collect();
+    emit::emit_style_spec_tokens(&spec, root_tokens, &warnings)
 }
 
 fn expand_tw(root_tokens: &[TokenTree], input: TokenStream) -> TokenStream {
     let tokens: Vec<TokenTree> = input.into_iter().collect();
-    // Optional inline `@theme` form: `tw!(theme = "@theme { ... }", "bg-frost-shell ...")`
-    if tokens.len() >= 5 {
-        if let (
+    let mut cursor = 0usize;
+    let mut theme_css: Option<String> = None;
+    let mut lint_mode = LintMode::default_from_features();
+    let mut last_span = Span::call_site();
+
+    // Optional named leading arguments in any order:
+    // `theme = "@theme { ... }"` and/or `lint = "allow" | "warn" | "deny"`.
+    while cursor + 4 <= tokens.len() {
+        let (
             TokenTree::Ident(kw),
             TokenTree::Punct(eq),
-            TokenTree::Literal(theme_lit),
+            TokenTree::Literal(val_lit),
             TokenTree::Punct(comma),
-        ) = (&tokens[0], &tokens[1], &tokens[2], &tokens[3])
-        {
-            if kw.to_string() == "theme" && eq.as_char() == '=' && comma.as_char() == ',' {
-                let theme_css = match parse_rust_string_literal(&theme_lit.to_string()) {
+        ) = (&tokens[cursor], &tokens[cursor + 1], &tokens[cursor + 2], &tokens[cursor + 3])
+        else {
+            break;
+        };
+        if eq.as_char() != '=' || comma.as_char() != ',' {
+            break;
+        }
+        let key = kw.to_string();
+        match key.as_str() {
+            "theme" => {
+                if theme_css.is_some() {
+                    return compile_error_tokens("duplicate `theme = ...` argument in tw!()", kw.span());
+                }
+                let parsed = match parse_rust_string_literal(&val_lit.to_string()) {
                     Ok(s) => s,
-                    Err(msg) => return compile_error_tokens(&msg, theme_lit.span()),
+                    Err(msg) => return compile_error_tokens(&msg, val_lit.span()),
                 };
-                let rest: TokenStream = tokens[4..].iter().cloned().collect();
-                let (class_str, lit_span) = match extract_string_literal(rest, comma.span()) {
-                    Ok(pair) => pair,
-                    Err((msg, span)) => return compile_error_tokens(&msg, span),
-                };
-                let theme = IssTheme::from_css_vars(&theme_css);
-                let spec = match parse_classes_spec_with_theme(&class_str, &theme) {
-                    Ok(s) => s,
-                    Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
-                };
-                return emit::emit_style_spec_tokens(&spec, root_tokens);
+                theme_css = Some(parsed);
+                last_span = comma.span();
+                cursor += 4;
             }
+            "lint" => {
+                let parsed = match parse_rust_string_literal(&val_lit.to_string()) {
+                    Ok(s) => s,
+                    Err(msg) => return compile_error_tokens(&msg, val_lit.span()),
+                };
+                lint_mode = match parsed.as_str() {
+                    "allow" => LintMode::Allow,
+                    "warn" => LintMode::Warn,
+                    "deny" => LintMode::Deny,
+                    other => {
+                        return compile_error_tokens(
+                            &format!(
+                                "invalid tw! lint mode '{other}' (expected \"allow\", \"warn\", or \"deny\")"
+                            ),
+                            val_lit.span(),
+                        );
+                    }
+                };
+                last_span = comma.span();
+                cursor += 4;
+            }
+            _ => break,
         }
     }
 
-    let (class_str, lit_span) =
-        match extract_string_literal(tokens.into_iter().collect(), Span::call_site()) {
-            Ok(pair) => pair,
-            Err((msg, span)) => return compile_error_tokens(&msg, span),
-        };
-
-    let spec = match parse_classes_spec(&class_str) {
-        Ok(s) => s,
-        Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
+    let rest: TokenStream = tokens[cursor..].iter().cloned().collect();
+    let (class_str, lit_span) = match extract_string_literal(rest, last_span) {
+        Ok(pair) => pair,
+        Err((msg, span)) => return compile_error_tokens(&msg, span),
     };
 
-    emit::emit_style_spec_tokens(&spec, root_tokens)
+    let theme = theme_css.as_deref().map(IssTheme::from_css_vars);
+    emit_parsed_with_lints(&class_str, theme.as_ref(), lint_mode, root_tokens, lit_span)
 }
 
 fn split_root_prefix(input: TokenStream) -> Result<(Vec<TokenTree>, TokenStream), (String, Span)> {

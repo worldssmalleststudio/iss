@@ -48,7 +48,7 @@ impl ParseError {
     }
 }
 
-fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
+pub(super) fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
     if ab.len().abs_diff(bb.len()) > max_dist {

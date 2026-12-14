@@ -180,7 +180,7 @@ pub fn to_css_rules_with_theme_mode<'a>(
 }
 
 pub use iss_core::{
-    palette, parse_classes, parse_classes_with_theme, AccentColor, AlignContent, AlignItems,
+    palette, parse_classes, parse_classes_with_theme, lint_classes, AccentColor, AlignContent, AlignItems,
     AlignSelf, AnPlusB, AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget,
     AuthoredCorners, Axes, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
     BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
@@ -205,8 +205,8 @@ pub use iss_core::{
     TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
     TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, ThemeValue,
     TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming,
-    TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign, ViewportResolveCtx,
-    Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
+    TwLintDiagnostic, TwLintKind, TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey,
+    VerticalAlign, ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
     EasingSpec, LengthExpr, ResolvedLength, Token, TokenExpr, TokenId, TokenRef, TokenSettable,
     TokenTable, TokenTyped, TokenValue,
 };
@@ -215,11 +215,55 @@ pub use iss_macros::{__private_tw, __private_tw_themed};
 
 /// Parses Tailwind CSS v4 utility classes at compile time and returns a `Copy` [`TwStyle`] handle.
 ///
-/// The base cascade is pre-folded into a static `.rodata` `CompiledStyle` item. Any unknown class
-/// or invalid modifier fails at compile time with a typo or v3-to-v4 migration hint.
+/// The base cascade is pre-folded into a static `.rodata` `StaticStyleSpec` item. Any unknown class,
+/// invalid modifier, or unregistered `[prop:val]` fails at compile time with an actionable diagnostic.
 ///
-/// Also supports inline `@theme` declarations:
-/// `tw!(theme = "@theme { --color-frost-shell: #f8f8f69e; --radius-window: 22px; }", "bg-frost-shell rounded-window")`.
+/// Also supports:
+/// - Inline `@theme` declarations:
+///   `tw!(theme = "@theme { --color-frost-shell: #f8f8f69e; --radius-window: 22px; }", "bg-frost-shell rounded-window")`.
+/// - Opt-in intra-string dead/duplicate utility lints (`lint = "warn"` or `lint = "deny"`):
+///   ```
+///   use iss::tw;
+///   // Clean, non-shadowed classes pass `lint = "deny"` with zero errors:
+///   const OK: iss::TwStyle = tw!(lint = "deny", "p-4 px-6 bg-slate-900 rounded-xl blur-sm brightness-110");
+///   assert_eq!(OK.as_style_ref().resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
+///   ```
+///
+/// Unknown classes fail at compile time:
+/// ```compile_fail
+/// use iss::tw;
+/// let _ = tw!("p-4 bg-not-a-color-500");
+/// ```
+///
+/// Unregistered arbitrary `[prop:val]` properties fail at compile time with suggestions:
+/// ```compile_fail
+/// use iss::tw;
+/// let _ = tw!("[clip-pth:polygon(0_0,100%_0,0_100%)]");
+/// ```
+///
+/// Completely unregistered arbitrary `[prop:val]` properties also fail at compile time:
+/// ```compile_fail
+/// use iss::tw;
+/// let _ = tw!("[totally-unregistered-prop:123px]");
+/// ```
+///
+/// Invalid values for registered `[prop:val]` properties fail at compile time:
+/// ```compile_fail
+/// use iss::tw;
+/// let _ = tw!("[visibility:not-a-keyword]");
+/// ```
+///
+/// Opt-in `lint = "deny"` rejects shadowed/dead utilities at compile time:
+/// ```compile_fail
+/// use iss::tw;
+/// let _ = tw!(lint = "deny", "p-4 p-6");
+/// ```
+///
+/// Opt-in `lint = "deny"` rejects duplicate classes at compile time:
+/// ```compile_fail
+/// use iss::tw;
+/// let _ = tw!(lint = "deny", "bg-slate-900 p-4 bg-slate-900");
+/// ```
 #[macro_export]
 macro_rules! tw {
     ($($tt:tt)*) => {

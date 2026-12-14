@@ -15,5 +15,10 @@ categories = ["gui", "development-tools::procedural-macro-helpers"]
 [lib]
 proc-macro = true
 
+[features]
+default = []
+tw-lint-warn = []
+tw-lint-deny = []
+
 [dependencies]
 iss-core = { version = "0.2.0", path = "../iss-core", features = ["macro-emit"] }

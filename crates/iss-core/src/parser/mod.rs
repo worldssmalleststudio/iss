@@ -1968,10 +1968,29 @@ impl StyleSink for SpecCollector {
     }
 }
 
+/// Category of an intra-string compile-time lint diagnostic emitted for `tw!("...")`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TwLintKind {
+    /// Exact duplicate class token within the same `tw!("...")` literal (e.g. `p-4 p-4`).
+    DuplicateClass,
+    /// Utility whose declarations are completely overwritten by another utility in the same
+    /// `tw!("...")` literal (e.g. `p-4 p-6`, `p-4! p-6`, `px-4 py-4 p-6`, `blur-sm blur-md`).
+    ShadowedUtility,
+}
+
+/// Actionable diagnostic produced by [`parse_classes_spec_with_lints`] / [`lint_classes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwLintDiagnostic {
+    pub kind: TwLintKind,
+    pub token: String,
+    pub shadowed_by: Option<String>,
+    pub message: String,
+}
+
 /// Parses a whitespace-separated list of Tailwind CSS v4 utility classes directly into a
 /// canonical [`OwnedStyleSpec`].
 pub fn parse_classes_spec(input: &str) -> Result<OwnedStyleSpec, ParseError> {
-    parse_classes_spec_inner(input, None)
+    parse_classes_spec_inner(input, None, false).map(|(spec, _)| spec)
 }
 
 /// Parses Tailwind CSS v4 utility classes with `@theme` token resolution directly into a
@@ -1980,7 +1999,29 @@ pub fn parse_classes_spec_with_theme(
     input: &str,
     theme: &crate::theme::IssTheme,
 ) -> Result<OwnedStyleSpec, ParseError> {
-    parse_classes_spec_inner(input, Some(theme))
+    parse_classes_spec_inner(input, Some(theme), false).map(|(spec, _)| spec)
+}
+
+/// Parses Tailwind CSS v4 utility classes into a canonical [`OwnedStyleSpec`] while also
+/// collecting intra-string duplicate and shadowed/dead utility lint diagnostics.
+pub fn parse_classes_spec_with_lints(
+    input: &str,
+) -> Result<(OwnedStyleSpec, Vec<TwLintDiagnostic>), ParseError> {
+    parse_classes_spec_inner(input, None, true)
+}
+
+/// Parses Tailwind CSS v4 utility classes with `@theme` token resolution and intra-string
+/// duplicate/shadowed utility lint diagnostics.
+pub fn parse_classes_spec_with_theme_and_lints(
+    input: &str,
+    theme: &crate::theme::IssTheme,
+) -> Result<(OwnedStyleSpec, Vec<TwLintDiagnostic>), ParseError> {
+    parse_classes_spec_inner(input, Some(theme), true)
+}
+
+/// Runs intra-string duplicate and shadowed/dead utility lints over a Tailwind class string.
+pub fn lint_classes(input: &str) -> Result<Vec<TwLintDiagnostic>, ParseError> {
+    parse_classes_spec_with_lints(input).map(|(_, lints)| lints)
 }
 
 /// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`crate::IssStyle`].
@@ -1994,6 +2035,366 @@ pub fn parse_classes_with_theme(
     theme: &crate::theme::IssTheme,
 ) -> Result<crate::style::IssStyle, ParseError> {
     parse_classes_spec_with_theme(input, theme).map(crate::style::StyleSpec::from)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LintSlotKey {
+    Prop(crate::schema::PropId),
+    SubSlot(crate::schema::PropId, u8),
+    Token(crate::token::TokenId),
+}
+
+impl LintSlotKey {
+    #[inline]
+    fn prop_id(self) -> Option<crate::schema::PropId> {
+        match self {
+            Self::Prop(p) | Self::SubSlot(p, _) => Some(p),
+            Self::Token(_) => None,
+        }
+    }
+}
+
+struct LintEntry {
+    tok_idx: usize,
+    predicate: Predicate<OwnedStorage>,
+    dir: DirMask,
+    key: LintSlotKey,
+    overwrites_all: bool,
+    tier: IntraTier,
+    order: PropertyOrder,
+}
+
+fn push_prop_lint_slots(
+    tok_idx: usize,
+    predicate: &Predicate<OwnedStorage>,
+    dir: DirMask,
+    tier: IntraTier,
+    order: PropertyOrder,
+    value: &PropValue<OwnedStorage>,
+    out: &mut Vec<LintEntry>,
+) {
+    let prop = value.prop_id();
+    let mut emit = |key: LintSlotKey, overwrites_all: bool| {
+        out.push(LintEntry {
+            tok_idx,
+            predicate: predicate.clone(),
+            dir,
+            key,
+            overwrites_all,
+            tier,
+            order,
+        });
+    };
+
+    match value {
+        PropValue::Filter(decl) | PropValue::BackdropFilter(decl) => match decl {
+            FilterDecl::Explicit(_) => emit(LintSlotKey::Prop(prop), true),
+            FilterDecl::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let flags = [
+                    slots.blur.is_some(),
+                    slots.brightness.is_some(),
+                    slots.contrast.is_some(),
+                    slots.grayscale.is_some(),
+                    slots.hue_rotate_deg.is_some(),
+                    slots.invert.is_some(),
+                    slots.saturate.is_some(),
+                    slots.sepia.is_some(),
+                    slots.drop_shadow.is_some(),
+                    slots.opacity.is_some(),
+                ];
+                let mut any = false;
+                for (bit, set) in flags.iter().enumerate() {
+                    if *set {
+                        any = true;
+                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                    }
+                }
+                if !any {
+                    emit(LintSlotKey::Prop(prop), *resets_prior);
+                }
+            }
+        },
+        PropValue::Transform(decl) => match decl {
+            TransformDecl::None | TransformDecl::Explicit(_) => {
+                emit(LintSlotKey::Prop(prop), true);
+            }
+            TransformDecl::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let flags = [
+                    slots.translate_x.is_some(),
+                    slots.translate_y.is_some(),
+                    slots.translate_z.is_some(),
+                    slots.rotate_x_deg.is_some(),
+                    slots.rotate_y_deg.is_some(),
+                    slots.rotate_z_deg.is_some(),
+                    slots.scale_x.is_some(),
+                    slots.scale_y.is_some(),
+                    slots.scale_z.is_some(),
+                    slots.skew_x_deg.is_some(),
+                    slots.skew_y_deg.is_some(),
+                ];
+                let mut any = false;
+                for (bit, set) in flags.iter().enumerate() {
+                    if *set {
+                        any = true;
+                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                    }
+                }
+                if !any {
+                    emit(LintSlotKey::Prop(prop), *resets_prior);
+                }
+            }
+        },
+        PropValue::BackgroundImage(decl) => match decl {
+            BgImageDecl::None | BgImageDecl::Explicit(_) => emit(LintSlotKey::Prop(prop), true),
+            BgImageDecl::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let flags = [
+                    slots.kind.is_some(),
+                    slots.from.is_some(),
+                    !matches!(slots.via, ViaSlot::Unset),
+                    slots.to.is_some(),
+                    slots.from_pos.is_some(),
+                    slots.via_pos.is_some(),
+                    slots.to_pos.is_some(),
+                    slots.interp.is_some(),
+                    slots.size.is_some(),
+                    slots.position.is_some(),
+                    slots.repeat.is_some(),
+                    slots.origin.is_some(),
+                    slots.clip.is_some(),
+                    slots.attachment.is_some(),
+                    slots.blend.is_some(),
+                    slots.radial_shape.is_some(),
+                    slots.radial_extent.is_some(),
+                    slots.grad_at.is_some(),
+                ];
+                let mut any = false;
+                for (bit, set) in flags.iter().enumerate() {
+                    if *set {
+                        any = true;
+                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                    }
+                }
+                if !any {
+                    emit(LintSlotKey::Prop(prop), *resets_prior);
+                }
+            }
+        },
+        PropValue::MaskImage(decl) => match decl {
+            MaskImageDecl::None | MaskImageDecl::Explicit(_) => {
+                emit(LintSlotKey::Prop(prop), true);
+            }
+            MaskImageDecl::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let flags = [
+                    slots.kind.is_some() || slots.implicit_kind.is_some(),
+                    slots.from.is_some(),
+                    slots.to.is_some(),
+                    slots.from_pos.is_some(),
+                    slots.to_pos.is_some(),
+                    slots.edge_stops[0].is_some(),
+                    slots.edge_stops[1].is_some(),
+                    slots.edge_stops[2].is_some(),
+                    slots.edge_stops[3].is_some(),
+                    slots.mode.is_some(),
+                    slots.mask_type.is_some(),
+                    slots.composite.is_some(),
+                    slots.size.is_some(),
+                    slots.position.is_some(),
+                    slots.repeat.is_some(),
+                    slots.origin.is_some(),
+                    slots.clip.is_some(),
+                    slots.radial_shape.is_some(),
+                    slots.radial_extent.is_some(),
+                    slots.radial_at.is_some(),
+                ];
+                let mut any = false;
+                for (bit, set) in flags.iter().enumerate() {
+                    if *set {
+                        any = true;
+                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                    }
+                }
+                if !any {
+                    emit(LintSlotKey::Prop(prop), *resets_prior);
+                }
+            }
+        },
+        PropValue::BoxShadow(decl) | PropValue::TextShadow(decl) => match decl {
+            BoxShadowDecl::None | BoxShadowDecl::Explicit(_) => {
+                emit(LintSlotKey::Prop(prop), true);
+            }
+            BoxShadowDecl::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let flags = [
+                    slots.outer_preset.is_some(),
+                    slots.outer_color.is_some(),
+                    slots.outer_alpha.is_some(),
+                    slots.inset_preset.is_some(),
+                    slots.inset_color.is_some(),
+                    slots.inset_alpha.is_some(),
+                ];
+                let mut any = false;
+                for (bit, set) in flags.iter().enumerate() {
+                    if *set {
+                        any = true;
+                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                    }
+                }
+                if !any {
+                    emit(LintSlotKey::Prop(prop), *resets_prior);
+                }
+            }
+        },
+        PropValue::Ring(r) => {
+            let flags = [
+                r.width.is_some(),
+                r.color.is_some(),
+                r.inset.is_some(),
+                r.inset_width.is_some(),
+                r.inset_color.is_some(),
+            ];
+            let mut any = false;
+            for (bit, set) in flags.iter().enumerate() {
+                if *set {
+                    any = true;
+                    emit(LintSlotKey::SubSlot(prop, bit as u8), false);
+                }
+            }
+            if !any {
+                emit(LintSlotKey::Prop(prop), false);
+            }
+        }
+        PropValue::ScrollbarColor(sc) => match sc {
+            crate::values::ScrollbarColorsSpec::Auto => emit(LintSlotKey::Prop(prop), true),
+            crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
+                if thumb.is_some() {
+                    emit(LintSlotKey::SubSlot(prop, 0), false);
+                }
+                if track.is_some() {
+                    emit(LintSlotKey::SubSlot(prop, 1), false);
+                }
+            }
+        },
+        PropValue::FontVariantNumeric(fvn) => {
+            if *fvn == FontVariantNumeric::NORMAL {
+                emit(LintSlotKey::Prop(prop), true);
+            } else {
+                for bit in 0..8u8 {
+                    if (fvn.0 & (1 << bit)) != 0 {
+                        emit(LintSlotKey::SubSlot(prop, bit), false);
+                    }
+                }
+            }
+        }
+        PropValue::TextDecorationLine(tdl) => {
+            if *tdl == TextDecorationLine::NONE {
+                emit(LintSlotKey::Prop(prop), true);
+            } else {
+                for bit in 0..8u8 {
+                    if (tdl.0 & (1 << bit)) != 0 {
+                        emit(LintSlotKey::SubSlot(prop, bit), false);
+                    }
+                }
+            }
+        }
+        PropValue::TouchAction(ta) => {
+            if *ta == crate::TouchAction::AUTO
+                || *ta == crate::TouchAction::NONE
+                || *ta == crate::TouchAction::MANIPULATION
+            {
+                emit(LintSlotKey::Prop(prop), true);
+            } else {
+                for bit in 0..8u8 {
+                    if (ta.0 & (1 << bit)) != 0 {
+                        emit(LintSlotKey::SubSlot(prop, bit), false);
+                    }
+                }
+            }
+        }
+        _ => emit(LintSlotKey::Prop(prop), true),
+    }
+}
+
+fn collect_shadowed_lints(
+    tokens: &[&str],
+    duplicate_indices: &[bool],
+    entries: &[LintEntry],
+    out: &mut Vec<TwLintDiagnostic>,
+) {
+    for (tok_idx, &tok_str) in tokens.iter().enumerate() {
+        if duplicate_indices[tok_idx] {
+            continue;
+        }
+        let mut emitted_any = false;
+        let mut all_overwritten = true;
+        let mut last_winner: Option<usize> = None;
+
+        for a in entries.iter().filter(|e| e.tok_idx == tok_idx) {
+            emitted_any = true;
+            for dir_bit in [DirMask::Ltr as u8, DirMask::Rtl as u8] {
+                if (a.dir as u8 & dir_bit) == 0 {
+                    continue;
+                }
+                let mut beaten_by: Option<usize> = None;
+                for b in entries {
+                    if b.tok_idx == a.tok_idx || tokens[b.tok_idx] == tok_str {
+                        continue;
+                    }
+                    if b.predicate != a.predicate || (b.dir as u8 & dir_bit) == 0 {
+                        continue;
+                    }
+                    let same_slot = b.key == a.key
+                        || (b.overwrites_all
+                            && b.key.prop_id().is_some()
+                            && b.key.prop_id() == a.key.prop_id());
+                    if !same_slot {
+                        continue;
+                    }
+                    if (b.tier, b.order, b.tok_idx) > (a.tier, a.order, a.tok_idx) {
+                        beaten_by = Some(b.tok_idx);
+                    }
+                }
+                if let Some(winner) = beaten_by {
+                    last_winner = Some(winner);
+                } else {
+                    all_overwritten = false;
+                    break;
+                }
+            }
+            if !all_overwritten {
+                break;
+            }
+        }
+
+        if emitted_any && all_overwritten {
+            let winner_str = last_winner.map(|i| tokens[i].to_owned());
+            let message = match &winner_str {
+                Some(w) => format!(
+                    "dead/shadowed utility '{tok_str}' in tw!() is completely overwritten by '{w}'"
+                ),
+                None => format!("dead/shadowed utility '{tok_str}' in tw!()"),
+            };
+            out.push(TwLintDiagnostic {
+                kind: TwLintKind::ShadowedUtility,
+                token: tok_str.to_owned(),
+                shadowed_by: winner_str,
+                message,
+            });
+        }
+    }
 }
 
 fn intersect_dir(outer: DirMask, inner: DirMask) -> Option<DirMask> {
@@ -2028,13 +2429,32 @@ fn combine_predicates(
 fn parse_classes_spec_inner(
     input: &str,
     theme: Option<&crate::theme::IssTheme>,
-) -> Result<OwnedStyleSpec, ParseError> {
+    collect_lints: bool,
+) -> Result<(OwnedStyleSpec, Vec<TwLintDiagnostic>), ParseError> {
     let mut raw_rules: Vec<RawTwRule> = Vec::new();
     let mut raw_tokens: Vec<TokenRule<OwnedStorage>> = Vec::new();
     let mut markers = SelectorMarkers::empty();
     let mut collector = SpecCollector::new();
+    let mut lints: Vec<TwLintDiagnostic> = Vec::new();
+    let mut seen_tokens: Vec<&str> = Vec::new();
+    let mut duplicate_indices: Vec<bool> = Vec::new();
+    let mut lint_entries: Vec<LintEntry> = Vec::new();
 
-    for token in input.split_whitespace() {
+    for (tok_idx, token) in input.split_whitespace().enumerate() {
+        if collect_lints {
+            let is_dup = seen_tokens.contains(&token);
+            if is_dup {
+                lints.push(TwLintDiagnostic {
+                    kind: TwLintKind::DuplicateClass,
+                    token: token.to_owned(),
+                    shadowed_by: Some(token.to_owned()),
+                    message: format!("duplicate utility class '{token}' in tw!()"),
+                });
+            }
+            seen_tokens.push(token);
+            duplicate_indices.push(is_dup);
+        }
+
         let (predicate, outer_dir, util, tier) = parse_token_header(token)?;
 
         if predicate.is_base() && outer_dir == DirMask::Both && tier == IntraTier::Normal {
@@ -2088,6 +2508,17 @@ fn parse_classes_spec_inner(
 
         for (value, prop_dir, order) in collector.props.drain(..) {
             if let Some(dir) = intersect_dir(outer_dir, prop_dir) {
+                if collect_lints {
+                    push_prop_lint_slots(
+                        tok_idx,
+                        &predicate,
+                        dir,
+                        tier,
+                        order,
+                        &value,
+                        &mut lint_entries,
+                    );
+                }
                 let prop = value.prop_id();
                 raw_rules.push(RawTwRule {
                     predicate: predicate.clone(),
@@ -2101,9 +2532,21 @@ fn parse_classes_spec_inner(
         }
         for (sub_pred, value, prop_dir, order) in collector.sub_variants.drain(..) {
             if let Some(dir) = intersect_dir(outer_dir, prop_dir) {
+                let combined = combine_predicates(&predicate, &sub_pred);
+                if collect_lints {
+                    push_prop_lint_slots(
+                        tok_idx,
+                        &combined,
+                        dir,
+                        tier,
+                        order,
+                        &value,
+                        &mut lint_entries,
+                    );
+                }
                 let prop = value.prop_id();
                 raw_rules.push(RawTwRule {
-                    predicate: combine_predicates(&predicate, &sub_pred),
+                    predicate: combined,
                     dir,
                     prop,
                     tier,
@@ -2113,6 +2556,17 @@ fn parse_classes_spec_inner(
             }
         }
         for (tok_ref, tok_expr) in collector.tokens.drain(..) {
+            if collect_lints {
+                lint_entries.push(LintEntry {
+                    tok_idx,
+                    predicate: predicate.clone(),
+                    dir: outer_dir,
+                    key: LintSlotKey::Token(tok_ref.id),
+                    overwrites_all: true,
+                    tier,
+                    order: PropertyOrder(0),
+                });
+            }
             raw_tokens.push(TokenRule {
                 predicate: predicate.clone(),
                 dir: outer_dir,
@@ -2123,7 +2577,11 @@ fn parse_classes_spec_inner(
         }
     }
 
-    Ok(canonicalize_intra_tw(raw_rules, raw_tokens, markers))
+    if collect_lints {
+        collect_shadowed_lints(&seen_tokens, &duplicate_indices, &lint_entries, &mut lints);
+    }
+
+    Ok((canonicalize_intra_tw(raw_rules, raw_tokens, markers), lints))
 }
 
 pub(super) fn is_known_variant_prefix(prefix: &str) -> bool {
