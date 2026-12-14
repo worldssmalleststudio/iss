@@ -155,6 +155,7 @@ function applyLook(id: LookId) {
   $$('[data-theme-toggle]').forEach((b) =>
     b.setAttribute('aria-label', look.scheme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'),
   );
+  document.dispatchEvent(new CustomEvent('iss-look-sync'));
 }
 
 let wiping = false;

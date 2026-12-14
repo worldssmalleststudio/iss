@@ -76,13 +76,20 @@
 
 /* 1. Daylight Glass (default: roki.monster sunlit glass over crisp daylight backdrop) */
 html[data-look='cream'] {
-  --ground: #f6f8fb;
-  --ground-veil: none;
+  --ground: #f4f8fc;
+  --ground-veil:
+    radial-gradient(78% 25% at 48% 2%, rgba(132, 198, 248, 0.62) 0%, rgba(190, 226, 252, 0.30) 46%, transparent 78%),
+    radial-gradient(56% 22% at 88% 10%, rgba(252, 220, 164, 0.54) 0%, rgba(253, 236, 202, 0.22) 52%, transparent 80%),
+    radial-gradient(64% 25% at 14% 33%, rgba(144, 204, 248, 0.44) 0%, rgba(202, 230, 250, 0.18) 54%, transparent 82%),
+    radial-gradient(66% 26% at 86% 52%, rgba(250, 218, 162, 0.48) 0%, rgba(252, 235, 202, 0.20) 54%, transparent 82%),
+    radial-gradient(68% 26% at 20% 72%, rgba(142, 202, 248, 0.42) 0%, rgba(204, 232, 252, 0.16) 54%, transparent 82%),
+    radial-gradient(76% 25% at 74% 94%, rgba(250, 218, 166, 0.50) 0%, rgba(176, 218, 250, 0.26) 48%, transparent 80%),
+    linear-gradient(180deg, rgba(220, 238, 252, 0.46) 0%, rgba(248, 243, 234, 0.32) 36%, rgba(228, 241, 252, 0.38) 68%, rgba(250, 240, 224, 0.44) 100%);
   --surface: rgba(255, 255, 255, 0.80);
   --surface-solid: #ffffff;
   --surface-subtle: #edf1f6;
   --code-bg: rgba(255, 255, 255, 0.88);
-  --nav-bg: rgba(246, 248, 251, 0.80);
+  --nav-bg: rgba(244, 248, 252, 0.78);
 
   --ink: #111622;
   --ink-2: #445066;
@@ -105,7 +112,8 @@ html[data-look='cream'] {
   --btn-ink: #f8fafd;
 
   --stage-bg: url('/assets/backdrops/backdrop-daylight.webp') center / cover no-repeat, #dbe8f5;
-  --cta-bg: #ffffff;
+  --cta-bg: rgba(255, 255, 255, 0.86);
+  --hero-halo: radial-gradient(64% 62% at 50% 52%, rgba(255, 255, 255, 0.86) 0%, rgba(232, 244, 255, 0.44) 48%, transparent 76%);
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.045);
   --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(15, 23, 42, 0.045), 0 18px 42px rgba(15, 23, 42, 0.075);
@@ -126,15 +134,22 @@ html[data-look='cream'] {
   --color-on-brand: #ffffff;
 }
 
-/* 2. Midnight (crisp neutral monochrome obsidian dark, zero pink/purple tint) */
+/* 2. Midnight (deep slate-cobalt + ice glow obsidian dark, zero purple/green) */
 html[data-look='roki'] {
-  --ground: #0d0e12;
-  --ground-veil: none;
+  --ground: #0b0d13;
+  --ground-veil:
+    radial-gradient(76% 24% at 48% 3%, rgba(62, 118, 188, 0.40) 0%, rgba(38, 72, 126, 0.20) 46%, transparent 78%),
+    radial-gradient(52% 21% at 86% 12%, rgba(159, 194, 234, 0.22) 0%, rgba(86, 134, 192, 0.10) 50%, transparent 78%),
+    radial-gradient(64% 25% at 14% 35%, rgba(54, 102, 168, 0.32) 0%, rgba(30, 56, 100, 0.13) 54%, transparent 82%),
+    radial-gradient(64% 25% at 86% 55%, rgba(132, 174, 222, 0.21) 0%, rgba(52, 92, 148, 0.10) 54%, transparent 82%),
+    radial-gradient(68% 26% at 22% 75%, rgba(58, 108, 176, 0.30) 0%, rgba(28, 54, 98, 0.12) 54%, transparent 82%),
+    radial-gradient(76% 24% at 70% 95%, rgba(126, 172, 222, 0.25) 0%, rgba(42, 76, 132, 0.12) 52%, transparent 80%),
+    linear-gradient(180deg, rgba(20, 34, 58, 0.50) 0%, rgba(12, 17, 28, 0.22) 38%, rgba(18, 30, 50, 0.38) 70%, rgba(24, 40, 66, 0.46) 100%);
   --surface: rgba(20, 22, 27, 0.78);
   --surface-solid: #14161b;
   --surface-subtle: #1c1f26;
   --code-bg: #121419;
-  --nav-bg: rgba(13, 14, 18, 0.82);
+  --nav-bg: rgba(11, 13, 19, 0.78);
 
   --ink: #f3f4f6;
   --ink-2: #a3a8b4;
@@ -157,7 +172,8 @@ html[data-look='roki'] {
   --btn-ink: #0d0e12;
 
   --stage-bg: url('/assets/backdrops/backdrop-midnight.webp') center / cover no-repeat, #14161b;
-  --cta-bg: #14161b;
+  --cta-bg: rgba(20, 23, 30, 0.84);
+  --hero-halo: radial-gradient(62% 60% at 50% 52%, rgba(159, 188, 228, 0.24) 0%, rgba(76, 126, 194, 0.11) 48%, transparent 76%);
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 8px 24px rgba(0, 0, 0, 0.34);
   --shadow-md: inset 0 1px 0 var(--spec), 0 18px 46px rgba(0, 0, 0, 0.46);
@@ -178,15 +194,22 @@ html[data-look='roki'] {
   --color-on-brand: #0d0e12;
 }
 
-/* 3. WSS Carbon (Matte Carbon + Signal Yellow) */
+/* 3. WSS Carbon (Deep Matte Carbon + Subtle Warm Signal-Amber Sheen) */
 html[data-look='carbon'] {
-  --ground: #111113;
-  --ground-veil: none;
-  --surface: rgba(24, 24, 28, 0.80);
+  --ground: #121110;
+  --ground-veil:
+    radial-gradient(72% 24% at 50% 3%, rgba(236, 178, 42, 0.17) 0%, rgba(196, 134, 34, 0.08) 46%, transparent 78%),
+    radial-gradient(50% 21% at 88% 13%, rgba(242, 188, 62, 0.12) 0%, transparent 78%),
+    radial-gradient(62% 24% at 14% 36%, rgba(226, 162, 38, 0.12) 0%, rgba(168, 114, 30, 0.05) 54%, transparent 82%),
+    radial-gradient(64% 25% at 86% 56%, rgba(238, 180, 48, 0.13) 0%, rgba(164, 112, 34, 0.05) 54%, transparent 82%),
+    radial-gradient(66% 25% at 22% 76%, rgba(222, 156, 36, 0.11) 0%, transparent 80%),
+    radial-gradient(74% 23% at 68% 95%, rgba(238, 178, 42, 0.15) 0%, rgba(186, 128, 34, 0.06) 50%, transparent 80%),
+    linear-gradient(180deg, rgba(34, 27, 19, 0.42) 0%, rgba(18, 17, 17, 0.22) 40%, rgba(30, 24, 18, 0.34) 72%, rgba(36, 28, 19, 0.42) 100%);
+  --surface: rgba(24, 23, 25, 0.80);
   --surface-solid: #18181b;
   --surface-subtle: #222227;
   --code-bg: #151518;
-  --nav-bg: rgba(17, 17, 19, 0.84);
+  --nav-bg: rgba(18, 17, 16, 0.80);
 
   --ink: #f4f4f6;
   --ink-2: #b4b4bc;
@@ -209,7 +232,8 @@ html[data-look='carbon'] {
   --btn-ink: #111113;
 
   --stage-bg: url('/assets/backdrops/backdrop-carbon.webp') center / cover no-repeat, #18181b;
-  --cta-bg: #18181b;
+  --cta-bg: rgba(24, 24, 28, 0.86);
+  --hero-halo: radial-gradient(62% 60% at 50% 52%, rgba(245, 220, 68, 0.19) 0%, rgba(214, 168, 48, 0.08) 48%, transparent 76%);
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 8px 24px rgba(0, 0, 0, 0.32);
   --shadow-md: inset 0 1px 0 var(--spec), 0 18px 46px rgba(0, 0, 0, 0.44);
@@ -230,15 +254,22 @@ html[data-look='carbon'] {
   --color-on-brand: #111113;
 }
 
-/* 4. Swiss Vermilion (Stark Gallery White + International Swiss Red) */
+/* 4. Swiss Vermilion (Clean Editorial Vermilion-Cream + International Swiss Red) */
 html[data-look='swiss'] {
-  --ground: #ffffff;
-  --ground-veil: none;
-  --surface: rgba(255, 255, 255, 0.92);
+  --ground: #fdfbfa;
+  --ground-veil:
+    radial-gradient(74% 24% at 54% 3%, rgba(214, 58, 36, 0.16) 0%, rgba(246, 168, 138, 0.15) 45%, transparent 78%),
+    radial-gradient(58% 22% at 14% 11%, rgba(250, 230, 208, 0.62) 0%, transparent 78%),
+    radial-gradient(62% 24% at 16% 36%, rgba(232, 108, 76, 0.14) 0%, rgba(250, 226, 208, 0.26) 52%, transparent 82%),
+    radial-gradient(64% 25% at 86% 56%, rgba(214, 58, 36, 0.13) 0%, rgba(248, 222, 200, 0.32) 54%, transparent 82%),
+    radial-gradient(66% 25% at 22% 76%, rgba(246, 210, 186, 0.42) 0%, transparent 80%),
+    radial-gradient(74% 24% at 72% 95%, rgba(214, 58, 36, 0.15) 0%, rgba(248, 226, 206, 0.38) 50%, transparent 80%),
+    linear-gradient(180deg, rgba(252, 238, 228, 0.48) 0%, rgba(255, 252, 249, 0.24) 38%, rgba(252, 240, 232, 0.40) 70%, rgba(250, 234, 222, 0.50) 100%);
+  --surface: rgba(255, 255, 255, 0.88);
   --surface-solid: #ffffff;
   --surface-subtle: #f5f5f5;
   --code-bg: #fafafa;
-  --nav-bg: rgba(255, 255, 255, 0.88);
+  --nav-bg: rgba(253, 251, 250, 0.84);
 
   --ink: #111111;
   --ink-2: #444444;
@@ -261,7 +292,8 @@ html[data-look='swiss'] {
   --btn-ink: #ffffff;
 
   --stage-bg: url('/assets/backdrops/backdrop-swiss.webp') center / cover no-repeat, #f5f4f3;
-  --cta-bg: #fafafa;
+  --cta-bg: rgba(255, 255, 255, 0.90);
+  --hero-halo: radial-gradient(64% 62% at 50% 52%, rgba(255, 255, 255, 0.92) 0%, rgba(252, 236, 226, 0.45) 48%, transparent 76%);
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.04);
   --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(0, 0, 0, 0.06), 0 14px 32px rgba(0, 0, 0, 0.07);
@@ -282,15 +314,22 @@ html[data-look='swiss'] {
   --color-on-brand: #ffffff;
 }
 
-/* 5. Archival Paper (Warm Rag Linen + Espresso Ink + Burnt Ochre) */
+/* 5. Archival Paper (Warm Sunlit Ochre/Parchment Wash + Espresso Ink) */
 html[data-look='paper'] {
-  --ground: #eee8db;
-  --ground-veil: none;
-  --surface: rgba(250, 246, 236, 0.88);
+  --ground: #eee7d8;
+  --ground-veil:
+    radial-gradient(76% 24% at 50% 3%, rgba(214, 144, 58, 0.38) 0%, rgba(238, 204, 150, 0.24) 46%, transparent 78%),
+    radial-gradient(56% 22% at 88% 12%, rgba(246, 218, 164, 0.48) 0%, transparent 78%),
+    radial-gradient(64% 24% at 14% 36%, rgba(196, 120, 44, 0.25) 0%, rgba(234, 202, 152, 0.18) 54%, transparent 82%),
+    radial-gradient(64% 25% at 86% 56%, rgba(226, 166, 82, 0.32) 0%, rgba(244, 220, 176, 0.20) 54%, transparent 82%),
+    radial-gradient(66% 25% at 22% 76%, rgba(190, 112, 40, 0.25) 0%, rgba(236, 206, 160, 0.16) 54%, transparent 82%),
+    radial-gradient(76% 24% at 70% 95%, rgba(214, 142, 54, 0.34) 0%, rgba(244, 218, 172, 0.26) 50%, transparent 80%),
+    linear-gradient(180deg, rgba(240, 222, 190, 0.48) 0%, rgba(236, 228, 210, 0.24) 40%, rgba(238, 220, 190, 0.40) 72%, rgba(234, 212, 176, 0.48) 100%);
+  --surface: rgba(250, 246, 236, 0.86);
   --surface-solid: #faf6ec;
   --surface-subtle: #e4dccb;
   --code-bg: #f6f0e2;
-  --nav-bg: rgba(238, 232, 219, 0.88);
+  --nav-bg: rgba(238, 231, 216, 0.84);
 
   --ink: #261e16;
   --ink-2: #544638;
@@ -313,7 +352,8 @@ html[data-look='paper'] {
   --btn-ink: #faf6ec;
 
   --stage-bg: url('/assets/backdrops/backdrop-paper.webp') center / cover no-repeat, #e7dbc7;
-  --cta-bg: #f6f0e2;
+  --cta-bg: rgba(250, 245, 234, 0.88);
+  --hero-halo: radial-gradient(64% 62% at 50% 52%, rgba(255, 250, 238, 0.82) 0%, rgba(244, 222, 184, 0.42) 48%, transparent 76%);
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(38, 30, 22, 0.06), 0 6px 18px rgba(38, 30, 22, 0.06);
   --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(38, 30, 22, 0.07), 0 18px 42px rgba(38, 30, 22, 0.10);
@@ -349,11 +389,13 @@ html {
 }
 
 body {
+  position: relative;
+  min-height: 100vh;
   margin: 0;
   background-color: var(--ground);
   background-image: var(--ground-veil);
   background-repeat: no-repeat;
-  background-size: 100% 980px;
+  background-size: 100% 100%;
   color: var(--ink-2);
   font: 400 16px/1.6 var(--body);
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
@@ -461,10 +503,37 @@ html[data-theme='dark'] .mark-tile { fill: #1e2436; stroke: rgba(255, 255, 255, 
 svg.sticker {
   display: block;
   overflow: visible;
-  filter: drop-shadow(0 8px 20px rgba(15, 23, 42, 0.12));
+  filter:
+    drop-shadow(0 1px 1px rgba(15, 23, 42, 0.22))
+    drop-shadow(0 6px 14px rgba(15, 23, 42, 0.16))
+    contrast(1.03) saturate(1.06);
+  transition: transform 220ms var(--ease-spring), filter 220ms var(--ease-out);
 }
 html[data-theme='dark'] svg.sticker {
-  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.45));
+  filter:
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.34))
+    drop-shadow(0 4px 10px rgba(0, 0, 0, 0.58))
+    drop-shadow(0 12px 24px rgba(0, 0, 0, 0.44))
+    contrast(1.04) saturate(1.08);
+}
+html[data-look='carbon'] svg.sticker {
+  filter:
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.32))
+    drop-shadow(0 4px 10px rgba(0, 0, 0, 0.62))
+    drop-shadow(0 12px 24px rgba(0, 0, 0, 0.46))
+    contrast(1.04) saturate(1.08);
+}
+html[data-look='swiss'] svg.sticker {
+  filter:
+    drop-shadow(0 1px 2px rgba(17, 17, 17, 0.24))
+    drop-shadow(0 6px 14px rgba(17, 17, 17, 0.15))
+    contrast(1.04) saturate(1.06);
+}
+html[data-look='paper'] svg.sticker {
+  filter:
+    drop-shadow(0 1px 2px rgba(38, 30, 22, 0.26))
+    drop-shadow(0 6px 15px rgba(38, 30, 22, 0.17))
+    contrast(1.03) saturate(1.06);
 }
 html[data-theme='dark'] .iss-sticker-shadow path { stroke: #07090f; }
 html[data-theme='dark'] .iss-sticker-shadow .c { fill: #07090f; }
@@ -518,9 +587,35 @@ html[data-theme='dark'] .iss-sticker-shadow .c { fill: #07090f; }
   text-decoration: none;
   transition: transform 160ms var(--ease-out);
 }
+.brand:hover .brand-sticker { transform: translateY(-1px) scale(1.025); }
 .brand:active { transform: scale(0.965); }
-.brand-sticker { height: 42px; width: auto; }
-.brand-plain { height: 28px; width: auto; }
+.brand-sticker {
+  height: 46px;
+  width: auto;
+  filter:
+    drop-shadow(0 1px 1px rgba(15, 23, 42, 0.26))
+    drop-shadow(0 4px 10px rgba(15, 23, 42, 0.17))
+    contrast(1.04) saturate(1.07);
+}
+html[data-theme='dark'] .brand-sticker {
+  filter:
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.40))
+    drop-shadow(0 0 12px rgba(159, 180, 214, 0.22))
+    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.62))
+    contrast(1.05) saturate(1.08);
+}
+html[data-look='carbon'] .brand-sticker {
+  filter:
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.38))
+    drop-shadow(0 0 12px rgba(245, 224, 39, 0.16))
+    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.65))
+    contrast(1.05) saturate(1.08);
+}
+.brand-plain {
+  height: 30px;
+  width: auto;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08));
+}
 
 .nav-links {
   display: flex;
@@ -786,29 +881,95 @@ html[data-theme='dark'] .hero-orbit { opacity: 0.06; }
 }
 
 .hero-mark {
+  position: relative;
   display: inline-flex;
   align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 10px;
+  margin-bottom: 14px;
+  isolation: isolate;
+}
+.hero-mark::before {
+  content: '';
+  position: absolute;
+  inset: -26px -44px;
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--hero-halo);
+  pointer-events: none;
 }
 .hero-sticker {
-  height: clamp(56px, 6.4vw, 72px);
+  height: clamp(90px, 9.5vw, 118px);
   width: auto;
+  filter:
+    drop-shadow(0 2px 2px rgba(15, 23, 42, 0.28))
+    drop-shadow(0 9px 18px rgba(15, 23, 42, 0.19))
+    drop-shadow(0 22px 40px rgba(30, 120, 184, 0.17))
+    contrast(1.05) saturate(1.08);
+}
+.hero-sticker:hover {
+  transform: translateY(-2px) scale(1.02);
+}
+html[data-look='roki'] .hero-sticker {
+  filter:
+    drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.44))
+    drop-shadow(0 0 24px rgba(159, 188, 228, 0.30))
+    drop-shadow(0 10px 20px rgba(0, 0, 0, 0.68))
+    drop-shadow(0 24px 48px rgba(0, 0, 0, 0.54))
+    contrast(1.05) saturate(1.10);
+}
+html[data-look='carbon'] .hero-sticker {
+  filter:
+    drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.40))
+    drop-shadow(0 0 26px rgba(245, 224, 39, 0.22))
+    drop-shadow(0 10px 22px rgba(0, 0, 0, 0.72))
+    drop-shadow(0 24px 48px rgba(0, 0, 0, 0.56))
+    contrast(1.05) saturate(1.10);
+}
+html[data-look='swiss'] .hero-sticker {
+  filter:
+    drop-shadow(0 2px 3px rgba(17, 17, 17, 0.26))
+    drop-shadow(0 10px 22px rgba(17, 17, 17, 0.18))
+    drop-shadow(0 22px 40px rgba(214, 58, 36, 0.14))
+    contrast(1.05) saturate(1.08);
+}
+html[data-look='paper'] .hero-sticker {
+  filter:
+    drop-shadow(0 2px 3px rgba(38, 30, 22, 0.28))
+    drop-shadow(0 10px 22px rgba(38, 30, 22, 0.20))
+    drop-shadow(0 22px 42px rgba(180, 83, 9, 0.15))
+    contrast(1.04) saturate(1.08);
 }
 .hero-plain {
-  height: clamp(44px, 5.2vw, 56px);
+  height: clamp(60px, 6.8vw, 84px);
   width: auto;
+  filter:
+    drop-shadow(0 2px 4px rgba(15, 23, 42, 0.14))
+    drop-shadow(0 10px 24px rgba(15, 23, 42, 0.10));
+}
+html[data-theme='dark'] .hero-plain {
+  filter:
+    drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55))
+    drop-shadow(0 0 24px rgba(159, 188, 228, 0.22));
+}
+html[data-look='carbon'] .hero-plain {
+  filter:
+    drop-shadow(0 2px 6px rgba(0, 0, 0, 0.60))
+    drop-shadow(0 0 24px rgba(245, 224, 39, 0.18));
 }
 
 .ver-pill {
-  margin-top: 4px;
-  padding: 3px 9px;
+  margin-top: 8px;
+  padding: 4px 10px;
   border-radius: 999px;
+  border: 1px solid var(--line);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.01em;
   background: var(--accent-soft);
   color: var(--accent-deep);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-sm);
 }
 
 .display {
@@ -3290,6 +3451,8 @@ html[data-theme='dark'] .ed-pane {
   border-radius: 28px;
   border: 1px solid var(--line);
   background: var(--cta-bg);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
   box-shadow: var(--shadow-lg);
   padding: clamp(32px, 4.5vw, 52px);
   display: grid;
@@ -3370,8 +3533,8 @@ html[data-theme='dark'] .ed-pane {
   font-size: 13.5px;
   color: var(--muted);
 }
-.foot-sticker { height: 32px; width: auto; }
-.foot-plain { height: 22px; width: auto; }
+.foot-sticker { height: 36px; width: auto; }
+.foot-plain { height: 24px; width: auto; }
 
 .foot-links {
   display: flex;
@@ -3414,6 +3577,7 @@ html[data-theme='dark'] .ed-pane {
 }
 
 @media (max-width: 640px) {
+  .brand-sticker { height: 40px; }
   .nav-link span { display: none; }
   .nav-links { gap: 4px; }
   .nav-link { padding: 0 9px; font-size: 13.5px; }
