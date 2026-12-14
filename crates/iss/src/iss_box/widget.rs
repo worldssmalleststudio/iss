@@ -299,7 +299,7 @@ where
                     Some(dyn_state.forced_state.attrs().into())
                 };
                 if let Some(sel) = st.selector.as_deref_mut() {
-                    sel.markers = *dyn_state.base_style.selector_markers();
+                    sel.markers = dyn_state.base_style.selector_markers();
                     sel.forced_states = dyn_state.forced_state.flags();
                     sel.forced_attrs = attrs;
                     sel.is_empty = dyn_state.is_empty;
@@ -309,7 +309,7 @@ where
                 } else {
                     st.selector = Some(Box::new(
                         crate::selector_ctx::IssSelectorTreeState::new(
-                            *dyn_state.base_style.selector_markers(),
+                            dyn_state.base_style.selector_markers(),
                             dyn_state.forced_state.flags(),
                             attrs,
                             dyn_state.is_empty,
@@ -435,7 +435,7 @@ where
                         || !cached.self_states.is_empty();
                     let anc = has_fwd.then(|| {
                         AncestorScopeGuard::enter(
-                            iss_core::SelectorMarkers::EMPTY,
+                            crate::selector_ctx::OwnedMarkers::default(),
                             cached.self_states,
                             cached.desc_states,
                             Vec::new(),
@@ -469,7 +469,7 @@ where
                     };
                     let anc = (!h_states.is_empty()).then(|| {
                         AncestorScopeGuard::enter(
-                            iss_core::SelectorMarkers::EMPTY,
+                            crate::selector_ctx::OwnedMarkers::default(),
                             h_states,
                             iss_core::NodeStateFlags::NONE,
                             Vec::new(),
@@ -497,7 +497,7 @@ where
                 let cached = cached_rc.as_deref().expect("dynamic mode has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     cached.self_states,
                     cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
@@ -509,10 +509,7 @@ where
                 );
                 let cq = if cached.is_query_container {
                     let cq_w = compute_container_content_width(&cached.cfg, limits);
-                    ContainerQueryGuard::enter(
-                        cq_w,
-                        cached.container_name.as_ref().map(iss_core::InlineStr::as_str),
-                    )
+                    ContainerQueryGuard::enter(cq_w, cached.container_name.as_deref())
                 } else {
                     ContainerQueryGuard::none()
                 };
@@ -788,7 +785,7 @@ where
                         || !resolved.direct_entries().is_empty();
                     let anc = has_fwd.then(|| {
                         AncestorScopeGuard::enter(
-                            iss_core::SelectorMarkers::EMPTY,
+                            crate::selector_ctx::OwnedMarkers::default(),
                             resolved.self_states(),
                             resolved.desc_states(),
                             Vec::new(),
@@ -822,7 +819,7 @@ where
                 }
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     resolved.self_states(),
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
@@ -839,10 +836,7 @@ where
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved
-                            .container_name()
-                            .as_ref()
-                            .map(iss_core::InlineStr::as_str),
+                        resolved.container_name(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -1304,7 +1298,7 @@ where
                         || !h_states.is_empty();
                     let anc = has_fwd.then(|| {
                         AncestorScopeGuard::enter(
-                            iss_core::SelectorMarkers::EMPTY,
+                            crate::selector_ctx::OwnedMarkers::default(),
                             h_states,
                             cached.desc_states,
                             Vec::new(),
@@ -1334,7 +1328,7 @@ where
                     };
                     let anc = (!h_states.is_empty()).then(|| {
                         AncestorScopeGuard::enter(
-                            iss_core::SelectorMarkers::EMPTY,
+                            crate::selector_ctx::OwnedMarkers::default(),
                             h_states,
                             iss_core::NodeStateFlags::NONE,
                             Vec::new(),
@@ -1362,7 +1356,7 @@ where
                 let cached = cached_rc.as_deref().expect("dynamic mode has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     cached.self_states,
                     cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
@@ -1380,7 +1374,7 @@ where
                         + cfg_ref.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        cached.container_name.as_ref().map(iss_core::InlineStr::as_str),
+                        cached.container_name.as_deref(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -1731,7 +1725,7 @@ where
                     || !h_states.is_empty();
                 let anc = has_fwd.then(|| {
                     AncestorScopeGuard::enter(
-                        iss_core::SelectorMarkers::EMPTY,
+                        crate::selector_ctx::OwnedMarkers::default(),
                         h_states,
                         resolved.desc_states(),
                         Vec::new(),
@@ -1752,7 +1746,7 @@ where
             IssBoxMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     resolved.self_states(),
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
@@ -1769,10 +1763,7 @@ where
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved
-                            .container_name()
-                            .as_ref()
-                            .map(iss_core::InlineStr::as_str),
+                        resolved.container_name(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -2194,7 +2185,7 @@ where
                     || !h_states.is_empty();
                 let anc = has_fwd.then(|| {
                     AncestorScopeGuard::enter(
-                        iss_core::SelectorMarkers::EMPTY,
+                        crate::selector_ctx::OwnedMarkers::default(),
                         h_states,
                         resolved.desc_states(),
                         Vec::new(),
@@ -2215,7 +2206,7 @@ where
             IssBoxMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     resolved.self_states(),
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
@@ -2232,10 +2223,7 @@ where
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved
-                            .container_name()
-                            .as_ref()
-                            .map(iss_core::InlineStr::as_str),
+                        resolved.container_name(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -2359,7 +2347,7 @@ where
                 }
                 let tx = cfg.pure_2d_translation(surface_bounds);
                 let sref = dyn_state.base_style.as_style_ref();
-                let markers = *sref.selector_markers();
+                let markers = sref.selector_markers();
                 let self_states = resolved.self_states();
                 let desc_states = resolved.desc_states();
                 let desc_attrs = resolved.desc_attrs().to_vec();
@@ -2374,7 +2362,7 @@ where
                         + cfg.user_pad.right;
                     Some((
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name(),
+                        resolved.container_name().map(str::to_string),
                     ))
                 } else {
                     None
@@ -2415,7 +2403,7 @@ where
                 let _g = match &scope {
                     OverlayScope::Ancestor(anc) => {
                         let ag = AncestorScopeGuard::enter(
-                            anc.markers,
+                            anc.markers.clone(),
                             anc.self_states,
                             anc.desc_states,
                             anc.self_attrs.clone(),
@@ -2426,10 +2414,7 @@ where
                             anc.theme_scope_raw,
                         );
                         let cq = match &anc.container_query {
-                            Some((w, name)) => ContainerQueryGuard::enter(
-                                *w,
-                                name.as_ref().map(iss_core::InlineStr::as_str),
-                            ),
+                            Some((w, name)) => ContainerQueryGuard::enter(*w, name.as_deref()),
                             None => ContainerQueryGuard::none(),
                         };
                         (ag, cq)

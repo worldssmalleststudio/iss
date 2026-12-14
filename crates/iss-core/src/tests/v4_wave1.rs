@@ -41,20 +41,21 @@ fn wave1_official_tailwind_v4_palette_values() {
 fn wave1_current_color_defaults_and_keywords() {
     // Bare border defaults to currentColor (`text-red-500`)
     let b = parse_classes("text-red-500 border-2").unwrap();
+    let bc_def = b.compute_default().surface.border_colors;
     assert_eq!(
-        b.as_style_ref().resolved_border_side_colors(),
+        [bc_def.top, bc_def.right, bc_def.bottom, bc_def.left],
         [palette::RED_500; 4]
     );
     assert!(b.to_inline_css().contains("border-color: currentColor"));
 
     // Bare ring defaults to currentColor
     let r = parse_classes("text-emerald-500 ring-2").unwrap();
-    assert_eq!(r.as_style_ref().resolved_ring_color(None), palette::EMERALD_500);
+    assert_eq!(r.as_style_ref().resolved_ring_color(), palette::EMERALD_500);
     assert!(r.to_inline_css().contains("0 0 0 2px currentColor"));
 
     // Bare divide defaults to currentColor
     let d = parse_classes("text-blue-500 divide-y-2").unwrap();
-    assert_eq!(d.as_style_ref().resolved_divide_color(), palette::BLUE_500);
+    assert_eq!(d.compute_default().surface.divide_color, palette::BLUE_500);
 
     // Explicit `bg-current` resolves to text color
     let bgc = parse_classes("text-pink-500 bg-current").unwrap();
@@ -63,8 +64,9 @@ fn wave1_current_color_defaults_and_keywords() {
 
     // Per-side `border-t-current` overrides base border color with text color
     let side = parse_classes("text-rose-500 border-2 border-zinc-900 border-t-current").unwrap();
+    let side_c = side.compute_default().surface.border_colors;
     assert_eq!(
-        side.as_style_ref().resolved_border_side_colors(),
+        [side_c.top, side_c.right, side_c.bottom, side_c.left],
         [
             palette::ROSE_500,
             palette::ZINC_900,
@@ -77,31 +79,42 @@ fn wave1_current_color_defaults_and_keywords() {
     let ol = parse_classes("text-orange-500 outline-solid").unwrap();
     assert_eq!(
         ol.as_style_ref().resolved_outline(),
-        Some((3.0, OutlineStyle::Solid, palette::ORANGE_500, 0.0))
+        Some(crate::values::ResolvedOutline {
+            width_px: 3.0,
+            style: OutlineStyle::Solid,
+            color: palette::ORANGE_500,
+            offset_px: 0.0,
+        })
     );
 
-    // `hover:bg-current`, `hover:border-current`, `hover:ring-current` stored in StateStyle
+    // `hover:bg-current`, `hover:border-current`, `hover:ring-current` resolve to currentColor under hover
     let hv = parse_classes(
         "text-green-500 bg-zinc-900 border-2 border-zinc-700 ring-2 ring-zinc-700 \
          hover:bg-current hover:border-current hover:ring-current",
     )
     .unwrap();
-    let hvr = hv.as_style_ref();
-    let hs = hvr.hover_state();
-    assert_eq!(hs.bg_color_keyword, Some(BgColorKeyword::Current));
-    assert_eq!(hs.border_color_keyword, Some(BorderColorKeyword::Current));
-    assert_eq!(hs.ring_color_keyword, Some(BorderColorKeyword::Current));
-    assert_eq!(hvr.resolved_bg(Some(&hs)), Some(palette::GREEN_500));
-    assert_eq!(hvr.resolved_border_color(Some(&hs)), Some(palette::GREEN_500));
-    assert_eq!(hvr.resolved_ring_color(Some(&hs)), palette::GREEN_500);
+    let hv_resolved = hv.resolve_with_states(800.0, false, crate::VariantKey::HOVER);
+    let hvr = hv_resolved.as_style_ref();
+    assert_eq!(hvr.bg_color_keyword(), Some(BgColorKeyword::Current));
+    assert_eq!(hvr.border_color_keyword(), Some(BorderColorKeyword::Current));
+    assert_eq!(hvr.get_ring_color_keyword(), Some(BorderColorKeyword::Current));
+    assert_eq!(hvr.resolved_bg(None), Some(palette::GREEN_500));
+    assert_eq!(hvr.resolved_border_color(None), Some(palette::GREEN_500));
+    assert_eq!(hvr.resolved_ring_color(), palette::GREEN_500);
 
     // Gradient stop keywords (`from-current`, `via-current`, `to-current`)
-    let gr = parse_classes("bg-linear-to-r from-current via-current to-current").unwrap();
-    let gr_ref = gr.as_style_ref();
-    let cb = gr_ref.cold_bg().expect("gradient cold_bg");
-    assert_eq!(cb.from_color_keyword(), Some(BgColorKeyword::Current));
-    assert_eq!(cb.via_color_keyword(), Some(BgColorKeyword::Current));
-    assert_eq!(cb.to_color_keyword(), Some(BgColorKeyword::Current));
+    let gr = parse_classes("text-cyan-400 bg-linear-to-r from-current via-current to-current").unwrap();
+    let gr_layers = gr.compute_default().surface.background_layers;
+    assert_eq!(gr_layers.len(), 1);
+    match &gr_layers.iter().next().unwrap().source {
+        crate::values::PaintImage::Gradient(g) => {
+            assert_eq!(g.stops.len(), 3);
+            for stop in g.stops.iter() {
+                assert_eq!(stop.color, palette::CYAN_400);
+            }
+        }
+        other => panic!("expected gradient, got {other:?}"),
+    }
 }
 
 #[test]
@@ -128,8 +141,9 @@ fn wave1_canonical_shorthand_before_longhand_cascade() {
 
     // Border color: border-t-red-500 border-blue-500 keeps top=red
     let bc = parse_classes("border-2 border-t-red-500 border-blue-500").unwrap();
+    let bcs = bc.compute_default().surface.border_colors;
     assert_eq!(
-        bc.as_style_ref().resolved_border_side_colors(),
+        [bcs.top, bcs.right, bcs.bottom, bcs.left],
         [palette::RED_500, palette::BLUE_500, palette::BLUE_500, palette::BLUE_500]
     );
 
@@ -210,13 +224,13 @@ fn wave1_mixed_physical_and_logical_rtl_resolution() {
     // Scroll margin & scroll padding: `scroll-ms-4 scroll-mr-2`, `scroll-ps-4 scroll-pr-2` in RTL
     let sm_mix = parse_classes("scroll-ms-4 scroll-mr-2").unwrap().resolve_viewport(&rtl_ctx);
     let sm = sm_mix.as_style_ref().scroll_margin();
-    assert_eq!(sm[3].unwrap_or(0.0), 0.0);
-    assert_eq!(sm[1].unwrap_or(0.0), 8.0);
+    assert_eq!(sm.left, None);
+    assert_eq!(sm.right, Some(crate::IssLength::Px(8.0)));
 
     let sp_mix = parse_classes("scroll-ps-4 scroll-pr-2").unwrap().resolve_viewport(&rtl_ctx);
     let sp = sp_mix.as_style_ref().scroll_padding();
-    assert_eq!(sp[3].unwrap_or(0.0), 0.0);
-    assert_eq!(sp[1].unwrap_or(0.0), 8.0);
+    assert_eq!(sp.left, None);
+    assert_eq!(sp.right, Some(crate::IssLength::Px(8.0)));
 }
 
 #[test]

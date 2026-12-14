@@ -10,11 +10,11 @@ use iced::font::Font;
 use iced::widget::text;
 use iced::{Color, Length, Pixels, Rectangle, Size};
 
+use iss_core::values::{BackgroundStack, BoxShadowList};
 use iss_core::{
-    AuthoredCorners, ColdBackground, ColdEffects, DecorationColor, FontSmoothing,
-    ForcedColorAdjust, Hyphens, IssLength, LetterSpacing, LineHeight, OverflowWrap, TextAlign,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
+    AuthoredCorners, DecorationColor, FontSmoothing, ForcedColorAdjust, Hyphens, IssLength,
+    LetterSpacing, LineHeight, OverflowWrap, TextAlign, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
 };
 
 use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
@@ -273,8 +273,8 @@ pub(super) struct TextConfig<'a> {
     pub(super) underline_offset: TextUnderlineOffset,
     pub(super) clip_overflow: bool,
     pub(super) fast_wrapping: text::Wrapping,
-    pub(super) bg_clip_gradient: Option<Box<ColdBackground>>,
-    pub(super) text_shadow_effects: Option<Box<ColdEffects>>,
+    pub(super) bg_clip_gradient: Option<BackgroundStack>,
+    pub(super) text_shadows: BoxShadowList,
     pub(super) has_text_shadow_prop: bool,
     pub(super) opacity: f32,
     pub(super) first_pseudo: Option<Box<FirstPseudoConfig>>,

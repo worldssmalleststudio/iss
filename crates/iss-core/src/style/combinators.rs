@@ -631,14 +631,14 @@ impl<'a> IntoOptionalStyle<'a> for &TwStyle {
 impl<'a> IntoOptionalStyle<'a> for IssStyle {
     #[inline]
     fn into_optional_style(self) -> Option<StyleRef<'a>> {
-        Some(StyleRef::Owned(self))
+        Some(StyleRef::owned(self))
     }
 }
 
 impl<'a> IntoOptionalStyle<'a> for &'a IssStyle {
     #[inline]
     fn into_optional_style(self) -> Option<StyleRef<'a>> {
-        Some(StyleRef::Borrowed(self))
+        Some(StyleRef::borrowed(self))
     }
 }
 
@@ -652,11 +652,7 @@ impl<'a> IntoOptionalStyle<'a> for StyleRef<'a> {
 impl<'a> IntoOptionalStyle<'a> for &'a StyleRef<'a> {
     #[inline]
     fn into_optional_style(self) -> Option<StyleRef<'a>> {
-        Some(match self {
-            StyleRef::Static(c) => StyleRef::Static(c),
-            StyleRef::Borrowed(s) => StyleRef::Borrowed(s),
-            StyleRef::Owned(s) => StyleRef::Borrowed(s),
-        })
+        Some(self.as_style_ref())
     }
 }
 

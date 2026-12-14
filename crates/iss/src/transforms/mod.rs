@@ -12,8 +12,15 @@ pub(crate) use raster::{draw_subtree_with_transform, draw_subtree_with_zoom};
 #[cfg(test)]
 mod tests {
     use iced::Rectangle;
-    use iss_core::ColdTransforms;
+    use iss_core::style::ComputedEffects;
+    use iss_core::values::TransformOp;
     use super::matrix::{compose_screen_matrix, PerspectiveCtx};
+
+    fn effects_with(ops: &[TransformOp]) -> ComputedEffects {
+        let mut eff = ComputedEffects::default();
+        eff.transforms = iss_core::storage::SmallCopyCow::from_vec(ops.to_vec());
+        eff
+    }
 
     #[test]
     fn backface_visibility_handles_negative_scales_and_3d_flips() {
@@ -32,14 +39,13 @@ mod tests {
         });
 
         // 1. Identity -> front-facing (visible)
-        let tr_id = ColdTransforms::EMPTY;
-        let (m, d) = compose_screen_matrix(&tr_id, None, bounds, persp);
+        let tr_id = ComputedEffects::default();
+        let (m, d) = compose_screen_matrix(&tr_id, bounds, persp);
         assert!(!m.planar_homography().is_backface_at(cx, cy, d));
 
         // 2. 2D negative scale mirror flip (`-scale-x-100`) -> visible (matches Chromium!)
-        let mut tr_flip_x = ColdTransforms::EMPTY;
-        tr_flip_x.set_scale_x(-1.0);
-        let (m, d) = compose_screen_matrix(&tr_flip_x, None, bounds, persp);
+        let tr_flip_x = effects_with(&[TransformOp::Scale3d(-1.0, 1.0, 1.0)]);
+        let (m, d) = compose_screen_matrix(&tr_flip_x, bounds, persp);
         assert!(d < 0.0);
         assert!(
             !m.planar_homography().is_backface_at(cx, cy, d),
@@ -47,26 +53,25 @@ mod tests {
         );
 
         // 3. Double negative scale (`-scale-100`) -> visible
-        let mut tr_flip_xy = ColdTransforms::EMPTY;
-        tr_flip_xy.set_scale(-1.0);
-        let (m, d) = compose_screen_matrix(&tr_flip_xy, None, bounds, persp);
+        let tr_flip_xy = effects_with(&[TransformOp::Scale3d(-1.0, -1.0, 1.0)]);
+        let (m, d) = compose_screen_matrix(&tr_flip_xy, bounds, persp);
         assert!(d > 0.0);
         assert!(!m.planar_homography().is_backface_at(cx, cy, d));
 
         // 4. 3D `rotate-y-180` -> backface (culled)
-        let mut tr_ry = ColdTransforms::EMPTY;
-        tr_ry.set_rotate_y(180.0);
-        let (m, d) = compose_screen_matrix(&tr_ry, None, bounds, persp);
+        let tr_ry = effects_with(&[TransformOp::Rotate3d(0.0, 1.0, 0.0, 180.0)]);
+        let (m, d) = compose_screen_matrix(&tr_ry, bounds, persp);
         assert!(
             m.planar_homography().is_backface_at(cx, cy, d),
             "rotate-y-180 must be culled under backface-hidden"
         );
 
         // 5. Combined `-scale-x-100 rotate-y-180` -> backface (culled, matches Chromium!)
-        let mut tr_both = ColdTransforms::EMPTY;
-        tr_both.set_scale_x(-1.0);
-        tr_both.set_rotate_y(180.0);
-        let (m, d) = compose_screen_matrix(&tr_both, None, bounds, persp);
+        let tr_both = effects_with(&[
+            TransformOp::Scale3d(-1.0, 1.0, 1.0),
+            TransformOp::Rotate3d(0.0, 1.0, 0.0, 180.0),
+        ]);
+        let (m, d) = compose_screen_matrix(&tr_both, bounds, persp);
         assert!(
             m.planar_homography().is_backface_at(cx, cy, d),
             "-scale-x-100 + rotate-y-180 must be culled under backface-hidden"

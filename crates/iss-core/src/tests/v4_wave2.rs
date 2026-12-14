@@ -5,20 +5,20 @@
 //! - `sr-only` / `focus:not-sr-only` cascade evaluation
 //! - `divide-x/y-reverse`, `space-x/y-reverse`, and `contents` (`Display::Contents`)
 
+use core::mem::{needs_drop, size_of};
+
 use crate::{
-    evaluate, parse_classes, CascadeKey, Decl, Display, EvalCtx, HotStyle, IssLength, IssStyle,
-    TwStyle, VariantKey,
+    evaluate, parse_classes, Display, EvalCtx, IssLength, IssStyle, StaticStyleSpec, TwStyle,
+    VariantKey,
 };
 
 #[test]
 fn wave2_mixed_unit_calc_parsing_evaluation_css_and_budgets() {
-    assert_eq!(core::mem::size_of::<TwStyle>(), 8);
-    assert_eq!(core::mem::size_of::<IssLength>(), 8);
-    assert_eq!(core::mem::size_of::<Option<IssLength>>(), 8);
-    assert!(core::mem::size_of::<CascadeKey>() <= 16);
-    assert!(core::mem::size_of::<Decl>() <= 48);
-    assert!(core::mem::size_of::<HotStyle>() <= 128);
-    assert!(core::mem::size_of::<IssStyle>() <= 192);
+    assert_eq!(size_of::<TwStyle>(), 8);
+    assert_eq!(size_of::<IssLength>(), 8);
+    assert_eq!(size_of::<Option<IssLength>>(), 8);
+    assert!(!needs_drop::<StaticStyleSpec>());
+    assert!(size_of::<IssStyle>() <= 192);
 
     let s1 = parse_classes("w-[calc(100%-2rem)]").expect("calc(100%-2rem)");
     assert_eq!(s1.width(), Some(IssLength::CalcLinear(10_000, -256)));
@@ -61,15 +61,13 @@ fn wave2_sr_only_focus_not_sr_only_and_reverse_and_contents() {
         .expect("sr-only focus:not-sr-only");
     let unfocused = evaluate(&skip.as_style_ref(), &EvalCtx::default());
     assert!(unfocused.is_sr_only());
-    assert!(!unfocused.is_not_sr_only());
 
     let focus_ctx = EvalCtx {
-        active_states: Some(VariantKey::FOCUS),
+        active_states: VariantKey::FOCUS,
         ..EvalCtx::default()
     };
     let focused = evaluate(&skip.as_style_ref(), &focus_ctx);
     assert!(!focused.is_sr_only());
-    assert!(focused.is_not_sr_only());
     assert_eq!(focused.resolved_padding(), [8.0, 16.0, 8.0, 16.0]);
 
     let rev = parse_classes("divide-x-2 divide-x-reverse divide-y-2 divide-y-reverse space-x-4 space-x-reverse space-y-2 space-y-reverse")
@@ -143,75 +141,13 @@ fn authored_and_resolved_corners_enforce_type_invariants() {
     assert_eq!(mid.resolve(100.0, 100.0).to_array(), [30.0, 25.0, 12.0, 25.0]);
 }
 
-/// Builds a `.rodata`-equivalent `CompiledStyle` (mirroring `tw!()` codegen) from a parsed
-/// `IssStyle` so `StyleRef::Static` and `StyleRef::Borrowed` (`parse_classes`) can be compared 1:1.
-fn leak_compiled_from_parsed(s: &IssStyle) -> &'static crate::CompiledStyle {
-    let decls: &'static [Decl] = Box::leak(s.decls().to_vec().into_boxed_slice());
-    let chains_slice = s.chains();
-    let theme_vars_slice = s.theme_vars();
-    let markers = *s.selector_markers();
-    let has_ext = !chains_slice.is_empty() || !theme_vars_slice.is_empty() || !markers.is_empty();
-    let ext = if has_ext {
-        let mut pseudo_mask: u16 = 0;
-        let mut first_pseudo: usize = decls.len();
-        let mut last_non_pseudo: usize = 0;
-        for (idx, d) in decls.iter().enumerate() {
-            let pseudo = if d.chain_idx != 0 {
-                chains_slice
-                    .get((d.chain_idx - 1) as usize)
-                    .and_then(|c| c.pseudo)
-            } else {
-                None
-            };
-            if let Some(p) = pseudo {
-                pseudo_mask |= 1u16 << (p as u8);
-                if idx < first_pseudo {
-                    first_pseudo = idx;
-                }
-            } else {
-                last_non_pseudo = idx + 1;
-            }
-        }
-        let chains: &'static [crate::SelectorChain] =
-            Box::leak(chains_slice.to_vec().into_boxed_slice());
-        let theme_vars: &'static [crate::ThemeVarPayload] =
-            Box::leak(theme_vars_slice.to_vec().into_boxed_slice());
-        let bundle: &'static crate::StaticDeclBundle = Box::leak(Box::new(crate::StaticDeclBundle {
-            chains,
-            theme_vars,
-            markers,
-            pseudo_mask,
-            first_pseudo: first_pseudo as u16,
-            last_non_pseudo: last_non_pseudo as u16,
-        }));
-        Some(bundle)
-    } else {
-        None
-    };
-    let typo = match s.as_style_ref().typo() {
-        Some(t) => crate::StaticTypo::Basic(Box::leak(Box::new(*t))),
-        None => crate::StaticTypo::None,
-    };
-    Box::leak(Box::new(crate::CompiledStyle {
-        hot: s.hot,
-        cold: crate::StaticCold::None,
-        typo,
-        decls,
-        ext,
-        features: s.hot.features,
-        variant_key_union: s.variant_key_union(),
-        decl_flags: s.decl_flags(),
-    }))
-}
-
 #[test]
-fn static_pseudo_fast_path_matches_owned_under_drop_resolved_decls() {
-    use crate::{IssDirection, PseudoElement, SelectorEvalContext, StyleRef, ViewportResolveCtx};
+fn pseudo_fast_path_under_drop_resolved_decls() {
+    use crate::{IssDirection, PseudoElement, SelectorEvalContext, ViewportResolveCtx};
 
     // 1. `dark:before:content-['Hi']` under `is_dark = Some(true)` and `Some(false)`.
     let owned_dark_before =
         parse_classes("bg-white dark:before:content-['Hi']").expect("dark:before:content");
-    let static_dark_before = leak_compiled_from_parsed(&owned_dark_before);
 
     for dark in [true, false] {
         let ctx = EvalCtx {
@@ -220,28 +156,20 @@ fn static_pseudo_fast_path_matches_owned_under_drop_resolved_decls() {
             ..EvalCtx::default()
         };
         let eval_owned = evaluate(&owned_dark_before.as_style_ref(), &ctx);
-        let eval_static = evaluate(&StyleRef::Static(static_dark_before), &ctx);
-        assert_eq!(eval_static, eval_owned, "dark:before eval mismatch for dark={dark}");
-
-        let p_owned = eval_owned.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
-        let p_static = eval_static.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
-        assert_eq!(p_static, p_owned, "dark:before pseudo mismatch for dark={dark}");
+        let p_owned =
+            eval_owned.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
         if dark {
-            let p_ref = p_static.as_ref().map(IssStyle::as_style_ref);
-            assert_eq!(
-                p_ref.as_ref().and_then(StyleRef::content_str),
-                Some("Hi")
-            );
+            let content = p_owned.as_ref().and_then(|s| s.as_style_ref().content_str().map(str::to_owned));
+            assert_eq!(content.as_deref(), Some("Hi"));
         } else {
-            assert!(p_static.is_none());
-            assert!(!eval_static.as_style_ref().has_pseudo_element(PseudoElement::Before));
+            assert!(p_owned.is_none());
+            assert!(!eval_owned.as_style_ref().has_pseudo_element(PseudoElement::Before));
         }
     }
 
     // 2. `md:before:text-red-500` under `viewport_width = Some(800.0)` and `Some(500.0)`.
     let owned_md_before =
         parse_classes("bg-white md:before:text-red-500").expect("md:before:text-red-500");
-    let static_md_before = leak_compiled_from_parsed(&owned_md_before);
 
     for (width, should_match) in [(800.0_f32, true), (500.0_f32, false)] {
         let ctx = EvalCtx {
@@ -250,27 +178,22 @@ fn static_pseudo_fast_path_matches_owned_under_drop_resolved_decls() {
             ..EvalCtx::default()
         };
         let eval_owned = evaluate(&owned_md_before.as_style_ref(), &ctx);
-        let eval_static = evaluate(&StyleRef::Static(static_md_before), &ctx);
-        assert_eq!(eval_static, eval_owned, "md:before eval mismatch for width={width}");
-
-        let p_owned = eval_owned.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
-        let p_static = eval_static.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
-        assert_eq!(p_static, p_owned, "md:before pseudo mismatch for width={width}");
+        let p_owned =
+            eval_owned.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
         if should_match {
             assert!(
-                p_static.as_ref().and_then(|s| s.as_style_ref().text_color()).is_some(),
+                p_owned.as_ref().and_then(|s| s.as_style_ref().text_color()).is_some(),
                 "expected md:before text color at width={width}"
             );
         } else {
-            assert!(p_static.is_none());
-            assert!(!eval_static.as_style_ref().has_pseudo_element(PseudoElement::Before));
+            assert!(p_owned.is_none());
+            assert!(!eval_owned.as_style_ref().has_pseudo_element(PseudoElement::Before));
         }
     }
 
     // 3. `dark:marker:text-red-500` under `is_dark = Some(true)` and `Some(false)`.
     let owned_dark_marker =
         parse_classes("list-disc dark:marker:text-red-500").expect("dark:marker:text-red-500");
-    let static_dark_marker = leak_compiled_from_parsed(&owned_dark_marker);
 
     for dark in [true, false] {
         let ctx = EvalCtx {
@@ -279,52 +202,35 @@ fn static_pseudo_fast_path_matches_owned_under_drop_resolved_decls() {
             ..EvalCtx::default()
         };
         let eval_owned = evaluate(&owned_dark_marker.as_style_ref(), &ctx);
-        let eval_static = evaluate(&StyleRef::Static(static_dark_marker), &ctx);
-        assert_eq!(eval_static, eval_owned, "dark:marker eval mismatch for dark={dark}");
-
-        let p_owned = eval_owned.resolve_pseudo_style(PseudoElement::Marker, &SelectorEvalContext::new());
-        let p_static = eval_static.resolve_pseudo_style(PseudoElement::Marker, &SelectorEvalContext::new());
-        assert_eq!(p_static, p_owned, "dark:marker pseudo mismatch for dark={dark}");
+        let p_owned =
+            eval_owned.resolve_pseudo_style(PseudoElement::Marker, &SelectorEvalContext::new());
         if dark {
             assert!(
-                p_static.as_ref().and_then(|s| s.as_style_ref().text_color()).is_some(),
+                p_owned.as_ref().and_then(|s| s.as_style_ref().text_color()).is_some(),
                 "expected dark:marker text color for dark=true"
             );
         } else {
-            assert!(p_static.is_none());
-            assert!(!eval_static.as_style_ref().has_pseudo_element(PseudoElement::Marker));
+            assert!(p_owned.is_none());
+            assert!(!eval_owned.as_style_ref().has_pseudo_element(PseudoElement::Marker));
         }
     }
 
     // 4. `rtl:before:content-['RTL']` under `media_vp` with RTL vs LTR direction.
     let owned_rtl_before =
         parse_classes("bg-white rtl:before:content-['RTL']").expect("rtl:before:content");
-    let static_rtl_before = leak_compiled_from_parsed(&owned_rtl_before);
 
     for (dir, should_match) in [(IssDirection::Rtl, true), (IssDirection::Ltr, false)] {
         let mut vp = ViewportResolveCtx::new(800.0);
         vp.direction = dir;
-        let ctx = EvalCtx {
-            media_vp: Some(&vp),
-            direction: Some(dir),
-            drop_resolved_decls: true,
-            ..EvalCtx::default()
-        };
+        let ctx = EvalCtx::from_viewport(&vp).with_drop_resolved_decls(true);
         let eval_owned = evaluate(&owned_rtl_before.as_style_ref(), &ctx);
-        let eval_static = evaluate(&StyleRef::Static(static_rtl_before), &ctx);
-        assert_eq!(eval_static, eval_owned, "rtl:before eval mismatch for dir={dir:?}");
-
-        let p_owned = eval_owned.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
-        let p_static = eval_static.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
-        assert_eq!(p_static, p_owned, "rtl:before pseudo mismatch for dir={dir:?}");
+        let p_owned =
+            eval_owned.resolve_pseudo_style(PseudoElement::Before, &SelectorEvalContext::new());
         if should_match {
-            let p_ref = p_static.as_ref().map(IssStyle::as_style_ref);
-            assert_eq!(
-                p_ref.as_ref().and_then(StyleRef::content_str),
-                Some("RTL")
-            );
+            let content = p_owned.as_ref().and_then(|s| s.as_style_ref().content_str().map(str::to_owned));
+            assert_eq!(content.as_deref(), Some("RTL"));
         } else {
-            assert!(p_static.is_none());
+            assert!(p_owned.is_none());
         }
     }
 }

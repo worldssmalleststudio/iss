@@ -243,7 +243,7 @@ fn rtl_logical_flipping_idempotency_and_media_preferences() {
     vp_reduced.contrast = IssContrast::More;
     vp_reduced.forced_colors = true;
     let res = media.resolve_viewport(&vp_reduced);
-    assert_eq!(res.as_style_ref().animation(), Some(AnimationPreset::None));
+    assert_eq!(res.as_style_ref().get_animation(), Some(AnimationPreset::None));
     assert_eq!(res.as_style_ref().uniform_border_width(), Some(2.0));
     assert_eq!(res.as_style_ref().border_color(), Some(palette::SKY_400));
     assert_eq!(res.as_style_ref().bg(), Some(palette::VIOLET_700));
@@ -251,7 +251,7 @@ fn rtl_logical_flipping_idempotency_and_media_preferences() {
     let mut vp_land = ViewportResolveCtx::new(800.0);
     vp_land.height = 400.0; // landscape
     let res_land = media.resolve_viewport(&vp_land);
-    assert_eq!(res_land.as_style_ref().animation(), Some(AnimationPreset::Bounce));
+    assert_eq!(res_land.as_style_ref().get_animation(), Some(AnimationPreset::Bounce));
     assert_eq!(res_land.as_style_ref().bg(), Some(palette::EMERALD_700));
 
     // Starting-style state & CSS emission
@@ -370,8 +370,16 @@ fn milestone18_opt_tailwind_v4_discrepancy_audit() {
 
     let mut flipped = scroll_log.clone();
     flipped.flip_logical_for_rtl();
-    assert_eq!(flipped.get_scroll_margin(), [None, Some(16.0), None, Some(8.0)]);
-    assert_eq!(flipped.get_scroll_padding(), [None, Some(24.0), None, Some(4.0)]);
+    let sm = flipped.as_style_ref().scroll_margin();
+    assert_eq!(sm.top, None);
+    assert_eq!(sm.right, Some(crate::IssLength::Px(16.0)));
+    assert_eq!(sm.bottom, None);
+    assert_eq!(sm.left, Some(crate::IssLength::Px(8.0)));
+    let sp = flipped.as_style_ref().scroll_padding();
+    assert_eq!(sp.top, None);
+    assert_eq!(sp.right, Some(crate::IssLength::Px(24.0)));
+    assert_eq!(sp.bottom, None);
+    assert_eq!(sp.left, Some(crate::IssLength::Px(4.0)));
     assert_eq!(flipped.as_style_ref().float(), Some(Float::Right));
     assert_eq!(flipped.as_style_ref().clear(), Some(Clear::Left));
     assert_eq!(flipped.as_style_ref().text_align(), Some(TextAlign::Left));
@@ -396,7 +404,7 @@ fn milestone18_opt_tailwind_v4_discrepancy_audit() {
 
     let main_res = mixed.resolve_with_selector_ctx(&sctx);
     assert_eq!(main_res.as_style_ref().border_color(), Some(palette::SKY_400));
-    assert_eq!(main_res.as_style_ref().animation(), Some(AnimationPreset::None));
+    assert_eq!(main_res.as_style_ref().get_animation(), Some(AnimationPreset::None));
 
     let b_res = main_res.resolve_pseudo_style(PseudoElement::Before, &sctx).unwrap();
     assert_eq!(b_res.as_style_ref().bg(), Some(palette::SKY_400));

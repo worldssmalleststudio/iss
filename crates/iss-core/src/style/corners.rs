@@ -65,7 +65,7 @@ impl AuthoredCorners {
         ])
     }
 
-    /// Constructs authored corners from a [`HotStyle`](super::HotStyle) `[OptF32; 4]` array.
+    /// Constructs authored corners from an `[OptF32; 4]` array.
     #[inline]
     pub const fn from_opt_array(raw: [OptF32; 4]) -> Self {
         Self::from_raw_authored([
@@ -292,4 +292,15 @@ impl ResolvedCorners {
             self.0[3].max(other.0[3]),
         ])
     }
+}
+
+/// Resolves authored corner radii (`>= 0.0` in px, `< 0.0` as negative percentage `-pct`)
+/// against a drawn box's `(width, height)` (`min(w, h) * pct / 100.0`).
+#[inline]
+pub fn resolve_border_radius_for_size(
+    radii: AuthoredCorners,
+    width: f32,
+    height: f32,
+) -> ResolvedCorners {
+    radii.resolve(width, height)
 }

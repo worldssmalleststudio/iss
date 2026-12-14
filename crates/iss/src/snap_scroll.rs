@@ -374,7 +374,11 @@ pub(crate) struct SnapScrollConfig {
 impl SnapScrollConfig {
     #[inline]
     pub(crate) fn from_style(style: &StyleRef<'_>) -> Self {
-        let [pt, pr, pb, pl] = style.scroll_padding();
+        let sp = style.scroll_padding();
+        let len_px = |l: Option<iss_core::IssLength>| match l {
+            Some(iss_core::IssLength::Px(px)) => px,
+            _ => 0.0,
+        };
         let (scroll_x, scroll_y, _) = crate::interactivity::scrollable_axes(style);
         let own_corners = if style.has_border_radius() {
             style.authored_border_radius()
@@ -389,12 +393,15 @@ impl SnapScrollConfig {
                 .unwrap_or(ScrollSnapStrictness::Proximity),
             smooth: style.scroll_behavior() == Some(ScrollBehavior::Smooth),
             scroll_pad: [
-                pt.unwrap_or(0.0),
-                pr.unwrap_or(0.0),
-                pb.unwrap_or(0.0),
-                pl.unwrap_or(0.0),
+                len_px(sp.top),
+                len_px(sp.right),
+                len_px(sp.bottom),
+                len_px(sp.left),
             ],
-            touch_action: style.touch_action(),
+            touch_action: {
+                let ta = style.touch_action();
+                if ta.is_empty() { TouchAction::AUTO } else { ta }
+            },
             own_corners,
             scroll_x,
             inset_vertical_rail,

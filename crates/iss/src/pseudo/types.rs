@@ -122,13 +122,14 @@ pub(crate) fn extract_inline_pseudo_run(
 ) -> Option<InlinePseudoRun> {
     let ps = style.resolve_pseudo_style(pseudo, ctx)?;
     let sr = ps.as_style_ref();
-    if sr.content_value() == Some(ContentValue::None) {
+    let cv = sr.content_value();
+    if matches!(cv, Some(ContentValue::None)) {
         return None;
     }
     let raw = sr.content_str().unwrap_or("");
     let bg = sr.resolved_bg(None).map(to_iced_color);
     let pad = sr.resolved_padding();
-    if sr.content_value().is_none()
+    if cv.is_none()
         && raw.is_empty()
         && bg.is_none()
         && pad == [0.0; 4]
@@ -151,42 +152,25 @@ pub(crate) fn extract_inline_pseudo_run(
 
 /// Resolves a `before:` or `after:` pseudo-element style against `ctx`, following Tailwind CSS v4
 /// semantics where `before:*` / `after:*` automatically default `content` to `""` unless
-/// explicitly suppressed with `content-none` (`ContentValue::None`).
+/// explicitly suppressed with `content-none`.
 pub(crate) fn resolve_generated_pseudo_style(
     base: &StyleRef<'_>,
     host_effective: &IssStyle,
     pseudo: PseudoElement,
     ctx: &SelectorEvalContext,
 ) -> Option<IssStyle> {
-    let mut ps = base.resolve_pseudo_style(pseudo, ctx)?;
-    if ps.as_style_ref().content_value() == Some(ContentValue::None) {
+    let ps = base.resolve_pseudo_style(pseudo, ctx)?;
+    if matches!(ps.as_style_ref().content_value(), Some(ContentValue::None)) {
         return None;
     }
-    let host_ref = host_effective.as_style_ref();
-    if ps.hot.font_size.is_none() {
-        ps.hot.font_size = host_effective.hot.font_size;
-    }
-    if !ps.hot.flags.has_text_color() && host_effective.hot.flags.has_text_color() {
-        ps.hot.text_color = host_effective.hot.text_color;
-        ps.hot.flags.set_has_text_color(true);
-    }
-    if ps.hot.flags.font_weight().is_none() {
-        ps.hot.flags.set_font_weight(host_ref.font_weight());
-    }
-    if ps.hot.flags.font_family().is_none() {
-        ps.hot.flags.set_font_family(host_ref.font_family());
-    }
-    if ps.hot.line_height.is_none() && ps.hot.flags.paired_line_height_idx() == 0 {
-        ps.hot.line_height = host_effective.hot.line_height;
-        ps.hot
-            .flags
-            .set_line_height_is_relative(host_effective.hot.flags.line_height_is_relative());
-        ps.hot
-            .flags
-            .set_paired_line_height_idx(host_effective.hot.flags.paired_line_height_idx());
-    }
-    ps.recompute_features();
-    Some(ps)
+    let mut keep = iss_core::schema::PropBitSet::EMPTY;
+    keep.insert(iss_core::schema::PropId::FontSize);
+    keep.insert(iss_core::schema::PropId::Color);
+    keep.insert(iss_core::schema::PropId::FontWeight);
+    keep.insert(iss_core::schema::PropId::FontFamily);
+    keep.insert(iss_core::schema::PropId::LineHeight);
+    let inherited = host_effective.keep_props(keep);
+    Some(inherited.with(&ps))
 }
 
 #[inline]
@@ -433,10 +417,12 @@ where
         return false;
     };
     if sref.effective_border_widths().iter().any(|&w| w > 0.0)
-        || sref.cold_bg().is_some()
-        || sref.cold_effects().is_some()
-        || sref.cold_filters().is_some()
-        || sref.cold_transforms().is_some()
+        || sref.features().intersects(
+            iss_core::FeatureFlags::HAS_BG_EFFECTS
+                | iss_core::FeatureFlags::HAS_EFFECTS
+                | iss_core::FeatureFlags::HAS_FILTERS
+                | iss_core::FeatureFlags::HAS_TRANSFORMS,
+        )
         || sref.shadow().is_some()
     {
         return false;

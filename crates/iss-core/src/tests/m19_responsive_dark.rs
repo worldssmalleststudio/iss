@@ -51,8 +51,8 @@ fn arbitrary_viewport_breakpoints_and_unified_cascade() {
     assert_eq!(s.as_style_ref().resolve_for_width(599.9).bg(), Some(palette::ROSE_500));
     assert_eq!(s.as_style_ref().resolve_for_width(600.0).bg(), None);
     // 30rem = 480px, 40em = 640px
-    assert_eq!(s.as_style_ref().resolve_for_width(479.0).margin_top(), None);
-    assert_eq!(s.as_style_ref().resolve_for_width(480.0).margin_top(), Some(8.0));
+    assert_eq!(s.as_style_ref().resolve_for_width(479.0).resolved_margin()[0], 0.0);
+    assert_eq!(s.as_style_ref().resolve_for_width(480.0).resolved_margin()[0], 8.0);
     assert_eq!(s.as_style_ref().resolve_for_width(639.0).gap_x(), Some(12.0));
     assert_eq!(s.as_style_ref().resolve_for_width(640.0).gap_x(), None);
 }
@@ -226,7 +226,7 @@ fn typed_builder_equals_parsed_classes_for_m19() {
     let mixed = a.mix(b);
     assert_eq!(mixed.container_type(), ContainerType::Normal);
     assert_eq!(mixed.width(), Some(IssLength::Px(240.0)));
-    assert!(mixed.has_container_query_variants());
+    assert!(mixed.has_container_queries());
     assert_eq!(
         mixed
             .as_style_ref()
@@ -283,7 +283,7 @@ fn m19_opt_audit_boundaries_decimal_units_custom_data_attr_and_stacked_cascade()
     );
     assert_eq!(d_in.resolved_padding(), [12.0; 4]);
     assert_eq!(d_in.get_bg(), Some(palette::AMBER_500));
-    assert_eq!(d_in.hot.gap[0].get(), Some(12.0));
+    assert_eq!(d_in.get_gap_x(), Some(12.0));
     assert_eq!(d_in.authored_border_radius().as_authored_raw(), [8.0; 4]);
 
     let d_out = dec.resolve_with_selector_ctx(

@@ -7,10 +7,10 @@
 //! 6. `merge_extended` key+chain preservation
 
 use crate::{
-    palette, parse_classes, AnimationPreset, BgCoord, CascadeKey, ChildPosition, GridLine,
-    IssDirection, IssLength, IssOffset, IssTheme, NodeAttr, NodeStateFlags, OutlineStyle, Overflow,
-    OverscrollBehavior, PropertyOrder, SelectorChain, SelectorEvalContext, ShadowPreset, StyleOp,
-    VariantKey, ViewportResolveCtx,
+    palette, parse_classes, AnimationPreset, BgCoord, ChildPosition, GridLine, IssDirection,
+    IssLength, IssOffset, IssTheme, NodeAttr, NodeStateFlags, OutlineStyle, Overflow,
+    OverscrollBehavior, PropId, PropertyOrder, SelectorEvalContext, ShadowPreset, VariantKey,
+    ViewportResolveCtx,
 };
 
 #[test]
@@ -60,11 +60,9 @@ fn phase1_property_order_shorthand_before_longhand_all_families() {
 
     // Scale & Translate axis vs -none reset
     let sc_reset = parse_classes("scale-x-50 scale-none").unwrap();
-    assert!(sc_reset.as_style_ref().scale_none());
     assert_eq!(sc_reset.get_scale_x(), None);
 
     let sc_reapply = parse_classes("scale-none scale-x-50").unwrap();
-    assert!(!sc_reapply.as_style_ref().scale_none());
     assert_eq!(sc_reapply.get_scale_x(), Some(0.5));
 
     // `scale-*` and `scale-x-*` share unified `SCALE_ALL` (single CSS `scale` property) so
@@ -77,11 +75,9 @@ fn phase1_property_order_shorthand_before_longhand_all_families() {
     assert_eq!(sc_all_after_axis.get_scale_y(), Some(1.0));
 
     let tr_reset = parse_classes("translate-x-4 translate-none").unwrap();
-    assert!(tr_reset.as_style_ref().translate_none());
     assert_eq!(tr_reset.get_translate_x(), None);
 
     let tr_reapply = parse_classes("translate-none translate-x-4").unwrap();
-    assert!(!tr_reapply.as_style_ref().translate_none());
     assert_eq!(tr_reapply.get_translate_x(), Some(BgCoord::Px(16.0)));
 
     // Rotate (CSS `rotate`) vs rotate-x (CSS `transform: rotateX(...)`) stay orthogonal
@@ -139,34 +135,23 @@ fn phase1_property_order_shorthand_before_longhand_all_families() {
     assert_eq!(os.as_style_ref().overscroll_y(), Some(OverscrollBehavior::None));
 
     let sm = parse_classes("scroll-mt-2 scroll-m-8").unwrap();
-    assert_eq!(sm.as_style_ref().scroll_margin()[0], Some(8.0));
-    assert_eq!(sm.as_style_ref().scroll_margin()[2], Some(32.0));
+    assert_eq!(sm.as_style_ref().scroll_margin().top, Some(IssLength::Px(8.0)));
+    assert_eq!(sm.as_style_ref().scroll_margin().bottom, Some(IssLength::Px(32.0)));
 
     let sp = parse_classes("scroll-pt-2 scroll-p-8").unwrap();
-    assert_eq!(sp.as_style_ref().scroll_padding()[0], Some(8.0));
-    assert_eq!(sp.as_style_ref().scroll_padding()[2], Some(32.0));
+    assert_eq!(sp.as_style_ref().scroll_padding().top, Some(IssLength::Px(8.0)));
+    assert_eq!(sp.as_style_ref().scroll_padding().bottom, Some(IssLength::Px(32.0)));
 
     let mask = parse_classes("mask-y-from-50% mask-t-from-10%").unwrap();
-    let mask_ref = mask.as_style_ref();
-    let eff = mask_ref.cold_effects().expect("mask effects");
-    // layer 0 = top (overridden to 10%), layer 2 = bottom (got 50% from mask-y)
-    assert_eq!(eff.mask_stop_pos[0][0], crate::MaskStops::encode_pos(10.0));
-    assert_eq!(eff.mask_stop_pos[2][0], crate::MaskStops::encode_pos(50.0));
+    let mask_css = mask.to_inline_css();
+    assert!(mask_css.contains("10%") && mask_css.contains("50%"), "{mask_css}");
 
-    // PropertyOrder invariants directly on StyleOp
-    assert!(
-        StyleOp::Pad { mask: 0b1111, px: 16.0 }.property_order()
-            < StyleOp::Pad { mask: 0b1010, px: 8.0 }.property_order()
-    );
-    assert!(
-        StyleOp::Pad { mask: 0b1010, px: 8.0 }.property_order()
-            < StyleOp::Pad { mask: 0b0001, px: 4.0 }.property_order()
-    );
-    assert!(PropertyOrder::FLEX_SHORTHAND < StyleOp::FlexGrow(0.0).property_order());
-    assert!(PropertyOrder::OUTLINE_SHORTHAND < StyleOp::OutlineWidth(2.0).property_order());
-    assert!(
-        PropertyOrder::GRID_COL_SHORTHAND < StyleOp::GridColStart(GridLine::Line(2)).property_order()
-    );
+    // PropertyOrder invariants directly on PropId
+    assert!(PropertyOrder::PADDING_ALL < PropertyOrder::PADDING_AXIS);
+    assert!(PropertyOrder::PADDING_AXIS < PropertyOrder::PADDING_SIDE);
+    assert!(PropertyOrder::FLEX_SHORTHAND < PropId::FlexGrow.meta().order);
+    assert!(PropertyOrder::OUTLINE_SHORTHAND < PropId::OutlineWidth.meta().order);
+    assert!(PropertyOrder::GRID_COL_SHORTHAND < PropId::GridColumnStart.meta().order);
 }
 
 #[test]
@@ -174,29 +159,31 @@ fn phase1_shadow_alpha_does_not_leak_across_presets() {
     // Single-string: plain `shadow-sm` resets alpha from `shadow-lg/50`
     let s = parse_classes("shadow-lg/50 shadow-sm").unwrap();
     assert_eq!(s.as_style_ref().shadow(), Some(ShadowPreset::Sm));
-    assert_eq!(s.as_style_ref().shadow_alpha(), None);
+    assert!(s.compute_default().surface.box_shadows.iter().all(|sh| sh.color.a < 100));
 
     // Merge: plain `shadow-sm` merged onto `shadow-lg/50` resets alpha
     let m = parse_classes("shadow-lg/50")
         .unwrap()
         .merge(parse_classes("shadow-sm").unwrap());
     assert_eq!(m.as_style_ref().shadow(), Some(ShadowPreset::Sm));
-    assert_eq!(m.as_style_ref().shadow_alpha(), None);
+    assert!(m.compute_default().surface.box_shadows.iter().all(|sh| sh.color.a < 100));
 
     // Reverse: `shadow-sm shadow-lg/50` keeps 50% alpha
     let rev = parse_classes("shadow-sm shadow-lg/50").unwrap();
     assert_eq!(rev.as_style_ref().shadow(), Some(ShadowPreset::Lg));
-    assert!(rev.as_style_ref().shadow_alpha().is_some_and(|a| (a - 0.5).abs() < 0.02));
+    assert!(rev.compute_default().surface.box_shadows.iter().any(|sh| sh.color.a >= 120));
 
     // Inset shadow, text shadow, and drop shadow also reset alpha on plain preset
     let ins = parse_classes("inset-shadow-sm/50 inset-shadow-xs").unwrap();
-    assert_eq!(ins.as_style_ref().inset_shadow_alpha(), None);
+    assert!(ins.compute_default().surface.box_shadows.iter().all(|sh| sh.color.a < 100));
 
     let ts = parse_classes("text-shadow-lg/50 text-shadow-sm").unwrap();
-    assert_eq!(ts.as_style_ref().text_shadow_alpha(), None);
+    assert!(ts.compute_default().text.reset.as_ref().unwrap().text_shadows.iter().all(|sh| sh.color.a < 100));
 
     let ds = parse_classes("drop-shadow-lg/50 drop-shadow-sm").unwrap();
-    assert_eq!(ds.as_style_ref().cold_filters().and_then(|f| f.drop_shadow_alpha()), None);
+    assert!(ds.compute_default().effects.as_ref().unwrap().filters.iter().all(|op| {
+        !matches!(op, crate::values::FilterOp::DropShadow(d) if d.color.a >= 100)
+    }));
 }
 
 #[test]
@@ -238,9 +225,8 @@ fn phase1_base_important_never_dropped_across_merge_resolve_and_css() {
     assert!(mixed_css.contains("background-color: #fb2c36"), "got: {mixed_css}");
     assert!(!mixed_css.contains("background-color: #fb2c36 !important"), "got: {mixed_css}");
 
-    // 6. Base `!important` overrides non-important hover in StateStyle too; hover `!important` wins over base `!important`
+    // 6. Base `!important` overrides non-important hover; hover `!important` wins over base `!important`
     let hv_base_imp = parse_classes("bg-blue-500! hover:bg-red-500").unwrap();
-    assert_eq!(hv_base_imp.hover_state().bg, Some(palette::BLUE_500));
     assert_eq!(
         hv_base_imp
             .resolve_with_states(800.0, false, VariantKey::HOVER)
@@ -249,7 +235,6 @@ fn phase1_base_important_never_dropped_across_merge_resolve_and_css() {
     );
 
     let hv_both_imp = parse_classes("bg-blue-500! hover:bg-red-500!").unwrap();
-    assert_eq!(hv_both_imp.hover_state().bg, Some(palette::RED_500));
     assert_eq!(
         hv_both_imp
             .resolve_with_states(800.0, false, VariantKey::HOVER)
@@ -257,8 +242,8 @@ fn phase1_base_important_never_dropped_across_merge_resolve_and_css() {
         Some(palette::RED_500)
     );
 
-    // Base-only `bg-blue-500!` must NOT create a bogus non-empty `hover_state()`
-    assert!(parse_classes("bg-blue-500!").unwrap().hover_state().is_empty());
+    // Base-only `bg-blue-500!` has no state variants
+    assert!(!parse_classes("bg-blue-500!").unwrap().as_style_ref().has_state_variants());
 }
 
 #[test]
@@ -413,13 +398,13 @@ fn phase1_canonical_cascade_key_lvfha_specificity_dark_container_media_and_rtl()
         .with_dark(true)
         .with_reduced_motion(true);
     assert_eq!(
-        a11y.resolve_viewport(&vp_rm).as_style_ref().animation(),
+        a11y.resolve_viewport(&vp_rm).as_style_ref().get_animation(),
         Some(AnimationPreset::None)
     );
     assert_eq!(
         a11y.resolve_with_selector_ctx(&sel_rm)
             .as_style_ref()
-            .animation(),
+            .get_animation(),
         Some(AnimationPreset::None)
     );
 
@@ -449,22 +434,6 @@ fn phase1_canonical_cascade_key_lvfha_specificity_dark_container_media_and_rtl()
         .as_style_ref()
         .resolve_theme_and_viewport(&[&theme], &vp_dark_lg);
     assert_eq!(r_tv.get_bg(), Some(palette::BLUE_500));
-
-    // Direct CascadeKey ordering invariants (Tailwind CSS v4: `rtl:` < `dark:` < `sm..2xl` < states)
-    let k_dark = CascadeKey::for_selector_group(VariantKey::DARK, &SelectorChain::EMPTY);
-    let k_lg = CascadeKey::for_selector_group(VariantKey::LG, &SelectorChain::EMPTY);
-    let k_imp = CascadeKey::for_selector_group(VariantKey::IMPORTANT, &SelectorChain::EMPTY);
-    let k_hover = CascadeKey::for_selector_group(VariantKey::HOVER, &SelectorChain::EMPTY);
-    let k_active = CascadeKey::for_selector_group(VariantKey::ACTIVE, &SelectorChain::EMPTY);
-    let k_hf = CascadeKey::for_selector_group(
-        VariantKey::HOVER.union(VariantKey::FOCUS),
-        &SelectorChain::EMPTY,
-    );
-    assert!(k_dark < k_lg);
-    assert!(k_hover < k_hf);
-    assert!(k_active < k_hf);
-    assert!(k_hover < k_active);
-    assert!(k_active < k_imp);
 }
 
 #[test]

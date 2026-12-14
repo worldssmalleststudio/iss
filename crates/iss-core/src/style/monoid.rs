@@ -99,6 +99,26 @@ pub fn compose_transform_decl(
     }
 }
 
+fn bg_slots_is_modifier_only(s: &crate::values::BgGradientSlots<OwnedStorage>) -> bool {
+    s.kind.is_none()
+        && s.from.is_none()
+        && matches!(s.via, crate::values::ViaSlot::Unset)
+        && s.to.is_none()
+        && s.from_pos.is_none()
+        && s.via_pos.is_none()
+        && s.to_pos.is_none()
+}
+
+fn mask_slots_is_modifier_only(s: &crate::values::MaskGradientSlots<OwnedStorage>) -> bool {
+    s.kind.is_none()
+        && s.implicit_kind.is_none()
+        && s.from.is_none()
+        && s.to.is_none()
+        && s.from_pos.is_none()
+        && s.to_pos.is_none()
+        && s.edge_stops.iter().all(Option::is_none)
+}
+
 /// Reset-Barrier binary operator `▷` on [`BgImageDecl`].
 pub fn compose_bg_image_decl(
     lhs: &BgImageDecl<OwnedStorage>,
@@ -107,6 +127,43 @@ pub fn compose_bg_image_decl(
     match (lhs, rhs) {
         (_, BgImageDecl::None) => BgImageDecl::None,
         (_, BgImageDecl::Explicit(layers)) => BgImageDecl::Explicit(Arc::clone(layers)),
+        (
+            BgImageDecl::Explicit(layers),
+            BgImageDecl::Slots {
+                slots,
+                resets_prior: false,
+            },
+        ) if bg_slots_is_modifier_only(slots) => {
+            let updated: Vec<crate::values::BgLayerSpec<OwnedStorage>> = layers
+                .iter()
+                .map(|l| {
+                    let mut n = l.clone();
+                    if let Some(sz) = slots.size {
+                        n.size = sz;
+                    }
+                    if let Some(ref pos) = slots.position {
+                        n.position = pos.clone();
+                    }
+                    if let Some(rep) = slots.repeat {
+                        n.repeat = rep;
+                    }
+                    if let Some(orig) = slots.origin {
+                        n.origin = orig;
+                    }
+                    if let Some(cl) = slots.clip {
+                        n.clip = cl;
+                    }
+                    if let Some(att) = slots.attachment {
+                        n.attachment = att;
+                    }
+                    if let Some(bl) = slots.blend {
+                        n.blend = bl;
+                    }
+                    n
+                })
+                .collect();
+            BgImageDecl::Explicit(Arc::from(updated))
+        }
         (BgImageDecl::None | BgImageDecl::Explicit(_), BgImageDecl::Slots { slots, .. }) => {
             BgImageDecl::Slots {
                 slots: Arc::clone(slots),
@@ -147,6 +204,51 @@ pub fn compose_mask_image_decl(
     match (lhs, rhs) {
         (_, MaskImageDecl::None) => MaskImageDecl::None,
         (_, MaskImageDecl::Explicit(layers)) => MaskImageDecl::Explicit(Arc::clone(layers)),
+        (
+            MaskImageDecl::Explicit(layers),
+            MaskImageDecl::Slots {
+                slots,
+                resets_prior: false,
+            },
+        ) if mask_slots_is_modifier_only(slots) => {
+            let eff_mode = match slots.mode {
+                Some(crate::MaskMode::MatchSource) | None => match slots.mask_type {
+                    Some(crate::MaskType::Luminance) => Some(crate::MaskMode::Luminance),
+                    Some(crate::MaskType::Alpha) => Some(crate::MaskMode::Alpha),
+                    None => slots.mode,
+                },
+                other => other,
+            };
+            let updated: Vec<crate::values::MaskLayerSpec<OwnedStorage>> = layers
+                .iter()
+                .map(|l| {
+                    let mut n = l.clone();
+                    if let Some(m) = eff_mode {
+                        n.mode = m;
+                    }
+                    if let Some(c) = slots.composite {
+                        n.composite = c;
+                    }
+                    if let Some(sz) = slots.size {
+                        n.size = sz;
+                    }
+                    if let Some(ref pos) = slots.position {
+                        n.position = pos.clone();
+                    }
+                    if let Some(rep) = slots.repeat {
+                        n.repeat = rep;
+                    }
+                    if let Some(orig) = slots.origin {
+                        n.origin = orig;
+                    }
+                    if let Some(cl) = slots.clip {
+                        n.clip = cl;
+                    }
+                    n
+                })
+                .collect();
+            MaskImageDecl::Explicit(Arc::from(updated))
+        }
         (MaskImageDecl::None | MaskImageDecl::Explicit(_), MaskImageDecl::Slots { slots, .. }) => {
             MaskImageDecl::Slots {
                 slots: Arc::clone(slots),
@@ -187,7 +289,17 @@ pub fn compose_box_shadow_decl(
     match (lhs, rhs) {
         (_, BoxShadowDecl::None) => BoxShadowDecl::None,
         (_, BoxShadowDecl::Explicit(items)) => BoxShadowDecl::Explicit(Arc::clone(items)),
-        (BoxShadowDecl::None | BoxShadowDecl::Explicit(_), BoxShadowDecl::Slots { slots, .. }) => {
+        (BoxShadowDecl::None, BoxShadowDecl::Slots { slots, .. }) => {
+            let mut s = (**slots).clone();
+            if s.outer_preset.is_none() {
+                s.outer_preset = Some(crate::ShadowPreset::None);
+            }
+            BoxShadowDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: true,
+            }
+        }
+        (BoxShadowDecl::Explicit(_), BoxShadowDecl::Slots { slots, .. }) => {
             BoxShadowDecl::Slots {
                 slots: Arc::clone(slots),
                 resets_prior: true,
@@ -268,6 +380,37 @@ pub fn compose_prop_values(
                 },
             })
         }
+        (PropValue::FontVariantNumeric(a), PropValue::FontVariantNumeric(b)) => {
+            if *b == crate::FontVariantNumeric::NORMAL {
+                PropValue::FontVariantNumeric(*b)
+            } else if *a == crate::FontVariantNumeric::NORMAL {
+                PropValue::FontVariantNumeric(*b)
+            } else {
+                PropValue::FontVariantNumeric(crate::FontVariantNumeric(a.0 | b.0))
+            }
+        }
+        (PropValue::TextDecorationLine(a), PropValue::TextDecorationLine(b)) => {
+            if *b == crate::TextDecorationLine::NONE {
+                PropValue::TextDecorationLine(*b)
+            } else if *a == crate::TextDecorationLine::NONE {
+                PropValue::TextDecorationLine(*b)
+            } else {
+                PropValue::TextDecorationLine(crate::TextDecorationLine(a.0 | b.0))
+            }
+        }
+        (PropValue::TouchAction(a), PropValue::TouchAction(b)) => {
+            if *b == crate::TouchAction::AUTO
+                || *b == crate::TouchAction::NONE
+                || *b == crate::TouchAction::MANIPULATION
+                || *a == crate::TouchAction::AUTO
+                || *a == crate::TouchAction::NONE
+                || *a == crate::TouchAction::MANIPULATION
+            {
+                PropValue::TouchAction(*b)
+            } else {
+                PropValue::TouchAction(crate::TouchAction(a.0 | b.0))
+            }
+        }
         (_, r) => r.clone(),
     }
 }
@@ -295,12 +438,24 @@ impl<T: Clone + PartialEq> DirPair<T> {
     {
         if dir.has_ltr() {
             self.ltr = Some(match &self.ltr {
+                Some((prev, prev_tier)) if *prev_tier == IntraTier::Important && tier == IntraTier::Normal => {
+                    (compose(&val, prev), *prev_tier)
+                }
+                Some((prev, prev_tier)) if *prev_tier == IntraTier::Normal && tier == IntraTier::Important => {
+                    (compose(prev, &val), tier)
+                }
                 Some((prev, _)) => (compose(prev, &val), tier),
                 None => (val.clone(), tier),
             });
         }
         if dir.has_rtl() {
             self.rtl = Some(match &self.rtl {
+                Some((prev, prev_tier)) if *prev_tier == IntraTier::Important && tier == IntraTier::Normal => {
+                    (compose(&val, prev), *prev_tier)
+                }
+                Some((prev, prev_tier)) if *prev_tier == IntraTier::Normal && tier == IntraTier::Important => {
+                    (compose(prev, &val), tier)
+                }
                 Some((prev, _)) => (compose(prev, &val), tier),
                 None => (val, tier),
             });
@@ -515,6 +670,32 @@ impl StyleSpec {
         }
         if other.is_empty() {
             return self.clone();
+        }
+        let lhs_rtl = self
+            .predicate_flags()
+            .contains(crate::style::spec::PredicateFlags::RTL_RESOLVED);
+        let rhs_rtl = other
+            .predicate_flags()
+            .contains(crate::style::spec::PredicateFlags::RTL_RESOLVED);
+        if lhs_rtl || rhs_rtl {
+            let mut l = self.clone();
+            let mut r = other;
+            if !lhs_rtl {
+                l.flip_logical_for_rtl();
+            }
+            if !rhs_rtl {
+                r.flip_logical_for_rtl();
+            }
+            let lhs = l.to_owned_arc();
+            let rhs = r.to_owned_arc();
+            let rules = merge_rules(&lhs.rules, &rhs.rules);
+            let tokens = merge_tokens(&lhs.tokens, &rhs.tokens);
+            let markers = lhs.markers.union(&rhs.markers);
+            let mut owned = OwnedStyleSpec::from_canonical(rules, tokens, markers);
+            owned.predicate_flags = owned
+                .predicate_flags
+                .union(crate::style::spec::PredicateFlags::RTL_RESOLVED);
+            return StyleSpec::from(owned);
         }
         let lhs = self.to_owned_arc();
         let rhs = other.to_owned_arc();

@@ -11,13 +11,9 @@
 //!   64 MiB VRAM-capped LRU `GpuTexturePool` inside `iced_wgpu::primitive::Storage` via
 //!   [`IssGpuPipeline`].
 
-#[allow(dead_code)]
 mod pipeline;
-#[allow(dead_code)]
 mod pool;
-#[allow(dead_code)]
 mod shaders;
-#[allow(dead_code)]
 pub(crate) mod subtree;
 
 use std::sync::atomic::AtomicU64;
@@ -363,46 +359,6 @@ pub fn draw_gpu_gaussian_blur<Renderer: 'static>(
             sigma,
             tint_srgb,
             clamp_edge,
-        ),
-    )
-}
-
-/// Enqueues a full W3C filter / backdrop-filter chain (optional H+V GPU Gaussian blur +
-/// single-pass pre-folded sRGB color matrix + SDF rounded clip + optional mask) onto `wgpu`.
-#[allow(clippy::too_many_arguments, dead_code)]
-#[inline]
-pub fn draw_gpu_filter_chain<Renderer: 'static>(
-    renderer: &mut Renderer,
-    bounds: Rectangle,
-    src_rgba: impl Into<GpuPixelSource>,
-    width: u32,
-    height: u32,
-    is_srgb: bool,
-    crop_rect: [f32; 4],
-    blur_sigma: f32,
-    blur_edge_mode: u8,
-    color_matrix: [f32; 12],
-    color_opacity: f32,
-    opacity: f32,
-    border_radius: ResolvedCorners,
-    mask_r8: Option<Arc<[u8]>>,
-) -> bool {
-    draw_gpu_primitive(
-        renderer,
-        bounds,
-        IssGpuPrimitive::filter_chain(
-            src_rgba,
-            width,
-            height,
-            is_srgb,
-            crop_rect,
-            blur_sigma,
-            blur_edge_mode,
-            color_matrix,
-            color_opacity,
-            opacity,
-            border_radius,
-            mask_r8,
         ),
     )
 }

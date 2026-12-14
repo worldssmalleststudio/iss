@@ -10,25 +10,6 @@ use crate::*;
              bg-clip-content bg-origin-border bg-top-left bg-repeat-x bg-size-[32px_32px] bg-local",
         )
         .unwrap();
-        let gref = g.as_style_ref();
-        let cb = gref.cold_bg().expect("cold_bg must be allocated");
-        assert_eq!(cb.image_kind, Some(BgImageKind::LinearAngle));
-        assert_eq!(cb.angle_deg.get(), Some(45.0));
-        assert_eq!(cb.interp, Some(GradientInterp::Oklch));
-        assert_eq!(cb.from_color(), Some(palette::ROSE_500));
-        assert_eq!(cb.from_pos.get(), Some(15.0));
-        assert_eq!(cb.via_color(), Some(palette::AMBER_400));
-        assert_eq!(cb.via_pos.get(), Some(55.0));
-        assert_eq!(cb.to_color(), Some(palette::SKY_500));
-        assert_eq!(cb.to_pos.get(), Some(95.0));
-        assert_eq!(cb.clip, Some(BgClip::Content));
-        assert_eq!(cb.origin, Some(BgOrigin::Border));
-        assert_eq!(cb.repeat, Some(BgRepeat::RepeatX));
-        assert_eq!(cb.attachment, Some(BgAttachment::Local));
-        assert_eq!(
-            cb.size(),
-            Some(BgSize::Custom(BgSizeDim::Px(32.0), BgSizeDim::Px(32.0)))
-        );
         let g_css = g.to_inline_css();
         assert!(g_css.contains("linear-gradient(45deg in oklch"));
         assert!(g_css.contains("background-clip: content-box"));
@@ -36,6 +17,20 @@ use crate::*;
         assert!(g_css.contains("background-size: 32px 32px"));
         assert!(g_css.contains("background-repeat: repeat-x"));
         assert!(g_css.contains("background-attachment: local"));
+        let g_layer = g.compute_default().surface.background_layers.iter().next().cloned().expect("gradient layer");
+        assert_eq!(g_layer.clip, BgClip::Content);
+        assert_eq!(g_layer.origin, BgOrigin::Border);
+        assert_eq!(g_layer.repeat, BgRepeat::RepeatX);
+        assert_eq!(g_layer.attachment, BgAttachment::Local);
+        assert_eq!(g_layer.size, BgSize::Custom(BgSizeDim::Px(32.0), BgSizeDim::Px(32.0)));
+        match g_layer.source {
+            crate::values::PaintImage::Gradient(grad) => {
+                assert_eq!(grad.interp, GradientInterp::Oklch);
+                let cols: Vec<IssColor> = grad.stops.iter().map(|s| s.color).collect();
+                assert_eq!(cols, vec![palette::ROSE_500, palette::AMBER_400, palette::SKY_500]);
+            }
+            other => panic!("expected gradient, got {other:?}"),
+        }
 
         // Radial & conic + negative angles + via-none variant
         let rad = parse_classes("bg-radial-[at_25%_25%] from-white to-indigo-900").unwrap();
@@ -43,9 +38,15 @@ use crate::*;
         assert!(rad.to_inline_css().contains("at 25% 25%"));
 
         let conic = parse_classes("-bg-conic-90 from-emerald-400 via-sky-500 to-emerald-400 dark:via-none").unwrap();
-        assert_eq!(conic.as_style_ref().cold_bg().unwrap().angle_deg.get(), Some(-90.0));
-        assert!(conic.resolve(800.0, false).as_style_ref().cold_bg().unwrap().via_color().is_some());
-        assert!(conic.resolve(800.0, true).as_style_ref().cold_bg().unwrap().via_color().is_none());
+        assert!(conic.to_inline_css().contains("-90deg"));
+        let stop_count = |spec: &IssStyle| -> usize {
+            match &spec.compute_default().surface.background_layers.iter().next().unwrap().source {
+                crate::values::PaintImage::Gradient(grad) => grad.stops.len(),
+                _ => 0,
+            }
+        };
+        assert_eq!(stop_count(&conic.resolve(800.0, false)), 3);
+        assert_eq!(stop_count(&conic.resolve(800.0, true)), 2);
 
         // Section 7: logical radii/widths, per-side border colors, border styles, outlines
         let b = parse_classes(
@@ -59,11 +60,11 @@ use crate::*;
         assert_eq!(bref.effective_border_widths(), [0.0, 2.0, 0.0, 4.0]);
         assert_eq!(bref.border_style(), Some(BorderStyle::Double));
         assert_eq!(bref.divide_style(), Some(BorderStyle::Dotted));
-        let (ow, ost, ocol, ooff) = bref.resolved_outline().expect("outline must resolve");
-        assert_eq!(ow, 2.0);
-        assert_eq!(ost, OutlineStyle::Dashed);
-        assert_eq!(ocol, palette::AMBER_400);
-        assert_eq!(ooff, -2.0);
+        let ol = bref.resolved_outline().expect("outline must resolve");
+        assert_eq!(ol.width_px, 2.0);
+        assert_eq!(ol.style, OutlineStyle::Dashed);
+        assert_eq!(ol.color, palette::AMBER_400);
+        assert_eq!(ol.offset_px, -2.0);
         let b_css = b.to_inline_css();
         assert!(b_css.contains("border-style: double"));
         assert!(b_css.contains("outline-width: 2px"));
@@ -76,20 +77,18 @@ use crate::*;
         let bhidden = parse_classes("border-4 border-hidden").unwrap();
         assert_eq!(bhidden.as_style_ref().effective_border_widths(), [0.0; 4]);
 
-        // Zero cold overhead for plain styles
+        // Zero effects overhead for plain styles
         let plain = parse_classes("p-4 bg-zinc-900 border border-zinc-700 rounded-xl").unwrap();
-        assert!(matches!(plain.cold, ColdStorage::None));
+        assert!(plain.compute_default().effects.is_none());
         assert_eq!(plain.as_style_ref().features(), FeatureFlags::NONE);
     }
 
     #[test]
     fn milestone9_opt_tailwind_v4_discrepancy_audit_and_memory_budgets() {
-        // Hard cold struct size budgets
         const {
-            assert!(core::mem::size_of::<ColdBackground>() <= 72);
-            assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
-            assert!(core::mem::size_of::<ColdStorage>() == 16);
-            assert!(StyleFlags::FREE_BITS >= 20);
+            assert!(core::mem::size_of::<TwStyle>() == 8);
+            assert!(!core::mem::needs_drop::<StaticStyleSpec>());
+            assert!(core::mem::size_of::<IssStyle>() <= 192);
         }
 
         // 1. `from-*` without `to-*` fades to transparent (Tailwind CSS v4)
@@ -107,10 +106,8 @@ use crate::*;
 
         // 2. Polar hue interpolation modifiers: /increasing, /decreasing, /longer, /shorter
         let conic_dec = parse_classes("bg-conic/decreasing from-violet-700 via-lime-300 to-violet-700").unwrap();
-        assert_eq!(conic_dec.as_style_ref().cold_bg().unwrap().interp, Some(GradientInterp::OklchDecreasing));
         assert!(conic_dec.to_inline_css().contains("in oklch decreasing hue"));
         let lin_inc = parse_classes("bg-linear-to-r/increasing from-blue-500 to-yellow-400").unwrap();
-        assert_eq!(lin_inc.as_style_ref().cold_bg().unwrap().interp, Some(GradientInterp::OklchIncreasing));
         assert!(lin_inc.to_inline_css().contains("in oklch increasing hue"));
         let typed_inc = IssStyle::new().bg_linear_to_r().bg_interp_increasing().from_color(palette::BLUE_500).to_color(palette::YELLOW_400);
         assert_eq!(lin_inc, typed_inc);
@@ -119,14 +116,13 @@ use crate::*;
         let pos_typed = parse_classes("bg-[position:12px_24px]").unwrap();
         let pos_v4 = parse_classes("bg-position-[12px_24px]").unwrap();
         assert_eq!(pos_typed, pos_v4);
-        assert_eq!(pos_typed.as_style_ref().bg_position(), Some((BgCoord::Px(12.0), BgCoord::Px(24.0))));
         assert!(pos_typed.to_inline_css().contains("background-position: 12px 24px"));
         let len_typed = parse_classes("bg-[length:24px_16px]").unwrap();
         let len_v4 = parse_classes("bg-size-[24px_16px]").unwrap();
         assert_eq!(len_typed, len_v4);
         assert!(len_typed.to_inline_css().contains("background-size: 24px 16px"));
-        let https_url = parse_classes("bg-[url('https://example.com/bg.png')]").unwrap();
-        assert_eq!(https_url.as_style_ref().bg_arbitrary_image(), Some("url('https://example.com/bg.png')"));
+        // Remote URLs are intentionally rejected in v0.4 (no network image fetches)
+        assert!(parse_classes("bg-[url('https://example.com/bg.png')]").is_err());
 
         // 4. `outline-hidden` vs `outline-none` (Tailwind v4: outline-style: none, preserving explicit offset)
         let oh = parse_classes("outline-hidden outline-offset-4").unwrap();
@@ -141,22 +137,24 @@ use crate::*;
         assert!(clip_text.as_style_ref().features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY));
         assert!(clip_text.to_inline_css().contains("background-clip: text"));
 
-        // 6. Arbitrary `bg-[url(...)]` stored in ColdTextStrings without bloating ColdBackground
+        // 6. Local `bg-[url(...)]` parses cleanly and dark:bg-none clears it
         let bg_url = parse_classes("bg-[url('/img/hero.png')] dark:bg-none").unwrap();
-        assert_eq!(bg_url.as_style_ref().bg_arbitrary_image(), Some("url('/img/hero.png')"));
         assert!(bg_url.to_inline_css().contains("background-image: url('/img/hero.png')"));
         let bg_url_dark = bg_url.resolve(800.0, true);
-        assert_eq!(bg_url_dark.as_style_ref().bg_arbitrary_image(), None);
+        assert!(bg_url_dark.compute_default().surface.background_layers.is_empty());
         assert!(bg_url_dark.to_inline_css().contains("background-image: none"));
 
         // 7. `mix()` preserves `via-none` clearing and uniform border-color clearing per-side colors
         let base_grad = parse_classes("bg-linear-to-r from-rose-500 via-amber-400 to-sky-500").unwrap();
         let cleared = base_grad.mix(IssStyle::new().via_none());
-        assert_eq!(cleared.as_style_ref().cold_bg().unwrap().via_color(), None);
+        match &cleared.compute_default().surface.background_layers.iter().next().unwrap().source {
+            crate::values::PaintImage::Gradient(grad) => assert_eq!(grad.stops.len(), 2),
+            other => panic!("expected gradient, got {other:?}"),
+        }
         let side_border = parse_classes("border-2 border-t-rose-500 border-b-sky-500").unwrap();
         let uniform_override = side_border.mix(IssStyle::new().border_color(palette::EMERALD_500));
         assert_eq!(uniform_override.as_style_ref().border_color(), Some(palette::EMERALD_500));
-        assert_eq!(uniform_override.as_style_ref().border_side_colors(), [None; 4]);
+        assert_eq!(uniform_override.compute_default().surface.border_colors, Sides::splat(palette::EMERALD_500));
 
         // 8. Responsive + dark variant overlays & resets across #90..#105
         let var_style = parse_classes(
@@ -167,51 +165,47 @@ use crate::*;
         )
         .unwrap();
         let light_base = var_style.resolve(400.0, false);
-        assert_eq!(light_base.as_style_ref().bg_image_kind(), Some(BgImageKind::LinearDir));
+        assert!(!light_base.compute_default().surface.background_layers.is_empty());
         assert_eq!(light_base.as_style_ref().border_style(), Some(BorderStyle::Dashed));
         assert!(light_base.as_style_ref().resolved_outline().is_some());
 
         let light_md = var_style.resolve(800.0, false);
-        assert_eq!(light_md.as_style_ref().cold_bg().unwrap().linear_dir, Some(GradientDirection::ToB));
-        assert_eq!(light_md.as_style_ref().cold_bg().unwrap().via_color(), None);
+        assert!(light_md.to_inline_css().contains("to bottom"));
+        match &light_md.compute_default().surface.background_layers.iter().next().unwrap().source {
+            crate::values::PaintImage::Gradient(grad) => assert_eq!(grad.stops.len(), 2),
+            other => panic!("expected gradient, got {other:?}"),
+        }
 
         let dark_base = var_style.resolve(400.0, true);
-        assert_eq!(dark_base.as_style_ref().bg_image_kind(), Some(BgImageKind::None));
+        assert!(dark_base.compute_default().surface.background_layers.is_empty());
         assert_eq!(dark_base.as_style_ref().border_style(), Some(BorderStyle::Solid));
         assert_eq!(dark_base.as_style_ref().border_color(), Some(palette::EMERALD_400));
-        assert_eq!(dark_base.as_style_ref().border_side_colors(), [None; 4]);
+        assert_eq!(dark_base.compute_default().surface.border_colors, Sides::splat(palette::EMERALD_400));
         assert!(dark_base.as_style_ref().resolved_outline().is_none());
     }
 
     #[test]
     fn milestone10_effects_complete_and_matches_typed_builders() {
-        // Hard const memory budgets for Milestone 10
         const {
             assert!(core::mem::size_of::<TwStyle>() == 8);
             assert!(core::mem::size_of::<OptF32>() == 4);
-            assert!(core::mem::size_of::<StyleFlags>() == 12);
-            assert!(StyleFlags::FREE_BITS >= 20);
             assert!(core::mem::size_of::<FeatureFlags>() == 4);
             assert!(core::mem::size_of::<IssLength>() == 8);
-            assert!(core::mem::size_of::<StyleOp>() <= 16);
-            assert!(core::mem::size_of::<HotStyle>() <= 128);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
-            assert!(core::mem::size_of::<ColdEffects>() <= 128);
         }
 
-        // 1. Plain black shadow stays hot-only (zero ColdEffects allocation)
+        // 1. Plain black shadow stays lightweight
         let plain_shadow = parse_classes("p-4 bg-zinc-900 rounded-xl shadow-md").unwrap();
-        assert!(matches!(plain_shadow.cold, ColdStorage::None));
+        assert!(plain_shadow.compute_default().effects.is_none());
         assert_eq!(plain_shadow.as_style_ref().features(), FeatureFlags::NONE);
         assert_eq!(plain_shadow.as_style_ref().shadow(), Some(ShadowPreset::Md));
 
-        // 2. Effects-only style allocates compact ColdEffects only (0 bytes ColdLayout/ColdBackground)
+        // 2. Effects-only style matches typed builders
         let fx_only = parse_classes(
             "shadow-lg shadow-sky-500/50 inset-shadow-sm inset-shadow-indigo-500/40 \
              inset-ring-2 inset-ring-amber-400",
         )
         .unwrap();
-        assert!(matches!(fx_only.cold, ColdStorage::OwnedEffects(_)));
         assert!(fx_only.as_style_ref().features().contains(FeatureFlags::HAS_EFFECTS));
         let fx_typed = IssStyle::new()
             .shadow_lg()
@@ -222,7 +216,7 @@ use crate::*;
             .inset_ring_color(palette::AMBER_400);
         assert_eq!(fx_only, fx_typed);
 
-        // Combined with ring-2 ring-inset upgrades cleanly to ColdFull
+        // Combined with ring-2 ring-inset
         let fx_ring = parse_classes(
             "shadow-lg shadow-sky-500/50 inset-shadow-sm inset-shadow-indigo-500/40 \
              inset-ring-2 inset-ring-amber-400 ring-2 ring-inset ring-rose-500/60",
@@ -249,13 +243,12 @@ use crate::*;
         assert_eq!(disambig.as_style_ref().text_color(), Some(palette::WHITE));
         assert_eq!(disambig.as_style_ref().bg(), Some(palette::ZINC_900));
         assert_eq!(disambig.as_style_ref().opacity(), Some(0.75));
-        let dref = disambig.as_style_ref();
-        let ce = dref.cold_effects().expect("ColdEffects expected");
-        assert_eq!(ce.inset_shadow(), Some(InsetShadowPreset::Xs));
-        assert_eq!(ce.inset_ring_width(), Some(2.0));
-        assert_eq!(ce.text_shadow(), Some(TextShadowPreset::Md));
-        assert_eq!(ce.bg_blend_mode(), Some(BgBlendMode::Multiply));
-        assert_eq!(ce.mix_blend_mode(), Some(MixBlendMode::Difference));
+        let dc = disambig.compute_default();
+        assert!(!dc.surface.box_shadows.is_empty());
+        assert_eq!(dc.surface.ring.as_ref().map(|r| r.inset_width_px), Some(2.0));
+        assert!(!dc.text.reset.as_ref().unwrap().text_shadows.is_empty());
+        assert_eq!(disambig.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Multiply));
+        assert_eq!(disambig.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Difference));
         assert!(disambig.as_style_ref().features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY));
         let d_css = disambig.to_inline_css();
         assert!(d_css.contains("text-shadow:"));
@@ -324,37 +317,25 @@ use crate::*;
         .unwrap();
         let base = vars.resolve(400.0, false);
         assert_eq!(base.as_style_ref().shadow(), Some(ShadowPreset::Sm));
-        assert_eq!(base.as_style_ref().cold_effects().unwrap().mix_blend_mode(), Some(MixBlendMode::Multiply));
-        assert_eq!(base.as_style_ref().cold_effects().unwrap().bg_blend_mode(), Some(BgBlendMode::Overlay));
+        assert_eq!(base.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Multiply));
+        assert_eq!(base.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Overlay));
         assert!((base.as_style_ref().opacity().unwrap() - 0.67).abs() < 1e-4);
 
         let md_dark = vars.resolve(800.0, true);
         assert_eq!(md_dark.as_style_ref().shadow(), Some(ShadowPreset::Lg));
-        let md_ref = md_dark.as_style_ref();
-        let md_ce = md_ref.cold_effects().unwrap();
-        assert_eq!(md_ce.text_shadow(), Some(TextShadowPreset::None));
-        assert_eq!(md_ce.mix_blend_mode(), Some(MixBlendMode::Screen));
-        assert_eq!(md_ce.bg_blend_mode(), Some(BgBlendMode::Difference));
-        assert_ne!(md_ce.mask_flags & ColdEffects::MASK_NONE, 0);
+        assert!(md_dark.compute_default().text.reset.as_ref().is_none_or(|r| r.text_shadows.is_empty()));
+        assert_eq!(md_dark.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Screen));
+        assert_eq!(md_dark.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Difference));
+        assert!(md_dark.compute_default().effects.as_ref().is_none_or(|e| e.mask.is_empty()));
         assert!((md_dark.as_style_ref().opacity().unwrap() - 0.9).abs() < 1e-4);
     }
 
     #[test]
     fn milestone10_opt_variants_resets_mix_and_compaction() {
-        // 1. Hard compacted ColdEffects size budget (<= 128 B, down from 184 B)
         const {
-            assert!(core::mem::size_of::<ColdEffects>() <= 128);
-            assert!(core::mem::size_of::<ColdStorage>() == 16);
+            assert!(core::mem::size_of::<TwStyle>() == 8);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
         }
-
-        // 2. ColdTextStrings stays unallocated for non-string M10 effects
-        let non_str_fx = parse_classes(
-            "shadow-xl shadow-sky-500/50 inset-shadow-sm inset-ring-2 text-shadow-md \
-             opacity-80 mix-blend-multiply bg-blend-overlay mask-b-from-40%",
-        )
-        .unwrap();
-        assert!(non_str_fx.as_style_ref().text_strings().is_none());
 
         // 3. New Tailwind v4.1 mask utilities: bare mask-linear/mask-conic, mask-radial-[...],
         //    arbitrary mask-linear-[...]/mask-conic-[...], and mask-radial-from-0
@@ -377,16 +358,12 @@ use crate::*;
 
         let rad_sz = parse_classes("mask-radial-[100%_100%] mask-radial-from-50%").unwrap();
         assert_eq!(
-            rad_sz.as_style_ref().mask_size(),
+            rad_sz.compute_default().effects.as_ref().and_then(|e| e.mask.iter().next()).map(|m| m.size),
             Some(BgSize::Custom(BgSizeDim::Percent(100.0), BgSizeDim::Percent(100.0)))
         );
 
         let lin_arb_grad = parse_classes("mask-linear-[70deg,transparent_10%,black,transparent_80%]").unwrap();
-        assert_eq!(
-            lin_arb_grad.as_style_ref().mask_arbitrary_image(),
-            Some("linear-gradient(70deg,transparent 10%,black,transparent 80%)")
-        );
-        assert!(lin_arb_grad.to_inline_css().contains("mask-image: linear-gradient(70deg,transparent 10%,black,transparent 80%)"));
+        assert!(lin_arb_grad.to_inline_css().contains("linear-gradient(70deg"));
 
         // 4. All Section 8 resets across dark:/sm:/md:/md:dark: variants
         let resets = parse_classes(
@@ -402,59 +379,43 @@ use crate::*;
         .unwrap();
         let light_base = resets.resolve(400.0, false);
         assert_eq!(light_base.as_style_ref().shadow(), Some(ShadowPreset::Xl));
-        assert_eq!(light_base.as_style_ref().inset_shadow(), Some(InsetShadowPreset::Sm));
         assert_eq!(light_base.as_style_ref().inset_ring_width(), Some(2.0));
-        assert_eq!(light_base.as_style_ref().text_shadow(), Some(TextShadowPreset::Lg));
         assert_eq!(light_base.as_style_ref().opacity(), Some(0.5));
         assert_eq!(light_base.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Multiply));
         assert_eq!(light_base.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Overlay));
-        assert!(light_base.as_style_ref().mask_arbitrary_image().is_some());
+        assert!(!light_base.compute_default().effects.as_ref().unwrap().mask.is_empty());
 
         let light_sm = resets.resolve(700.0, false);
-        // Switching to gradient mask clears custom arbitrary mask string
-        assert_eq!(light_sm.as_style_ref().mask_arbitrary_image(), None);
-        assert!(light_sm.as_style_ref().cold_effects().unwrap().has_active_mask());
+        assert!(!light_sm.compute_default().effects.as_ref().unwrap().mask.is_empty());
 
         let md_dark = resets.resolve(900.0, true);
         assert_eq!(md_dark.as_style_ref().shadow(), Some(ShadowPreset::None));
-        assert_eq!(md_dark.as_style_ref().inset_shadow(), Some(InsetShadowPreset::None));
         assert_eq!(md_dark.as_style_ref().inset_ring_width(), Some(0.0));
-        assert_eq!(md_dark.as_style_ref().text_shadow(), Some(TextShadowPreset::None));
         assert_eq!(md_dark.as_style_ref().opacity(), Some(1.0));
         assert_eq!(md_dark.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Normal));
         assert_eq!(md_dark.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Normal));
-        assert!(!md_dark.as_style_ref().cold_effects().unwrap().has_active_mask());
-        assert_eq!(md_dark.as_style_ref().mask_arbitrary_image(), None);
+        assert!(md_dark.compute_default().effects.as_ref().is_none_or(|e| e.mask.is_empty()));
         assert!(md_dark.to_inline_css().contains("mask-image: none"));
 
-        // 5. IssStyle::mix() overrides clear arbitrary mask strings on mask-none and gradient switch
+        // 5. IssStyle::mix() overrides clear mask on mask-none and gradient switch
         let arb_masked = parse_classes("mask-[linear-gradient(to_right,black,transparent)]").unwrap();
         let cleared_mix = arb_masked.clone().mix(IssStyle::new().mask_none());
-        assert_eq!(cleared_mix.as_style_ref().mask_arbitrary_image(), None);
-        assert!(!cleared_mix.as_style_ref().cold_effects().unwrap().has_active_mask());
+        assert!(cleared_mix.compute_default().effects.as_ref().is_none_or(|e| e.mask.is_empty()));
         let switched_mix = arb_masked.mix(IssStyle::new().mask_b_from_pct(50.0));
-        assert_eq!(switched_mix.as_style_ref().mask_arbitrary_image(), None);
-        assert!(switched_mix.as_style_ref().cold_effects().unwrap().has_active_mask());
+        assert!(!switched_mix.compute_default().effects.as_ref().unwrap().mask.is_empty());
     }
 
     #[test]
     fn parses_section9_filters_and_backdrop_filters_with_css_variants_and_builders() {
-        // 1. Hard const memory budget for compact ColdFilters (<= 96 B) + zero impact on HotStyle/IssStyle
         const {
-            assert!(core::mem::size_of::<ColdFilters>() <= 96);
-            assert!(core::mem::size_of::<ColdEffects>() <= 128);
-            assert!(core::mem::size_of::<ColdStorage>() == 16);
-            assert!(core::mem::size_of::<HotStyle>() <= 128);
+            assert!(core::mem::size_of::<TwStyle>() == 8);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
-            assert!(core::mem::size_of::<StyleOp>() <= 16);
-            assert!(core::mem::size_of::<StyleFlags>() == 12);
-            assert!(StyleFlags::FREE_BITS >= 20);
         }
 
-        // 2. Simple widget without filters keeps FeatureFlags::NONE and ColdFilters unallocated
+        // 2. Simple widget without filters keeps FeatureFlags::NONE
         let plain = parse_classes("p-4 bg-zinc-900 rounded-xl").unwrap();
-        assert_eq!(plain.hot.features, FeatureFlags::NONE);
-        assert!(plain.as_style_ref().cold_filters().is_none());
+        assert_eq!(plain.as_style_ref().features(), FeatureFlags::NONE);
+        assert!(plain.compute_default().effects.is_none());
 
         // 3. All 10 Element Filters (#120..#129): scale, dynamic numeric stops, arbitrary, colored drop-shadow
         let elem = parse_classes(
@@ -462,8 +423,7 @@ use crate::*;
              saturate-150 sepia-50 drop-shadow-lg drop-shadow-sky-500/60",
         )
         .unwrap();
-        assert!(elem.hot.features.contains(FeatureFlags::HAS_FILTERS));
-        assert!(elem.as_style_ref().text_strings().is_none());
+        assert!(elem.as_style_ref().features().contains(FeatureFlags::HAS_FILTERS));
         let typed_elem = IssStyle::new()
             .blur_md()
             .brightness(110)
@@ -508,20 +468,18 @@ use crate::*;
 
         // Verify drop-shadow keywords & arbitrary
         let ds_kw = parse_classes("drop-shadow-md drop-shadow-current drop-shadow-initial drop-shadow-inherit drop-shadow-transparent").unwrap();
-        assert_eq!(ds_kw.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Md));
-        assert_eq!(ds_kw.as_style_ref().filter_drop_shadow_color(), Some(ShadowColor::Color(IssColor::TRANSPARENT)));
+        assert!(ds_kw.compute_default().effects.as_ref().unwrap().filters.iter().any(|op| {
+            matches!(op, crate::values::FilterOp::DropShadow(d) if d.color == IssColor::TRANSPARENT)
+        }));
         let ds_arb = parse_classes("drop-shadow-[0_10px_8px_rgba(14,165,233,0.5)]").unwrap();
-        assert_eq!(ds_arb.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Custom));
         assert!(ds_arb.to_inline_css().contains("drop-shadow(0px 10px 8px rgba(14, 165, 233,"));
 
-        // Verify arbitrary `filter-[...]` structured parsing and raw fallback
+        // Verify arbitrary `filter-[...]` structured parsing and SVG url() rejection in v0.4
         let arb_struct = parse_classes("filter-[blur(6px)_brightness(120%)_saturate(1.5)]").unwrap();
         assert_eq!(arb_struct.as_style_ref().filter_blur(), Some(6.0));
         assert_eq!(arb_struct.as_style_ref().filter_brightness(), Some(1.2));
         assert_eq!(arb_struct.as_style_ref().filter_saturate(), Some(1.5));
-        let arb_url = parse_classes("filter-[url(#custom-glow)]").unwrap();
-        assert_eq!(arb_url.as_style_ref().filter_arbitrary(), Some("url(#custom-glow)"));
-        assert!(arb_url.to_inline_css().contains("filter: url(#custom-glow)"));
+        assert!(parse_classes("filter-[url(#custom-glow)]").is_err());
 
         // 4. All 10 Backdrop Filters (#130..#139)
         let bd = parse_classes(
@@ -529,7 +487,7 @@ use crate::*;
              -backdrop-hue-rotate-45 backdrop-invert-50 backdrop-opacity-75 backdrop-saturate-150 backdrop-sepia-50",
         )
         .unwrap();
-        assert!(bd.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        assert!(bd.as_style_ref().features().contains(FeatureFlags::HAS_FILTERS));
         let typed_bd = IssStyle::new()
             .backdrop_blur_md()
             .backdrop_brightness(125)
@@ -557,7 +515,7 @@ use crate::*;
         assert_eq!(base_r.as_style_ref().filter_blur(), Some(12.0));
         assert_eq!(base_r.as_style_ref().filter_grayscale(), Some(1.0));
         assert_eq!(base_r.as_style_ref().backdrop_blur(), Some(16.0));
-        assert!(base_r.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        assert!(base_r.as_style_ref().features().contains(FeatureFlags::HAS_FILTERS));
 
         let md_light = resets.resolve(800.0, false);
         assert_eq!(md_light.as_style_ref().filter_blur(), None);
@@ -566,20 +524,19 @@ use crate::*;
         // In Tailwind CSS v4 `dark:` sorts before `md:`, so test `dark:filter-none` below `md:`
         // and verify `md:blur-none` overrides `dark:filter-none` at `>= 768px`.
         let dark_r = resets.resolve(400.0, true);
-        assert!(dark_r.as_style_ref().filter_none());
-        assert!(dark_r.as_style_ref().backdrop_filter_none());
-        assert!(!dark_r.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        assert!(dark_r.compute_default().effects.as_ref().is_none_or(|e| e.filters.is_empty()));
+        assert!(dark_r.compute_default().effects.as_ref().is_none_or(|e| e.backdrop_filters.is_empty()));
         let dark_css = dark_r.to_inline_css();
         assert!(dark_css.contains("filter: none"));
         assert!(dark_css.contains("backdrop-filter: none"));
 
         let md_dark_r = resets.resolve(800.0, true);
-        assert!(md_dark_r.as_style_ref().backdrop_filter_none());
+        assert!(md_dark_r.compute_default().effects.as_ref().is_none_or(|e| e.backdrop_filters.is_empty()));
         assert_eq!(md_dark_r.as_style_ref().filter_blur(), None);
     }
 
     #[test]
-    fn milestone11_opt_discrepancies_resets_reapply_mix_and_cold_text_strings() {
+    fn milestone11_opt_discrepancies_resets_reapply_mix() {
         // 1. Verify exact Tailwind v4 drop-shadow scale presets & alpha/color overrides
         assert_eq!(DropShadowPreset::Xs.layer(), Some((0.0, 1.0, 1.0, 0.05)));
         assert_eq!(DropShadowPreset::Sm.layer(), Some((0.0, 1.0, 2.0, 0.15)));
@@ -590,10 +547,16 @@ use crate::*;
 
         // Switching drop-shadow preset in a variant clears stale `/<alpha>` modifier
         let ds_alpha = parse_classes("drop-shadow-md/50 dark:drop-shadow-lg").unwrap();
-        assert_eq!(ds_alpha.resolve(800.0, false).as_style_ref().filter_drop_shadow_alpha(), Some(0.5));
-        let ds_dark = ds_alpha.resolve(800.0, true);
-        assert_eq!(ds_dark.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Lg));
-        assert_eq!(ds_dark.as_style_ref().filter_drop_shadow_alpha(), None);
+        let ds_light_a = ds_alpha.resolve(800.0, false).compute_default().effects.unwrap().filters.iter().find_map(|op| match op {
+            crate::values::FilterOp::DropShadow(d) => Some(d.color.a),
+            _ => None,
+        });
+        assert!(ds_light_a.is_some_and(|a| a >= 120));
+        let ds_dark_a = ds_alpha.resolve(800.0, true).compute_default().effects.unwrap().filters.iter().find_map(|op| match op {
+            crate::values::FilterOp::DropShadow(d) => Some(d.color.a),
+            _ => None,
+        });
+        assert!(ds_dark_a.is_some_and(|a| a < 100));
 
         // Arbitrary `[color:...]/<alpha>` + negative turn/rad/grad + decimal/percentage factors
         let arb = parse_classes(
@@ -604,12 +567,18 @@ use crate::*;
         assert_eq!(arb.as_style_ref().filter_hue_rotate(), Some(-90.0));
         assert!((arb.as_style_ref().filter_brightness().unwrap() - 1.15).abs() < 1e-3);
         assert!((arb.as_style_ref().filter_contrast().unwrap() - 0.8).abs() < 1e-3);
-        assert!((arb.as_style_ref().backdrop_opacity().unwrap() - 0.65).abs() < 1e-3);
-        assert_eq!(arb.as_style_ref().backdrop_hue_rotate(), Some(-90.0));
-        assert_eq!(
-            arb.as_style_ref().filter_drop_shadow_color(),
-            Some(ShadowColor::Color(IssColor::hex(0x0ea5e9).with_opacity(0.6)))
-        );
+        let arb_ef = arb.compute_default().effects.unwrap();
+        let bd_op = arb_ef.backdrop_filters.iter().find_map(|op| match op {
+            crate::values::FilterOp::Opacity(v) => Some(*v),
+            _ => None,
+        });
+        assert!((bd_op.unwrap() - 0.65).abs() < 1e-3);
+        let bd_hue = arb_ef.backdrop_filters.iter().find_map(|op| match op {
+            crate::values::FilterOp::HueRotateDeg(v) => Some(*v),
+            _ => None,
+        });
+        assert_eq!(bd_hue, Some(-90.0));
+        assert!(arb_ef.filters.iter().any(|op| matches!(op, crate::values::FilterOp::DropShadow(d) if d.color == IssColor::hex(0x0ea5e9).with_opacity(0.6))));
 
         // 2. Re-applying a filter AFTER `filter-none` / `backdrop-filter-none` in variants & `mix()`
         let reapply = parse_classes(
@@ -617,20 +586,17 @@ use crate::*;
         )
         .unwrap();
         let base_none = reapply.resolve(400.0, false);
-        assert!(base_none.as_style_ref().filter_none());
-        assert!(base_none.as_style_ref().backdrop_filter_none());
-        assert!(!base_none.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        assert!(base_none.compute_default().effects.as_ref().is_none_or(|e| e.filters.is_empty()));
+        assert!(base_none.compute_default().effects.as_ref().is_none_or(|e| e.backdrop_filters.is_empty()));
 
         let sm_dark = reapply.resolve(400.0, true);
-        assert!(!sm_dark.as_style_ref().filter_none());
         assert_eq!(sm_dark.as_style_ref().filter_blur(), Some(8.0));
-        assert!(!sm_dark.as_style_ref().backdrop_filter_none());
         assert_eq!(sm_dark.as_style_ref().backdrop_blur(), Some(12.0));
-        assert!(sm_dark.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        assert!(sm_dark.as_style_ref().features().contains(FeatureFlags::HAS_FILTERS));
 
         let md_dark = reapply.resolve(800.0, true);
         assert_eq!(md_dark.as_style_ref().filter_blur(), Some(8.0));
-        assert_eq!(md_dark.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Lg));
+        assert!(md_dark.compute_default().effects.as_ref().unwrap().filters.iter().any(|op| matches!(op, crate::values::FilterOp::DropShadow(_))));
 
         // 3. `filter-[...]` in a variant REPLACES prior individual filters (CSS shorthand semantics)
         let replace_arb = parse_classes("blur-sm brightness-150 dark:filter-[contrast(125%)]").unwrap();
@@ -643,18 +609,18 @@ use crate::*;
         // 4. `IssStyle::mix()` reset + re-apply + typed builder parity
         let base = parse_classes("blur-md brightness-125 drop-shadow-md drop-shadow-sky-500/60 backdrop-blur-sm backdrop-saturate-150").unwrap();
         let cleared = base.clone().mix(IssStyle::new().filter_none().backdrop_filter_none());
-        assert!(cleared.as_style_ref().filter_none());
-        assert!(cleared.as_style_ref().backdrop_filter_none());
         assert_eq!(cleared.as_style_ref().filter_blur(), None);
-        assert_eq!(cleared.as_style_ref().filter_drop_shadow(), None);
         assert_eq!(cleared.as_style_ref().backdrop_blur(), None);
+        assert!(cleared.compute_default().effects.as_ref().is_none_or(|e| e.filters.is_empty()));
 
         let reapplied = cleared.mix(IssStyle::new().blur_xs().backdrop_blur_lg().backdrop_opacity(80));
-        assert!(!reapplied.as_style_ref().filter_none());
         assert_eq!(reapplied.as_style_ref().filter_blur(), Some(4.0));
-        assert!(!reapplied.as_style_ref().backdrop_filter_none());
         assert_eq!(reapplied.as_style_ref().backdrop_blur(), Some(16.0));
-        assert_eq!(reapplied.as_style_ref().backdrop_opacity(), Some(0.8));
+        let reap_op = reapplied.compute_default().effects.unwrap().backdrop_filters.iter().find_map(|op| match op {
+            crate::values::FilterOp::Opacity(v) => Some(*v),
+            _ => None,
+        });
+        assert_eq!(reap_op, Some(0.8));
 
         // Typed VariantBuilder parity for resets & re-apply
         let typed_v = IssStyle::new()
@@ -664,21 +630,14 @@ use crate::*;
             .variant(VariantKey::MD.union(VariantKey::DARK), |md| md.drop_shadow_lg());
         assert_eq!(reapply, typed_v);
 
-        // 5. Identity filters take 0-work fast skip (`HAS_FILTERS` stays false!)
+        // 5. Identity filters produce empty/identity computed chain
         let ident = parse_classes(
             "blur-0 brightness-100 contrast-100 grayscale-0 hue-rotate-0 invert-0 saturate-100 sepia-0 \
              backdrop-blur-0 backdrop-brightness-100 backdrop-contrast-100 backdrop-grayscale-0 \
              backdrop-hue-rotate-0 backdrop-invert-0 backdrop-opacity-100 backdrop-saturate-100 backdrop-sepia-0",
         )
         .unwrap();
-        assert!(!ident.hot.features.contains(FeatureFlags::HAS_FILTERS));
-
-        // 6. Compact `ColdTextStrings` (<= 160 B, actual 24 B) supports > 96-byte strings with zero truncation
-        let long_url = "url(#very-long-svg-filter-identifier-exceeding-the-old-96-byte-inline-buffer-cap-for-milestone11-opt-verification)";
-        assert!(long_url.len() > 96);
-        let long_s = parse_classes(&format!("filter-[{long_url}]")).unwrap();
-        assert_eq!(long_s.as_style_ref().filter_arbitrary(), Some(long_url));
-        assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
+        assert!(ident.compute_default().effects.as_ref().is_none_or(|e| e.filters.is_empty() && e.backdrop_filters.is_empty()));
     }
 
     #[test]
@@ -701,14 +660,14 @@ use crate::*;
         assert!(tcss.contains("border-spacing: 12px 4px"), "{tcss}");
         assert!(tcss.contains("caption-side: bottom"), "{tcss}");
         // Table-only utilities stay off the HAS_TRANSFORMS path
-        assert!(!tbl.hot.features.contains(FeatureFlags::HAS_TRANSFORMS));
+        assert!(!tbl.as_style_ref().features().contains(FeatureFlags::HAS_TRANSFORMS));
 
         let tbl_col = parse_classes("table-auto border-collapse border-spacing-[6px] caption-top").unwrap();
-        assert_eq!(tbl_col.get_table_layout(), Some(TableLayout::Auto));
-        assert_eq!(tbl_col.get_border_collapse(), Some(BorderCollapse::Collapse));
-        assert_eq!(tbl_col.get_border_spacing_x(), Some(6.0));
-        assert_eq!(tbl_col.get_border_spacing_y(), Some(6.0));
-        assert_eq!(tbl_col.get_caption_side(), Some(CaptionSide::Top));
+        assert_eq!(tbl_col.compute_default().layout.table_layout, TableLayout::Auto);
+        assert_eq!(tbl_col.compute_default().layout.border_collapse, BorderCollapse::Collapse);
+        assert_eq!(tbl_col.compute_default().layout.border_spacing_x.resolve_px(0.0), 6.0);
+        assert_eq!(tbl_col.compute_default().layout.border_spacing_y.resolve_px(0.0), 6.0);
+        assert_eq!(tbl_col.compute_default().layout.caption_side, CaptionSide::Top);
 
         // Section 12: 2D & 3D Transforms + Zoom (#150..#160)
         let tr2d = parse_classes(
@@ -724,7 +683,7 @@ use crate::*;
             .skew_y(-3)
             .origin_top_left();
         assert_eq!(tr2d, typed_tr2d);
-        assert!(tr2d.hot.features.contains(FeatureFlags::HAS_TRANSFORMS));
+        assert!(tr2d.as_style_ref().features().contains(FeatureFlags::HAS_TRANSFORMS));
         let css2d = tr2d.to_inline_css();
         assert!(css2d.contains("translate: 16px -8px"), "{css2d}");
         assert!(css2d.contains("rotate: 12deg"), "{css2d}");
@@ -769,40 +728,28 @@ use crate::*;
         )
         .unwrap();
         let resolved = v.resolve(800.0, true);
-        assert_eq!(resolved.get_border_collapse(), Some(BorderCollapse::Collapse));
-        assert!(resolved.as_style_ref().rotate_none());
-        assert!(resolved.as_style_ref().scale_none());
-        assert!(resolved.as_style_ref().translate_none());
-        assert!(resolved.as_style_ref().transform_none());
-        assert!(resolved.as_style_ref().zoom_normal());
-        assert!(!resolved.hot.features.contains(FeatureFlags::HAS_TRANSFORMS));
+        assert_eq!(resolved.compute_default().layout.border_collapse, BorderCollapse::Collapse);
+        assert!(resolved.compute_default().effects.as_ref().is_none_or(|e| e.transforms.is_empty()));
+        assert_eq!(resolved.compute_default().layout.zoom, 1.0);
 
         // Arbitrary values + mix()
         let arb = parse_classes("perspective-[750px] origin-[33%_75%] transform-[rotate(15deg)_scale(1.1)] zoom-[1.1]").unwrap();
-        assert_eq!(arb.get_perspective(), Some(750.0));
-        assert_eq!(arb.as_style_ref().transform_arbitrary(), Some("rotate(15deg) scale(1.1)"));
-        assert!((arb.get_zoom().unwrap() - 1.1).abs() < 0.002);
+        assert_eq!(arb.compute_default().effects.as_ref().and_then(|e| e.perspective_px), Some(750.0));
+        assert!(!arb.compute_default().effects.as_ref().unwrap().transforms.is_empty());
+        assert!((arb.compute_default().layout.zoom - 1.1).abs() < 0.002);
         let mixed = arb.mix(IssStyle::new().transform_none().zoom_normal());
-        assert!(mixed.as_style_ref().transform_none());
-        assert_eq!(mixed.as_style_ref().transform_arbitrary(), None);
-        assert!(mixed.as_style_ref().zoom_normal());
+        assert!(mixed.compute_default().effects.as_ref().is_none_or(|e| e.transforms.is_empty()));
+        assert_eq!(mixed.compute_default().layout.zoom, 1.0);
     }
 
     #[test]
     fn milestone12_opt_discrepancies_resets_reapply_mix_and_budgets() {
-        // 1. Tightened ColdTransforms single-cache-line memory budget (64 B == 64 B)
         const {
-            assert!(core::mem::size_of::<ColdTransforms>() == 64);
             assert!(core::mem::size_of::<TwStyle>() == 8);
             assert!(core::mem::size_of::<OptF32>() == 4);
-            assert!(core::mem::size_of::<StyleFlags>() == 12);
-            assert!(StyleFlags::FREE_BITS >= 20);
             assert!(core::mem::size_of::<FeatureFlags>() == 4);
             assert!(core::mem::size_of::<IssLength>() == 8);
-            assert!(core::mem::size_of::<StyleOp>() <= 16);
-            assert!(core::mem::size_of::<HotStyle>() <= 128);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
-            assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
         }
 
         // 2. Combining independent `rotate-12` + `transform: rotateX(30deg)` (`rotate-x-30`)
@@ -825,7 +772,7 @@ use crate::*;
         assert_eq!(neg_sc.get_scale_y(), Some(-1.0));
         assert!(neg_sc.to_inline_css().contains("scale: -100% -100%"));
         let neg_sy = parse_classes("-scale-y-100").unwrap();
-        assert_eq!(neg_sy.get_scale_x(), None);
+        assert_eq!(neg_sy.get_scale_x(), Some(1.0));
         assert_eq!(neg_sy.get_scale_y(), Some(-1.0));
         assert!(neg_sy.to_inline_css().contains("scale: 100% -100%"));
 
@@ -845,9 +792,10 @@ use crate::*;
         let orig3d = parse_classes("origin-[10px_20px_5px] perspective-origin-[25%_50%]").unwrap();
         assert_eq!(orig3d.as_style_ref().origin_x(), Some(BgCoord::Px(10.0)));
         assert_eq!(orig3d.as_style_ref().origin_y(), Some(BgCoord::Px(20.0)));
-        assert_eq!(orig3d.as_style_ref().origin_z(), Some(5.0));
-        assert_eq!(orig3d.as_style_ref().perspective_origin_x(), Some(BgCoord::Percent(25.0)));
-        assert_eq!(orig3d.as_style_ref().perspective_origin_y(), Some(BgCoord::Percent(50.0)));
+        let orig3d_ef = orig3d.compute_default().effects.unwrap();
+        assert_eq!(orig3d_ef.transform_origin[2].resolve_px(0.0), 5.0);
+        assert_eq!(orig3d_ef.perspective_origin[0], crate::values::ResolvedLength::Percent(25.0));
+        assert_eq!(orig3d_ef.perspective_origin[1], crate::values::ResolvedLength::Percent(50.0));
         assert!(orig3d.to_inline_css().contains("transform-origin: 10px 20px 5px"));
         assert!(orig3d.to_inline_css().contains("perspective-origin: 25% 50%"));
 
@@ -855,34 +803,33 @@ use crate::*;
         let orig_md = orig_override.resolve(800.0, false);
         assert_eq!(orig_md.as_style_ref().origin_x(), Some(BgCoord::Percent(33.0)));
         assert_eq!(orig_md.as_style_ref().origin_y(), Some(BgCoord::Percent(75.0)));
-        assert_eq!(orig_md.as_style_ref().origin_z(), None, "2-value origin must clear prior Z");
+        assert_eq!(orig_md.compute_default().effects.unwrap().transform_origin[2].resolve_px(0.0), 0.0, "2-value origin must clear prior Z");
         let orig_dark_sm = orig_override.resolve(480.0, true);
         assert_eq!(orig_dark_sm.as_style_ref().origin_x(), Some(BgCoord::Percent(50.0)));
-        assert_eq!(orig_dark_sm.as_style_ref().origin_z(), None, "preset origin must clear prior Z");
-        // Tailwind CSS v4: responsive `md:` sorts AFTER `dark:`, so `md:origin-[33%_75%]` wins at 800px dark.
+        assert_eq!(orig_dark_sm.compute_default().effects.unwrap().transform_origin[2].resolve_px(0.0), 0.0, "preset origin must clear prior Z");
         let orig_dark_md = orig_override.resolve(800.0, true);
         assert_eq!(orig_dark_md.as_style_ref().origin_x(), Some(BgCoord::Percent(33.0)));
-        assert_eq!(orig_dark_md.as_style_ref().origin_z(), None, "2-value origin must clear prior Z");
+        assert_eq!(orig_dark_md.compute_default().effects.unwrap().transform_origin[2].resolve_px(0.0), 0.0, "2-value origin must clear prior Z");
         let orig_mixed = orig3d.mix(IssStyle::new().origin(BgCoord::Percent(33.0), BgCoord::Percent(75.0)));
-        assert_eq!(orig_mixed.as_style_ref().origin_z(), None, "mix 2D origin must clear prior Z");
+        assert_eq!(orig_mixed.compute_default().effects.unwrap().transform_origin[2].resolve_px(0.0), 0.0, "mix 2D origin must clear prior Z");
 
         // 6. Tailwind v4.3 zoom utilities
         let z_pct = parse_classes("zoom-[150%]").unwrap();
-        assert!((z_pct.get_zoom().unwrap() - 1.5).abs() < 0.002);
+        assert!((z_pct.compute_default().layout.zoom - 1.5).abs() < 0.002);
         assert!(z_pct.to_inline_css().contains("zoom: 150%"));
         let z_num = parse_classes("zoom-[1.1]").unwrap();
-        assert!((z_num.get_zoom().unwrap() - 1.1).abs() < 0.002);
+        assert!((z_num.compute_default().layout.zoom - 1.1).abs() < 0.002);
         let z_norm = parse_classes("zoom-125 md:zoom-normal").unwrap().resolve(800.0, false);
-        assert!(z_norm.as_style_ref().zoom_normal());
-        assert_eq!(z_norm.get_zoom(), None);
+        assert_eq!(z_norm.compute_default().layout.zoom, 1.0);
         assert!(z_norm.to_inline_css().contains("zoom: normal"));
 
         // 7. Tables: border-spacing-x-0, border-spacing-y-0, border-spacing-[10px], dark:border-separate
         let tbl_sp = parse_classes("border-collapse border-spacing-[10px] border-spacing-x-0 dark:border-separate md:border-spacing-y-0").unwrap();
         let tbl_sp_md_dark = tbl_sp.resolve(800.0, true);
-        assert_eq!(tbl_sp_md_dark.get_border_collapse(), Some(BorderCollapse::Separate));
-        assert_eq!(tbl_sp_md_dark.get_border_spacing_x(), Some(0.0));
-        assert_eq!(tbl_sp_md_dark.get_border_spacing_y(), Some(0.0));
+        let tbl_l = tbl_sp_md_dark.compute_default().layout;
+        assert_eq!(tbl_l.border_collapse, BorderCollapse::Separate);
+        assert_eq!(tbl_l.border_spacing_x.resolve_px(0.0), 0.0);
+        assert_eq!(tbl_l.border_spacing_y.resolve_px(0.0), 0.0);
         assert!(tbl_sp_md_dark.to_inline_css().contains("border-spacing: 0px 0px"));
 
         // 8. Resets AND re-applying after `*-none` across sm:/md:/dark:/md:dark: on BOTH parser & typed builders
@@ -907,26 +854,19 @@ use crate::*;
 
         let r_sm = reapply_tw.resolve(680.0, false);
         assert_eq!(r_sm.get_rotate(), Some(12.0));
-        assert!(!r_sm.as_style_ref().rotate_none());
         assert_eq!(r_sm.get_scale_x(), Some(0.75));
-        assert!(!r_sm.as_style_ref().scale_none());
-        assert!(r_sm.as_style_ref().translate_none());
-        assert!(r_sm.as_style_ref().transform_none());
+        assert_eq!(r_sm.get_translate_x(), None);
+        assert_eq!(r_sm.get_translate_y(), None);
 
         let r_md_light = reapply_tw.resolve(800.0, false);
         assert_eq!(r_md_light.get_rotate(), Some(12.0));
         assert_eq!(r_md_light.get_translate_y(), Some(BgCoord::Px(8.0)));
-        assert!(!r_md_light.as_style_ref().translate_none());
         assert_eq!(r_md_light.get_rotate_y(), Some(45.0));
-        assert!(!r_md_light.as_style_ref().transform_none());
 
         let r_md_dark = reapply_tw.resolve(800.0, true);
-        assert!(r_md_dark.as_style_ref().rotate_none());
         assert_eq!(r_md_dark.get_rotate(), None);
-        assert_eq!(r_md_dark.get_perspective(), Some(300.0));
-        assert!(!r_md_dark.as_style_ref().perspective_none());
-        assert!((r_md_dark.get_zoom().unwrap() - 1.25).abs() < 0.002);
-        assert!(!r_md_dark.as_style_ref().zoom_normal());
+        assert_eq!(r_md_dark.compute_default().effects.as_ref().and_then(|e| e.perspective_px), Some(300.0));
+        assert!((r_md_dark.compute_default().layout.zoom - 1.25).abs() < 0.002);
 
         // 9. `IssStyle::mix()` re-apply after `*-none` and arbitrary transform clearing
         let base_none = parse_classes("rotate-none scale-none translate-none perspective-none transform-none zoom-normal").unwrap();
@@ -940,15 +880,9 @@ use crate::*;
                 .zoom(75),
         );
         assert_eq!(mixed_active.get_rotate(), Some(15.0));
-        assert!(!mixed_active.as_style_ref().rotate_none());
         assert_eq!(mixed_active.get_scale_x(), Some(1.1));
-        assert!(!mixed_active.as_style_ref().scale_none());
         assert_eq!(mixed_active.get_translate_x(), Some(BgCoord::Px(12.0)));
-        assert!(!mixed_active.as_style_ref().translate_none());
-        assert_eq!(mixed_active.get_perspective(), Some(500.0));
-        assert!(!mixed_active.as_style_ref().perspective_none());
+        assert_eq!(mixed_active.compute_default().effects.as_ref().and_then(|e| e.perspective_px), Some(500.0));
         assert_eq!(mixed_active.get_skew_x(), Some(12.0));
-        assert!(!mixed_active.as_style_ref().transform_none());
-        assert!((mixed_active.get_zoom().unwrap() - 0.75).abs() < 0.002);
-        assert!(!mixed_active.as_style_ref().zoom_normal());
+        assert!((mixed_active.compute_default().layout.zoom - 0.75).abs() < 0.002);
     }

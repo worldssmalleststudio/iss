@@ -577,7 +577,7 @@ fn paint_plan_backend_and_typography_strict_lint_hygiene() {
         }
     }
 
-    // 3. Zero forbidden #[allow(dead_code | unused_variables | clippy::wildcard_enum_match_arm)]
+    // 3. Zero forbidden dead-code / unused-variable / wildcard-match allow attributes
     //    across paint_plan, backend/, and typography/.
     let mut strict_files = vec![paint_plan_path];
     collect_rs_files(&root.join("crates/iss/src/backend"), &mut strict_files);
@@ -612,7 +612,129 @@ fn paint_plan_backend_and_typography_strict_lint_hygiene() {
     }
     assert!(
         violations.is_empty(),
-        "forbidden #[allow(...)] attributes in paint_plan/backend/typography:\n{}",
+        "forbidden allow attributes in paint_plan/backend/typography:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn phase3b_unified_ir_and_jagrits_law_hygiene_gates() {
+    let root = workspace_root();
+
+    // (a) Zero occurrences of deleted string-escape-hatch types and dead_code allows
+    //     across `crates/iss-core` and `crates/iss`.
+    let forbidden_types = [
+        concat!("TextStr", "Slot"),
+        concat!("TextStr", "Chunk"),
+        concat!("BgImage", "StrChunk"),
+        concat!("Inline", "Str"),
+    ];
+    let allow_attr_a = concat!("#[", "allow(");
+    let allow_attr_b = concat!("#![", "allow(");
+    let dead_code_tok = concat!("dead", "_code");
+
+    let mut scan_files = Vec::new();
+    collect_rs_files(&root.join("crates/iss-core"), &mut scan_files);
+    collect_rs_files(&root.join("crates/iss"), &mut scan_files);
+    scan_files.sort();
+
+    let mut violations = Vec::new();
+    for file in &scan_files {
+        let raw = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        let rel = file.strip_prefix(&root).unwrap_or(file);
+        for (idx, line) in raw.lines().enumerate() {
+            let code = strip_rust_line_comment(line);
+            for tok in forbidden_types {
+                if code.contains(tok) {
+                    violations.push(format!(
+                        "{}:{}: forbidden legacy IR token `{tok}`: {}",
+                        rel.display(),
+                        idx + 1,
+                        code.trim()
+                    ));
+                }
+            }
+            if (code.contains(allow_attr_a) || code.contains(allow_attr_b))
+                && code.contains(dead_code_tok)
+            {
+                violations.push(format!(
+                    "{}:{}: forbidden allow(dead_code) attribute: {}",
+                    rel.display(),
+                    idx + 1,
+                    code.trim()
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "Phase 3B forbidden legacy IR tokens or dead_code allows found:\n{}",
+        violations.join("\n")
+    );
+
+    // (b) `crates/iss-macros/src/emit*.rs` combined LOC <= 120 LOC (EmitConst cutover).
+    let macros_src = root.join("crates/iss-macros/src");
+    let mut emit_loc = 0usize;
+    let mut emit_files = Vec::new();
+    for entry in fs::read_dir(&macros_src).expect("read crates/iss-macros/src") {
+        let entry = entry.expect("dir entry");
+        let name = entry.file_name();
+        let name_s = name.to_string_lossy();
+        if name_s.starts_with("emit") && name_s.ends_with(".rs") {
+            let raw = fs::read_to_string(entry.path()).expect("read emit file");
+            let lines = raw.lines().count();
+            emit_loc += lines;
+            emit_files.push(format!("{name_s} ({lines} LOC)"));
+        }
+    }
+    assert!(
+        !emit_files.is_empty(),
+        "expected at least one emit*.rs file in crates/iss-macros/src"
+    );
+    assert!(
+        emit_loc <= 120,
+        "crates/iss-macros/src/emit*.rs combined LOC must be <= 120, got {emit_loc} across {:?}",
+        emit_files
+    );
+
+    // (c) Sealed `ConsumerWitness` internal builder seal token may appear ONLY in
+    //     `crates/iss-core/src/schema.rs` and `crates/iss/src/runtime.rs`, and `runtime.rs`
+    //     must enforce strict `#![deny(...)]` lints.
+    let seal_token = concat!("__iss_internal_", "builder_seal");
+    let mut seal_files = Vec::new();
+    for file in &scan_files {
+        let raw = fs::read_to_string(file).expect("read file");
+        let rel = file
+            .strip_prefix(&root)
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if raw.contains(seal_token) {
+            seal_files.push(rel);
+        }
+    }
+    seal_files.sort();
+    assert_eq!(
+        seal_files,
+        vec![
+            "crates/iss-core/src/schema.rs",
+            "crates/iss/src/runtime.rs",
+        ],
+        "ConsumerWitness seal token must appear ONLY in schema.rs and runtime.rs"
+    );
+
+    let runtime_raw = fs::read_to_string(root.join("crates/iss/src/runtime.rs"))
+        .expect("read crates/iss/src/runtime.rs");
+    for lint in [
+        "clippy::wildcard_enum_match_arm",
+        "unreachable_patterns",
+        "unused_variables",
+        "dead_code",
+    ] {
+        assert!(
+            runtime_raw.contains(lint),
+            "crates/iss/src/runtime.rs must deny `{lint}`"
+        );
+    }
 }

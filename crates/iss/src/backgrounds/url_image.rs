@@ -11,8 +11,8 @@ use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::{Color, Rectangle};
 
-use iss_core::values::{decode_base64_bytes, ImageFormat, ResolvedImageSource};
-use iss_core::{BgBlendMode, BgCoord, BgRepeat, BgSize, BgSizeDim, ColdBackground, ResolvedCorners};
+use iss_core::values::{ComputedBgLayer, ImageFormat, ResolvedImageSource, ResolvedLength};
+use iss_core::{BgBlendMode, BgRepeat, BgSize, BgSizeDim, ResolvedCorners};
 
 use crate::decorators::corners_to_radius;
 
@@ -40,25 +40,6 @@ static URL_IMAGE_DECODE_COUNT: AtomicU64 = AtomicU64::new(0);
 #[doc(hidden)]
 pub fn _bg_url_decode_count() -> u64 {
     URL_IMAGE_DECODE_COUNT.load(Ordering::Relaxed)
-}
-
-/// Extracts the inner URI/path from CSS `url(...)`, trimming whitespace and matching quotes.
-pub(crate) fn extract_url_spec(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    let inner = trimmed
-        .strip_prefix("url(")
-        .or_else(|| trimmed.strip_prefix("URL("))?
-        .strip_suffix(')')?
-        .trim();
-    let unquoted = if (inner.starts_with('\'') && inner.ends_with('\'') && inner.len() >= 2)
-        || (inner.starts_with('"') && inner.ends_with('"') && inner.len() >= 2)
-    {
-        &inner[1..inner.len() - 1]
-    } else {
-        inner
-    };
-    let clean = unquoted.trim();
-    (!clean.is_empty()).then_some(clean)
 }
 
 /// Decodes PNG bytes (including `ColorType::Indexed` with PLTE/tRNS) into straight RGBA8.
@@ -237,92 +218,6 @@ pub(crate) fn decode_image_bytes_rgba(
     }
 }
 
-fn decode_percent_str(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hi = (bytes[i + 1] as char).to_digit(16)?;
-            let lo = (bytes[i + 2] as char).to_digit(16)?;
-            out.push(((hi << 4) | lo) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-fn load_url_image_uncached(spec: &str) -> Option<CachedUrlImage> {
-    // Strictly local-only: never make network requests.
-    let lower = spec.to_ascii_lowercase();
-    if lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("ftp://")
-        || lower.starts_with("//")
-    {
-        return None;
-    }
-
-    let (bytes, hint) = if let Some(rest) = spec
-        .strip_prefix("data:")
-        .or_else(|| spec.strip_prefix("DATA:"))
-    {
-        let (meta, payload) = rest.split_once(',')?;
-        let meta_lower = meta.to_ascii_lowercase();
-        let is_base64 = meta_lower.contains(";base64");
-        if meta_lower.starts_with("image/svg+xml") {
-            let svg_bytes = if is_base64 {
-                decode_base64_bytes(payload)?
-            } else {
-                decode_percent_str(payload)?.into_bytes()
-            };
-            (svg_bytes, Some(ImageFormat::Svg))
-        } else {
-            if !is_base64 {
-                return None;
-            }
-            let fmt = if meta_lower.starts_with("image/png") {
-                Some(ImageFormat::Png)
-            } else if meta_lower.starts_with("image/jpeg") || meta_lower.starts_with("image/jpg") {
-                Some(ImageFormat::Jpeg)
-            } else if meta_lower.starts_with("image/webp") {
-                Some(ImageFormat::Webp)
-            } else {
-                None
-            };
-            (decode_base64_bytes(payload)?, fmt)
-        }
-    } else {
-        let path = spec.strip_prefix("file://").unwrap_or(spec);
-        let path_lower = path.to_ascii_lowercase();
-        let fmt = if path_lower.ends_with(".svg") {
-            Some(ImageFormat::Svg)
-        } else if path_lower.ends_with(".jpg") || path_lower.ends_with(".jpeg") {
-            Some(ImageFormat::Jpeg)
-        } else if path_lower.ends_with(".webp") {
-            Some(ImageFormat::Webp)
-        } else if path_lower.ends_with(".png") {
-            Some(ImageFormat::Png)
-        } else {
-            None
-        };
-        (std::fs::read(path).ok()?, fmt)
-    };
-
-    let (width, height, rgba) = decode_image_bytes_rgba(&bytes, hint)?;
-    URL_IMAGE_DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
-    let handle = widget_image::Handle::from_rgba(width, height, rgba.clone());
-    Some(CachedUrlImage {
-        width,
-        height,
-        rgba: Arc::from(rgba),
-        handle,
-    })
-}
-
 /// Loads and caches a typed [`ResolvedImageSource`] (PNG including indexed, JPEG, WebP, SVG).
 pub(crate) fn load_resolved_image_cached(src: &ResolvedImageSource) -> Option<CachedUrlImage> {
     let cache_key = match src {
@@ -347,7 +242,18 @@ pub(crate) fn load_resolved_image_cached(src: &ResolvedImageSource) -> Option<Ca
 
     let decoded = match src {
         ResolvedImageSource::LocalFile { path, format } => {
-            let bytes = std::fs::read(path.as_str()).ok()?;
+            let bytes = match std::fs::read(path.as_str()) {
+                Ok(b) => b,
+                Err(e) => {
+                    crate::frame_context::FrameContext::with(|ctx| {
+                        ctx.report_asset_error(crate::frame_context::AssetError {
+                            source: path.as_str().to_string(),
+                            message: e.to_string(),
+                        });
+                    });
+                    return None;
+                }
+            };
             decode_image_bytes_rgba(&bytes, Some(*format))
         }
         ResolvedImageSource::InlineBytes { bytes, format } => {
@@ -443,33 +349,6 @@ fn blended_url_image_handle(
     handle
 }
 
-/// Looks up or decodes a `bg-[url(...)]` image using a bounded 64-entry LRU cache (zero disk I/O
-/// or repeat PNG decoding during `draw()` after the first load).
-pub(crate) fn load_url_image_cached(raw_bg_image: &str) -> Option<CachedUrlImage> {
-    let spec = extract_url_spec(raw_bg_image)?;
-    let mutex = URL_IMAGE_CACHE.get_or_init(|| Mutex::new(Vec::new()));
-    let mut cache = mutex.lock().ok()?;
-    if let Some(pos) = cache.iter().position(|(k, _)| k == spec) {
-        let last = cache.len() - 1;
-        if pos != last {
-            cache[pos..].rotate_left(1);
-        }
-        return cache[last].1.clone();
-    }
-    drop(cache);
-
-    let decoded = load_url_image_uncached(spec);
-    let mut cache = mutex.lock().ok()?;
-    if let Some(pos) = cache.iter().position(|(k, _)| k == spec) {
-        return cache[pos].1.clone();
-    }
-    if cache.len() >= MAX_URL_IMAGE_CACHE_ENTRIES {
-        cache.remove(0);
-    }
-    cache.push((spec.to_owned(), decoded.clone()));
-    decoded
-}
-
 /// Computes the CSS `background-size` tile dimensions `(tw, th)` for an image of intrinsic size
 /// `(iw, ih)` inside an origin box of `(ow, oh)`.
 #[inline]
@@ -515,44 +394,19 @@ pub(crate) fn resolve_bg_image_tile_size(
     }
 }
 
-/// Renders a `bg-[url(...)]` image onto `renderer` honoring `bg-cover`, `bg-contain`, `bg-auto`,
-/// `bg-size-[...]`, `bg-position` (`bg-center`, `bg-top`, ...), `bg-repeat`, `bg-clip`,
-/// `bg-origin`, `border-radius`, and opacity on BOTH `wgpu` and `tiny-skia`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_url_background<Renderer>(
-    renderer: &mut Renderer,
-    raw_bg_image: &str,
-    cold_bg: Option<&ColdBackground>,
-    clip_rect: Rectangle,
-    clip_radii: ResolvedCorners,
-    origin_rect: Rectangle,
-    blend_base: Option<(Color, BgBlendMode)>,
-    opacity: f32,
-) -> bool
-where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
-{
-    let Some(img) = load_url_image_cached(raw_bg_image) else {
-        return false;
-    };
-    draw_cached_image_layer(
-        renderer,
-        &img,
-        cold_bg,
-        clip_rect,
-        clip_radii,
-        origin_rect,
-        blend_base,
-        opacity,
-    );
-    true
+#[inline]
+fn resolve_pos_offset(len: &ResolvedLength, container: f32, tile: f32) -> f32 {
+    match len {
+        ResolvedLength::Percent(p) => (container - tile) * (*p * 0.01),
+        other => other.resolve_px(container - tile),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_cached_image_layer<Renderer>(
     renderer: &mut Renderer,
     img: &CachedUrlImage,
-    cold_bg: Option<&ColdBackground>,
+    layer: &ComputedBgLayer,
     clip_rect: Rectangle,
     clip_radii: ResolvedCorners,
     origin_rect: Rectangle,
@@ -563,21 +417,21 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
 {
     let draw_handle = match blend_base {
         Some((bc, bm)) if bm != BgBlendMode::Normal && bc.a > 0.0 => {
-            blended_url_image_handle(&img, bc, bm)
+            blended_url_image_handle(img, bc, bm)
         }
         _ => img.handle.clone(),
     };
     let ow = origin_rect.width.max(1.0);
     let oh = origin_rect.height.max(1.0);
     let (raw_tw, raw_th) = resolve_bg_image_tile_size(
-        cold_bg.and_then(ColdBackground::size),
+        Some(layer.size),
         img.width as f32,
         img.height as f32,
         ow,
         oh,
     );
 
-    let repeat = cold_bg.and_then(|b| b.repeat).unwrap_or(BgRepeat::Repeat);
+    let repeat = layer.repeat;
     let (tw, th, gap_x, gap_y) = match repeat {
         BgRepeat::Round => {
             let nx = (ow / raw_tw).round().max(1.0);
@@ -594,14 +448,8 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
         _ => (raw_tw, raw_th, 0.0, 0.0),
     };
 
-    let pos_x = cold_bg
-        .and_then(ColdBackground::position_x)
-        .unwrap_or(BgCoord::Percent(0.0))
-        .resolve_position(ow, tw);
-    let pos_y = cold_bg
-        .and_then(ColdBackground::position_y)
-        .unwrap_or(BgCoord::Percent(0.0))
-        .resolve_position(oh, th);
+    let pos_x = resolve_pos_offset(&layer.position.0, ow, tw);
+    let pos_y = resolve_pos_offset(&layer.position.1, oh, th);
     let anchor_x = origin_rect.x + pos_x;
     let anchor_y = origin_rect.y + pos_y;
     let stride_x = (tw + gap_x).max(1.0);

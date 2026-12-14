@@ -249,13 +249,10 @@ fn build_text_config<'a>(
         None => Length::Shrink,
     };
 
+    let computed = style.compute_default();
     let is_bg_clip_text = style.bg_clip() == Some(BgClip::Text);
-    let bg_clip_gradient = if is_bg_clip_text {
-        style
-            .cold_bg()
-            .filter(|b| b.has_gradient())
-            .copied()
-            .map(Box::new)
+    let bg_clip_gradient = if is_bg_clip_text && !computed.surface.background_layers.is_empty() {
+        Some(computed.surface.background_layers.clone())
     } else {
         None
     };
@@ -288,7 +285,8 @@ fn build_text_config<'a>(
     };
 
     let fvn = style.font_variant_numeric();
-    let font_features = ParsedFontFeatures::parse(style.font_feature_settings(), fvn);
+    let ffs = style.font_feature_settings();
+    let font_features = ParsedFontFeatures::parse(ffs.as_deref(), fvn);
     let tabular_nums = font_features.effective_tabular_nums(fvn);
 
     TextConfig {
@@ -331,12 +329,18 @@ fn build_text_config<'a>(
             ),
         fast_wrapping,
         bg_clip_gradient,
-        text_shadow_effects: style
-            .cold_effects()
-            .filter(|e| e.has_active_text_shadow())
-            .copied()
-            .map(Box::new),
-        has_text_shadow_prop: style.text_shadow().is_some(),
+        text_shadows: computed
+            .text
+            .reset
+            .as_ref()
+            .map_or(iss_core::values::BoxShadowList::EMPTY, |r| {
+                r.text_shadows.clone()
+            }),
+        has_text_shadow_prop: computed
+            .text
+            .reset
+            .as_ref()
+            .is_some_and(|r| !r.text_shadows.is_empty()),
         opacity: style.opacity().unwrap_or(1.0),
         first_pseudo,
         before_run,
@@ -383,13 +387,10 @@ fn draw_text_config<Theme, Renderer>(
     };
     let color = apply_font_smoothing_color(base_color, cfg.font_smoothing);
     let eff_opacity = (cfg.opacity * inh_op).clamp(0.0, 1.0);
-    let text_shadows = if forced_pal.is_some() {
+    let text_shadows = if forced_pal.is_some() || cfg.text_shadows.is_empty() {
         Vec::new()
     } else {
-        cfg.text_shadow_effects
-            .as_deref()
-            .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, eff_opacity))
-            .unwrap_or_default()
+        crate::effects::resolve_text_shadow_layers(&cfg.text_shadows, eff_opacity)
     };
 
     let base_text_hash = if !text_shadows.is_empty() {
@@ -524,16 +525,15 @@ fn draw_text_config<Theme, Renderer>(
                         .unwrap_or(color)
                 };
                 let span_color = if forced_pal.is_none() {
-                    if let Some(cb) = cfg.bg_clip_gradient.as_deref() {
+                    if let Some(ref layers) = cfg.bg_clip_gradient {
                         if base_span_color.a < 0.999 {
                             let sx = lx + span.x_offset + span.para.min_width() * 0.5;
                             let sy = ly + state.line_h_px * 0.5;
                             let g = crate::backgrounds::sample_bg_gradient_color(
-                                cb,
+                                layers,
                                 bounds,
                                 sx,
                                 sy,
-                                color,
                                 eff_opacity,
                             );
                             if base_span_color.a < 0.001 {
@@ -834,30 +834,89 @@ fn length_for_text(len: IssLength) -> Length {
 #[inline(never)]
 fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<TextConfig<'a>> {
     use iced::font::{Family, Style as FontIcedStyle, Weight};
-    use iss_core::{FontFamily, FontStyle, FontWeight, IssColor, IssStyle, StyleOp};
+    use iss_core::schema::PropValue;
+    use iss_core::values::{
+        ColorExpr, FontFamilyEntrySpec, FontFamilyStackSpec, LengthExpr, LetterSpacingExpr,
+        LineHeightExpr, SizeExpr,
+    };
+    use iss_core::{FontStyle, FontWeight, IssColor, IssStyle, Rule};
 
-    let mut base = IssStyle::EMPTY;
+    let size_from_iss = |len: IssLength| -> SizeExpr<iss_core::storage::OwnedStorage> {
+        match len {
+            IssLength::Px(px) => SizeExpr::Length(LengthExpr::Px(px)),
+            IssLength::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
+            IssLength::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
+            IssLength::Auto => SizeExpr::Auto,
+            IssLength::MinContent => SizeExpr::MinContent,
+            IssLength::MaxContent => SizeExpr::MaxContent,
+            IssLength::FitContent => SizeExpr::FitContent,
+            IssLength::Ch(c) => SizeExpr::Ch(c),
+            IssLength::Fraction(n, d) => {
+                SizeExpr::Length(LengthExpr::Percent(f32::from(n) / f32::from(d.max(1)) * 100.0))
+            }
+            IssLength::CalcLinear(pct_q, px_q) => SizeExpr::Length(LengthExpr::Linear {
+                pct: f32::from(pct_q) * 0.01,
+                px: f32::from(px_q) * 0.125,
+            }),
+            IssLength::Screen => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Vw,
+                100.0,
+            )),
+            IssLength::Svw => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Svw,
+                100.0,
+            )),
+            IssLength::Lvw => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Lvw,
+                100.0,
+            )),
+            IssLength::Dvw => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Dvw,
+                100.0,
+            )),
+            IssLength::Svh => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Svh,
+                100.0,
+            )),
+            IssLength::Lvh => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Lvh,
+                100.0,
+            )),
+            IssLength::Dvh => SizeExpr::Length(LengthExpr::Viewport(
+                iss_core::values::ViewportUnit::Dvh,
+                100.0,
+            )),
+        }
+    };
+
+    let mut rules = Vec::new();
     if let Some(w) = cfg.style_width {
-        base.push_base_op(StyleOp::Width(w));
+        rules.push(Rule::base(PropValue::Width(size_from_iss(w))));
     }
     if let Some(h) = cfg.style_height {
-        base.push_base_op(StyleOp::Height(h));
+        rules.push(Rule::base(PropValue::Height(size_from_iss(h))));
     }
     if let Some(sz) = cfg.font_size {
-        base.push_base_op(StyleOp::FontSize {
-            px: sz,
-            paired_lh_idx: 0,
-        });
+        rules.push(Rule::base(PropValue::FontSize(LengthExpr::Px(sz))));
     }
     if let Some(lh) = cfg.line_height {
-        base.push_base_op(StyleOp::LineHeight(lh));
+        let expr = match lh {
+            iss_core::LineHeight::Relative(r) => LineHeightExpr::Relative(r),
+            iss_core::LineHeight::Absolute(px) => LineHeightExpr::Length(LengthExpr::Px(px)),
+        };
+        rules.push(Rule::base(PropValue::LineHeight(expr)));
     }
     if let Some(fam) = cfg.font_override.family {
-        match fam {
-            Family::SansSerif => base.push_base_op(StyleOp::FontFamily(FontFamily::Sans)),
-            Family::Serif => base.push_base_op(StyleOp::FontFamily(FontFamily::Serif)),
-            Family::Monospace => base.push_base_op(StyleOp::FontFamily(FontFamily::Mono)),
-            _ => {}
+        let entry = match fam {
+            Family::SansSerif => Some(FontFamilyEntrySpec::Sans),
+            Family::Serif => Some(FontFamilyEntrySpec::Serif),
+            Family::Monospace => Some(FontFamilyEntrySpec::Mono),
+            _ => None,
+        };
+        if let Some(e) = entry {
+            rules.push(Rule::base(PropValue::FontFamily(FontFamilyStackSpec(
+                std::sync::Arc::from([e]),
+            ))));
         }
     }
     if let Some(w) = cfg.font_override.weight {
@@ -872,48 +931,63 @@ fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<Tex
             Weight::ExtraBold => FontWeight::ExtraBold,
             Weight::Black => FontWeight::Black,
         };
-        base.push_base_op(StyleOp::FontWeight(fw));
+        rules.push(Rule::base(PropValue::FontWeight(fw)));
     }
     if let Some(st) = cfg.font_override.style {
         if st == FontIcedStyle::Italic {
-            base.push_base_op(StyleOp::FontStyle(FontStyle::Italic));
+            rules.push(Rule::base(PropValue::FontStyle(FontStyle::Italic)));
         }
     }
     if let Some(c) = cfg.color {
-        base.push_base_op(StyleOp::TextColor(IssColor::rgba(
-            (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )));
+        rules.push(Rule::base(PropValue::Color(ColorExpr::Solid(
+            IssColor::rgba(
+                (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+            ),
+        ))));
     }
     if cfg.text_align != TextAlign::Left {
-        base.push_base_op(StyleOp::TextAlign(cfg.text_align));
+        rules.push(Rule::base(PropValue::TextAlign(cfg.text_align)));
     }
     if cfg.white_space != WhiteSpace::Normal {
-        base.push_base_op(StyleOp::WhiteSpace(cfg.white_space));
+        rules.push(Rule::base(PropValue::WhiteSpace(cfg.white_space)));
     }
     if cfg.truncate {
-        base.push_base_op(StyleOp::Truncate);
+        rules.push(Rule::base(PropValue::OverflowX(iss_core::Overflow::Hidden)));
+        rules.push(Rule::base(PropValue::OverflowY(iss_core::Overflow::Hidden)));
+        rules.push(Rule::base(PropValue::TextOverflow(TextOverflow::Ellipsis)));
+        rules.push(Rule::base(PropValue::WhiteSpace(WhiteSpace::Nowrap)));
     }
     if cfg.decoration_line.has_any_line() {
-        base.push_base_op(StyleOp::TextDecorationLine(cfg.decoration_line));
+        rules.push(Rule::base(PropValue::TextDecorationLine(cfg.decoration_line)));
     }
     if let Some(dc) = cfg.decoration_color {
-        base.push_base_op(StyleOp::TextDecorationColor(dc));
+        let ce = match dc {
+            iss_core::DecorationColor::Color(c) => ColorExpr::Solid(c),
+            iss_core::DecorationColor::Current => ColorExpr::CurrentColor { alpha: None },
+            iss_core::DecorationColor::Inherit => ColorExpr::Inherit,
+        };
+        rules.push(Rule::base(PropValue::TextDecorationColor(ce)));
     }
     if cfg.decoration_style != TextDecorationStyle::Solid {
-        base.push_base_op(StyleOp::TextDecorationStyle(cfg.decoration_style));
+        rules.push(Rule::base(PropValue::TextDecorationStyle(cfg.decoration_style)));
     }
     if let Some(ls) = cfg.letter_spacing {
-        base.push_base_op(StyleOp::LetterSpacing(ls));
+        let le = match ls {
+            iss_core::LetterSpacing::Em(e) => LetterSpacingExpr::Length(LengthExpr::Em(e)),
+            iss_core::LetterSpacing::Px(px) => LetterSpacingExpr::Length(LengthExpr::Px(px)),
+        };
+        rules.push(Rule::base(PropValue::LetterSpacing(le)));
     }
     if (cfg.opacity - 1.0).abs() > 1e-4 {
-        base.push_base_op(StyleOp::Opacity(cfg.opacity));
+        rules.push(Rule::base(PropValue::Opacity(cfg.opacity)));
     }
     if cfg.sr_only {
-        base.push_base_op(StyleOp::SrOnly(true));
+        rules.push(Rule::base(PropValue::SrOnly(true)));
     }
+    let base = IssStyle::from_rules(rules);
 
     let is_empty = cfg.content.is_empty();
     let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env_with_theme(

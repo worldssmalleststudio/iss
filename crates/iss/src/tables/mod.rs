@@ -98,50 +98,102 @@ fn iced_color_to_iss(c: Color) -> iss_core::IssColor {
 
 impl CellStyleCfg {
     pub(super) fn to_base_style(self) -> iss_core::IssStyle {
-        let mut s = iss_core::IssStyle::EMPTY;
+        use iss_core::schema::PropValue;
+        use iss_core::values::{ColorExpr, LengthExpr, SizeExpr};
+        use iss_core::Rule;
+
+        let size_from_iss = |len: IssLength| -> SizeExpr<iss_core::storage::OwnedStorage> {
+            match len {
+                IssLength::Px(px) => SizeExpr::Length(LengthExpr::Px(px)),
+                IssLength::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
+                IssLength::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
+                IssLength::Auto => SizeExpr::Auto,
+                IssLength::MinContent => SizeExpr::MinContent,
+                IssLength::MaxContent => SizeExpr::MaxContent,
+                IssLength::FitContent => SizeExpr::FitContent,
+                IssLength::Ch(c) => SizeExpr::Ch(c),
+                IssLength::Fraction(n, d) => SizeExpr::Length(LengthExpr::Percent(
+                    f32::from(n) / f32::from(d.max(1)) * 100.0,
+                )),
+                IssLength::CalcLinear(pct_q, px_q) => SizeExpr::Length(LengthExpr::Linear {
+                    pct: f32::from(pct_q) * 0.01,
+                    px: f32::from(px_q) * 0.125,
+                }),
+                _ => SizeExpr::Auto,
+            }
+        };
+
+        let mut rules = Vec::new();
+        let pad_props = [
+            PropValue::PaddingTop,
+            PropValue::PaddingRight,
+            PropValue::PaddingBottom,
+            PropValue::PaddingLeft,
+        ];
         for (i, &p) in self.pad.iter().enumerate() {
             if p > 0.0 {
-                s.push_base_op(iss_core::StyleOp::Pad { mask: 1 << i, px: p });
+                rules.push(Rule::base(pad_props[i](LengthExpr::Px(p))));
             }
         }
         if let Some(bg) = self.bg {
-            s.push_base_op(iss_core::StyleOp::Bg(iced_color_to_iss(bg)));
+            rules.push(Rule::base(PropValue::BackgroundColor(ColorExpr::Solid(
+                iced_color_to_iss(bg),
+            ))));
         }
         if let Some(tc) = self.text_color {
-            s.push_base_op(iss_core::StyleOp::TextColor(iced_color_to_iss(tc)));
+            rules.push(Rule::base(PropValue::Color(ColorExpr::Solid(
+                iced_color_to_iss(tc),
+            ))));
         }
+        let bw_props = [
+            PropValue::BorderTopWidth,
+            PropValue::BorderRightWidth,
+            PropValue::BorderBottomWidth,
+            PropValue::BorderLeftWidth,
+        ];
         for (i, &bw) in self.border_widths.iter().enumerate() {
             if bw > 0.0 {
-                s.push_base_op(iss_core::StyleOp::BorderWidth { mask: 1 << i, px: bw });
+                rules.push(Rule::base(bw_props[i](LengthExpr::Px(bw))));
             }
         }
+        let bc_props = [
+            PropValue::BorderTopColor,
+            PropValue::BorderRightColor,
+            PropValue::BorderBottomColor,
+            PropValue::BorderLeftColor,
+        ];
         for (i, &bc) in self.border_colors.iter().enumerate() {
             if bc.a > 0.0 {
-                s.push_base_op(iss_core::StyleOp::BorderSideColor {
-                    mask: 1 << i,
-                    color: iced_color_to_iss(bc),
-                });
+                rules.push(Rule::base(bc_props[i](ColorExpr::Solid(
+                    iced_color_to_iss(bc),
+                ))));
             }
         }
         if self.border_style != BorderStyle::Solid {
-            s.push_base_op(iss_core::StyleOp::BorderStyle(self.border_style));
+            rules.push(Rule::base(PropValue::BorderStyle(self.border_style)));
         }
+        let rad_props = [
+            PropValue::BorderTopLeftRadius,
+            PropValue::BorderTopRightRadius,
+            PropValue::BorderBottomRightRadius,
+            PropValue::BorderBottomLeftRadius,
+        ];
         for (i, r) in self.border_radius.as_authored_raw().into_iter().enumerate() {
             if r != 0.0 {
-                s.push_base_op(iss_core::StyleOp::BorderRadius { mask: 1 << i, px: r });
+                rules.push(Rule::base(rad_props[i](LengthExpr::Px(r))));
             }
         }
         if let Some(ta) = self.text_align {
-            s.push_base_op(iss_core::StyleOp::TextAlign(ta));
+            rules.push(Rule::base(PropValue::TextAlign(ta)));
         }
-        s.push_base_op(iss_core::StyleOp::VerticalAlign(self.vertical_align));
+        rules.push(Rule::base(PropValue::VerticalAlign(self.vertical_align)));
         if let Some(w) = self.width {
-            s.push_base_op(iss_core::StyleOp::Width(w));
+            rules.push(Rule::base(PropValue::Width(size_from_iss(w))));
         }
         if let Some(h) = self.height {
-            s.push_base_op(iss_core::StyleOp::Height(h));
+            rules.push(Rule::base(PropValue::Height(size_from_iss(h))));
         }
-        s
+        iss_core::IssStyle::from_rules(rules)
     }
 }
 
@@ -898,22 +950,23 @@ where
         || style.margin_auto_mask() != 0
         || style.is_sr_only()
         || style.opacity().is_some_and(|o| o < 0.999)
-        || style.cold_transforms().is_some_and(|tr| tr.needs_container_transforms());
+        || style.features().contains(iss_core::FeatureFlags::HAS_TRANSFORMS);
     if has_outer_box {
-        // Wrap table with outer margin/transform/opacity/sr-only container while keeping table inner props cleanly on `IssTable`.
-        let mut outer = iss_core::IssStyle::EMPTY;
-        outer.hot.margin = style.hot().margin;
-        outer.hot.flags.set_margin_auto_mask(style.margin_auto_mask());
-        outer.hot.opacity = style.hot().opacity;
-        if style.is_sr_only() {
-            outer.cold.make_mut_motion().set_sr_only(Some(true));
-        }
-        if let Some(tr) = style.cold_transforms() {
-            if tr.needs_container_transforms() {
-                *outer.cold.make_mut_transforms() = *tr;
-            }
-        }
-        outer.recompute_features();
+        use iss_core::schema::{PropBitSet, PropId};
+        let mut keep = PropBitSet::EMPTY;
+        keep.insert(PropId::MarginTop);
+        keep.insert(PropId::MarginRight);
+        keep.insert(PropId::MarginBottom);
+        keep.insert(PropId::MarginLeft);
+        keep.insert(PropId::Opacity);
+        keep.insert(PropId::SrOnly);
+        keep.insert(PropId::Transform);
+        keep.insert(PropId::TransformOrigin);
+        keep.insert(PropId::Perspective);
+        keep.insert(PropId::PerspectiveOrigin);
+        keep.insert(PropId::TransformStyle);
+        keep.insert(PropId::BackfaceVisibility);
+        let outer = style.keep_props(keep);
         crate::box_tw(table, outer)
     } else {
         table

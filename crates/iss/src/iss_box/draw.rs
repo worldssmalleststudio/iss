@@ -12,9 +12,7 @@ use iced::widget::image as widget_image;
 use iced::{mouse, Color, Point, Rectangle, Shadow};
 
 use iss_core::values::{CompositorHint, FilterChain, ResolvedClipGeometry};
-use iss_core::{
-    BorderStyle, ColdEffects, ColdTransforms, MixBlendMode, ResolvedCorners,
-};
+use iss_core::{BorderStyle, MixBlendMode, ResolvedCorners};
 
 use crate::decorators::{
     clamp_radii_to_clip_stack, has_active_rounded_clip, ChildClampRadiusGuard,
@@ -897,9 +895,9 @@ where
             }
         });
 
-        let tr_opt = cfg.cold_transforms.as_ref();
+        let eff_opt = cfg.effects();
         let zoom_opt = cfg.active_zoom();
-        let has_transform = tr_opt.is_some_and(ColdTransforms::has_active_transform);
+        let has_transform = eff_opt.is_some_and(|e| !e.transforms.is_empty());
         let eff_bounds = match zoom_opt {
             Some(z) => Rectangle {
                 x: bounds.x,
@@ -923,25 +921,22 @@ where
             && eff_opacity_top < 0.999
             && zoom_opt.is_none()
             && crate::gpu::is_wgpu_renderer(renderer)
-            && cfg
-                .cold_effects
-                .as_ref()
-                .and_then(ColdEffects::mix_blend_mode)
+            && eff_opt
+                .map(|e| e.mix_blend_mode)
                 .is_none_or(|m| m == MixBlendMode::Normal)
             && !cfg.has_active_mask()
             && !cfg.has_active_clip_path()
             && cfg.filter_chain.is_empty()
             && cfg.backdrop_filter_chain.is_empty()
-            && tr_opt.is_some_and(|tr| {
-                crate::transforms::pure_2d_translation(tr, cfg.transform_arbitrary(), eff_bounds)
-                    .is_none()
+            && eff_opt.is_some_and(|e| {
+                crate::transforms::pure_2d_translation(e, eff_bounds).is_none()
             });
         #[cfg(not(feature = "wgpu"))]
         let fold_opacity_in_transform = false;
 
         let draw_with_zoom_and_effects = |r: &mut Renderer, vp: &Rectangle, opacity_folded: bool| {
-            let _persp_guard = tr_opt
-                .and_then(|tr| crate::transforms::perspective_ctx_for_container(tr, eff_bounds))
+            let _persp_guard = eff_opt
+                .and_then(|e| crate::transforms::perspective_ctx_for_container(e, eff_bounds))
                 .map(|ctx| crate::transforms::PerspectiveGuard::push(Some(ctx)));
 
             if let Some(z) = zoom_opt {
@@ -997,7 +992,7 @@ where
         };
 
         if has_transform {
-            let tr = tr_opt.expect("checked");
+            let eff = eff_opt.expect("checked");
             #[cfg(feature = "wgpu")]
             let _cache_guard = crate::gpu::is_wgpu_renderer(renderer).then(|| {
                 crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
@@ -1024,8 +1019,7 @@ where
             if crate::transforms::draw_subtree_with_transform(
                 renderer,
                 eff_bounds,
-                tr,
-                cfg.transform_arbitrary(),
+                eff,
                 viewport,
                 transform_op,
                 capture_pad,
@@ -1054,9 +1048,8 @@ where
         opacity_folded: bool,
     ) {
         let mix_blend = cfg
-            .cold_effects
-            .as_ref()
-            .and_then(ColdEffects::mix_blend_mode)
+            .effects()
+            .map(|e| e.mix_blend_mode)
             .filter(|&m| m != MixBlendMode::Normal);
 
         if let Some(mode) = mix_blend {
@@ -1154,27 +1147,7 @@ where
         let flushed_backdrop = false;
 
         if has_element_filter {
-            let current_color = cfg.text_color.unwrap_or(style.text_color);
-            let live_chain;
-            let active_chain = if cfg
-                .cold_filters
-                .as_ref()
-                .is_some_and(|f| {
-                    matches!(
-                        f.drop_shadow_color(),
-                        Some(iss_core::ShadowColor::Current | iss_core::ShadowColor::Inherit)
-                    )
-                })
-            {
-                live_chain = crate::filters::filter_chain_from_cold_filters(
-                    cfg.cold_filters.as_ref().expect("checked"),
-                    false,
-                    current_color,
-                );
-                &live_chain
-            } else {
-                &cfg.filter_chain
-            };
+            let active_chain = &cfg.filter_chain;
             #[cfg(feature = "wgpu")]
             let _cache_guard = crate::gpu::is_wgpu_renderer(renderer).then(|| {
                 crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
@@ -1192,14 +1165,8 @@ where
                     3,
                 ))
             });
-            let extra_outer_pad = crate::effects::decorations_outer_bleed_pad(
-                cfg.shadow_preset,
-                cfg.shadow,
-                cfg.ring_width,
-                cfg.ring_inset,
-                cfg.outline,
-                cfg.cold_effects.as_ref(),
-            );
+            let extra_outer_pad =
+                crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow);
             if crate::filters::draw_subtree_with_filters_with_pad(
                 renderer,
                 bounds,
@@ -1207,8 +1174,7 @@ where
                 eff_border_radius,
                 cfg.user_pad,
                 eff_opacity,
-                cfg.cold_effects.as_ref(),
-                cfg.custom_mask_specs(),
+                cfg.effects().map(|e| &e.mask),
                 clip_arg,
                 active_chain,
                 viewport,
@@ -1251,14 +1217,8 @@ where
                     4,
                 ))
             });
-            let extra_outer_pad = crate::effects::decorations_outer_bleed_pad(
-                cfg.shadow_preset,
-                cfg.shadow,
-                cfg.ring_width,
-                cfg.ring_inset,
-                cfg.outline,
-                cfg.cold_effects.as_ref(),
-            );
+            let extra_outer_pad =
+                crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow);
             if crate::effects::draw_subtree_with_opacity_and_mask_with_pad(
                 renderer,
                 bounds,
@@ -1266,8 +1226,7 @@ where
                 eff_border_radius,
                 cfg.user_pad,
                 eff_opacity,
-                cfg.cold_effects.as_ref(),
-                cfg.custom_mask_specs(),
+                cfg.effects().map(|e| &e.mask),
                 clip_arg,
                 viewport,
                 extra_outer_pad,
@@ -1611,16 +1570,8 @@ where
         let inner_radius = eff_radius.inset_edges(bt, br, bb, bl);
 
         // Per W3C Forced Colors Mode Level 1, `box-shadow` is forced to `none` unless opted out.
-        let eff_shadow_preset = if forced_pal.is_some() {
-            None
-        } else {
-            cfg.shadow_preset
-        };
         let custom_outer = forced_pal.is_none()
-            && crate::effects::needs_custom_outer_shadow(
-                eff_shadow_preset,
-                cfg.cold_effects.as_ref(),
-            );
+            && crate::effects::needs_custom_outer_shadow(&cfg.computed.surface.box_shadows);
         let quad_shadow = if forced_pal.is_some() || custom_outer {
             Shadow::default()
         } else {
@@ -1638,12 +1589,7 @@ where
             (Some(pal), Some(c)) if c.a > 0.001 => {
                 Some(scale_color_alpha(pal.canvas, fallback_opacity))
             }
-            (Some(pal), None)
-                if cfg
-                    .cold_bg
-                    .as_ref()
-                    .is_some_and(iss_core::ColdBackground::has_gradient) =>
-            {
+            (Some(pal), None) if !cfg.computed.surface.background_layers.is_empty() => {
                 Some(scale_color_alpha(pal.canvas, fallback_opacity))
             }
             (_, c) => c,
@@ -1663,13 +1609,6 @@ where
                 }
             }
         }
-        let bg_blend = if forced_pal.is_some() {
-            None
-        } else {
-            cfg.cold_effects
-                .as_ref()
-                .and_then(ColdEffects::bg_blend_mode)
-        };
 
         let eff_ring_width = cfg.ring_width;
         let eff_ring_color = if let Some(pal) = forced_pal {
@@ -1683,16 +1622,10 @@ where
         let inset_layers = if forced_pal.is_some() {
             Vec::new()
         } else {
-            cfg.cold_effects
-                .as_ref()
-                .map(|ef| {
-                    crate::effects::resolve_inset_shadow_layers(
-                        ef,
-                        resolved_text_color,
-                        fallback_opacity,
-                    )
-                })
-                .unwrap_or_default()
+            crate::effects::resolve_inset_shadow_layers(
+                &cfg.computed.surface.box_shadows,
+                fallback_opacity,
+            )
         };
         let effective_inset_ring_color = if let Some(pal) = forced_pal {
             pal.highlight
@@ -1703,8 +1636,8 @@ where
             || (cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
             || (cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0);
 
-        let has_custom_bg = forced_pal.is_none()
-            && (cfg.cold_bg.is_some() || cfg.bg_arbitrary_image().is_some());
+        let has_custom_bg =
+            forced_pal.is_none() && !cfg.computed.surface.background_layers.is_empty();
         let has_bg_or_inset = has_custom_bg || has_inset_ring_or_shadow;
         let uniform_solid_border =
             Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors);
@@ -1842,7 +1775,7 @@ where
             //   4. clip -> 5. children
             //   6. border & 7. outline
             //   8. resize grip ticks
-            if custom_outer && eff_shadow_preset.is_some() {
+            if custom_outer {
                 builder.draw_box_shadow(BoxShadowPaintOp::OuterSlot(SLOT_OUTER_SHADOW));
             }
 
@@ -2100,18 +2033,34 @@ where
             let plan = builder.finish();
             crate::backend::execute_plan(renderer, &plan, ctx, |slot, r| match slot {
                 SLOT_OUTER_SHADOW => {
-                    if let Some(preset) = eff_shadow_preset {
-                        let layers = crate::effects::resolve_outer_shadow_layers(
-                            preset,
-                            cfg.cold_effects.as_ref(),
-                            resolved_text_color,
-                            fallback_opacity,
-                        );
-                        crate::effects::draw_outer_shadows(r, bounds, eff_radius, &layers);
-                    }
+                    let layers = crate::effects::resolve_outer_shadow_layers(
+                        &cfg.computed.surface.box_shadows,
+                        fallback_opacity,
+                    );
+                    crate::effects::draw_outer_shadows(r, bounds, eff_radius, &layers);
                 }
                 SLOT_CUSTOM_BG => {
                     let own_scroll = crate::snap_scroll::find_child_scroll_context(tree);
+                    let dynamic_bg_layers;
+                    let bg_layers = if let Some(ref src) = cfg.bg_current_color_source {
+                        let mut parent = iss_core::InheritedEnv::default();
+                        let cur_iss = iss_core::IssColor::rgba(
+                            (resolved_text_color.r * 255.0).round().clamp(0.0, 255.0) as u8,
+                            (resolved_text_color.g * 255.0).round().clamp(0.0, 255.0) as u8,
+                            (resolved_text_color.b * 255.0).round().clamp(0.0, 255.0) as u8,
+                            (resolved_text_color.a * 255.0).round().clamp(0.0, 255.0) as u8,
+                        );
+                        let mut text = (*parent.text).clone();
+                        text.color = cur_iss;
+                        parent.text = std::sync::Arc::new(text);
+                        dynamic_bg_layers = src
+                            .compute(&parent, &iss_core::EvalEnv::default())
+                            .surface
+                            .background_layers;
+                        &dynamic_bg_layers
+                    } else {
+                        &cfg.computed.surface.background_layers
+                    };
                     crate::backgrounds::draw_background(
                         r,
                         bounds,
@@ -2121,11 +2070,8 @@ where
                         cfg.user_pad,
                         eff_radius,
                         bg_color,
-                        resolved_text_color,
                         quad_shadow,
-                        cfg.cold_bg.as_ref(),
-                        cfg.bg_arbitrary_image(),
-                        bg_blend,
+                        bg_layers,
                         fallback_opacity,
                     );
                 }

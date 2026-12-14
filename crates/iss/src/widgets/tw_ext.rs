@@ -113,8 +113,7 @@ pub(super) fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeS
         || style.user_select().is_some()
         || !style.touch_action().is_empty()
         || style.will_change().is_some()
-        || style.will_change_custom().is_some()
-        || style.custom_vars().is_some()
+        || style.has_scoped_tokens()
         || style.forced_color_adjust().is_some()
         || crate::selector_ctx::is_current_forced_colors()
         || style.resize().is_some_and(|r| r != Resize::None)
@@ -147,95 +146,7 @@ pub(super) fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeS
     {
         return true;
     }
-    const COND_OUTER_FEATURES: FeatureFlags = FeatureFlags::HAS_TRANSFORMS
-        .union(FeatureFlags::HAS_FILTERS)
-        .union(FeatureFlags::HAS_MARGIN)
-        .union(FeatureFlags::HAS_RING);
-    for d in style.decls() {
-        if d.is_conditional()
-            && d.theme_idx == 0
-            && ((d.op.implied_features().0 & COND_OUTER_FEATURES.0) != 0
-                || matches!(
-                    d.op,
-                    StyleOp::Cursor(_)
-                        | StyleOp::PointerEvents(_)
-                        | StyleOp::OutlineWidth(_)
-                        | StyleOp::OutlineColor(_)
-                        | StyleOp::OutlineStyle(_)
-                        | StyleOp::OutlineOffset(_)
-                        | StyleOp::SrOnly(_)
-                        | StyleOp::Display(Display::Contents)
-                ))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns `true` if `op` is a control-surface property already owned by a native Iced widget
-/// (`Button`, `TextInput`, `Checkbox`) and therefore must be stripped from its outer wrapper
-/// (across base, `variants`, and `extended_variants`) so the outer box never paints a duplicate
-/// or square surface behind the rounded native control on state transitions.
-#[inline]
-fn is_control_surface_op(op: &StyleOp, strip_pad: bool, strip_border: bool) -> bool {
-    match op {
-        StyleOp::Bg(_)
-        | StyleOp::BgColorKeyword(_)
-        | StyleOp::Shadow(_)
-        | StyleOp::ShadowColor(_)
-        | StyleOp::ShadowAlpha(_)
-        | StyleOp::ShadowCustom(_)
-        | StyleOp::Opacity(_)
-        | StyleOp::Width(_)
-        | StyleOp::Height(_)
-        | StyleOp::InlineSize(_)
-        | StyleOp::BlockSize(_)
-        | StyleOp::TextColor(_)
-        | StyleOp::TextColorKeyword(_)
-        | StyleOp::AccentColor(_)
-        | StyleOp::CaretColor(_) => true,
-        StyleOp::BorderColor(_)
-        | StyleOp::BorderSideColor { .. }
-        | StyleOp::BorderSideColorLogical { .. }
-        | StyleOp::BorderSideColorKeyword { .. }
-        | StyleOp::BorderSideColorKeywordLogical { .. }
-        | StyleOp::BorderColorKeyword(_)
-        | StyleOp::BorderWidth { .. }
-        | StyleOp::BorderWidthLogical { .. }
-        | StyleOp::BorderStyle(_) => strip_border,
-        StyleOp::Pad { .. } | StyleOp::PadLogical { .. } => strip_pad,
-        _ => false,
-    }
-}
-
-/// Returns `true` if a theme-variable binding targets a control-surface property owned by the
-/// native widget rather than the outer wrapper.
-#[inline]
-fn is_control_surface_theme_target(
-    target: ThemeVarTarget,
-    strip_pad: bool,
-    strip_border: bool,
-) -> bool {
-    match target {
-        ThemeVarTarget::Bg
-        | ThemeVarTarget::TextColor
-        | ThemeVarTarget::ShadowColor
-        | ThemeVarTarget::BoxShadow
-        | ThemeVarTarget::Width
-        | ThemeVarTarget::Height
-        | ThemeVarTarget::InlineSize
-        | ThemeVarTarget::BlockSize
-        | ThemeVarTarget::AccentColor
-        | ThemeVarTarget::CaretColor => true,
-        ThemeVarTarget::BorderColor
-        | ThemeVarTarget::BorderSideColor
-        | ThemeVarTarget::BorderSideColorLogical
-        | ThemeVarTarget::BorderWidth
-        | ThemeVarTarget::BorderWidthLogical => strip_border,
-        ThemeVarTarget::Pad | ThemeVarTarget::PadLogical => strip_pad,
-        _ => false,
-    }
+    style.has_conditional_control_outer_rule()
 }
 
 /// Builds an outer-only `IssStyle` stripping base AND conditional/variant surface properties
@@ -245,50 +156,43 @@ fn is_control_surface_theme_target(
 /// outlines, and clips follow the control's rounded corners without painting a ghost surface.
 #[cfg(test)]
 pub(crate) fn strip_control_surface_for_outer(style: &StyleRef<'_>, keep_pad: bool) -> IssStyle {
-    strip_control_surface_for_outer_with_opts(style, keep_pad, false)
+    strip_control_surface_for_outer_with_opts(style, keep_pad, false, false, false)
 }
 
 fn strip_control_surface_for_outer_with_opts(
     style: &StyleRef<'_>,
     keep_pad: bool,
     keep_border: bool,
+    keep_width: bool,
+    keep_height: bool,
 ) -> IssStyle {
+    use iss_core::schema::PropId;
     let strip_pad = !keep_pad;
     let strip_border = !keep_border;
-    let mut outer = style.clone().into_owned();
-    if strip_pad {
-        outer.hot.pad = [OptF32::NONE; 4];
-    }
-    if strip_border {
-        outer.hot.border_width = [OptF32::NONE; 4];
-        outer.hot.flags.set_has_border_color(false);
-    }
-    // Preserve `outer.hot.border_radius` so outer `outline-*`, `ring-*`, `backdrop-blur-*`,
-    // and rounded clipping match the native control's rounded corners.
-    outer.hot.flags.set_has_bg(false);
-    outer.hot.flags.set_shadow(None);
-    outer.hot.opacity = OptF32::NONE;
-    outer.hot.width = None;
-    outer.hot.height = None;
-    if outer.cold.bg_ref().is_some() {
-        outer.cold.make_mut_bg().color_keyword = None;
-    }
-    if strip_border && outer.cold.border_ref().is_some() {
-        let bo = outer.cold.make_mut_border();
-        bo.side_color_meta = 0;
-        bo.border_color_keyword = None;
-        bo.border_style = None;
-    }
-    if outer.cold.effects_ref().is_some() {
-        let ef = outer.cold.make_mut_effects();
-        ef.outer_shadow_custom = CompactShadow::ZERO;
-    }
-    outer.decls.retain_ops(
-        |op| !is_control_surface_op(op, strip_pad, strip_border),
-        |b| !is_control_surface_theme_target(b.target, strip_pad, strip_border),
-    );
-    outer.recompute_features();
-    outer
+    style.without_props_where(|prop| match prop {
+        PropId::BackgroundColor
+        | PropId::BoxShadow
+        | PropId::Opacity
+        | PropId::Color
+        | PropId::AccentColor
+        | PropId::CaretColor => true,
+        PropId::Width => !keep_width,
+        PropId::Height => !keep_height,
+        PropId::BorderTopColor
+        | PropId::BorderRightColor
+        | PropId::BorderBottomColor
+        | PropId::BorderLeftColor
+        | PropId::BorderTopWidth
+        | PropId::BorderRightWidth
+        | PropId::BorderBottomWidth
+        | PropId::BorderLeftWidth
+        | PropId::BorderStyle => strip_border,
+        PropId::PaddingTop
+        | PropId::PaddingRight
+        | PropId::PaddingBottom
+        | PropId::PaddingLeft => strip_pad,
+        _ => false,
+    })
 }
 
 /// Returns `true` if `Text` styling also includes container/box properties requiring an outer box.
@@ -303,8 +207,7 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
         || style.user_select().is_some()
         || !style.touch_action().is_empty()
         || style.will_change().is_some()
-        || style.will_change_custom().is_some()
-        || style.custom_vars().is_some()
+        || style.has_scoped_tokens()
         || style.forced_color_adjust().is_some()
         || crate::selector_ctx::is_current_forced_colors()
         || style.resize().is_some_and(|r| r != Resize::None)
@@ -366,30 +269,14 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    let mut outer = strip_control_surface_for_outer_with_opts(style, keep_pad, keep_border);
-    if style.box_sizing() != Some(BoxSizing::Content) && (keep_width || keep_height) {
-        if keep_width {
-            if let Some(w) = style.effective_width() {
-                outer.hot.width = Some(w);
-                if !outer.decls.is_empty() {
-                    outer
-                        .decls
-                        .push_op(VariantKey::BASE, SelectorChain::EMPTY, StyleOp::Width(w), None);
-                }
-            }
-        }
-        if keep_height {
-            if let Some(h) = style.effective_height() {
-                outer.hot.height = Some(h);
-                if !outer.decls.is_empty() {
-                    outer
-                        .decls
-                        .push_op(VariantKey::BASE, SelectorChain::EMPTY, StyleOp::Height(h), None);
-                }
-            }
-        }
-        outer.recompute_features();
-    }
+    let allow_size = style.box_sizing() != Some(BoxSizing::Content);
+    let outer = strip_control_surface_for_outer_with_opts(
+        style,
+        keep_pad,
+        keep_border,
+        allow_size && keep_width,
+        allow_size && keep_height,
+    );
     wrap_in_styled_container_with_state(
         inner,
         &outer.as_style_ref(),
@@ -441,8 +328,8 @@ fn hash_style_quick(style: &StyleRef<'_>, state: &IssNodeState) -> u64 {
     if let Some(op) = style.opacity() {
         mix(&mut h, u64::from(op.to_bits()));
     }
-    mix(&mut h, style.decls().len() as u64);
-    mix(&mut h, style.chains().len() as u64);
+    mix(&mut h, style.rule_count() as u64);
+    mix(&mut h, u64::from(style.has_selector_chains()));
     mix(
         &mut h,
         u64::from(style.has_unresolved_dark())
@@ -791,29 +678,7 @@ fn button_has_dynamic_padding(style: &StyleRef<'_>, state: &IssNodeState) -> boo
     {
         return false;
     }
-    let themes = style.theme_vars();
-    style.decls().iter().any(|d| {
-        if d.theme_idx != 0 {
-            themes.get((d.theme_idx - 1) as usize).is_some_and(|p| {
-                matches!(
-                    p.target,
-                    ThemeVarTarget::Pad
-                        | ThemeVarTarget::PadLogical
-                        | ThemeVarTarget::BorderWidth
-                        | ThemeVarTarget::BorderWidthLogical
-                )
-            })
-        } else {
-            d.is_conditional()
-                && matches!(
-                    d.op,
-                    StyleOp::Pad { .. }
-                        | StyleOp::PadLogical { .. }
-                        | StyleOp::BorderWidth { .. }
-                        | StyleOp::BorderWidthLogical { .. }
-                )
-        }
-    })
+    style.has_conditional_padding_or_border_rule()
 }
 
 #[inline]
@@ -897,7 +762,7 @@ where
         && !style.rtl_flipped()
     {
         let rtl_ctx = iss_core::EvalCtx {
-            direction: Some(iss_core::IssDirection::Rtl),
+            direction: iss_core::IssDirection::Rtl,
             ..iss_core::EvalCtx::default()
         };
         let rtl_resolved = iss_core::evaluate(style, &rtl_ctx);
@@ -1004,11 +869,10 @@ where
         let dark_style = style.clone().resolve_dark(true);
         let light_snap = InteractiveSnapshot::from_style_for_button(&light_style);
         let dark_snap = InteractiveSnapshot::from_style_for_button(&dark_style);
-        let styled = if let StyleRef::Static(compiled) = style {
-            let compiled = *compiled;
+        let styled = if let Some(compiled) = style.as_static() {
             btn.style(move |_theme: &Theme, status| {
                 if crate::selector_ctx::has_active_inherited_ops() {
-                    let owned = compiled.to_style();
+                    let owned = StyleSpec::Static(compiled);
                     return eval_button_style_in_scope(
                         &owned,
                         &IssNodeState::NONE,
@@ -1056,11 +920,10 @@ where
         let rtl_ctx =
             iss_core::SelectorEvalContext::new().with_direction(iss_core::IssDirection::Rtl);
         let rtl_snap = InteractiveSnapshot::from_style_with_ctx_for_button(style, &rtl_ctx);
-        let styled = if let StyleRef::Static(compiled) = style {
-            let compiled = *compiled;
+        let styled = if let Some(compiled) = style.as_static() {
             btn.style(move |_theme: &Theme, status| {
                 if crate::selector_ctx::has_active_inherited_ops() {
-                    let owned = compiled.to_style();
+                    let owned = StyleSpec::Static(compiled);
                     return eval_button_style_in_scope(
                         &owned,
                         &IssNodeState::NONE,
@@ -1097,11 +960,10 @@ where
         return finish_styled_button(styled, style, state, false);
     }
     let snap = InteractiveSnapshot::from_style_for_button(style);
-    let styled = if let StyleRef::Static(compiled) = style {
-        let compiled = *compiled;
+    let styled = if let Some(compiled) = style.as_static() {
         btn.style(move |_theme: &Theme, status| {
             if crate::selector_ctx::has_active_inherited_ops() {
-                let owned = compiled.to_style();
+                let owned = StyleSpec::Static(compiled);
                 return eval_button_style_in_scope(
                     &owned,
                     &IssNodeState::NONE,
@@ -1332,18 +1194,7 @@ where
     if let Some(font) = resolve_iced_font(style) {
         t = t.font(font);
     }
-    let themes = style.theme_vars();
-    let has_dynamic_text_color = style.decls().iter().any(|d| {
-        if d.theme_idx != 0 {
-            return themes
-                .get((d.theme_idx - 1) as usize)
-                .is_some_and(|p| p.target == iss_core::ThemeVarTarget::TextColor);
-        }
-        matches!(d.op, StyleOp::TextColor(_) | StyleOp::TextColorKeyword(_))
-            && ((style.has_selector_features() && d.chain_idx != 0)
-                || (style.has_unresolved_dark() && d.key.has_dark())
-                || (style.has_state_variants() && (d.key.0 & VariantKey::STATE_MASK) != 0))
-    });
+    let has_dynamic_text_color = style.has_dynamic_text_color_rule();
     let fca = style.forced_color_adjust();
     let static_col = style.resolved_text_color(None).map(to_iced_color);
     if !has_dynamic_text_color && (static_col.is_some() || fca.is_some()) {
@@ -1789,7 +1640,7 @@ where
         if has_unflipped_logical || needs_dyn_pad || wants_field_sizing_content {
             let ltr_pad = compute_input_padding_inner(style, has_per_side_border);
             let rtl_ctx = iss_core::EvalCtx {
-                direction: Some(iss_core::IssDirection::Rtl),
+                direction: iss_core::IssDirection::Rtl,
                 ..iss_core::EvalCtx::default()
             };
             let rtl_pad = compute_input_padding_inner(
@@ -1957,7 +1808,7 @@ where
         && !super::style_has_active_animation(style)
         && style.display() != Some(Display::Contents)
         && !super::container::style_needs_iss_box_g7(style)
-        && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
+        && !super::container::style_needs_custom_outer_shadow(style)
     {
         return apply_native_container_fast(
             c,
@@ -2462,14 +2313,14 @@ impl SliderStaticSnap {
         );
         let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
         let accent = scale_a(resolve_control_accent(er, default_accent));
-        let explicit_bg = er.resolved_bg(None).map(to_iced_color);
+        let explicit_bg = er.resolved_bg(None).map(|c| scale_a(to_iced_color(c)));
         let track_bg_light =
             explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0xd4d4d8))));
         let track_bg_dark =
             explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0x3f3f46))));
         let border_col = er
             .resolved_border_color(None)
-            .map(to_iced_color)
+            .map(|c| scale_a(to_iced_color(c)))
             .unwrap_or(accent);
         let bw = er.uniform_border_width().unwrap_or(1.0);
         let rad = if er.has_border_radius() {
@@ -2611,14 +2462,14 @@ impl ProgressBarStaticSnap {
                 .map(to_iced_color)
                 .unwrap_or(default_accent),
         ));
-        let explicit_bg = er.resolved_bg(None).map(to_iced_color);
+        let explicit_bg = er.resolved_bg(None).map(|c| scale_a(to_iced_color(c)));
         let bg_light =
             explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0xe4e4e7))));
         let bg_dark =
             explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0x27272a))));
         let bcol = er
             .resolved_border_color(None)
-            .map(to_iced_color)
+            .map(|c| scale_a(to_iced_color(c)))
             .unwrap_or(Color::TRANSPARENT);
         let bw = er.uniform_border_width().unwrap_or(0.0);
         let rad = if er.has_border_radius() {
@@ -2901,11 +2752,10 @@ where
 
         if is_static_control_style(&style, &state) {
             let snap = SliderStaticSnap::from_style(&style);
-            if let StyleRef::Static(compiled) = &style {
-                let compiled = *compiled;
+            if let Some(compiled) = style.as_static() {
                 self = self.style(move |_theme: &Theme, status| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = compiled.to_style();
+                        let owned = StyleSpec::Static(compiled);
                         return eval_slider_style(&owned, &IssNodeState::NONE, status);
                     }
                     snap.to_style(status)
@@ -2969,11 +2819,10 @@ where
 
         if is_static_control_style(&style, &state) {
             let snap = ProgressBarStaticSnap::from_style(&style);
-            if let StyleRef::Static(compiled) = &style {
-                let compiled = *compiled;
+            if let Some(compiled) = style.as_static() {
                 self = self.style(move |_theme: &Theme| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = compiled.to_style();
+                        let owned = StyleSpec::Static(compiled);
                         return eval_progress_bar_style(&owned, &IssNodeState::NONE);
                     }
                     snap.to_style()
@@ -3043,11 +2892,10 @@ where
 
         if is_static_control_style(&style, &state) {
             let snap = TogglerStaticSnap::from_style(&style);
-            if let StyleRef::Static(compiled) = &style {
-                let compiled = *compiled;
+            if let Some(compiled) = style.as_static() {
                 self = self.style(move |_theme: &Theme, status| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = compiled.to_style();
+                        let owned = StyleSpec::Static(compiled);
                         return eval_toggler_style(&owned, &IssNodeState::NONE, status);
                     }
                     snap.to_style(status)

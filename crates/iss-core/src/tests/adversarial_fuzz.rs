@@ -37,6 +37,7 @@ impl XorShift64 {
 
 fn assert_resolved_finite(input: &str, resolved: &crate::ResolvedStyle) {
     let r = resolved.as_style_ref();
+    let computed = resolved.compute_default();
     for v in resolved.resolved_padding() {
         assert!(v.is_finite(), "non-finite padding {v} for input: {input:?}");
     }
@@ -52,31 +53,18 @@ fn assert_resolved_finite(input: &str, resolved: &crate::ResolvedStyle) {
     for v in resolved.authored_border_radius().resolve_px_only().to_array() {
         assert!(v.is_finite(), "non-finite px border radius {v} for input: {input:?}");
     }
-    let opt_f32s: [(&str, Option<f32>); 24] = [
+    let opt_f32s: [(&str, Option<f32>); 11] = [
         ("gap_x", r.gap_x()),
         ("gap_y", r.gap_y()),
         ("space_x", r.space_x()),
         ("space_y", r.space_y()),
         ("flex_grow", r.flex_grow()),
         ("flex_shrink", r.flex_shrink()),
-        ("font_size", resolved.hot.font_size.get()),
-        ("line_height", resolved.hot.line_height.get()),
-        ("opacity", resolved.hot.opacity.get()),
-        ("filter_blur", r.filter_blur()),
-        ("filter_brightness", r.filter_brightness()),
-        ("filter_contrast", r.filter_contrast()),
-        ("filter_hue_rotate", r.filter_hue_rotate()),
-        ("filter_saturate", r.filter_saturate()),
-        ("backdrop_blur", r.backdrop_blur()),
-        ("backdrop_brightness", r.backdrop_brightness()),
-        ("backdrop_contrast", r.backdrop_contrast()),
-        ("backdrop_hue_rotate", r.backdrop_hue_rotate()),
-        ("backdrop_saturate", r.backdrop_saturate()),
-        ("rotate", r.rotate()),
-        ("scale_x", r.scale_x()),
-        ("scale_y", r.scale_y()),
-        ("skew_x", r.skew_x()),
-        ("zoom", r.zoom()),
+        ("font_size", Some(computed.text.env.font_size_px)),
+        ("opacity", computed.effects.as_ref().map(|e| e.opacity)),
+        ("zoom", Some(computed.layout.zoom)),
+        ("letter_spacing", Some(computed.text.env.letter_spacing_px)),
+        ("word_spacing", Some(computed.text.env.word_spacing_px)),
     ];
     for (name, val) in opt_f32s {
         if let Some(v) = val {
@@ -104,8 +92,8 @@ fn adversarial_parser_and_evaluator_fuzz_suite() {
     let eval_ctxs = [
         EvalCtx::default(),
         EvalCtx {
-            direction: Some(IssDirection::Rtl),
-            active_states: Some(VariantKey::HOVER.union(VariantKey::DARK)),
+            direction: IssDirection::Rtl,
+            active_states: VariantKey::HOVER.union(VariantKey::DARK),
             selector_ctx: Some(&sel_ctx),
             ..EvalCtx::default()
         },
@@ -236,7 +224,7 @@ fn adversarial_parser_and_evaluator_fuzz_suite() {
     );
     assert_eq!(
         parse_classes("-order-[-2147483648]").unwrap().as_style_ref().order(),
-        Some(i16::MAX as i32)
+        Some(i32::MAX)
     );
     assert_eq!(
         parse_classes("-col-start-[-32768]").unwrap().as_style_ref().grid_col_start(),

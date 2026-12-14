@@ -15,25 +15,29 @@ use std::sync::Arc;
 
 use crate::color::IssColor;
 use crate::schema::{PropBitSet, PropId, PropValue};
-use crate::storage::{SmallCopyCow, SmallCow, Storage};
+use crate::storage::{OwnedStorage, SmallCopyCow, SmallCow, Storage};
 use crate::style::computed::{
     ComputedAnimation, ComputedEffects, ComputedInteraction, ComputedLayout, ComputedStyle,
     ComputedSurface, ComputedText, ComputedTextReset, EvalEnv, InheritedEnv,
 };
-use crate::style::spec::{MediaFlags, Predicate, Rule, StyleSpec, StyleSpecData, TokenRule};
+use crate::style::spec::{
+    MediaFlags, Predicate, Rule, StyleSpec, StyleSpecData, TokenRule,
+};
 use crate::style::{
     BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, GradientInterp, IssDirection,
-    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, OutlineStyle, ShadowPreset,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, OutlineStyle, PseudoElement,
+    RadialExtent, SelectorEvalContext, ShadowPreset,
 };
 use crate::token::{TokenExpr, TokenId, TokenTable, TokenValue};
 use crate::values::{
-    resolve_image_source, BackgroundStack, BgImageDecl, BoxShadowDecl, BoxShadowList, ClipRadius,
+    resolve_gradient_to_concrete, resolve_image_source, BackgroundStack, BgImageDecl, BoxShadowDecl,
+    BoxShadowList, ClipRadius,
     ClipRadiusSpec, ClipShape, ClipShapeSpec, ColorExpr, ColorOrAuto, ComputedBgLayer,
     ComputedMaskLayer, ConcreteGradient, DropShadowOp, FilterChain, FilterChainSpec, FilterDecl,
     FilterOp, FilterOpSpec, FontFamilyEntry, GradientKind, GradientSpec, GradientStopSpec,
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, LengthExpr, LetterSpacingExpr,
     LineHeightExpr, LinearDirection, MaskImageDecl, MaskStack, OffsetExpr, PaintImage,
-    PaintImageSpec, ResolvedBoxShadow, ResolvedGradientKind, ResolvedGradientStop,
+    PaintImageSpec, RadialSizeSpec, ResolvedBoxShadow, ResolvedGradientKind, ResolvedGradientStop,
     ResolvedGridTemplate, ResolvedGridTrack, ResolvedGridTrackBound, ResolvedLength,
     ResolvedLineHeight, ResolvedOffset, ResolvedOutline, ResolvedRing, ResolvedScrollbarColors,
     ResolvedSize, RingDecl, ScrollbarColorsSpec, SizeExpr, TransformDecl, TransformList,
@@ -92,7 +96,29 @@ impl<S: Storage> Predicate<S> {
         if !self.state_mask.is_empty() && !env.states.contains(self.state_mask) {
             return false;
         }
+        // Reject pseudo-element, child/descendant combinator, and extended selector chains
+        // when no `SelectorEvalContext` is supplied.
+        if !self.chain.as_ref().is_empty() {
+            return false;
+        }
         true
+    }
+
+    /// Returns `true` when this predicate matches `(env, sel_ctx, target_pseudo)`.
+    #[inline]
+    pub fn matches_with_ctx(
+        &self,
+        env: &EvalEnv,
+        sel_ctx: Option<&SelectorEvalContext>,
+        target_pseudo: Option<PseudoElement>,
+    ) -> bool {
+        if let Some(ctx) = sel_ctx {
+            ctx.matches_predicate_with_pseudo(self, target_pseudo)
+        } else if target_pseudo.is_some() {
+            false
+        } else {
+            self.matches(env)
+        }
     }
 }
 
@@ -226,31 +252,50 @@ impl<'a> ResolveCtx<'a> {
                 // Canonical Tailwind CSS v4 filter utility evaluation order.
                 let mut ops = Vec::with_capacity(4);
                 if let Some(ref b) = slots.blur {
-                    ops.push(FilterOp::Blur(self.length_px(b).max(0.0)));
+                    let px = self.length_px(b).max(0.0);
+                    if px > 0.0 {
+                        ops.push(FilterOp::Blur(px));
+                    }
                 }
                 if let Some(v) = slots.brightness {
-                    ops.push(FilterOp::Brightness(v));
+                    if (v - 1.0).abs() > 1e-4 {
+                        ops.push(FilterOp::Brightness(v));
+                    }
                 }
                 if let Some(v) = slots.contrast {
-                    ops.push(FilterOp::Contrast(v));
+                    if (v - 1.0).abs() > 1e-4 {
+                        ops.push(FilterOp::Contrast(v));
+                    }
                 }
                 if let Some(v) = slots.grayscale {
-                    ops.push(FilterOp::Grayscale(v));
+                    if v > 0.0 {
+                        ops.push(FilterOp::Grayscale(v));
+                    }
                 }
                 if let Some(v) = slots.hue_rotate_deg {
-                    ops.push(FilterOp::HueRotateDeg(v));
+                    if v.abs() > 1e-4 {
+                        ops.push(FilterOp::HueRotateDeg(v));
+                    }
                 }
                 if let Some(v) = slots.invert {
-                    ops.push(FilterOp::Invert(v));
+                    if v > 0.0 {
+                        ops.push(FilterOp::Invert(v));
+                    }
                 }
                 if let Some(v) = slots.opacity {
-                    ops.push(FilterOp::Opacity(v));
+                    if (v - 1.0).abs() > 1e-4 {
+                        ops.push(FilterOp::Opacity(v));
+                    }
                 }
                 if let Some(v) = slots.saturate {
-                    ops.push(FilterOp::Saturate(v));
+                    if (v - 1.0).abs() > 1e-4 {
+                        ops.push(FilterOp::Saturate(v));
+                    }
                 }
                 if let Some(v) = slots.sepia {
-                    ops.push(FilterOp::Sepia(v));
+                    if v > 0.0 {
+                        ops.push(FilterOp::Sepia(v));
+                    }
                 }
                 if let Some(ds) = slots.drop_shadow {
                     ops.push(FilterOp::DropShadow(ds));
@@ -282,50 +327,85 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn transform_decl<S: Storage>(&self, decl: &TransformDecl<S>) -> TransformList {
+        let split_axis = |l: &LengthExpr<S>| -> (f32, f32) {
+            match self.length(l) {
+                ResolvedLength::Px(px) => (px, 0.0),
+                ResolvedLength::Percent(pct) => (0.0, pct),
+                ResolvedLength::Linear { pct, px } => (px, pct),
+                other => (other.resolve_px(0.0), 0.0),
+            }
+        };
         match decl {
             TransformDecl::None => TransformList::EMPTY,
             TransformDecl::Explicit(ops) => {
-                let resolved: Vec<TransformOp> = ops
-                    .as_ref()
-                    .iter()
-                    .map(|op| match op {
-                        TransformOpSpec::Translate3d(x, y, z) => TransformOp::Translate3d(
-                            self.length_px(x),
-                            self.length_px(y),
-                            self.length_px(z),
-                        ),
-                        TransformOpSpec::Scale3d(x, y, z) => TransformOp::Scale3d(*x, *y, *z),
+                let mut resolved: Vec<TransformOp> = Vec::with_capacity(ops.as_ref().len());
+                for op in ops.as_ref() {
+                    match op {
+                        TransformOpSpec::Translate3d(x, y, z) => {
+                            let (px, pct_x) = split_axis(x);
+                            let (py, pct_y) = split_axis(y);
+                            let pz = self.length_px(z);
+                            if pct_x != 0.0 || pct_y != 0.0 {
+                                resolved.push(TransformOp::TranslatePct(pct_x, pct_y));
+                            }
+                            if px != 0.0 || py != 0.0 || pz != 0.0 || (pct_x == 0.0 && pct_y == 0.0)
+                            {
+                                resolved.push(TransformOp::Translate3d(px, py, pz));
+                            }
+                        }
+                        TransformOpSpec::Scale3d(x, y, z) => {
+                            resolved.push(TransformOp::Scale3d(*x, *y, *z));
+                        }
                         TransformOpSpec::Rotate3d(x, y, z, deg) => {
-                            TransformOp::Rotate3d(*x, *y, *z, *deg)
+                            resolved.push(TransformOp::Rotate3d(*x, *y, *z, *deg));
                         }
-                        TransformOpSpec::Skew(x, y) => TransformOp::Skew(*x, *y),
+                        TransformOpSpec::Skew(x, y) => {
+                            resolved.push(TransformOp::Skew(*x, *y));
+                        }
                         TransformOpSpec::Perspective(l) => {
-                            TransformOp::Perspective(self.length_px(l))
+                            resolved.push(TransformOp::Perspective(self.length_px(l)));
                         }
-                        TransformOpSpec::Matrix3d(m) => TransformOp::Matrix3d(*m),
-                    })
-                    .collect();
+                        TransformOpSpec::Matrix3d(m) => {
+                            resolved.push(TransformOp::Matrix3d(*m));
+                        }
+                    }
+                }
                 SmallCopyCow::from_vec(resolved)
             }
             TransformDecl::Slots { slots, .. } => {
-                let mut ops = Vec::with_capacity(4);
+                let mut ops = Vec::with_capacity(6);
                 if slots.translate_x.is_some()
                     || slots.translate_y.is_some()
                     || slots.translate_z.is_some()
                 {
-                    let tx = slots
+                    let (px, pct_x) = slots
                         .translate_x
                         .as_ref()
-                        .map_or(0.0, |l| self.length_px(l));
-                    let ty = slots
+                        .map_or((0.0, 0.0), split_axis);
+                    let (py, pct_y) = slots
                         .translate_y
                         .as_ref()
-                        .map_or(0.0, |l| self.length_px(l));
-                    let tz = slots
+                        .map_or((0.0, 0.0), split_axis);
+                    let pz = slots
                         .translate_z
                         .as_ref()
                         .map_or(0.0, |l| self.length_px(l));
-                    ops.push(TransformOp::Translate3d(tx, ty, tz));
+                    if pct_x != 0.0 || pct_y != 0.0 {
+                        ops.push(TransformOp::TranslatePct(pct_x, pct_y));
+                    }
+                    if px != 0.0 || py != 0.0 || pz != 0.0 {
+                        ops.push(TransformOp::Translate3d(px, py, pz));
+                    }
+                }
+                if let Some(rz) = slots.rotate_z_deg {
+                    ops.push(TransformOp::Rotate3d(0.0, 0.0, 1.0, rz));
+                }
+                if slots.scale_x.is_some() || slots.scale_y.is_some() || slots.scale_z.is_some() {
+                    ops.push(TransformOp::Scale3d(
+                        slots.scale_x.unwrap_or(1.0),
+                        slots.scale_y.unwrap_or(1.0),
+                        slots.scale_z.unwrap_or(1.0),
+                    ));
                 }
                 if let Some(rx) = slots.rotate_x_deg {
                     ops.push(TransformOp::Rotate3d(1.0, 0.0, 0.0, rx));
@@ -333,20 +413,10 @@ impl<'a> ResolveCtx<'a> {
                 if let Some(ry) = slots.rotate_y_deg {
                     ops.push(TransformOp::Rotate3d(0.0, 1.0, 0.0, ry));
                 }
-                if let Some(rz) = slots.rotate_z_deg {
-                    ops.push(TransformOp::Rotate3d(0.0, 0.0, 1.0, rz));
-                }
                 if slots.skew_x_deg.is_some() || slots.skew_y_deg.is_some() {
                     ops.push(TransformOp::Skew(
                         slots.skew_x_deg.unwrap_or(0.0),
                         slots.skew_y_deg.unwrap_or(0.0),
-                    ));
-                }
-                if slots.scale_x.is_some() || slots.scale_y.is_some() || slots.scale_z.is_some() {
-                    ops.push(TransformOp::Scale3d(
-                        slots.scale_x.unwrap_or(1.0),
-                        slots.scale_y.unwrap_or(1.0),
-                        slots.scale_z.unwrap_or(1.0),
                     ));
                 }
                 SmallCopyCow::from_vec(ops)
@@ -431,79 +501,93 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
-    fn gradient_spec<S: Storage>(&self, spec: &GradientSpec<S>) -> ConcreteGradient {
-        let kind = match &spec.kind {
-            GradientKind::Linear { direction } => {
-                let deg = match direction {
-                    LinearDirection::AngleDeg(d) => *d,
-                    LinearDirection::SideOrCorner(dir) => dir.angle_deg(),
+    fn resolve_length_to_expr<S: Storage>(
+        &self,
+        expr: &LengthExpr<S>,
+    ) -> LengthExpr<OwnedStorage> {
+        match self.length(expr) {
+            ResolvedLength::Px(v) => LengthExpr::Px(v),
+            ResolvedLength::Percent(p) => LengthExpr::Percent(p),
+            ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+            ResolvedLength::Calc(c) => LengthExpr::Px(ResolvedLength::Calc(c).resolve_px(0.0)),
+        }
+    }
+
+    fn resolve_gradient_kind<S: Storage>(
+        &self,
+        kind: &GradientKind<S>,
+        center_override: Option<&(LengthExpr<S>, LengthExpr<S>)>,
+    ) -> GradientKind<OwnedStorage> {
+        match kind {
+            GradientKind::Linear { direction } => GradientKind::Linear {
+                direction: *direction,
+            },
+            GradientKind::Radial {
+                shape,
+                size,
+                center,
+            } => {
+                let c = center_override.unwrap_or(center);
+                let owned_size = match size {
+                    RadialSizeSpec::Extent(e) => RadialSizeSpec::Extent(*e),
+                    RadialSizeSpec::ExplicitCircle(l) => {
+                        RadialSizeSpec::ExplicitCircle(self.resolve_length_to_expr(l))
+                    }
+                    RadialSizeSpec::ExplicitEllipse(lx, ly) => RadialSizeSpec::ExplicitEllipse(
+                        self.resolve_length_to_expr(lx),
+                        self.resolve_length_to_expr(ly),
+                    ),
                 };
-                let rad = deg.to_radians();
-                let dx = rad.sin();
-                let dy = -rad.cos();
-                ResolvedGradientKind::Linear {
-                    p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
-                    p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
+                GradientKind::Radial {
+                    shape: *shape,
+                    size: owned_size,
+                    center: (
+                        self.resolve_length_to_expr(&c.0),
+                        self.resolve_length_to_expr(&c.1),
+                    ),
                 }
             }
-            GradientKind::Radial { center, .. } => ResolvedGradientKind::Radial {
-                center: [
-                    self.length(&center.0).resolve_px(1.0),
-                    self.length(&center.1).resolve_px(1.0),
-                ],
-                rx: 0.5,
-                ry: 0.5,
-            },
             GradientKind::Conic {
                 from_angle_deg,
                 center,
-            } => ResolvedGradientKind::Conic {
-                center: [
-                    self.length(&center.0).resolve_px(1.0),
-                    self.length(&center.1).resolve_px(1.0),
-                ],
-                from_angle_rad: from_angle_deg.to_radians(),
-            },
-        };
-
-        let raw_stops = spec.stops.as_ref();
-        let count = raw_stops.len();
-        let mut stops = Vec::with_capacity(count);
-        for (i, st) in raw_stops.iter().enumerate() {
-            let color = self.color(&st.color).unwrap_or(IssColor::TRANSPARENT);
-            let default_t = if count <= 1 {
-                0.0
-            } else {
-                i as f32 / (count - 1) as f32
-            };
-            let t = st
-                .position
-                .as_ref()
-                .map_or(default_t, |p| self.length(p).resolve_px(100.0) * 0.01);
-            stops.push(ResolvedGradientStop {
-                color,
-                t,
-                hint_ratio: 0.5,
-            });
-            if let Some(ref end_pos) = st.position_end {
-                stops.push(ResolvedGradientStop {
-                    color,
-                    t: self.length(end_pos).resolve_px(100.0) * 0.01,
-                    hint_ratio: 0.5,
-                });
+            } => {
+                let c = center_override.unwrap_or(center);
+                GradientKind::Conic {
+                    from_angle_deg: *from_angle_deg,
+                    center: (
+                        self.resolve_length_to_expr(&c.0),
+                        self.resolve_length_to_expr(&c.1),
+                    ),
+                }
             }
         }
-        let repeat_start = stops.first().map_or(0.0, |s| s.t);
-        let repeat_end = stops.last().map_or(1.0, |s| s.t);
-        let repeat_span = (repeat_end - repeat_start).max(1e-4);
-        ConcreteGradient {
-            kind,
+    }
+
+    fn gradient_spec<S: Storage>(&self, spec: &GradientSpec<S>) -> ConcreteGradient {
+        let resolved_stops: Vec<GradientStopSpec<OwnedStorage>> = spec
+            .stops
+            .as_ref()
+            .iter()
+            .map(|st| GradientStopSpec {
+                color: ColorExpr::Solid(self.color(&st.color).unwrap_or(IssColor::TRANSPARENT)),
+                position: st.position.as_ref().map(|p| self.resolve_length_to_expr(p)),
+                position_end: st
+                    .position_end
+                    .as_ref()
+                    .map(|p| self.resolve_length_to_expr(p)),
+                hint: st.hint.as_ref().map(|h| self.resolve_length_to_expr(h)),
+            })
+            .collect();
+        let resolved_spec = GradientSpec {
+            kind: self.resolve_gradient_kind(&spec.kind, None),
             repeating: spec.repeating,
             interp: spec.interp,
-            repeat_start,
-            repeat_span,
-            stops: SmallCopyCow::from_vec(stops),
-        }
+            stops: Arc::from(resolved_stops),
+        };
+        let mut preview =
+            resolve_gradient_to_concrete(&resolved_spec, 1.0, 1.0, self.current_color);
+        preview.tile_spec = Some(Arc::new(resolved_spec));
+        preview
     }
 
     fn paint_image<S: Storage>(&self, img: &PaintImageSpec<S>) -> PaintImage {
@@ -618,6 +702,21 @@ impl<'a> ResolveCtx<'a> {
                         }
                     }
                 };
+                let mut spec_stops = Vec::with_capacity(stops.len());
+                for st in &stops {
+                    spec_stops.push(GradientStopSpec {
+                        color: ColorExpr::Solid(st.color),
+                        position: Some(LengthExpr::Percent(st.t * 100.0)),
+                        position_end: None,
+                        hint: None,
+                    });
+                }
+                let resolved_spec = GradientSpec {
+                    kind: self.resolve_gradient_kind(kind, slots.grad_at.as_ref()),
+                    repeating: false,
+                    interp: slots.interp.unwrap_or(GradientInterp::Oklab),
+                    stops: Arc::from(spec_stops),
+                };
                 let grad = ConcreteGradient {
                     kind: grad_kind,
                     repeating: false,
@@ -625,6 +724,7 @@ impl<'a> ResolveCtx<'a> {
                     repeat_start: 0.0,
                     repeat_span: 1.0,
                     stops: SmallCopyCow::from_vec(stops),
+                    tile_spec: Some(Arc::new(resolved_spec)),
                 };
                 let pos = slots
                     .position
@@ -724,10 +824,19 @@ impl<'a> ResolveCtx<'a> {
                                     hint_ratio: 0.5,
                                 },
                             ]),
+                            tile_spec: None,
+                        };
+                        let eff_mode = match slots.mode {
+                            Some(MaskMode::MatchSource) | None => match slots.mask_type {
+                                Some(crate::MaskType::Luminance) => MaskMode::Luminance,
+                                Some(crate::MaskType::Alpha) => MaskMode::Alpha,
+                                None => MaskMode::MatchSource,
+                            },
+                            Some(m) => m,
                         };
                         layers.push(ComputedMaskLayer {
                             source: PaintImage::Gradient(grad),
-                            mode: slots.mode.unwrap_or(MaskMode::MatchSource),
+                            mode: eff_mode,
                             composite: slots.composite.unwrap_or(MaskComposite::Intersect),
                             size: slots.size.unwrap_or(BgSize::Auto),
                             position: pos.clone(),
@@ -737,22 +846,46 @@ impl<'a> ResolveCtx<'a> {
                         });
                     }
                 }
-                if let Some(ref kind) = slots.kind {
+                let implicit_linear = slots.kind.is_none()
+                    && slots.implicit_kind.is_none()
+                    && (slots.from.is_some()
+                        || slots.to.is_some()
+                        || slots.from_pos.is_some()
+                        || slots.to_pos.is_some());
+                let eff_kind_owned = implicit_linear.then_some(GradientKind::Linear {
+                    direction: LinearDirection::AngleDeg(0.0),
+                });
+                if let Some(kind) = slots
+                    .kind
+                    .as_ref()
+                    .or(slots.implicit_kind.as_ref())
+                    .or(eff_kind_owned.as_ref())
+                {
                     let mut stops = Vec::with_capacity(2);
-                    if let Some(ref from) = slots.from {
-                        let mut st = self.resolve_stop_spec(from, 0.0);
-                        if let Some(ref p) = slots.from_pos {
-                            st.t = self.length(p).resolve_px(100.0) * 0.01;
-                        }
-                        stops.push(st);
+                    let mut from_st = match slots.from {
+                        Some(ref from) => self.resolve_stop_spec(from, 0.0),
+                        None => ResolvedGradientStop {
+                            color: IssColor::BLACK,
+                            t: 0.0,
+                            hint_ratio: 0.5,
+                        },
+                    };
+                    if let Some(ref p) = slots.from_pos {
+                        from_st.t = self.length(p).resolve_px(100.0) * 0.01;
                     }
-                    if let Some(ref to) = slots.to {
-                        let mut st = self.resolve_stop_spec(to, 1.0);
-                        if let Some(ref p) = slots.to_pos {
-                            st.t = self.length(p).resolve_px(100.0) * 0.01;
-                        }
-                        stops.push(st);
+                    stops.push(from_st);
+                    let mut to_st = match slots.to {
+                        Some(ref to) => self.resolve_stop_spec(to, 1.0),
+                        None => ResolvedGradientStop {
+                            color: IssColor::TRANSPARENT,
+                            t: 1.0,
+                            hint_ratio: 0.5,
+                        },
+                    };
+                    if let Some(ref p) = slots.to_pos {
+                        to_st.t = self.length(p).resolve_px(100.0) * 0.01;
                     }
+                    stops.push(to_st);
                     let grad_kind = match kind {
                         GradientKind::Linear { direction } => {
                             let deg = match direction {
@@ -767,15 +900,34 @@ impl<'a> ResolveCtx<'a> {
                                 p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
                             }
                         }
-                        GradientKind::Radial { center, .. } => {
+                        GradientKind::Radial { size, center, .. } => {
                             let c = slots.radial_at.as_ref().unwrap_or(center);
+                            let cx = self.length(&c.0).resolve_px(1.0);
+                            let cy = self.length(&c.1).resolve_px(1.0);
+                            let extent = slots.radial_extent.unwrap_or(match size {
+                                RadialSizeSpec::Extent(e) => *e,
+                                _ => RadialExtent::FarthestCorner,
+                            });
+                            let (rx, ry) = match extent {
+                                RadialExtent::ClosestSide => {
+                                    (cx.min(1.0 - cx).max(1e-4), cy.min(1.0 - cy).max(1e-4))
+                                }
+                                RadialExtent::FarthestSide => {
+                                    (cx.max(1.0 - cx).max(1e-4), cy.max(1.0 - cy).max(1e-4))
+                                }
+                                RadialExtent::ClosestCorner => {
+                                    let d = cx.min(1.0 - cx).hypot(cy.min(1.0 - cy)).max(1e-4);
+                                    (d, d)
+                                }
+                                RadialExtent::FarthestCorner => {
+                                    let d = cx.max(1.0 - cx).hypot(cy.max(1.0 - cy)).max(1e-4);
+                                    (d, d)
+                                }
+                            };
                             ResolvedGradientKind::Radial {
-                                center: [
-                                    self.length(&c.0).resolve_px(1.0),
-                                    self.length(&c.1).resolve_px(1.0),
-                                ],
-                                rx: 0.5,
-                                ry: 0.5,
+                                center: [cx, cy],
+                                rx,
+                                ry,
                             }
                         }
                         GradientKind::Conic {
@@ -799,10 +951,19 @@ impl<'a> ResolveCtx<'a> {
                         repeat_start: 0.0,
                         repeat_span: 1.0,
                         stops: SmallCopyCow::from_vec(stops),
+                        tile_spec: None,
+                    };
+                    let eff_mode = match slots.mode {
+                        Some(MaskMode::MatchSource) | None => match slots.mask_type {
+                            Some(crate::MaskType::Luminance) => MaskMode::Luminance,
+                            Some(crate::MaskType::Alpha) => MaskMode::Alpha,
+                            None => MaskMode::MatchSource,
+                        },
+                        Some(m) => m,
                     };
                     layers.push(ComputedMaskLayer {
                         source: PaintImage::Gradient(grad),
-                        mode: slots.mode.unwrap_or(MaskMode::MatchSource),
+                        mode: eff_mode,
                         composite: slots.composite.unwrap_or(MaskComposite::Add),
                         size: slots.size.unwrap_or(BgSize::Auto),
                         position: pos,
@@ -939,6 +1100,8 @@ fn compute_phase_0_tokens<S: Storage>(
     parent: &InheritedEnv,
     env: &EvalEnv,
     active_dir: IssDirection,
+    sel_ctx: Option<&SelectorEvalContext>,
+    target_pseudo: Option<PseudoElement>,
 ) -> Arc<TokenTable> {
     if rules.is_empty() {
         return Arc::clone(&parent.tokens);
@@ -947,7 +1110,9 @@ fn compute_phase_0_tokens<S: Storage>(
     // Select winning rule per TokenId by highest `(tier, predicate)`.
     let mut winners: Vec<(TokenId, &TokenRule<S>)> = Vec::new();
     for rule in rules {
-        if !rule.dir.matches(active_dir) || !rule.predicate.matches(env) {
+        if !rule.dir.matches(active_dir)
+            || !rule.predicate.matches_with_ctx(env, sel_ctx, target_pseudo)
+        {
             continue;
         }
         match winners.binary_search_by_key(&rule.token.id, |(id, _)| *id) {
@@ -1057,10 +1222,15 @@ fn find_winner<'a, S: Storage>(
     prop: PropId,
     active_dir: IssDirection,
     env: &EvalEnv,
+    sel_ctx: Option<&SelectorEvalContext>,
+    target_pseudo: Option<PseudoElement>,
 ) -> Option<&'a Rule<S>> {
     let mut best: Option<&'a Rule<S>> = None;
     for r in rules {
-        if r.prop != prop || !r.dir.matches(active_dir) || !r.predicate.matches(env) {
+        if r.prop != prop
+            || !r.dir.matches(active_dir)
+            || !r.predicate.matches_with_ctx(env, sel_ctx, target_pseudo)
+        {
             continue;
         }
         match best {
@@ -1081,23 +1251,43 @@ pub fn compute_data<S: Storage>(
     parent: &InheritedEnv,
     env: &EvalEnv,
 ) -> ComputedStyle {
+    compute_data_with_ctx(data, parent, env, None, None)
+}
+
+/// Executes Ladybird's 3-phase computation pipeline with optional full [`SelectorEvalContext`]
+/// and optional [`PseudoElement`] target.
+pub fn compute_data_with_ctx<S: Storage>(
+    data: &StyleSpecData<S>,
+    parent: &InheritedEnv,
+    env: &EvalEnv,
+    sel_ctx: Option<&SelectorEvalContext>,
+    target_pseudo: Option<PseudoElement>,
+) -> ComputedStyle {
     let rules = data.rules.as_ref();
 
     // Determine effective writing direction first (needed for DirMask filtering in Phase 0 and 2).
+    let base_dir = sel_ctx.map_or(parent.text.direction, |c| c.direction);
     let active_dir = if data.present_mask.contains(PropId::Direction) {
-        match find_winner(rules, PropId::Direction, parent.text.direction, env) {
+        match find_winner(rules, PropId::Direction, base_dir, env, sel_ctx, target_pseudo) {
             Some(Rule {
                 value: PropValue::Direction(d),
                 ..
             }) => *d,
-            _ => parent.text.direction,
+            _ => base_dir,
         }
     } else {
-        parent.text.direction
+        base_dir
     };
 
     // === Phase 0: Token Cascade ===
-    let tokens = compute_phase_0_tokens(data.tokens.as_ref(), parent, env, active_dir);
+    let tokens = compute_phase_0_tokens(
+        data.tokens.as_ref(),
+        parent,
+        env,
+        active_dir,
+        sel_ctx,
+        target_pseudo,
+    );
 
     // === Phase 1: Inherited Font, Direction & Color ===
     let mut text_env_arc = Arc::clone(&parent.text);
@@ -1105,17 +1295,17 @@ pub fn compute_data<S: Storage>(
     if has_inherited_text {
         let mut dir_changed = active_dir != parent.text.direction;
         let w_font_size = if data.present_mask.contains(PropId::FontSize) {
-            find_winner(rules, PropId::FontSize, active_dir, env)
+            find_winner(rules, PropId::FontSize, active_dir, env, sel_ctx, target_pseudo)
         } else {
             None
         };
         let w_line_height = if data.present_mask.contains(PropId::LineHeight) {
-            find_winner(rules, PropId::LineHeight, active_dir, env)
+            find_winner(rules, PropId::LineHeight, active_dir, env, sel_ctx, target_pseudo)
         } else {
             None
         };
         let w_color = if data.present_mask.contains(PropId::Color) {
-            find_winner(rules, PropId::Color, active_dir, env)
+            find_winner(rules, PropId::Color, active_dir, env, sel_ctx, target_pseudo)
         } else {
             None
         };
@@ -1198,7 +1388,9 @@ pub fn compute_data<S: Storage>(
 
     // Outline longhands accumulate and materialize into `surface.outline` if active.
     let mut outline_width_px = 0.0_f32;
+    let mut outline_width_set = false;
     let mut outline_style = OutlineStyle::None;
+    let mut outline_style_set = false;
     let mut outline_color = text_env_arc.color;
     let mut outline_offset_px = 0.0_f32;
     let mut outline_touched = false;
@@ -1207,7 +1399,9 @@ pub fn compute_data<S: Storage>(
         // Select winning rule per PropId in ONE linear pass over sorted `rules`.
         let mut winning_rules: Vec<&Rule<S>> = Vec::with_capacity(rules.len().min(32));
         for rule in rules {
-            if !rule.dir.matches(active_dir) || !rule.predicate.matches(env) {
+            if !rule.dir.matches(active_dir)
+                || !rule.predicate.matches_with_ctx(env, sel_ctx, target_pseudo)
+            {
                 continue;
             }
             match winning_rules.binary_search_by_key(&rule.prop, |r| r.prop) {
@@ -1372,10 +1566,12 @@ pub fn compute_data<S: Storage>(
                 PropValue::BoxShadow(v) => surface.box_shadows = ctx.box_shadow_decl(v),
                 PropValue::OutlineWidth(v) => {
                     outline_width_px = ctx.length_px(v).max(0.0);
+                    outline_width_set = true;
                     outline_touched = true;
                 }
                 PropValue::OutlineStyle(v) => {
                     outline_style = *v;
+                    outline_style_set = true;
                     outline_touched = true;
                 }
                 PropValue::OutlineColor(v) => {
@@ -1498,12 +1694,12 @@ pub fn compute_data<S: Storage>(
                 PropValue::TransitionDuration(v) => {
                     animation
                         .get_or_insert_with(ComputedAnimation::default)
-                        .transition_duration_ms = v.max(0.0);
+                        .transition_duration_ms = v.resolve(&tokens, 150.0).max(0.0);
                 }
                 PropValue::TransitionDelay(v) => {
                     animation
                         .get_or_insert_with(ComputedAnimation::default)
-                        .transition_delay_ms = *v;
+                        .transition_delay_ms = v.resolve(&tokens, 0.0);
                 }
                 PropValue::TransitionTiming(v) => {
                     animation
@@ -1722,6 +1918,15 @@ pub fn compute_data<S: Storage>(
         }
     }
 
+    if outline_touched && !outline_style_set && outline_width_px > 0.0 {
+        outline_style = OutlineStyle::Solid;
+    }
+    if outline_touched
+        && !outline_width_set
+        && !matches!(outline_style, OutlineStyle::None | OutlineStyle::Hidden)
+    {
+        outline_width_px = 3.0;
+    }
     if outline_touched && !matches!(outline_style, OutlineStyle::None) && outline_width_px > 0.0 {
         surface.outline = Some(ResolvedOutline {
             width_px: outline_width_px,
@@ -1754,6 +1959,34 @@ impl StyleSpec {
             Self::Owned(o) => compute_data(o, parent, env),
         }
     }
+
+    /// Resolves this authored [`StyleSpec`] against a full [`SelectorEvalContext`].
+    pub fn compute_with_ctx(
+        &self,
+        parent: &InheritedEnv,
+        env: &EvalEnv,
+        sel_ctx: &SelectorEvalContext,
+    ) -> ComputedStyle {
+        match self {
+            Self::Static(s) => compute_data_with_ctx(s, parent, env, Some(sel_ctx), None),
+            Self::Owned(o) => compute_data_with_ctx(o, parent, env, Some(sel_ctx), None),
+        }
+    }
+
+    /// Resolves a specific [`PseudoElement`] (`::before`, `::after`, `::placeholder`, etc.)
+    /// directly into a [`ComputedStyle`].
+    pub fn compute_pseudo_with_ctx(
+        &self,
+        pseudo: PseudoElement,
+        parent: &InheritedEnv,
+        env: &EvalEnv,
+        sel_ctx: &SelectorEvalContext,
+    ) -> ComputedStyle {
+        match self {
+            Self::Static(s) => compute_data_with_ctx(s, parent, env, Some(sel_ctx), Some(pseudo)),
+            Self::Owned(o) => compute_data_with_ctx(o, parent, env, Some(sel_ctx), Some(pseudo)),
+        }
+    }
 }
 
 impl crate::style::spec::TwStyle {
@@ -1762,5 +1995,16 @@ impl crate::style::spec::TwStyle {
     #[inline]
     pub fn compute(self, parent: &InheritedEnv, env: &EvalEnv) -> ComputedStyle {
         compute_data(self.0, parent, env)
+    }
+
+    /// Resolves this `.rodata` [`TwStyle`] against a full [`SelectorEvalContext`].
+    #[inline]
+    pub fn compute_with_ctx(
+        self,
+        parent: &InheritedEnv,
+        env: &EvalEnv,
+        sel_ctx: &SelectorEvalContext,
+    ) -> ComputedStyle {
+        compute_data_with_ctx(self.0, parent, env, Some(sel_ctx), None)
     }
 }

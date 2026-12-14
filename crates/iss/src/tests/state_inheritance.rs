@@ -11,7 +11,6 @@ use iced::widget::{checkbox, container, scrollable, text};
 use iced::Color;
 #[cfg(feature = "tiny-skia")]
 use iced::Element;
-use iss_core::*;
 
 #[test]
 fn state_style_partial_corner_radius_and_border_width_inheritance() {
@@ -21,13 +20,16 @@ fn state_style_partial_corner_radius_and_border_width_inheritance() {
     let base_r = sr.authored_border_radius();
     assert_eq!(base_r.as_authored_raw(), [12.0, 12.0, 12.0, 12.0]);
 
-    let hover = sr.hover_state();
-    assert_eq!(hover.resolve_border_radius(base_r).as_authored_raw(), [0.0, 12.0, 12.0, 12.0]);
+    let hover = sr.clone().resolve_with_states(800.0, false, VariantKey::HOVER);
+    assert_eq!(hover.authored_border_radius().as_authored_raw(), [0.0, 12.0, 12.0, 12.0]);
 
-    let active = sr.active_state();
-    let merged = hover.merge(&active);
+    let hover_active = sr.resolve_with_states(
+        800.0,
+        false,
+        VariantKey::HOVER.union(VariantKey::ACTIVE),
+    );
     // Tailwind v4: `rounded-sm` = 0.25rem = 4px, `rounded-xl` = 0.75rem = 12px.
-    assert_eq!(merged.resolve_border_radius(base_r).as_authored_raw(), [0.0, 12.0, 4.0, 12.0]);
+    assert_eq!(hover_active.authored_border_radius().as_authored_raw(), [0.0, 12.0, 4.0, 12.0]);
 
     // Partial side border-width override must inherit untouched base sides.
     let sb = parse_classes("border-2 hover:border-b-4").unwrap();
@@ -35,7 +37,8 @@ fn state_style_partial_corner_radius_and_border_width_inheritance() {
     let base_bw = sbr.effective_border_widths();
     assert_eq!(base_bw, [2.0, 2.0, 2.0, 2.0]);
     assert_eq!(
-        sbr.hover_state().resolve_border_widths(base_bw),
+        sbr.resolve_with_states(800.0, false, VariantKey::HOVER)
+            .effective_border_widths(),
         [2.0, 2.0, 4.0, 2.0]
     );
 }
@@ -66,20 +69,26 @@ fn strip_control_surface_for_outer_preserves_radius_and_strips_all_surface_varia
 
     // ALL variant surface ops (`hover:bg-*`, `active:bg-*`, `hover:border-*`, `hover:shadow-*`,
     // `disabled:opacity-*`) MUST be stripped from outer so it NEVER paints a ghost square quad.
-    assert_eq!(oref.hover_state().bg, None);
-    assert_eq!(oref.hover_state().border_color, None);
-    assert_eq!(oref.hover_state().shadow, None);
-    assert_eq!(oref.active_state().bg, None);
-    assert_eq!(oref.disabled_state().opacity, None);
+    let o_hover = oref.clone().resolve_with_states(800.0, false, VariantKey::HOVER);
+    let o_active = oref.clone().resolve_with_states(800.0, false, VariantKey::ACTIVE);
+    let o_focus = oref.clone().resolve_with_states(800.0, false, VariantKey::FOCUS);
+    let o_disabled = oref.clone().resolve_with_states(800.0, false, VariantKey::DISABLED);
+    assert_eq!(o_hover.bg(), None);
+    assert_eq!(o_hover.border_color(), None);
+    assert_eq!(o_hover.shadow(), None);
+    assert_eq!(o_active.bg(), None);
+    assert_eq!(o_disabled.opacity(), None);
 
     // Outer-only features (`cursor`, `active:scale-95`, `focus:outline-*`) MUST be preserved!
     assert_eq!(oref.cursor(), Some(Cursor::Pointer));
     assert!(oref
-        .variants()
+        .to_owned_spec()
+        .rules
         .iter()
-        .any(|v| v.key.contains(VariantKey::ACTIVE) && matches!(v.op, StyleOp::Scale(_))));
-    assert_eq!(oref.focus_state().outline_width, Some(2.0));
-    assert_eq!(oref.focus_state().outline_offset, Some(2.0));
+        .any(|r| r.prop == iss_core::schema::PropId::Transform
+            && r.predicate.state_mask.contains(iss_core::NodeStateFlags::ACTIVE)));
+    assert_eq!(o_focus.outline_width(), Some(2.0));
+    assert_eq!(o_focus.outline_offset(), Some(2.0));
 
     // Extended selector & theme-var surface ops (`group-hover:bg-*`, `dark:bg-*`, `bg-(--var)`)
     // MUST also be stripped from outer while keeping `group` markers and `border_radius`.
@@ -92,19 +101,25 @@ fn strip_control_surface_for_outer_preserves_radius_and_strips_all_surface_varia
     let ot = outer_themed.as_style_ref();
     assert_eq!(ot.authored_border_radius().as_authored_raw(), [9999.0; 4]);
     assert!(ot.selector_markers().is_group);
-    assert!(ot.extended_variants().is_empty());
-    assert!(ot.variants().is_empty());
     assert!(ot
-        .theme_bindings()
+        .to_owned_spec()
+        .rules
         .iter()
-        .all(|b| b.target == ThemeVarTarget::RingColor));
+        .all(|r| r.prop != iss_core::schema::PropId::BackgroundColor));
+    assert!(ot.prop_mask().contains(iss_core::schema::PropId::Ring));
 
     // Checkbox calls with `keep_pad = true` so outer preserves padding while stripping surface.
     let cb = parse_classes("p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 cursor-pointer").unwrap();
     let outer_cb = strip_control_surface_for_outer(&cb.as_style_ref(), true);
     assert_eq!(outer_cb.as_style_ref().resolved_padding(), [8.0; 4]);
     assert_eq!(outer_cb.as_style_ref().bg(), None);
-    assert_eq!(outer_cb.as_style_ref().hover_state().bg, None);
+    assert_eq!(
+        outer_cb
+            .as_style_ref()
+            .resolve_with_states(800.0, false, VariantKey::HOVER)
+            .bg(),
+        None
+    );
     assert_eq!(outer_cb.as_style_ref().authored_border_radius().as_authored_raw(), [8.0; 4]);
 }
 
@@ -491,12 +506,12 @@ mod pixel_regression {
 
     #[test]
     fn pixel_regression_text_input_checkbox_container_scrollable_issbox_inheritance() {
-        #[allow(dead_code)]
         #[derive(Clone)]
         enum Msg {
             Input(String),
             Toggle(bool),
         }
+        let _ = (Msg::Input(String::new()), Msg::Toggle(false));
 
         // 1. `TextInput::tw` with outer wrapper (`cursor-text`) preserves `rounded-xl` on Active, Hovered, Focused, Disabled
         let make_input = |st: IssNodeState| -> Element<'static, Msg, iced::Theme, iced_tiny_skia::Renderer> {
@@ -739,11 +754,11 @@ mod pixel_regression {
         // 10. `rounded-2xl overflow-hidden` MUST clip flush square children (both native `Button::tw`
         //     top bars like Command Bar's `theme  CYCLE` and solid child `box_tw`) strictly inside
         //     the parent's rounded-rect arc with ZERO corner bleed (both Active and Hovered!).
-        #[allow(dead_code)]
         #[derive(Clone)]
         enum ClipMsg {
             Click,
         }
+        let _ = ClipMsg::Click;
         let make_cmd_card = || -> Element<'static, ClipMsg, iced::Theme, iced_tiny_skia::Renderer> {
             let top_bar = button(text("theme").size(12))
                 .on_press(ClipMsg::Click)

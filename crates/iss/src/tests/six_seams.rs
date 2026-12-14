@@ -17,7 +17,6 @@ use iss_core::{
 use crate::animations::{
     eval_custom_animation_frame, interpolate_styles, transition_total_ms,
 };
-use crate::effects::parse_custom_mask_specs;
 use crate::filters::resolve_filter_chain;
 use crate::interactivity::{
     eval_scrollable_style, resolve_accent_color_from_style, resolve_caret_color_from_style,
@@ -124,10 +123,8 @@ fn seam5_all_ten_text_str_slots_have_live_runtime_effect() {
     );
     assert!(sb_style.vertical_rail.background.is_some());
 
-    // 2 & 3. filter_arbitrary & backdrop_filter_arbitrary (ordered FilterChain + live `var(--*)`)
+    // 2 & 3. filter & backdrop-filter (ordered FilterChain + live `var(--*)`)
     let flt = parse_classes("filter-[blur(var(--my-blur))_saturate(150%)_brightness(110%)] backdrop-filter-[blur(var(--my-backdrop-blur))_saturate(165%)]").unwrap();
-    assert!(flt.as_style_ref().filter_arbitrary().is_some());
-    assert!(flt.as_style_ref().backdrop_filter_arbitrary().is_some());
     let f_chain = resolve_filter_chain(&flt.as_style_ref(), false, Color::BLACK);
     assert_eq!(
         f_chain.as_slice(),
@@ -148,9 +145,9 @@ fn seam5_all_ten_text_str_slots_have_live_runtime_effect() {
 
     // 4. mask_arbitrary_image (preserves ALL N stops on 4-stop scroll fade)
     let msk = parse_classes("mask-[linear-gradient(transparent,black_10%,black_90%,transparent)]").unwrap();
-    let specs = parse_custom_mask_specs(&msk.as_style_ref()).expect("mask specs parsed");
-    assert_eq!(specs.len(), 1);
-    let iss_core::values::PaintImageSpec::Gradient(ref gs) = specs[0] else {
+    let msk_eff = msk.compute_default().effects.expect("mask effects");
+    assert_eq!(msk_eff.mask.len(), 1);
+    let iss_core::values::PaintImage::Gradient(ref gs) = msk_eff.mask.iter().next().unwrap().source else {
         panic!("expected gradient mask spec");
     };
     assert_eq!(gs.stops.len(), 4, "4-stop scroll fade must preserve all middle stops");

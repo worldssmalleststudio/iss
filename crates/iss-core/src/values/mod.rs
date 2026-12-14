@@ -11,7 +11,7 @@ pub mod schema_types;
 pub mod transform;
 
 pub use background::{
-    decode_base64_bytes, parse_css_paint_image_list, resolve_cold_bg_gradient_to_concrete,
+    decode_base64_bytes, parse_css_paint_image_list,
     resolve_gradient_to_concrete, resolve_image_source, BackgroundStack, BgGradientSlots,
     BgImageDecl, BgLayerSpec, ComputedBgLayer, ComputedMaskLayer, ConcreteGradient, GradientKind,
     GradientSpec, GradientStopSpec, ImageFormat, ImageSource, LinearDirection, MaskEdgeStopSpec,
@@ -33,7 +33,8 @@ pub use length::{
 };
 pub use schema_types::{
     AnimationSpec, BoxShadowDecl, BoxShadowItemSpec, BoxShadowList, BoxShadowSlots, ClipPathSpec,
-    ColorOrAuto, ContainerNameSpec, ContentSpec, CursorSpec, EasingSpec, FontFamilyEntrySpec,
+    ColorOrAuto, ContainerNameSpec, ContentSpec, CursorSpec, DurationExpr, EasingSpec,
+    FontFamilyEntrySpec,
     FontFamilyStackSpec, FontFeatureListSpec, GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec,
     LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, OffsetExpr, ResolvedAnimationSpec,
     ResolvedBoxShadow, ResolvedContent, ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack,
@@ -71,6 +72,12 @@ pub enum ColorExpr<S: Storage> {
         alpha: Option<AlphaMod>,
         fallback: Option<IssColor>,
     },
+    /// Nested CSS variable fallback chain `var(--a, var(--b, fallback))`.
+    TokenChain {
+        tokens: S::Slice<TokenRef<S>>,
+        alpha: Option<AlphaMod>,
+        fallback: Option<IssColor>,
+    },
 }
 
 impl Copy for ColorExpr<StaticStorage> {}
@@ -90,6 +97,19 @@ impl<S: Storage> ColorExpr<S> {
                 alpha: *alpha,
                 fallback: *fallback,
             },
+            Self::TokenChain {
+                tokens,
+                alpha,
+                fallback,
+            } => {
+                let owned: Vec<TokenRef<OwnedStorage>> =
+                    tokens.as_ref().iter().map(TokenRef::to_owned_ref).collect();
+                ColorExpr::TokenChain {
+                    tokens: std::sync::Arc::from(owned),
+                    alpha: *alpha,
+                    fallback: *fallback,
+                }
+            }
         }
     }
 
@@ -125,6 +145,19 @@ impl<S: Storage> ColorExpr<S> {
                 Some(AlphaMod::Fixed(a)) => c.with_opacity(*a),
                 None => c,
             }),
+            Self::TokenChain {
+                tokens,
+                alpha,
+                fallback,
+            } => tokens
+                .as_ref()
+                .iter()
+                .find_map(|t| lookup_token(t.id))
+                .or(*fallback)
+                .map(|c| match alpha {
+                    Some(AlphaMod::Fixed(a)) => c.with_opacity(*a),
+                    None => c,
+                }),
         }
     }
 }

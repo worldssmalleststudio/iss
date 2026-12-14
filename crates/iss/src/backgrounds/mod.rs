@@ -10,29 +10,24 @@ pub(crate) use color_interp::{gpu_interp_code, prepare_gpu_stop_color};
 pub(crate) use color_interp::{
     eval_concrete_gradient_at, lerp_color_css4, sample_bg_gradient_color,
 };
-pub(crate) use url_image::{load_resolved_image_cached, load_url_image_cached, CachedUrlImage};
+pub(crate) use url_image::{load_resolved_image_cached, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
 
 use iced::advanced::image as adv_image;
 use iced::advanced::renderer;
 use iced::border::Border;
-use iced::gradient::Linear;
 use iced::widget::image as widget_image;
-use iced::{Background, Color, Gradient, Padding, Radians, Rectangle, Shadow};
+use iced::{Background, Color, Padding, Rectangle, Shadow};
 
-use iss_core::values::{
-    parse_css_paint_image_list, resolve_cold_bg_gradient_to_concrete, resolve_gradient_to_concrete,
-    resolve_image_source, ConcreteGradient, PaintImage, PaintImageSpec,
-};
+use iss_core::values::{BackgroundStack, ConcreteGradient, PaintImage};
 use iss_core::{
-    BgAttachment, BgBlendMode, BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
-    ColdBackground, GradientDirection, GradientInterp, IssColor, ResolvedCorners,
+    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BgSizeDim, ResolvedCorners,
 };
 
 use crate::decorators::corners_to_radius;
 use crate::effects::{f32_q, fnv1a_u64};
-use color_interp::{build_stop_list, has_wide_gamut_stop};
+use color_interp::scale_unit_gradient;
 use raster::{rasterize_concrete_gradient_rgba, resolve_tile_layout};
 
 const MAX_BG_CACHE_ENTRIES: usize = 64;
@@ -95,69 +90,73 @@ impl BgRasterCache {
     }
 }
 
-pub(crate) fn hash_cold_bg(b: &ColdBackground) -> u64 {
+pub(crate) fn hash_bg_stack(layers: &BackgroundStack) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let push_u8 = |h: &mut u64, v: u8| fnv1a_u64(h, &[v]);
-    let push_f32 = |h: &mut u64, v: f32| fnv1a_u64(h, &v.to_bits().to_le_bytes());
-    let push_color = |h: &mut u64, c: Option<IssColor>| match c {
-        Some(col) => fnv1a_u64(h, &[1, col.r, col.g, col.b, col.a]),
-        None => push_u8(h, 0),
-    };
-    let push_coord = |h: &mut u64, c: Option<BgCoord>| match c {
-        None => push_u8(h, 0),
-        Some(BgCoord::Percent(p)) => {
-            push_u8(h, 1);
-            push_f32(h, p);
+    fnv1a_u64(&mut h, &(layers.len() as u64).to_le_bytes());
+    for layer in layers.iter() {
+        fnv1a_u64(
+            &mut h,
+            &[
+                layer.clip as u8,
+                layer.origin as u8,
+                layer.repeat as u8,
+                layer.attachment as u8,
+                layer.blend as u8,
+            ],
+        );
+        match layer.size {
+            BgSize::Auto => fnv1a_u64(&mut h, &[1]),
+            BgSize::Cover => fnv1a_u64(&mut h, &[2]),
+            BgSize::Contain => fnv1a_u64(&mut h, &[3]),
+            BgSize::Custom(dx, dy) => {
+                fnv1a_u64(&mut h, &[4]);
+                for d in [dx, dy] {
+                    match d {
+                        BgSizeDim::Auto => fnv1a_u64(&mut h, &[0]),
+                        BgSizeDim::Percent(p) => {
+                            fnv1a_u64(&mut h, &[1]);
+                            fnv1a_u64(&mut h, &f32_q(p).to_le_bytes());
+                        }
+                        BgSizeDim::Px(px) => {
+                            fnv1a_u64(&mut h, &[2]);
+                            fnv1a_u64(&mut h, &f32_q(px).to_le_bytes());
+                        }
+                    }
+                }
+            }
         }
-        Some(BgCoord::Px(px)) => {
-            push_u8(h, 2);
-            push_f32(h, px);
-        }
-    };
-    let push_dim = |h: &mut u64, d: BgSizeDim| match d {
-        BgSizeDim::Auto => push_u8(h, 0),
-        BgSizeDim::Percent(p) => {
-            push_u8(h, 1);
-            push_f32(h, p);
-        }
-        BgSizeDim::Px(px) => {
-            push_u8(h, 2);
-            push_f32(h, px);
-        }
-    };
-
-    push_u8(&mut h, b.clip.map_or(0, |v| v as u8));
-    push_u8(&mut h, b.origin.map_or(0, |v| v as u8));
-    push_coord(&mut h, b.position_x());
-    push_coord(&mut h, b.position_y());
-    push_u8(&mut h, b.repeat.map_or(0, |v| v as u8));
-    match b.size() {
-        None => push_u8(&mut h, 0),
-        Some(BgSize::Auto) => push_u8(&mut h, 1),
-        Some(BgSize::Cover) => push_u8(&mut h, 2),
-        Some(BgSize::Contain) => push_u8(&mut h, 3),
-        Some(BgSize::Custom(dx, dy)) => {
-            push_u8(&mut h, 4);
-            push_dim(&mut h, dx);
-            push_dim(&mut h, dy);
+        fnv1a_u64(
+            &mut h,
+            &f32_q(layer.position.0.resolve_px(100.0)).to_le_bytes(),
+        );
+        fnv1a_u64(
+            &mut h,
+            &f32_q(layer.position.1.resolve_px(100.0)).to_le_bytes(),
+        );
+        match &layer.source {
+            PaintImage::Gradient(g) => {
+                fnv1a_u64(&mut h, &[1]);
+                fnv1a_u64(&mut h, &hash_concrete_gradient(g).to_le_bytes());
+            }
+            PaintImage::Image(src) => {
+                fnv1a_u64(&mut h, &[2]);
+                match src {
+                    iss_core::values::ResolvedImageSource::LocalFile { path, format } => {
+                        fnv1a_u64(&mut h, &[1, *format as u8]);
+                        fnv1a_u64(&mut h, path.as_str().as_bytes());
+                    }
+                    iss_core::values::ResolvedImageSource::InlineBytes { bytes, format } => {
+                        fnv1a_u64(&mut h, &[2, *format as u8]);
+                        fnv1a_u64(&mut h, bytes);
+                    }
+                    iss_core::values::ResolvedImageSource::InlineSvg { data } => {
+                        fnv1a_u64(&mut h, &[3]);
+                        fnv1a_u64(&mut h, data.as_str().as_bytes());
+                    }
+                }
+            }
         }
     }
-    push_u8(&mut h, b.image_kind.map_or(0, |v| v as u8));
-    push_u8(&mut h, b.linear_dir.map_or(0, |v| v as u8));
-    push_f32(&mut h, b.angle_deg.unwrap_or(f32::NAN));
-    push_u8(&mut h, b.radial_shape.map_or(0, |v| v as u8));
-    push_u8(&mut h, b.radial_extent.map_or(0, |v| v as u8));
-    push_coord(&mut h, b.grad_at_x());
-    push_coord(&mut h, b.grad_at_y());
-    push_u8(&mut h, b.interp.map_or(0, |v| v as u8));
-    push_color(&mut h, b.from_color());
-    push_f32(&mut h, b.from_pos.unwrap_or(-1.0));
-    push_color(&mut h, b.via_color());
-    push_f32(&mut h, b.via_pos.unwrap_or(-1.0));
-    push_color(&mut h, b.to_color());
-    push_f32(&mut h, b.to_pos.unwrap_or(-1.0));
-    push_u8(&mut h, b.stop_keywords);
-    push_u8(&mut h, b.color_keyword.map_or(0, |v| v as u8 + 1));
     h
 }
 
@@ -203,9 +202,9 @@ fn box_for_area(
     }
 }
 
-/// Draws box shadow, solid background color (honoring `bg-clip-*`), and any CSS gradient
-/// (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `bg-size`, `bg-position`, `bg-repeat`, `bg-origin`,
-/// and `bg-blend-*`).
+/// Draws box shadow, solid background color (honoring `bg-clip-*`), and all CSS background
+/// layers in `layers` (`linear`, `radial`, `conic`, repeating gradients, images, `bg-size`,
+/// `bg-position`, `bg-repeat`, `bg-origin`, `bg-attachment`, and `bg-blend-*`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_background<Renderer>(
     renderer: &mut Renderer,
@@ -216,38 +215,24 @@ pub(crate) fn draw_background<Renderer>(
     user_pad: Padding,
     eff_radius: ResolvedCorners,
     bg_color: Option<Color>,
-    current_color: Color,
     shadow: Shadow,
-    cold_bg: Option<&ColdBackground>,
-    bg_arbitrary_image: Option<&str>,
-    bg_blend: Option<BgBlendMode>,
+    layers: &BackgroundStack,
     opacity: f32,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     let has_shadow = shadow.color.a > 0.0;
-    let clip_mode = cold_bg.and_then(|b| b.clip).unwrap_or(BgClip::Border);
-    let blend_mode = bg_blend.filter(|&m| m != BgBlendMode::Normal);
-    let parsed_arbitrary_layers = bg_arbitrary_image.and_then(parse_css_paint_image_list);
-    let has_parsed_layers = parsed_arbitrary_layers
-        .as_ref()
-        .is_some_and(|v| !v.is_empty());
-    let has_grad = cold_bg.is_some_and(ColdBackground::has_gradient);
-    let has_url_img = bg_arbitrary_image.is_some();
-    let url_img_ready = bg_arbitrary_image
-        .is_some_and(|raw| url_image::load_url_image_cached(raw).is_some());
-    let blend_solid_with_grad = blend_mode.is_some()
-        && bg_color.is_some()
-        && (has_grad
-            || parsed_arbitrary_layers
-                .as_ref()
-                .is_some_and(|v| v.iter().any(|l| matches!(l, PaintImageSpec::Gradient(_)))));
-    let blend_solid_with_url = blend_mode.is_some() && bg_color.is_some() && url_img_ready;
+    let first = layers.get(0);
+    let clip_mode = first.map_or(BgClip::Border, |l| l.clip);
+    let blend_mode = first
+        .map(|l| l.blend)
+        .filter(|&m| m != BgBlendMode::Normal);
+    let has_layers = !layers.is_empty();
+    let blend_solid_with_layer = blend_mode.is_some() && bg_color.is_some() && has_layers;
 
-    // Shadow is always cast from the border box regardless of background-clip.
     if has_shadow {
         let paint_solid_together =
-            clip_mode == BgClip::Border && bg_color.is_some() && !has_grad && !has_url_img;
+            clip_mode == BgClip::Border && bg_color.is_some() && !has_layers;
         if paint_solid_together {
             renderer.fill_quad(
                 renderer::Quad {
@@ -296,9 +281,7 @@ pub(crate) fn draw_background<Renderer>(
         return;
     }
 
-    // Solid background-color layer (underneath background-image per CSS spec).
-    // When `bg-blend-*` blends a gradient or URL image over `bg_color`, both layers are composited together below.
-    if !blend_solid_with_grad && !blend_solid_with_url {
+    if !blend_solid_with_layer {
         if let Some(color) = bg_color {
             if color.a > 0.0 {
                 renderer.fill_quad(
@@ -318,209 +301,107 @@ pub(crate) fn draw_background<Renderer>(
         }
     }
 
-    let origin_mode = cold_bg.and_then(|b| b.origin).unwrap_or(BgOrigin::Padding);
-    let (mut origin_rect, _) = box_for_area(
-        bounds,
-        eff_radius,
-        border_widths,
-        user_pad,
-        origin_mode == BgOrigin::Padding,
-        origin_mode == BgOrigin::Content,
-    );
-
-    // W3C CSS Backgrounds 3 `background-attachment` (`#90`):
-    // - `bg-scroll` (default): anchored to the element's own origin box.
-    // - `bg-local`: scrolls with the element's own inner scrolled contents (`-scroll_offset`).
-    // - `bg-fixed`: anchored to the active viewport rectangle (compensating for any ancestor
-    //   scroll translation so the background stays pinned to the viewport as the user scrolls).
-    let attachment = cold_bg
-        .and_then(|b| b.attachment)
-        .unwrap_or(BgAttachment::Scroll);
-    match attachment {
-        BgAttachment::Scroll => {}
-        BgAttachment::Local => {
-            if let Some(sc) = own_scroll {
-                origin_rect.x -= sc.scroll_offset.x;
-                origin_rect.y -= sc.scroll_offset.y;
-                // W3C CSS Backgrounds 3 `background-attachment: local`: span the element's
-                // scrollable overflow area (`content_bounds`) so gradients scroll smoothly
-                // with the inner contents without abrupt modulo wrap seams.
-                if sc.content_bounds.width > origin_rect.width {
-                    origin_rect.width = sc.content_bounds.width;
-                }
-                if sc.content_bounds.height > origin_rect.height {
-                    origin_rect.height = sc.content_bounds.height;
-                }
-            }
-        }
-        BgAttachment::Fixed => {
-            if let Some(ambient) = crate::snap_scroll::current_scroll_context() {
-                let vp = if ambient.viewport.width > 0.0 && ambient.viewport.height > 0.0 {
-                    ambient.viewport
-                } else {
-                    viewport
-                };
-                origin_rect = Rectangle {
-                    x: vp.x + ambient.scroll_offset.x,
-                    y: vp.y + ambient.scroll_offset.y,
-                    width: vp.width.max(1.0),
-                    height: vp.height.max(1.0),
-                };
-            } else if viewport.width > 0.0 && viewport.height > 0.0 {
-                origin_rect = viewport;
-            }
-        }
-    }
-
-    let cur_iss = IssColor::rgba(
-        (current_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (current_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (current_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (current_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
-    );
-
-    let origin_off_x = origin_rect.x - clip_rect.x;
-    let origin_off_y = origin_rect.y - clip_rect.y;
-    let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat) = resolve_tile_layout(
-        cold_bg,
-        origin_off_x,
-        origin_off_y,
-        origin_rect.width.max(1.0),
-        origin_rect.height.max(1.0),
-    );
-
-    // Multi-layer typed BackgroundStack (`bg-[radial-gradient(...),linear-gradient(...)]`,
-    // `bg-[repeating-linear-gradient(...)]`, `bg-[url(...)]` PNG/JPEG/WebP/SVG).
-    if has_parsed_layers {
-        if let Some(specs) = parsed_arbitrary_layers {
-            let layers: Vec<PaintImage> = specs
-                .iter()
-                .map(|spec| match spec {
-                    PaintImageSpec::Gradient(gs) => {
-                        PaintImage::Gradient(resolve_gradient_to_concrete(gs, tw, th, cur_iss))
-                    }
-                    PaintImageSpec::Image(src) => PaintImage::Image(resolve_image_source(src)),
-                })
-                .collect();
-
-            // Paint back-to-front per CSS Backgrounds Level 3 (index 0 = topmost).
-            let bottom_idx = layers.len().saturating_sub(1);
-            for (idx, layer) in layers.iter().enumerate().rev() {
-                let layer_blend = if idx == bottom_idx {
-                    bg_color.zip(blend_mode)
-                } else {
-                    None
-                };
-                match layer {
-                    PaintImage::Image(src) => {
-                        if let Some(img) = url_image::load_resolved_image_cached(src) {
-                            url_image::draw_cached_image_layer(
-                                renderer,
-                                &img,
-                                cold_bg,
-                                clip_rect,
-                                clip_radii,
-                                origin_rect,
-                                layer_blend,
-                                opacity,
-                            );
-                        }
-                    }
-                    PaintImage::Gradient(grad) => {
-                        draw_concrete_gradient_layer(
-                            renderer,
-                            grad,
-                            clip_rect,
-                            clip_radii,
-                            tw,
-                            th,
-                            anchor_x,
-                            anchor_y,
-                            stride_x,
-                            stride_y,
-                            repeat,
-                            layer_blend,
-                            opacity,
-                        );
-                    }
-                }
-            }
-            return;
-        }
-    }
-
-    if let Some(raw_img) = bg_arbitrary_image {
-        let url_blend_base = bg_color.zip(blend_mode);
-        if url_image::draw_url_background(
-            renderer,
-            raw_img,
-            cold_bg,
-            clip_rect,
-            clip_radii,
-            origin_rect,
-            url_blend_base,
-            opacity,
-        ) {
-            return;
-        }
-    }
-
-    let Some(cb) = cold_bg else {
-        return;
-    };
-    if !cb.has_gradient() {
+    if layers.is_empty() {
         return;
     }
 
-    let blend_base = if blend_solid_with_grad {
-        Some((bg_color.unwrap(), blend_mode.unwrap()))
-    } else {
-        None
-    };
-
-    // Fast path for cardinal sRGB linear gradient on software/tiny-skia renderer.
-    #[cfg(feature = "wgpu")]
-    let is_wgpu = crate::gpu::is_wgpu_renderer(renderer);
-    #[cfg(not(feature = "wgpu"))]
-    let is_wgpu = false;
-
-    if !is_wgpu && !blend_solid_with_grad {
-        if let Some(linear) =
-            try_native_cardinal_linear(cb, clip_rect, origin_rect, current_color, opacity)
-        {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: clip_rect,
-                    border: Border {
-                        color: Color::TRANSPARENT,
-                        width: 0.0,
-                        radius: corners_to_radius(clip_radii),
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                },
-                Background::Gradient(Gradient::Linear(linear)),
-            );
-            return;
-        }
-    }
-
-    if let Some(grad) = resolve_cold_bg_gradient_to_concrete(cb, tw, th, cur_iss) {
-        draw_concrete_gradient_layer(
-            renderer,
-            &grad,
-            clip_rect,
-            clip_radii,
-            tw,
-            th,
-            anchor_x,
-            anchor_y,
-            stride_x,
-            stride_y,
-            repeat,
-            blend_base,
-            opacity,
+    // Paint back-to-front per CSS Backgrounds Level 3 (index 0 = topmost).
+    let bottom_idx = layers.len().saturating_sub(1);
+    for (idx, layer) in layers.iter().enumerate().rev() {
+        let (mut origin_rect, _) = box_for_area(
+            bounds,
+            eff_radius,
+            border_widths,
+            user_pad,
+            layer.origin == BgOrigin::Padding,
+            layer.origin == BgOrigin::Content,
         );
+        match layer.attachment {
+            BgAttachment::Scroll => {}
+            BgAttachment::Local => {
+                if let Some(sc) = own_scroll {
+                    origin_rect.x -= sc.scroll_offset.x;
+                    origin_rect.y -= sc.scroll_offset.y;
+                    if sc.content_bounds.width > origin_rect.width {
+                        origin_rect.width = sc.content_bounds.width;
+                    }
+                    if sc.content_bounds.height > origin_rect.height {
+                        origin_rect.height = sc.content_bounds.height;
+                    }
+                }
+            }
+            BgAttachment::Fixed => {
+                if let Some(ambient) = crate::snap_scroll::current_scroll_context() {
+                    let vp = if ambient.viewport.width > 0.0 && ambient.viewport.height > 0.0 {
+                        ambient.viewport
+                    } else {
+                        viewport
+                    };
+                    origin_rect = Rectangle {
+                        x: vp.x + ambient.scroll_offset.x,
+                        y: vp.y + ambient.scroll_offset.y,
+                        width: vp.width.max(1.0),
+                        height: vp.height.max(1.0),
+                    };
+                } else if viewport.width > 0.0 && viewport.height > 0.0 {
+                    origin_rect = viewport;
+                }
+            }
+        }
+
+        let origin_off_x = origin_rect.x - clip_rect.x;
+        let origin_off_y = origin_rect.y - clip_rect.y;
+        let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat) = resolve_tile_layout(
+            layer,
+            origin_off_x,
+            origin_off_y,
+            origin_rect.width.max(1.0),
+            origin_rect.height.max(1.0),
+        );
+
+        let layer_blend = if idx == bottom_idx {
+            let bm = (layer.blend != BgBlendMode::Normal)
+                .then_some(layer.blend)
+                .or(blend_mode);
+            bg_color.zip(bm)
+        } else {
+            None
+        };
+
+        match &layer.source {
+            PaintImage::Image(src) => {
+                if let Some(img) = url_image::load_resolved_image_cached(src) {
+                    url_image::draw_cached_image_layer(
+                        renderer,
+                        &img,
+                        layer,
+                        clip_rect,
+                        clip_radii,
+                        origin_rect,
+                        layer_blend,
+                        opacity,
+                    );
+                }
+            }
+            PaintImage::Gradient(unit_grad) => {
+                let grad = scale_unit_gradient(unit_grad, tw, th);
+                draw_concrete_gradient_layer(
+                    renderer,
+                    &grad,
+                    clip_rect,
+                    clip_radii,
+                    tw,
+                    th,
+                    anchor_x,
+                    anchor_y,
+                    stride_x,
+                    stride_y,
+                    repeat,
+                    layer_blend,
+                    opacity,
+                );
+            }
+        }
     }
 }
 
@@ -600,79 +481,6 @@ fn draw_concrete_gradient_layer<Renderer>(
         draw_rect,
         draw_rect,
     );
-}
-
-#[inline]
-fn rects_match(a: Rectangle, b: Rectangle) -> bool {
-    (a.x - b.x).abs() < 0.25
-        && (a.y - b.y).abs() < 0.25
-        && (a.width - b.width).abs() < 0.25
-        && (a.height - b.height).abs() < 0.25
-}
-
-fn try_native_cardinal_linear(
-    cb: &ColdBackground,
-    clip_rect: Rectangle,
-    origin_rect: Rectangle,
-    current_color: Color,
-    opacity: f32,
-) -> Option<Linear> {
-    if !rects_match(clip_rect, origin_rect) {
-        return None;
-    }
-    if matches!(cb.size(), Some(BgSize::Custom(_, _))) {
-        return None;
-    }
-    if cb.position_x().is_some() || cb.position_y().is_some() {
-        return None;
-    }
-    if matches!(cb.repeat, Some(BgRepeat::Space | BgRepeat::Round)) {
-        return None;
-    }
-
-    // `iced_tiny_skia` interpolates native linear gradients strictly in sRGB.
-    // Route OKLab / OKLCH / HSL through the cached 256-entry exact CSS Color 4 LUT
-    // so curved polar/perceptual trajectories have 0 piecewise-sRGB chord error.
-    let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
-    if interp != GradientInterp::Srgb {
-        return None;
-    }
-
-    let deg: f32 = match cb.image_kind? {
-        BgImageKind::LinearDir => match cb.linear_dir? {
-            GradientDirection::ToT => 0.0,
-            GradientDirection::ToR => 90.0,
-            GradientDirection::ToB => 180.0,
-            GradientDirection::ToL => 270.0,
-            _ => return None,
-        },
-        BgImageKind::LinearAngle => {
-            let d = cb.angle_deg.unwrap_or(180.0).rem_euclid(360.0);
-            if (d - 0.0).abs() < 1e-3 || (d - 360.0).abs() < 1e-3 {
-                0.0
-            } else if (d - 90.0).abs() < 1e-3 {
-                90.0
-            } else if (d - 180.0).abs() < 1e-3 {
-                180.0
-            } else if (d - 270.0).abs() < 1e-3 {
-                270.0
-            } else {
-                return None;
-            }
-        }
-        _ => return None,
-    };
-
-    let (stops, stop_len) = build_stop_list(cb, current_color);
-    if has_wide_gamut_stop(&stops[..stop_len]) {
-        return None;
-    }
-    let mut linear = Linear::new(Radians(deg.to_radians()));
-    for &(pos, rgba) in &stops[..stop_len] {
-        let a = (rgba[3] * opacity).clamp(0.0, 1.0);
-        linear = linear.add_stop(pos.clamp(0.0, 1.0), Color::from_rgba(rgba[0], rgba[1], rgba[2], a));
-    }
-    Some(linear)
 }
 
 const MAX_RASTER_DIM: u32 = 4096;

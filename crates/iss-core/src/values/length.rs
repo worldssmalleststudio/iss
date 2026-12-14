@@ -49,6 +49,10 @@ pub enum CalcOp<S: Storage> {
     Sub,
     Mul(f32),
     Div(f32),
+    /// Pops `(rhs, lhs)` and multiplies them (for dynamic `var(--k) * (100% + 2px)`).
+    MulBinary,
+    /// Pops `(rhs, lhs)` and divides `lhs / rhs` (when `rhs != 0`).
+    DivBinary,
     Min,
     Max,
     Clamp,
@@ -72,6 +76,8 @@ impl<S: Storage> CalcOp<S> {
             Self::Sub => CalcOp::Sub,
             Self::Mul(k) => CalcOp::Mul(*k),
             Self::Div(k) => CalcOp::Div(*k),
+            Self::MulBinary => CalcOp::MulBinary,
+            Self::DivBinary => CalcOp::DivBinary,
             Self::Min => CalcOp::Min,
             Self::Max => CalcOp::Max,
             Self::Clamp => CalcOp::Clamp,
@@ -336,6 +342,52 @@ impl<S: Storage> LengthExpr<S> {
                                 }
                             }
                         }
+                        CalcOp::MulBinary => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: 0.0, px: k },
+                                        StackItem::Linear { pct, px },
+                                    )
+                                    | (
+                                        StackItem::Linear { pct, px },
+                                        StackItem::Linear { pct: 0.0, px: k },
+                                    ) => stack.push(StackItem::Linear {
+                                        pct: pct * k,
+                                        px: px * k,
+                                    }),
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::MulBinary);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::DivBinary => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct, px },
+                                        StackItem::Linear { pct: 0.0, px: k },
+                                    ) if k.abs() > 1e-12 => stack.push(StackItem::Linear {
+                                        pct: pct / k,
+                                        px: px / k,
+                                    }),
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::DivBinary);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
                         CalcOp::Min => {
                             if stack.len() >= 2 {
                                 let rhs = stack.pop().unwrap();
@@ -455,6 +507,8 @@ pub enum ResolvedCalcOp {
     Sub,
     Mul(f32),
     Div(f32),
+    MulBinary,
+    DivBinary,
     Min,
     Max,
     Clamp,
@@ -620,6 +674,20 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
             ResolvedCalcOp::Div(k) => {
                 if sp >= 1 && k.abs() > 1e-12 {
                     stack[sp - 1] /= k;
+                }
+            }
+            ResolvedCalcOp::MulBinary => {
+                if sp >= 2 {
+                    sp -= 1;
+                    stack[sp - 1] *= stack[sp];
+                }
+            }
+            ResolvedCalcOp::DivBinary => {
+                if sp >= 2 {
+                    sp -= 1;
+                    if stack[sp].abs() > 1e-12 {
+                        stack[sp - 1] /= stack[sp];
+                    }
                 }
             }
             ResolvedCalcOp::Min => {

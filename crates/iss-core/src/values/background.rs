@@ -10,7 +10,7 @@ use crate::color::{parse_arbitrary_color, parse_color_token, IssColor};
 use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage, Storage};
 use crate::values::{ColorExpr, LengthExpr, ResolvedLength};
 use crate::{
-    BgAttachment, BgBlendMode, BgClip, BgImageKind, BgOrigin, BgRepeat, BgSize, ColdBackground,
+    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize,
     GradientDirection, GradientInterp, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat,
     RadialExtent, RadialShape,
 };
@@ -485,6 +485,7 @@ impl MaskEdgeStopSpec<OwnedStorage> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaskGradientSlots<S: Storage> {
     pub kind: Option<GradientKind<S>>,
+    pub implicit_kind: Option<GradientKind<S>>,
     pub radial_shape: Option<RadialShape>,
     pub radial_extent: Option<RadialExtent>,
     pub radial_at: Option<(LengthExpr<S>, LengthExpr<S>)>,
@@ -495,6 +496,7 @@ pub struct MaskGradientSlots<S: Storage> {
     /// Per-edge masks `[top, right, bottom, left]` for Tailwind v4.1 `mask-{t,r,b,l,x,y}-*`.
     pub edge_stops: [Option<MaskEdgeStopSpec<S>>; 4],
     pub mode: Option<MaskMode>,
+    pub mask_type: Option<crate::MaskType>,
     pub composite: Option<MaskComposite>,
     pub size: Option<BgSize>,
     pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
@@ -509,6 +511,7 @@ impl<S: Storage> MaskGradientSlots<S> {
     pub const fn empty() -> Self {
         Self {
             kind: None,
+            implicit_kind: None,
             radial_shape: None,
             radial_extent: None,
             radial_at: None,
@@ -518,6 +521,7 @@ impl<S: Storage> MaskGradientSlots<S> {
             to_pos: None,
             edge_stops: [None, None, None, None],
             mode: None,
+            mask_type: None,
             composite: None,
             size: None,
             position: None,
@@ -530,6 +534,7 @@ impl<S: Storage> MaskGradientSlots<S> {
     pub fn to_owned_slots(&self) -> MaskGradientSlots<OwnedStorage> {
         MaskGradientSlots {
             kind: self.kind.as_ref().map(GradientKind::to_owned_spec),
+            implicit_kind: self.implicit_kind.as_ref().map(GradientKind::to_owned_spec),
             radial_shape: self.radial_shape,
             radial_extent: self.radial_extent,
             radial_at: self
@@ -547,6 +552,7 @@ impl<S: Storage> MaskGradientSlots<S> {
                 self.edge_stops[3].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
             ],
             mode: self.mode,
+            mask_type: self.mask_type,
             composite: self.composite,
             size: self.size,
             position: self
@@ -571,6 +577,10 @@ impl MaskGradientSlots<OwnedStorage> {
         };
         Self {
             kind: other.kind.clone().or_else(|| self.kind.clone()),
+            implicit_kind: other
+                .implicit_kind
+                .clone()
+                .or_else(|| self.implicit_kind.clone()),
             radial_shape: other.radial_shape.or(self.radial_shape),
             radial_extent: other.radial_extent.or(self.radial_extent),
             radial_at: other.radial_at.clone().or_else(|| self.radial_at.clone()),
@@ -585,6 +595,7 @@ impl MaskGradientSlots<OwnedStorage> {
                 merge_edge(&self.edge_stops[3], &other.edge_stops[3]),
             ],
             mode: other.mode.or(self.mode),
+            mask_type: other.mask_type.or(self.mask_type),
             composite: other.composite.or(self.composite),
             size: other.size.or(self.size),
             position: other.position.clone().or_else(|| self.position.clone()),
@@ -668,6 +679,51 @@ pub struct ConcreteGradient {
     pub repeat_start: f32,
     pub repeat_span: f32,
     pub stops: SmallCopyCow<ResolvedGradientStop, 4>,
+    /// Token-resolved authored gradient spec for exact tile-size resolution
+    /// (preserves pixel stops, double-position stops, midpoint hints, corner
+    /// directions, and radial shape/extent across arbitrary `(tile_w, tile_h)`).
+    pub tile_spec: Option<Arc<GradientSpec<OwnedStorage>>>,
+}
+
+impl ConcreteGradient {
+    /// Resolves this gradient against a concrete pixel tile size `(tw, th)`.
+    /// Uses exact CSS Images Level 4 geometry and stop fixup whenever `tile_spec` is present;
+    /// otherwise scales the unit-space preview geometry directly.
+    pub fn resolve_for_tile(&self, tw: f32, th: f32) -> ConcreteGradient {
+        if let Some(ref spec) = self.tile_spec {
+            return resolve_gradient_to_concrete(spec, tw, th, IssColor::TRANSPARENT);
+        }
+        let mut out = self.clone();
+        out.kind = match self.kind {
+            ResolvedGradientKind::Linear { p0, p1 } => {
+                let vx = p1[0] - p0[0];
+                let vy = p1[1] - p0[1];
+                let vlen = (vx * vx + vy * vy).sqrt().max(1e-6);
+                let dx = vx / vlen;
+                let dy = vy / vlen;
+                let half_len = 0.5 * (dx.abs() * tw + dy.abs() * th);
+                let cx = 0.5 * tw;
+                let cy = 0.5 * th;
+                ResolvedGradientKind::Linear {
+                    p0: [cx - dx * half_len, cy - dy * half_len],
+                    p1: [cx + dx * half_len, cy + dy * half_len],
+                }
+            }
+            ResolvedGradientKind::Radial { center, rx, ry } => ResolvedGradientKind::Radial {
+                center: [center[0] * tw, center[1] * th],
+                rx: rx * tw,
+                ry: ry * th,
+            },
+            ResolvedGradientKind::Conic {
+                center,
+                from_angle_rad,
+            } => ResolvedGradientKind::Conic {
+                center: [center[0] * tw, center[1] * th],
+                from_angle_rad,
+            },
+        };
+        out
+    }
 }
 
 /// Resolved paint image (shared by `ComputedBgLayer` and `ComputedMaskLayer`).
@@ -1738,6 +1794,7 @@ pub fn resolve_gradient_to_concrete(
             repeat_start: 0.0,
             repeat_span: 1.0,
             stops: SmallCopyCow::EMPTY,
+            tile_spec: None,
         };
     }
 
@@ -1822,193 +1879,8 @@ pub fn resolve_gradient_to_concrete(
         repeat_start,
         repeat_span: if repeating { repeat_span } else { 1.0 },
         stops: SmallCopyCow::from_slice(&resolved),
+        tile_spec: None,
     }
-}
-
-/// Converts a structured [`ColdBackground`] gradient (`bg-linear-*`, `bg-radial*`, `bg-conic*`)
-/// into the unified [`ConcreteGradient`] representation shared by both `wgpu` and `tiny-skia`.
-pub fn resolve_cold_bg_gradient_to_concrete(
-    cb: &ColdBackground,
-    tile_w: f32,
-    tile_h: f32,
-    current_color: IssColor,
-) -> Option<ConcreteGradient> {
-    let tw = tile_w.max(1.0);
-    let th = tile_h.max(1.0);
-    let kind = match cb.image_kind? {
-        BgImageKind::LinearDir => {
-            let dir = cb.linear_dir.unwrap_or(GradientDirection::ToB);
-            let (rx, ry) = match dir {
-                GradientDirection::ToT => (0.0, -1.0),
-                GradientDirection::ToB => (0.0, 1.0),
-                GradientDirection::ToR => (1.0, 0.0),
-                GradientDirection::ToL => (-1.0, 0.0),
-                GradientDirection::ToTr => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (th / l, -tw / l)
-                }
-                GradientDirection::ToBr => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (th / l, tw / l)
-                }
-                GradientDirection::ToBl => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (-th / l, tw / l)
-                }
-                GradientDirection::ToTl => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (-th / l, -tw / l)
-                }
-            };
-            let len = (tw * rx.abs() + th * ry.abs()).max(1e-4);
-            let hx = rx * (len * 0.5);
-            let hy = ry * (len * 0.5);
-            let cx = tw * 0.5;
-            let cy = th * 0.5;
-            ResolvedGradientKind::Linear {
-                p0: [cx - hx, cy - hy],
-                p1: [cx + hx, cy + hy],
-            }
-        }
-        BgImageKind::LinearAngle => {
-            let rad = cb.angle_deg.unwrap_or(180.0).to_radians();
-            let rx = rad.sin();
-            let ry = -rad.cos();
-            let len = (tw * rx.abs() + th * ry.abs()).max(1e-4);
-            let hx = rx * (len * 0.5);
-            let hy = ry * (len * 0.5);
-            let cx = tw * 0.5;
-            let cy = th * 0.5;
-            ResolvedGradientKind::Linear {
-                p0: [cx - hx, cy - hy],
-                p1: [cx + hx, cy + hy],
-            }
-        }
-        BgImageKind::Radial => {
-            let cx = cb.grad_at_x().map_or(tw * 0.5, |c| c.resolve_origin(tw));
-            let cy = cb.grad_at_y().map_or(th * 0.5, |c| c.resolve_origin(th));
-            let dx_min = cx.abs().min((tw - cx).abs());
-            let dx_max = cx.abs().max((tw - cx).abs());
-            let dy_min = cy.abs().min((th - cy).abs());
-            let dy_max = cy.abs().max((th - cy).abs());
-            let shape = cb.radial_shape.unwrap_or(RadialShape::Ellipse);
-            let extent = cb.radial_extent.unwrap_or(RadialExtent::FarthestCorner);
-            let (rx, ry) = match (shape, extent) {
-                (RadialShape::Circle, RadialExtent::ClosestSide) => {
-                    let r = dx_min.min(dy_min);
-                    (r, r)
-                }
-                (RadialShape::Circle, RadialExtent::FarthestSide) => {
-                    let r = dx_max.max(dy_max);
-                    (r, r)
-                }
-                (RadialShape::Circle, RadialExtent::ClosestCorner) => {
-                    let r = (dx_min * dx_min + dy_min * dy_min).sqrt();
-                    (r, r)
-                }
-                (RadialShape::Circle, RadialExtent::FarthestCorner) => {
-                    let r = (dx_max * dx_max + dy_max * dy_max).sqrt();
-                    (r, r)
-                }
-                (RadialShape::Ellipse, RadialExtent::ClosestSide) => (dx_min, dy_min),
-                (RadialShape::Ellipse, RadialExtent::FarthestSide) => (dx_max, dy_max),
-                (RadialShape::Ellipse, RadialExtent::ClosestCorner) => {
-                    let s = core::f32::consts::SQRT_2;
-                    (dx_min * s, dy_min * s)
-                }
-                (RadialShape::Ellipse, RadialExtent::FarthestCorner) => {
-                    let s = core::f32::consts::SQRT_2;
-                    (dx_max * s, dy_max * s)
-                }
-            };
-            ResolvedGradientKind::Radial {
-                center: [cx, cy],
-                rx: rx.max(1e-4),
-                ry: ry.max(1e-4),
-            }
-        }
-        BgImageKind::Conic => {
-            let cx = cb.grad_at_x().map_or(tw * 0.5, |c| c.resolve_origin(tw));
-            let cy = cb.grad_at_y().map_or(th * 0.5, |c| c.resolve_origin(th));
-            ResolvedGradientKind::Conic {
-                center: [cx, cy],
-                from_angle_rad: cb.angle_deg.unwrap_or(0.0).to_radians(),
-            }
-        }
-        BgImageKind::None | BgImageKind::Arbitrary => return None,
-    };
-
-    let from_c = if let Some(fc) = cb.from_color() {
-        fc
-    } else if cb.from_color_keyword().is_some() {
-        current_color
-    } else {
-        IssColor::TRANSPARENT
-    };
-    let to_c = if let Some(tc) = cb.to_color() {
-        tc
-    } else if cb.to_color_keyword().is_some() {
-        current_color
-    } else {
-        IssColor::TRANSPARENT
-    };
-    let from_p = cb.from_pos.get().map_or(0.0, |p| (p / 100.0).clamp(0.0, 1.0));
-    let to_p = cb.to_pos.get().map_or(1.0, |p| (p / 100.0).clamp(0.0, 1.0));
-    let via_c = if let Some(vc) = cb.via_color() {
-        Some(vc)
-    } else if cb.via_color_keyword().is_some() {
-        Some(current_color)
-    } else {
-        None
-    };
-
-    let mut stops = [ResolvedGradientStop::default(); 4];
-    let len = if let Some(vc) = via_c {
-        let via_p = cb
-            .via_pos
-            .get()
-            .map_or((from_p + to_p) * 0.5, |p| (p / 100.0).clamp(0.0, 1.0));
-        stops[0] = ResolvedGradientStop {
-            color: from_c,
-            t: from_p,
-            hint_ratio: 0.5,
-        };
-        stops[1] = ResolvedGradientStop {
-            color: vc,
-            t: via_p,
-            hint_ratio: 0.5,
-        };
-        stops[2] = ResolvedGradientStop {
-            color: to_c,
-            t: to_p,
-            hint_ratio: 0.5,
-        };
-        3
-    } else {
-        stops[0] = ResolvedGradientStop {
-            color: from_c,
-            t: from_p,
-            hint_ratio: 0.5,
-        };
-        stops[1] = ResolvedGradientStop {
-            color: to_c,
-            t: to_p,
-            hint_ratio: 0.5,
-        };
-        2
-    };
-
-    Some(ConcreteGradient {
-        kind,
-        repeating: false,
-        interp: cb.interp.unwrap_or(GradientInterp::Oklab),
-        repeat_start: 0.0,
-        repeat_span: 1.0,
-        stops: SmallCopyCow::Inline {
-            len: len as u8,
-            items: stops,
-        },
-    })
 }
 
 #[cfg(test)]

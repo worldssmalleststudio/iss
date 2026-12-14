@@ -19,8 +19,10 @@ mod widget;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+#[cfg(feature = "wgpu")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "wgpu")]
 static NEXT_BOX_NODE_ID: AtomicU64 = AtomicU64::new(1);
 
 use iced::advanced::image as adv_image;
@@ -35,11 +37,10 @@ use iced::widget::image as widget_image;
 use iced::{mouse, window, Color, Element, Event, Length, Padding, Rectangle, Shadow, Size, Vector};
 
 use iss_core::{
-    AlignItems, AuthoredCorners, BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground,
-    ColdEffects, ColdFilters, ColdTransforms, Cursor, Float, ForcedColorAdjust, InlineStr,
-    IssLength, IssOffset, IssStyle, NodeAttr, NodeStateFlags, OutlineStyle, OverscrollBehavior,
-    PointerEvents, PseudoElement, Resize, ScrollSnapAlign, ScrollSnapStop, SelectorMarkers,
-    ShadowPreset, StyleOp, TouchAction, UserSelect, Visibility, WillChange,
+    AlignItems, AuthoredCorners, BorderStyle, BreakEdge, BreakInside, Clear, Cursor, Float,
+    ForcedColorAdjust, IssLength, IssOffset, IssStyle, NodeAttr, NodeStateFlags, OutlineStyle,
+    OverscrollBehavior, PointerEvents, PseudoElement, Resize, ScrollSnapAlign, ScrollSnapStop,
+    ShadowPreset, TouchAction, UserSelect, Visibility, WillChange,
 };
 
 use crate::container_query::DynamicLayoutOverride;
@@ -49,7 +50,8 @@ use crate::selector_box::{build_selector_box_cfg, style_may_be_hidden};
 use crate::selector_ctx::{
     compute_resolve_env_key, resolve_cascaded_style, snapshot_current_selector_env_with_theme,
     style_has_focus_within, style_has_hover_or_active_dependency, subtree_node_attrs,
-    subtree_node_states, IssNativeStyleHint, IssNodeState, IssSelectorTreeState,
+    subtree_node_states, IssNativeStyleHint, IssNodeState, IssSelectorTreeState, OwnedMarkers,
+    OwnedRule,
 };
 
 /// Unified layout & paint metadata exposed to parent containers (`IssStack`, `IssFlex`, `IssGrid`,
@@ -215,20 +217,23 @@ impl IssItemMeta {
                 ..FlexGridItemMeta::default()
             }
         };
-        let has_mix_blend = style
-            .cold_effects()
-            .and_then(ColdEffects::mix_blend_mode)
-            .is_some_and(|m| m != iss_core::MixBlendMode::Normal);
-        let has_backdrop_filter = style
-            .cold_filters()
-            .is_some_and(ColdFilters::has_active_backdrop_filter)
-            || style
-                .backdrop_filter_arbitrary()
-                .is_some_and(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("none"));
+        let computed = style.compute_default();
+        let has_mix_blend = computed
+            .effects
+            .as_deref()
+            .is_some_and(|e| e.mix_blend_mode != iss_core::MixBlendMode::Normal);
+        let has_backdrop_filter = computed
+            .effects
+            .as_deref()
+            .is_some_and(|e| !e.backdrop_filters.is_empty());
         let opacity = style.opacity().unwrap_or(1.0);
         let raw_bg = style.bg().map(crate::to_iced_color);
         let margin = style.resolved_margin();
         let sm = style.scroll_margin();
+        let sm_px = |l: Option<IssLength>| match l {
+            Some(IssLength::Px(px)) => px,
+            _ => 0.0,
+        };
         let block_auto_width = block_auto_width_candidate
             && matches!(style.effective_width(), None | Some(IssLength::Auto))
             && style.display() != Some(iss_core::Display::InlineFlex);
@@ -242,7 +247,7 @@ impl IssItemMeta {
             has_backdrop_filter,
             opaque_surface: is_opaque_box_surface(
                 raw_bg,
-                style.cold_bg(),
+                &computed.surface.background_layers,
                 opacity,
                 has_mix_blend,
                 has_backdrop_filter,
@@ -260,10 +265,10 @@ impl IssItemMeta {
             scroll_snap_align: style.scroll_snap_align(),
             scroll_snap_stop: style.scroll_snap_stop(),
             scroll_margin: [
-                sm[0].unwrap_or(0.0),
-                sm[1].unwrap_or(0.0),
-                sm[2].unwrap_or(0.0),
-                sm[3].unwrap_or(0.0),
+                sm_px(sm.top),
+                sm_px(sm.right),
+                sm_px(sm.bottom),
+                sm_px(sm.left),
             ],
             block_auto_width,
             is_sr_only: style.is_sr_only(),
@@ -346,135 +351,25 @@ pub(crate) const COND_IN_HOVER: u8 = 1 << 4;
 
 /// Returns `true` if `op` can change box layout geometry, flow participation, or z-stacking.
 #[inline]
-pub(crate) fn style_op_affects_layout(op: StyleOp) -> bool {
-    matches!(
-        op,
-        StyleOp::Pad { .. }
-            | StyleOp::PadLogical { .. }
-            | StyleOp::Margin { .. }
-            | StyleOp::MarginLogical { .. }
-            | StyleOp::MarginAuto(_)
-            | StyleOp::MarginAutoLogical(_)
-            | StyleOp::MarginXAuto
-            | StyleOp::SpaceX(_)
-            | StyleOp::SpaceY(_)
-            | StyleOp::SpaceXReverse
-            | StyleOp::SpaceYReverse
-            | StyleOp::Gap { .. }
-            | StyleOp::Width(_)
-            | StyleOp::Height(_)
-            | StyleOp::MinWidth(_)
-            | StyleOp::MaxWidth(_)
-            | StyleOp::MinHeight(_)
-            | StyleOp::MaxHeight(_)
-            | StyleOp::InlineSize(_)
-            | StyleOp::MinInlineSize(_)
-            | StyleOp::MaxInlineSize(_)
-            | StyleOp::BlockSize(_)
-            | StyleOp::MinBlockSize(_)
-            | StyleOp::MaxBlockSize(_)
-            | StyleOp::AspectRatio(_)
-            | StyleOp::BoxSizing(_)
-            | StyleOp::Display(_)
-            | StyleOp::Visibility(_)
-            | StyleOp::Float(_)
-            | StyleOp::Clear(_)
-            | StyleOp::FlexDirection(_)
-            | StyleOp::FlexWrap(_)
-            | StyleOp::FlexBasis(_)
-            | StyleOp::FlexGrow(_)
-            | StyleOp::FlexShrink(_)
-            | StyleOp::Order(_)
-            | StyleOp::GridColsNone
-            | StyleOp::GridColsSubgrid
-            | StyleOp::GridColsRepeat(_)
-            | StyleOp::GridColsResetTracks
-            | StyleOp::GridColsPushTrack(_)
-            | StyleOp::GridRowsNone
-            | StyleOp::GridRowsSubgrid
-            | StyleOp::GridRowsRepeat(_)
-            | StyleOp::GridRowsResetTracks
-            | StyleOp::GridRowsPushTrack(_)
-            | StyleOp::GridColStart(_)
-            | StyleOp::GridColEnd(_)
-            | StyleOp::GridRowStart(_)
-            | StyleOp::GridRowEnd(_)
-            | StyleOp::GridAutoFlow(_)
-            | StyleOp::GridAutoColumns(_)
-            | StyleOp::GridAutoRows(_)
-            | StyleOp::JustifyContent(_)
-            | StyleOp::JustifyItems(_)
-            | StyleOp::JustifySelf(_)
-            | StyleOp::AlignContent(_)
-            | StyleOp::AlignItems(_)
-            | StyleOp::AlignSelf(_)
-            | StyleOp::Position(_)
-            | StyleOp::PosTop(_)
-            | StyleOp::PosRight(_)
-            | StyleOp::PosBottom(_)
-            | StyleOp::PosLeft(_)
-            | StyleOp::InsetInlineStart(_)
-            | StyleOp::InsetInlineEnd(_)
-            | StyleOp::ZIndex(_)
-            | StyleOp::BorderWidth { .. }
-            | StyleOp::BorderWidthLogical { .. }
-            | StyleOp::DivideX(_)
-            | StyleOp::DivideY(_)
-            | StyleOp::FontSize { .. }
-            | StyleOp::LineHeight(_)
-            | StyleOp::Zoom(_)
-            | StyleOp::ZoomNormal
-            | StyleOp::SrOnly(_)
-    )
-}
-
 /// Computes compact conditional feature bits for a dynamic [`IssStyle`] so parent containers
 /// conservatively track conditional `backdrop-filter`, `mix-blend-*`, `z-*`, layout-affecting
 /// variants, and `in-hover:`/`in-active:` dependencies.
 pub(crate) fn compute_style_cond_flags(style: &IssStyle) -> u8 {
+    let bits = style.conditional_hazard_bits();
     let mut flags = 0u8;
-    for d in style.decls() {
-        if d.is_base() {
-            continue;
-        }
-        if d.theme_idx != 0 || style_op_affects_layout(d.op) {
-            flags |= COND_LAYOUT;
-        }
-        match d.op {
-            StyleOp::MixBlendMode(m) if m != iss_core::MixBlendMode::Normal => {
-                flags |= COND_MIX_BLEND;
-            }
-            StyleOp::ZIndex(iss_core::ZIndex::Value(v)) if v != 0 => {
-                flags |= COND_EXPLICIT_Z;
-            }
-            StyleOp::BackdropBlur(_)
-            | StyleOp::BackdropBrightness(_)
-            | StyleOp::BackdropContrast(_)
-            | StyleOp::BackdropGrayscale(_)
-            | StyleOp::BackdropHueRotate(_)
-            | StyleOp::BackdropInvert(_)
-            | StyleOp::BackdropOpacity(_)
-            | StyleOp::BackdropSaturate(_)
-            | StyleOp::BackdropSepia(_) => {
-                flags |= COND_BACKDROP_FILTER;
-            }
-            _ => {}
-        }
+    if (bits & (1 << 0)) != 0 {
+        flags |= COND_LAYOUT;
     }
-    if style.has_selector_chains()
-        && style.chains().iter().any(|ch| {
-            ch.iter().any(|atom| {
-                matches!(
-                    atom,
-                    iss_core::SelectorAtom::InState(
-                        iss_core::SimpleState::Hover | iss_core::SimpleState::Active
-                    ) | iss_core::SelectorAtom::NotIn(
-                        iss_core::SimpleState::Hover | iss_core::SimpleState::Active
-                    ) | iss_core::SelectorAtom::InArbitrary(_)
-                )
-            })
-        })
-    {
+    if (bits & (1 << 1)) != 0 {
+        flags |= COND_MIX_BLEND;
+    }
+    if (bits & (1 << 2)) != 0 {
+        flags |= COND_EXPLICIT_Z;
+    }
+    if (bits & (1 << 3)) != 0 {
+        flags |= COND_BACKDROP_FILTER;
+    }
+    if (bits & (1 << 5)) != 0 {
         flags |= COND_IN_HOVER;
     }
     flags
@@ -546,26 +441,7 @@ pub(crate) fn read_subtree_flags(tree: &Tree) -> SubtreeFlags {
 /// Returns `true` if any conditional declaration on `style` can set `mix-blend-*`, `isolate`,
 /// non-zero `z-index`, or any `backdrop-*` filter.
 pub(crate) fn style_has_conditional_single_pass_hazard(style: &IssStyle) -> bool {
-    style.decls().iter().any(|d| {
-        if d.is_base() {
-            return false;
-        }
-        match d.op {
-            StyleOp::MixBlendMode(m) => m != iss_core::MixBlendMode::Normal,
-            StyleOp::Isolation(iss_core::Isolation::Isolate) => true,
-            StyleOp::ZIndex(iss_core::ZIndex::Value(v)) => v != 0,
-            StyleOp::BackdropBlur(_)
-            | StyleOp::BackdropBrightness(_)
-            | StyleOp::BackdropContrast(_)
-            | StyleOp::BackdropGrayscale(_)
-            | StyleOp::BackdropHueRotate(_)
-            | StyleOp::BackdropInvert(_)
-            | StyleOp::BackdropOpacity(_)
-            | StyleOp::BackdropSaturate(_)
-            | StyleOp::BackdropSepia(_) => true,
-            _ => false,
-        }
-    })
+    (style.conditional_hazard_bits() & ((1 << 1) | (1 << 2) | (1 << 3) | (1 << 4))) != 0
 }
 
 /// Marker `Tree` tag for static `sr-only` text nodes so parent flex/grid containers detect
@@ -643,15 +519,15 @@ pub(crate) struct CachedResolvedBox {
     pub(crate) visual_hash: u64,
     pub(crate) is_hidden: bool,
     pub(crate) is_query_container: bool,
-    pub(crate) container_name: Option<InlineStr<24>>,
+    pub(crate) container_name: Option<String>,
     pub(crate) layout_override: Option<DynamicLayoutOverride>,
     pub(crate) inflow_pseudos: Option<InflowPseudos>,
     pub(crate) abs_pseudos: Option<AbsPseudos>,
     pub(crate) self_states: NodeStateFlags,
     pub(crate) desc_states: NodeStateFlags,
     pub(crate) desc_attrs: Vec<NodeAttr>,
-    pub(crate) desc_entries: Vec<iss_core::InheritedDecl>,
-    pub(crate) direct_entries: Vec<iss_core::InheritedDecl>,
+    pub(crate) desc_entries: Vec<OwnedRule>,
+    pub(crate) direct_entries: Vec<OwnedRule>,
     pub(crate) suppress_native_child: bool,
     pub(crate) active_animation: Option<iss_core::AnimationPreset>,
 }
@@ -672,10 +548,9 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) subtree_flags: SubtreeFlags,
     pub(crate) cond_flags: u8,
     pub(crate) last_rtl: bool,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(crate) node_id: u64,
     pub(crate) diff_epoch: u64,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub(crate) visual_hash: u64,
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
@@ -698,6 +573,7 @@ impl IssBoxTreeState {
             subtree_flags: SubtreeFlags::NONE,
             cond_flags: 0,
             last_rtl: false,
+            #[cfg(feature = "wgpu")]
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
             visual_hash: 0,
@@ -726,6 +602,7 @@ impl IssBoxTreeState {
             subtree_flags: SubtreeFlags::NONE,
             cond_flags,
             last_rtl: false,
+            #[cfg(feature = "wgpu")]
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
             visual_hash: 0,
@@ -994,10 +871,10 @@ impl IssBoxTreeState {
     }
 
     #[inline]
-    pub(crate) fn markers(&self) -> SelectorMarkers {
+    pub(crate) fn markers(&self) -> OwnedMarkers {
         self.selector
             .as_deref()
-            .map_or(SelectorMarkers::EMPTY, |s| s.markers)
+            .map_or_else(OwnedMarkers::empty, |s| s.markers.clone())
     }
 }
 
@@ -1073,49 +950,24 @@ pub(crate) enum PosMode {
     Fixed,
 }
 
-/// Out-of-line storage for rare string fields on [`IssBoxConfig`].
-///
-/// Bundling these into a single `Option<Box<IssBoxExtras>>` keeps `IssBoxConfig`
-/// compact and reduces `Drop` glue to a single null check on the common path.
+/// Out-of-line storage for rare string/theme fields on [`IssBoxConfig`].
 pub(crate) struct IssBoxExtras {
-    pub(crate) transform_arbitrary: Option<String>,
-    pub(crate) bg_arbitrary_image: Option<String>,
     pub(crate) cursor_custom: Option<String>,
     pub(crate) custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
-    pub(crate) custom_mask_specs:
-        Option<std::sync::Arc<[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>>,
-    pub(crate) clip_path: Option<iss_core::values::ClipShape>,
 }
 
 impl IssBoxExtras {
     #[inline]
     pub(crate) fn pack(
-        transform_arbitrary: Option<String>,
-        bg_arbitrary_image: Option<String>,
         cursor_custom: Option<String>,
         custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
-        custom_mask_specs: Option<
-            std::sync::Arc<[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
-        >,
-        clip_path: Option<iss_core::values::ClipShape>,
     ) -> Option<Box<Self>> {
-        let clip_path = clip_path.filter(|c| !c.is_none());
-        if transform_arbitrary.is_none()
-            && bg_arbitrary_image.is_none()
-            && cursor_custom.is_none()
-            && custom_vars_theme.is_none()
-            && custom_mask_specs.is_none()
-            && clip_path.is_none()
-        {
+        if cursor_custom.is_none() && custom_vars_theme.is_none() {
             None
         } else {
             Some(Box::new(Self {
-                transform_arbitrary,
-                bg_arbitrary_image,
                 cursor_custom,
                 custom_vars_theme,
-                custom_mask_specs,
-                clip_path,
             }))
         }
     }
@@ -1123,6 +975,10 @@ impl IssBoxExtras {
 
 /// Complete configuration for one unified [`IssBox`] widget.
 pub(crate) struct IssBoxConfig {
+    /// Canonical v0.4 authored `StyleSpec` (16B, O(1) clone).
+    pub(crate) source_spec: IssStyle,
+    /// Fully computed v0.4 `ComputedStyle` (structurally shared `Arc`).
+    pub(crate) computed: std::sync::Arc<iss_core::ComputedStyle>,
     // Surface box
     pub(crate) width: Length,
     pub(crate) height: Length,
@@ -1136,12 +992,9 @@ pub(crate) struct IssBoxConfig {
     pub(crate) is_explicit_row_flex: bool,
     pub(crate) background: Option<Color>,
     pub(crate) bg_is_current: bool,
-    pub(crate) cold_bg: Option<ColdBackground>,
-    pub(crate) cold_effects: Option<ColdEffects>,
-    pub(crate) cold_filters: Option<ColdFilters>,
+    pub(crate) bg_current_color_source: Option<Box<IssStyle>>,
     pub(crate) filter_chain: iss_core::values::FilterChain,
     pub(crate) backdrop_filter_chain: iss_core::values::FilterChain,
-    pub(crate) cold_transforms: Option<ColdTransforms>,
     pub(crate) shadow_preset: Option<ShadowPreset>,
     pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
@@ -1222,17 +1075,8 @@ pub(crate) struct IssBoxConfig {
 
 impl IssBoxConfig {
     #[inline]
-    pub(super) fn transform_arbitrary(&self) -> Option<&str> {
-        self.extras
-            .as_deref()
-            .and_then(|e| e.transform_arbitrary.as_deref())
-    }
-
-    #[inline]
-    pub(super) fn bg_arbitrary_image(&self) -> Option<&str> {
-        self.extras
-            .as_deref()
-            .and_then(|e| e.bg_arbitrary_image.as_deref())
+    pub(super) fn effects(&self) -> Option<&iss_core::ComputedEffects> {
+        self.computed.effects.as_deref()
     }
 
     #[inline]
@@ -1243,27 +1087,14 @@ impl IssBoxConfig {
     }
 
     #[inline]
-    pub(super) fn custom_mask_specs(
-        &self,
-    ) -> Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]> {
-        self.extras
-            .as_deref()
-            .and_then(|e| e.custom_mask_specs.as_deref())
-    }
-
-    #[inline]
     pub(super) fn has_active_mask(&self) -> bool {
-        self.cold_effects
-            .as_ref()
-            .is_some_and(ColdEffects::has_active_mask)
-            || self.custom_mask_specs().is_some_and(|s| !s.is_empty())
+        self.effects().is_some_and(|e| !e.mask.is_empty())
     }
 
     #[inline]
     pub(super) fn clip_path(&self) -> Option<&iss_core::values::ClipShape> {
-        self.extras
-            .as_deref()
-            .and_then(|e| e.clip_path.as_ref())
+        self.effects()
+            .map(|e| &e.clip_path)
             .filter(|c| !c.is_none())
     }
 
@@ -1273,78 +1104,23 @@ impl IssBoxConfig {
         self.clip_path().is_some()
     }
 
-    /// Computes dynamic offscreen capture padding around `bounds` for transformed subtrees so
-    /// outer shadows (`shadow-2xl`), outer rings (`ring-8`), outlines (`outline-*` +
-    /// `outline-offset-*`), and outer filter bleeds (`blur-*` / `drop-shadow-*`) never clip at
-    /// the capture edge on either `wgpu` or `tiny-skia`.
-    ///
-    /// Stays at `4.0` logical px when none of those outer effects are present (zero extra
-    /// texture memory on normal transforms) and clamps safely to `128.0` logical px.
+    /// Computes dynamic offscreen capture padding around `bounds` for transformed subtrees.
     pub(super) fn transform_capture_pad(&self) -> f32 {
-        let mut pad = 4.0f32;
-        if let Some(sp) = self.shadow_preset {
-            match sp {
-                ShadowPreset::None => {}
-                ShadowPreset::Custom => {
-                    if let Some(e) = self.cold_effects.as_ref() {
-                        let cs = e.outer_shadow_custom;
-                        let ext = cs.blur() * 1.5
-                            + cs.spread().max(0.0)
-                            + cs.dx().abs().max(cs.dy().abs())
-                            + 4.0;
-                        pad = pad.max(ext);
-                    }
+        let mut pad = crate::filters::decorations_outer_bleed_pad(&self.computed, self.shadow)
+            .max(4.0);
+        for &op in self.filter_chain.as_slice() {
+            match op {
+                iss_core::values::FilterOp::Blur(b) => {
+                    pad = pad.max((b * 3.0).ceil() + 4.0);
                 }
-                p => {
-                    for &(dx, dy, blur, spread, _) in p.layers() {
-                        let ext = blur * 1.5
-                            + spread.max(0.0)
-                            + dx.abs().max(dy.abs())
-                            + 4.0;
-                        pad = pad.max(ext);
-                    }
+                iss_core::values::FilterOp::DropShadow(ds) => {
+                    pad = pad.max(
+                        (ds.blur_sigma * 3.0).ceil()
+                            + ds.offset_x.abs().max(ds.offset_y.abs()).ceil()
+                            + 4.0,
+                    );
                 }
-            }
-        }
-        if self.shadow.blur_radius > 0.0 || self.shadow.color.a > 0.0 {
-            let ext = self.shadow.blur_radius * 1.5
-                + self.shadow.offset.x.abs().max(self.shadow.offset.y.abs())
-                + 4.0;
-            pad = pad.max(ext);
-        }
-        if self.ring_width > 0.0 && !self.ring_inset {
-            pad = pad.max(self.ring_width + 4.0);
-        }
-        if let Some((ow, ost, _, oo)) = self.outline {
-            if ow > 0.0 && ost != OutlineStyle::None {
-                pad = pad.max(ow + oo.max(0.0) + 4.0);
-            }
-        }
-        if let Some(f) = self.cold_filters.as_ref() {
-            if let Some(b) = f.blur() {
-                pad = pad.max((b * 3.0).ceil() + 4.0);
-            }
-            if let Some(p) = f.drop_shadow() {
-                match p {
-                    iss_core::DropShadowPreset::None => {}
-                    iss_core::DropShadowPreset::Custom => {
-                        let cs = f.drop_shadow_custom;
-                        pad = pad.max(
-                            (cs.blur() * 3.0).ceil()
-                                + cs.dx().abs().max(cs.dy().abs()).ceil()
-                                + 4.0,
-                        );
-                    }
-                    preset => {
-                        if let Some((dx, dy, blur, _)) = preset.layer() {
-                            pad = pad.max(
-                                (blur * 3.0).ceil()
-                                    + dx.abs().max(dy.abs()).ceil()
-                                    + 4.0,
-                            );
-                        }
-                    }
-                }
+                _ => {}
             }
         }
         pad.ceil().clamp(4.0, 128.0)
@@ -1466,145 +1242,49 @@ impl IssBoxConfig {
         if let Some(fca) = self.forced_color_adjust {
             h.u64(fca as u64 + 1);
         }
-        if let Some(ref bg) = self.cold_bg {
-            h.u64(crate::backgrounds::hash_cold_bg(bg));
+        if !self.computed.surface.background_layers.is_empty() {
+            h.u64(crate::backgrounds::hash_bg_stack(
+                &self.computed.surface.background_layers,
+            ));
         }
-        let mix_shadow = |h: &mut Fnv, s: &iss_core::CompactShadow| {
-            h.u64(
-                u64::from(s.dx_q as u16)
-                    | (u64::from(s.dy_q as u16) << 16)
-                    | (u64::from(s.blur_q as u16) << 32)
-                    | (u64::from(s.spread_q as u16) << 48),
-            );
-            h.u64(
-                u64::from(s.color.r)
-                    | (u64::from(s.color.g) << 8)
-                    | (u64::from(s.color.b) << 16)
-                    | (u64::from(s.color.a) << 24),
-            );
-        };
-        let mix_iss_color = |h: &mut Fnv, c: iss_core::IssColor| {
-            h.u64(
-                u64::from(c.r)
-                    | (u64::from(c.g) << 8)
-                    | (u64::from(c.b) << 16)
-                    | (u64::from(c.a) << 24),
-            );
-        };
-        if let Some(ref eff) = self.cold_effects {
-            h.u64(u64::from(eff.packed_meta[0]) | (u64::from(eff.packed_meta[1]) << 32));
-            mix_shadow(&mut h, &eff.outer_shadow_custom);
-            mix_shadow(&mut h, &eff.inset_shadow_custom);
-            mix_shadow(&mut h, &eff.text_shadow_custom);
-            for &[a, b] in &eff.mask_stop_pos {
-                h.u64(u64::from(a as u16) | (u64::from(b as u16) << 16));
-            }
-            h.u64(
-                u64::from(eff.inset_ring_width_q)
-                    | (u64::from(eff.shadow_flags) << 16)
-                    | (u64::from(eff.shadow_alpha_q) << 32)
-                    | (u64::from(eff.inset_shadow_alpha_q) << 48),
-            );
-            h.u64(
-                u64::from(eff.text_shadow_alpha_q)
-                    | (u64::from(eff.mask_flags) << 16)
-                    | (u64::from(eff.mask_stop_units) << 32)
-                    | (u64::from(eff.mask_stop_color_set) << 48),
-            );
-            h.u64(
-                u64::from(eff.mask_linear_angle_q as u16)
-                    | (u64::from(eff.mask_conic_angle_q as u16) << 16)
-                    | (u64::from(eff.mask_pos_x_q as u16) << 32)
-                    | (u64::from(eff.mask_pos_y_q as u16) << 48),
-            );
-            h.u64(
-                u64::from(eff.mask_size_x_q as u16)
-                    | (u64::from(eff.mask_size_y_q as u16) << 16)
-                    | (u64::from(eff.mask_radial_at_x_q as u16) << 32)
-                    | (u64::from(eff.mask_radial_at_y_q as u16) << 48),
-            );
-            mix_iss_color(&mut h, eff.shadow_color_raw);
-            mix_iss_color(&mut h, eff.inset_shadow_color_raw);
-            mix_iss_color(&mut h, eff.inset_ring_color_raw);
-            mix_iss_color(&mut h, eff.text_shadow_color_raw);
-            mix_iss_color(&mut h, eff.mask_from_color);
-            mix_iss_color(&mut h, eff.mask_to_color);
-        }
-        if include_filters {
-            if let Some(ref flt) = self.cold_filters {
-                h.u64(u64::from(flt.filter_flags) | (u64::from(flt.backdrop_flags) << 32));
-                mix_shadow(&mut h, &flt.drop_shadow_custom);
-                mix_iss_color(&mut h, flt.drop_shadow_color_raw);
+        if !self.computed.surface.box_shadows.is_empty() {
+            for s in self.computed.surface.box_shadows.as_slice() {
+                h.f32(s.offset_x);
+                h.f32(s.offset_y);
+                h.f32(s.blur);
+                h.f32(s.spread);
                 h.u64(
-                    u64::from(flt.drop_shadow_alpha_q)
-                        | (u64::from(flt.blur_q) << 16)
-                        | (u64::from(flt.brightness_q) << 32)
-                        | (u64::from(flt.contrast_q) << 48),
-                );
-                h.u64(
-                    u64::from(flt.grayscale_q)
-                        | (u64::from(flt.hue_rotate_q as u16) << 16)
-                        | (u64::from(flt.invert_q) << 32)
-                        | (u64::from(flt.saturate_q) << 48),
-                );
-                h.u64(
-                    u64::from(flt.sepia_q)
-                        | (u64::from(flt.backdrop_blur_q) << 16)
-                        | (u64::from(flt.backdrop_brightness_q) << 32)
-                        | (u64::from(flt.backdrop_contrast_q) << 48),
-                );
-                h.u64(
-                    u64::from(flt.backdrop_grayscale_q)
-                        | (u64::from(flt.backdrop_hue_rotate_q as u16) << 16)
-                        | (u64::from(flt.backdrop_invert_q) << 32)
-                        | (u64::from(flt.backdrop_opacity_q) << 48),
-                );
-                h.u64(u64::from(flt.backdrop_saturate_q) | (u64::from(flt.backdrop_sepia_q) << 16));
-            }
-        } else if let Some(ref flt) = self.cold_filters {
-            // Even when outer element filters are excluded, preserve backdrop-filter hash!
-            h.u64(u64::from(flt.backdrop_flags));
-        }
-        if include_transform {
-            if let Some(ref tr) = self.cold_transforms {
-                h.u64(u64::from(tr.flags) | (u64::from(tr.flags2) << 32));
-                h.f32(tr.translate_x);
-                h.f32(tr.translate_y);
-                h.f32(tr.translate_z);
-                h.f32(tr.origin_x);
-                h.f32(tr.origin_y);
-                h.f32(tr.persp_origin_x);
-                h.f32(tr.persp_origin_y);
-                h.u64(
-                    u64::from(tr.rotate_q as u16)
-                        | (u64::from(tr.rotate_x_q as u16) << 16)
-                        | (u64::from(tr.rotate_y_q as u16) << 32)
-                        | (u64::from(tr.rotate_z_q as u16) << 48),
-                );
-                h.u64(
-                    u64::from(tr.scale_x_q as u16)
-                        | (u64::from(tr.scale_y_q as u16) << 16)
-                        | (u64::from(tr.scale_z_q as u16) << 32)
-                        | (u64::from(tr.skew_x_q as u16) << 48),
-                );
-                h.u64(
-                    u64::from(tr.skew_y_q as u16)
-                        | (u64::from(tr.origin_z_q as u16) << 16)
-                        | (u64::from(tr.perspective_q) << 32)
-                        | (u64::from(tr.zoom_q) << 48),
+                    u64::from(s.color.r)
+                        | (u64::from(s.color.g) << 8)
+                        | (u64::from(s.color.b) << 16)
+                        | (u64::from(s.color.a) << 24)
+                        | (u64::from(s.inset) << 32),
                 );
             }
-            if let Some(raw) = self.transform_arbitrary() {
-                let _ = h.write_str(raw);
+        }
+        if let Some(eff) = self.effects() {
+            h.u64(eff.mix_blend_mode as u64);
+            h.u64(eff.isolation as u64);
+            if !eff.mask.is_empty() {
+                let _ = write!(&mut h, "{:?}", eff.mask);
             }
-        }
-        if let Some(cp) = self.clip_path() {
-            let dbg_s = format!("{cp:?}");
-            h.u64(0xC11F_5AFE);
-            let _ = h.write_str(&dbg_s);
-        }
-        if let Some(img) = self.bg_arbitrary_image() {
-            let _ = h.write_str(img);
+            if include_filters && !eff.filters.is_empty() {
+                let _ = write!(&mut h, "{:?}", eff.filters);
+            }
+            if !eff.backdrop_filters.is_empty() {
+                let _ = write!(&mut h, "{:?}", eff.backdrop_filters);
+            }
+            if include_transform && !eff.transforms.is_empty() {
+                let _ = write!(
+                    &mut h,
+                    "{:?}{:?}{:?}",
+                    eff.transforms, eff.transform_origin, eff.perspective_px
+                );
+            }
+            if !eff.clip_path.is_none() {
+                h.u64(0xC11F_5AFE);
+                let _ = write!(&mut h, "{:?}", eff.clip_path);
+            }
         }
         h.0
     }
@@ -1729,10 +1409,7 @@ impl IssBoxConfig {
 
     #[inline]
     pub(crate) fn active_zoom(&self) -> Option<f32> {
-        let z = self
-            .cold_transforms
-            .as_ref()
-            .and_then(ColdTransforms::zoom)?;
+        let z = self.computed.layout.zoom;
         if (z - 1.0).abs() > 1e-4 {
             Some(z)
         } else {
@@ -1743,7 +1420,7 @@ impl IssBoxConfig {
     /// Returns `Some(Vector::new(dx, dy))` when this box has an active pure 2D translation.
     #[inline]
     pub(crate) fn pure_2d_translation(&self, bounds: Rectangle) -> Option<Vector> {
-        let tr = self.cold_transforms.as_ref()?;
+        let eff = self.effects()?;
         let eff_bounds = match self.active_zoom() {
             Some(z) => Rectangle {
                 x: bounds.x,
@@ -1753,7 +1430,7 @@ impl IssBoxConfig {
             },
             None => bounds,
         };
-        crate::transforms::pure_2d_translation(tr, self.transform_arbitrary(), eff_bounds)
+        crate::transforms::pure_2d_translation(eff, eff_bounds)
     }
 
     /// Inverse-maps `(cursor, viewport)` through this box's active 2D/3D transform
@@ -1768,8 +1445,7 @@ impl IssBoxConfig {
         crate::transforms::inverse_map_cursor_and_viewport(
             cursor,
             viewport,
-            self.cold_transforms.as_ref(),
-            self.transform_arbitrary(),
+            self.effects(),
             self.active_zoom(),
             bounds,
         )
@@ -1790,7 +1466,7 @@ impl IssBoxConfig {
             },
             None => bounds,
         };
-        crate::transforms::child_perspective_update(self.cold_transforms.as_ref(), eff_bounds)
+        crate::transforms::child_perspective_update(self.effects(), eff_bounds)
             .map(crate::transforms::PerspectiveGuard::push)
     }
 }
@@ -1827,14 +1503,12 @@ impl DynamicBoxState {
         viewport: &Rectangle,
         bounds: Rectangle,
     ) -> (mouse::Cursor, Rectangle) {
-        let sref = self.base_style.as_style_ref();
-        let tr = sref.cold_transforms();
-        let zoom = tr.and_then(ColdTransforms::zoom);
+        let computed = self.base_style.compute_default();
+        let zoom = ((computed.layout.zoom - 1.0).abs() > 1e-4).then_some(computed.layout.zoom);
         crate::transforms::inverse_map_cursor_and_viewport(
             cursor,
             viewport,
-            tr,
-            sref.transform_arbitrary(),
+            computed.effects.as_deref(),
             zoom,
             bounds,
         )
@@ -1963,10 +1637,10 @@ impl<'c> ResolvedBox<'c> {
     }
 
     #[inline]
-    pub(super) fn container_name(&self) -> Option<InlineStr<24>> {
+    pub(super) fn container_name(&self) -> Option<&str> {
         match &self.data {
             ResolvedBoxData::Static(_) => None,
-            ResolvedBoxData::Cached(c) => c.container_name,
+            ResolvedBoxData::Cached(c) => c.container_name.as_deref(),
         }
     }
 
@@ -2011,7 +1685,7 @@ impl<'c> ResolvedBox<'c> {
     }
 
     #[inline]
-    pub(super) fn desc_entries(&self) -> &[iss_core::InheritedDecl] {
+    pub(super) fn desc_entries(&self) -> &[OwnedRule] {
         match &self.data {
             ResolvedBoxData::Static(_) => &[],
             ResolvedBoxData::Cached(c) => &c.desc_entries,
@@ -2019,7 +1693,7 @@ impl<'c> ResolvedBox<'c> {
     }
 
     #[inline]
-    pub(super) fn direct_entries(&self) -> &[iss_core::InheritedDecl] {
+    pub(super) fn direct_entries(&self) -> &[OwnedRule] {
         match &self.data {
             ResolvedBoxData::Static(_) => &[],
             ResolvedBoxData::Cached(c) => &c.direct_entries,
@@ -2078,219 +1752,10 @@ fn scale_color_alpha(mut c: Color, opacity: f32) -> Color {
     c
 }
 
-/// Reconstructs a lossless base [`IssStyle`] from a static [`IssBoxConfig`] so static boxes
-/// inside `**:*` / `*:*` ancestors cascade cleanly in Tailwind CSS v4 order.
-#[cold]
-#[inline(never)]
+/// Returns the canonical base [`IssStyle`] carried by a static [`IssBoxConfig`] in O(1).
+#[inline]
 fn static_cfg_to_cascade_base_style(cfg: &IssBoxConfig) -> IssStyle {
-    #[inline]
-    fn to_iss_color(c: Color) -> iss_core::IssColor {
-        iss_core::IssColor::rgba(
-            (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
-    }
-
-    let mut s = IssStyle::EMPTY;
-    if cfg.user_pad.top > 0.0 {
-        s.push_base_op(StyleOp::Pad { mask: 1, px: cfg.user_pad.top });
-    }
-    if cfg.user_pad.right > 0.0 {
-        s.push_base_op(StyleOp::Pad { mask: 2, px: cfg.user_pad.right });
-    }
-    if cfg.user_pad.bottom > 0.0 {
-        s.push_base_op(StyleOp::Pad { mask: 4, px: cfg.user_pad.bottom });
-    }
-    if cfg.user_pad.left > 0.0 {
-        s.push_base_op(StyleOp::Pad { mask: 8, px: cfg.user_pad.left });
-    }
-    if cfg.has_margin {
-        for (i, &m) in cfg.margin.iter().enumerate() {
-            if m != 0.0 {
-                s.push_base_op(StyleOp::Margin { mask: 1 << i, px: m });
-            }
-        }
-    }
-    if cfg.margin_auto_mask != 0 {
-        s.push_base_op(StyleOp::MarginAuto(cfg.margin_auto_mask));
-    }
-    if let Some(w) = cfg.style_width {
-        s.push_base_op(StyleOp::Width(w));
-    }
-    if let Some(h) = cfg.style_height {
-        s.push_base_op(StyleOp::Height(h));
-    }
-    if let Some(mw) = cfg.min_width {
-        s.push_base_op(StyleOp::MinWidth(mw));
-    }
-    if let Some(mw) = cfg.max_width_len {
-        s.push_base_op(StyleOp::MaxWidth(mw));
-    } else if cfg.max_width.is_finite() {
-        s.push_base_op(StyleOp::MaxWidth(IssLength::Px(cfg.max_width)));
-    }
-    if let Some(mh) = cfg.min_height {
-        s.push_base_op(StyleOp::MinHeight(mh));
-    }
-    if let Some(mh) = cfg.max_height_len {
-        s.push_base_op(StyleOp::MaxHeight(mh));
-    } else if cfg.max_height.is_finite() {
-        s.push_base_op(StyleOp::MaxHeight(IssLength::Px(cfg.max_height)));
-    }
-    if let Some(bg) = cfg.background {
-        s.push_base_op(StyleOp::Bg(to_iss_color(bg)));
-    } else if cfg.bg_is_current {
-        s.push_base_op(StyleOp::BgColorKeyword(iss_core::BgColorKeyword::Current));
-    }
-    if let Some(tc) = cfg.text_color {
-        s.push_base_op(StyleOp::TextColor(to_iss_color(tc)));
-    }
-    if (cfg.opacity - 1.0).abs() > 1e-4 {
-        s.push_base_op(StyleOp::Opacity(cfg.opacity));
-    }
-    if let Some(sp) = cfg.shadow_preset {
-        s.push_base_op(StyleOp::Shadow(sp));
-    }
-    for (i, &bw) in cfg.border_widths.iter().enumerate() {
-        if bw > 0.0 {
-            s.push_base_op(StyleOp::BorderWidth { mask: 1 << i, px: bw });
-        }
-    }
-    for (i, opt_c) in cfg.border_colors.iter().enumerate() {
-        if let Some(c) = opt_c {
-            s.push_base_op(StyleOp::BorderSideColor {
-                mask: 1 << i,
-                color: to_iss_color(*c),
-            });
-        }
-    }
-    if cfg.border_style != BorderStyle::Solid {
-        s.push_base_op(StyleOp::BorderStyle(cfg.border_style));
-    }
-    for (i, r) in cfg.border_radius.as_authored_raw().into_iter().enumerate() {
-        if r != 0.0 {
-            s.push_base_op(StyleOp::BorderRadius { mask: 1 << i, px: r });
-        }
-    }
-    if cfg.ring_width > 0.0 {
-        s.push_base_op(StyleOp::RingWidth(cfg.ring_width));
-    }
-    if let Some(rc) = cfg.ring_color {
-        s.push_base_op(StyleOp::RingColor(to_iss_color(rc)));
-    }
-    if cfg.ring_inset {
-        s.push_base_op(StyleOp::RingInset);
-    }
-    if cfg.inset_ring_width > 0.0 {
-        s.push_base_op(StyleOp::InsetRingWidth(cfg.inset_ring_width));
-    }
-    if let Some((ow, ost, oc, oo)) = cfg.outline {
-        if ow > 0.0 {
-            s.push_base_op(StyleOp::OutlineWidth(ow));
-        }
-        s.push_base_op(StyleOp::OutlineStyle(ost));
-        if let Some(c) = oc {
-            s.push_base_op(StyleOp::OutlineColor(iss_core::OutlineColor::Color(
-                to_iss_color(c),
-            )));
-        }
-        if oo != 0.0 {
-            s.push_base_op(StyleOp::OutlineOffset(oo));
-        }
-    }
-    if cfg.visibility != Visibility::Visible {
-        s.push_base_op(StyleOp::Visibility(cfg.visibility));
-    }
-    if cfg.sr_only {
-        s.push_base_op(StyleOp::SrOnly(true));
-    }
-    if let Some(cur) = cfg.cursor {
-        s.push_base_op(StyleOp::Cursor(cur));
-    }
-    if let Some(pe) = cfg.pointer_events {
-        s.push_base_op(StyleOp::PointerEvents(pe));
-    }
-    if let Some(us) = cfg.user_select {
-        s.push_base_op(StyleOp::UserSelect(us));
-    }
-    if let Some(rz) = cfg.resize {
-        s.push_base_op(StyleOp::Resize(rz));
-    }
-    if !cfg.touch_action.is_empty() {
-        s.push_base_op(StyleOp::TouchAction(cfg.touch_action));
-    }
-    if cfg.clip_x {
-        s.push_base_op(StyleOp::OverflowX(iss_core::Overflow::Hidden));
-    }
-    if cfg.clip_y {
-        s.push_base_op(StyleOp::OverflowY(iss_core::Overflow::Hidden));
-    }
-    match cfg.pos_mode {
-        PosMode::None => {}
-        PosMode::Relative => s.push_base_op(StyleOp::Position(iss_core::Position::Relative)),
-        PosMode::Absolute => s.push_base_op(StyleOp::Position(iss_core::Position::Absolute)),
-        PosMode::Sticky => s.push_base_op(StyleOp::Position(iss_core::Position::Sticky)),
-        PosMode::Fixed => s.push_base_op(StyleOp::Position(iss_core::Position::Fixed)),
-    }
-    if let Some(t) = cfg.pos_top {
-        s.push_base_op(StyleOp::PosTop(t));
-    }
-    if let Some(r) = cfg.pos_right {
-        s.push_base_op(StyleOp::PosRight(r));
-    }
-    if let Some(b) = cfg.pos_bottom {
-        s.push_base_op(StyleOp::PosBottom(b));
-    }
-    if let Some(l) = cfg.pos_left {
-        s.push_base_op(StyleOp::PosLeft(l));
-    }
-    if cfg.meta.z_explicit {
-        s.push_base_op(StyleOp::ZIndex(iss_core::ZIndex::Value(cfg.meta.z_index)));
-    }
-    if cfg.meta.isolated {
-        s.push_base_op(StyleOp::Isolation(iss_core::Isolation::Isolate));
-    }
-    if let Some(fl) = cfg.meta.float {
-        s.push_base_op(StyleOp::Float(fl));
-    }
-    if let Some(cl) = cfg.meta.clear {
-        s.push_base_op(StyleOp::Clear(cl));
-    }
-    if cfg.meta.has_flex_grid {
-        let fg = cfg.meta.flex_grid;
-        if let Some(fb) = fg.flex_basis {
-            s.push_base_op(StyleOp::FlexBasis(fb));
-        }
-        if let Some(g) = fg.flex_grow {
-            s.push_base_op(StyleOp::FlexGrow(g));
-        }
-        if let Some(sh) = fg.flex_shrink {
-            s.push_base_op(StyleOp::FlexShrink(sh));
-        }
-        if fg.order != 0 {
-            s.push_base_op(StyleOp::Order(fg.order));
-        }
-        if let Some(a) = fg.align_self {
-            s.push_base_op(StyleOp::AlignSelf(a));
-        }
-        if let Some(j) = fg.justify_self {
-            s.push_base_op(StyleOp::JustifySelf(j));
-        }
-        if let Some(c) = fg.grid_col_start {
-            s.push_base_op(StyleOp::GridColStart(c));
-        }
-        if let Some(c) = fg.grid_col_end {
-            s.push_base_op(StyleOp::GridColEnd(c));
-        }
-        if let Some(r) = fg.grid_row_start {
-            s.push_base_op(StyleOp::GridRowStart(r));
-        }
-        if let Some(r) = fg.grid_row_end {
-            s.push_base_op(StyleOp::GridRowEnd(r));
-        }
-    }
-    s
+    cfg.source_spec.clone()
 }
 
 /// Returns `true` if any descendant within `tree` uses `backdrop-filter` or `mix-blend-mode`
@@ -2327,7 +1792,7 @@ fn subtree_has_unclipped_backdrop(tree: &Tree) -> bool {
 #[inline]
 pub(crate) fn is_opaque_box_surface(
     raw_bg: Option<Color>,
-    cold_bg: Option<&ColdBackground>,
+    layers: &iss_core::values::BackgroundStack,
     opacity: f32,
     has_mix_blend: bool,
     has_backdrop_filter: bool,
@@ -2335,32 +1800,19 @@ pub(crate) fn is_opaque_box_surface(
     if opacity < 0.999 || has_mix_blend || has_backdrop_filter {
         return false;
     }
-    if cold_bg.is_some_and(|b| b.clip == Some(iss_core::BgClip::Text)) {
+    if layers
+        .get(0)
+        .is_some_and(|l| l.clip == iss_core::BgClip::Text)
+    {
         return false;
     }
     if raw_bg.is_some_and(|c| c.a >= 0.999) {
         return true;
     }
-    if let Some(bg) = cold_bg {
-        if matches!(
-            bg.image_kind,
-            Some(
-                iss_core::BgImageKind::LinearDir
-                    | iss_core::BgImageKind::LinearAngle
-                    | iss_core::BgImageKind::Radial
-                    | iss_core::BgImageKind::Conic
-            )
-        ) {
-            let has_from = (bg.color_mask & 1) != 0;
-            let has_via = (bg.color_mask & 2) != 0 && (bg.color_mask & 8) == 0;
-            let has_to = (bg.color_mask & 4) != 0;
-            if has_from && has_to {
-                let from_ok = bg.from_color_raw.a == 255;
-                let via_ok = !has_via || bg.via_color_raw.a == 255;
-                let to_ok = bg.to_color_raw.a == 255;
-                if from_ok && via_ok && to_ok {
-                    return true;
-                }
+    for layer in layers.iter() {
+        if let iss_core::values::PaintImage::Gradient(g) = &layer.source {
+            if !g.stops.is_empty() && g.stops.as_slice().iter().all(|s| s.color.a == 255) {
+                return true;
             }
         }
     }
@@ -2817,12 +2269,14 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 let mut desc_entries = Vec::new();
                 let mut direct_entries = Vec::new();
                 if !desc_ops.is_empty() {
-                    iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
-                    iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                    let s = IssStyle::from_rules(desc_ops);
+                    desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                    direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 if !direct_ops.is_empty() {
-                    iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
-                    iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                    let s = IssStyle::from_rules(direct_ops);
+                    desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                    direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 let is_hidden = effective.is_hidden();
                 let rtl = ctx.direction.is_rtl();
@@ -2894,20 +2348,6 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     rtl,
                     static_cfg.content_is_layout_delegate && !has_inflow_pseudos,
                 );
-                // Preserve any exotic static cold visuals (gradients, masks, filters, transforms)
-                // not overridden by the inherited cascade.
-                if cfg.cold_bg.is_none() && static_cfg.cold_bg.is_some() && cfg.background == static_cfg.background {
-                    cfg.cold_bg = static_cfg.cold_bg;
-                }
-                if cfg.cold_effects.is_none() && static_cfg.cold_effects.is_some() {
-                    cfg.cold_effects = static_cfg.cold_effects;
-                }
-                if cfg.cold_filters.is_none() && static_cfg.cold_filters.is_some() {
-                    cfg.cold_filters = static_cfg.cold_filters;
-                }
-                if cfg.cold_transforms.is_none() && static_cfg.cold_transforms.is_some() {
-                    cfg.cold_transforms = static_cfg.cold_transforms;
-                }
                 if cfg.aspect_ratio.is_none() {
                     cfg.aspect_ratio = static_cfg.aspect_ratio;
                 }
@@ -2923,7 +2363,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     container_name: effective
                         .container_name()
                         .filter(|s| !s.is_empty())
-                        .map(InlineStr::<24>::from_str),
+                        .map(str::to_owned),
                     layout_override: if static_cfg.content_is_layout_delegate {
                         Some(DynamicLayoutOverride::from_style(&effective))
                     } else {
@@ -3121,20 +2561,20 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     Vec::new()
                 };
                 if !desc_ops.is_empty() {
-                    iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
-                    iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                    let s = IssStyle::from_rules(desc_ops);
+                    desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                    direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 if !direct_ops.is_empty() {
-                    iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
-                    iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                    let s = IssStyle::from_rules(direct_ops);
+                    desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                    direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
-                // Propagate matching `**:text-<color>` (including `dark:**:text-*`, `md:**:text-*`,
-                // `hover:**:text-*`, `**:text-(--var)`) down to native Iced `Text` children via
-                // `renderer::Style`.
-                if effective.hot.text_color_opt().is_none() && !desc_entries.is_empty() {
+                // Propagate matching `**:text-<color>` down to native Iced `Text` children.
+                if effective.get_text_color().is_none() && !desc_entries.is_empty() {
                     let has_text_desc = desc_entries
                         .iter()
-                        .any(|e| e.theme_var.is_some() || matches!(e.op, StyleOp::TextColor(_)));
+                        .any(|r| r.prop == iss_core::schema::PropId::Color);
                     if has_text_desc {
                         let resolved = crate::selector_ctx::resolve_cascaded_style(
                             &iss_core::IssStyle::EMPTY,
@@ -3142,8 +2582,10 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                             &desc_entries,
                             &[],
                         );
-                        if let Some(c) = resolved.hot.text_color_opt() {
-                            effective.apply_op(StyleOp::TextColor(c));
+                        if let Some(c) = resolved.get_text_color() {
+                            effective = effective.with_base_value(iss_core::schema::PropValue::Color(
+                                iss_core::values::ColorExpr::Solid(c),
+                            ));
                         }
                     }
                 }
@@ -3293,7 +2735,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
-                    .map(InlineStr::<24>::from_str);
+                    .map(str::to_owned);
                 let layout_override = if dyn_state.content_is_layout_delegate {
                     Some(DynamicLayoutOverride::from_style(&effective))
                 } else {
@@ -3354,7 +2796,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     Some(dyn_state.forced_state.attrs().into())
                 };
                 let sel = IssSelectorTreeState::new(
-                    *dyn_state.base_style.selector_markers(),
+                    dyn_state.base_style.selector_markers(),
                     dyn_state.forced_state.flags(),
                     attrs,
                     dyn_state.is_empty,

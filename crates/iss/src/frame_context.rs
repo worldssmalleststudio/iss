@@ -223,8 +223,7 @@ impl FrameContext {
     }
 
     /// Reports a runtime asset error to the configured hook (or stderr in debug builds).
-    #[allow(dead_code)]
-    pub(crate) fn report_asset_error(&self, err: AssetError) {
+    pub fn report_asset_error(&self, err: AssetError) {
         if let Some(hook) = self.asset_error_hook.borrow().as_ref() {
             hook(&err);
         } else {

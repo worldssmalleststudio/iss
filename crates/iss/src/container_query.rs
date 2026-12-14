@@ -14,18 +14,18 @@ use iced::advanced::layout;
 
 use iss_core::{
     AlignContent, AlignItems, FlexDirection, FlexWrap, GridAutoFlow, GridTemplate, GridTrack,
-    InlineStr, IssLength, IssStyle, JustifyContent, JustifyItems, SelectorEvalContext,
+    IssLength, IssStyle, JustifyContent, JustifyItems, SelectorEvalContext,
 };
 
 use crate::iss_box::IssBoxConfig;
 
 /// Single ancestor container query frame pushed by a `@container` or `@container/<name>` widget.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ContainerQueryFrame {
     /// Resolved content-box inline width of the query container in CSS pixels.
     pub width: f32,
     /// Optional container name from `@container/<name>`.
-    pub name: Option<InlineStr<24>>,
+    pub name: Option<String>,
 }
 
 impl ContainerQueryFrame {
@@ -33,13 +33,13 @@ impl ContainerQueryFrame {
     pub fn new(width: f32, name: Option<&str>) -> Self {
         Self {
             width: width.max(0.0),
-            name: name.filter(|s| !s.is_empty()).map(InlineStr::<24>::from_str),
+            name: name.filter(|s| !s.is_empty()).map(str::to_owned),
         }
     }
 
     #[inline]
     pub fn name_str(&self) -> Option<&str> {
-        self.name.as_ref().map(InlineStr::as_str)
+        self.name.as_deref()
     }
 }
 
@@ -166,7 +166,7 @@ pub(crate) fn snapshot_containers_into(ctx: &mut SelectorEvalContext) {
             ctx.container_width = Some(nearest.width);
         }
         for frame in stack.iter() {
-            if let Some(name) = frame.name {
+            if let Some(ref name) = frame.name {
                 ctx.push_named_container(name.as_str(), frame.width);
             }
         }

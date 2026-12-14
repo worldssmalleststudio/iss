@@ -693,9 +693,9 @@ pub(super) fn color_to_rgba8(c: Color) -> [u8; 4] {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct IssSvgTreeState {
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(crate) visual_hash: u64,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(crate) is_dynamic: bool,
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
@@ -728,6 +728,7 @@ struct IssSvgHandleState {
 }
 
 impl IssSvg {
+    #[cfg(feature = "wgpu")]
     fn compute_visual_hash(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mix = |h: &mut u64, v: u64| {
@@ -777,7 +778,9 @@ where
 
     fn state(&self) -> iced::advanced::widget::tree::State {
         iced::advanced::widget::tree::State::new(IssSvgTreeState {
+            #[cfg(feature = "wgpu")]
             visual_hash: self.compute_visual_hash(),
+            #[cfg(feature = "wgpu")]
             is_dynamic: self.dynamic_style.is_some(),
             hovered: false,
             pressed: false,
@@ -785,9 +788,14 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
-        let st = tree.state.downcast_mut::<IssSvgTreeState>();
-        st.visual_hash = self.compute_visual_hash();
-        st.is_dynamic = self.dynamic_style.is_some();
+        #[cfg(feature = "wgpu")]
+        {
+            let st = tree.state.downcast_mut::<IssSvgTreeState>();
+            st.visual_hash = self.compute_visual_hash();
+            st.is_dynamic = self.dynamic_style.is_some();
+        }
+        #[cfg(not(feature = "wgpu"))]
+        let _ = tree;
     }
 
     fn size(&self) -> Size<Length> {
@@ -800,9 +808,14 @@ where
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let st = tree.state.downcast_mut::<IssSvgTreeState>();
-        st.visual_hash = self.compute_visual_hash();
-        st.is_dynamic = self.dynamic_style.is_some();
+        #[cfg(feature = "wgpu")]
+        {
+            let st = tree.state.downcast_mut::<IssSvgTreeState>();
+            st.visual_hash = self.compute_visual_hash();
+            st.is_dynamic = self.dynamic_style.is_some();
+        }
+        #[cfg(not(feature = "wgpu"))]
+        let _ = tree;
         let intrinsic = Size::new(self.scene.view_box.2, self.scene.view_box.3);
         // Never stretch an explicitly sized (`Length::Fixed`) SVG upward to a parent's tight
         // minimum constraint (e.g. a `w-10 h-10` button or box): clamp only to `limits.max()`.
@@ -1096,9 +1109,11 @@ where
         || style.has_border_radius()
         || style.shadow().is_some()
         || style.opacity().is_some_and(|o| o < 0.999)
-        || style.cold_transforms().is_some()
-        || style.cold_filters().is_some()
-        || style.cold_effects().is_some()
+        || style.features().intersects(
+            iss_core::FeatureFlags::HAS_TRANSFORMS
+                | iss_core::FeatureFlags::HAS_FILTERS
+                | iss_core::FeatureFlags::HAS_EFFECTS,
+        )
         || style.position().is_some()
         || style.has_flex_grid_item_meta()
         || style.is_sr_only()
@@ -1374,9 +1389,11 @@ where
         || style.has_border()
         || style.has_border_radius()
         || style.shadow().is_some()
-        || style.cold_transforms().is_some()
-        || style.cold_filters().is_some()
-        || style.cold_effects().is_some()
+        || style.features().intersects(
+            iss_core::FeatureFlags::HAS_TRANSFORMS
+                | iss_core::FeatureFlags::HAS_FILTERS
+                | iss_core::FeatureFlags::HAS_EFFECTS,
+        )
         || style.position().is_some()
         || style.has_flex_grid_item_meta()
         || style.is_sr_only()

@@ -902,24 +902,29 @@ fn invariant_7_tw_merge_shorthand_longhand_per_side() {
     let m_c = tw!("m-4").merge(tw!("mt-2"));
     assert_eq!(m_c.as_style_ref().resolved_margin(), [8.0, 16.0, 16.0, 16.0]);
     let m_auto = tw!("mx-auto").merge(tw!("ml-4"));
-    assert_eq!(m_auto.as_style_ref().margin_left(), Some(16.0));
+    assert_eq!(m_auto.as_style_ref().m_left(), Some(16.0));
     assert_eq!(m_auto.as_style_ref().margin_auto_mask() & Sides::<OptF32>::LEFT, 0);
     assert_ne!(m_auto.as_style_ref().margin_auto_mask() & Sides::<OptF32>::RIGHT, 0);
 
-    // Border width (base merge + StateStyle::merge)
+    // Border width (base merge + interactive state cascade)
     let bw_a = tw!("border").merge(tw!("border-t-2"));
     assert_eq!(bw_a.as_style_ref().effective_border_widths(), [2.0, 1.0, 1.0, 1.0]);
     let bw_b = tw!("border-t-2").merge(tw!("border-0"));
     assert_eq!(bw_b.as_style_ref().effective_border_widths(), [0.0, 0.0, 0.0, 0.0]);
-    let st_base = tw!("hover:border").as_style_ref().hover_state();
-    let st_top = tw!("active:border-t-2").as_style_ref().active_state();
-    let st_zero = tw!("focus:border-0").as_style_ref().focus_state();
+    let st_combo = tw!("hover:border").merge(tw!("hover:border-t-2"));
     assert_eq!(
-        st_base.merge(&st_top).resolve_border_widths([0.0; 4]),
+        st_combo
+            .as_style_ref()
+            .resolve_with_states(800.0, false, VariantKey::HOVER)
+            .effective_border_widths(),
         [2.0, 1.0, 1.0, 1.0]
     );
+    let st_reset = tw!("border-4 focus:border-t-2").merge(tw!("focus:border-0"));
     assert_eq!(
-        st_top.merge(&st_zero).resolve_border_widths([4.0; 4]),
+        st_reset
+            .as_style_ref()
+            .resolve_with_states(800.0, false, VariantKey::FOCUS)
+            .effective_border_widths(),
         [0.0, 0.0, 0.0, 0.0]
     );
 
@@ -1024,7 +1029,7 @@ fn invariant_8_tw_merge_non_conflicting_siblings() {
 fn invariant_9_tw_merge_explicit_resets_clear_base() {
     let sh = tw!("shadow-lg shadow-sky-500/50").merge(tw!("shadow-none"));
     assert_eq!(sh.as_style_ref().shadow(), Some(ShadowPreset::None));
-    assert_eq!(sh.as_style_ref().shadow_alpha(), None);
+    assert!(sh.compute_default().surface.box_shadows.is_empty());
 
     let bd = tw!("border-4").merge(tw!("border-0"));
     assert_eq!(bd.as_style_ref().effective_border_widths(), [0.0; 4]);
@@ -1071,9 +1076,18 @@ fn invariant_10_tw_merge_variant_scoped_overrides_and_cn_macro() {
     // Light resolution keeps `bg-white`, `hover:bg-transparent`, `focus:ring-4`, `disabled:opacity-60`.
     let light = merged.as_style_ref().resolve_dark(false);
     assert_eq!(light.bg(), Some(palette::WHITE));
-    assert_eq!(light.hover_state().bg, Some(IssColor::TRANSPARENT));
-    assert_eq!(light.focus_state().ring_width, Some(4.0));
-    assert_eq!(light.disabled_state().opacity, Some(0.6));
+    assert_eq!(
+        light.clone().resolve_with_states(800.0, false, VariantKey::HOVER).bg(),
+        Some(IssColor::TRANSPARENT)
+    );
+    assert_eq!(
+        light.clone().resolve_with_states(800.0, false, VariantKey::FOCUS).ring_width(),
+        Some(4.0)
+    );
+    assert_eq!(
+        light.clone().resolve_with_states(800.0, false, VariantKey::DISABLED).opacity(),
+        Some(0.6)
+    );
     assert_eq!(light.font_size(), Some(14.0));
 
     // Dark resolution gets `#27272A`, `px-6` + `py-4`, `rounded-t-none` + bottom `12px`, `hover:bg-transparent`.
@@ -1081,29 +1095,38 @@ fn invariant_10_tw_merge_variant_scoped_overrides_and_cn_macro() {
     assert_eq!(dark.bg(), Some(IssColor::hex(0x27272A)));
     assert_eq!(dark.resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
     assert_eq!(dark.authored_border_radius().as_authored_raw(), [0.0, 0.0, 12.0, 12.0]);
-    assert_eq!(dark.hover_state().bg, Some(IssColor::TRANSPARENT));
-
-    // ZERO stale shadowed entries leaked in `merged.variants()`!
-    let merged_ref = merged.as_style_ref();
-    let dark_bg_ops: Vec<_> = merged_ref
-        .variants()
-        .into_iter()
-        .filter(|e| e.key == VariantKey::DARK && matches!(e.op, iss::ir::StyleOp::Bg(_)))
-        .collect();
     assert_eq!(
-        dark_bg_ops.len(),
-        1,
-        "stale dark:bg-[#18181B] must be pruned, got {dark_bg_ops:?}"
+        dark.resolve_with_states(800.0, true, VariantKey::HOVER).bg(),
+        Some(IssColor::TRANSPARENT)
     );
-    let hover_bg_ops: Vec<_> = merged_ref
-        .variants()
-        .into_iter()
-        .filter(|e| e.key == VariantKey::HOVER && matches!(e.op, iss::ir::StyleOp::Bg(_)))
-        .collect();
+
+    // ZERO stale shadowed entries leaked in canonical `StyleSpec` rules!
+    let owned_merged = merged.to_owned_spec();
+    let dark_bg_rules = owned_merged
+        .rules
+        .iter()
+        .filter(|r| {
+            r.prop == iss_core::schema::PropId::BackgroundColor
+                && (r.predicate.media_flags & iss_core::MediaFlags::DARK) != 0
+        })
+        .count();
     assert_eq!(
-        hover_bg_ops.len(),
+        dark_bg_rules,
         1,
-        "stale hover:bg-neutral-100 must be pruned, got {hover_bg_ops:?}"
+        "stale dark:bg-[#18181B] must be pruned"
+    );
+    let hover_bg_rules = owned_merged
+        .rules
+        .iter()
+        .filter(|r| {
+            r.prop == iss_core::schema::PropId::BackgroundColor
+                && r.predicate.state_mask.contains(iss_core::NodeStateFlags::HOVER)
+        })
+        .count();
+    assert_eq!(
+        hover_bg_rules,
+        1,
+        "stale hover:bg-neutral-100 must be pruned"
     );
 
     // Empty `cn![]` produces an empty `IssStyle`, and `StyleRef` inputs work seamlessly.
@@ -6032,10 +6055,12 @@ fn inset_ring_current_resolves_dynamic_hover_text_color() {
 #[test]
 fn tw_macro_hygiene_shadowed_option_forwarding_and_unicode_escape() {
     mod shadowed_prelude {
-        #[allow(dead_code)]
         pub enum Option {
             Some,
             None,
+        }
+        pub fn _use_shadowed() -> [Option; 2] {
+            [Option::Some, Option::None]
         }
         #[allow(unused_imports)]
         use Option::*;
@@ -6055,6 +6080,7 @@ fn tw_macro_hygiene_shadowed_option_forwarding_and_unicode_escape() {
         }
     }
 
+    let _ = shadowed_prelude::_use_shadowed();
     let direct = shadowed_prelude::direct_style();
     let forwarded = shadowed_prelude::forwarded_style();
     let parsed = parse_classes(
@@ -6074,8 +6100,8 @@ fn tw_macro_hygiene_shadowed_option_forwarding_and_unicode_escape() {
             "{label} rounded-[50%] radius mismatch"
         );
         assert_eq!(
-            sref.hover_state().bg,
-            pref.hover_state().bg,
+            sref.clone().resolve_with_states(800.0, false, VariantKey::HOVER).bg(),
+            pref.clone().resolve_with_states(800.0, false, VariantKey::HOVER).bg(),
             "{label} hover:bg mismatch"
         );
         assert_eq!(

@@ -9,51 +9,26 @@
 //! 4. Hard memory-budget assertions (`HotStyle <= 128 B`, `TwStyle == 8 B`, `DeclStorage == 16 B`,
 //!    `IssStyle <= 192 B`, `ColdLayout <= 208 B`).
 
-use core::mem::size_of;
+use core::mem::{needs_drop, size_of};
 
 use crate::{
-    palette, parse_classes, AnimationPreset, ColdFull, ColdLayout, ColdPresentMask, Decl,
-    DeclStorage, FeatureFlags, HotStyle, IssDirection, IssStyle, NodeStateFlags, OptF32,
-    PropertyOrder, SelectorEvalContext, StyleOp, TwStyle,
+    palette, parse_classes, FeatureFlags, IssDirection, IssStyle, NodeStateFlags, OptF32,
+    PropId, PropertyOrder, SelectorEvalContext, StaticStyleSpec, TwStyle,
 };
 
 #[test]
-fn phase4_single_source_style_op_meta_and_derived_cold_full_partial_eq() {
-    // 1. StyleOp::meta() drives property_order, implied_features, is_logical, and exact_single_slot_key
-    let logical_pad = StyleOp::PadLogical { mask: 1, px: 16.0 };
-    assert_eq!(logical_pad.meta().property_order, PropertyOrder::PADDING_SIDE);
-    assert_eq!(logical_pad.property_order(), PropertyOrder::PADDING_SIDE);
-    assert!(logical_pad.implied_features().contains(FeatureFlags::HAS_LOGICAL_PROPS));
-    assert!(logical_pad.is_logical());
-
-    let rot = StyleOp::Rotate(45.0);
-    assert!(rot.implied_features().contains(FeatureFlags::HAS_TRANSFORMS));
-    assert!(!rot.is_logical());
-
-    let blur = StyleOp::FilterBlur(8.0);
-    assert!(blur.implied_features().contains(FeatureFlags::HAS_FILTERS));
-
-    let backdrop = StyleOp::BackdropBlur(12.0);
-    assert!(backdrop.implied_features().contains(FeatureFlags::HAS_FILTERS));
-
-    let anim = StyleOp::Animation(AnimationPreset::Spin);
-    assert!(anim.implied_features().contains(FeatureFlags::HAS_ANIMATION));
-    assert_eq!(anim.exact_single_slot_key(), Some(25));
-
-    let mask_none = StyleOp::MaskNone;
-    assert!(mask_none.implied_features().contains(FeatureFlags::HAS_EFFECTS));
-
-    // 2. Derived PartialEq on ColdFull ignores ColdPresentMask cache bits while comparing all 9 slabs
-    let mut a = ColdFull::EMPTY;
-    let mut b = ColdFull::EMPTY;
-    a.present = ColdPresentMask(0);
-    b.present = ColdPresentMask(ColdFull::LAYOUT | ColdFull::BG);
-    assert_eq!(a, b, "ColdFull derived PartialEq must ignore ColdPresentMask bits");
-
-    a.layout.ring_width = OptF32::some(2.0);
-    assert_ne!(a, b);
-    b.layout.ring_width = OptF32::some(2.0);
-    assert_eq!(a, b);
+fn phase4_single_source_prop_meta_and_opt_f32_equality() {
+    // 1. PropId::meta() drives order, domain, affects_layout, and affects_effects
+    assert_eq!(
+        PropId::PaddingTop.meta().order,
+        PropertyOrder::PADDING_SIDE
+    );
+    assert!(PropId::PaddingTop.meta().affects_layout);
+    assert!(PropId::Transform.meta().affects_effects);
+    assert!(PropId::Filter.meta().affects_effects);
+    assert!(PropId::BackdropFilter.meta().affects_effects);
+    assert_eq!(PropId::Animation.meta().domain, crate::schema::ConsumerDomain::Animation);
+    assert!(PropId::MaskImage.meta().affects_effects);
 
     // Canonical OptF32 equality normalizes -0.0 to +0.0 and compares NONE deterministically
     assert_eq!(OptF32::some(-0.0), OptF32::some(0.0));
@@ -117,11 +92,8 @@ fn phase4_combined_states_and_arbitrary_hover_utilities_without_whitelist() {
     assert_eq!(resolved.get_gap_y(), Some(16.0));
     assert_eq!(resolved.as_style_ref().resolved_border_widths(), [0.0, 4.0, 0.0, 0.0]);
 
-    // 5. Hard memory budgets remain strictly intact after Phase 4
+    // 5. Hard memory budgets remain strictly intact in v0.4 canonical StyleSpec IR
     assert_eq!(size_of::<TwStyle>(), 8);
-    assert!(size_of::<HotStyle>() <= 128);
-    assert_eq!(size_of::<DeclStorage>(), 16);
-    assert!(size_of::<Decl>() <= 48);
+    assert!(!needs_drop::<StaticStyleSpec>());
     assert!(size_of::<IssStyle>() <= 192);
-    assert!(size_of::<ColdLayout>() <= 208);
 }

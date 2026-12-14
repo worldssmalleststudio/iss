@@ -37,7 +37,6 @@ define_theme_tw!(
     "#
 );
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 enum Msg {
     Picked(String),
@@ -58,8 +57,12 @@ fn seam2_compile_time_theme_macros_resolve_named_tokens() {
     let sr = resolved.as_style_ref();
     assert_eq!(sr.bg(), Some(iss_core::IssColor::rgba(0xf8, 0xf8, 0xf6, 0x9e)));
     assert_eq!(sr.text_color(), Some(iss_core::IssColor::rgba(0x14, 0x14, 0x16, 0xff)));
-    assert_eq!(sr.backdrop_blur(), Some(26.0));
-    assert!(sr.inset_shadow_custom().is_some());
+    let sc = resolved.compute_default();
+    assert!(sc
+        .effects
+        .as_ref()
+        .is_some_and(|e| e.backdrop_filters.iter().any(|op| matches!(op, iss_core::values::FilterOp::Blur(v) if (*v - 26.0).abs() < 1e-3))));
+    assert!(sc.surface.box_shadows.iter().any(|sh| sh.inset));
 
     // And runtime theme_provider can STILL override any @theme token dynamically!
     let custom_override =
@@ -78,7 +81,10 @@ fn seam2_compile_time_theme_macros_resolve_named_tokens() {
     assert!(fr.bg().is_some());
     assert!(fr.font_size().is_some_and(|px| (px - 13.0).abs() < 0.01));
     assert!(fr.letter_spacing().is_some());
-    assert!(fr.animation_custom().is_some());
+    assert!(matches!(
+        fr.get_animation(),
+        Some(iss_core::AnimationPreset::Custom)
+    ));
 }
 
 #[test]

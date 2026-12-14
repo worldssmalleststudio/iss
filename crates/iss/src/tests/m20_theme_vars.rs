@@ -73,7 +73,9 @@ fn tw_macro_compiles_theme_tokens_into_rodata_and_resolves_via_viewport() {
     assert_eq!(r_light.resolved_padding(), [16.0; 4]);
     assert_eq!(r_light.authored_border_radius().as_authored_raw(), [12.0; 4]);
     assert_eq!(
-        r_light.hover_state().bg,
+        r_light
+            .resolve_with_states(800.0, false, iss_core::VariantKey::HOVER)
+            .bg(),
         Some(IssColor::hex(0x38BDF8).with_opacity(0.25))
     );
 
@@ -155,7 +157,10 @@ fn m20_opt_multilevel_theme_provider_nested_var_and_stacked_variants() {
     assert_eq!(resolved.as_style_ref().bg(), Some(IssColor::hex(0x0F172A)));
     assert_eq!(resolved.as_style_ref().border_color(), Some(IssColor::hex(0x334155)));
     assert_eq!(resolved.as_style_ref().text_color(), Some(IssColor::hex(0xF59E0B)));
-    assert_eq!(resolved.as_style_ref().border_radius(), Some(crate::AuthoredCorners::from_px([14.0; 4])));
+    assert_eq!(
+        resolved.as_style_ref().authored_border_radius(),
+        crate::AuthoredCorners::from_px([14.0; 4])
+    );
     assert_eq!(resolved.as_style_ref().pad_top(), Some(18.0));
 
     // Nested 3-level `theme_provider` widget tree with stacked dark/hover/group-hover/@md/before

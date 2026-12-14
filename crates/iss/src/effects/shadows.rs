@@ -7,7 +7,8 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
 
-use iss_core::{ColdEffects, InsetShadowPreset, ResolvedCorners, ShadowColor, ShadowPreset};
+use iss_core::values::BoxShadowList;
+use iss_core::ResolvedCorners;
 
 use crate::decorators::corners_to_radius;
 use crate::to_iced_color;
@@ -556,99 +557,32 @@ pub(crate) struct ResolvedShadowLayer {
     pub(crate) color: Color,
 }
 
+/// Returns `true` when `shadows` contains any non-inset outer box shadow.
 #[inline]
-pub(super) fn resolve_shadow_layer_color(
-    sc: Option<ShadowColor>,
-    alpha_override: Option<f32>,
-    default_alpha: f32,
-    current_color: Color,
-) -> Color {
-    match sc {
-        Some(ShadowColor::Color(c)) => {
-            let mut out = to_iced_color(c);
-            if let Some(a) = alpha_override {
-                out.a = (out.a * a).clamp(0.0, 1.0);
-            }
-            out
-        }
-        Some(ShadowColor::Current) => {
-            let mut out = current_color;
-            if let Some(a) = alpha_override {
-                out.a = (out.a * a).clamp(0.0, 1.0);
-            }
-            out
-        }
-        Some(ShadowColor::Inherit) => Color::from_rgba(0.0, 0.0, 0.0, alpha_override.unwrap_or(default_alpha)),
-        None | Some(ShadowColor::Initial) => {
-            Color::from_rgba(0.0, 0.0, 0.0, alpha_override.unwrap_or(default_alpha))
-        }
-    }
-}
-
-/// Returns `true` when outer box-shadow must be rendered via our multi-layer Gaussian
-/// `draw_outer_shadows` + `SHADOW_CACHE` pipeline instead of native Iced `Quad.shadow`.
-///
-/// Routing every non-`None` outer shadow preset (`2xs`, `xs`, `sm`, `md`, `lg`, `xl`, `2xl`,
-/// `custom`, and colored/alpha shadows) through physical-scale Gaussian blur guarantees exact
-/// multi-layer spread, zero `0.5 * alpha` plateau, zero `-0.5px` X asymmetry, zero top halo on
-/// positive-Y `shadow-md`, and zero `@2x` punch-out seams across both `tiny-skia` and `wgpu`.
-#[inline]
-pub(crate) fn needs_custom_outer_shadow(
-    preset: Option<ShadowPreset>,
-    _effects: Option<&ColdEffects>,
-) -> bool {
-    matches!(preset, Some(sh) if sh != ShadowPreset::None)
+pub(crate) fn needs_custom_outer_shadow(shadows: &BoxShadowList) -> bool {
+    shadows.as_slice().iter().any(|s| !s.inset && s.color.a > 0)
 }
 
 /// Resolves outer drop-shadow layers in CSS order (index 0 = topmost).
 pub(crate) fn resolve_outer_shadow_layers(
-    preset: ShadowPreset,
-    effects: Option<&ColdEffects>,
-    current_color: Color,
+    shadows: &BoxShadowList,
     opacity: f32,
 ) -> Vec<ResolvedShadowLayer> {
-    let sc = effects.and_then(ColdEffects::shadow_color);
-    let sa = effects.and_then(ColdEffects::shadow_alpha);
-    let mut out = Vec::new();
-    match preset {
-        ShadowPreset::None => {}
-        ShadowPreset::Custom => {
-            if let Some(e) = effects {
-                let cs = e.outer_shadow_custom;
-                let mut col = match sc {
-                    Some(ShadowColor::Color(c)) => to_iced_color(c),
-                    Some(ShadowColor::Current) => current_color,
-                    _ => to_iced_color(cs.color),
-                };
-                if let Some(a) = sa {
-                    col.a *= a;
-                }
-                col.a = (col.a * opacity).clamp(0.0, 1.0);
-                if col.a > 0.0 {
-                    out.push(ResolvedShadowLayer {
-                        dx: cs.dx(),
-                        dy: cs.dy(),
-                        blur: cs.blur(),
-                        spread: cs.spread(),
-                        color: col,
-                    });
-                }
-            }
+    let mut out = Vec::with_capacity(shadows.len());
+    for s in shadows.as_slice() {
+        if s.inset {
+            continue;
         }
-        p => {
-            for &(dx, dy, blur, spread, def_a) in p.layers() {
-                let mut col = resolve_shadow_layer_color(sc, sa, def_a, current_color);
-                col.a = (col.a * opacity).clamp(0.0, 1.0);
-                if col.a > 0.0 {
-                    out.push(ResolvedShadowLayer {
-                        dx,
-                        dy,
-                        blur,
-                        spread,
-                        color: col,
-                    });
-                }
-            }
+        let mut col = to_iced_color(s.color);
+        col.a = (col.a * opacity).clamp(0.0, 1.0);
+        if col.a > 0.0 {
+            out.push(ResolvedShadowLayer {
+                dx: s.offset_x,
+                dy: s.offset_y,
+                blur: s.blur,
+                spread: s.spread,
+                color: col,
+            });
         }
     }
     out
@@ -656,53 +590,24 @@ pub(crate) fn resolve_outer_shadow_layers(
 
 /// Resolves inset box-shadow layers in CSS order (index 0 = topmost).
 pub(crate) fn resolve_inset_shadow_layers(
-    effects: &ColdEffects,
-    current_color: Color,
+    shadows: &BoxShadowList,
     opacity: f32,
 ) -> Vec<ResolvedShadowLayer> {
-    let Some(preset) = effects.inset_shadow() else {
-        return Vec::new();
-    };
-    let sc = effects.inset_shadow_color();
-    let sa = effects.inset_shadow_alpha();
-    let mut out = Vec::new();
-    match preset {
-        InsetShadowPreset::None => {}
-        InsetShadowPreset::Custom => {
-            let cs = effects.inset_shadow_custom;
-            let mut col = match sc {
-                Some(ShadowColor::Color(c)) => to_iced_color(c),
-                Some(ShadowColor::Current) => current_color,
-                _ => to_iced_color(cs.color),
-            };
-            if let Some(a) = sa {
-                col.a *= a;
-            }
-            col.a = (col.a * opacity).clamp(0.0, 1.0);
-            if col.a > 0.0 {
-                out.push(ResolvedShadowLayer {
-                    dx: cs.dx(),
-                    dy: cs.dy(),
-                    blur: cs.blur(),
-                    spread: cs.spread(),
-                    color: col,
-                });
-            }
+    let mut out = Vec::with_capacity(shadows.len());
+    for s in shadows.as_slice() {
+        if !s.inset {
+            continue;
         }
-        p => {
-            for &(dx, dy, blur, spread, def_a) in p.layers() {
-                let mut col = resolve_shadow_layer_color(sc, sa, def_a, current_color);
-                col.a = (col.a * opacity).clamp(0.0, 1.0);
-                if col.a > 0.0 {
-                    out.push(ResolvedShadowLayer {
-                        dx,
-                        dy,
-                        blur,
-                        spread,
-                        color: col,
-                    });
-                }
-            }
+        let mut col = to_iced_color(s.color);
+        col.a = (col.a * opacity).clamp(0.0, 1.0);
+        if col.a > 0.0 {
+            out.push(ResolvedShadowLayer {
+                dx: s.offset_x,
+                dy: s.offset_y,
+                blur: s.blur,
+                spread: s.spread,
+                color: col,
+            });
         }
     }
     out

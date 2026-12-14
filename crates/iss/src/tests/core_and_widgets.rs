@@ -64,7 +64,10 @@ use crate::*;
 
         assert_eq!(COMPILE_TIME_CARD, runtime);
         assert_eq!(COMPILE_TIME_CARD, typed);
-        assert!(matches!(COMPILE_TIME_CARD.resolve(800.0, true), StyleRef::Static(_)));
+        assert!(matches!(
+            COMPILE_TIME_CARD.resolve(800.0, true).as_spec(),
+            iss_core::StyleSpec::Static(_)
+        ));
 
         let typed_m2 = IssStyle::new()
             .m(2)
@@ -163,7 +166,10 @@ use crate::*;
         let resolved = vp.resolve(COMPILE_TIME_M3);
         assert_eq!(resolved.width(), Some(IssLength::Px(280.0)));
         assert_eq!(resolved.bg(), Some(palette::ZINC_900));
-        assert_eq!(resolved.hover_state().bg, Some(palette::ZINC_800));
+        assert_eq!(
+            resolved.resolve_with_states(800.0, true, VariantKey::HOVER).bg(),
+            Some(palette::ZINC_800)
+        );
         assert_eq!(
             tw_responsive(COMPILE_TIME_M3, 1024.0).width(),
             Some(IssLength::Px(320.0))
@@ -295,11 +301,11 @@ use crate::*;
     #[test]
     fn milestone8_compile_time_macro_and_text_fast_path() {
         let s = COMPILE_TIME_M8.as_style_ref();
-        assert_eq!(s.inline_size(), Some(IssLength::Px(192.0)));
-        assert_eq!(s.block_size(), Some(IssLength::Px(64.0)));
+        assert_eq!(s.effective_width(), Some(IssLength::Px(192.0)));
+        assert_eq!(s.effective_height(), Some(IssLength::Px(64.0)));
         assert_eq!(s.pad_left(), Some(16.0));
         assert_eq!(s.pad_right(), Some(12.0));
-        assert_eq!(s.margin_top(), Some(-8.0));
+        assert_eq!(s.m_top(), Some(-8.0));
 
         let plain = text_tw::<iced::Theme, iced::Renderer>(
             "Plain fast-path text",
@@ -427,7 +433,7 @@ use crate::*;
 
     #[test]
     fn milestone10_compile_time_macro_and_typed_builder_parity() {
-        assert!(core::mem::size_of::<crate::ir::ColdEffects>() <= 128);
+        assert_eq!(core::mem::size_of::<Option<std::sync::Arc<iss_core::style::ComputedEffects>>>(), 8);
         assert_eq!(core::mem::size_of::<TwStyle>(), 8);
 
         let typed_shadows = IssStyle::new()
@@ -629,13 +635,13 @@ use crate::*;
         ));
         assert!(q_bd + i_bd > 0, "backdrop-filter fallback must remain visible without panicking");
 
-        // 4. Compile-time `tw!()` stores arbitrary >96B filter string losslessly in 16B `ColdTextStrings::Static`
+        // 4. Compile-time `tw!()` stores typed arbitrary filter chain in `StaticStyleSpec`
         const LONG_FILTER: TwStyle = tw!(
-            "filter-[url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)]"
+            "filter-[blur(4px)_saturate(150%)_brightness(110%)_contrast(120%)]"
         );
         assert_eq!(
-            LONG_FILTER.as_style_ref().filter_arbitrary(),
-            Some("url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)")
+            LONG_FILTER.to_style().compute_default().effects.as_ref().map(|e| e.filters.len()),
+            Some(4)
         );
 
         // 5. M12 transforms & zoom on non-tiny-skia (`wgpu`):

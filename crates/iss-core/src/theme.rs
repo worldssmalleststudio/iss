@@ -692,9 +692,27 @@ impl IssTheme {
     }
 
     /// Looks up a color token (`--color-*` or custom `--*`).
+    fn resolve_alias_value<'a>(&'a self, var_name: &'a str) -> Option<&'a ThemeValue> {
+        let mut cur = var_name;
+        for _ in 0..8 {
+            let val = self.get(cur)?;
+            if let ThemeValue::Raw(raw) = val {
+                if let Some((next_var, _)) = split_balanced_var_expr(raw.trim()) {
+                    if next_var == cur {
+                        return None;
+                    }
+                    cur = next_var;
+                    continue;
+                }
+            }
+            return Some(val);
+        }
+        None
+    }
+
     #[inline]
     pub fn get_color(&self, var_name: &str) -> Option<IssColor> {
-        self.get(var_name).and_then(ThemeValue::as_color)
+        self.resolve_alias_value(var_name).and_then(ThemeValue::as_color)
     }
 
     /// Looks up a pixel-length token (`--spacing-*`, `--radius-*`, `--text-*`, etc.).
@@ -703,7 +721,7 @@ impl IssTheme {
         if var_name == "--spacing" {
             return Some(self.spacing_unit_px);
         }
-        self.get(var_name).and_then(ThemeValue::as_px)
+        self.resolve_alias_value(var_name).and_then(ThemeValue::as_px)
     }
 
     /// Looks up a unitless number token (e.g. `--leading-body: 1.5`).
@@ -784,13 +802,94 @@ impl IssTheme {
             .unwrap_or_else(|e| panic!("IssTheme::tw failed: {}", e.diagnostic()))
     }
 
+    /// Converts all registered `@theme` design tokens into a structurally shared
+    /// [`crate::token::TokenTable`] using default viewport `(1280x720)`.
+    pub fn to_token_table(&self) -> std::sync::Arc<crate::token::TokenTable> {
+        self.to_token_table_with_viewport(1280.0, 720.0)
+    }
+
+    /// Converts all registered `@theme` design tokens into a [`crate::token::TokenTable`]
+    /// resolving viewport-relative math expressions (`clamp(24px, 3.4vw, 56px)`) against `(vp_w, vp_h)`.
+    pub fn to_token_table_with_viewport(
+        &self,
+        vp_w: f32,
+        vp_h: f32,
+    ) -> std::sync::Arc<crate::token::TokenTable> {
+        use crate::token::{TokenId, TokenTable, TokenValue};
+        use crate::values::{BoxShadowList, EasingSpec, FontFamilyEntry, ResolvedBoxShadow, ResolvedLength};
+        use crate::storage::SmallCow;
+
+        let mut pairs: Vec<(TokenId, TokenValue)> = Vec::with_capacity(self.tokens.len());
+        for entry in &self.tokens {
+            let id = TokenId::from_name(&entry.key);
+            let val = match &entry.val {
+                ThemeValue::Color(c) => Some(TokenValue::Color(*c)),
+                ThemeValue::LengthPx(px) => Some(TokenValue::Length(ResolvedLength::Px(*px))),
+                ThemeValue::Number(n) => Some(TokenValue::Number(*n)),
+                ThemeValue::Font(f) => {
+                    let entries: Vec<FontFamilyEntry> = f
+                        .split(',')
+                        .map(|s| s.trim().trim_matches('"').trim_matches('\''))
+                        .filter(|s| !s.is_empty())
+                        .map(|s| FontFamilyEntry::Named(crate::storage::CowStr::from_owned(s)))
+                        .collect();
+                    Some(TokenValue::FontStack(SmallCow::from_vec(entries)))
+                }
+                ThemeValue::Ease(b) => Some(TokenValue::Easing(EasingSpec::CubicBezier(*b))),
+                ThemeValue::Shadow(_) => entry.parsed_shadow.map(|cs| {
+                    TokenValue::Shadow(BoxShadowList::from_vec(vec![ResolvedBoxShadow {
+                        inset: false,
+                        offset_x: f32::from(cs.dx_q) / 16.0,
+                        offset_y: f32::from(cs.dy_q) / 16.0,
+                        blur: f32::from(cs.blur_q) / 16.0,
+                        spread: f32::from(cs.spread_q) / 16.0,
+                        color: cs.color,
+                    }]))
+                }),
+                ThemeValue::Raw(raw) => {
+                    if let Some(c) = self.get_color(&entry.key) {
+                        Some(TokenValue::Color(c))
+                    } else if let Some(px) = self.get_px(&entry.key) {
+                        Some(TokenValue::Length(ResolvedLength::Px(px)))
+                    } else if let Some(c) = parse_color_token(raw).or_else(|| parse_arbitrary_color(raw)) {
+                        Some(TokenValue::Color(c))
+                    } else if let Some(px) = parse_theme_length_px(raw) {
+                        Some(TokenValue::Length(ResolvedLength::Px(px)))
+                    } else if let Some(expr) = crate::parser::spec_ast::parse_css_length_expr(raw) {
+                        let rl = expr.resolve_to_length(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h);
+                        Some(TokenValue::Length(rl))
+                    } else if let Some(ms) = crate::parser::spec_ast::parse_time_ms(raw) {
+                        Some(TokenValue::Number(ms))
+                    } else if let Ok(n) = raw.trim().parse::<f32>() {
+                        Some(TokenValue::Number(n))
+                    } else {
+                        entry.parsed_shadow.map(|cs| {
+                            TokenValue::Shadow(BoxShadowList::from_vec(vec![ResolvedBoxShadow {
+                                inset: false,
+                                offset_x: f32::from(cs.dx_q) / 16.0,
+                                offset_y: f32::from(cs.dy_q) / 16.0,
+                                blur: f32::from(cs.blur_q) / 16.0,
+                                spread: f32::from(cs.spread_q) / 16.0,
+                                color: cs.color,
+                            }]))
+                        })
+                    }
+                }
+            };
+            if let Some(v) = val {
+                pairs.push((id, v));
+            }
+        }
+        TokenTable::extend(&TokenTable::empty(), &pairs)
+    }
+
     /// Resolves both theme-variable tokens and `dark:` overrides on `style`.
     #[inline]
     pub fn resolve<'a>(&self, style: impl Into<StyleRef<'a>>) -> StyleRef<'a> {
         let sref: StyleRef<'a> = style.into();
         if sref.has_theme_tokens() {
             let themed = sref.resolve_theme(self);
-            return StyleRef::Owned(themed.resolve_dark(self.is_dark));
+            return StyleRef::owned(themed.resolve_dark(self.is_dark));
         }
         sref.resolve_dark(self.is_dark)
     }
@@ -809,7 +908,7 @@ impl IssTheme {
                 is_dark: self.is_dark,
                 ..ViewportResolveCtx::default()
             };
-            return StyleRef::Owned(sref.resolve_theme_and_viewport(&[self], &ctx));
+            return StyleRef::owned(sref.resolve_theme_and_viewport(&[self], &ctx));
         }
         sref.resolve(viewport_width, self.is_dark)
     }
@@ -1123,388 +1222,3 @@ fn parse_single_theme_shadow_layer(raw: &str) -> Option<CompactShadow> {
     Some(CompactShadow::from_px(dx, dy, blur, spread, col))
 }
 
-/// Substitutes all CSS `var(--name)` / `var(--name, fallback)` occurrences inside `raw`
-/// against `themes` (outermost first, innermost last).
-pub(crate) fn substitute_theme_vars_in_str(
-    raw: &str,
-    themes: &[&IssTheme],
-    depth: u8,
-) -> Option<String> {
-    if depth >= 8 {
-        return None;
-    }
-    if !raw.contains("var(") {
-        return Some(raw.to_owned());
-    }
-    let bytes = raw.as_bytes();
-    let mut out = String::with_capacity(raw.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"var(") {
-            let mut paren = 0i32;
-            let mut end = None;
-            for (j, &b) in bytes[i + 3..].iter().enumerate() {
-                match b {
-                    b'(' => paren += 1,
-                    b')' => {
-                        paren -= 1;
-                        if paren == 0 {
-                            end = Some(i + 3 + j + 1);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let end_idx = end?;
-            let expr = &raw[i..end_idx];
-            let (var_name, fb) = split_balanced_var_expr(expr)?;
-            let resolved_str = lookup_var_as_css_string(themes, var_name, fb, depth + 1)?;
-            out.push_str(&resolved_str);
-            i = end_idx;
-        } else {
-            let ch = raw[i..].chars().next()?;
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    Some(out)
-}
-
-fn lookup_var_as_css_string(
-    themes: &[&IssTheme],
-    var_name: &str,
-    fallback: Option<&str>,
-    depth: u8,
-) -> Option<String> {
-    if depth >= 8 {
-        return None;
-    }
-    let hash = fnv1a_32(var_name.as_bytes());
-    let key_bytes = var_name.as_bytes();
-    for t in themes.iter().rev() {
-        if let Some(val) = t.get_by_hash_bytes(hash, key_bytes) {
-            let s = val.to_css();
-            if s.contains("var(") {
-                return substitute_theme_vars_in_str(&s, themes, depth + 1);
-            }
-            return Some(s);
-        }
-        if key_bytes == b"--spacing" {
-            return Some(format!("{}px", fmt_num(t.spacing_base_px())));
-        }
-    }
-    let fb = fallback?;
-    if fb.is_empty() {
-        return None;
-    }
-    if fb.contains("var(") {
-        substitute_theme_vars_in_str(fb, themes, depth + 1)
-    } else {
-        Some(fb.to_owned())
-    }
-}
-
-/// Linear CSS length value `(px, pct, is_number)` produced by runtime `calc()` / `clamp()` / `min()` / `max()`.
-#[derive(Debug, Clone, Copy)]
-struct CalcVal {
-    px: f32,
-    pct: f32,
-    is_scalar: bool,
-}
-
-impl CalcVal {
-    fn scalar(v: f32) -> Self {
-        Self { px: v, pct: 0.0, is_scalar: true }
-    }
-    fn px(v: f32) -> Self {
-        Self { px: v, pct: 0.0, is_scalar: false }
-    }
-    fn pct(v: f32) -> Self {
-        Self { px: 0.0, pct: v, is_scalar: false }
-    }
-    fn add(self, rhs: Self) -> Option<Self> {
-        if self.is_scalar && rhs.is_scalar {
-            return Some(Self::scalar(self.px + rhs.px));
-        }
-        // Allow `0` scalar to add with length cleanly.
-        if self.is_scalar && self.px == 0.0 {
-            return Some(rhs);
-        }
-        if rhs.is_scalar && rhs.px == 0.0 {
-            return Some(self);
-        }
-        if self.is_scalar != rhs.is_scalar {
-            return None;
-        }
-        Some(Self {
-            px: self.px + rhs.px,
-            pct: self.pct + rhs.pct,
-            is_scalar: false,
-        })
-    }
-    fn sub(self, rhs: Self) -> Option<Self> {
-        self.add(Self {
-            px: -rhs.px,
-            pct: -rhs.pct,
-            is_scalar: rhs.is_scalar,
-        })
-    }
-    fn mul(self, rhs: Self) -> Option<Self> {
-        match (self.is_scalar, rhs.is_scalar) {
-            (true, true) => Some(Self::scalar(self.px * rhs.px)),
-            (true, false) => Some(Self {
-                px: self.px * rhs.px,
-                pct: self.px * rhs.pct,
-                is_scalar: false,
-            }),
-            (false, true) => Some(Self {
-                px: self.px * rhs.px,
-                pct: self.pct * rhs.px,
-                is_scalar: false,
-            }),
-            (false, false) => None,
-        }
-    }
-    fn div(self, rhs: Self) -> Option<Self> {
-        if !rhs.is_scalar || rhs.px.abs() < 1e-9 {
-            return None;
-        }
-        if self.is_scalar {
-            Some(Self::scalar(self.px / rhs.px))
-        } else {
-            Some(Self {
-                px: self.px / rhs.px,
-                pct: self.pct / rhs.px,
-                is_scalar: false,
-            })
-        }
-    }
-}
-
-struct CalcParser<'a> {
-    src: &'a str,
-    pos: usize,
-    vp_w: f32,
-    vp_h: f32,
-    depth: u8,
-}
-
-impl<'a> CalcParser<'a> {
-    fn skip_ws(&mut self) {
-        let bytes = self.src.as_bytes();
-        while self.pos < bytes.len() && bytes[self.pos].is_ascii_whitespace() {
-            self.pos += 1;
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.src.as_bytes().get(self.pos).copied()
-    }
-
-    fn parse_expr(&mut self) -> Option<CalcVal> {
-        if self.depth > 16 {
-            return None;
-        }
-        self.depth += 1;
-        let mut lhs = self.parse_term()?;
-        loop {
-            self.skip_ws();
-            match self.peek() {
-                Some(b'+') => {
-                    self.pos += 1;
-                    let rhs = self.parse_term()?;
-                    lhs = lhs.add(rhs)?;
-                }
-                Some(b'-') => {
-                    self.pos += 1;
-                    let rhs = self.parse_term()?;
-                    lhs = lhs.sub(rhs)?;
-                }
-                _ => break,
-            }
-        }
-        self.depth -= 1;
-        Some(lhs)
-    }
-
-    fn parse_term(&mut self) -> Option<CalcVal> {
-        let mut lhs = self.parse_unary()?;
-        loop {
-            self.skip_ws();
-            match self.peek() {
-                Some(b'*') => {
-                    self.pos += 1;
-                    let rhs = self.parse_unary()?;
-                    lhs = lhs.mul(rhs)?;
-                }
-                Some(b'/') => {
-                    self.pos += 1;
-                    let rhs = self.parse_unary()?;
-                    lhs = lhs.div(rhs)?;
-                }
-                _ => break,
-            }
-        }
-        Some(lhs)
-    }
-
-    fn parse_unary(&mut self) -> Option<CalcVal> {
-        self.skip_ws();
-        match self.peek() {
-            Some(b'+') => {
-                self.pos += 1;
-                self.parse_unary()
-            }
-            Some(b'-') => {
-                self.pos += 1;
-                let v = self.parse_unary()?;
-                Some(CalcVal {
-                    px: -v.px,
-                    pct: -v.pct,
-                    is_scalar: v.is_scalar,
-                })
-            }
-            _ => self.parse_primary(),
-        }
-    }
-
-    fn parse_primary(&mut self) -> Option<CalcVal> {
-        self.skip_ws();
-        let rest = &self.src[self.pos..];
-        if rest.starts_with('(') {
-            self.pos += 1;
-            let v = self.parse_expr()?;
-            self.skip_ws();
-            if self.peek() != Some(b')') {
-                return None;
-            }
-            self.pos += 1;
-            return Some(v);
-        }
-        if let Some(after_fn) = strip_fn_prefix(rest, "calc(") {
-            self.pos += rest.len() - after_fn.len();
-            let v = self.parse_expr()?;
-            self.skip_ws();
-            if self.peek() != Some(b')') {
-                return None;
-            }
-            self.pos += 1;
-            return Some(v);
-        }
-        for (name, kind) in [("clamp(", 0u8), ("min(", 1u8), ("max(", 2u8)] {
-            if let Some(after_fn) = strip_fn_prefix(rest, name) {
-                self.pos += rest.len() - after_fn.len();
-                let mut args = Vec::new();
-                loop {
-                    args.push(self.parse_expr()?);
-                    self.skip_ws();
-                    match self.peek() {
-                        Some(b',') => {
-                            self.pos += 1;
-                        }
-                        Some(b')') => {
-                            self.pos += 1;
-                            break;
-                        }
-                        _ => return None,
-                    }
-                }
-                if args.is_empty() {
-                    return None;
-                }
-                // Resolve mixed `%` + `px` arguments against the viewport width basis for `min`/`max`/`clamp`.
-                let is_scalar = args.iter().all(|a| a.is_scalar);
-                let resolved_px = |a: &CalcVal| a.px + a.pct * self.vp_w / 100.0;
-                let out_px = match kind {
-                    0 => {
-                        if args.len() != 3 {
-                            return None;
-                        }
-                        resolved_px(&args[1]).clamp(resolved_px(&args[0]), resolved_px(&args[2]))
-                    }
-                    1 => args.iter().map(resolved_px).fold(f32::INFINITY, f32::min),
-                    _ => args.iter().map(resolved_px).fold(f32::NEG_INFINITY, f32::max),
-                };
-                return Some(CalcVal {
-                    px: out_px,
-                    pct: 0.0,
-                    is_scalar,
-                });
-            }
-        }
-        // Parse numeric literal + optional unit.
-        let bytes = self.src.as_bytes();
-        let num_start = self.pos;
-        let mut has_digit = false;
-        while self.pos < bytes.len()
-            && (bytes[self.pos].is_ascii_digit() || bytes[self.pos] == b'.')
-        {
-            if bytes[self.pos].is_ascii_digit() {
-                has_digit = true;
-            }
-            self.pos += 1;
-        }
-        if !has_digit {
-            return None;
-        }
-        let num: f32 = self.src[num_start..self.pos].parse().ok()?;
-        if !num.is_finite() {
-            return None;
-        }
-        let unit_start = self.pos;
-        while self.pos < bytes.len()
-            && (bytes[self.pos].is_ascii_alphabetic() || bytes[self.pos] == b'%')
-        {
-            self.pos += 1;
-        }
-        let unit = &self.src[unit_start..self.pos];
-        match unit {
-            "" => Some(CalcVal::scalar(num)),
-            "px" => Some(CalcVal::px(num)),
-            "rem" | "em" => Some(CalcVal::px(num * 16.0)),
-            "%" => Some(CalcVal::pct(num)),
-            "vw" | "dvw" | "svw" | "lvw" => Some(CalcVal::px(num * self.vp_w / 100.0)),
-            "vh" | "dvh" | "svh" | "lvh" => Some(CalcVal::px(num * self.vp_h / 100.0)),
-            "vmin" => Some(CalcVal::px(num * self.vp_w.min(self.vp_h) / 100.0)),
-            "vmax" => Some(CalcVal::px(num * self.vp_w.max(self.vp_h) / 100.0)),
-            _ => None,
-        }
-    }
-}
-
-fn strip_fn_prefix<'a>(s: &'a str, fn_prefix: &str) -> Option<&'a str> {
-    if s.len() < fn_prefix.len() {
-        return None;
-    }
-    let (head, tail) = s.split_at(fn_prefix.len());
-    head.eq_ignore_ascii_case(fn_prefix).then_some(tail)
-}
-
-/// Evaluates a CSS math expression (`calc(...)`, `clamp(...)`, `min(...)`, `max(...)`) that may
-/// reference CSS custom properties (`var(--name, fallback)`) against `themes` and viewport size,
-/// returning `(px, pct)`.
-pub(crate) fn eval_theme_calc_expr(
-    raw: &str,
-    themes: &[&IssTheme],
-    viewport_w: Option<f32>,
-    viewport_h: Option<f32>,
-) -> Option<(f32, f32)> {
-    let expanded = substitute_theme_vars_in_str(raw.trim(), themes, 0)?;
-    let mut parser = CalcParser {
-        src: expanded.trim(),
-        pos: 0,
-        vp_w: viewport_w.unwrap_or(1280.0),
-        vp_h: viewport_h.unwrap_or(800.0),
-        depth: 0,
-    };
-    let val = parser.parse_expr()?;
-    parser.skip_ws();
-    if parser.pos != parser.src.len() {
-        return None;
-    }
-    if !val.px.is_finite() || !val.pct.is_finite() {
-        return None;
-    }
-    Some((val.px, val.pct))
-}

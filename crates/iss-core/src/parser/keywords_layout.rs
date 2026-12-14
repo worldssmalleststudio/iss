@@ -485,93 +485,93 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             true
         }
         "place-content-center" => {
-            style.set_align_content(AlignContent::Center);
-            style.set_justify_content(JustifyContent::Center);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Center), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Center), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-start" => {
-            style.set_align_content(AlignContent::Start);
-            style.set_justify_content(JustifyContent::Start);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Start), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Start), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-end" => {
-            style.set_align_content(AlignContent::End);
-            style.set_justify_content(JustifyContent::End);
+            style.push_base_order(PropValue::AlignContent(AlignContent::End), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::End), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-between" => {
-            style.set_align_content(AlignContent::Between);
-            style.set_justify_content(JustifyContent::Between);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Between), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Between), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-around" => {
-            style.set_align_content(AlignContent::Around);
-            style.set_justify_content(JustifyContent::Around);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Around), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Around), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-evenly" => {
-            style.set_align_content(AlignContent::Evenly);
-            style.set_justify_content(JustifyContent::Evenly);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Evenly), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Evenly), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-baseline" => {
-            style.set_align_content(AlignContent::Baseline);
-            style.set_justify_content(JustifyContent::Start);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Baseline), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Start), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-stretch" => {
-            style.set_align_content(AlignContent::Stretch);
-            style.set_justify_content(JustifyContent::Stretch);
+            style.push_base_order(PropValue::AlignContent(AlignContent::Stretch), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::Stretch), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-items-start" => {
-            style.set_align_items(AlignItems::Start);
-            style.set_justify_items(JustifyItems::Start);
+            style.push_base_order(PropValue::AlignItems(AlignItems::Start), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::Start), PropertyOrder::PLACE_ITEMS);
             true
         }
         "place-items-end" => {
-            style.set_align_items(AlignItems::End);
-            style.set_justify_items(JustifyItems::End);
+            style.push_base_order(PropValue::AlignItems(AlignItems::End), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::End), PropertyOrder::PLACE_ITEMS);
             true
         }
         "place-items-center" => {
-            style.set_align_items(AlignItems::Center);
-            style.set_justify_items(JustifyItems::Center);
+            style.push_base_order(PropValue::AlignItems(AlignItems::Center), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::Center), PropertyOrder::PLACE_ITEMS);
             true
         }
         "place-items-baseline" => {
-            style.set_align_items(AlignItems::Baseline);
-            style.set_justify_items(JustifyItems::Start);
+            style.push_base_order(PropValue::AlignItems(AlignItems::Baseline), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::Start), PropertyOrder::PLACE_ITEMS);
             true
         }
         "place-items-stretch" => {
-            style.set_align_items(AlignItems::Stretch);
-            style.set_justify_items(JustifyItems::Stretch);
+            style.push_base_order(PropValue::AlignItems(AlignItems::Stretch), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::Stretch), PropertyOrder::PLACE_ITEMS);
             true
         }
         "place-self-auto" => {
-            style.set_align_self(AlignSelf::Auto);
-            style.set_justify_self(JustifySelf::Auto);
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::Auto), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::Auto), PropertyOrder::PLACE_SELF);
             true
         }
         "place-self-start" => {
-            style.set_align_self(AlignSelf::Start);
-            style.set_justify_self(JustifySelf::Start);
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::Start), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::Start), PropertyOrder::PLACE_SELF);
             true
         }
         "place-self-end" => {
-            style.set_align_self(AlignSelf::End);
-            style.set_justify_self(JustifySelf::End);
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::End), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::End), PropertyOrder::PLACE_SELF);
             true
         }
         "place-self-center" => {
-            style.set_align_self(AlignSelf::Center);
-            style.set_justify_self(JustifySelf::Center);
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::Center), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::Center), PropertyOrder::PLACE_SELF);
             true
         }
         "place-self-stretch" => {
-            style.set_align_self(AlignSelf::Stretch);
-            style.set_justify_self(JustifySelf::Stretch);
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::Stretch), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::Stretch), PropertyOrder::PLACE_SELF);
             true
         }
         "mx-auto" => {

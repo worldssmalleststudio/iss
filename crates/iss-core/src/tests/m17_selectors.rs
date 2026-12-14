@@ -2,14 +2,14 @@
 //! structural `first`/`last`/`only`/`odd`/`even`/`nth-*`/`empty`, `*:*`, `**:*`, `has-*`,
 //! `not-*`, `in-*`, typed builders, CSS emission, and memory-budget invariants).
 
-use core::mem::size_of;
+use core::mem::{needs_drop, size_of};
 
 use crate::palette;
 use crate::style::{
-    AnPlusB, ChildPosition, FeatureFlags, HotStyle, IssStyle, NodeStateFlags, SelectorEvalContext,
-    SimpleState, StyleFlags, TwStyle,
+    AnPlusB, ChildPosition, FeatureFlags, IssStyle, NodeStateFlags, SelectorEvalContext,
+    SimpleState, StaticStyleSpec, TwStyle,
 };
-use crate::{parse_classes, VariantKey};
+use crate::parse_classes;
 use super::assert_tw_eq;
 
 #[test]
@@ -217,28 +217,29 @@ fn selector_eval_context_named_isolation_mix_and_css_emission() {
     let mut ctx0 = SelectorEvalContext::new().with_child_pos(ChildPosition::new(0, 3));
     let r0 = item.resolve_with_selector_ctx(&ctx0);
     assert_eq!(r0.as_style_ref().bg(), Some(palette::ZINC_800));
-    assert_eq!(r0.as_style_ref().margin_top(), None);
+    assert_eq!(r0.as_style_ref().resolved_margin()[0], 0.0);
     assert_eq!(r0.as_style_ref().resolved_border_widths()[2], 1.0);
 
     ctx0.child_pos = Some(ChildPosition::new(1, 3));
     let r1 = item.resolve_with_selector_ctx(&ctx0);
     assert_eq!(r1.as_style_ref().bg(), Some(palette::ZINC_950));
-    assert_eq!(r1.as_style_ref().margin_top(), Some(8.0));
+    assert_eq!(r1.as_style_ref().resolved_margin()[0], 8.0);
     assert_eq!(r1.as_style_ref().resolved_border_widths()[2], 1.0);
 
     ctx0.child_pos = Some(ChildPosition::new(2, 3));
     let r2 = item.resolve_with_selector_ctx(&ctx0);
     assert_eq!(r2.as_style_ref().bg(), Some(palette::ZINC_800));
-    assert_eq!(r2.as_style_ref().margin_top(), Some(8.0));
+    assert_eq!(r2.as_style_ref().resolved_margin()[0], 8.0);
     assert_eq!(r2.as_style_ref().resolved_border_widths()[2], 0.0);
 
     // 4. `IssStyle::mix()` preserves markers and extended variants
     let a = parse_classes("group/card first:rounded-t-lg").unwrap();
     let b = parse_classes("peer/toggle last:rounded-b-lg").unwrap();
     let mixed = a.mix(b);
-    assert!(mixed.selector_markers().group_names_slice().iter().any(|n| n.as_str() == "card"));
-    assert!(mixed.selector_markers().peer_names_slice().iter().any(|n| n.as_str() == "toggle"));
-    assert_eq!(mixed.as_style_ref().extended_variants().len(), 2);
+    let markers = mixed.selector_markers();
+    assert!(markers.group_names.iter().any(|n| &**n == "card"));
+    assert!(markers.peer_names.iter().any(|n| &**n == "toggle"));
+    assert!(mixed.has_selector_features());
 
     // 5. CSS rule emission preserves base border color and emits valid Tailwind v4 selectors
     let rules = item.to_css_rules(".n0");
@@ -265,20 +266,21 @@ fn selector_eval_context_named_isolation_mix_and_css_emission() {
 
     // 8. Responsive breakpoint + extended selector stacking
     let stacked = parse_classes("md:group-hover/card:bg-sky-500").unwrap();
-    assert_eq!(stacked.resolve(400.0, false).as_style_ref().extended_variants().len(), 0);
-    let at_md = stacked.resolve(800.0, false);
-    assert_eq!(at_md.as_style_ref().extended_variants().len(), 1);
-    assert_eq!(at_md.as_style_ref().extended_variants()[0].key, VariantKey::BASE);
+    let mut ctx_card = SelectorEvalContext::default();
+    ctx_card.push_named_group("card", NodeStateFlags::HOVER, NodeStateFlags::NONE);
+    assert_eq!(
+        stacked.resolve(400.0, false).resolve_with_selector_ctx(&ctx_card).as_style_ref().bg(),
+        None
+    );
+    assert_eq!(
+        stacked.resolve(800.0, false).resolve_with_selector_ctx(&ctx_card).as_style_ref().bg(),
+        Some(palette::SKY_500)
+    );
 
-    // 9. Memory budgets stay green (including M17.opt extended selector budgets)
+    // 9. Memory budgets stay green in v0.4 canonical StyleSpec IR
     assert_eq!(size_of::<TwStyle>(), 8);
-    assert_eq!(size_of::<StyleFlags>(), 12);
-    const { assert!(StyleFlags::FREE_BITS >= 20) };
-    assert!(size_of::<HotStyle>() <= 128);
+    assert!(!needs_drop::<StaticStyleSpec>());
     assert!(size_of::<IssStyle>() <= 192);
-    assert!(size_of::<crate::style::SelectorAtom>() <= 36);
-    assert!(size_of::<crate::style::SelectorChain>() <= 148);
-    assert!(size_of::<crate::style::ExtendedVariantEntry>() <= 168);
 }
 
 #[test]
@@ -359,8 +361,8 @@ fn milestone17_opt_stacked_variants_important_and_w3c_an_plus_b_edge_cases() {
 
     // `**:dark:text-zinc-200` only emits descendant entry in dark mode
     let dd = parse_classes("**:dark:text-zinc-200").unwrap();
-    assert!(dd.resolve(800.0, false).as_style_ref().descendant_entries().is_empty());
-    assert_eq!(dd.resolve(800.0, true).as_style_ref().descendant_entries().len(), 1);
+    assert!(dd.resolve(800.0, false).descendant_entries_for_ctx(&SelectorEvalContext::new()).is_empty());
+    assert!(!dd.resolve(800.0, true).descendant_entries_for_ctx(&SelectorEvalContext::new().with_dark(true)).is_empty());
 
     // `not-group-hover:opacity-75` matches when group is NOT hovered (or absent), fails when group IS hovered
     let ngh = parse_classes("not-group-hover:opacity-75").unwrap();
@@ -410,7 +412,8 @@ fn milestone17_opt_stacked_variants_important_and_w3c_an_plus_b_edge_cases() {
          not-nth-of-type-2:px-2 not-nth-last-of-type-1:border-b",
     )
     .unwrap();
-    assert_eq!(ot.as_style_ref().extended_variants().len(), 4);
+    assert!(ot.has_selector_features());
+    assert!(ot.rule_count() >= 4);
 }
 
 #[test]
@@ -483,9 +486,6 @@ fn g1_named_attr_extended_capacity_and_aria_invalid_shorthand() {
 
     // Verify all size budgets remain green
     assert_eq!(size_of::<TwStyle>(), 8);
-    assert!(size_of::<HotStyle>() <= 128);
+    assert!(!needs_drop::<StaticStyleSpec>());
     assert!(size_of::<IssStyle>() <= 192);
-    assert!(size_of::<crate::style::SelectorAtom>() <= 36);
-    assert!(size_of::<crate::style::SelectorChain>() <= 148);
-    assert!(size_of::<crate::style::ExtendedVariantEntry>() <= 168);
 }

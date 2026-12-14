@@ -1147,6 +1147,10 @@ pub(super) fn apply_outer_shadow_rest<T: StyleSink>(
             }
             return Ok(());
         }
+        if let Some(decl) = super::spec_ast::parse_box_shadow_list(inner) {
+            sink.push_base(crate::schema::PropValue::BoxShadow(decl));
+            return Ok(());
+        }
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(c) = parse_color_token(rest) {

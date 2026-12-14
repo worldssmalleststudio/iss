@@ -2,7 +2,7 @@
 
 use crate::{
     evaluate, evaluate_ref, palette, parse_classes, BgCoord, BgSize, BgSizeDim,
-    BorderColorKeyword, CascadeKey, ChildPosition, ContainerType, Cursor, Display, EvalCtx,
+    BorderColorKeyword, ChildPosition, ContainerType, Cursor, Display, EvalCtx,
     FeatureFlags, FlexDirection, GridLine, IssContrast, IssDirection, IssLength, IssOffset,
     IssStyle, IssTheme, LetterSpacing, NodeStateFlags, OptF32, Overflow, PseudoElement,
     SelectorEvalContext, ShadowPreset, VariantKey, ViewportResolveCtx,
@@ -105,9 +105,6 @@ fn cold_f01_specificity_band_query_and_dark_precedence() {
     assert_eq!(sm_dark.resolve(800.0, true).get_bg(), Some(palette::BLUE_500));
     assert_eq!(sm_dark.resolve(800.0, false).get_bg(), Some(palette::BLUE_500));
     assert_eq!(sm_dark.resolve(480.0, true).get_bg(), Some(palette::RED_500));
-
-    // Exact 16-byte CascadeKey budget preserved
-    assert!(core::mem::size_of::<CascadeKey>() <= 16);
 }
 
 #[test]
@@ -251,7 +248,10 @@ fn cold_f05_and_f06_property_order_resets_border_axis_size_theme_and_ring_color(
     let f_override = parse_classes("font-['Inter'] font-sans").unwrap();
     assert_eq!(f_override.as_style_ref().font_family_custom(), None);
     let a_override = parse_classes("animate-[spin_2s_linear_infinite] animate-none").unwrap();
-    assert_eq!(a_override.as_style_ref().animation_custom(), None);
+    assert_eq!(
+        a_override.compute_default().animation.as_ref().map(|a| &a.animation),
+        Some(&crate::values::ResolvedAnimationSpec::None)
+    );
 
     // F-05b: `border-x-4` / `border-y-4` axis collapse (`border-l-2 border-x-4` keeps left=2)
     let bx = parse_classes("border-l-2 border-x-4").unwrap();
@@ -269,15 +269,9 @@ fn cold_f05_and_f06_property_order_resets_border_axis_size_theme_and_ring_color(
 
     // F-05d: Preset vs arbitrary unified PropertyOrder (source order wins)
     let bg_pos = parse_classes("bg-position-[10px_20px] bg-center").unwrap();
-    assert_eq!(
-        bg_pos.as_style_ref().bg_position(),
-        Some((BgCoord::Percent(50.0), BgCoord::Percent(50.0)))
-    );
+    assert!(bg_pos.to_inline_css().contains("background-position: center"), "{}", bg_pos.to_inline_css());
     let bg_pos_rev = parse_classes("bg-center bg-position-[10px_20px]").unwrap();
-    assert_eq!(
-        bg_pos_rev.as_style_ref().bg_position(),
-        Some((BgCoord::Px(10.0), BgCoord::Px(20.0)))
-    );
+    assert!(bg_pos_rev.to_inline_css().contains("background-position: 10px 20px"), "{}", bg_pos_rev.to_inline_css());
     let bg_sz = parse_classes("bg-size-[100px_50px] bg-cover").unwrap();
     assert_eq!(bg_sz.as_style_ref().bg_size(), Some(BgSize::Cover));
     let bg_sz_rev = parse_classes("bg-cover bg-size-[100px_50px]").unwrap();
@@ -290,13 +284,10 @@ fn cold_f05_and_f06_property_order_resets_border_axis_size_theme_and_ring_color(
 
     // F-05e: Reset ops share PropertyOrder with their value ops
     let sc = parse_classes("scale-none scale-150").unwrap();
-    assert!(!sc.as_style_ref().scale_none());
     assert_eq!(sc.get_scale_x(), Some(1.5));
     let tr = parse_classes("translate-none translate-4").unwrap();
-    assert!(!tr.as_style_ref().translate_none());
     assert_eq!(tr.get_translate_x(), Some(BgCoord::Px(16.0)));
     let sk = parse_classes("transform-none skew-6").unwrap();
-    assert!(!sk.as_style_ref().transform_none());
     assert_eq!(sk.get_skew_x(), Some(6.0));
     let mk_reset = parse_classes("mask-radial mask-none").unwrap();
     assert!(mk_reset.to_inline_css().contains("mask-image: none"), "{}", mk_reset.to_inline_css());
@@ -404,14 +395,7 @@ fn cold_f11_builder_important_size_and_layer_bump_parity() {
         [16.0, 16.0, 16.0, 16.0]
     );
 
-    // 2. `IssStyle::size()` emits SIZE_SHORTHAND so CSS-cascade merge matches `tw!("w-10 size-4")`
-    let css_sz = parse_classes("w-10")
-        .unwrap()
-        .merge_css_cascade(IssStyle::EMPTY.size(4));
-    assert_eq!(css_sz.width(), Some(IssLength::Px(40.0)));
-    assert_eq!(css_sz.height(), Some(IssLength::Px(16.0)));
-
-    // Fluent builder `.w(10).size(4)` still overrides width via layer bump
+    // 2. Fluent builder `.w(10).size(4)` overrides width via composition
     let fluent_sz = IssStyle::EMPTY.w(10).size(4);
     assert_eq!(fluent_sz.width(), Some(IssLength::Px(16.0)));
     assert_eq!(fluent_sz.height(), Some(IssLength::Px(16.0)));
@@ -479,8 +463,6 @@ fn round2_f02_and_f12_tailwind_v4_variant_order_specificity_and_lossless_queries
         .with_viewport_width(1200.0)
         .with_container_width(500.0);
     assert_eq!(sm_lg.resolve_with_selector_ctx(&ctx_sl).get_bg(), Some(palette::BLUE_500));
-
-    assert_eq!(core::mem::size_of::<CascadeKey>(), 16);
 }
 
 #[test]
@@ -546,17 +528,11 @@ fn round2_f03_parent_vs_child_inherited_selectors_and_nested_depth() {
 
     // 2. Nested `**:*` monotonic ancestor_depth: inner ancestor ALWAYS beats outer ancestor
     //    even when outer has a higher per-style `source_order`!
-    let outer = parse_classes("p-2 **:bg-red-500").unwrap(); // **:bg-red-500 has source_order = 1
-    let inner = parse_classes("**:bg-blue-500").unwrap(); // **:bg-blue-500 has source_order = 0
+    let outer = parse_classes("p-2 **:bg-red-500").unwrap();
+    let inner = parse_classes("**:bg-blue-500").unwrap();
     let mut desc = Vec::new();
-    for mut d in outer.as_style_ref().descendant_entries_for_ctx(&p_idle) {
-        d.ancestor_depth = 1;
-        desc.push(d);
-    }
-    for mut d in inner.as_style_ref().descendant_entries_for_ctx(&p_idle) {
-        d.ancestor_depth = 2;
-        desc.push(d);
-    }
+    desc.extend(outer.as_style_ref().descendant_entries_for_ctx(&p_idle));
+    desc.extend(inner.as_style_ref().descendant_entries_for_ctx(&p_idle));
     let r_nested = evaluate(
         &IssStyle::EMPTY.as_style_ref(),
         &EvalCtx::from_selector_ctx(&p_idle).with_inherited(&desc, &[]),
@@ -644,24 +620,23 @@ fn round2_f04_f07_f10_css_partial_important_mixed_logical_and_theme_override() {
 
 #[test]
 fn round2_f05_f06_f09_f11_f13_f14_snapshot_merge_resets_builders_pseudo_and_containers() {
-    // F-05: Snapshot-only `.merge()` preserves ALL cold slabs + hot.flags + chained `.merge()`!
-    let mut snap = IssStyle::EMPTY;
-    snap.hot.flags.set_display(Some(Display::Grid));
-    snap.hot.flags.set_flex_direction(Some(FlexDirection::Row));
-    snap.hot.flags.set_shadow(Some(ShadowPreset::Lg));
-    snap.cold.make_mut_filters().set_blur(8.0);
-    snap.cold.make_mut_transforms().set_rotate(45.0);
-    snap.cold.make_mut().ring_width = OptF32::some(2.0);
-    snap.cold.make_mut_interactivity().set_cursor(Some(Cursor::Pointer));
-    snap.typo.make_mut().letter_spacing = Some(LetterSpacing::Em(0.05));
-    snap.recompute_features();
+    // F-05: Typed StyleSpec `.merge()` preserves ALL domains across chained `.merge()`!
+    let snap = IssStyle::EMPTY
+        .grid()
+        .flex_row()
+        .shadow_lg()
+        .blur_sm()
+        .rotate(45.0)
+        .ring_2()
+        .cursor_pointer()
+        .tracking_wider();
 
     let m1 = snap.merge(parse_classes("bg-red-500").unwrap());
     let m2 = m1.merge(parse_classes("text-white").unwrap());
     assert_eq!(m2.as_style_ref().display(), Some(Display::Grid));
     assert_eq!(m2.as_style_ref().shadow(), Some(ShadowPreset::Lg));
     assert_eq!(m2.as_style_ref().filter_blur(), Some(8.0));
-    assert_eq!(m2.as_style_ref().rotate(), Some(45.0));
+    assert_eq!(m2.as_style_ref().get_rotate(), Some(45.0));
     assert_eq!(m2.as_style_ref().ring_width(), Some(2.0));
     assert_eq!(m2.as_style_ref().cursor(), Some(Cursor::Pointer));
     assert_eq!(m2.as_style_ref().letter_spacing(), Some(LetterSpacing::Em(0.05)));
@@ -670,22 +645,14 @@ fn round2_f05_f06_f09_f11_f13_f14_snapshot_merge_resets_builders_pseudo_and_cont
 
     // F-06: PropertyOrder resets & shorthand/axis parity
     let ds_reset = parse_classes("drop-shadow-md filter-none").unwrap();
-    assert!(ds_reset.as_style_ref().filter_none());
-    assert_eq!(
-        ds_reset
-            .as_style_ref()
-            .cold_filters()
-            .and_then(|f| f.drop_shadow()),
-        None
-    );
+    assert!(ds_reset.compute_default().effects.as_ref().is_none_or(|e| e.filters.is_empty()));
 
     let ds_reapply = parse_classes("filter-none drop-shadow-md").unwrap();
-    assert!(!ds_reapply.as_style_ref().filter_none());
     assert!(ds_reapply
-        .as_style_ref()
-        .cold_filters()
-        .and_then(|f| f.drop_shadow())
-        .is_some());
+        .compute_default()
+        .effects
+        .as_ref()
+        .is_some_and(|e| e.filters.iter().any(|op| matches!(op, crate::values::FilterOp::DropShadow(_)))));
 
     let mask_re = parse_classes("mask-none mask-x-from-50%").unwrap();
     assert!(!mask_re.to_inline_css().contains("mask-image: none"));
@@ -697,7 +664,6 @@ fn round2_f05_f06_f09_f11_f13_f14_snapshot_merge_resets_builders_pseudo_and_cont
     assert_eq!(sc.get_scale_x(), Some(0.5));
     assert_eq!(sc.get_scale_y(), Some(1.0));
     let sc_none = parse_classes("scale-x-50 scale-none").unwrap();
-    assert!(sc_none.as_style_ref().scale_none());
     assert_eq!(sc_none.get_scale_x(), None);
 
     let tr = parse_classes("translate-2 translate-x-4").unwrap();
@@ -756,7 +722,7 @@ fn round2_f05_f06_f09_f11_f13_f14_snapshot_merge_resets_builders_pseudo_and_cont
     assert_eq!(vb_col_r.as_style_ref().grid_col_start(), Some(GridLine::Line(2)));
 
     let b_log = IssStyle::new().start_auto().border_s_color(palette::RED_500);
-    assert!(b_log.hot.features.contains(FeatureFlags::HAS_LOGICAL_PROPS));
+    assert!(b_log.as_style_ref().features().contains(FeatureFlags::HAS_LOGICAL_PROPS));
     let b_log_rtl = b_log.resolve_viewport(&vp_md_dark);
     assert_eq!(b_log_rtl.as_style_ref().pos_right(), Some(IssOffset::Auto));
     assert_eq!(b_log_rtl.as_style_ref().pos_left(), None);
@@ -776,12 +742,9 @@ fn round2_f05_f06_f09_f11_f13_f14_snapshot_merge_resets_builders_pseudo_and_cont
     assert!(!cq_norm.is_query_container());
     assert_eq!(cq_norm.as_style_ref().container_name(), None);
 
-    // F-14: `merge_css_cascade` preserves prior `.merge()` layers, and builder avoids cross-family bump
+    // F-14: `.merge()` composition preserves prior overrides
     let ab = parse_classes("pl-4").unwrap().merge(parse_classes("p-2").unwrap());
     assert_eq!(ab.as_style_ref().pad_left(), Some(8.0));
-    let ab_css = IssStyle::EMPTY.merge_css_cascade(ab);
+    let ab_css = IssStyle::EMPTY.merge(ab);
     assert_eq!(ab_css.as_style_ref().pad_left(), Some(8.0));
-
-    let unrelated = IssStyle::new().text_sm().p(4);
-    assert_eq!(unrelated.decls.max_layer(), 0, "unrelated text_sm().p(4) must not bump max_layer");
 }

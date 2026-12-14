@@ -73,6 +73,9 @@ impl MediaFlags {
     pub const CONTRAST_MORE: u8 = 1 << 3;
     pub const CONTRAST_LESS: u8 = 1 << 4;
     pub const FORCED_COLORS: u8 = 1 << 5;
+    /// Internal marker preserving responsive viewport precedence across staged partial evaluation
+    /// (stripped automatically once no deferred conditional rules remain).
+    pub const RESOLVED_VP: u8 = 1 << 7;
 }
 
 /// Summary flags describing which predicate classes appear in a [`StyleSpecData`].
@@ -91,6 +94,7 @@ impl PredicateFlags {
     pub const HAS_CHAIN: Self = Self(1 << 4);
     pub const HAS_DIR_SENSITIVE: Self = Self(1 << 5);
     pub const HAS_IMPORTANT: Self = Self(1 << 6);
+    pub const RTL_RESOLVED: Self = Self(1 << 7);
 
     #[inline]
     pub const fn union(self, other: Self) -> Self {
@@ -104,13 +108,13 @@ impl PredicateFlags {
 
     #[inline]
     pub const fn is_pure_base(self) -> bool {
-        self.0 == 0
+        (self.0 & !Self::RTL_RESOLVED.0) == 0
     }
 }
 
 /// Storage-parameterized extended selector atom inside [`Predicate::chain`].
 ///
-/// Replaces legacy fixed-length `InlineStr<24>` selector atoms with lossless `S::Str` storage.
+/// Uses lossless `S::Str` storage for arbitrary selector identifiers and attribute matchers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectorAtom<S: Storage> {
     Structural(SimpleState),
@@ -555,10 +559,14 @@ impl SelectorMarkers<OwnedStorage> {
         } else {
             self.container_type
         };
-        let container_name = other
-            .container_name
-            .clone()
-            .or_else(|| self.container_name.clone());
+        let container_name = if !matches!(other.container_type, ContainerType::None) {
+            other.container_name.clone()
+        } else {
+            other
+                .container_name
+                .clone()
+                .or_else(|| self.container_name.clone())
+        };
 
         Self {
             is_group: self.is_group || other.is_group,
@@ -571,6 +579,13 @@ impl SelectorMarkers<OwnedStorage> {
     }
 }
 
+impl Default for SelectorMarkers<OwnedStorage> {
+    #[inline]
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
 impl<S: Storage> SelectorMarkers<S> {
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -580,6 +595,42 @@ impl<S: Storage> SelectorMarkers<S> {
             && self.peer_names.as_ref().is_empty()
             && matches!(self.container_type, ContainerType::None)
             && self.container_name.is_none()
+    }
+
+    #[inline]
+    pub fn has_any_group(&self) -> bool {
+        self.is_group || !self.group_names.as_ref().is_empty()
+    }
+
+    #[inline]
+    pub fn has_any_peer(&self) -> bool {
+        self.is_peer || !self.peer_names.as_ref().is_empty()
+    }
+
+    #[inline]
+    pub fn matches_group_name(&self, name: Option<&str>) -> bool {
+        match name {
+            None => self.is_group || !self.group_names.as_ref().is_empty(),
+            Some(n) => self.group_names.as_ref().iter().any(|g| g.as_ref() == n),
+        }
+    }
+
+    #[inline]
+    pub fn matches_peer_name(&self, name: Option<&str>) -> bool {
+        match name {
+            None => self.is_peer || !self.peer_names.as_ref().is_empty(),
+            Some(n) => self.peer_names.as_ref().iter().any(|p| p.as_ref() == n),
+        }
+    }
+
+    #[inline]
+    pub fn is_query_container(&self) -> bool {
+        !matches!(self.container_type, ContainerType::None)
+    }
+
+    #[inline]
+    pub fn container_name_str(&self) -> Option<&str> {
+        self.container_name.as_ref().map(|s| s.as_ref())
     }
 
     pub fn to_owned_markers(&self) -> SelectorMarkers<OwnedStorage> {
@@ -650,13 +701,19 @@ impl<S: Storage> PartialOrd for Predicate<S> {
 
 impl<S: Storage> Ord for Predicate<S> {
     fn cmp(&self, other: &Self) -> Ordering {
+        let self_rvp = (self.media_flags & MediaFlags::RESOLVED_VP) != 0;
+        let other_rvp = (other.media_flags & MediaFlags::RESOLVED_VP) != 0;
         self.specificity
             .cmp(&other.specificity)
             .then_with(|| self.vp_min_q.cmp(&other.vp_min_q))
             .then_with(|| self.vp_max_q.cmp(&other.vp_max_q))
+            .then_with(|| self_rvp.cmp(&other_rvp))
             .then_with(|| self.cq_min_q.cmp(&other.cq_min_q))
             .then_with(|| self.cq_max_q.cmp(&other.cq_max_q))
-            .then_with(|| self.media_flags.cmp(&other.media_flags))
+            .then_with(|| {
+                (self.media_flags & !MediaFlags::RESOLVED_VP)
+                    .cmp(&(other.media_flags & !MediaFlags::RESOLVED_VP))
+            })
             .then_with(|| self.state_band.cmp(&other.state_band))
             .then_with(|| self.state_subrank.cmp(&other.state_subrank))
             .then_with(|| self.state_mask.cmp(&other.state_mask))
@@ -771,6 +828,54 @@ impl Predicate<OwnedStorage> {
         self.state_subrank = self.state_subrank.max(subrank);
         self
     }
+
+    /// Canonical helper adding a [`SelectorAtom`] with exact Tailwind CSS v4 specificity,
+    /// `state_band`, and LVFHA `state_subrank`. Shared identically by parser and typed builders.
+    pub fn with_atom(mut self, atom: SelectorAtom<OwnedStorage>) -> Self {
+        let (spec_delta, band, subrank) = match &atom {
+            SelectorAtom::Media(_)
+            | SelectorAtom::ContainerMin { .. }
+            | SelectorAtom::ContainerMax { .. }
+            | SelectorAtom::DirectChild
+            | SelectorAtom::AllDescendants => (0u8, 0u8, 0u8),
+            SelectorAtom::Pseudo(_) => (0u8, 1u8, 0u8),
+            SelectorAtom::InState(_)
+            | SelectorAtom::NotIn(_)
+            | SelectorAtom::InArbitrary(_)
+            | SelectorAtom::Attr {
+                target: AttrTarget::InAncestor | AttrTarget::NotInAncestor,
+                ..
+            } => (0u8, 2u8, 0u8),
+            SelectorAtom::Attr { target, .. } => {
+                let sr = match target {
+                    AttrTarget::SelfNode => 0,
+                    AttrTarget::Group | AttrTarget::NotGroup => 2,
+                    AttrTarget::Peer | AttrTarget::NotPeer => 3,
+                    AttrTarget::NotSelf => 4,
+                    AttrTarget::HasDescendant | AttrTarget::NotHasDescendant => 5,
+                    AttrTarget::InAncestor | AttrTarget::NotInAncestor => 0,
+                };
+                (1u8, 2u8, sr)
+            }
+            SelectorAtom::SelfState(st) => match st {
+                SimpleState::FocusWithin => (1, 3, 1),
+                SimpleState::Hover => (1, 3, 2),
+                SimpleState::Focus => (1, 3, 3),
+                SimpleState::FocusVisible => (1, 3, 4),
+                SimpleState::Active => (1, 3, 5),
+                SimpleState::Disabled => (1, 3, 6),
+                _ => (1, 2, 1),
+            },
+            _ => (1u8, 2u8, 0u8),
+        };
+        self.specificity = self.specificity.saturating_add(spec_delta);
+        self.state_band = self.state_band.max(band);
+        self.state_subrank = self.state_subrank.max(subrank);
+        let mut chain = self.chain.to_vec();
+        chain.push(atom);
+        self.chain = Arc::from(chain);
+        self
+    }
 }
 
 impl<S: Storage> Predicate<S> {
@@ -781,7 +886,7 @@ impl<S: Storage> Predicate<S> {
             && self.vp_max_q == 0
             && self.cq_min_q == 0
             && self.cq_max_q == 0
-            && self.media_flags == 0
+            && (self.media_flags & !MediaFlags::RESOLVED_VP) == 0
             && self.state_band == 0
             && self.state_subrank == 0
             && self.state_mask.is_empty()
@@ -797,7 +902,7 @@ impl<S: Storage> Predicate<S> {
         if self.cq_min_q != 0 || self.cq_max_q != 0 {
             f = f.union(PredicateFlags::HAS_CONTAINER);
         }
-        if self.media_flags != 0 {
+        if (self.media_flags & !MediaFlags::RESOLVED_VP) != 0 {
             f = f.union(PredicateFlags::HAS_MEDIA);
         }
         if !self.state_mask.is_empty() {

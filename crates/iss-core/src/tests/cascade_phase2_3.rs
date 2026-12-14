@@ -11,12 +11,12 @@
 //! 6. Hard memory-budget assertions (`HotStyle <= 128 B`, `TwStyle == 8 B`, `DeclStorage == 16 B`,
 //!    `IssStyle <= 192 B`, `ColdLayout <= 208 B`).
 
-use core::mem::size_of;
+use core::mem::{needs_drop, size_of};
 
 use crate::{
-    palette, parse_classes, ColdLayout, Decl, DeclStorage, FeatureFlags, HotStyle, IssDirection,
-    IssLength, IssOffset, IssStyle, IssTheme, LineHeight, NodeStateFlags, SelectorEvalContext,
-    TwStyle, VariantKey, ViewportResolveCtx,
+    palette, parse_classes, FeatureFlags, IssDirection, IssLength, IssOffset, IssStyle, IssTheme,
+    LineHeight, NodeStateFlags, SelectorEvalContext, StaticStyleSpec, TwStyle, VariantKey,
+    ViewportResolveCtx,
 };
 
 #[test]
@@ -148,15 +148,11 @@ fn phase2_3_unified_inline_block_sizing_and_font_size_line_height() {
     let iw = parse_classes("inline-4 w-8").unwrap();
     assert_eq!(iw.effective_width(), Some(IssLength::Px(32.0)));
     assert_eq!(iw.width(), Some(IssLength::Px(32.0)));
-    assert_eq!(iw.get_inline_size(), None);
     assert!(iw.to_inline_css().contains("width: 32px"));
-    assert!(!iw.to_inline_css().contains("inline-size:"));
 
     let wi = parse_classes("w-8 inline-4").unwrap();
     assert_eq!(wi.effective_width(), Some(IssLength::Px(16.0)));
-    assert_eq!(wi.get_inline_size(), Some(IssLength::Px(16.0)));
-    assert!(wi.to_inline_css().contains("inline-size: 16px"));
-    assert!(!wi.to_inline_css().contains("width: 16px"));
+    assert!(wi.to_inline_css().contains("width: 16px"));
 
     let iw_imp = parse_classes("inline-4 w-8!").unwrap();
     assert_eq!(iw_imp.effective_width(), Some(IssLength::Px(32.0)));
@@ -166,11 +162,9 @@ fn phase2_3_unified_inline_block_sizing_and_font_size_line_height() {
 
     let bh = parse_classes("block-4 h-8").unwrap();
     assert_eq!(bh.effective_height(), Some(IssLength::Px(32.0)));
-    assert_eq!(bh.get_block_size(), None);
 
     let hb = parse_classes("h-8 block-4").unwrap();
     assert_eq!(hb.effective_height(), Some(IssLength::Px(16.0)));
-    assert_eq!(hb.get_block_size(), Some(IssLength::Px(16.0)));
 
     let min_iw = parse_classes("min-inline-4 min-w-8").unwrap();
     assert_eq!(min_iw.as_style_ref().effective_min_width(), Some(IssLength::Px(32.0)));
@@ -343,17 +337,7 @@ fn phase2_3_merge_strict_associativity_and_css_cascade_mode() {
     assert_eq!(IssStyle::EMPTY.merge(&sample), sample);
     assert_eq!(sample.clone().merge(IssStyle::EMPTY), sample);
 
-    // Pure CSS cascade merge (`merge_css_cascade`) matches single-string Tailwind v4 cascade
-    let css_merged = parse_classes("px-4")
-        .unwrap()
-        .merge_css_cascade(parse_classes("p-6").unwrap());
-    assert_eq!(css_merged, parse_classes("px-4 p-6").unwrap());
-    assert_eq!(
-        css_merged.as_style_ref().resolved_padding(),
-        [24.0, 16.0, 24.0, 16.0]
-    );
-
-    // Default `.merge()` preserves `tailwind-merge` caller-override semantics
+    // Composing styles via `.merge()` / `.with()` preserves caller-override semantics
     let tw_merged = parse_classes("px-4")
         .unwrap()
         .merge(parse_classes("p-6").unwrap());
@@ -367,13 +351,6 @@ fn phase2_3_merge_strict_associativity_and_css_cascade_mode() {
 #[test]
 fn phase2_3_memory_budgets_preserved() {
     assert_eq!(size_of::<TwStyle>(), 8, "TwStyle must remain 8 B Copy handle");
-    assert!(size_of::<HotStyle>() <= 128, "HotStyle must remain <= 128 B");
-    assert_eq!(size_of::<DeclStorage>(), 16, "DeclStorage must be 16 B");
-    assert!(size_of::<Decl>() <= 48, "Decl must remain compact");
+    assert!(!needs_drop::<StaticStyleSpec>(), "StaticStyleSpec must be static/const with no Drop");
     assert!(size_of::<IssStyle>() <= 192, "IssStyle must remain <= 192 B");
-    assert!(
-        size_of::<ColdLayout>() <= 208,
-        "ColdLayout shrank after deleting 6 inline/block size fields and phys_side_mask (got {} B)",
-        size_of::<ColdLayout>()
-    );
 }

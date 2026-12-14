@@ -185,7 +185,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             return Ok(true);
         }
         "duration-initial" => {
-            sink.push_base(PropValue::TransitionDuration(-1.0));
+            sink.push_base(PropValue::TransitionDuration(
+                crate::values::DurationExpr::Initial,
+            ));
             return Ok(true);
         }
         "ease-linear" => {
@@ -279,7 +281,12 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             if !t.starts_with("--") || t.len() <= 2 {
                 return Err(ParseError::unknown(raw_token));
             }
-            sink.push_base(PropValue::TransitionDuration(150.0));
+            sink.push_base(PropValue::TransitionDuration(
+                crate::values::DurationExpr::Token {
+                    token: crate::token::TokenRef::from_owned_name(t),
+                    fallback_ms: None,
+                },
+            ));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
@@ -289,9 +296,24 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
                 return Err(ParseError::unknown(raw_token));
             }
             if trimmed == "initial" {
-                sink.push_base(PropValue::TransitionDuration(-1.0));
+                sink.push_base(PropValue::TransitionDuration(
+                    crate::values::DurationExpr::Initial,
+                ));
+            } else if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(trimmed) {
+                if !var_name.starts_with("--") || var_name.len() <= 2 {
+                    return Err(ParseError::unknown(raw_token));
+                }
+                let fallback_ms = fb.and_then(|f| parse_css_time_ms(f.trim(), false));
+                sink.push_base(PropValue::TransitionDuration(
+                    crate::values::DurationExpr::Token {
+                        token: crate::token::TokenRef::from_owned_name(var_name),
+                        fallback_ms,
+                    },
+                ));
             } else if let Some(ms) = parse_css_time_ms(trimmed, false) {
-                sink.push_base(PropValue::TransitionDuration(ms));
+                sink.push_base(PropValue::TransitionDuration(
+                    crate::values::DurationExpr::Ms(ms),
+                ));
             } else {
                 return Err(ParseError::unknown(raw_token));
             }
@@ -301,7 +323,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             let ms: u32 = rest
                 .parse()
                 .map_err(|_| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::TransitionDuration(ms as f32));
+            sink.push_base(PropValue::TransitionDuration(
+                crate::values::DurationExpr::Ms(ms as f32),
+            ));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -349,14 +373,34 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             if !t.starts_with("--") || t.len() <= 2 {
                 return Err(ParseError::unknown(raw_token));
             }
-            sink.push_base(PropValue::TransitionDelay(0.0));
+            sink.push_base(PropValue::TransitionDelay(
+                crate::values::DurationExpr::Token {
+                    token: crate::token::TokenRef::from_owned_name(t),
+                    fallback_ms: None,
+                },
+            ));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let normalized = inner.replace('_', " ");
             let trimmed = normalized.trim();
+            if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(trimmed) {
+                if !var_name.starts_with("--") || var_name.len() <= 2 {
+                    return Err(ParseError::unknown(raw_token));
+                }
+                let fallback_ms = fb.and_then(|f| parse_css_time_ms(f.trim(), true));
+                sink.push_base(PropValue::TransitionDelay(
+                    crate::values::DurationExpr::Token {
+                        token: crate::token::TokenRef::from_owned_name(var_name),
+                        fallback_ms,
+                    },
+                ));
+                return Ok(true);
+            }
             if let Some(ms) = parse_css_time_ms(trimmed, true) {
-                sink.push_base(PropValue::TransitionDelay(ms));
+                sink.push_base(PropValue::TransitionDelay(
+                    crate::values::DurationExpr::Ms(ms),
+                ));
                 return Ok(true);
             }
             return Err(ParseError::unknown(raw_token));
@@ -365,7 +409,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             let ms: u32 = rest
                 .parse()
                 .map_err(|_| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::TransitionDelay(ms as f32));
+            sink.push_base(PropValue::TransitionDelay(
+                crate::values::DurationExpr::Ms(ms as f32),
+            ));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));

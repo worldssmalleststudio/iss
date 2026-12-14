@@ -1,4 +1,4 @@
-//! Typed CSS AST parsers closing all 22 legacy `TextStrSlot` escape hatches.
+//! Typed CSS AST parsers for canonical `OwnedStyleSpec` emission.
 //!
 //! Converts CSS strings directly into schema-registered `iss_core::values` and `iss_core::token`
 //! ASTs (`LengthExpr`, `CalcOp`, `ColorExpr`, `FilterDecl`, `BgImageDecl`, `MaskImageDecl`,
@@ -26,7 +26,7 @@ use crate::values::{
     parse_css_clip_path, parse_css_filter_chain, parse_css_paint_image_list, AlphaMod,
     AnimationSpec, BgImageDecl, BgLayerSpec, BoxShadowDecl, BoxShadowItemSpec, CalcOp,
     ClipRadius, ClipRadiusSpec, ClipShape, ClipShapeSpec, ColorExpr, ColorOrAuto, CompositorHint,
-    ContainerUnit, CursorSpec, EasingSpec, FilterChainSpec, FilterDecl, FilterOp,
+    ContainerUnit, CursorSpec, EasingSpec, FilterChainSpec, FilterDecl, FilterOp, FilterOpSpec,
     FontFamilyEntrySpec, FontFamilyStackSpec, FontFeatureListSpec, FontFeatureTag,
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
     LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, MaskImageDecl, MaskLayerSpec, OffsetExpr,
@@ -402,6 +402,7 @@ fn parse_rpn_add_sub(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
 
 fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>>) -> Option<()> {
     cur.with_depth(|cur| {
+        let lhs_start = ops.len();
         parse_rpn_unary(cur, ops)?;
         loop {
             cur.skip_ws();
@@ -413,7 +414,6 @@ fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
             }
             cur.bump()?;
             cur.skip_ws();
-            // Right operand of `*` / `/` in CSS calc is a scalar (or parenthesized scalar).
             let mut rhs_ops = Vec::new();
             parse_rpn_unary(cur, &mut rhs_ops)?;
             if rhs_ops.len() == 1 {
@@ -430,15 +430,21 @@ fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
                 }
             }
             // Support `scalar * dim` by flipping when LHS was a single scalar.
-            if ch == b'*' && ops.len() == 1 {
-                if let CalcOp::Px(k) = ops[0] {
-                    ops.clear();
+            if ch == b'*' && ops.len() - lhs_start == 1 {
+                if let CalcOp::Px(k) = ops[lhs_start] {
+                    ops.truncate(lhs_start);
                     ops.extend(rhs_ops);
                     ops.push(CalcOp::Mul(k));
                     continue;
                 }
             }
-            return None;
+            // Dynamic binary multiply/divide (e.g. `var(--rsvp-i) * (100% + 2px)`).
+            ops.extend(rhs_ops);
+            ops.push(if ch == b'*' {
+                CalcOp::MulBinary
+            } else {
+                CalcOp::DivBinary
+            });
         }
         Some(())
     })
@@ -713,10 +719,11 @@ pub(crate) fn parse_token_expr(raw: &str) -> TokenExpr<OwnedStorage> {
 }
 
 // ============================================================================
-// Typed Parsers for Former `TextStrSlot` Properties
+// Typed Parsers for Structured CSS Value Properties
 // ============================================================================
 
-/// Parses CSS `filter` or `backdrop-filter` string into [`FilterDecl<OwnedStorage>`].
+/// Parses CSS `filter` or `backdrop-filter` string into [`FilterDecl<OwnedStorage>`],
+/// preserving concrete chains or typed `var(--*)` / `calc()` expressions in authored order.
 pub(crate) fn parse_filter_decl_str(raw: &str, is_backdrop: bool) -> Option<FilterDecl<OwnedStorage>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -727,10 +734,119 @@ pub(crate) fn parse_filter_decl_str(raw: &str, is_backdrop: bool) -> Option<Filt
             [] as [FilterOp; 0],
         ))));
     }
-    let chain = parse_css_filter_chain(trimmed, is_backdrop)?;
-    Some(FilterDecl::Explicit(FilterChainSpec::Concrete(Arc::from(
-        chain.as_slice(),
+    if let Some(chain) = parse_css_filter_chain(trimmed, is_backdrop) {
+        return Some(FilterDecl::Explicit(FilterChainSpec::Concrete(Arc::from(
+            chain.as_slice(),
+        ))));
+    }
+    let expr_ops = parse_filter_expr_chain(trimmed, is_backdrop)?;
+    Some(FilterDecl::Explicit(FilterChainSpec::Expr(Arc::from(
+        expr_ops,
     ))))
+}
+
+fn parse_filter_expr_chain(
+    trimmed: &str,
+    is_backdrop: bool,
+) -> Option<Vec<FilterOpSpec<OwnedStorage>>> {
+    let mut ops = Vec::new();
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'_') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len() && bytes[i] != b'(' {
+            if bytes[i].is_ascii_whitespace() {
+                return None;
+            }
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'(' {
+            return None;
+        }
+        let name = trimmed[name_start..i].trim().to_ascii_lowercase();
+        i += 1;
+        let arg_start = i;
+        let mut depth = 1i32;
+        while i < bytes.len() && depth > 0 {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            return None;
+        }
+        let arg = trimmed[arg_start..i - 1].trim();
+        let parse_factor = |a: &str, default_empty: f32| -> Option<f32> {
+            let s = a.trim();
+            if s.is_empty() {
+                return Some(default_empty);
+            }
+            if let Some(pct) = s.strip_suffix('%') {
+                let v: f32 = pct.trim().parse().ok()?;
+                v.is_finite().then_some(v / 100.0)
+            } else {
+                let v: f32 = s.parse().ok()?;
+                v.is_finite().then_some(v)
+            }
+        };
+        match name.as_str() {
+            "blur" => {
+                let len = if arg.is_empty() {
+                    LengthExpr::Px(0.0)
+                } else {
+                    parse_css_length_expr(arg)?
+                };
+                ops.push(FilterOpSpec::Blur(len));
+            }
+            "brightness" => ops.push(FilterOpSpec::Brightness(parse_factor(arg, 1.0)?.max(0.0))),
+            "contrast" => ops.push(FilterOpSpec::Contrast(parse_factor(arg, 1.0)?.max(0.0))),
+            "grayscale" => ops.push(FilterOpSpec::Grayscale(
+                parse_factor(arg, 1.0)?.clamp(0.0, 1.0),
+            )),
+            "hue-rotate" => {
+                let deg = super::filters::parse_filter_angle_deg(arg)?;
+                ops.push(FilterOpSpec::HueRotateDeg(deg));
+            }
+            "invert" => ops.push(FilterOpSpec::Invert(
+                parse_factor(arg, 1.0)?.clamp(0.0, 1.0),
+            )),
+            "opacity" => ops.push(FilterOpSpec::Opacity(
+                parse_factor(arg, 1.0)?.clamp(0.0, 1.0),
+            )),
+            "saturate" => ops.push(FilterOpSpec::Saturate(parse_factor(arg, 1.0)?.max(0.0))),
+            "sepia" => ops.push(FilterOpSpec::Sepia(parse_factor(arg, 1.0)?.clamp(0.0, 1.0))),
+            "drop-shadow" => {
+                if is_backdrop {
+                    return None;
+                }
+                let item = parse_shadow_item_with_vars(arg)?;
+                if item.inset {
+                    return None;
+                }
+                ops.push(FilterOpSpec::DropShadow {
+                    offset_x: item.offset_x,
+                    offset_y: item.offset_y,
+                    blur_sigma: item.blur,
+                    color: item.color,
+                });
+            }
+            _ => return None,
+        }
+    }
+    if ops.is_empty() {
+        None
+    } else {
+        Some(ops)
+    }
 }
 
 /// Parses CSS `background-image` list into [`BgImageDecl<OwnedStorage>`].
@@ -1244,9 +1360,8 @@ pub(crate) fn parse_will_change_hint(raw: &str) -> CompositorHint {
             "transform" => hint = hint.union(CompositorHint::WILL_CHANGE_TRANSFORM),
             "opacity" => hint = hint.union(CompositorHint::WILL_CHANGE_OPACITY),
             "filter" | "backdrop-filter" => hint = hint.union(CompositorHint::WILL_CHANGE_FILTER),
-            "contents" | "scroll-position" => {
-                hint = hint.union(CompositorHint::WILL_CHANGE_CONTENTS)
-            }
+            "contents" => hint = hint.union(CompositorHint::WILL_CHANGE_CONTENTS),
+            "scroll-position" => hint = hint.union(CompositorHint::WILL_CHANGE_SCROLL),
             _ => hint = hint.union(CompositorHint::FORCE_LAYER),
         }
     }
@@ -1460,7 +1575,8 @@ pub(crate) fn parse_animation_spec(raw: &str) -> AnimationSpec<OwnedStorage> {
     }
 }
 
-/// Parses CSS `box-shadow` / `text-shadow` list into [`BoxShadowDecl<OwnedStorage>`].
+/// Parses CSS `box-shadow` / `text-shadow` list into [`BoxShadowDecl<OwnedStorage>`],
+/// supporting both concrete colors and `var(--*)` color tokens.
 pub(crate) fn parse_box_shadow_list(raw: &str) -> Option<BoxShadowDecl<OwnedStorage>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -1471,14 +1587,78 @@ pub(crate) fn parse_box_shadow_list(raw: &str) -> Option<BoxShadowDecl<OwnedStor
     }
     let mut items = Vec::new();
     for part in split_top_level_commas(trimmed) {
-        let (is_inset, cs) = parse_arbitrary_shadow(part, true)?;
-        items.push(compact_shadow_to_spec(cs, is_inset));
+        if let Some((is_inset, cs)) = parse_arbitrary_shadow(part, true) {
+            items.push(compact_shadow_to_spec(cs, is_inset));
+        } else if let Some(item) = parse_shadow_item_with_vars(part) {
+            items.push(item);
+        } else {
+            return None;
+        }
     }
     if items.is_empty() {
         None
     } else {
         Some(BoxShadowDecl::Explicit(Arc::from(items)))
     }
+}
+
+fn parse_shadow_item_with_vars(raw: &str) -> Option<BoxShadowItemSpec<OwnedStorage>> {
+    let normalized = raw.replace('_', " ");
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, b) in normalized.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    parts.push(&normalized[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&normalized[st..]);
+    }
+    let mut inset = false;
+    let mut lengths: Vec<LengthExpr<OwnedStorage>> = Vec::new();
+    let mut color: Option<ColorExpr<OwnedStorage>> = None;
+    for p in parts {
+        if p.eq_ignore_ascii_case("inset") {
+            inset = true;
+        } else if let Some(c) = parse_css_color_expr(p, None) {
+            if color.is_some() {
+                return None;
+            }
+            color = Some(c);
+        } else if let Some(l) = parse_css_length_expr(p) {
+            lengths.push(l);
+        } else {
+            return None;
+        }
+    }
+    if lengths.len() < 2 || lengths.len() > 4 {
+        return None;
+    }
+    Some(BoxShadowItemSpec {
+        inset,
+        offset_x: lengths[0].clone(),
+        offset_y: lengths[1].clone(),
+        blur: lengths.get(2).cloned().unwrap_or(LengthExpr::Px(0.0)),
+        spread: lengths.get(3).cloned().unwrap_or(LengthExpr::Px(0.0)),
+        color: color.unwrap_or(ColorExpr::CurrentColor { alpha: None }),
+    })
 }
 
 /// Parses CSS `list-style-type` value into [`ListStyleTypeSpec<OwnedStorage>`].

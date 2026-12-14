@@ -43,7 +43,7 @@ fn tw_macro_equals_typed_builder_m19() {
         .dark(|s| s.bg(palette::ZINC_900));
 
     assert_eq!(macro_s, typed_s);
-    assert_eq!(macro_s.features(), typed_s.hot.features);
+    assert_eq!(macro_s.features(), typed_s.features());
 }
 
 #[test]

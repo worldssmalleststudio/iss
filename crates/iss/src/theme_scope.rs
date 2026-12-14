@@ -84,9 +84,9 @@ pub(crate) struct IssTransparentScopeTag;
 pub(crate) struct IssTransparentScopeState {
     pub(crate) theme_dark: Option<bool>,
     pub(crate) dir_rtl: Option<bool>,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(crate) scope_hash: u64,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(crate) has_override: bool,
 }
 
@@ -94,16 +94,16 @@ pub(crate) struct IssTransparentScopeState {
 /// common `ThemeDark` / `Direction` / `ThemeTokens` scopes compact (16 bytes).
 #[derive(Clone)]
 pub(crate) struct AncestorOverlayScope {
-    pub(crate) markers: iss_core::SelectorMarkers,
+    pub(crate) markers: crate::selector_ctx::OwnedMarkers,
     pub(crate) self_states: iss_core::NodeStateFlags,
     pub(crate) desc_states: iss_core::NodeStateFlags,
     pub(crate) self_attrs: Vec<iss_core::NodeAttr>,
     pub(crate) desc_attrs: Vec<iss_core::NodeAttr>,
-    pub(crate) descendant_ops: Vec<iss_core::InheritedDecl>,
-    pub(crate) direct_ops: Vec<iss_core::InheritedDecl>,
+    pub(crate) descendant_ops: Vec<crate::selector_ctx::OwnedRule>,
+    pub(crate) direct_ops: Vec<crate::selector_ctx::OwnedRule>,
     pub(crate) content_is_layout_delegate: bool,
     pub(crate) theme_scope_raw: u8,
-    pub(crate) container_query: Option<(f32, Option<iss_core::InlineStr<24>>)>,
+    pub(crate) container_query: Option<(f32, Option<String>)>,
 }
 
 /// Captured RAII scope re-entered around every `iced::advanced::overlay::Overlay` method
@@ -120,36 +120,47 @@ pub(crate) enum OverlayScope {
     Backdrop(u64),
 }
 
-#[allow(dead_code)]
 enum OverlayScopeGuard {
-    ThemeDark(ThemeScopeGuard),
-    Direction(crate::selector_ctx::DirectionGuard),
-    ThemeTokens(IssThemeTokenGuard),
-    RenderScale(crate::effects::RenderScaleGuard),
-    Ancestor(
-        crate::selector_ctx::AncestorScopeGuard,
-        crate::container_query::ContainerQueryGuard,
-    ),
-    Captured(CapturedOverlayGuard),
+    ThemeDark {
+        _g: ThemeScopeGuard,
+    },
+    Direction {
+        _g: crate::selector_ctx::DirectionGuard,
+    },
+    ThemeTokens {
+        _g: IssThemeTokenGuard,
+    },
+    RenderScale {
+        _g: crate::effects::RenderScaleGuard,
+    },
+    Ancestor {
+        _ag: crate::selector_ctx::AncestorScopeGuard,
+        _cq: crate::container_query::ContainerQueryGuard,
+    },
+    Captured {
+        _g: CapturedOverlayGuard,
+    },
     Backdrop,
 }
 
 impl OverlayScope {
     fn enter(&self) -> OverlayScopeGuard {
         match self {
-            Self::ThemeDark(is_dark) => OverlayScopeGuard::ThemeDark(ThemeScopeGuard::enter(*is_dark)),
-            Self::Direction(dir) => {
-                OverlayScopeGuard::Direction(crate::selector_ctx::DirectionGuard::enter(*dir))
-            }
-            Self::ThemeTokens(theme) => {
-                OverlayScopeGuard::ThemeTokens(IssThemeTokenGuard::enter(Arc::clone(theme)))
-            }
-            Self::RenderScale(scale) => {
-                OverlayScopeGuard::RenderScale(crate::effects::RenderScaleGuard::enter(*scale))
-            }
+            Self::ThemeDark(is_dark) => OverlayScopeGuard::ThemeDark {
+                _g: ThemeScopeGuard::enter(*is_dark),
+            },
+            Self::Direction(dir) => OverlayScopeGuard::Direction {
+                _g: crate::selector_ctx::DirectionGuard::enter(*dir),
+            },
+            Self::ThemeTokens(theme) => OverlayScopeGuard::ThemeTokens {
+                _g: IssThemeTokenGuard::enter(Arc::clone(theme)),
+            },
+            Self::RenderScale(scale) => OverlayScopeGuard::RenderScale {
+                _g: crate::effects::RenderScaleGuard::enter(*scale),
+            },
             Self::Ancestor(anc) => {
                 let ag = crate::selector_ctx::AncestorScopeGuard::enter(
-                    anc.markers,
+                    anc.markers.clone(),
                     anc.self_states,
                     anc.desc_states,
                     anc.self_attrs.clone(),
@@ -160,15 +171,14 @@ impl OverlayScope {
                     anc.theme_scope_raw,
                 );
                 let cq = match &anc.container_query {
-                    Some((w, name)) => crate::container_query::ContainerQueryGuard::enter(
-                        *w,
-                        name.as_ref().map(iss_core::InlineStr::as_str),
-                    ),
+                    Some((w, name)) => {
+                        crate::container_query::ContainerQueryGuard::enter(*w, name.as_deref())
+                    }
                     None => crate::container_query::ContainerQueryGuard::none(),
                 };
-                OverlayScopeGuard::Ancestor(ag, cq)
+                OverlayScopeGuard::Ancestor { _ag: ag, _cq: cq }
             }
-            Self::Captured(cap) => OverlayScopeGuard::Captured(cap.enter()),
+            Self::Captured(cap) => OverlayScopeGuard::Captured { _g: cap.enter() },
             Self::Backdrop(_) => OverlayScopeGuard::Backdrop,
         }
     }
@@ -196,7 +206,6 @@ pub struct CapturedOverlayScope {
     selector: crate::selector_ctx::CapturedSelectorSnapshot,
 }
 
-#[allow(dead_code)]
 struct CapturedOverlayGuard {
     _theme: ThemeScopeGuard,
     _dir: crate::selector_ctx::DirectionGuard,
@@ -492,7 +501,9 @@ where
         tree::State::new(IssTransparentScopeState {
             theme_dark: Some(self.is_dark),
             dir_rtl: None,
+            #[cfg(feature = "wgpu")]
             scope_hash: 0,
+            #[cfg(feature = "wgpu")]
             has_override: false,
         })
     }
@@ -513,8 +524,11 @@ where
         let st = tree.state.downcast_mut::<IssTransparentScopeState>();
         st.theme_dark = Some(self.is_dark);
         st.dir_rtl = None;
-        st.scope_hash = 0;
-        st.has_override = false;
+        #[cfg(feature = "wgpu")]
+        {
+            st.scope_hash = 0;
+            st.has_override = false;
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -711,7 +725,9 @@ where
         tree::State::new(IssTransparentScopeState {
             theme_dark: None,
             dir_rtl: Some(self.direction.is_rtl()),
+            #[cfg(feature = "wgpu")]
             scope_hash: 0,
+            #[cfg(feature = "wgpu")]
             has_override: false,
         })
     }
@@ -732,8 +748,11 @@ where
         let st = tree.state.downcast_mut::<IssTransparentScopeState>();
         st.theme_dark = None;
         st.dir_rtl = Some(self.direction.is_rtl());
-        st.scope_hash = 0;
-        st.has_override = false;
+        #[cfg(feature = "wgpu")]
+        {
+            st.scope_hash = 0;
+            st.has_override = false;
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -969,7 +988,9 @@ pub(crate) fn resolve_with_active_theme(style: &IssStyle) -> IssStyle {
     if !style.has_theme_tokens() {
         return style.clone();
     }
-    with_active_theme_refs(|refs| style.resolve_theme_stack(refs))
+    with_active_theme_refs(|refs| {
+        iss_core::evaluate(&style.as_style_ref(), &iss_core::EvalCtx::from_themes(refs))
+    })
 }
 
 /// RAII guard pushing a scoped [`IssTheme`] onto the current thread's token inheritance stack.
@@ -1052,7 +1073,9 @@ where
         tree::State::new(IssTransparentScopeState {
             theme_dark: None,
             dir_rtl: None,
+            #[cfg(feature = "wgpu")]
             scope_hash: (Arc::as_ptr(&self.theme) as usize as u64) ^ 0x5448_454D_u64,
+            #[cfg(feature = "wgpu")]
             has_override: true,
         })
     }
@@ -1073,7 +1096,9 @@ where
         *tree.state.downcast_mut::<IssTransparentScopeState>() = IssTransparentScopeState {
             theme_dark: None,
             dir_rtl: None,
+            #[cfg(feature = "wgpu")]
             scope_hash: (Arc::as_ptr(&self.theme) as usize as u64) ^ 0x5448_454D_u64,
+            #[cfg(feature = "wgpu")]
             has_override: true,
         };
         tree.diff_children(std::slice::from_ref(&self.content));
@@ -1259,7 +1284,9 @@ where
         tree::State::new(IssTransparentScopeState {
             theme_dark: None,
             dir_rtl: None,
+            #[cfg(feature = "wgpu")]
             scope_hash: u64::from(self.scale.to_bits()) ^ 0x5343_414C_0000_0000_u64,
+            #[cfg(feature = "wgpu")]
             has_override: true,
         })
     }
@@ -1280,7 +1307,9 @@ where
         *tree.state.downcast_mut::<IssTransparentScopeState>() = IssTransparentScopeState {
             theme_dark: None,
             dir_rtl: None,
+            #[cfg(feature = "wgpu")]
             scope_hash: u64::from(self.scale.to_bits()) ^ 0x5343_414C_0000_0000_u64,
+            #[cfg(feature = "wgpu")]
             has_override: true,
         };
         tree.diff_children(std::slice::from_ref(&self.content));

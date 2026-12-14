@@ -32,7 +32,8 @@ use crate::{
     Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
     ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, Hyphens,
     Isolation, IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp,
-    ListStylePosition, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MixBlendMode,
+    ListStylePosition, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskType,
+    MixBlendMode,
     ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
     PointerEvents, Position, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
@@ -139,9 +140,9 @@ impl EmitConst for Arc<str> {
 impl<T: EmitConst> EmitConst for Option<T> {
     fn emit_const(&self, out: &mut String, root: &str) {
         match self {
-            None => out.push_str("None"),
+            None => out.push_str("::core::option::Option::None"),
             Some(v) => {
-                out.push_str("Some(");
+                out.push_str("::core::option::Option::Some(");
                 v.emit_const(out, root);
                 out.push(')');
             }
@@ -395,6 +396,7 @@ impl_emit_const_unit_enum!(
     BgAttachment => "BgAttachment",
     BgBlendMode => "BgBlendMode",
     MaskMode => "MaskMode",
+    MaskType => "MaskType",
     MaskComposite => "MaskComposite",
     MaskRepeat => "MaskRepeat",
     MaskOrigin => "MaskOrigin",
@@ -649,6 +651,19 @@ impl EmitConst for ColorExpr<OwnedStorage> {
                 fallback.emit_const(out, root);
                 out.push_str(" }");
             }
+            Self::TokenChain {
+                tokens,
+                alpha,
+                fallback,
+            } => {
+                let _ = write!(out, "{p}::TokenChain {{ tokens: ");
+                tokens.emit_const(out, root);
+                out.push_str(", alpha: ");
+                alpha.emit_const(out, root);
+                out.push_str(", fallback: ");
+                fallback.emit_const(out, root);
+                out.push_str(" }");
+            }
         }
     }
 }
@@ -735,6 +750,12 @@ impl EmitConst for CalcOp<OwnedStorage> {
                 let _ = write!(out, "{p}::Div(");
                 emit_f32(*k, out);
                 out.push(')');
+            }
+            Self::MulBinary => {
+                let _ = write!(out, "{p}::MulBinary");
+            }
+            Self::DivBinary => {
+                let _ = write!(out, "{p}::DivBinary");
             }
             Self::Min => {
                 let _ = write!(out, "{p}::Min");
@@ -1050,6 +1071,29 @@ impl EmitConst for ScrollbarColorsSpec<OwnedStorage> {
                 thumb.emit_const(out, root);
                 out.push_str(", track: ");
                 track.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for crate::values::DurationExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::DurationExpr");
+        match self {
+            Self::Ms(ms) => {
+                let _ = write!(out, "{p}::Ms(");
+                ms.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Initial => {
+                let _ = write!(out, "{p}::Initial");
+            }
+            Self::Token { token, fallback_ms } => {
+                let _ = write!(out, "{p}::Token {{ token: ");
+                token.emit_const(out, root);
+                out.push_str(", fallback_ms: ");
+                fallback_ms.emit_const(out, root);
                 out.push_str(" }");
             }
         }
@@ -1803,6 +1847,8 @@ impl EmitConst for MaskGradientSlots<OwnedStorage> {
             "{root}::values::MaskGradientSlots::<{root}::storage::StaticStorage> {{ kind: "
         );
         self.kind.emit_const(out, root);
+        out.push_str(", implicit_kind: ");
+        self.implicit_kind.emit_const(out, root);
         out.push_str(", radial_shape: ");
         self.radial_shape.emit_const(out, root);
         out.push_str(", radial_extent: ");
@@ -1821,6 +1867,8 @@ impl EmitConst for MaskGradientSlots<OwnedStorage> {
         self.edge_stops.emit_const(out, root);
         out.push_str(", mode: ");
         self.mode.emit_const(out, root);
+        out.push_str(", mask_type: ");
+        self.mask_type.emit_const(out, root);
         out.push_str(", composite: ");
         self.composite.emit_const(out, root);
         out.push_str(", size: ");

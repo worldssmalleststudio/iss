@@ -778,11 +778,12 @@ where
         crate::typography::shaper::resolve_line_height_px(style.resolved_line_height(), font_sz);
     let content_h = (font_sz * 1.21).round();
 
-    let mut line_style = style.clone().into_owned();
-    line_style.hot.flags.set_whitespace_nowrap(true);
-    line_style.hot.width = None;
-    line_style.hot.height = None;
-    line_style.apply_op(StyleOp::LineHeight(LineHeight::Absolute(line_h)));
+    let line_style = style
+        .without_props_where(|p| matches!(p, iss_core::schema::PropId::Width | iss_core::schema::PropId::Height))
+        .with_base_value(iss_core::schema::PropValue::WhiteSpace(WhiteSpace::Nowrap))
+        .with_base_value(iss_core::schema::PropValue::LineHeight(
+            iss_core::values::LineHeightExpr::Length(iss_core::values::LengthExpr::Px(line_h)),
+        ));
 
     let lines: Vec<Element<'a, Message, Theme, Renderer>> = content
         .split('\n')
@@ -854,7 +855,13 @@ where
     let has_flex_grid = style.has_flex_grid_item_meta();
     let margin = style.resolved_margin();
     let hint = elem.as_widget().size();
+    let computed = std::sync::Arc::new(style.compute_default());
+    let filter_chain = crate::filters::resolve_filter_chain(&style, false, Color::BLACK);
+    let backdrop_filter_chain = crate::filters::resolve_filter_chain(&style, true, Color::BLACK);
+    let has_backdrop_filter = !backdrop_filter_chain.is_empty();
     let cfg = IssBoxConfig {
+        source_spec: style.clone().into_owned(),
+        computed,
         width: hint.width,
         height: hint.height,
         max_width: f32::INFINITY,
@@ -867,12 +874,9 @@ where
         is_explicit_row_flex: false,
         background: None,
         bg_is_current: false,
-        cold_bg: None,
-        cold_effects: None,
-        cold_filters: style.cold_filters().copied(),
-        filter_chain: crate::filters::resolve_filter_chain(&style, false, Color::BLACK),
-        backdrop_filter_chain: crate::filters::resolve_filter_chain(&style, true, Color::BLACK),
-        cold_transforms: style.cold_transforms().copied(),
+        bg_current_color_source: None,
+        filter_chain,
+        backdrop_filter_chain,
         shadow_preset: None,
         opacity: 1.0,
         border_widths: [0.0; 4],
@@ -929,14 +933,8 @@ where
         will_change: crate::interactivity::resolve_effective_will_change(&style),
         forced_color_adjust: style.forced_color_adjust(),
         extras: IssBoxExtras::pack(
-            style.transform_arbitrary().map(str::to_owned),
-            style.bg_arbitrary_image().map(str::to_owned),
             style.cursor_custom().map(str::to_owned),
-            style
-                .custom_vars()
-                .map(|s| std::sync::Arc::new(iss_core::IssTheme::from_css_vars(s))),
-            crate::effects::parse_custom_mask_specs(&style),
-            style.clip_path(),
+            style.scoped_tokens_theme().map(std::sync::Arc::new),
         ),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,
@@ -945,8 +943,7 @@ where
             z_explicit,
             isolated: false,
             has_mix_blend: false,
-            has_backdrop_filter: !crate::filters::resolve_filter_chain(&style, true, Color::BLACK)
-                .is_empty(),
+            has_backdrop_filter,
             opaque_surface: false,
             is_clipped: false,
             has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
@@ -966,12 +963,11 @@ where
             scroll_snap_stop: style.scroll_snap_stop(),
             scroll_margin: {
                 let sm = style.scroll_margin();
-                [
-                    sm[0].unwrap_or(0.0),
-                    sm[1].unwrap_or(0.0),
-                    sm[2].unwrap_or(0.0),
-                    sm[3].unwrap_or(0.0),
-                ]
+                let sm_px = |l: Option<IssLength>| match l {
+                    Some(IssLength::Px(px)) => px,
+                    _ => 0.0,
+                };
+                [sm_px(sm.top), sm_px(sm.right), sm_px(sm.bottom), sm_px(sm.left)]
             },
             block_auto_width: false,
             is_sr_only: style.is_sr_only(),

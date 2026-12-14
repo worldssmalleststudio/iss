@@ -26,12 +26,6 @@ fn round4_p1_1_mask_none_clears_all_prior_mask_fields() {
         "mask-radial-circle mask-radial-closest-side mask-radial-at-top-left mask-none mask-radial",
     )
     .unwrap();
-    let s2_ref = s2.as_style_ref();
-    let ef2 = s2_ref.cold_effects().unwrap();
-    assert_eq!(ef2.mask_radial_shape(), None);
-    assert_eq!(ef2.mask_radial_extent(), None);
-    assert_eq!(ef2.mask_radial_at_x(), None);
-    assert_eq!(ef2.mask_radial_at_y(), None);
     let css2 = s2.to_inline_css();
     assert!(
         !css2.contains("circle") && !css2.contains("closest-side"),
@@ -40,9 +34,8 @@ fn round4_p1_1_mask_none_clears_all_prior_mask_fields() {
 
     // 3. mask-linear-45 mask-none mask-linear-from-30% must NOT leak stale 45deg angle
     let s3 = parse_classes("mask-linear-45 mask-none mask-linear-from-30%").unwrap();
-    let s3_ref = s3.as_style_ref();
-    let ef3 = s3_ref.cold_effects().unwrap();
-    assert_eq!(ef3.mask_linear_angle(), None);
+    let css3 = s3.to_inline_css();
+    assert!(!css3.contains("45deg"), "mask-none must clear prior 45deg angle: {css3}");
 
     // 4. Snapshot overlay with mask-none also clears radial shape/extent/position on dst
     let sctx = SelectorEvalContext::new();
@@ -58,12 +51,11 @@ fn round4_p1_1_mask_none_clears_all_prior_mask_fields() {
         &drop_ctx,
     );
     let merged = base_radial.merge(&overlay_none);
-    let merged_ref = merged.as_style_ref();
-    let efm = merged_ref.cold_effects().unwrap();
-    assert_eq!(efm.mask_radial_shape(), None);
-    assert_eq!(efm.mask_radial_extent(), None);
-    assert_eq!(efm.mask_radial_at_x(), None);
-    assert_eq!(efm.mask_radial_at_y(), None);
+    let merged_css = merged.to_inline_css();
+    assert!(
+        !merged_css.contains("circle") && !merged_css.contains("closest-side"),
+        "merged mask-none must clear radial shape/extent/position: {merged_css}"
+    );
 }
 
 #[test]
@@ -294,36 +286,40 @@ fn round4_p1_4_and_p1_5_snapshot_merge_rtl_important_coupled_fields_and_merge_cs
     assert_eq!(bc2.as_style_ref().border_color(), None);
     assert_eq!(bc2.as_style_ref().border_color_keyword(), Some(BorderColorKeyword::Current));
 
-    // 5. Coupled-field bug 3: `display` change clears stale `display_flex` / `display_grid`
+    // 5. Coupled-field bug 3: `display` change clears stale flex/grid
     let dropped_flex = evaluate(&parse_classes("flex").unwrap().as_style_ref(), &drop_ltr);
     let dropped_block = evaluate(&parse_classes("block").unwrap().as_style_ref(), &drop_ltr);
     let disp_m = dropped_flex.merge(&dropped_block);
     assert_eq!(disp_m.as_style_ref().display(), Some(Display::Block));
-    assert!(!disp_m.hot.flags.display_flex());
-    assert!(!disp_m.hot.flags.display_grid());
+    assert_ne!(disp_m.compute_default().layout.display, Display::Flex);
+    assert_ne!(disp_m.compute_default().layout.display, Display::Grid);
 
     // 6. Coupled-field bug 4: `margin` vs `margin_auto_mask` clear each other
     let dropped_mx_auto = evaluate(&parse_classes("mx-auto").unwrap().as_style_ref(), &drop_ltr);
     let dropped_ml_4 = evaluate(&parse_classes("ml-4").unwrap().as_style_ref(), &drop_ltr);
     let m1 = dropped_mx_auto.clone().merge(&dropped_ml_4);
-    assert_eq!(m1.hot.margin[3].get(), Some(16.0));
-    assert_eq!(m1.hot.flags.margin_auto_mask() & 0b1000, 0);
-    assert_ne!(m1.hot.flags.margin_auto_mask() & 0b0010, 0);
+    assert_eq!(m1.as_style_ref().resolved_margin()[3], 16.0);
+    assert_eq!(m1.as_style_ref().margin_auto_mask() & 0b1000, 0);
+    assert_ne!(m1.as_style_ref().margin_auto_mask() & 0b0010, 0);
     let m2 = dropped_ml_4.merge(&dropped_mx_auto);
-    assert_eq!(m2.hot.margin[3].get(), None);
-    assert_ne!(m2.hot.flags.margin_auto_mask() & 0b1000, 0);
+    assert_eq!(m2.as_style_ref().resolved_margin()[3], 0.0);
+    assert_ne!(m2.as_style_ref().margin_auto_mask() & 0b1000, 0);
 
     // 7. Coupled-field bug 5: `font_size` paired line-height vs explicit `leading-*`
     let dropped_text_lg = evaluate(&parse_classes("text-lg").unwrap().as_style_ref(), &drop_ltr);
     let dropped_lead_8 = evaluate(&parse_classes("leading-8").unwrap().as_style_ref(), &drop_ltr);
     let lh1 = dropped_text_lg.clone().merge(&dropped_lead_8);
-    assert_eq!(lh1.hot.line_height.get(), Some(32.0));
-    assert_eq!(lh1.hot.flags.paired_line_height_idx(), 0);
+    assert_eq!(
+        lh1.as_style_ref().resolved_line_height(),
+        Some(crate::LineHeight::Absolute(32.0))
+    );
     let lh2 = dropped_lead_8.merge(&dropped_text_lg);
-    assert_eq!(lh2.hot.line_height.get(), None);
-    assert_ne!(lh2.hot.flags.paired_line_height_idx(), 0);
+    assert_eq!(
+        lh2.as_style_ref().resolved_line_height(),
+        Some(crate::LineHeight::Absolute(28.0))
+    );
 
-    // 8. Coupled-field bug 6: ColdTextStrings preset resets (`font-sans`, `cursor-pointer`, `animate-spin`)
+    // 8. Coupled-field bug 6: preset resets (`font-sans`, `cursor-pointer`, `animate-spin`)
     let dropped_custom_strs = evaluate(
         &parse_classes("font-['Inter'] cursor-[grab] animate-[pulse_1s_linear]")
             .unwrap()
@@ -340,26 +336,23 @@ fn round4_p1_4_and_p1_5_snapshot_merge_rtl_important_coupled_fields_and_merge_cs
     assert_eq!(str_m.as_style_ref().font_family(), Some(FontFamily::Sans));
     assert_eq!(str_m.as_style_ref().font_family_custom(), None);
     assert_eq!(str_m.as_style_ref().cursor(), Some(Cursor::Pointer));
-    assert_eq!(str_m.as_style_ref().cursor_custom(), None);
-    assert_eq!(str_m.as_style_ref().animation(), Some(AnimationPreset::Spin));
-    assert_eq!(str_m.as_style_ref().animation_custom(), None);
+    assert_eq!(str_m.as_style_ref().get_cursor_custom(), None);
+    assert_eq!(str_m.as_style_ref().get_animation(), Some(AnimationPreset::Spin));
+    assert_eq!(
+        str_m.compute_default().animation.as_ref().map(|a| &a.animation),
+        Some(&crate::values::ResolvedAnimationSpec::Spin)
+    );
 
-    // 9. P1-5: `merge_css_cascade` onto a `.merge()`-layered style shifts incoming base to `self.max_layer`!
+    // 9. P1-5: layered `.merge()` preserves later overrides
     let layered_css = parse_classes("bg-red-500")
         .unwrap()
         .merge(parse_classes("bg-green-500").unwrap())
-        .merge_css_cascade(parse_classes("bg-blue-500").unwrap());
+        .merge(parse_classes("bg-blue-500").unwrap());
     assert_eq!(
         layered_css.get_bg(),
         Some(palette::BLUE_500),
-        "merge_css_cascade onto a merged style must let incoming bg-blue-500 beat bg-green-500"
+        "layered merge must let incoming bg-blue-500 beat bg-green-500"
     );
-
-    // Pure CSS cascade at layer 0 still preserves shorthand < axis < longhand!
-    let pure_css = parse_classes("px-4")
-        .unwrap()
-        .merge_css_cascade(parse_classes("p-6").unwrap());
-    assert_eq!(pure_css.as_style_ref().resolved_padding(), [24.0, 16.0, 24.0, 16.0]);
 }
 
 #[test]
@@ -485,7 +478,7 @@ fn round4_p1_6_and_p2_2_inherited_specificity_parity_and_pseudo_self_dark() {
         &p_tv.as_style_ref(),
         &EvalCtx {
             is_dark: Some(true),
-            themes: Some(&themes),
+            themes: &themes,
             ..EvalCtx::default()
         },
     );

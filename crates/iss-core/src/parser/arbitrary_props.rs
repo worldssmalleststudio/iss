@@ -310,12 +310,42 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.push_base(PropValue::TransitionProperty(parse_transition_props(val)));
         }
         "transition-duration" => {
-            let ms = parse_time_ms(val).ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::TransitionDuration(ms.max(0.0)));
+            if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(val) {
+                if !var_name.starts_with("--") || var_name.len() <= 2 {
+                    return Err(ParseError::unknown(raw_token));
+                }
+                let fallback_ms = fb.and_then(|f| parse_time_ms(f.trim()));
+                sink.push_base(PropValue::TransitionDuration(
+                    crate::values::DurationExpr::Token {
+                        token: crate::token::TokenRef::from_owned_name(var_name),
+                        fallback_ms,
+                    },
+                ));
+            } else {
+                let ms = parse_time_ms(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.push_base(PropValue::TransitionDuration(
+                    crate::values::DurationExpr::Ms(ms.max(0.0)),
+                ));
+            }
         }
         "transition-delay" => {
-            let ms = parse_time_ms(val).ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::TransitionDelay(ms));
+            if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(val) {
+                if !var_name.starts_with("--") || var_name.len() <= 2 {
+                    return Err(ParseError::unknown(raw_token));
+                }
+                let fallback_ms = fb.and_then(|f| parse_time_ms(f.trim()));
+                sink.push_base(PropValue::TransitionDelay(
+                    crate::values::DurationExpr::Token {
+                        token: crate::token::TokenRef::from_owned_name(var_name),
+                        fallback_ms,
+                    },
+                ));
+            } else {
+                let ms = parse_time_ms(val).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.push_base(PropValue::TransitionDelay(
+                    crate::values::DurationExpr::Ms(ms),
+                ));
+            }
         }
         "transition-timing-function" => {
             let e = parse_easing_spec(val).ok_or_else(|| ParseError::unknown(raw_token))?;

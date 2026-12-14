@@ -8,12 +8,11 @@ use iced::widget::image as widget_image;
 
 use iced::{Color, Point, Rectangle};
 
-use iss_core::{ColdEffects, ShadowColor, TextShadowPreset};
+use iss_core::values::BoxShadowList;
 
 use crate::to_iced_color;
 #[cfg(feature = "tiny-skia")]
 use super::compositor::downcast_skia_mut;
-use super::shadows::resolve_shadow_layer_color;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::shadows::{f32_q, fnv1a_u64};
 #[cfg(feature = "tiny-skia")]
@@ -26,43 +25,17 @@ use super::shadows::{
 // 3. Multi-Layer Text Shadow Helper (`#107`)
 // ============================================================================
 
-/// Resolves `text-shadow-*` layers for `ExtendedText::draw`.
+/// Resolves `text-shadow-*` layers for `ExtendedText::draw` from `ComputedTextReset::text_shadows`.
 pub(crate) fn resolve_text_shadow_layers(
-    effects: &ColdEffects,
-    current_color: Color,
+    shadows: &BoxShadowList,
     opacity: f32,
 ) -> Vec<(f32, f32, f32, Color)> {
-    let Some(preset) = effects.text_shadow() else {
-        return Vec::new();
-    };
-    let sc = effects.text_shadow_color();
-    let sa = effects.text_shadow_alpha();
-    let mut out = Vec::new();
-    match preset {
-        TextShadowPreset::None => {}
-        TextShadowPreset::Custom => {
-            let cs = effects.text_shadow_custom;
-            let mut col = match sc {
-                Some(ShadowColor::Color(c)) => to_iced_color(c),
-                Some(ShadowColor::Current) => current_color,
-                _ => to_iced_color(cs.color),
-            };
-            if let Some(a) = sa {
-                col.a *= a;
-            }
-            col.a = (col.a * opacity).clamp(0.0, 1.0);
-            if col.a > 0.0 {
-                out.push((cs.dx(), cs.dy(), cs.blur(), col));
-            }
-        }
-        p => {
-            for &(dx, dy, blur, def_a) in p.layers() {
-                let mut col = resolve_shadow_layer_color(sc, sa, def_a, current_color);
-                col.a = (col.a * opacity).clamp(0.0, 1.0);
-                if col.a > 0.0 {
-                    out.push((dx, dy, blur, col));
-                }
-            }
+    let mut out = Vec::with_capacity(shadows.len());
+    for s in shadows.as_slice() {
+        let mut col = to_iced_color(s.color);
+        col.a = (col.a * opacity).clamp(0.0, 1.0);
+        if col.a > 0.0 {
+            out.push((s.offset_x, s.offset_y, s.blur, col));
         }
     }
     out

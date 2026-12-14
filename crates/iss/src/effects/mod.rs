@@ -31,13 +31,11 @@ pub(crate) use compositor::{
     draw_with_mix_blend, has_active_backdrop, is_in_overlay_draw, run_backdrop_group_clipped,
     FallbackOpacityGuard, OverlayDrawGuard, RenderScaleGuard,
 };
-pub(crate) use crate::filters::decorations_outer_bleed_pad;
 pub use compositor::{current_render_scale, with_fallback_opacity_mode, with_render_scale};
 #[cfg(feature = "wgpu")]
 pub(crate) use masks::cached_gpu_mask_r8;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use masks::eval_mask_field;
-pub(crate) use masks::parse_custom_mask_specs;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use shadows::gaussian_blur_alpha;
 pub(crate) use shadows::{

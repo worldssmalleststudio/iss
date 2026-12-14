@@ -1,6 +1,6 @@
 //! Shared rendering context stacks (rounded-clip propagation, z-index stacking passes)
 //! and standalone layout widgets ([`IssRoundedClip`], [`IssAlignSnap`], [`IssStack`],
-//! and [`IssClipRadiusHook`]).
+//! and rounded clipping helpers).
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
@@ -412,106 +412,6 @@ where
 {
     fn from(clip: IssRoundedClip<'a, Message, Theme, Renderer>) -> Self {
         Element::new(clip)
-    }
-}
-
-/// Zero-layout-change hook forwarding concentric rounded clip bounds to native Iced `Container`
-/// children inside `overflow-hidden` + `rounded-*` stacks.
-#[allow(dead_code)]
-pub(crate) struct IssClipRadiusHook<'a, Message, Theme, Renderer> {
-    content: Element<'a, Message, Theme, Renderer>,
-}
-
-#[allow(dead_code)]
-impl<'a, Message, Theme, Renderer> IssClipRadiusHook<'a, Message, Theme, Renderer> {
-    pub(crate) fn new(content: Element<'a, Message, Theme, Renderer>) -> Self {
-        Self { content }
-    }
-}
-
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for IssClipRadiusHook<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer,
-{
-    fn tag(&self) -> tree::Tag { self.content.as_widget().tag() }
-    fn state(&self) -> tree::State { self.content.as_widget().state() }
-    fn children(&self) -> Vec<Tree> { self.content.as_widget().children() }
-    fn diff(&self, tree: &mut Tree) { self.content.as_widget().diff(tree); }
-    fn size(&self) -> Size<Length> { self.content.as_widget().size() }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(tree, renderer, limits)
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        operation.traverse(&mut |operation| {
-            self.content.as_widget_mut().operate(tree, layout, renderer, operation);
-        });
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget_mut().update(
-            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
-        );
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let _r = ChildClampRadiusGuard::set_for_bounds(layout.bounds());
-        self.content.as_widget().draw(tree, renderer, theme, style, layout, cursor, viewport);
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(tree, layout, cursor, viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(tree, layout, renderer, viewport, translation)
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<IssClipRadiusHook<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    fn from(h: IssClipRadiusHook<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(h)
     }
 }
 

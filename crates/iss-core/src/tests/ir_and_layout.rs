@@ -9,45 +9,11 @@ use super::assert_tw_eq;
         const {
             assert!(core::mem::size_of::<TwStyle>() == 8);
             assert!(core::mem::size_of::<OptF32>() == 4);
-            assert!(core::mem::size_of::<StyleFlags>() == 12);
-            assert!(StyleFlags::FREE_BITS >= 20);
             assert!(core::mem::size_of::<FeatureFlags>() == 4);
             assert!(core::mem::size_of::<IssLength>() == 8);
-            assert!(core::mem::size_of::<StyleOp>() <= 16);
-            assert!(core::mem::size_of::<HotStyle>() <= 128);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
-            assert!(core::mem::size_of::<ColdLayout>() <= 256);
-            assert!(core::mem::size_of::<ColdGrid>() <= 208);
-            assert!(core::mem::size_of::<ColdBackground>() <= 72);
-            assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
-            assert!(core::mem::size_of::<ColdEffects>() <= 128);
-            assert!(core::mem::size_of::<ColdFilters>() <= 64);
-            assert!(core::mem::size_of::<ColdTransforms>() <= 64);
-            assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
-            assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
-            assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
-            assert!(core::mem::size_of::<ColdTypography>() <= 96);
-            assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
+            assert!(!core::mem::needs_drop::<StaticStyleSpec>());
         }
-        println!(
-            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTransforms={} ColdMotionSvg={} ColdInteractivity={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
-            core::mem::size_of::<TwStyle>(),
-            core::mem::size_of::<HotStyle>(),
-            core::mem::size_of::<IssStyle>(),
-            core::mem::size_of::<StyleFlags>(),
-            StyleFlags::FREE_BITS,
-            core::mem::size_of::<ColdLayout>(),
-            core::mem::size_of::<ColdBackground>(),
-            core::mem::size_of::<ColdBorderOutline>(),
-            core::mem::size_of::<ColdEffects>(),
-            core::mem::size_of::<ColdFilters>(),
-            core::mem::size_of::<ColdTransforms>(),
-            core::mem::size_of::<ColdMotionSvg>(),
-            core::mem::size_of::<ColdInteractivity>(),
-            core::mem::size_of::<ColdTypography>(),
-            core::mem::size_of::<ColdTextStrings>(),
-            core::mem::size_of::<CompiledStyle>(),
-        );
 
         assert!(OptF32::NONE.is_none());
         assert!(!OptF32::NONE.is_some());
@@ -72,15 +38,12 @@ use super::assert_tw_eq;
     #[test]
     fn parses_margins_and_mx_auto() {
         let s = parse_classes("m-4 mx-6 mt-2 mb-[12px]").unwrap();
-        assert_eq!(s.margin_top(), Some(8.0));
-        assert_eq!(s.margin_right(), Some(24.0));
-        assert_eq!(s.margin_bottom(), Some(12.0));
-        assert_eq!(s.margin_left(), Some(24.0));
+        assert_eq!(s.resolved_margin(), [8.0, 24.0, 12.0, 24.0]);
         assert!(!s.margin_x_auto());
 
         let auto = parse_classes("my-3 mx-auto").unwrap();
-        assert_eq!(auto.margin_top(), Some(12.0));
-        assert_eq!(auto.margin_bottom(), Some(12.0));
+        assert_eq!(auto.resolved_margin()[0], 12.0);
+        assert_eq!(auto.resolved_margin()[2], 12.0);
         assert!(auto.margin_x_auto());
         let css = auto.to_inline_css();
         assert!(css.contains("margin-left: auto"));
@@ -91,7 +54,7 @@ use super::assert_tw_eq;
     #[test]
     fn parses_sizing_fractions_and_minmax() {
         let s = parse_classes("w-1/2 h-[44px] min-w-16 max-w-md min-h-8 max-h-full").unwrap();
-        assert_eq!(s.width(), Some(IssLength::Fraction(1, 2)));
+        assert_eq!(s.width(), Some(IssLength::Percent(50.0)));
         assert_eq!(s.height(), Some(IssLength::Px(44.0)));
         assert_eq!(s.min_width(), Some(IssLength::Px(64.0)));
         assert_eq!(s.max_width(), Some(IssLength::Px(448.0)));
@@ -106,7 +69,7 @@ use super::assert_tw_eq;
     #[test]
     fn parses_flexbox_and_alignment() {
         let s = parse_classes("flex flex-row items-center justify-between flex-1 shrink-0").unwrap();
-        assert!(s.display_flex());
+        assert_eq!(s.as_style_ref().display(), Some(Display::Flex));
         assert_eq!(s.flex_direction(), Some(FlexDirection::Row));
         assert_eq!(s.align_items(), Some(AlignItems::Center));
         assert_eq!(s.justify_content(), Some(JustifyContent::Between));
@@ -134,7 +97,6 @@ use super::assert_tw_eq;
                 Some(LineHeight::Absolute(lh)),
                 "{cls}"
             );
-            assert!(matches!(s.cold, ColdStorage::None), "{cls} must not allocate ColdLayout");
         }
 
         let a = parse_classes("text-sm leading-tight").unwrap();
@@ -151,14 +113,14 @@ use super::assert_tw_eq;
 
         let mono = parse_classes("font-mono whitespace-nowrap truncate").unwrap();
         assert_eq!(mono.font_family(), Some(FontFamily::Mono));
-        assert!(mono.is_whitespace_nowrap());
+        assert_eq!(mono.as_style_ref().white_space(), Some(WhiteSpace::Nowrap));
         assert!(mono.is_truncate());
     }
 
     #[test]
     fn parses_per_corner_radii_and_per_side_borders() {
         let r = parse_classes("rounded-t-2xl rounded-br-lg rounded-bl-[10px]").unwrap();
-        assert_eq!(r.border_radius(), Some(AuthoredCorners::from_px([16.0, 16.0, 8.0, 10.0])));
+        assert_eq!(r.as_style_ref().authored_border_radius(), AuthoredCorners::from_px([16.0, 16.0, 8.0, 10.0]));
         let css = r.to_inline_css();
         assert!(css.contains("border-top-left-radius: 16px"));
         assert!(css.contains("border-top-right-radius: 16px"));
@@ -174,7 +136,7 @@ use super::assert_tw_eq;
         let b = parse_classes("border border-b-0 border-l-2 border-amber-400").unwrap();
         assert_eq!(b.resolved_border_widths(), [1.0, 1.0, 0.0, 2.0]);
         assert_eq!(b.uniform_border_width(), None);
-        assert!(b.hot.features.contains(FeatureFlags::HAS_PER_SIDE_BORDER));
+        assert!(b.as_style_ref().features().contains(FeatureFlags::HAS_PER_SIDE_BORDER));
         let bcss = b.to_inline_css();
         assert!(bcss.contains("border-top-width: 1px"));
         assert!(bcss.contains("border-right-width: 1px"));
@@ -242,7 +204,10 @@ use super::assert_tw_eq;
         assert_eq!(xl_dark.get_bg(), Some(palette::ZINC_900));
         assert_eq!(xl_dark.get_text_color(), Some(palette::ZINC_100));
         assert_eq!(xl_dark.get_border_color(), Some(palette::ZINC_800));
-        assert_eq!(xl_dark.hover_state().bg, Some(palette::ZINC_800));
+        assert_eq!(
+            xl_dark.resolve_with_states(1280.0, true, VariantKey::HOVER).get_bg(),
+            Some(palette::ZINC_800)
+        );
 
         let light = IssTheme::LIGHT.resolve(&s);
         assert_eq!(light.bg(), Some(palette::WHITE));
@@ -298,7 +263,7 @@ use super::assert_tw_eq;
         assert!(sc.is_scrollable());
 
         let gr = parse_classes("grid grid-cols-3 gap-x-4 gap-y-2").unwrap();
-        assert!(gr.display_grid());
+        assert_eq!(gr.as_style_ref().display(), Some(Display::Grid));
         assert_eq!(gr.grid_template_columns(), Some(GridTemplate::RepeatEqual(3)));
         assert!(gr
             .to_inline_css()
@@ -312,8 +277,9 @@ use super::assert_tw_eq;
         assert_eq!(rd.get_ring_color(), Some(palette::AMBER_400));
         assert_eq!(rd.get_divide_y(), Some(1.0));
         assert_eq!(rd.get_divide_color(), Some(palette::ZINC_800));
-        assert_eq!(rd.focus_state().ring_width, Some(2.0));
-        assert_eq!(rd.focus_state().ring_color, Some(IssColor::hex(0xF5E027)));
+        let rd_focus = rd.resolve_with_states(800.0, false, VariantKey::FOCUS);
+        assert_eq!(rd_focus.ring_width(), Some(2.0));
+        assert_eq!(rd_focus.get_ring_color(), Some(IssColor::hex(0xF5E027)));
     }
 
     #[test]
@@ -372,16 +338,17 @@ use super::assert_tw_eq;
         )
         .unwrap();
         assert_eq!(s.uniform_border_width(), Some(1.5));
-        assert_eq!(s.border_radius(), Some(AuthoredCorners::from_px([10.0; 4])));
+        assert_eq!(s.as_style_ref().authored_border_radius(), AuthoredCorners::from_px([10.0; 4]));
         assert_eq!(s.font_size(), Some(13.5));
         assert_eq!(s.font_weight(), Some(FontWeight::Semibold));
         assert_eq!(s.text_align(), Some(TextAlign::Center));
         assert_eq!(s.shadow(), Some(ShadowPreset::Lg));
-        assert_eq!(s.hover_state().bg, Some(palette::ZINC_800));
-        assert_eq!(s.hover_state().border_color, Some(palette::YELLOW_400));
-        assert_eq!(s.active_state().bg, Some(palette::ZINC_700));
-        assert_eq!(s.focus_state().border_color, Some(IssColor::hex(0xf5e027)));
-        assert_eq!(s.disabled_state().opacity, Some(0.5));
+        let s_hov = s.resolve_with_states(800.0, false, VariantKey::HOVER);
+        assert_eq!(s_hov.get_bg(), Some(palette::ZINC_800));
+        assert_eq!(s_hov.get_border_color(), Some(palette::YELLOW_400));
+        assert_eq!(s.resolve_with_states(800.0, false, VariantKey::ACTIVE).get_bg(), Some(palette::ZINC_700));
+        assert_eq!(s.resolve_with_states(800.0, false, VariantKey::FOCUS).get_border_color(), Some(IssColor::hex(0xf5e027)));
+        assert_eq!(s.resolve_with_states(800.0, false, VariantKey::DISABLED).get_opacity(), Some(0.5));
     }
 
     #[test]
@@ -824,7 +791,7 @@ use super::assert_tw_eq;
         assert_eq!(merged.get_bg(), Some(palette::AMBER_400));
         assert_eq!(merged.uniform_border_width(), Some(1.0));
         assert_eq!(merged.get_border_color(), Some(palette::ZINC_700));
-        assert_eq!(merged.border_radius(), Some(AuthoredCorners::from_px([12.0; 4])));
+        assert_eq!(merged.as_style_ref().authored_border_radius(), AuthoredCorners::from_px([12.0; 4]));
     }
 
     #[test]
@@ -847,12 +814,12 @@ use super::assert_tw_eq;
         let logical_css = parse_classes("inline-32 min-inline-16 max-inline-48 block-12 min-block-8 max-block-24")
             .unwrap()
             .to_inline_css();
-        assert!(logical_css.contains("inline-size: 128px"));
-        assert!(logical_css.contains("min-inline-size: 64px"));
-        assert!(logical_css.contains("max-inline-size: 192px"));
-        assert!(logical_css.contains("block-size: 48px"));
-        assert!(logical_css.contains("min-block-size: 32px"));
-        assert!(logical_css.contains("max-block-size: 96px"));
+        assert!(logical_css.contains("width: 128px"));
+        assert!(logical_css.contains("min-width: 64px"));
+        assert!(logical_css.contains("max-width: 192px"));
+        assert!(logical_css.contains("height: 48px"));
+        assert!(logical_css.contains("min-height: 32px"));
+        assert!(logical_css.contains("max-height: 96px"));
 
         // Section 5: Typography complete (#58..#89)
         assert_tw_eq("font-serif", IssStyle::new().font_serif());
@@ -942,34 +909,20 @@ use super::assert_tw_eq;
     }
 
     #[test]
-    fn milestone8_opt_variant_overrides_resets_and_cold_storage_isolation() {
-        // 1. StyleFlags headroom (`>= 20` free bits) and three-tier cold storage isolation
-        const {
-            assert!(StyleFlags::FREE_BITS >= 20);
-        }
-
-        // Simple hot-only widget allocates neither ColdLayout nor ColdTypography
+    fn milestone8_opt_variant_overrides_resets_and_storage_invariants() {
+        // 1. Canonical StyleSpec invariants (zero Cold* slabs, zero TextStrSlot)
         let hot_only = parse_classes("flex flex-row items-center justify-between p-4 bg-slate-800 rounded-lg text-sm font-bold text-white").unwrap();
-        assert!(matches!(hot_only.cold, ColdStorage::None));
-        assert!(matches!(hot_only.typo, ColdTypoStorage::None));
+        assert!(hot_only.compute_default().effects.is_none());
 
-        // Layout-only cold widget allocates ColdLayout ONLY (0 bytes ColdTypography)
         let layout_cold = parse_classes("flex-1 min-w-0 z-10 aspect-video box-content").unwrap();
-        assert!(matches!(layout_cold.cold, ColdStorage::Owned(_)));
-        assert!(matches!(layout_cold.typo, ColdTypoStorage::None));
+        assert!(layout_cold.compute_default().effects.is_none());
 
-        // Everyday typography allocates ColdTypography ONLY (0 bytes ColdLayout, 0 bytes ColdTextStrings)
         let typo_cold = parse_classes("underline tracking-wide line-clamp-2 uppercase tabular-nums").unwrap();
-        assert!(matches!(typo_cold.cold, ColdStorage::None));
-        assert!(matches!(typo_cold.typo, ColdTypoStorage::Owned(_)));
-        assert!(typo_cold.typo.strings_ref().is_none());
+        assert!(typo_cold.compute_default().text.reset.is_some());
 
-        // Custom string typography allocates ColdTypoWithStrings ONLY (0 bytes ColdLayout)
         let typo_str = parse_classes("content-['Hello_World'] font-['Liberation_Mono']").unwrap();
-        assert!(matches!(typo_str.cold, ColdStorage::None));
-        assert!(matches!(typo_str.typo, ColdTypoStorage::OwnedWithStrings(_)));
-        assert_eq!(typo_str.get_content_str(), Some("Hello World"));
-        assert_eq!(typo_str.get_font_family_custom(), Some("Liberation Mono"));
+        assert_eq!(typo_str.as_style_ref().content_str(), Some("Hello World"));
+        assert_eq!(typo_str.as_style_ref().font_family_custom(), Some("Liberation Mono"));
 
         // 2. Responsive (`sm:`, `md:`, `lg:`), `dark:`, and combined (`md:dark:`) overrides on M8 sizing + typography
         let responsive = parse_classes(
@@ -985,43 +938,43 @@ use super::assert_tw_eq;
         .unwrap();
 
         let base_res = responsive.resolve(320.0, false);
-        assert_eq!(base_res.get_inline_size(), Some(IssLength::Px(64.0)));
-        assert_eq!(base_res.get_block_size(), Some(IssLength::Px(32.0)));
-        assert!(base_res.get_decoration_line().contains(TextDecorationLine::UNDERLINE));
-        assert!(base_res.get_font_variant_numeric().contains(FontVariantNumeric::TABULAR_NUMS));
-        assert!(base_res.get_font_variant_numeric().contains(FontVariantNumeric::SLASHED_ZERO));
-        assert_eq!(base_res.get_line_clamp(), Some(LineClamp::Lines(2)));
-        assert_eq!(base_res.get_text_transform(), Some(TextTransform::Uppercase));
+        assert_eq!(base_res.effective_width(), Some(IssLength::Px(64.0)));
+        assert_eq!(base_res.effective_height(), Some(IssLength::Px(32.0)));
+        assert!(base_res.as_style_ref().decoration_line().contains(TextDecorationLine::UNDERLINE));
+        assert!(base_res.as_style_ref().font_variant_numeric().contains(FontVariantNumeric::TABULAR_NUMS));
+        assert!(base_res.as_style_ref().font_variant_numeric().contains(FontVariantNumeric::SLASHED_ZERO));
+        assert_eq!(base_res.as_style_ref().line_clamp(), Some(LineClamp::Lines(2)));
+        assert_eq!(base_res.as_style_ref().text_transform(), Some(TextTransform::Uppercase));
         assert!(base_res.is_truncate());
         assert_eq!(base_res.get_tab_size(), Some(2));
-        assert_eq!(base_res.get_letter_spacing(), Some(LetterSpacing::Em(-0.025)));
+        assert_eq!(base_res.as_style_ref().letter_spacing(), Some(LetterSpacing::Em(-0.025)));
 
         let md_dark = responsive.resolve(800.0, true);
-        assert_eq!(md_dark.get_inline_size(), Some(IssLength::Px(128.0)));
-        assert_eq!(md_dark.get_block_size(), Some(IssLength::Px(48.0)));
-        assert!(!md_dark.get_decoration_line().has_any_line());
-        assert!(md_dark.get_decoration_line().contains(TextDecorationLine::NONE));
-        assert!(md_dark.get_font_variant_numeric().contains(FontVariantNumeric::NORMAL));
-        assert!(!md_dark.get_font_variant_numeric().contains(FontVariantNumeric::TABULAR_NUMS));
-        assert_eq!(md_dark.get_line_clamp(), Some(LineClamp::None));
-        assert_eq!(md_dark.get_text_transform(), Some(TextTransform::None));
+        assert_eq!(md_dark.effective_width(), Some(IssLength::Px(128.0)));
+        assert_eq!(md_dark.effective_height(), Some(IssLength::Px(48.0)));
+        assert!(!md_dark.as_style_ref().decoration_line().has_any_line());
+        assert!(md_dark.as_style_ref().decoration_line().contains(TextDecorationLine::NONE));
+        assert!(md_dark.as_style_ref().font_variant_numeric().contains(FontVariantNumeric::NORMAL));
+        assert!(!md_dark.as_style_ref().font_variant_numeric().contains(FontVariantNumeric::TABULAR_NUMS));
+        assert_eq!(md_dark.as_style_ref().line_clamp(), Some(LineClamp::None));
+        assert_eq!(md_dark.as_style_ref().text_transform(), Some(TextTransform::None));
         assert!(!md_dark.is_truncate(), "md:text-clip must clear truncate");
-        assert_eq!(md_dark.get_text_overflow(), Some(TextOverflow::Clip));
+        assert_eq!(md_dark.as_style_ref().text_overflow(), Some(TextOverflow::Clip));
         assert_eq!(md_dark.get_tab_size(), Some(4));
-        assert_eq!(md_dark.get_letter_spacing(), Some(LetterSpacing::Em(0.1)));
+        assert_eq!(md_dark.as_style_ref().letter_spacing(), Some(LetterSpacing::Em(0.1)));
 
         let lg_light = responsive.resolve(1100.0, false);
-        assert_eq!(lg_light.get_inline_size(), Some(IssLength::Px(192.0)));
-        assert_eq!(lg_light.get_letter_spacing(), Some(LetterSpacing::Em(-0.025)));
+        assert_eq!(lg_light.effective_width(), Some(IssLength::Px(192.0)));
+        assert_eq!(lg_light.as_style_ref().letter_spacing(), Some(LetterSpacing::Em(-0.025)));
 
         // 3. Truncate reset via whitespace-normal variant
         let tr_ws = parse_classes("truncate md:whitespace-normal").unwrap();
         assert!(tr_ws.resolve(400.0, false).is_truncate());
         let tr_ws_md = tr_ws.resolve(800.0, false);
         assert!(!tr_ws_md.is_truncate());
-        assert_eq!(tr_ws_md.get_white_space(), Some(WhiteSpace::Normal));
+        assert_eq!(tr_ws_md.as_style_ref().white_space(), Some(WhiteSpace::Normal));
 
-        // 4. String-backed cold fields under variants (`dark:content-['...']`, `md:font-['...']`, `sm:list-['->']`)
+        // 4. String-backed fields under variants (`dark:content-['...']`, `md:font-['...']`, `sm:list-['->']`)
         let str_variants = parse_classes(
             "content-['Day'] dark:content-['Night'] md:dark:content-none \
              font-sans md:font-['Liberation_Mono'] \
@@ -1029,22 +982,22 @@ use super::assert_tw_eq;
         )
         .unwrap();
         let sv_base = str_variants.resolve(400.0, false);
-        assert_eq!(sv_base.get_content_value(), Some(ContentValue::Text));
-        assert_eq!(sv_base.get_content_str(), Some("Day"));
+        assert_eq!(sv_base.as_style_ref().content_value(), Some(ContentValue::Text));
+        assert_eq!(sv_base.as_style_ref().content_str(), Some("Day"));
         assert_eq!(sv_base.font_family(), Some(FontFamily::Sans));
-        assert_eq!(sv_base.get_font_family_custom(), None);
+        assert_eq!(sv_base.as_style_ref().font_family_custom(), None);
         assert_eq!(sv_base.get_list_style_type(), Some(ListStyleType::Disc));
 
         let sv_sm_dark = str_variants.resolve(660.0, true);
-        assert_eq!(sv_sm_dark.get_content_value(), Some(ContentValue::Text));
-        assert_eq!(sv_sm_dark.get_content_str(), Some("Night"));
+        assert_eq!(sv_sm_dark.as_style_ref().content_value(), Some(ContentValue::Text));
+        assert_eq!(sv_sm_dark.as_style_ref().content_str(), Some("Night"));
         assert_eq!(sv_sm_dark.get_list_style_type(), Some(ListStyleType::Custom));
-        assert_eq!(sv_sm_dark.get_list_style_type_custom(), Some("'->'"));
+        assert_eq!(sv_sm_dark.get_list_style_type_custom(), Some("->"));
 
         let sv_md_dark = str_variants.resolve(800.0, true);
-        assert_eq!(sv_md_dark.get_content_value(), Some(ContentValue::None));
-        assert_eq!(sv_md_dark.get_content_str(), None);
+        assert_eq!(sv_md_dark.as_style_ref().content_value(), Some(ContentValue::None));
+        assert_eq!(sv_md_dark.as_style_ref().content_str(), None);
         assert!(sv_md_dark.to_inline_css().contains("content: none"));
-        assert_eq!(sv_md_dark.get_font_family_custom(), Some("Liberation Mono"));
+        assert_eq!(sv_md_dark.as_style_ref().font_family_custom(), Some("Liberation Mono"));
         assert_eq!(sv_md_dark.font_family(), None);
     }

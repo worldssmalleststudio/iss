@@ -3,8 +3,8 @@
 use std::f32::consts::TAU;
 
 use iced::{Color, Rectangle};
-use iss_core::values::{ConcreteGradient, ResolvedGradientKind};
-use iss_core::{BgImageKind, ColdBackground, GradientDirection, GradientInterp, IssColor};
+use iss_core::values::{BackgroundStack, ConcreteGradient, PaintImage, ResolvedGradientKind};
+use iss_core::{GradientInterp, IssColor};
 
 /// Exact CSS Color 4 OKLab `(L, a, b)` coordinates for all 95 out-of-sRGB-gamut official
 /// Tailwind CSS v4 `theme.css` OKLCH palette swatches, sorted by their gamut-mapped 24-bit sRGB
@@ -124,13 +124,6 @@ fn lookup_wide_oklab_f32(r: f32, g: f32, b: f32) -> Option<[f32; 3]> {
 }
 
 #[inline]
-pub(super) fn has_wide_gamut_stop(stops: &[(f32, [f32; 4])]) -> bool {
-    stops
-        .iter()
-        .any(|(_, c)| lookup_wide_oklab_f32(c[0], c[1], c[2]).is_some())
-}
-
-#[inline]
 fn linear_to_srgb_signed(c: f32) -> f32 {
     let sign = if c < 0.0 { -1.0 } else { 1.0 };
     let a = c.abs();
@@ -209,195 +202,33 @@ fn color_to_rgba_f32(c: IssColor) -> [f32; 4] {
     ]
 }
 
-#[inline]
-fn iced_color_to_rgba_f32(c: Color) -> [f32; 4] {
-    [c.r, c.g, c.b, c.a]
-}
-
-pub(super) fn build_stop_list(
-    cb: &ColdBackground,
-    current_color: Color,
-) -> ([(f32, [f32; 4]); 3], usize) {
-    let cur = iced_color_to_rgba_f32(current_color);
-    let from_c = if let Some(fc) = cb.from_color() {
-        color_to_rgba_f32(fc)
-    } else if cb.from_color_keyword().is_some() {
-        cur
-    } else {
-        color_to_rgba_f32(IssColor::TRANSPARENT)
-    };
-    let to_c = if let Some(tc) = cb.to_color() {
-        color_to_rgba_f32(tc)
-    } else if cb.to_color_keyword().is_some() {
-        cur
-    } else {
-        color_to_rgba_f32(IssColor::TRANSPARENT)
-    };
-    let from_p = cb.from_pos.get().map_or(0.0, |p| (p / 100.0).clamp(0.0, 1.0));
-    let to_p = cb.to_pos.get().map_or(1.0, |p| (p / 100.0).clamp(0.0, 1.0));
-
-    let mut stops = [(0.0f32, [0.0f32; 4]); 3];
-    stops[0] = (from_p, from_c);
-    let via_rgba = if let Some(vc) = cb.via_color() {
-        Some(color_to_rgba_f32(vc))
-    } else if cb.via_color_keyword().is_some() {
-        Some(cur)
-    } else {
-        None
-    };
-    if let Some(vc) = via_rgba {
-        let via_p = cb
-            .via_pos
-            .get()
-            .map_or((from_p + to_p) * 0.5, |p| (p / 100.0).clamp(0.0, 1.0));
-        stops[1] = (via_p, vc);
-        stops[2] = (to_p, to_c);
-        (stops, 3)
-    } else {
-        stops[1] = (to_p, to_c);
-        (stops, 2)
-    }
-}
-
-/// Evaluates the exact CSS gradient color at point `(px, py)` inside `bounds` with zero heap
-/// allocations. Used by `ExtendedText` to render `bg-clip-text` gradient text.
+/// Evaluates the exact CSS gradient color at point `(px, py)` inside `bounds` from the first
+/// gradient layer in `layers`. Used by `ExtendedText` to render `bg-clip-text` gradient text.
 pub(crate) fn sample_bg_gradient_color(
-    cb: &ColdBackground,
+    layers: &BackgroundStack,
     bounds: Rectangle,
     px: f32,
     py: f32,
-    current_color: Color,
     opacity: f32,
 ) -> Color {
+    let Some(grad) = layers.iter().find_map(|l| match &l.source {
+        PaintImage::Gradient(g) => Some(g),
+        PaintImage::Image(_) => None,
+    }) else {
+        return Color::TRANSPARENT;
+    };
     let tw = bounds.width.max(1.0);
     let th = bounds.height.max(1.0);
     let tx = (px - bounds.x).clamp(0.0, tw);
     let ty = (py - bounds.y).clamp(0.0, th);
-    let (stops_arr, stop_len) = build_stop_list(cb, current_color);
-    let stops = &stops_arr[..stop_len];
-    let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
-    let kind = cb.image_kind.unwrap_or(BgImageKind::None);
-
-    let t = match kind {
-        BgImageKind::LinearDir => {
-            let (rx, ry) = match cb.linear_dir.unwrap_or(GradientDirection::ToB) {
-                GradientDirection::ToT => (0.0f32, -1.0f32),
-                GradientDirection::ToB => (0.0, 1.0),
-                GradientDirection::ToR => (1.0, 0.0),
-                GradientDirection::ToL => (-1.0, 0.0),
-                GradientDirection::ToTr => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (th / l, -tw / l)
-                }
-                GradientDirection::ToBr => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (th / l, tw / l)
-                }
-                GradientDirection::ToBl => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (-th / l, tw / l)
-                }
-                GradientDirection::ToTl => {
-                    let l = (tw * tw + th * th).sqrt().max(1e-4);
-                    (-th / l, -tw / l)
-                }
-            };
-            let d = (tw * 0.5) * rx.abs() + (th * 0.5) * ry.abs();
-            let inv_2d = 1.0 / (2.0 * d).max(1e-4);
-            0.5 + ((tx - tw * 0.5) * rx + (ty - th * 0.5) * ry) * inv_2d
-        }
-        BgImageKind::LinearAngle => {
-            let rad = cb.angle_deg.unwrap_or(180.0).to_radians();
-            let rx = rad.sin();
-            let ry = -rad.cos();
-            let d = (tw * 0.5) * rx.abs() + (th * 0.5) * ry.abs();
-            let inv_2d = 1.0 / (2.0 * d).max(1e-4);
-            0.5 + ((tx - tw * 0.5) * rx + (ty - th * 0.5) * ry) * inv_2d
-        }
-        BgImageKind::Radial => {
-            let cx = cb.grad_at_x().map_or(tw * 0.5, |c| c.resolve_origin(tw));
-            let cy = cb.grad_at_y().map_or(th * 0.5, |c| c.resolve_origin(th));
-            let dx_min = cx.abs().min((tw - cx).abs()).max(1e-4);
-            let dx_max = cx.abs().max((tw - cx).abs()).max(1e-4);
-            let dy_min = cy.abs().min((th - cy).abs()).max(1e-4);
-            let dy_max = cy.abs().max((th - cy).abs()).max(1e-4);
-            let shape = cb.radial_shape.unwrap_or(iss_core::RadialShape::Ellipse);
-            let extent = cb
-                .radial_extent
-                .unwrap_or(iss_core::RadialExtent::FarthestCorner);
-            let (rx, ry) = match (shape, extent) {
-                (iss_core::RadialShape::Circle, iss_core::RadialExtent::ClosestSide) => {
-                    let r = dx_min.min(dy_min);
-                    (r, r)
-                }
-                (iss_core::RadialShape::Circle, iss_core::RadialExtent::FarthestSide) => {
-                    let r = dx_max.max(dy_max);
-                    (r, r)
-                }
-                (iss_core::RadialShape::Circle, iss_core::RadialExtent::ClosestCorner) => {
-                    let r = (dx_min * dx_min + dy_min * dy_min).sqrt();
-                    (r, r)
-                }
-                (iss_core::RadialShape::Circle, iss_core::RadialExtent::FarthestCorner) => {
-                    let r = (dx_max * dx_max + dy_max * dy_max).sqrt();
-                    (r, r)
-                }
-                (iss_core::RadialShape::Ellipse, iss_core::RadialExtent::ClosestSide) => {
-                    (dx_min, dy_min)
-                }
-                (iss_core::RadialShape::Ellipse, iss_core::RadialExtent::FarthestSide) => {
-                    (dx_max, dy_max)
-                }
-                (iss_core::RadialShape::Ellipse, iss_core::RadialExtent::ClosestCorner) => {
-                    let s = std::f32::consts::SQRT_2;
-                    (dx_min * s, dy_min * s)
-                }
-                (iss_core::RadialShape::Ellipse, iss_core::RadialExtent::FarthestCorner) => {
-                    let s = std::f32::consts::SQRT_2;
-                    (dx_max * s, dy_max * s)
-                }
-            };
-            let nx = (tx - cx) / rx.max(1e-4);
-            let ny = (ty - cy) / ry.max(1e-4);
-            (nx * nx + ny * ny).sqrt()
-        }
-        BgImageKind::Conic => {
-            let cx = cb.grad_at_x().map_or(tw * 0.5, |c| c.resolve_origin(tw));
-            let cy = cb.grad_at_y().map_or(th * 0.5, |c| c.resolve_origin(th));
-            let dx = tx - cx;
-            let dy = ty - cy;
-            let a = if dx == 0.0 && dy == 0.0 { 0.0 } else { dx.atan2(-dy) };
-            let from_rad = cb.angle_deg.unwrap_or(0.0).to_radians();
-            (a - from_rad).rem_euclid(TAU) / TAU
-        }
-        _ => 0.0,
-    };
-
-    let rgba = eval_stops(stops, t.clamp(0.0, 1.0), interp);
+    let scaled = scale_unit_gradient(grad, tw, th);
+    let rgba = eval_concrete_gradient_at(&scaled, tx, ty);
     Color::from_rgba(rgba[0], rgba[1], rgba[2], (rgba[3] * opacity).clamp(0.0, 1.0))
 }
 
-pub(super) fn eval_stops(stops: &[(f32, [f32; 4])], t: f32, interp: GradientInterp) -> [f32; 4] {
-    if stops.is_empty() {
-        return [0.0; 4];
-    }
-    if t <= stops[0].0 {
-        return stops[0].1;
-    }
-    let last = stops.len() - 1;
-    if t >= stops[last].0 {
-        return stops[last].1;
-    }
-    for i in 0..last {
-        let (p0, c0) = stops[i];
-        let (p1, c1) = stops[i + 1];
-        if t <= p1 {
-            let span = (p1 - p0).max(1e-6);
-            let local_t = ((t - p0) / span).clamp(0.0, 1.0);
-            return interpolate_color(c0, c1, local_t, interp);
-        }
-    }
-    stops[last].1
+/// Resolves a [`ConcreteGradient`] from `ComputedStyle` into pixel tile `(tw, th)`.
+pub(crate) fn scale_unit_gradient(grad: &ConcreteGradient, tw: f32, th: f32) -> ConcreteGradient {
+    grad.resolve_for_tile(tw, th)
 }
 
 // --- Exact CSS Color 4 Color Space Conversions (sRGB / OKLab / OKLCH / HSL) ---

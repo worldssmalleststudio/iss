@@ -39,6 +39,8 @@ impl<S: Storage> TransformOpSpec<S> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransformOp {
     Translate3d(f32, f32, f32),
+    /// Percentage translation `(x_pct, y_pct)` resolved against element `(width, height)` at draw time.
+    TranslatePct(f32, f32),
     Scale3d(f32, f32, f32),
     Rotate3d(f32, f32, f32, f32),
     Skew(f32, f32),
@@ -221,6 +223,7 @@ impl CompositorHint {
     pub const WILL_CHANGE_OPACITY: Self = Self(1 << 3);
     pub const WILL_CHANGE_FILTER: Self = Self(1 << 4);
     pub const WILL_CHANGE_CONTENTS: Self = Self(1 << 5);
+    pub const WILL_CHANGE_SCROLL: Self = Self(1 << 6);
 
     #[inline]
     pub const fn union(self, other: Self) -> Self {

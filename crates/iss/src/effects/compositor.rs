@@ -191,7 +191,8 @@ use iced::widget::image as widget_image;
 use iced::Color;
 use iced::{Padding, Rectangle};
 
-use iss_core::{ColdEffects, MixBlendMode, ResolvedCorners};
+use iss_core::values::MaskStack;
+use iss_core::{MixBlendMode, ResolvedCorners};
 
 #[cfg(feature = "tiny-skia")]
 use super::blend::blend_rgba;
@@ -793,61 +794,10 @@ impl OffscreenBuffer {
     }
 }
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-#[inline]
-fn effects_outer_pad(effects: Option<&ColdEffects>, extra_outer_pad: f32) -> f32 {
-    let base = crate::filters::decorations_outer_bleed_pad(
-        None,
-        iced::Shadow::default(),
-        0.0,
-        false,
-        None,
-        effects,
-    );
-    base.max(extra_outer_pad.max(0.0)).clamp(0.0, 220.0)
-}
-
-/// Renders an entire widget subtree into an offscreen HiDPI surface, applies group `opacity`
-/// and/or CSS `mask-*`, and draws the composited RGBA layer back onto `renderer` (`wgpu`-first
-/// single-pass GPU blit / `MASK_COMPOSITE_WGSL`, with `tiny-skia` software fallback).
-///
-/// Returns `true` if compositing succeeded; `false` only on non-`wgpu`/non-`tiny-skia` minimal
-/// renderers (or when `with_fallback_opacity_mode` is forced for testing).
-#[allow(dead_code, clippy::too_many_arguments)]
-pub(crate) fn draw_subtree_with_opacity_and_mask<Renderer>(
-    renderer: &mut Renderer,
-    bounds: Rectangle,
-    border_widths: [f32; 4],
-    border_radius: ResolvedCorners,
-    user_pad: Padding,
-    opacity: f32,
-    effects: Option<&ColdEffects>,
-    viewport: &Rectangle,
-    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
-) -> bool
-where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-{
-    draw_subtree_with_opacity_and_mask_with_pad(
-        renderer,
-        bounds,
-        border_widths,
-        border_radius,
-        user_pad,
-        opacity,
-        effects,
-        None,
-        None,
-        viewport,
-        0.0,
-        draw_fn,
-    )
-}
-
-/// Like [`draw_subtree_with_opacity_and_mask`], with an explicit `extra_outer_pad` (computed via
-/// `crate::filters::decorations_outer_bleed_pad` or `crate::filters::style_outer_bleed_pad`) so
-/// outer `shadow-*` presets, `ring-*`, and `outline-*` + `outline-offset-*` are never clipped,
-/// plus optional first-class AA `clip-path` geometry (`clip_geom`).
+/// Renders an entire widget subtree into an offscreen HiDPI surface, applies group `opacity`,
+/// optional CSS `mask-*` ([`MaskStack`]), and optional first-class AA `clip-path` geometry
+/// (`clip_geom`), expanding capture bounds by `extra_outer_pad` so outer decorations are never
+/// clipped.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
     renderer: &mut Renderer,
@@ -856,8 +806,7 @@ pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
     border_radius: ResolvedCorners,
     user_pad: Padding,
     opacity: f32,
-    effects: Option<&ColdEffects>,
-    custom_mask_specs: Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
+    mask: Option<&MaskStack>,
     clip_geom: Option<(Rectangle, &iss_core::values::ResolvedClipGeometry)>,
     viewport: &Rectangle,
     extra_outer_pad: f32,
@@ -866,17 +815,17 @@ pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    let active_mask = mask.filter(|m| !m.is_empty());
     #[cfg(feature = "wgpu")]
     {
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
-            || custom_mask_specs.is_some_and(|s| !s.is_empty());
+        let has_mask = active_mask.is_some();
         let active_clip = clip_geom.filter(|(_, g)| !g.is_none());
         let has_clip = active_clip.is_some();
         if !has_mask && !has_clip && is_fallback_opacity_forced() {
             return false;
         }
         if crate::gpu::is_wgpu_renderer(renderer) {
-            let pad = effects_outer_pad(effects, extra_outer_pad);
+            let pad = extra_outer_pad.clamp(0.0, 220.0);
             let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
             let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
             let x1 = (bounds.x + bounds.width + pad)
@@ -909,10 +858,9 @@ where
             ) else {
                 return false;
             };
-            let css_mask_r8 = if has_mask {
-                Some(super::masks::cached_gpu_mask_r8(
-                    effects,
-                    custom_mask_specs,
+            let css_mask_r8 = active_mask.map(|m| {
+                super::masks::cached_gpu_mask_r8(
+                    m,
                     bounds,
                     border_widths,
                     border_radius,
@@ -922,10 +870,8 @@ where
                     cap.phys_w,
                     cap.phys_h,
                     cap.scale,
-                ))
-            } else {
-                None
-            };
+                )
+            });
             if let Some((ref_box, geom)) = active_clip {
                 if let Some((sdf_kind, sdf_params)) =
                     crate::backend::clip_mask::analytical_wgpu_clip_sdf(geom, ref_box, x0, y0)
@@ -998,8 +944,7 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
-            || custom_mask_specs.is_some_and(|s| !s.is_empty());
+        let has_mask = active_mask.is_some();
         let active_clip = clip_geom.filter(|(_, g)| !g.is_none());
         let has_clip = active_clip.is_some();
         if !has_mask && !has_clip && is_fallback_opacity_forced() {
@@ -1011,7 +956,7 @@ where
 
         // Expand capture rect only when outer shadows, text-shadows, rings, or outlines exist
         // around `bounds`, clamped to the active viewport (`0.0` floor for plain opacity/mask).
-        let pad = effects_outer_pad(effects, extra_outer_pad);
+        let pad = extra_outer_pad.clamp(0.0, 220.0);
         let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
         let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
         let x1 = (bounds.x + bounds.width + pad)
@@ -1048,10 +993,9 @@ where
                 ..
             } = *sc;
             let mask_slice = if has_mask || has_clip {
-                if has_mask {
+                if let Some(m) = active_mask {
                     eval_mask_field(
-                        effects,
-                        custom_mask_specs,
+                        m,
                         bounds,
                         border_widths,
                         border_radius,
@@ -1097,7 +1041,7 @@ where
             border_radius,
             user_pad,
             opacity,
-            effects,
+            mask,
             viewport,
             extra_outer_pad,
             draw_fn,
@@ -1327,73 +1271,6 @@ pub(crate) fn hash_skia_layers(layers: &[iced_tiny_skia::Layer]) -> Option<u64> 
         }
     }
     Some(h)
-}
-
-/// Composites a straight-alpha RGBA image directly onto the top active backdrop pixmap at `(bx0, by0)`
-/// using integer Porter-Duff source-over, avoiding a redundant full-canvas `flush_active_backdrop`.
-#[cfg(feature = "tiny-skia")]
-#[allow(dead_code)]
-pub(crate) fn blend_rgba_straight_onto_active_backdrop(
-    bx0: usize,
-    by0: usize,
-    img_w: usize,
-    img_h: usize,
-    rgba: &[u8],
-) -> bool {
-    FrameContext::with(|ctx| {
-        let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
-        let Some(top) = stack.last_mut() else {
-            return false;
-        };
-        top.is_empty = false;
-        top.flush_key = None;
-        let Some(pm) = top.ensure_pixmap_mut() else {
-            return false;
-        };
-        let dst_w = pm.width() as usize;
-        let dst_h = pm.height() as usize;
-        let dst_data = pm.data_mut();
-        let max_y = img_h.min(dst_h.saturating_sub(by0));
-        let max_x = img_w.min(dst_w.saturating_sub(bx0));
-        for py in 0..max_y {
-            let srow = py * img_w;
-            let drow = (by0 + py) * dst_w + bx0;
-            for px in 0..max_x {
-                let si = (srow + px) * 4;
-                let sa = rgba[si + 3] as u32;
-                if sa == 0 {
-                    continue;
-                }
-                let di = (drow + px) * 4;
-                let sr = rgba[si] as u32;
-                let sg = rgba[si + 1] as u32;
-                let sb = rgba[si + 2] as u32;
-                if sa == 255 {
-                    dst_data[di] = sb as u8;
-                    dst_data[di + 1] = sg as u8;
-                    dst_data[di + 2] = sr as u8;
-                    dst_data[di + 3] = 255;
-                    continue;
-                }
-                let psr = (sr * sa + 127) / 255;
-                let psg = (sg * sa + 127) / 255;
-                let psb = (sb * sa + 127) / 255;
-                if dst_data[di + 3] == 0 {
-                    dst_data[di] = psb as u8;
-                    dst_data[di + 1] = psg as u8;
-                    dst_data[di + 2] = psr as u8;
-                    dst_data[di + 3] = sa as u8;
-                    continue;
-                }
-                let inv_sa = 255 - sa;
-                dst_data[di] = (psb + (dst_data[di] as u32 * inv_sa + 127) / 255).min(255) as u8;
-                dst_data[di + 1] = (psg + (dst_data[di + 1] as u32 * inv_sa + 127) / 255).min(255) as u8;
-                dst_data[di + 2] = (psr + (dst_data[di + 2] as u32 * inv_sa + 127) / 255).min(255) as u8;
-                dst_data[di + 3] = (sa + (dst_data[di + 3] as u32 * inv_sa + 127) / 255).min(255) as u8;
-            }
-        }
-        true
-    })
 }
 
 /// Flushes pending primitives in the active backdrop group renderer onto the top backdrop

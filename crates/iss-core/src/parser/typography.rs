@@ -150,10 +150,9 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
     // Typography: text-* (size+paired line-height, size/leading modifier, or color)
     if let Some(rest) = token.strip_prefix("text-") {
         if let Some((lhs, rhs)) = split_top_level_slash(rest) {
-            if let Some((sz, paired_lh)) = parse_font_size(lhs) {
+            if let Some((sz, _paired_lh)) = parse_font_size(lhs) {
                 let lh = parse_line_height(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
-                style.set_font_size(sz, paired_lh);
-                style.set_line_height(lh);
+                style.set_font_size_with_lh(sz, lh);
                 return Ok(true);
             }
         }

@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+#[cfg(any(test, feature = "wgpu"))]
 use iced::Rectangle;
 
 /// A guaranteed non-empty, canvas-bounded pixel rectangle (`x0 < x1 && y0 < y1`).
@@ -33,7 +34,6 @@ fn clamp_f64_to_u32(v: f64, limit: u32) -> u32 {
     }
 }
 
-#[allow(dead_code)]
 impl PixelRect {
     /// Clamps floating-point rectangle `(x, y, w, h)` conservatively (`floor` start, `ceil` end)
     /// into `[0, canvas_w] x [0, canvas_h]`.
@@ -143,6 +143,7 @@ impl PixelRect {
 
     /// Clamps signed integer bounds `[x0, x1) x [y0, y1)` into `[0, canvas_w] x [0, canvas_h]`
     /// using widening `i128` arithmetic so signed/unsigned overflow or inverted clamps cannot panic.
+    #[cfg(any(test, feature = "tiny-skia"))]
     #[inline]
     pub(crate) fn from_signed_clamped(
         x0: isize,
@@ -174,6 +175,7 @@ impl PixelRect {
     }
 
     /// Clamps a logical `bounds` scaled by `scale` into `[0, canvas_w] x [0, canvas_h]`.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn from_bounds_scaled(
         bounds: Rectangle,
@@ -196,6 +198,7 @@ impl PixelRect {
 
     /// Clamps a logical `bounds` offset by `(origin_x, origin_y)` and scaled by `scale` into
     /// `[0, canvas_w] x [0, canvas_h]` using Blink pixel rounding.
+    #[cfg(any(test, feature = "wgpu"))]
     #[inline]
     pub(crate) fn from_bounds_offset_scaled(
         bounds: Rectangle,
@@ -219,6 +222,7 @@ impl PixelRect {
     }
 
     /// Returns the non-empty intersection of two [`PixelRect`]s, or `None` if disjoint.
+    #[cfg(any(test, feature = "tiny-skia"))]
     #[inline]
     pub(crate) fn intersect(self, other: Self) -> Option<Self> {
         let x0 = self.x0.max(other.x0);
@@ -262,6 +266,7 @@ impl PixelRect {
         self.y1 - self.y0
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) const fn x_range(self) -> Range<usize> {
         (self.x0 as usize)..(self.x1 as usize)
@@ -272,6 +277,7 @@ impl PixelRect {
         (self.y0 as usize)..(self.y1 as usize)
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) const fn area(self) -> usize {
         (self.width() as usize).saturating_mul(self.height() as usize)

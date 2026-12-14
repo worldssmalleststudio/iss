@@ -39,7 +39,7 @@ pub struct IssGrid<'a, Message, Theme, Renderer> {
     align_items: AlignItems,
     width: Length,
     height: Length,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     surface_visual_hash: u64,
 }
 
@@ -76,6 +76,7 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
             align_items,
             width,
             height,
+            #[cfg(feature = "wgpu")]
             surface_visual_hash: 0,
         }
     }
@@ -83,9 +84,18 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
     /// Records a compact 64-bit visual hash of a wrapping styled native `Container` surface
     /// (`grid_tw`) so GPU subtree caching differentiates styled grid delegates.
     #[inline]
-    pub(crate) fn with_surface_visual_hash(mut self, hash: u64) -> Self {
-        self.surface_visual_hash = hash;
-        self
+    pub(crate) fn with_surface_visual_hash(self, hash: u64) -> Self {
+        #[cfg(feature = "wgpu")]
+        {
+            let mut this = self;
+            this.surface_visual_hash = hash;
+            this
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            let _ = hash;
+            self
+        }
     }
 }
 
@@ -387,6 +397,7 @@ where
 
     fn state(&self) -> tree::State {
         tree::State::new(FlexPaintOrderState {
+            #[cfg(feature = "wgpu")]
             surface_visual_hash: self.surface_visual_hash,
             ..FlexPaintOrderState::default()
         })
@@ -401,7 +412,10 @@ where
         let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
         let st = tree.state.downcast_mut::<FlexPaintOrderState>();
         st.subtree_flags = flags;
-        st.surface_visual_hash = self.surface_visual_hash;
+        #[cfg(feature = "wgpu")]
+        {
+            st.surface_visual_hash = self.surface_visual_hash;
+        }
     }
 
     fn size(&self) -> Size<Length> {

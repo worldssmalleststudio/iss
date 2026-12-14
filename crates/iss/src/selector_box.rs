@@ -14,7 +14,7 @@ use iced::alignment;
 use iced::widget::container;
 use iced::{mouse, Event, Length, Rectangle, Size, Vector};
 
-use iss_core::{IssStyle, StyleOp, Visibility};
+use iss_core::{IssStyle, Visibility};
 
 use crate::iss_box::IssBoxConfig;
 use crate::selector_ctx::{
@@ -30,16 +30,7 @@ pub type IssSelectorBox<'a, Message, Theme, Renderer> =
 
 #[inline]
 pub(crate) fn style_may_be_hidden(style: &IssStyle) -> bool {
-    let sref = style.as_style_ref();
-    sref.is_hidden()
-        || sref.is_sr_only()
-        || sref.decls().iter().any(|d| {
-            d.theme_idx == 0
-                && matches!(
-                    d.op,
-                    StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(_)
-                )
-        })
+    style.may_be_hidden()
 }
 
 /// Shared [`IssBoxConfig`] builder for dynamic [`crate::IssBox`] resolution.
@@ -451,7 +442,6 @@ where
 /// [`crate::box_tw`] / [`crate::box_tw_state`], allowing GPU subtree caching to deduplicate
 /// `box_tw(Space::new(), ...)` geometric shapes without whitelisting arbitrary `Tag::stateless()`
 /// Iced controls (`ProgressBar`, `Image`, `Rule`, custom stateless widgets).
-#[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
 pub(crate) struct IssInertSpaceTag;
 
 /// Zero-overhead transparent wrapper tagging an `iced::widget::Space` element with

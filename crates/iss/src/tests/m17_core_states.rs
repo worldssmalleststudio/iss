@@ -72,13 +72,13 @@ fn milestone17_compile_time_tw_macro_selectors_match_parser_and_typed() {
 
 #[test]
 fn milestone17_native_tw_ergonomics_accepts_tw_typed_and_viewport() {
-    #[allow(dead_code)]
     #[derive(Clone)]
     enum Msg {
         Save,
         Toggle(bool),
         Input(String),
     }
+    let _ = (Msg::Save, Msg::Toggle(false), Msg::Input(String::new()));
 
     let vp = IssViewport::with_theme(800.0, true);
 
@@ -157,13 +157,13 @@ fn milestone17_with_group_state_and_table_row_structural_construction() {
 
 #[test]
 fn milestone17_opt_native_tw_edge_cases_and_important_cascade() {
-    #[allow(dead_code)]
     #[derive(Clone)]
     enum Msg {
         Save,
         Toggle(bool),
         Input(String),
     }
+    let _ = (Msg::Save, Msg::Toggle(false), Msg::Input(String::new()));
 
     // 1. Native button with plain string + text-white + cursor/disabled/ring/shadow/hover:scale/group-hover
     let _b_plain: Element<'_, Msg> = button("Save")
@@ -290,7 +290,7 @@ fn phase1_cascade_macro_and_child_important_invariants() {
             .into_iss()
             .resolve_with_selector_ctx(&ctx_rm)
             .as_style_ref()
-            .animation(),
+            .get_animation(),
         Some(AnimationPreset::None)
     );
 
@@ -502,7 +502,7 @@ fn phase4_evaluate_backed_controls_combined_states_and_zero_whitelist() {
     let _dyn_box: Element<'_, (), iced::Theme, iced::Renderer> =
         box_tw(Space::new().width(10).height(10), TW_HOVER_ARB);
     assert_eq!(core::mem::size_of::<TwStyle>(), 8);
-    assert!(core::mem::size_of::<crate::ir::HotStyle>() <= 128);
+    assert!(core::mem::size_of::<crate::IssStyle>() <= 16);
 }
 
 #[test]
@@ -948,21 +948,29 @@ fn round3_runtime_animations_nested_pseudo_and_rtl_controls() {
     );
 
     // P0-5.2: eval_animation preserves animated transform across `.merge()` and `.evaluate()`
+    let extract_rot = |spec: &IssStyle| -> Option<f32> {
+        spec.compute_default().effects.as_ref().and_then(|e| {
+            e.transforms.iter().find_map(|op| match *op {
+                iss_core::values::TransformOp::Rotate3d(_, _, z, deg) if z.abs() > 0.5 => Some(deg),
+                _ => None,
+            })
+        })
+    };
     let spun = eval_animation(tw!("animate-spin"), 0.5);
-    let rot_half = spun.get_rotate().expect("animated spin rotate");
+    let rot_half = extract_rot(&spun).expect("animated spin rotate");
     assert!((rot_half - 180.0).abs() < 1.0, "got {rot_half}");
 
     let spun_merged = spun.merge(tw!("p-4"));
     assert!(
-        (spun_merged.get_rotate().unwrap_or(0.0) - 180.0).abs() < 1.0,
+        (extract_rot(&spun_merged).unwrap_or(0.0) - 180.0).abs() < 1.0,
         "merge after eval_animation must preserve animated rotate, got {:?}",
-        spun_merged.get_rotate()
+        extract_rot(&spun_merged)
     );
     let spun_eval = iss_core::evaluate(&spun_merged.as_style_ref(), &iss_core::EvalCtx::default());
     assert!(
-        (spun_eval.get_rotate().unwrap_or(0.0) - 180.0).abs() < 1.0,
+        (extract_rot(&spun_eval).unwrap_or(0.0) - 180.0).abs() < 1.0,
         "evaluate after eval_animation must preserve animated rotate, got {:?}",
-        spun_eval.get_rotate()
+        extract_rot(&spun_eval)
     );
 
     #[cfg(feature = "tiny-skia")]

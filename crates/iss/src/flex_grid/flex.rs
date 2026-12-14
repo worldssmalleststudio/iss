@@ -43,7 +43,7 @@ pub struct IssFlex<'a, Message, Theme, Renderer> {
     space_main: f32,
     space_reverse: bool,
     divider: Option<IssFlexDivider>,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     surface_visual_hash: u64,
     justify_content: JustifyContent,
     align_content: AlignContent,
@@ -77,6 +77,7 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
             space_main: 0.0,
             space_reverse: false,
             divider: None,
+            #[cfg(feature = "wgpu")]
             surface_visual_hash: 0,
             justify_content,
             align_content,
@@ -124,11 +125,21 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
     /// Records a compact 64-bit visual hash of a wrapping styled native `Container` surface
     /// (`row_tw`/`col_tw`/`flex_tw`) so GPU subtree caching differentiates styled flex delegates.
     #[inline]
-    pub(crate) fn with_surface_visual_hash(mut self, hash: u64) -> Self {
-        self.surface_visual_hash = hash;
-        self
+    pub(crate) fn with_surface_visual_hash(self, hash: u64) -> Self {
+        #[cfg(feature = "wgpu")]
+        {
+            let mut this = self;
+            this.surface_visual_hash = hash;
+            this
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            let _ = hash;
+            self
+        }
     }
 
+    #[cfg(feature = "wgpu")]
     #[inline]
     fn compute_divider_visual_hash(&self) -> u64 {
         let Some(d) = self.divider else {
@@ -168,9 +179,9 @@ pub(super) struct FlexPaintOrderState {
     pub(super) subtree_flags: crate::iss_box::SubtreeFlags,
     pub(super) divider_rects: Vec<Rectangle>,
     pub(super) divider_horizontal: bool,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(super) divider_visual_hash: u64,
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(super) surface_visual_hash: u64,
 }
 
@@ -233,7 +244,9 @@ where
 
     fn state(&self) -> tree::State {
         tree::State::new(FlexPaintOrderState {
+            #[cfg(feature = "wgpu")]
             divider_visual_hash: self.compute_divider_visual_hash(),
+            #[cfg(feature = "wgpu")]
             surface_visual_hash: self.surface_visual_hash,
             ..FlexPaintOrderState::default()
         })
@@ -248,8 +261,11 @@ where
         let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
         let st = tree.state.downcast_mut::<FlexPaintOrderState>();
         st.subtree_flags = flags;
-        st.divider_visual_hash = self.compute_divider_visual_hash();
-        st.surface_visual_hash = self.surface_visual_hash;
+        #[cfg(feature = "wgpu")]
+        {
+            st.divider_visual_hash = self.compute_divider_visual_hash();
+            st.surface_visual_hash = self.surface_visual_hash;
+        }
     }
 
     fn size(&self) -> Size<Length> {

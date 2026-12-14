@@ -4,11 +4,7 @@ use std::time::Instant;
 
 use iced::widget::{button, container, text, Space};
 use iced::Element;
-use iss::ir::{
-    ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdGrid, ColdInteractivity,
-    ColdLayout, ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography,
-    ExtendedVariantEntry, HotStyle, StyleFlags, StyleOp,
-};
+use iss::ir::{OwnedStyleSpec, Predicate, PropValue, Rule, StaticStyleSpec};
 use iss::{
     box_tw, col_tw, eval_animation, interpolate_styles, row_tw, svg_tw, table_caption_tw,
     table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ChildPosition, FeatureFlags,
@@ -18,40 +14,29 @@ use iss::{
 
 #[test]
 fn benchmark_core_style_and_view_construction() {
-    println!("=== AFTER OPTIMIZATION METRICS ===");
+    println!("=== V0.4 UNIFIED STYLE SPEC METRICS ===");
     println!("size_of::<TwStyle>() = {} B", size_of::<TwStyle>());
     println!("size_of::<OptF32>() = {} B", size_of::<OptF32>());
-    println!(
-        "size_of::<StyleFlags>() = {} B (used={}b, free={}b)",
-        size_of::<StyleFlags>(),
-        StyleFlags::USED_BITS,
-        StyleFlags::FREE_BITS
-    );
     println!("size_of::<FeatureFlags>() = {} B", size_of::<FeatureFlags>());
-    println!("size_of::<StyleOp>() = {} B", size_of::<StyleOp>());
-    println!("size_of::<HotStyle>() = {} B", size_of::<HotStyle>());
     println!("size_of::<IssStyle>() = {} B", size_of::<IssStyle>());
+    println!("size_of::<StaticStyleSpec>() = {} B", size_of::<StaticStyleSpec>());
+    println!("size_of::<OwnedStyleSpec>() = {} B", size_of::<OwnedStyleSpec>());
     println!("size_of::<ResolvedStyle>() = {} B", size_of::<ResolvedStyle>());
-    println!("size_of::<ColdLayout>() = {} B", size_of::<ColdLayout>());
-    println!("size_of::<ColdGrid>() = {} B", size_of::<ColdGrid>());
-    println!("size_of::<ColdBackground>() = {} B", size_of::<ColdBackground>());
-    println!("size_of::<ColdBorderOutline>() = {} B", size_of::<ColdBorderOutline>());
-    println!("size_of::<ColdEffects>() = {} B", size_of::<ColdEffects>());
-    println!("size_of::<ColdFilters>() = {} B", size_of::<ColdFilters>());
-    println!("size_of::<ColdTransforms>() = {} B", size_of::<ColdTransforms>());
-    println!("size_of::<ColdMotionSvg>() = {} B", size_of::<ColdMotionSvg>());
-    println!("size_of::<ColdInteractivity>() = {} B", size_of::<ColdInteractivity>());
-    println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
-    println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
-    println!("size_of::<SelectorAtom>() = {} B", size_of::<iss::SelectorAtom>());
-    println!("size_of::<SelectorChain>() = {} B", size_of::<iss::SelectorChain>());
     println!(
-        "size_of::<ExtendedVariantEntry>() = {} B",
-        size_of::<ExtendedVariantEntry>()
+        "size_of::<Rule<StaticStorage>>() = {} B",
+        size_of::<Rule<iss_core::storage::StaticStorage>>()
     );
     println!(
-        "size_of::<ThemeVarBinding>() = {} B",
-        size_of::<iss::ThemeVarBinding>()
+        "size_of::<Predicate<StaticStorage>>() = {} B",
+        size_of::<Predicate<iss_core::storage::StaticStorage>>()
+    );
+    println!(
+        "size_of::<PropValue<StaticStorage>>() = {} B",
+        size_of::<PropValue<iss_core::storage::StaticStorage>>()
+    );
+    println!(
+        "size_of::<SelectorAtom<StaticStorage>>() = {} B",
+        size_of::<iss::SelectorAtom<iss_core::storage::StaticStorage>>()
     );
 
     // Benchmark 1: 1,000-node view() style construction + widget wrapping (typical card)
@@ -623,12 +608,8 @@ fn benchmark_core_style_and_view_construction() {
     let m20_resolve_us = t24.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000x M20 theme-var resolve() = {:.2} us", m20_resolve_us);
 
-    assert!(size_of::<ColdLayout>() <= 256);
-    assert!(size_of::<ColdGrid>() <= 208);
-    assert!(size_of::<ColdEffects>() <= 128);
-    assert!(size_of::<ColdFilters>() <= 64);
-    assert!(size_of::<ColdTransforms>() <= 64);
-    assert!(size_of::<ColdMotionSvg>() <= 40);
-    assert!(size_of::<ColdInteractivity>() <= 40);
-    assert!(size_of::<ColdTextStrings>() <= 160);
+    assert_eq!(size_of::<TwStyle>(), 8);
+    assert!(size_of::<IssStyle>() <= 16);
+    assert!(size_of::<StaticStyleSpec>() <= 192);
+    assert!(size_of::<OwnedStyleSpec>() <= 192);
 }

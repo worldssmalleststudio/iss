@@ -23,7 +23,7 @@ use iced::{mouse, Background, Border, Color, Element, Event, Length, Padding, Po
 
 use iss_core::{
     AlignContent, AlignItems, Display, FeatureFlags, FlexDirection, FlexWrap, GridAutoFlow,
-    GridTrack, InlineStr, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, NodeAttr,
+    GridTrack, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, NodeAttr,
     NodeStateFlags, PointerEvents, Position, ResolvedCorners, StyleRef, Visibility,
 };
 
@@ -449,12 +449,12 @@ pub fn paint_surface<R: iced::advanced::Renderer>(
         Some(Color::TRANSPARENT)
     };
 
-    let outline = style.resolved_outline().map(|(ow, _ost, _ocol, ooff)| {
+    let outline = style.resolved_outline().map(|o| {
         let opt_col = match style.outline_color() {
             Some(iss_core::OutlineColor::Color(c)) => Some(crate::to_iced_color(c)),
             Some(iss_core::OutlineColor::Current | iss_core::OutlineColor::Inherit) | None => None,
         };
-        (ow, opt_col, ooff)
+        (o.width_px, opt_col, o.offset_px)
     });
 
     let params = SurfaceQuadParams {
@@ -556,10 +556,10 @@ impl<'c> ResolvedSurface<'c> {
     }
 
     #[inline]
-    fn container_name(&self) -> Option<InlineStr<24>> {
+    fn container_name(&self) -> Option<&str> {
         match self {
             Self::Static(_) => None,
-            Self::Cached(c) => c.container_name,
+            Self::Cached(c) => c.container_name.as_deref(),
         }
     }
 
@@ -588,7 +588,7 @@ impl<'c> ResolvedSurface<'c> {
     }
 
     #[inline]
-    fn desc_entries(&self) -> &[iss_core::InheritedDecl] {
+    fn desc_entries(&self) -> &[crate::selector_ctx::OwnedRule] {
         match self {
             Self::Static(_) => &[],
             Self::Cached(c) => &c.desc_entries,
@@ -596,7 +596,7 @@ impl<'c> ResolvedSurface<'c> {
     }
 
     #[inline]
-    fn direct_entries(&self) -> &[iss_core::InheritedDecl] {
+    fn direct_entries(&self) -> &[crate::selector_ctx::OwnedRule] {
         match self {
             Self::Static(_) => &[],
             Self::Cached(c) => &c.direct_entries,
@@ -679,7 +679,7 @@ where
         let resolve_alignment_from_effective = !content_is_layout_delegate
             && (align_x_override, align_y_override)
                 == resolve_box_alignment(&base_style.as_style_ref(), false);
-        let markers = *base_style.selector_markers();
+        let markers = base_style.selector_markers();
         let has_has_selector = base_style.has_has_selector();
         let needs_desc_states =
             has_has_selector || style_has_focus_within(&base_style) || markers.has_any_group();
@@ -738,7 +738,7 @@ where
                     Some(dyn_state.forced_state.attrs().into())
                 };
                 let sel = IssSelectorTreeState::new(
-                    *dyn_state.base_style.selector_markers(),
+                    dyn_state.base_style.selector_markers(),
                     dyn_state.forced_state.flags(),
                     attrs,
                     dyn_state.is_empty,
@@ -832,7 +832,7 @@ where
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
-                    .map(InlineStr::<24>::from_str);
+                    .map(str::to_string);
                 let layout_override = if dyn_state.content_is_layout_delegate {
                     Some(DynamicLayoutOverride::from_style(&effective))
                 } else {
@@ -850,12 +850,14 @@ where
                     Vec::new()
                 };
                 if !desc_ops.is_empty() {
-                    iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
-                    iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                    let s = IssStyle::from_rules(desc_ops);
+                    desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                    direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 if !direct_ops.is_empty() {
-                    iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
-                    iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                    let s = IssStyle::from_rules(direct_ops);
+                    desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                    direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 let visual_hash = cfg.visual_hash(true, true, true);
                 let cached = Rc::new(CachedResolvedBox {
@@ -1243,7 +1245,7 @@ where
                     Some(dyn_state.forced_state.attrs().into())
                 };
                 if let Some(sel) = st.selector.as_deref_mut() {
-                    sel.markers = *dyn_state.base_style.selector_markers();
+                    sel.markers = dyn_state.base_style.selector_markers();
                     sel.forced_states = dyn_state.forced_state.flags();
                     sel.forced_attrs = attrs;
                     sel.is_empty = dyn_state.is_empty;
@@ -1253,7 +1255,7 @@ where
                 } else {
                     st.selector = Some(Box::new(
                         IssSelectorTreeState::new(
-                            *dyn_state.base_style.selector_markers(),
+                            dyn_state.base_style.selector_markers(),
                             dyn_state.forced_state.flags(),
                             attrs,
                             dyn_state.is_empty,
@@ -1358,7 +1360,7 @@ where
                 let cached = cached_rc.as_deref().expect("dynamic surface has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     cached.self_states,
                     cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
@@ -1370,10 +1372,7 @@ where
                 );
                 let cq = if cached.is_query_container {
                     let cq_w = compute_container_content_width(&cached.cfg, limits);
-                    ContainerQueryGuard::enter(
-                        cq_w,
-                        cached.container_name.as_ref().map(InlineStr::as_str),
-                    )
+                    ContainerQueryGuard::enter(cq_w, cached.container_name.as_deref())
                 } else {
                     ContainerQueryGuard::none()
                 };
@@ -1547,7 +1546,7 @@ where
                 }
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     resolved.self_states(),
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
@@ -1564,7 +1563,7 @@ where
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name().as_ref().map(InlineStr::as_str),
+                        resolved.container_name(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -1740,7 +1739,7 @@ where
                 let cached = cached_rc.as_deref().expect("dynamic surface has cached box");
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     cached.self_states,
                     cached.desc_states,
                     dyn_state.forced_state.attrs().to_vec(),
@@ -1758,7 +1757,7 @@ where
                         + cfg_ref.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        cached.container_name.as_ref().map(InlineStr::as_str),
+                        cached.container_name.as_deref(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -1878,7 +1877,7 @@ where
             SurfaceMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     resolved.self_states(),
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
@@ -1895,7 +1894,7 @@ where
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name().as_ref().map(InlineStr::as_str),
+                        resolved.container_name(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -2065,7 +2064,7 @@ where
             SurfaceMode::Dynamic(dyn_state) => {
                 let sref = dyn_state.base_style.as_style_ref();
                 let anc = AncestorScopeGuard::enter(
-                    *sref.selector_markers(),
+                    sref.selector_markers(),
                     resolved.self_states(),
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
@@ -2082,7 +2081,7 @@ where
                         + cfg.user_pad.right;
                     ContainerQueryGuard::enter(
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name().as_ref().map(InlineStr::as_str),
+                        resolved.container_name(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -2167,7 +2166,7 @@ where
                 }
                 let tx = cfg.pure_2d_translation(surface_bounds);
                 let sref = dyn_state.base_style.as_style_ref();
-                let markers = *sref.selector_markers();
+                let markers = sref.selector_markers();
                 let self_states = resolved.self_states();
                 let desc_states = resolved.desc_states();
                 let desc_attrs = resolved.desc_attrs().to_vec();
@@ -2182,7 +2181,7 @@ where
                         + cfg.user_pad.right;
                     Some((
                         (surface_bounds.width - insets).max(0.0),
-                        resolved.container_name(),
+                        resolved.container_name().map(str::to_string),
                     ))
                 } else {
                     None
@@ -2222,7 +2221,7 @@ where
                 let _g = match &scope {
                     OverlayScope::Ancestor(anc) => {
                         let ag = AncestorScopeGuard::enter(
-                            anc.markers,
+                            anc.markers.clone(),
                             anc.self_states,
                             anc.desc_states,
                             anc.self_attrs.clone(),
@@ -2233,10 +2232,7 @@ where
                             anc.theme_scope_raw,
                         );
                         let cq = match &anc.container_query {
-                            Some((w, name)) => ContainerQueryGuard::enter(
-                                *w,
-                                name.as_ref().map(InlineStr::as_str),
-                            ),
+                            Some((w, name)) => ContainerQueryGuard::enter(*w, name.as_deref()),
                             None => ContainerQueryGuard::none(),
                         };
                         (ag, cq)
@@ -2324,7 +2320,7 @@ where
     );
     if style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped() {
         let rtl_ctx = iss_core::EvalCtx {
-            direction: Some(iss_core::IssDirection::Rtl),
+            direction: iss_core::IssDirection::Rtl,
             ..iss_core::EvalCtx::default()
         };
         let rtl_style = iss_core::evaluate(style, &rtl_ctx);

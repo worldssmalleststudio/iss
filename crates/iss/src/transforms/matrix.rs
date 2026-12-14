@@ -3,7 +3,8 @@
 
 use iced::Rectangle;
 
-use iss_core::{BackfaceVisibility, BgCoord, ColdTransforms, TransformStyle};
+use iss_core::values::TransformOp;
+use iss_core::{BackfaceVisibility, ComputedEffects, TransformStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Mat4(pub [f32; 16]);
@@ -91,6 +92,50 @@ impl Mat4 {
             t, 1.0, 0.0, 0.0, //
             0.0, 0.0, 1.0, 0.0, //
             0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    #[inline]
+    pub fn rotate_3d(x: f32, y: f32, z: f32, deg: f32) -> Self {
+        if deg == 0.0 {
+            return Self::IDENTITY;
+        }
+        let len = (x * x + y * y + z * z).sqrt();
+        if len < 1e-6 {
+            return Self::IDENTITY;
+        }
+        let ux = x / len;
+        let uy = y / len;
+        let uz = z / len;
+        if (ux - 1.0).abs() < 1e-5 && uy.abs() < 1e-5 && uz.abs() < 1e-5 {
+            return Self::rotate_x(deg);
+        }
+        if ux.abs() < 1e-5 && (uy - 1.0).abs() < 1e-5 && uz.abs() < 1e-5 {
+            return Self::rotate_y(deg);
+        }
+        if ux.abs() < 1e-5 && uy.abs() < 1e-5 && (uz - 1.0).abs() < 1e-5 {
+            return Self::rotate_z(deg);
+        }
+        let r = deg.to_radians();
+        let (s, c) = r.sin_cos();
+        let omc = 1.0 - c;
+        Self([
+            c + ux * ux * omc,
+            ux * uy * omc - uz * s,
+            ux * uz * omc + uy * s,
+            0.0,
+            uy * ux * omc + uz * s,
+            c + uy * uy * omc,
+            uy * uz * omc - ux * s,
+            0.0,
+            uz * ux * omc - uy * s,
+            uz * uy * omc + ux * s,
+            c + uz * uz * omc,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
         ])
     }
 
@@ -320,322 +365,88 @@ pub(crate) fn current_perspective() -> Option<PerspectiveCtx> {
     })
 }
 
-#[inline]
-pub(crate) fn resolve_bg_coord(coord: BgCoord, size: f32) -> f32 {
-    match coord {
-        BgCoord::Px(px) => px,
-        BgCoord::Percent(pct) => size * (pct / 100.0),
-    }
-}
-
 /// Resolves the child perspective context established by a container's own `perspective-*`
 /// and `perspective-origin-*` properties.
 pub(crate) fn perspective_ctx_for_container(
-    tr: &ColdTransforms,
+    eff: &ComputedEffects,
     bounds: Rectangle,
 ) -> Option<PerspectiveCtx> {
-    let d = tr.perspective().filter(|&p| p > 0.0)?;
-    let ox = bounds.x
-        + resolve_bg_coord(
-            tr.perspective_origin_x().unwrap_or(BgCoord::Percent(50.0)),
-            bounds.width,
-        );
-    let oy = bounds.y
-        + resolve_bg_coord(
-            tr.perspective_origin_y().unwrap_or(BgCoord::Percent(50.0)),
-            bounds.height,
-        );
+    let d = eff.perspective_px.filter(|&p| p > 0.0)?;
+    let ox = bounds.x + eff.perspective_origin[0].resolve_px(bounds.width);
+    let oy = bounds.y + eff.perspective_origin[1].resolve_px(bounds.height);
     Some(PerspectiveCtx { ox, oy, d })
 }
 
-fn parse_css_angle(s: &str) -> Option<f32> {
-    let t = s.trim();
-    if let Some(v) = t.strip_suffix("deg") {
-        v.trim().parse::<f32>().ok()
-    } else if let Some(v) = t.strip_suffix("turn") {
-        v.trim().parse::<f32>().ok().map(|x| x * 360.0)
-    } else if let Some(v) = t.strip_suffix("rad") {
-        v.trim().parse::<f32>().ok().map(f32::to_degrees)
-    } else if let Some(v) = t.strip_suffix("grad") {
-        v.trim().parse::<f32>().ok().map(|x| x * 0.9)
-    } else if t == "0" {
-        Some(0.0)
-    } else {
-        None
-    }
-}
-
-fn parse_css_len(s: &str, ref_size: f32) -> Option<f32> {
-    let t = s.trim();
-    if t == "0" {
-        return Some(0.0);
-    }
-    if let Some(v) = t.strip_suffix("px") {
-        return v.trim().parse::<f32>().ok();
-    }
-    if let Some(v) = t.strip_suffix("rem") {
-        return v.trim().parse::<f32>().ok().map(|x| x * 16.0);
-    }
-    if let Some(v) = t.strip_suffix('%') {
-        return v.trim().parse::<f32>().ok().map(|p| ref_size * (p / 100.0));
-    }
-    t.parse::<f32>().ok()
-}
-
-/// Evaluates an arbitrary CSS `transform` function list left-to-right into a 4x4 matrix.
-fn parse_arbitrary_transform_matrix(raw: &str, bounds: Rectangle) -> Mat4 {
-    let mut mat = Mat4::IDENTITY;
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let name_start = i;
-        while i < bytes.len() && bytes[i] != b'(' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let name = raw[name_start..i].trim();
-        i += 1; // skip '('
-        let arg_start = i;
-        let mut depth = 1i32;
-        while i < bytes.len() && depth > 0 {
-            if bytes[i] == b'(' {
-                depth += 1;
-            } else if bytes[i] == b')' {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            i += 1;
-        }
-        let args_str = &raw[arg_start..i];
-        if i < bytes.len() && bytes[i] == b')' {
-            i += 1;
-        }
-        let mut args_buf = [""; 16];
-        let mut arg_len = 0usize;
-        for part in args_str.split(',') {
-            if arg_len < args_buf.len() {
-                args_buf[arg_len] = part.trim();
-                arg_len += 1;
-            }
-        }
-        let args = &args_buf[..arg_len];
-        let step = match name {
-            "translate" => {
-                let tx = args.first().and_then(|a| parse_css_len(a, bounds.width)).unwrap_or(0.0);
-                let ty = args.get(1).and_then(|a| parse_css_len(a, bounds.height)).unwrap_or(0.0);
-                Mat4::translate(tx, ty, 0.0)
-            }
-            "translateX" => {
-                let tx = args.first().and_then(|a| parse_css_len(a, bounds.width)).unwrap_or(0.0);
-                Mat4::translate(tx, 0.0, 0.0)
-            }
-            "translateY" => {
-                let ty = args.first().and_then(|a| parse_css_len(a, bounds.height)).unwrap_or(0.0);
-                Mat4::translate(0.0, ty, 0.0)
-            }
-            "translateZ" => {
-                let tz = args.first().and_then(|a| parse_css_len(a, 0.0)).unwrap_or(0.0);
-                Mat4::translate(0.0, 0.0, tz)
-            }
-            "translate3d" => {
-                let tx = args.first().and_then(|a| parse_css_len(a, bounds.width)).unwrap_or(0.0);
-                let ty = args.get(1).and_then(|a| parse_css_len(a, bounds.height)).unwrap_or(0.0);
-                let tz = args.get(2).and_then(|a| parse_css_len(a, 0.0)).unwrap_or(0.0);
-                Mat4::translate(tx, ty, tz)
-            }
-            "rotate" | "rotateZ" => {
-                let deg = args.first().and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                Mat4::rotate_z(deg)
-            }
-            "rotateX" => {
-                let deg = args.first().and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                Mat4::rotate_x(deg)
-            }
-            "rotateY" => {
-                let deg = args.first().and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                Mat4::rotate_y(deg)
-            }
-            "scale" => {
-                let sx = args.first().and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                let sy = args.get(1).and_then(|a| a.parse::<f32>().ok()).unwrap_or(sx);
-                Mat4::scale(sx, sy, 1.0)
-            }
-            "scaleX" => {
-                let sx = args.first().and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                Mat4::scale(sx, 1.0, 1.0)
-            }
-            "scaleY" => {
-                let sy = args.first().and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                Mat4::scale(1.0, sy, 1.0)
-            }
-            "scaleZ" => {
-                let sz = args.first().and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                Mat4::scale(1.0, 1.0, sz)
-            }
-            "scale3d" => {
-                let sx = args.first().and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                let sy = args.get(1).and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                let sz = args.get(2).and_then(|a| a.parse::<f32>().ok()).unwrap_or(1.0);
-                Mat4::scale(sx, sy, sz)
-            }
-            "skew" => {
-                let ax = args.first().and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                let ay = args.get(1).and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                Mat4::skew_x(ax).mul(Mat4::skew_y(ay))
-            }
-            "skewX" => {
-                let ax = args.first().and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                Mat4::skew_x(ax)
-            }
-            "skewY" => {
-                let ay = args.first().and_then(|a| parse_css_angle(a)).unwrap_or(0.0);
-                Mat4::skew_y(ay)
-            }
-            "perspective" => {
-                let d = args.first().and_then(|a| parse_css_len(a, 0.0)).unwrap_or(0.0);
-                Mat4::perspective(d)
-            }
-            "matrix" if args.len() == 6 => {
-                let mut v = [0.0f32; 6];
-                let mut ok = true;
-                for (slot, a) in v.iter_mut().zip(args.iter()) {
-                    if let Ok(x) = a.parse::<f32>() {
-                        *slot = x;
-                    } else {
-                        ok = false;
-                        break;
-                    }
-                }
-                if ok {
-                    Mat4([
-                        v[0], v[2], 0.0, v[4], //
-                        v[1], v[3], 0.0, v[5], //
-                        0.0, 0.0, 1.0, 0.0, //
-                        0.0, 0.0, 0.0, 1.0,
-                    ])
-                } else {
-                    Mat4::IDENTITY
-                }
-            }
-            "matrix3d" if args.len() == 16 => {
-                let mut v = [0.0f32; 16];
-                let mut ok = true;
-                for (slot, a) in v.iter_mut().zip(args.iter()) {
-                    if let Ok(x) = a.parse::<f32>() {
-                        *slot = x;
-                    } else {
-                        ok = false;
-                        break;
-                    }
-                }
-                if ok {
-                    // CSS matrix3d is column-major -> transpose to row-major
-                    Mat4([
-                        v[0], v[4], v[8], v[12], //
-                        v[1], v[5], v[9], v[13], //
-                        v[2], v[6], v[10], v[14], //
-                        v[3], v[7], v[11], v[15],
-                    ])
-                } else {
-                    Mat4::IDENTITY
-                }
-            }
-            _ => Mat4::IDENTITY,
-        };
-        mat = mat.mul(step);
-    }
-    mat
-}
-
 /// Composes the exact CSS Transforms Level 2 screen-space 4x4 matrix for an element:
-/// `M_parent_perspective * T(origin) * translate * rotate * scale * transform * T(-origin)`,
+/// `M_parent_perspective * T(origin) * ops * T(-origin)`,
 /// returning `(full_matrix, pre_perspective_linear_det3)`.
 pub(crate) fn compose_screen_matrix(
-    tr: &ColdTransforms,
-    arbitrary_raw: Option<&str>,
+    eff: &ComputedEffects,
     bounds: Rectangle,
     parent_persp: Option<PerspectiveCtx>,
 ) -> (Mat4, f32) {
-    let ox = bounds.x
-        + resolve_bg_coord(tr.origin_x().unwrap_or(BgCoord::Percent(50.0)), bounds.width);
-    let oy = bounds.y
-        + resolve_bg_coord(tr.origin_y().unwrap_or(BgCoord::Percent(50.0)), bounds.height);
-    let oz = tr.origin_z().unwrap_or(0.0);
+    let ox = bounds.x + eff.transform_origin[0].resolve_px(bounds.width);
+    let oy = bounds.y + eff.transform_origin[1].resolve_px(bounds.height);
+    let oz = eff.transform_origin[2].resolve_px(0.0);
 
     let mut m = Mat4::translate(ox, oy, oz);
-
-    // 1. Independent `translate`
-    let tx = tr
-        .translate_x()
-        .map_or(0.0, |c| resolve_bg_coord(c, bounds.width));
-    let ty = tr
-        .translate_y()
-        .map_or(0.0, |c| resolve_bg_coord(c, bounds.height));
-    let tz = tr.translate_z().unwrap_or(0.0);
-    if tx != 0.0 || ty != 0.0 || tz != 0.0 {
-        m = m.mul(Mat4::translate(tx, ty, tz));
-    }
-
-    // 2. Independent `rotate`
-    if let Some(deg) = tr.rotate() {
-        if deg != 0.0 {
-            m = m.mul(Mat4::rotate_z(deg));
-        }
-    }
-
-    // 3. Independent `scale`
-    let sx = tr.scale_x().unwrap_or(1.0);
-    let sy = tr.scale_y().unwrap_or(1.0);
-    let sz = tr.scale_z().unwrap_or(1.0);
-    if (sx - 1.0).abs() > 1e-5 || (sy - 1.0).abs() > 1e-5 || (sz - 1.0).abs() > 1e-5 {
-        m = m.mul(Mat4::scale(sx, sy, sz));
-    }
-
-    // 4. `transform` property (left-to-right: rotateX -> rotateY -> rotateZ -> skewX -> skewY, or arbitrary)
-    if !tr.transform_none() {
-        if let Some(raw) = arbitrary_raw {
-            m = m.mul(parse_arbitrary_transform_matrix(raw, bounds));
-        } else {
-            if let Some(rx) = tr.rotate_x() {
-                if rx != 0.0 {
-                    m = m.mul(Mat4::rotate_x(rx));
+    for op in eff.transforms.as_slice() {
+        let step = match *op {
+            TransformOp::Translate3d(tx, ty, tz) => {
+                if tx == 0.0 && ty == 0.0 && tz == 0.0 {
+                    continue;
                 }
+                Mat4::translate(tx, ty, tz)
             }
-            if let Some(ry) = tr.rotate_y() {
-                if ry != 0.0 {
-                    m = m.mul(Mat4::rotate_y(ry));
+            TransformOp::TranslatePct(px, py) => {
+                let tx = bounds.width * (px * 0.01);
+                let ty = bounds.height * (py * 0.01);
+                if tx == 0.0 && ty == 0.0 {
+                    continue;
                 }
+                Mat4::translate(tx, ty, 0.0)
             }
-            if let Some(rz) = tr.rotate_z() {
-                if rz != 0.0 {
-                    m = m.mul(Mat4::rotate_z(rz));
+            TransformOp::Scale3d(sx, sy, sz) => {
+                if (sx - 1.0).abs() <= 1e-5
+                    && (sy - 1.0).abs() <= 1e-5
+                    && (sz - 1.0).abs() <= 1e-5
+                {
+                    continue;
                 }
+                Mat4::scale(sx, sy, sz)
             }
-            if let Some(kx) = tr.skew_x() {
+            TransformOp::Rotate3d(x, y, z, deg) => {
+                if deg == 0.0 {
+                    continue;
+                }
+                Mat4::rotate_3d(x, y, z, deg)
+            }
+            TransformOp::Skew(kx, ky) => {
+                let mut sm = Mat4::IDENTITY;
                 if kx != 0.0 {
-                    m = m.mul(Mat4::skew_x(kx));
+                    sm = sm.mul(Mat4::skew_x(kx));
                 }
-            }
-            if let Some(ky) = tr.skew_y() {
                 if ky != 0.0 {
-                    m = m.mul(Mat4::skew_y(ky));
+                    sm = sm.mul(Mat4::skew_y(ky));
                 }
+                sm
             }
-        }
+            TransformOp::Perspective(d) => Mat4::perspective(d),
+            TransformOp::Matrix3d(v) => Mat4([
+                v[0], v[4], v[8], v[12], //
+                v[1], v[5], v[9], v[13], //
+                v[2], v[6], v[10], v[14], //
+                v[3], v[7], v[11], v[15],
+            ]),
+        };
+        m = m.mul(step);
     }
 
-    // 5. Reverse origin shift (pre-perspective local 4x4 matrix)
+    // Reverse origin shift (pre-perspective local 4x4 matrix)
     m = m.mul(Mat4::translate(-ox, -oy, -oz));
     let local_det3 = m.linear_det3();
 
-    // 6. Apply parent `perspective` around parent's `perspective-origin`
+    // Apply parent `perspective` around parent's `perspective-origin`
     let full = if let Some(p) = parent_persp {
         let p_mat = Mat4::translate(p.ox, p.oy, 0.0)
             .mul(Mat4::perspective(p.d))
@@ -647,19 +458,18 @@ pub(crate) fn compose_screen_matrix(
     (full, local_det3)
 }
 
-/// Returns `Some(Vector::new(dx, dy))` when `tr` (+ optional arbitrary transform string) resolves
+/// Returns `Some(Vector::new(dx, dy))` when `eff` resolves
 /// to a non-zero pure 2D translation (no rotation, scale, skew, or perspective).
 #[inline]
 pub(crate) fn pure_2d_translation(
-    tr: &ColdTransforms,
-    arbitrary_raw: Option<&str>,
+    eff: &ComputedEffects,
     bounds: Rectangle,
 ) -> Option<iced::Vector> {
-    if !tr.has_active_transform() {
+    if eff.transforms.is_empty() {
         return None;
     }
     let parent_persp = current_perspective();
-    let (m, _) = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
+    let (m, _) = compose_screen_matrix(eff, bounds, parent_persp);
     let (dx, dy) = m.planar_homography().pure_translation()?;
     if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
         None
@@ -669,23 +479,18 @@ pub(crate) fn pure_2d_translation(
 }
 
 /// Computes the child perspective context to push on `PERSPECTIVE_STACK` for a box with
-/// optional `tr` at `eff_bounds`:
-/// - `Some(Some(ctx))` when the box establishes its own `perspective-*` or preserves parent
-///   perspective via `transform-3d` across an active transform.
-/// - `Some(None)` when the box has an active transform without `transform-3d` (CSS `transform-flat`
-///   flattens ancestor perspective for descendants).
-/// - `None` when the stack does not need to change.
+/// optional `eff` at `eff_bounds`.
 #[inline]
 pub(crate) fn child_perspective_update(
-    tr: Option<&ColdTransforms>,
+    eff: Option<&ComputedEffects>,
     eff_bounds: Rectangle,
 ) -> Option<Option<PerspectiveCtx>> {
-    let tr = tr?;
-    if let Some(own) = perspective_ctx_for_container(tr, eff_bounds) {
+    let eff = eff?;
+    if let Some(own) = perspective_ctx_for_container(eff, eff_bounds) {
         return Some(Some(own));
     }
-    if tr.has_active_transform() {
-        if tr.transform_style() == Some(TransformStyle::Preserve3d) {
+    if !eff.transforms.is_empty() {
+        if eff.transform_style == TransformStyle::Preserve3d {
             return Some(current_perspective());
         }
         return Some(None);
@@ -696,23 +501,15 @@ pub(crate) fn child_perspective_update(
 /// Inverse-maps `(cursor, viewport)` through this box's active 2D/3D transform (including
 /// ancestor perspective and `backface-hidden` culling) and CSS `zoom` into child unzoomed
 /// layout space.
-///
-/// Fast paths:
-/// - No active transform and no active zoom: returns `(cursor, *viewport)` in O(1).
-/// - Pure 2D translation without zoom: shifts cursor and viewport by `-(dx, dy)`.
-/// - General 2D/3D transform (`rotate`, `scale`, `skew`, `perspective`) and/or `zoom`:
-///   rejects screen clicks outside `*viewport`, inverse-projects through `H_inv` and `1 / zoom`,
-///   and computes the corresponding inverse-mapped viewport AABB for child hit-testing.
 pub(crate) fn inverse_map_cursor_and_viewport(
     cursor: iced::mouse::Cursor,
     viewport: &Rectangle,
-    tr: Option<&ColdTransforms>,
-    arbitrary_raw: Option<&str>,
+    eff: Option<&ComputedEffects>,
     zoom: Option<f32>,
     unzoomed_bounds: Rectangle,
 ) -> (iced::mouse::Cursor, Rectangle) {
     let active_zoom = zoom.filter(|&z| (z - 1.0).abs() > 1e-4);
-    let has_tx = tr.is_some_and(ColdTransforms::has_active_transform);
+    let has_tx = eff.is_some_and(|e| !e.transforms.is_empty());
     if !has_tx && active_zoom.is_none() {
         return (cursor, *viewport);
     }
@@ -737,12 +534,12 @@ pub(crate) fn inverse_map_cursor_and_viewport(
     };
 
     let h_inv_opt = if has_tx {
-        let tr_ref = tr.expect("checked");
+        let eff_ref = eff.expect("checked");
         let parent_persp = current_perspective();
-        let (m, local_det3) = compose_screen_matrix(tr_ref, arbitrary_raw, eff_bounds, parent_persp);
+        let (m, local_det3) = compose_screen_matrix(eff_ref, eff_bounds, parent_persp);
         let h = m.planar_homography();
 
-        if tr_ref.backface_visibility() == Some(BackfaceVisibility::Hidden)
+        if eff_ref.backface_visibility == BackfaceVisibility::Hidden
             && h.is_backface_at(
                 eff_bounds.x + eff_bounds.width * 0.5,
                 eff_bounds.y + eff_bounds.height * 0.5,

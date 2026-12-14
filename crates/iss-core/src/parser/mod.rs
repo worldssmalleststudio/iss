@@ -1,7 +1,7 @@
 //! Strict Tailwind CSS v4 utility class parser emitting canonical [`OwnedStyleSpec`] directly
 //! over the single [`crate::schema::define_css_properties!`] schema.
 //!
-//! Zero `StyleOp`, zero `TextStrSlot`, zero `TextStrChunk`/`BgImageStrChunk`, zero `InlineStr`.
+//! Zero raw-string pass-through slots; every utility parses into a typed [`PropValue`].
 //! Also supports strictly opt-in **ISS Desktop Extensions** (`glass-sheet-dark/light`,
 //! `glass-sidebar`, `glass-pane-dark/light`, `glass-card-dark/light`, `glass-input-dark/light`)
 //! calibrated for `wgpu` linear-sRGB compositing.
@@ -65,7 +65,7 @@ use selectors::ParsedExtendedVariant;
 use spec_ast::*;
 
 /// Canonical parser sink emitting typed [`PropValue<OwnedStorage>`] and [`TokenRule<OwnedStorage>`]
-/// declarations directly (zero `StyleOp`, zero `TextStrSlot`, zero `InlineStr`).
+/// declarations directly into typed [`PropValue`] entries.
 pub(crate) trait StyleSink {
     fn push_prop(&mut self, value: PropValue<OwnedStorage>, dir: DirMask, order: PropertyOrder);
 
@@ -640,52 +640,62 @@ pub(crate) trait StyleSink {
         }));
     }
     #[inline]
+    fn push_bg_slot_order(&mut self, slots: BgGradientSlots<OwnedStorage>, order: PropertyOrder) {
+        self.push_base_order(
+            PropValue::BackgroundImage(BgImageDecl::Slots {
+                slots: Arc::new(slots),
+                resets_prior: false,
+            }),
+            order,
+        );
+    }
+    #[inline]
     fn set_bg_attachment(&mut self, a: BgAttachment) {
         let mut s = BgGradientSlots::empty();
         s.attachment = Some(a);
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_clip(&mut self, c: BgClip) {
         let mut s = BgGradientSlots::empty();
         s.clip = Some(c);
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_origin(&mut self, o: BgOrigin) {
         let mut s = BgGradientSlots::empty();
         s.origin = Some(o);
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_position_preset(&mut self, p: BgPositionPreset) {
         let mut s = BgGradientSlots::empty();
         s.position = Some(bg_pos_preset_to_lengths(p));
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_POSITION);
     }
     #[inline]
     fn set_bg_position_coords(&mut self, x: BgCoord, y: BgCoord) {
         let mut s = BgGradientSlots::empty();
         s.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_POSITION);
     }
     #[inline]
     fn set_bg_repeat(&mut self, r: BgRepeat) {
         let mut s = BgGradientSlots::empty();
         s.repeat = Some(r);
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_size_preset(&mut self, p: BgSizePreset) {
         let mut s = BgGradientSlots::empty();
         s.size = Some(bg_size_preset_to_bg_size(p));
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_SIZE);
     }
     #[inline]
     fn set_bg_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
         let mut s = BgGradientSlots::empty();
         s.size = Some(bg_size_dims_to_bg_size(w, h));
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_SIZE);
     }
     #[inline]
     fn set_bg_image_none(&mut self) {
@@ -853,7 +863,7 @@ pub(crate) trait StyleSink {
     fn set_bg_blend_mode(&mut self, m: BgBlendMode) {
         let mut s = BgGradientSlots::empty();
         s.blend = Some(m);
-        self.push_bg_slot(s);
+        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_image_decl(&mut self, decl: BgImageDecl<OwnedStorage>) {
@@ -1022,17 +1032,24 @@ pub(crate) trait StyleSink {
             2 => PropertyOrder::RADIUS_SIDE,
             _ => PropertyOrder::RADIUS_CORNER,
         };
+        let to_len = |v: f32| {
+            if v < 0.0 {
+                LengthExpr::Percent(-v)
+            } else {
+                LengthExpr::Px(v)
+            }
+        };
         if let Some(v) = corners[0] {
-            self.push_base_order(PropValue::BorderTopLeftRadius(LengthExpr::Px(v)), order);
+            self.push_base_order(PropValue::BorderTopLeftRadius(to_len(v)), order);
         }
         if let Some(v) = corners[1] {
-            self.push_base_order(PropValue::BorderTopRightRadius(LengthExpr::Px(v)), order);
+            self.push_base_order(PropValue::BorderTopRightRadius(to_len(v)), order);
         }
         if let Some(v) = corners[2] {
-            self.push_base_order(PropValue::BorderBottomRightRadius(LengthExpr::Px(v)), order);
+            self.push_base_order(PropValue::BorderBottomRightRadius(to_len(v)), order);
         }
         if let Some(v) = corners[3] {
-            self.push_base_order(PropValue::BorderBottomLeftRadius(LengthExpr::Px(v)), order);
+            self.push_base_order(PropValue::BorderBottomLeftRadius(to_len(v)), order);
         }
     }
     #[inline]
@@ -1044,21 +1061,28 @@ pub(crate) trait StyleSink {
             2 => PropertyOrder::RADIUS_SIDE,
             _ => PropertyOrder::RADIUS_CORNER,
         };
+        let to_len = |v: f32| {
+            if v < 0.0 {
+                LengthExpr::Percent(-v)
+            } else {
+                LengthExpr::Px(v)
+            }
+        };
         if let Some(v) = corners[0] {
-            self.push_prop(PropValue::BorderTopLeftRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
-            self.push_prop(PropValue::BorderTopRightRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
+            self.push_prop(PropValue::BorderTopLeftRadius(to_len(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderTopRightRadius(to_len(v)), DirMask::Rtl, order);
         }
         if let Some(v) = corners[1] {
-            self.push_prop(PropValue::BorderTopRightRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
-            self.push_prop(PropValue::BorderTopLeftRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
+            self.push_prop(PropValue::BorderTopRightRadius(to_len(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderTopLeftRadius(to_len(v)), DirMask::Rtl, order);
         }
         if let Some(v) = corners[2] {
-            self.push_prop(PropValue::BorderBottomRightRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
-            self.push_prop(PropValue::BorderBottomLeftRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
+            self.push_prop(PropValue::BorderBottomRightRadius(to_len(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderBottomLeftRadius(to_len(v)), DirMask::Rtl, order);
         }
         if let Some(v) = corners[3] {
-            self.push_prop(PropValue::BorderBottomLeftRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
-            self.push_prop(PropValue::BorderBottomRightRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
+            self.push_prop(PropValue::BorderBottomLeftRadius(to_len(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderBottomRightRadius(to_len(v)), DirMask::Rtl, order);
         }
     }
     #[inline]
@@ -1160,11 +1184,21 @@ pub(crate) trait StyleSink {
         self.push_base_order(PropValue::FontSize(LengthExpr::Px(sz)), PropertyOrder::FONT_SIZE);
         if let Some(lh_px) = paired_lh {
             // Paired line-height uses FONT_SIZE order so explicit `leading-*` (LINE_HEIGHT) wins.
-            self.push_base_order(
-                PropValue::LineHeight(crate::values::LineHeightExpr::Length(LengthExpr::Px(lh_px))),
-                PropertyOrder::FONT_SIZE,
-            );
+            let expr = if lh_px < 0.0 {
+                crate::values::LineHeightExpr::Relative(-lh_px)
+            } else {
+                crate::values::LineHeightExpr::Length(LengthExpr::Px(lh_px))
+            };
+            self.push_base_order(PropValue::LineHeight(expr), PropertyOrder::FONT_SIZE);
         }
+    }
+    #[inline]
+    fn set_font_size_with_lh(&mut self, sz: f32, lh: LineHeight) {
+        self.push_base_order(PropValue::FontSize(LengthExpr::Px(sz)), PropertyOrder::FONT_SIZE);
+        self.push_base_order(
+            PropValue::LineHeight(line_height_to_expr(lh)),
+            PropertyOrder::FONT_SIZE,
+        );
     }
     #[inline]
     fn set_line_height(&mut self, lh: LineHeight) {
@@ -1492,10 +1526,7 @@ pub(crate) trait StyleSink {
     #[inline]
     fn set_mask_type(&mut self, t: MaskType) {
         let mut s = MaskGradientSlots::empty();
-        s.mode = Some(match t {
-            MaskType::Alpha => MaskMode::Alpha,
-            MaskType::Luminance => MaskMode::Luminance,
-        });
+        s.mask_type = Some(t);
         self.push_mask_slot(s);
     }
     #[inline]
@@ -1608,6 +1639,18 @@ pub(crate) trait StyleSink {
             );
             return;
         }
+        if (mask & (1 << 5)) != 0 {
+            s.implicit_kind = Some(GradientKind::Radial {
+                shape: RadialShape::Ellipse,
+                size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
+                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+            });
+        } else if (mask & (1 << 6)) != 0 {
+            s.implicit_kind = Some(GradientKind::Conic {
+                from_angle_deg: 0.0,
+                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+            });
+        }
         let stop = GradientStopSpec {
             color: ColorExpr::Solid(color),
             position: None,
@@ -1656,6 +1699,18 @@ pub(crate) trait StyleSink {
                 PropertyOrder::MASK_STOP_AXIS,
             );
             return;
+        }
+        if (mask & (1 << 5)) != 0 {
+            s.implicit_kind = Some(GradientKind::Radial {
+                shape: RadialShape::Ellipse,
+                size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
+                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+            });
+        } else if (mask & (1 << 6)) != 0 {
+            s.implicit_kind = Some(GradientKind::Conic {
+                from_angle_deg: 0.0,
+                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+            });
         }
         if is_to {
             s.to_pos = Some(pos);
@@ -1930,8 +1985,7 @@ pub fn parse_classes_spec_with_theme(
 
 /// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`crate::IssStyle`].
 pub fn parse_classes(input: &str) -> Result<crate::style::IssStyle, ParseError> {
-    let spec = parse_classes_spec(input)?;
-    Ok(crate::style::spec_bridge::spec_to_legacy_iss_style(&spec))
+    parse_classes_spec(input).map(crate::style::StyleSpec::from)
 }
 
 /// Parses Tailwind CSS v4 utility classes with custom `@theme` tokens into an [`crate::IssStyle`].
@@ -1939,8 +1993,7 @@ pub fn parse_classes_with_theme(
     input: &str,
     theme: &crate::theme::IssTheme,
 ) -> Result<crate::style::IssStyle, ParseError> {
-    let spec = parse_classes_spec_with_theme(input, theme)?;
-    Ok(crate::style::spec_bridge::spec_to_legacy_iss_style(&spec))
+    parse_classes_spec_with_theme(input, theme).map(crate::style::StyleSpec::from)
 }
 
 fn intersect_dir(outer: DirMask, inner: DirMask) -> Option<DirMask> {
@@ -2019,10 +2072,18 @@ fn parse_classes_spec_inner(
             }
         }
 
-        if predicate.is_base() && util == "@container" {
-            markers.container_type = ContainerType::InlineSize;
-        } else if predicate.is_base() && util == "@container-normal" {
-            markers.container_type = ContainerType::Normal;
+        if util == "@container" {
+            collector.push_base(PropValue::ContainerName(ContainerNameSpec(None)));
+            if predicate.is_base() {
+                markers.container_type = ContainerType::InlineSize;
+                markers.container_name = None;
+            }
+        } else if util == "@container-normal" {
+            collector.push_base(PropValue::ContainerName(ContainerNameSpec(None)));
+            if predicate.is_base() {
+                markers.container_type = ContainerType::Normal;
+                markers.container_name = None;
+            }
         }
 
         for (value, prop_dir, order) in collector.props.drain(..) {
@@ -2197,18 +2258,10 @@ fn parse_token_header(
                         other => chain.push(SelectorAtom::Media(other)),
                     },
                     ParsedExtendedVariant::Atom(atom) => {
-                        let band = match &atom {
-                            SelectorAtom::Pseudo(_)
-                            | SelectorAtom::DirectChild
-                            | SelectorAtom::AllDescendants => 1,
-                            SelectorAtom::SelfState(SimpleState::FocusWithin) => {
-                                pred.state_subrank = pred.state_subrank.max(1);
-                                3
-                            }
-                            _ => 2,
-                        };
-                        pred.state_band = pred.state_band.max(band);
-                        pred.specificity = pred.specificity.saturating_add(1);
+                        let tmp = Predicate::base().with_atom(atom.clone());
+                        pred.specificity = pred.specificity.saturating_add(tmp.specificity);
+                        pred.state_band = pred.state_band.max(tmp.state_band);
+                        pred.state_subrank = pred.state_subrank.max(tmp.state_subrank);
                         chain.push(atom);
                     }
                 }

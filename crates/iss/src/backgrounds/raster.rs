@@ -1,26 +1,34 @@
 //! Software RGBA gradient rasterizer (linear, radial, conic, repeating, N-stop, and rounded clip).
 
 use iced::Color;
-use iss_core::values::ConcreteGradient;
-use iss_core::{BgBlendMode, BgCoord, BgRepeat, BgSize, BgSizeDim, ColdBackground, ResolvedCorners};
+use iss_core::values::{ComputedBgLayer, ConcreteGradient, ResolvedLength};
+use iss_core::{BgBlendMode, BgRepeat, BgSize, BgSizeDim, ResolvedCorners};
 
 use crate::effects::rounded_rect_sdf;
 use super::color_interp::{eval_concrete_gradient_stops, eval_concrete_gradient_t};
+
+#[inline]
+fn resolve_pos_offset(len: &ResolvedLength, container: f32, tile: f32) -> f32 {
+    match len {
+        ResolvedLength::Percent(p) => (container - tile) * (*p * 0.01),
+        other => other.resolve_px(container - tile),
+    }
+}
 
 /// Computes `(tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat)` for a tiled background
 /// layer inside `clip_rect` with origin offset `(origin_off_x, origin_off_y)` and origin size
 /// `(origin_w, origin_h)`.
 #[inline]
 pub(super) fn resolve_tile_layout(
-    cold_bg: Option<&ColdBackground>,
+    layer: &ComputedBgLayer,
     origin_off_x: f32,
     origin_off_y: f32,
     origin_w: f32,
     origin_h: f32,
 ) -> (f32, f32, f32, f32, f32, f32, BgRepeat) {
-    let (raw_tw, raw_th) = match cold_bg.and_then(ColdBackground::size) {
-        None | Some(BgSize::Auto | BgSize::Cover | BgSize::Contain) => (origin_w, origin_h),
-        Some(BgSize::Custom(dx, dy)) => {
+    let (raw_tw, raw_th) = match layer.size {
+        BgSize::Auto | BgSize::Cover | BgSize::Contain => (origin_w, origin_h),
+        BgSize::Custom(dx, dy) => {
             let tw = match dx {
                 BgSizeDim::Auto => origin_w,
                 BgSizeDim::Px(px) => px,
@@ -34,7 +42,7 @@ pub(super) fn resolve_tile_layout(
             (tw.max(1.0), th.max(1.0))
         }
     };
-    let repeat = cold_bg.and_then(|b| b.repeat).unwrap_or(BgRepeat::Repeat);
+    let repeat = layer.repeat;
     let (tw, th, gap_x, gap_y) = match repeat {
         BgRepeat::Round => {
             let nx = (origin_w / raw_tw).round().max(1.0);
@@ -61,18 +69,12 @@ pub(super) fn resolve_tile_layout(
     let pos_x = if repeat == BgRepeat::Space && (origin_w / tw).floor() >= 2.0 {
         0.0
     } else {
-        cold_bg
-            .and_then(ColdBackground::position_x)
-            .unwrap_or(BgCoord::Percent(0.0))
-            .resolve_position(origin_w, tw)
+        resolve_pos_offset(&layer.position.0, origin_w, tw)
     };
     let pos_y = if repeat == BgRepeat::Space && (origin_h / th).floor() >= 2.0 {
         0.0
     } else {
-        cold_bg
-            .and_then(ColdBackground::position_y)
-            .unwrap_or(BgCoord::Percent(0.0))
-            .resolve_position(origin_h, th)
+        resolve_pos_offset(&layer.position.1, origin_h, th)
     };
     (
         tw,

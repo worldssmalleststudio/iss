@@ -20,7 +20,7 @@ use iss_core::{
     ContentValue, IssStyle, ListStylePosition, ListStyleType, NodeStateFlags, PseudoElement,
 };
 
-use crate::backgrounds::{load_url_image_cached, CachedUrlImage};
+use crate::backgrounds::CachedUrlImage;
 use crate::to_iced_color;
 use super::resolve_iced_font;
 use super::wrap::measure_str_plain;
@@ -32,7 +32,7 @@ pub struct IssList<'a, Message, Theme, Renderer> {
     items: Vec<Element<'a, Message, Theme, Renderer>>,
     list_type: ListStyleType,
     custom_marker: String,
-    list_image_url: Option<String>,
+    list_image_source: Option<iss_core::values::ResolvedImageSource>,
     position: ListStylePosition,
     font: Font,
     font_size: f32,
@@ -50,7 +50,7 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
         items: Vec<Element<'a, Message, Theme, Renderer>>,
         list_type: ListStyleType,
         custom_marker: String,
-        list_image_url: Option<String>,
+        list_image_source: Option<iss_core::values::ResolvedImageSource>,
         position: ListStylePosition,
         font: Font,
         font_size: f32,
@@ -65,7 +65,7 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
             items,
             list_type,
             custom_marker,
-            list_image_url,
+            list_image_source,
             position,
             font,
             font_size,
@@ -97,7 +97,7 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
                 let mut eval_ctx =
                     iss_core::EvalCtx::from_selector_ctx(&ctx).with_pseudo(PseudoElement::Marker);
                 if !themes.is_empty() {
-                    eval_ctx.themes = Some(themes);
+                    eval_ctx.themes = themes;
                 }
                 iss_core::evaluate_pseudo(&src.as_style_ref(), &eval_ctx)
             });
@@ -248,9 +248,9 @@ where
         list_state.markers.clear();
         list_state.markers.reserve(self.items.len());
         list_state.marker_image = self
-            .list_image_url
-            .as_deref()
-            .and_then(load_url_image_cached);
+            .list_image_source
+            .as_ref()
+            .and_then(crate::backgrounds::load_resolved_image_cached);
         list_state.marker_image_size = if let Some(ref img) = list_state.marker_image {
             let side = (eff_font_size * 0.85).clamp(6.0, self.line_height.max(6.0)).round();
             let iw = (img.width as f32).max(1.0);

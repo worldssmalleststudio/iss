@@ -138,7 +138,7 @@ where
             let mut eval_ctx =
                 iss_core::EvalCtx::from_selector_ctx(&mctx).with_pseudo(PseudoElement::Marker);
             if !themes.is_empty() {
-                eval_ctx.themes = Some(themes);
+                eval_ctx.themes = themes;
             }
             iss_core::evaluate_pseudo(&style, &eval_ctx)
         });
@@ -173,12 +173,10 @@ where
     } else {
         Length::Shrink
     };
-    let list_image_url = match style.list_style_image() {
-        Some(iss_core::ListStyleImage::Custom) => style
-            .list_style_image_custom()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned),
-        _ => None,
+    let list_image_source = if style.prop_mask().contains(iss_core::schema::PropId::ListStyleImage) {
+        style.compute_default().text.env.list_style_image.clone()
+    } else {
+        None
     };
     let marker_style_src = if style.has_pseudo_element(PseudoElement::Marker)
         && (style.has_unresolved_dark()
@@ -194,7 +192,7 @@ where
         items_vec,
         list_type,
         custom_marker,
-        list_image_url,
+        list_image_source,
         position,
         marker_font,
         marker_font_size,
@@ -256,10 +254,10 @@ where
         || style.inset_ring_width().is_some()
         || style.outline_width().is_some()
         || style.outline_style().is_some()
-        || style.cold_transforms().is_some()
-        || style.cold_filters().is_some()
-        || style.cold_effects().is_some()
-        || style.cold_bg().is_some()
+        || style.features().contains(FeatureFlags::HAS_TRANSFORMS)
+        || style.features().contains(FeatureFlags::HAS_FILTERS)
+        || style.features().contains(FeatureFlags::HAS_EFFECTS)
+        || style.features().contains(FeatureFlags::HAS_BG_EFFECTS)
         || style.features().contains(FeatureFlags::HAS_INTERACTIVITY);
     if needs_box {
         wrap_in_styled_container(txt, &style, None, None, false, false)
@@ -340,7 +338,7 @@ impl ControlVisuals {
             Self::from_style(&resolved.as_style_ref())
         } else {
             let mut eval_ctx = iss_core::EvalCtx::from_selector_ctx(ctx);
-            eval_ctx.active_states = Some(combined.to_variant_key());
+            eval_ctx.active_states = combined.to_variant_key();
             let resolved = iss_core::style::evaluate(style, &eval_ctx);
             Self::from_style(&resolved.as_style_ref())
         }
@@ -854,28 +852,7 @@ pub(crate) struct IssRtlPadInner<'a, Message, Theme, Renderer> {
 /// can change dynamically at `layout()` time.
 #[inline]
 pub(crate) fn style_has_dynamic_padding(style: &StyleRef<'_>) -> bool {
-    let themes = style.theme_vars();
-    style.decls().iter().any(|d| {
-        if d.theme_idx != 0 {
-            return themes.get((d.theme_idx - 1) as usize).is_some_and(|p| {
-                matches!(
-                    p.target,
-                    iss_core::ThemeVarTarget::Pad
-                        | iss_core::ThemeVarTarget::PadLogical
-                        | iss_core::ThemeVarTarget::BorderWidth
-                        | iss_core::ThemeVarTarget::BorderWidthLogical
-                )
-            });
-        }
-        !d.is_base()
-            && matches!(
-                d.op,
-                StyleOp::Pad { .. }
-                    | StyleOp::PadLogical { .. }
-                    | StyleOp::BorderWidth { .. }
-                    | StyleOp::BorderWidthLogical { .. }
-            )
-    })
+    style.has_conditional_padding_or_border_rule()
 }
 
 impl<'a, Message, Theme, Renderer> IssRtlPadInner<'a, Message, Theme, Renderer> {
@@ -1295,7 +1272,7 @@ where
     let btn_pad = if has_unflipped_logical || has_per_side_border || has_dyn_pad_ops {
         let ltr_pad = effective_padding(&style);
         let rtl_ctx = iss_core::EvalCtx {
-            direction: Some(iss_core::IssDirection::Rtl),
+            direction: iss_core::IssDirection::Rtl,
             ..iss_core::EvalCtx::default()
         };
         let rtl_pad = effective_padding(&iss_core::evaluate(&style, &rtl_ctx).as_style_ref());
@@ -1491,7 +1468,7 @@ pub(crate) fn resolve_input_font(
             let mut eval_ctx =
                 iss_core::EvalCtx::from_selector_ctx(&pctx).with_pseudo(PseudoElement::Placeholder);
             if !themes.is_empty() {
-                eval_ctx.themes = Some(themes);
+                eval_ctx.themes = themes;
             }
             iss_core::evaluate_pseudo(style, &eval_ctx)
         });
@@ -1668,7 +1645,7 @@ where
         && crate::selector_ctx::is_current_direction_rtl()
     {
         let rtl_ctx = iss_core::EvalCtx {
-            direction: Some(iss_core::IssDirection::Rtl),
+            direction: iss_core::IssDirection::Rtl,
             ..iss_core::EvalCtx::default()
         };
         compute_input_padding_inner(&iss_core::evaluate(style, &rtl_ctx).as_style_ref(), hide_border)

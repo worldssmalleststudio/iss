@@ -4,7 +4,7 @@ use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::Rectangle;
 
-use iss_core::{BackfaceVisibility, ColdTransforms};
+use iss_core::{BackfaceVisibility, ComputedEffects};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::TransformStyle;
 
@@ -262,8 +262,7 @@ fn warp_pixmap_into_rgba(
 pub(crate) fn draw_subtree_with_transform<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    tr: &ColdTransforms,
-    arbitrary_raw: Option<&str>,
+    eff: &ComputedEffects,
     viewport: &Rectangle,
     opacity: f32,
     capture_pad: f32,
@@ -275,12 +274,12 @@ where
     #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
     let _ = capture_pad;
     let parent_persp = current_perspective();
-    let (m, local_det3) = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
+    let (m, local_det3) = compose_screen_matrix(eff, bounds, parent_persp);
     let h = m.planar_homography();
 
     // `backface-hidden` culling works on ALL backends (wgpu AND tiny-skia), matching Chromium
     // for both 3D flips (`rotate-y-180` -> hidden) and 2D mirror scales (`-scale-x-100` -> visible).
-    if tr.backface_visibility() == Some(BackfaceVisibility::Hidden)
+    if eff.backface_visibility == BackfaceVisibility::Hidden
         && h.is_backface_at(
             bounds.x + bounds.width * 0.5,
             bounds.y + bounds.height * 0.5,
@@ -396,8 +395,8 @@ where
             height: src_h,
         };
 
-        let child_persp = perspective_ctx_for_container(tr, bounds).or_else(|| {
-            if tr.transform_style() == Some(TransformStyle::Preserve3d) {
+        let child_persp = perspective_ctx_for_container(eff, bounds).or_else(|| {
+            if eff.transform_style == TransformStyle::Preserve3d {
                 parent_persp
             } else {
                 None
@@ -561,8 +560,8 @@ where
 
         // Propagate own perspective if this element ALSO sets `perspective-*` for its children;
         // otherwise flatten perspective unless `transform-3d`.
-        let child_persp = perspective_ctx_for_container(tr, bounds).or_else(|| {
-            if tr.transform_style() == Some(TransformStyle::Preserve3d) {
+        let child_persp = perspective_ctx_for_container(eff, bounds).or_else(|| {
+            if eff.transform_style == TransformStyle::Preserve3d {
                 parent_persp
             } else {
                 None

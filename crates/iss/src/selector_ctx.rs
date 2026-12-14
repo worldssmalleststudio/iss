@@ -10,10 +10,16 @@
 
 use iced::advanced::widget::tree::{self, Tree};
 
+use iss_core::schema::{PropBitSet, PropId, PropValue};
+use iss_core::storage::OwnedStorage;
+use iss_core::values::{ColorExpr, LengthExpr};
 use iss_core::{
-    AttrKind, ChildPosition, InheritedDecl, InlineStr, IssDirection, IssThemeMode,
-    NodeAttr, NodeStateFlags, SelectorEvalContext, SelectorMarkers, ViewportResolveCtx,
+    AttrKind, ChildPosition, IssDirection, IssThemeMode, NodeAttr, NodeStateFlags, Rule,
+    SelectorAtom, SelectorEvalContext, SelectorMarkers, ViewportResolveCtx,
 };
+
+pub(crate) type OwnedRule = Rule<OwnedStorage>;
+pub(crate) type OwnedMarkers = SelectorMarkers<OwnedStorage>;
 
 /// Live or deterministic state flags plus optional ARIA/data attributes attached to a widget node
 /// (e.g. `hovered`, `focused`, `checked`, `invalid`, `aria-expanded`, `data-state=open`).
@@ -250,8 +256,8 @@ impl IssNodeState {
 pub struct IssGroupState {
     pub unnamed_group: NodeStateFlags,
     pub unnamed_group_attrs: Vec<NodeAttr>,
-    pub named_groups: Vec<(InlineStr<24>, NodeStateFlags)>,
-    pub named_group_attrs: Vec<(InlineStr<24>, Vec<NodeAttr>)>,
+    pub named_groups: Vec<(String, NodeStateFlags)>,
+    pub named_group_attrs: Vec<(String, Vec<NodeAttr>)>,
     pub ancestor_states: NodeStateFlags,
     pub ancestor_attrs: Vec<NodeAttr>,
     pub direction: Option<IssDirection>,
@@ -273,11 +279,11 @@ impl IssGroupState {
     }
 
     pub fn with_named_group(mut self, name: &str, state: IssNodeState) -> Self {
-        let key = InlineStr::<24>::from_str(name);
+        let key = name.to_owned();
         if let Some(entry) = self.named_groups.iter_mut().find(|(n, _)| *n == key) {
             entry.1 = entry.1.union(state.flags());
         } else {
-            self.named_groups.push((key, state.flags()));
+            self.named_groups.push((key.clone(), state.flags()));
         }
         if !state.attrs().is_empty() {
             if let Some(entry) = self.named_group_attrs.iter_mut().find(|(n, _)| *n == key) {
@@ -308,14 +314,13 @@ impl IssGroupState {
 /// Tree-stored dynamic selector metadata embedded inside unified [`crate::iss_box::IssBoxTreeState`].
 #[derive(Debug, Clone)]
 pub(crate) struct IssSelectorTreeState {
-    pub(crate) markers: SelectorMarkers,
+    pub(crate) markers: OwnedMarkers,
     pub(crate) forced_states: NodeStateFlags,
     pub(crate) forced_attrs: Option<Box<[NodeAttr]>>,
     pub(crate) is_empty: bool,
     pub(crate) may_be_hidden: bool,
     pub(crate) last_hidden: bool,
     /// True when this node's visual appearance depends on cursor hover/active/group/peer state.
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub(crate) hover_sensitive: bool,
     /// True when any conditional branch on this node can set `mix-blend-*`, `isolate`,
     /// non-zero `z-index`, or `backdrop-*` (disqualifying `single_pass` backdrop promotion).
@@ -324,7 +329,7 @@ pub(crate) struct IssSelectorTreeState {
 
 impl IssSelectorTreeState {
     pub(crate) fn new(
-        markers: SelectorMarkers,
+        markers: OwnedMarkers,
         forced_states: NodeStateFlags,
         forced_attrs: Option<Box<[NodeAttr]>>,
         is_empty: bool,
@@ -361,7 +366,7 @@ impl IssSelectorTreeState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AncestorFrame {
-    pub(crate) markers: SelectorMarkers,
+    pub(crate) markers: OwnedMarkers,
     pub(crate) self_states: NodeStateFlags,
     pub(crate) desc_states: NodeStateFlags,
     pub(crate) self_attrs: Vec<NodeAttr>,
@@ -369,7 +374,7 @@ pub(crate) struct AncestorFrame {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PeerSnapshot {
-    pub(crate) markers: SelectorMarkers,
+    pub(crate) markers: OwnedMarkers,
     pub(crate) self_states: NodeStateFlags,
     pub(crate) desc_states: NodeStateFlags,
     pub(crate) self_attrs: Vec<NodeAttr>,
@@ -378,15 +383,15 @@ pub(crate) struct PeerSnapshot {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DirectChildFrame {
     pub(crate) pos: Option<ChildPosition>,
-    pub(crate) direct_ops: Vec<InheritedDecl>,
+    pub(crate) direct_ops: Vec<OwnedRule>,
     pub(crate) peers: Vec<PeerSnapshot>,
 }
 
 #[derive(Default)]
 pub(crate) struct SelectorTls {
     ancestors: Vec<AncestorFrame>,
-    descendant_ops_stack: Vec<Vec<InheritedDecl>>,
-    pending_direct_ops: Vec<InheritedDecl>,
+    descendant_ops_stack: Vec<Vec<OwnedRule>>,
+    pending_direct_ops: Vec<OwnedRule>,
     current_direct: Option<DirectChildFrame>,
     media_override: Option<ViewportResolveCtx>,
 }
@@ -433,7 +438,7 @@ pub(crate) struct IssNativeStyleHint {
     /// bits 8..11 = pad_mask (top, right, bottom, left).
     pub(crate) flags: u16,
     /// Compact 32-bit fingerprint of shadow preset, exact authored radii, and opacity.
-    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    #[cfg(feature = "wgpu")]
     pub(crate) extra_hash: u32,
 }
 
@@ -497,14 +502,24 @@ impl IssNativeStyleHint {
             bw_q4,
             radius_q2,
             flags,
+            #[cfg(feature = "wgpu")]
             extra_hash: 0,
         }
     }
 
     #[inline]
-    pub(crate) const fn with_extra_hash(mut self, extra_hash: u32) -> Self {
-        self.extra_hash = extra_hash;
-        self
+    pub(crate) const fn with_extra_hash(self, extra_hash: u32) -> Self {
+        #[cfg(feature = "wgpu")]
+        {
+            let mut this = self;
+            this.extra_hash = extra_hash;
+            this
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            let _ = extra_hash;
+            self
+        }
     }
 
     #[cfg(feature = "wgpu")]
@@ -545,49 +560,47 @@ impl IssNativeStyleHint {
     /// so an enclosing `*:*` host resolves inherited `direct_ops` + `desc_ops` against the child's
     /// own style in ONE unified cascade pass (respecting `!important`, specificity, and `origin`).
     pub(crate) fn to_child_base_style(self) -> iss_core::IssStyle {
-        let mut s = iss_core::IssStyle::EMPTY;
+        let mut rules = Vec::new();
         if (self.flags & Self::HAS_BG) != 0 {
-            s.push_base_op(iss_core::StyleOp::Bg(self.bg));
+            rules.push(Rule::base(PropValue::BackgroundColor(ColorExpr::Solid(
+                self.bg,
+            ))));
         }
         if (self.flags & Self::HAS_BC) != 0 {
-            s.push_base_op(iss_core::StyleOp::BorderColor(self.border_color));
+            let c = ColorExpr::Solid(self.border_color);
+            rules.push(Rule::base(PropValue::BorderTopColor(c.clone())));
+            rules.push(Rule::base(PropValue::BorderRightColor(c.clone())));
+            rules.push(Rule::base(PropValue::BorderBottomColor(c.clone())));
+            rules.push(Rule::base(PropValue::BorderLeftColor(c)));
         }
         if (self.flags & Self::HAS_BW) != 0 {
-            s.push_base_op(iss_core::StyleOp::BorderWidth {
-                mask: 0b1111,
-                px: f32::from(self.bw_q4) / 16.0,
-            });
+            let px = LengthExpr::Px(f32::from(self.bw_q4) / 16.0);
+            rules.push(Rule::base(PropValue::BorderTopWidth(px.clone())));
+            rules.push(Rule::base(PropValue::BorderRightWidth(px.clone())));
+            rules.push(Rule::base(PropValue::BorderBottomWidth(px.clone())));
+            rules.push(Rule::base(PropValue::BorderLeftWidth(px)));
         }
         if (self.flags & Self::HAS_RAD) != 0 {
             let [tl, tr, br, bl] = self.radius_q2;
-            if tl == tr && tr == br && br == bl {
-                s.push_base_op(iss_core::StyleOp::BorderRadius {
-                    mask: 0b1111,
-                    px: f32::from(tl) / 2.0,
-                });
-            } else {
-                s.push_base_op(iss_core::StyleOp::BorderRadius {
-                    mask: 0b0001,
-                    px: f32::from(tl) / 2.0,
-                });
-                s.push_base_op(iss_core::StyleOp::BorderRadius {
-                    mask: 0b0010,
-                    px: f32::from(tr) / 2.0,
-                });
-                s.push_base_op(iss_core::StyleOp::BorderRadius {
-                    mask: 0b0100,
-                    px: f32::from(br) / 2.0,
-                });
-                s.push_base_op(iss_core::StyleOp::BorderRadius {
-                    mask: 0b1000,
-                    px: f32::from(bl) / 2.0,
-                });
-            }
+            rules.push(Rule::base(PropValue::BorderTopLeftRadius(LengthExpr::Px(
+                f32::from(tl) / 2.0,
+            ))));
+            rules.push(Rule::base(PropValue::BorderTopRightRadius(LengthExpr::Px(
+                f32::from(tr) / 2.0,
+            ))));
+            rules.push(Rule::base(PropValue::BorderBottomRightRadius(
+                LengthExpr::Px(f32::from(br) / 2.0),
+            )));
+            rules.push(Rule::base(PropValue::BorderBottomLeftRadius(
+                LengthExpr::Px(f32::from(bl) / 2.0),
+            )));
         }
         if (self.flags & Self::HAS_TC) != 0 {
-            s.push_base_op(iss_core::StyleOp::TextColor(self.text_color));
+            rules.push(Rule::base(PropValue::Color(ColorExpr::Solid(
+                self.text_color,
+            ))));
         }
-        s
+        iss_core::IssStyle::from_rules(rules)
     }
 
     /// Clears inherited padding on sides where the inner native `Container` already applies its
@@ -597,19 +610,20 @@ impl IssNativeStyleHint {
         if pad_mask == 0 {
             return;
         }
+        let mut remove = PropBitSet::EMPTY;
         if (pad_mask & 1) != 0 {
-            target.hot.pad[0] = iss_core::OptF32::NONE;
+            remove.insert(PropId::PaddingTop);
         }
         if (pad_mask & 2) != 0 {
-            target.hot.pad[1] = iss_core::OptF32::NONE;
+            remove.insert(PropId::PaddingRight);
         }
         if (pad_mask & 4) != 0 {
-            target.hot.pad[2] = iss_core::OptF32::NONE;
+            remove.insert(PropId::PaddingBottom);
         }
         if (pad_mask & 8) != 0 {
-            target.hot.pad[3] = iss_core::OptF32::NONE;
+            remove.insert(PropId::PaddingLeft);
         }
-        target.recompute_features();
+        *target = target.without_props(remove);
     }
 }
 
@@ -671,66 +685,17 @@ pub(crate) fn has_active_inherited_ops() -> bool {
     })
 }
 
-/// Returns `true` if `chain` depends on `:hover` or `:active` (or an arbitrary relational selector).
-pub(crate) fn is_hover_or_active_chain(chain: &iss_core::SelectorChain) -> bool {
-    use iss_core::{SelectorAtom, SimpleState};
-    chain.iter().any(|atom| match atom {
-        SelectorAtom::SelfState(s)
-        | SelectorAtom::NotState(s)
-        | SelectorAtom::HasState(s)
-        | SelectorAtom::NotHas(s)
-        | SelectorAtom::InState(s)
-        | SelectorAtom::NotIn(s)
-        | SelectorAtom::Group { state: s, .. }
-        | SelectorAtom::GroupHas { state: s, .. }
-        | SelectorAtom::GroupNot { state: s, .. }
-        | SelectorAtom::NotGroup { state: s, .. }
-        | SelectorAtom::Peer { state: s, .. }
-        | SelectorAtom::PeerHas { state: s, .. }
-        | SelectorAtom::PeerNot { state: s, .. }
-        | SelectorAtom::NotPeer { state: s, .. } => {
-            matches!(s, SimpleState::Hover | SimpleState::Active)
-        }
-        SelectorAtom::HasArbitrary(_)
-        | SelectorAtom::GroupHasArbitrary { .. }
-        | SelectorAtom::PeerHasArbitrary { .. }
-        | SelectorAtom::NotArbitrary(_)
-        | SelectorAtom::InArbitrary(_) => true,
-        _ => false,
-    })
-}
-
 /// Returns `true` if `style` has any hover/active variant key, group/peer marker, or hover/active
 /// selector chain.
 #[inline]
 pub(crate) fn style_has_hover_or_active_dependency(style: &iss_core::IssStyle) -> bool {
-    let vku = style.variant_key_union();
-    if (vku & (iss_core::VariantKey::HOVER.0 | iss_core::VariantKey::ACTIVE.0)) != 0 {
-        return true;
-    }
-    let markers = style.selector_markers();
-    if markers.has_any_group() || markers.has_any_peer() {
-        return true;
-    }
-    style.has_selector_chains() && style.chains().iter().any(is_hover_or_active_chain)
+    style.has_hover_or_active_rule()
 }
 
 /// Returns `true` if `style` has any `focus-within` selector chain.
 #[inline]
 pub(crate) fn style_has_focus_within(style: &iss_core::IssStyle) -> bool {
-    use iss_core::{SelectorAtom, SimpleState};
-    style.has_selector_chains()
-        && style.chains().iter().any(|ch| {
-            ch.iter().any(|atom| {
-                matches!(
-                    atom,
-                    SelectorAtom::SelfState(SimpleState::FocusWithin)
-                        | SelectorAtom::NotState(SimpleState::FocusWithin)
-                        | SelectorAtom::InState(SimpleState::FocusWithin)
-                        | SelectorAtom::NotIn(SimpleState::FocusWithin)
-                )
-            })
-        })
+    style.has_focus_within_rule()
 }
 
 /// Returns `true` when an enclosing ancestor pushed `*:*`/`**:*` ops sensitive to hover/active,
@@ -745,17 +710,21 @@ pub(crate) fn has_active_inherited_hover_ops() -> bool {
     }
     crate::frame_context::FrameContext::with(|ctx| {
         let st = ctx.selector_tls.borrow();
-        let decl_has_hover = |d: &InheritedDecl| -> bool {
-            (d.key.0 & (iss_core::VariantKey::HOVER.0 | iss_core::VariantKey::ACTIVE.0)) != 0
-                || is_hover_or_active_chain(&d.chain)
+        let rule_has_hover = |r: &OwnedRule| -> bool {
+            r.predicate.state_mask.contains(NodeStateFlags::HOVER)
+                || r.predicate.state_mask.contains(NodeStateFlags::ACTIVE)
+                || r.predicate
+                    .chain
+                    .iter()
+                    .any(iss_core::style::spec_api::atom_is_hover_or_active)
         };
         st.descendant_ops_stack
             .iter()
-            .any(|ops| ops.iter().any(decl_has_hover))
+            .any(|ops| ops.iter().any(rule_has_hover))
             || st
                 .current_direct
                 .as_ref()
-                .is_some_and(|frame| frame.direct_ops.iter().any(decl_has_hover))
+                .is_some_and(|frame| frame.direct_ops.iter().any(rule_has_hover))
     })
 }
 
@@ -993,7 +962,7 @@ pub(crate) fn is_selector_tree(tree: &Tree) -> bool {
 }
 
 /// Takes any pending `*:*` direct-child entries handed off by an enclosing container box.
-pub(crate) fn take_pending_direct_ops() -> Vec<InheritedDecl> {
+pub(crate) fn take_pending_direct_ops() -> Vec<OwnedRule> {
     if !has_active_selector_context() {
         return Vec::new();
     }
@@ -1008,20 +977,20 @@ pub(crate) struct AncestorScopeGuard {
     pushed_desc_ops: bool,
     prev_dir_rtl: Option<bool>,
     _theme_guard: crate::theme_scope::ThemeScopeGuard,
-    prev_pending_direct: Vec<InheritedDecl>,
+    prev_pending_direct: Vec<OwnedRule>,
     prev_current_direct: Option<DirectChildFrame>,
 }
 
 impl AncestorScopeGuard {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn enter(
-        markers: SelectorMarkers,
+        markers: OwnedMarkers,
         self_states: NodeStateFlags,
         desc_states: NodeStateFlags,
         self_attrs: Vec<NodeAttr>,
         desc_attrs: Vec<NodeAttr>,
-        descendant_ops: Vec<InheritedDecl>,
-        direct_ops: Vec<InheritedDecl>,
+        descendant_ops: Vec<OwnedRule>,
+        direct_ops: Vec<OwnedRule>,
         content_is_layout_delegate: bool,
         theme_scope_raw: u8,
     ) -> Self {
@@ -1121,18 +1090,20 @@ impl Drop for AncestorScopeGuard {
 /// (e.g. `**:*:bg-red-500` or `*:*:bg-red-500`) down to children when an ancestor pushed them.
 ///
 /// Costs a single thread-local `Cell::get()` when no selector scope is active.
-pub(crate) struct StaticForwardGuard(#[allow(dead_code)] Option<AncestorScopeGuard>);
+pub(crate) struct StaticForwardGuard {
+    _inner: Option<AncestorScopeGuard>,
+}
 
 impl StaticForwardGuard {
     #[inline]
     pub(crate) const fn none() -> Self {
-        Self(None)
+        Self { _inner: None }
     }
 
     #[inline]
     pub(crate) fn enter_if_needed(content_is_layout_delegate: bool) -> Self {
         if !has_active_selector_context() {
-            return Self(None);
+            return Self { _inner: None };
         }
         Self::enter_slow(content_is_layout_delegate, NodeStateFlags::EMPTY)
     }
@@ -1143,7 +1114,7 @@ impl StaticForwardGuard {
         self_states: NodeStateFlags,
     ) -> Self {
         if self_states.is_empty() && !has_active_selector_context() {
-            return Self(None);
+            return Self { _inner: None };
         }
         Self::enter_slow(content_is_layout_delegate, self_states)
     }
@@ -1153,15 +1124,18 @@ impl StaticForwardGuard {
         let has_nested = has_active_selector_context()
             && crate::frame_context::FrameContext::with(|ctx| {
                 let st = ctx.selector_tls.borrow();
-                st.descendant_ops_stack.iter().any(|ops| {
-                    ops.iter().any(|d| {
-                        d.chain.contains_direct_child() || d.chain.contains_all_descendants()
+                let rule_has_comb = |r: &OwnedRule| {
+                    r.predicate.chain.iter().any(|a| {
+                        matches!(a, SelectorAtom::DirectChild | SelectorAtom::AllDescendants)
                     })
-                }) || st.current_direct.as_ref().is_some_and(|frame| {
-                    frame.direct_ops.iter().any(|d| {
-                        d.chain.contains_direct_child() || d.chain.contains_all_descendants()
-                    })
-                })
+                };
+                st.descendant_ops_stack
+                    .iter()
+                    .any(|ops| ops.iter().any(rule_has_comb))
+                    || st
+                        .current_direct
+                        .as_ref()
+                        .is_some_and(|frame| frame.direct_ops.iter().any(rule_has_comb))
             });
         let mut desc_entries = Vec::new();
         let mut direct_entries = Vec::new();
@@ -1175,41 +1149,45 @@ impl StaticForwardGuard {
                 0,
             );
             if !desc_ops.is_empty() {
-                iss_core::forward_nested_inherited(&desc_ops, &ctx, false, &mut desc_entries);
-                iss_core::forward_nested_inherited(&desc_ops, &ctx, true, &mut direct_entries);
+                let s = iss_core::IssStyle::from_rules(desc_ops);
+                desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
             }
             if !direct_ops.is_empty() {
-                iss_core::forward_nested_inherited(&direct_ops, &ctx, false, &mut desc_entries);
-                iss_core::forward_nested_inherited(&direct_ops, &ctx, true, &mut direct_entries);
+                let s = iss_core::IssStyle::from_rules(direct_ops);
+                desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
+                direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
             }
         }
         if self_states.is_empty() && desc_entries.is_empty() && direct_entries.is_empty() {
-            return Self(None);
+            return Self { _inner: None };
         }
-        Self(Some(AncestorScopeGuard::enter(
-            SelectorMarkers::EMPTY,
-            self_states,
-            NodeStateFlags::EMPTY,
-            Vec::new(),
-            Vec::new(),
-            desc_entries,
-            direct_entries,
-            content_is_layout_delegate,
-            0,
-        )))
+        Self {
+            _inner: Some(AncestorScopeGuard::enter(
+                OwnedMarkers::empty(),
+                self_states,
+                NodeStateFlags::EMPTY,
+                Vec::new(),
+                Vec::new(),
+                desc_entries,
+                direct_entries,
+                content_is_layout_delegate,
+                0,
+            )),
+        }
     }
 }
 
 /// RAII guard pushing a direct child's structural position, parent `*:*` ops, and preceding peers.
 pub(crate) struct ChildSelectorGuard {
     prev_direct: Option<DirectChildFrame>,
-    prev_pending: Vec<InheritedDecl>,
+    prev_pending: Vec<OwnedRule>,
 }
 
 impl ChildSelectorGuard {
     pub(crate) fn enter(
         pos: ChildPosition,
-        direct_ops: &[InheritedDecl],
+        direct_ops: &[OwnedRule],
         peers: &[PeerSnapshot],
     ) -> Self {
         crate::frame_context::FrameContext::with(|ctx| {
@@ -1254,11 +1232,7 @@ pub(crate) fn snapshot_current_selector_env(
     descendant_states: NodeStateFlags,
     descendant_attrs: &[NodeAttr],
     is_empty: bool,
-) -> (
-    SelectorEvalContext,
-    Vec<InheritedDecl>,
-    Vec<InheritedDecl>,
-) {
+) -> (SelectorEvalContext, Vec<OwnedRule>, Vec<OwnedRule>) {
     snapshot_current_selector_env_with_theme(
         self_states,
         self_attrs,
@@ -1277,11 +1251,7 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
     descendant_attrs: &[NodeAttr],
     is_empty: bool,
     theme_scope_raw: u8,
-) -> (
-    SelectorEvalContext,
-    Vec<InheritedDecl>,
-    Vec<InheritedDecl>,
-) {
+) -> (SelectorEvalContext, Vec<OwnedRule>, Vec<OwnedRule>) {
     let dir = if self_states.contains(NodeStateFlags::RTL) {
         IssDirection::Rtl
     } else if self_states.contains(NodeStateFlags::LTR) {
@@ -1369,20 +1339,14 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
                     ctx.group_attrs.extend_from_slice(&anc.self_attrs);
                 }
             }
-            for name in anc.markers.group_names_slice() {
-                ctx.push_named_group(name.as_str(), anc.self_states, anc.desc_states);
-                ctx.push_named_group_attrs(name.as_str(), &anc.self_attrs);
+            for name in anc.markers.group_names.iter() {
+                ctx.push_named_group(name.as_ref(), anc.self_states, anc.desc_states);
+                ctx.push_named_group_attrs(name.as_ref(), &anc.self_attrs);
             }
         }
         let mut desc_ops = Vec::new();
-        for (layer_idx, layer) in st.descendant_ops_stack.iter().enumerate() {
-            let depth = (layer_idx + 1).min(usize::from(u16::MAX - 2)) as u16;
-            for &inh in layer {
-                desc_ops.push(InheritedDecl {
-                    ancestor_depth: depth,
-                    ..inh
-                });
-            }
+        for layer in &st.descendant_ops_stack {
+            desc_ops.extend(layer.iter().cloned());
         }
         let mut direct_ops = Vec::new();
         if let Some(cur) = &st.current_direct {
@@ -1400,9 +1364,9 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
                         ctx.peer_attrs.extend_from_slice(&peer.self_attrs);
                     }
                 }
-                for name in peer.markers.peer_names_slice() {
-                    ctx.push_named_peer(name.as_str(), peer.self_states, peer.desc_states);
-                    ctx.push_named_peer_attrs(name.as_str(), &peer.self_attrs);
+                for name in peer.markers.peer_names.iter() {
+                    ctx.push_named_peer(name.as_ref(), peer.self_states, peer.desc_states);
+                    ctx.push_named_peer_attrs(name.as_ref(), &peer.self_attrs);
                 }
             }
         }
@@ -1416,8 +1380,8 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
 pub(crate) fn resolve_cascaded_style(
     base_style: &iss_core::IssStyle,
     ctx: &SelectorEvalContext,
-    desc_ops: &[InheritedDecl],
-    direct_ops: &[InheritedDecl],
+    desc_ops: &[OwnedRule],
+    direct_ops: &[OwnedRule],
 ) -> iss_core::IssStyle {
     resolve_cascaded_style_inner(base_style, ctx, desc_ops, direct_ops, true)
 }
@@ -1467,14 +1431,14 @@ pub(crate) fn compute_resolve_env_key(
             }
         }
         #[inline]
-        fn markers(&mut self, m: &SelectorMarkers) {
+        fn markers(&mut self, m: &OwnedMarkers) {
             self.u64(u64::from(m.is_group) | (u64::from(m.is_peer) << 1));
-            for n in m.group_names_slice() {
-                self.bytes(n.as_str().as_bytes());
+            for n in m.group_names.iter() {
+                self.bytes(n.as_ref().as_bytes());
                 self.u64(0xFE);
             }
-            for n in m.peer_names_slice() {
-                self.bytes(n.as_str().as_bytes());
+            for n in m.peer_names.iter() {
+                self.bytes(n.as_ref().as_bytes());
                 self.u64(0xFD);
             }
         }
@@ -1639,14 +1603,12 @@ pub(crate) fn compute_resolve_env_key(
 fn resolve_cascaded_style_inner(
     base_style: &iss_core::IssStyle,
     ctx: &SelectorEvalContext,
-    desc_ops: &[InheritedDecl],
-    direct_ops: &[InheritedDecl],
+    desc_ops: &[OwnedRule],
+    direct_ops: &[OwnedRule],
     drop_resolved_decls: bool,
 ) -> iss_core::IssStyle {
     let no_inherited = desc_ops.is_empty() && direct_ops.is_empty();
-    let needs_themes = base_style.has_theme_tokens()
-        || desc_ops.iter().any(|d| d.theme_var.is_some())
-        || direct_ops.iter().any(|d| d.theme_var.is_some());
+    let needs_themes = base_style.has_theme_tokens() || !no_inherited;
     if needs_themes {
         crate::theme_scope::with_active_theme_refs(|themes| {
             let eval_ctx = iss_core::EvalCtx::from_selector_ctx(ctx)
@@ -1700,7 +1662,7 @@ pub fn resolve_style_in_scope<'s>(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CapturedSelectorSnapshot {
     pub(crate) ancestors: Vec<AncestorFrame>,
-    pub(crate) descendant_ops_stack: Vec<Vec<InheritedDecl>>,
+    pub(crate) descendant_ops_stack: Vec<Vec<OwnedRule>>,
     pub(crate) media_override: Option<ViewportResolveCtx>,
 }
 
@@ -1824,9 +1786,9 @@ impl<T> Drop for RevGuards<T> {
 /// Runs a closure with a deterministic [`IssGroupState`] active on the current thread.
 pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
     let _dir_g = state.direction.map(DirectionGuard::enter);
-    let mut markers = SelectorMarkers::EMPTY;
+    let mut markers = OwnedMarkers::empty();
     if !state.unnamed_group.is_empty() || !state.unnamed_group_attrs.is_empty() {
-        markers.add_group();
+        markers.is_group = true;
     }
     let _g = AncestorScopeGuard::enter(
         markers,
@@ -1845,8 +1807,8 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
     );
     let mut named_guards = RevGuards(Vec::with_capacity(state.named_groups.len()));
     for (name, flags) in &state.named_groups {
-        let mut nm = SelectorMarkers::EMPTY;
-        nm.add_group_name(name.as_str());
+        let mut nm = OwnedMarkers::empty();
+        nm.group_names = std::sync::Arc::from([std::sync::Arc::<str>::from(name.as_str())]);
         let nattrs = state
             .named_group_attrs
             .iter()

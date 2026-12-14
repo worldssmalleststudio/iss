@@ -1,4 +1,4 @@
-//! Typed CSS value ASTs closing all 22 legacy `TextStrSlot` escape hatches.
+//! Typed CSS value ASTs for typography, interactivity, motion, borders, and effects.
 //!
 //! Every authored AST type here is parameterized by [`crate::storage::Storage`] and
 //! implements `Copy` + `!needs_drop` for [`crate::storage::StaticStorage`].
@@ -282,7 +282,7 @@ impl<S: Storage> LetterSpacingExpr<S> {
     }
 }
 
-/// Authored font-family entry (replaces `TextStrSlot::FontFamilyCustom`).
+/// Authored font-family entry.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FontFamilyEntrySpec<S: Storage> {
     Sans,
@@ -313,7 +313,7 @@ impl<S: Storage> FontFamilyEntrySpec<S> {
     }
 }
 
-/// Authored CSS `content` property (replaces `TextStrSlot::Content`).
+/// Authored CSS `content` property.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ContentSpec<S: Storage> {
     Normal,
@@ -358,7 +358,7 @@ pub enum ResolvedContent {
     CloseQuote,
 }
 
-/// Authored CSS `list-style-type` (replaces `TextStrSlot::ListStyleTypeCustom`).
+/// Authored CSS `list-style-type`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ListStyleTypeSpec<S: Storage> {
     None,
@@ -404,10 +404,10 @@ pub enum ResolvedListStyleType {
 }
 
 // ============================================================================
-// Interactivity & Motion Expressions (zero TextStrSlot)
+// Interactivity & Motion Expressions
 // ============================================================================
 
-/// Authored CSS `cursor` value (replaces `TextStrSlot::CursorCustom`).
+/// Authored CSS `cursor` value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CursorSpec<S: Storage> {
     Keyword(Cursor),
@@ -480,7 +480,7 @@ impl ResolvedCursor {
     }
 }
 
-/// Authored CSS `scrollbar-color` (replaces `TextStrSlot::ScrollbarColorCustom`).
+/// Authored CSS `scrollbar-color`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScrollbarColorsSpec<S: Storage> {
     Auto,
@@ -533,7 +533,7 @@ impl<S: Storage> ColorOrAuto<S> {
     }
 }
 
-/// Typed CSS timing function (replaces `TextStrSlot::EaseCustom`).
+/// Typed CSS timing function.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum EasingSpec {
     #[default]
@@ -556,7 +556,7 @@ impl EasingSpec {
     }
 }
 
-/// Authored CSS `transition-property` target (replaces `TextStrSlot::TransitionPropertyCustom`).
+/// Authored CSS `transition-property` target.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TransitionTargetSpec<S: Storage> {
     None,
@@ -613,7 +613,7 @@ pub enum ResolvedTransitionTarget {
     Props(SmallCopyCow<PropId, 4>),
 }
 
-/// Authored CSS `animation` specification (replaces `TextStrSlot::AnimationCustom`).
+/// Authored CSS `animation` specification.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnimationSpec<S: Storage> {
     None,
@@ -990,7 +990,48 @@ impl<S: Storage> SvgPaintSpec<S> {
     }
 }
 
+/// Authored CSS time expression (`transition-duration`, `transition-delay`) supporting concrete ms,
+/// `initial`, and live `var(--token)` theme bindings.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DurationExpr<S: Storage> {
+    Ms(f32),
+    Initial,
+    Token {
+        token: crate::token::TokenRef<S>,
+        fallback_ms: Option<f32>,
+    },
+}
+
+impl Copy for DurationExpr<StaticStorage> {}
+
+impl<S: Storage> DurationExpr<S> {
+    pub fn to_owned_expr(&self) -> DurationExpr<OwnedStorage> {
+        match self {
+            Self::Ms(ms) => DurationExpr::Ms(*ms),
+            Self::Initial => DurationExpr::Initial,
+            Self::Token { token, fallback_ms } => DurationExpr::Token {
+                token: token.to_owned_ref(),
+                fallback_ms: *fallback_ms,
+            },
+        }
+    }
+
+    pub fn resolve(&self, tokens: &crate::token::TokenTable, default_ms: f32) -> f32 {
+        match self {
+            Self::Ms(ms) => *ms,
+            Self::Initial => 0.0,
+            Self::Token { token, fallback_ms } => {
+                if let Some(crate::token::TokenValue::Number(ms)) = tokens.get(token.id) {
+                    return *ms;
+                }
+                fallback_ms.unwrap_or(default_ms)
+            }
+        }
+    }
+}
+
 // Compile-time `.rodata` promotion invariants for all schema value types.
+const _: () = assert!(!core::mem::needs_drop::<DurationExpr<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<BoxShadowDecl<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<SizeExpr<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<OffsetExpr<StaticStorage>>());

@@ -18,12 +18,8 @@ use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::{Color, Padding, Rectangle};
 
-use iss_core::{ColdEffects, ColdFilters, ResolvedCorners};
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use iss_core::{DropShadowPreset, ShadowColor};
-
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use crate::to_iced_color;
+use iss_core::values::MaskStack;
+use iss_core::{ComputedStyle, ResolvedCorners};
 
 #[cfg(feature = "tiny-skia")]
 struct CachedFilterImage {
@@ -651,153 +647,6 @@ fn hash_filter_chain(chain: &iss_core::values::FilterChain, mut h: u64) -> u64 {
 
 /// Substitutes live `var(--name[, fallback])` references inside an arbitrary CSS string against
 /// active `@theme` scopes.
-fn substitute_active_theme_vars_str(raw: &str) -> String {
-    if !raw.contains("var(") {
-        return raw.to_owned();
-    }
-    let mut cur = raw.to_owned();
-    for _ in 0..8 {
-        let Some(pos) = cur.find("var(") else {
-            break;
-        };
-        let after = &cur[pos + 4..];
-        let mut depth = 1i32;
-        let mut close_rel = None;
-        for (idx, b) in after.bytes().enumerate() {
-            match b {
-                b'(' => depth += 1,
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close_rel = Some(idx);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let Some(end_rel) = close_rel else {
-            break;
-        };
-        let inner = after[..end_rel].trim();
-        let (name, fallback) = match inner.split_once(',') {
-            Some((n, f)) => (n.trim(), Some(f.trim())),
-            None => (inner, None),
-        };
-        let resolved = crate::theme_scope::with_active_theme_refs(|themes| {
-            for th in themes.iter().rev() {
-                if let Some(val) = th.get(name) {
-                    if let Some(s) = val.as_str() {
-                        return Some(s.to_owned());
-                    }
-                    if let Some(px) = th.get_px(name) {
-                        return Some(format!("{px}px"));
-                    }
-                    if let Some(n) = th.get_number(name) {
-                        return Some(format!("{n}"));
-                    }
-                }
-            }
-            None
-        });
-        let replacement = resolved.or_else(|| fallback.map(str::to_owned)).unwrap_or_default();
-        let mut next = String::with_capacity(cur.len() + replacement.len());
-        next.push_str(&cur[..pos]);
-        next.push_str(&replacement);
-        next.push_str(&after[end_rel + 1..]);
-        cur = next;
-    }
-    cur
-}
-
-/// Converts structured Tailwind v4 utility slots in [`ColdFilters`] into an ordered [`FilterChain`].
-pub(crate) fn filter_chain_from_cold_filters(
-    filters: &ColdFilters,
-    is_backdrop: bool,
-    current_color: Color,
-) -> iss_core::values::FilterChain {
-    use iss_core::values::{DropShadowOp, FilterChain, FilterOp};
-    let mut ops = Vec::new();
-    if is_backdrop {
-        if filters.backdrop_filter_none() {
-            return FilterChain::EMPTY;
-        }
-        if let Some(b) = filters.backdrop_blur() {
-            if b >= 0.05 {
-                ops.push(FilterOp::Blur(b));
-            }
-        }
-        if let Some(v) = filters.backdrop_brightness() {
-            ops.push(FilterOp::Brightness(v));
-        }
-        if let Some(v) = filters.backdrop_contrast() {
-            ops.push(FilterOp::Contrast(v));
-        }
-        if let Some(v) = filters.backdrop_grayscale() {
-            ops.push(FilterOp::Grayscale(v));
-        }
-        if let Some(d) = filters.backdrop_hue_rotate() {
-            ops.push(FilterOp::HueRotateDeg(d));
-        }
-        if let Some(v) = filters.backdrop_invert() {
-            ops.push(FilterOp::Invert(v));
-        }
-        if let Some(v) = filters.backdrop_opacity() {
-            ops.push(FilterOp::Opacity(v));
-        }
-        if let Some(v) = filters.backdrop_saturate() {
-            ops.push(FilterOp::Saturate(v));
-        }
-        if let Some(v) = filters.backdrop_sepia() {
-            ops.push(FilterOp::Sepia(v));
-        }
-    } else {
-        if filters.filter_none() {
-            return FilterChain::EMPTY;
-        }
-        if let Some(b) = filters.blur() {
-            if b >= 0.05 {
-                ops.push(FilterOp::Blur(b));
-            }
-        }
-        if let Some(v) = filters.brightness() {
-            ops.push(FilterOp::Brightness(v));
-        }
-        if let Some(v) = filters.contrast() {
-            ops.push(FilterOp::Contrast(v));
-        }
-        if let Some(v) = filters.grayscale() {
-            ops.push(FilterOp::Grayscale(v));
-        }
-        if let Some(d) = filters.hue_rotate() {
-            ops.push(FilterOp::HueRotateDeg(d));
-        }
-        if let Some(v) = filters.invert() {
-            ops.push(FilterOp::Invert(v));
-        }
-        if let Some(v) = filters.saturate() {
-            ops.push(FilterOp::Saturate(v));
-        }
-        if let Some(v) = filters.sepia() {
-            ops.push(FilterOp::Sepia(v));
-        }
-        if let Some(ds) = resolve_drop_shadow(filters, current_color) {
-            ops.push(FilterOp::DropShadow(DropShadowOp {
-                offset_x: ds.dx,
-                offset_y: ds.dy,
-                blur_sigma: ds.blur,
-                color: iss_core::IssColor::rgba(
-                    (ds.color.r * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (ds.color.g * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (ds.color.b * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (ds.color.a * 255.0).round().clamp(0.0, 255.0) as u8,
-                ),
-            }));
-        }
-    }
-    FilterChain::from_vec(ops)
-}
-
 /// Resolves an ordered [`iss_core::values::FilterChain`] from a [`iss_core::StyleRef`],
 /// preserving exact authored order for arbitrary `[filter:...]` / `[backdrop-filter:...]`
 /// declarations and canonical Tailwind v4 order for utility slots.
@@ -806,21 +655,35 @@ pub(crate) fn resolve_filter_chain(
     is_backdrop: bool,
     current_color: Color,
 ) -> iss_core::values::FilterChain {
-    let raw_opt = if is_backdrop {
-        style.backdrop_filter_arbitrary()
-    } else {
-        style.filter_arbitrary()
-    };
-    if let Some(raw) = raw_opt {
-        let subst = substitute_active_theme_vars_str(raw);
-        if let Some(chain) = iss_core::values::filter::parse_css_filter_chain(&subst, is_backdrop) {
-            return chain;
-        }
+    let mut parent = iss_core::InheritedEnv::default();
+    if crate::theme_scope::has_active_iss_theme() {
+        let mut table = iss_core::token::TokenTable::empty();
+        crate::theme_scope::with_active_theme_refs(|themes| {
+            for t in themes {
+                let entries = t.to_token_table().flatten_to_vec();
+                table = iss_core::token::TokenTable::extend(&table, &entries);
+            }
+        });
+        parent.tokens = table;
     }
-    style
-        .cold_filters()
-        .map(|f| filter_chain_from_cold_filters(f, is_backdrop, current_color))
-        .unwrap_or(iss_core::values::FilterChain::EMPTY)
+    let cur = iss_core::IssColor::rgba(
+        (current_color.r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (current_color.g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (current_color.b * 255.0).round().clamp(0.0, 255.0) as u8,
+        (current_color.a * 255.0).round().clamp(0.0, 255.0) as u8,
+    );
+    let mut text = (*parent.text).clone();
+    text.color = cur;
+    parent.text = std::sync::Arc::new(text);
+    let computed = style.as_spec().compute(&parent, &iss_core::EvalEnv::default());
+    let Some(eff) = computed.effects.as_deref() else {
+        return iss_core::values::FilterChain::EMPTY;
+    };
+    if is_backdrop {
+        eff.backdrop_filters.clone()
+    } else {
+        eff.filters.clone()
+    }
 }
 
 /// Unpremultiplies a premultiplied `[pr, pg, pb, a]` pixel into straight `[r, g, b, a]` in `[0, 1]`.
@@ -852,59 +715,13 @@ fn unpremul_rgba(px: [f32; 4]) -> [f32; 4] {
 // 3. Shape-Following Alpha-Silhouette Drop Shadow (`filter: drop-shadow(...)`)
 // ============================================================================
 
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "tiny-skia")]
 #[derive(Clone, Copy)]
 struct ResolvedDropShadow {
     dx: f32,
     dy: f32,
     blur: f32,
     color: Color,
-}
-
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-fn resolve_drop_shadow(filters: &ColdFilters, current_color: Color) -> Option<ResolvedDropShadow> {
-    let preset = filters.drop_shadow()?;
-    if preset == DropShadowPreset::None {
-        return None;
-    }
-    let sc = filters.drop_shadow_color();
-    let sa = filters.drop_shadow_alpha();
-
-    let (dx, dy, blur, color) = match preset {
-        DropShadowPreset::None => return None,
-        DropShadowPreset::Custom => {
-            let cs = filters.drop_shadow_custom;
-            let mut col = match sc {
-                Some(ShadowColor::Color(c)) => to_iced_color(c),
-                Some(ShadowColor::Current) => current_color,
-                Some(ShadowColor::Inherit) | Some(ShadowColor::Initial) | None => {
-                    to_iced_color(cs.color)
-                }
-            };
-            if let Some(a) = sa {
-                col.a = (col.a * a).clamp(0.0, 1.0);
-            }
-            (cs.dx(), cs.dy(), cs.blur(), col)
-        }
-        p => {
-            let (dx, dy, blur, def_a) = p.layer()?;
-            let mut col = match sc {
-                Some(ShadowColor::Color(c)) => to_iced_color(c),
-                Some(ShadowColor::Current) => current_color,
-                Some(ShadowColor::Inherit) | Some(ShadowColor::Initial) | None => {
-                    Color::from_rgba(0.0, 0.0, 0.0, def_a)
-                }
-            };
-            if let Some(a) = sa {
-                col.a = (col.a * a).clamp(0.0, 1.0);
-            }
-            (dx, dy, blur, col)
-        }
-    };
-    if color.a <= 1e-5 {
-        return None;
-    }
-    Some(ResolvedDropShadow { dx, dy, blur, color })
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -998,129 +815,47 @@ fn apply_drop_shadow_to_rgba(
 // 4. Offscreen Element Filter Compositor (`filter: ...` + optional `opacity`/`mask`)
 // ============================================================================
 
-/// Computes the outer bleed capture padding (in logical pixels) for all visual decorations
-/// extending outside an element's border box: standard `shadow-sm..2xl` presets (`hot.flags`),
-/// custom outer shadows & `text-shadow` (`cold_effects`), outer rings (`cold_layout` `ring-*`),
-/// and outlines (`cold_border` `outline-*` + `outline-offset-*`).
-///
-/// Returns `0.0` when none of these outer decorations are present.
-#[allow(dead_code)]
-#[inline]
-pub(crate) fn style_outer_bleed_pad(style: &iss_core::StyleRef<'_>) -> f32 {
-    let effects = style.cold_effects();
-    let ring_width = style.ring_width().unwrap_or(0.0);
-    let ring_inset = effects.is_some_and(ColdEffects::ring_inset);
-    let outline = style.outline_width().map(|ow| {
-        (
-            ow,
-            style.outline_style().unwrap_or(iss_core::OutlineStyle::Solid),
-            None,
-            style.outline_offset().unwrap_or(0.0),
-        )
-    });
-    decorations_outer_bleed_pad(
-        style.shadow(),
-        iced::Shadow::default(),
-        ring_width,
-        ring_inset,
-        outline,
-        effects,
-    )
-}
-
-/// Computes the outer bleed capture padding (in logical pixels) from resolved box decorations
-/// (matching `IssBoxConfig::transform_capture_pad()` without a forced `4.0` floor when no outer
-/// decorations exist).
+/// Computes the outer bleed capture padding (in logical pixels) from a resolved [`ComputedStyle`]
+/// (outer box shadows, outer ring, outline, and text shadows).
 #[inline]
 pub(crate) fn decorations_outer_bleed_pad(
-    shadow_preset: Option<iss_core::ShadowPreset>,
+    computed: &ComputedStyle,
     shadow: iced::Shadow,
-    ring_width: f32,
-    ring_inset: bool,
-    outline: Option<(f32, iss_core::OutlineStyle, Option<Color>, f32)>,
-    effects: Option<&ColdEffects>,
 ) -> f32 {
     let mut pad = 0.0f32;
-    if let Some(sp) = shadow_preset {
-        match sp {
-            iss_core::ShadowPreset::None => {}
-            iss_core::ShadowPreset::Custom => {
-                if let Some(e) = effects {
-                    let cs = e.outer_shadow_custom;
-                    if cs.color.a > 0
-                        && (cs.blur() > 0.0 || cs.spread() > 0.0 || cs.dx() != 0.0 || cs.dy() != 0.0)
-                    {
-                        let ext = cs.blur() * 1.5
-                            + cs.spread().max(0.0)
-                            + cs.dx().abs().max(cs.dy().abs())
-                            + 4.0;
-                        pad = pad.max(ext);
-                    }
-                }
-            }
-            p => {
-                for &(dx, dy, blur, spread, _) in p.layers() {
-                    let ext = blur * 1.5 + spread.max(0.0) + dx.abs().max(dy.abs()) + 4.0;
-                    pad = pad.max(ext);
-                }
-            }
+    for s in computed.surface.box_shadows.as_slice() {
+        if !s.inset && s.color.a > 0 {
+            let ext = s.blur * 1.5
+                + s.spread.max(0.0)
+                + s.offset_x.abs().max(s.offset_y.abs())
+                + 4.0;
+            pad = pad.max(ext);
         }
     }
     if shadow.blur_radius > 0.0 || shadow.color.a > 0.0 {
-        let ext = shadow.blur_radius * 1.5 + shadow.offset.x.abs().max(shadow.offset.y.abs()) + 4.0;
+        let ext =
+            shadow.blur_radius * 1.5 + shadow.offset.x.abs().max(shadow.offset.y.abs()) + 4.0;
         pad = pad.max(ext);
     }
-    if ring_width > 0.0 && !ring_inset {
-        pad = pad.max(ring_width + 4.0);
-    }
-    if let Some((ow, ost, _, oo)) = outline {
-        if ow > 0.0 && ost != iss_core::OutlineStyle::None {
-            pad = pad.max(ow + oo.max(0.0) + 4.0);
+    if let Some(ring) = computed.surface.ring {
+        if ring.width_px > 0.0 && !ring.inset {
+            pad = pad.max(ring.width_px + 4.0);
         }
     }
-    if let Some(e) = effects {
-        let cs = e.outer_shadow_custom;
-        if cs.color.a > 0
-            && (cs.blur() > 0.0 || cs.spread() > 0.0 || cs.dx() != 0.0 || cs.dy() != 0.0)
-        {
-            let ext = cs.blur() * 1.5
-                + cs.spread().max(0.0)
-                + cs.dx().abs().max(cs.dy().abs())
-                + 4.0;
-            pad = pad.max(ext);
-        } else if shadow_preset.is_none()
-            && (e.shadow_color().is_some() || e.shadow_alpha().is_some())
-        {
-            pad = pad.max(64.0);
+    if let Some(out) = computed.surface.outline {
+        if out.width_px > 0.0 && out.style != iss_core::OutlineStyle::None {
+            pad = pad.max(out.width_px + out.offset_px.max(0.0) + 4.0);
         }
-        if let Some(ts) = e.text_shadow() {
-            match ts {
-                iss_core::TextShadowPreset::None => {}
-                iss_core::TextShadowPreset::Custom => {
-                    let tcs = e.text_shadow_custom;
-                    let ext = tcs.blur() * 1.5 + tcs.dx().abs().max(tcs.dy().abs()) + 2.0;
-                    pad = pad.max(ext);
-                }
-                p => {
-                    for &(dx, dy, blur, _) in p.layers() {
-                        let ext = blur * 1.5 + dx.abs().max(dy.abs()) + 2.0;
-                        pad = pad.max(ext);
-                    }
-                }
+    }
+    if let Some(reset) = computed.text.reset.as_deref() {
+        for ts in reset.text_shadows.as_slice() {
+            if ts.color.a > 0 {
+                let ext = ts.blur * 1.5 + ts.offset_x.abs().max(ts.offset_y.abs()) + 2.0;
+                pad = pad.max(ext);
             }
-        }
-        if ring_width <= 0.0 && !e.ring_inset() && e.ring_color_keyword().is_some() {
-            pad = pad.max(16.0);
         }
     }
     pad.clamp(0.0, 220.0)
-}
-
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-#[inline]
-fn filter_effects_outer_pad(effects: Option<&ColdEffects>, extra_outer_pad: f32) -> f32 {
-    let base = decorations_outer_bleed_pad(None, iced::Shadow::default(), 0.0, false, None, effects);
-    base.max(extra_outer_pad.max(0.0)).clamp(0.0, 220.0)
 }
 
 /// Returns `(max_blur_px, max_ds_pad_px, effective_opacity_mul)` for a [`FilterChain`].
@@ -1163,8 +898,7 @@ pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
     border_radius: ResolvedCorners,
     user_pad: Padding,
     opacity: f32,
-    effects: Option<&ColdEffects>,
-    custom_mask_specs: Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
+    mask: Option<&MaskStack>,
     clip_geom: Option<(Rectangle, &iss_core::values::ResolvedClipGeometry)>,
     chain: &iss_core::values::FilterChain,
     viewport: &Rectangle,
@@ -1180,7 +914,7 @@ where
         let blur_pad = (max_blur * 3.0).ceil();
         let pad = blur_pad
             .max(max_ds_pad)
-            .max(filter_effects_outer_pad(effects, extra_outer_pad))
+            .max(extra_outer_pad.max(0.0))
             .clamp(0.0, 220.0);
 
         let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
@@ -1217,13 +951,11 @@ where
             return false;
         };
 
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
-            || custom_mask_specs.is_some_and(|s| !s.is_empty());
+        let active_mask = mask.filter(|m| !m.is_empty());
         let active_clip = clip_geom.filter(|(_, g)| !g.is_none());
-        let css_mask_r8 = if has_mask {
+        let css_mask_r8 = if let Some(m) = active_mask {
             Some(crate::effects::cached_gpu_mask_r8(
-                effects,
-                custom_mask_specs,
+                m,
                 bounds,
                 border_widths,
                 border_radius,
@@ -1290,7 +1022,7 @@ where
         let blur_pad = (max_blur * 3.0).ceil();
         let pad = blur_pad
             .max(max_ds_pad)
-            .max(filter_effects_outer_pad(effects, extra_outer_pad))
+            .max(extra_outer_pad.max(0.0))
             .clamp(0.0, 220.0);
 
         let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
@@ -1322,8 +1054,8 @@ where
         let cap_w = buf.phys_w;
         let cap_h = buf.phys_h;
         let scale = buf.scale;
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
-            || custom_mask_specs.is_some_and(|s| !s.is_empty());
+        let active_mask = mask.filter(|m| !m.is_empty());
+        let has_mask = active_mask.is_some();
         let active_clip = clip_geom.filter(|(_, g)| !g.is_none());
         let has_clip = active_clip.is_some();
         let passes = iss_core::values::compile_filter_passes(chain.as_slice());
@@ -1395,10 +1127,9 @@ where
                 } = *sc;
 
                 let mask_slice = if has_mask || has_clip {
-                    if has_mask {
+                    if let Some(m) = active_mask {
                         crate::effects::eval_mask_field(
-                            effects,
-                            custom_mask_specs,
+                            m,
                             bounds,
                             border_widths,
                             border_radius,
@@ -1541,7 +1272,7 @@ where
             border_radius,
             user_pad,
             opacity,
-            effects,
+            mask,
             chain,
             viewport,
             extra_outer_pad,

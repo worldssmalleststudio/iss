@@ -1,5 +1,5 @@
 //! Tailwind CSS v4 theme-variable reference parser emitting typed [`PropValue<OwnedStorage>`]
-//! with lossless [`TokenRef<OwnedStorage>`] and flat RPN [`LengthExpr::Calc`] (zero `InlineStr`,
+//! with lossless [`TokenRef<OwnedStorage>`] and flat RPN [`LengthExpr::Calc`] (lossless storage,
 //! zero `ThemeVarBinding`, zero 3-pass string round-trip).
 //!
 //! Supports:
@@ -325,6 +325,22 @@ fn is_inset_box_shadow_var(v: &ParsedVar) -> bool {
     }
 }
 
+fn extract_var_chain<'a>(first_name: &'a str, fallback: &'a str) -> (Vec<&'a str>, &'a str) {
+    let mut names = vec![first_name];
+    let mut cur = fallback.trim();
+    for _ in 0..8 {
+        if let Some((next_var, next_fb)) = split_balanced_var_expr(cur) {
+            if is_valid_css_var_name(next_var) {
+                names.push(next_var);
+                cur = next_fb.unwrap_or("").trim();
+                continue;
+            }
+        }
+        break;
+    }
+    (names, cur)
+}
+
 fn parsed_var_to_color_expr(v: &ParsedVar) -> ColorExpr<OwnedStorage> {
     let alpha = v.alpha.map(AlphaMod::Fixed);
     let fb_str = terminal_fallback(&v.fallback);
@@ -336,10 +352,23 @@ fn parsed_var_to_color_expr(v: &ParsedVar) -> ColorExpr<OwnedStorage> {
             .or_else(|| parse_color_token(fb_str))
     };
     if let Some(ref name) = v.var_name {
-        ColorExpr::Token {
-            token: TokenRef::from_owned_name(name),
-            alpha,
-            fallback,
+        let (chain, _) = extract_var_chain(name, &v.fallback);
+        if chain.len() > 1 {
+            let tokens: Vec<TokenRef<OwnedStorage>> = chain
+                .into_iter()
+                .map(TokenRef::from_owned_name)
+                .collect();
+            ColorExpr::TokenChain {
+                tokens: Arc::from(tokens),
+                alpha,
+                fallback,
+            }
+        } else {
+            ColorExpr::Token {
+                token: TokenRef::from_owned_name(name),
+                alpha,
+                fallback,
+            }
         }
     } else if let Some(c) = fallback {
         ColorExpr::Solid(match v.alpha {
@@ -380,15 +409,33 @@ fn negate_length_expr(expr: LengthExpr<OwnedStorage>) -> LengthExpr<OwnedStorage
 
 fn parsed_var_to_length_expr(v: &ParsedVar, neg: bool) -> Option<LengthExpr<OwnedStorage>> {
     let base = if let Some(ref name) = v.var_name {
-        let fb_str = terminal_fallback(&v.fallback);
+        let (chain, fb_str) = extract_var_chain(name, &v.fallback);
         let fallback_px = if fb_str.is_empty() {
             None
         } else {
             parse_theme_length_px_strict(fb_str).or_else(|| parse_signed_css_px(fb_str))
         };
-        LengthExpr::Token {
-            token: TokenRef::from_owned_name(name),
-            fallback_px,
+        if chain.len() > 1 {
+            let mut ops: Vec<CalcOp<OwnedStorage>> = Vec::with_capacity(chain.len() * 2 + 1);
+            for n in &chain {
+                ops.push(CalcOp::Token(TokenRef::from_owned_name(n)));
+            }
+            if let Some(px) = fallback_px {
+                ops.push(CalcOp::Px(px));
+                for _ in 0..chain.len() {
+                    ops.push(CalcOp::Fallback);
+                }
+            } else {
+                for _ in 0..(chain.len() - 1) {
+                    ops.push(CalcOp::Fallback);
+                }
+            }
+            LengthExpr::Calc(Arc::from(ops))
+        } else {
+            LengthExpr::Token {
+                token: TokenRef::from_owned_name(name),
+                fallback_px,
+            }
         }
     } else {
         parse_css_length_expr(&v.raw_expr)?
@@ -460,6 +507,24 @@ fn emit_var_target<T: StyleSink + ?Sized>(
         VarTarget::BgImage => {
             if let Some(decl) = parse_bg_image_decl_str(&v.fallback) {
                 sink.set_bg_image_decl(decl);
+            } else if let Some(ref name) = v.var_name {
+                // Store token reference in LocalFile marker for theme-time gradient/image expansion.
+                let layer = crate::values::BgLayerSpec {
+                    source: crate::values::PaintImageSpec::Image(
+                        crate::values::ImageSource::LocalFile {
+                            path: Arc::from(format!("var({name})")),
+                            format: crate::values::ImageFormat::Svg,
+                        },
+                    ),
+                    size: crate::BgSize::Auto,
+                    position: (LengthExpr::Percent(0.0), LengthExpr::Percent(0.0)),
+                    repeat: crate::BgRepeat::Repeat,
+                    origin: crate::BgOrigin::Padding,
+                    clip: crate::BgClip::Border,
+                    attachment: crate::BgAttachment::Scroll,
+                    blend: crate::BgBlendMode::Normal,
+                };
+                sink.set_bg_image_decl(crate::values::BgImageDecl::Explicit(Arc::from([layer])));
             }
         }
         VarTarget::BgFromColor => {
@@ -980,11 +1045,22 @@ fn emit_var_target<T: StyleSink + ?Sized>(
             }
         }
         VarTarget::TransformOrigin => {
-            sink.push_base(PropValue::TransformOrigin([
-                LengthExpr::Percent(50.0),
-                LengthExpr::Percent(50.0),
-                LengthExpr::Px(0.0),
-            ]));
+            if let Some(ref name) = v.var_name {
+                sink.push_base(PropValue::TransformOrigin([
+                    LengthExpr::Token {
+                        token: TokenRef::from_owned_name(name),
+                        fallback_px: None,
+                    },
+                    LengthExpr::Percent(50.0),
+                    LengthExpr::Px(0.0),
+                ]));
+            } else {
+                sink.push_base(PropValue::TransformOrigin([
+                    LengthExpr::Percent(50.0),
+                    LengthExpr::Percent(50.0),
+                    LengthExpr::Px(0.0),
+                ]));
+            }
         }
         VarTarget::GridColsTemplate | VarTarget::GridRowsTemplate => {
             let tpl = if let Some(spec) = parse_dynamic_grid_template(&v.raw_expr) {

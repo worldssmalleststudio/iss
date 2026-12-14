@@ -18,7 +18,7 @@ use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage
 use crate::values::{
     AnimationSpec, BackdropFilterDecl, BackgroundStack, BgImageDecl, BoxShadowDecl, BoxShadowList,
     ClipPathSpec, ClipShape, ColorExpr, ColorOrAuto, CompositorHint, ContainerNameSpec,
-    ContentSpec, CursorSpec, EasingSpec, FilterChain, FilterDecl, FontFamilyEntry,
+    ContentSpec, CursorSpec, DurationExpr, EasingSpec, FilterChain, FilterDecl, FontFamilyEntry,
     FontFamilyStackSpec, FontFeatureListSpec, FontFeatureTag, GridTemplateSpec, GridTrackSpec,
     ImageSource, LengthExpr, LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, MaskImageDecl,
     MaskStack, OffsetExpr, ResolvedAnimationSpec, ResolvedContent, ResolvedCursor,
@@ -377,6 +377,14 @@ impl<S: Storage> ToOwnedProp<S> for GridTrackSpec<S> {
     #[inline]
     fn to_owned_prop(&self) -> Self::Owned {
         self.to_owned_spec()
+    }
+}
+
+impl<S: Storage> ToOwnedProp<S> for DurationExpr<S> {
+    type Owned = DurationExpr<OwnedStorage>;
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        self.to_owned_expr()
     }
 }
 
@@ -1253,6 +1261,56 @@ macro_rules! define_css_properties {
             + AnimationStyleSink
         {
         }
+
+        /// Crate-internal test witness for `iss-core` unit tests calling `emit_verified_css`.
+        /// Invisible outside `iss-core` (`#[cfg(test)] pub(crate)`) so downstream crates MUST
+        /// prove completeness through `iss::runtime::IssRuntime`.
+        #[cfg(test)]
+        pub(crate) struct TestSchemaRuntime;
+
+        #[cfg(test)]
+        impl LayoutStyleSink for TestSchemaRuntime {
+            $(fn $l_field(&mut self, _v: &$l_res) -> Handled<prop_tags::$l_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+        }
+
+        #[cfg(test)]
+        impl PaintStyleSink for TestSchemaRuntime {
+            $(fn $p_field(&mut self, _v: &$p_res) -> Handled<prop_tags::$p_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+        }
+
+        #[cfg(test)]
+        impl AnimationStyleSink for TestSchemaRuntime {
+            $(fn $a_field(&mut self, _v: &$a_res) -> Handled<prop_tags::$a_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+        }
+
+        #[cfg(test)]
+        impl TextStyleSink for TestSchemaRuntime {
+            $(fn $tr_field(&mut self, _v: &$tr_res) -> Handled<prop_tags::$tr_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+            $(fn $ti_field(&mut self, _v: &$ti_res) -> Handled<prop_tags::$ti_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+        }
+
+        #[cfg(test)]
+        impl InteractionStyleSink for TestSchemaRuntime {
+            $(fn $ii_field(&mut self, _v: &$ii_res) -> Handled<prop_tags::$ii_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+            $(fn $ir_field(&mut self, _v: &$ir_res) -> Handled<prop_tags::$ir_var> {
+                Handled::prove(ConsumerWitness::__iss_internal_builder_seal())
+            })+
+        }
+
+        #[cfg(test)]
+        impl VerifiedRuntime for TestSchemaRuntime {}
     };
 }
 
@@ -2789,7 +2847,7 @@ define_css_properties! {
             initial: TransitionBehavior::Normal,
         },
         transition_duration => TransitionDuration {
-            authored: f32,
+            authored: DurationExpr<S>,
             resolved: f32,
             order: MOTION,
             anim: None,
@@ -2802,7 +2860,7 @@ define_css_properties! {
             initial: 0.0_f32,
         },
         transition_delay => TransitionDelay {
-            authored: f32,
+            authored: DurationExpr<S>,
             resolved: f32,
             order: MOTION,
             anim: None,

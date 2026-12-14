@@ -98,52 +98,50 @@ fn theme_var_color_utilities_alpha_and_fallback_resolve_cleanly() {
 
     let r = s.resolve_theme(&theme);
     let rr = r.as_style_ref();
+    let rc = r.compute_default();
     assert!(!rr.has_theme_tokens());
     assert_eq!(rr.bg(), Some(IssColor::hex(0x38BDF8).with_opacity(0.25)));
     assert_eq!(rr.text_color(), Some(IssColor::hex(0xF8FAFC)));
     assert_eq!(rr.border_color(), Some(IssColor::hex(0x334155)));
-    assert_eq!(rr.border_side_colors()[0], Some(IssColor::hex(0xF59E0B)));
+    assert_eq!(rc.surface.border_colors.top, IssColor::hex(0xF59E0B));
     assert_eq!(rr.outline_color(), Some(OutlineColor::Color(IssColor::hex(0x6366F1))));
     assert_eq!(rr.ring_color(), Some(IssColor::hex(0x6366F1)));
     assert_eq!(
-        rr.inset_ring_color(),
+        rr.get_inset_ring_color(),
         Some(ShadowColor::Color(IssColor::hex(0x6366F1)))
     );
     assert_eq!(
         rr.decoration_color(),
         Some(DecorationColor::Color(IssColor::hex(0xF59E0B)))
     );
-    let cb = rr.cold_bg().expect("gradient cold bg");
-    assert_eq!(cb.from_color(), Some(IssColor::hex(0x0EA5E9)));
-    assert_eq!(cb.via_color(), Some(IssColor::hex(0x22C55E)));
-    assert_eq!(cb.to_color(), Some(IssColor::hex(0xA855F7)));
-    assert_eq!(
-        rr.shadow_color(),
-        Some(ShadowColor::Color(IssColor::hex(0xEC4899).with_opacity(0.40)))
-    );
-    assert_eq!(
-        rr.inset_shadow_color(),
-        Some(ShadowColor::Color(IssColor::hex(0xEC4899).with_opacity(0.30)))
-    );
-    assert_eq!(
-        rr.text_shadow_color(),
-        Some(ShadowColor::Color(IssColor::hex(0xEC4899).with_opacity(0.50)))
-    );
-    assert_eq!(
-        rr.cold_filters().and_then(|f| f.drop_shadow_color()),
-        Some(ShadowColor::Color(IssColor::hex(0xEC4899).with_opacity(0.50)))
-    );
+    match &rc.surface.background_layers.iter().next().expect("gradient layer").source {
+        crate::values::PaintImage::Gradient(g) => {
+            let colors: Vec<IssColor> = g.stops.iter().map(|st| st.color).collect();
+            assert_eq!(
+                colors,
+                vec![
+                    IssColor::hex(0x0EA5E9),
+                    IssColor::hex(0x22C55E),
+                    IssColor::hex(0xA855F7),
+                ]
+            );
+        }
+        other => panic!("expected gradient, got {other:?}"),
+    }
+    assert!(rc.surface.box_shadows.iter().any(|sh| !sh.inset && sh.color == IssColor::hex(0xEC4899).with_opacity(0.40)));
+    assert!(rc.surface.box_shadows.iter().any(|sh| sh.inset && sh.color == IssColor::hex(0xEC4899).with_opacity(0.30)));
+    assert!(rc.text.reset.as_ref().unwrap().text_shadows.iter().any(|sh| sh.color == IssColor::hex(0xEC4899).with_opacity(0.50)));
+    assert!(rc.effects.as_ref().unwrap().filters.iter().any(|op| matches!(op, crate::values::FilterOp::DropShadow(ds) if ds.color == IssColor::hex(0xEC4899).with_opacity(0.50))));
     assert_eq!(rr.svg_fill(), Some(SvgPaint::Color(IssColor::hex(0x14B8A6))));
     assert_eq!(rr.svg_stroke(), Some(SvgPaint::Color(IssColor::hex(0x14B8A6))));
     assert_eq!(rr.accent_color(), Some(AccentColor::Color(IssColor::hex(0x38BDF8))));
     assert_eq!(rr.caret_color(), Some(CaretColor::Color(IssColor::hex(0x38BDF8))));
     assert_eq!(
-        rr.scrollbar_thumb(),
-        Some(ScrollbarColorPart::Color(IssColor::hex(0x475569)))
-    );
-    assert_eq!(
-        rr.scrollbar_track(),
-        Some(ScrollbarColorPart::Color(IssColor::hex(0x0F172A)))
+        rc.interaction.scrollbar_color,
+        crate::values::ResolvedScrollbarColors::Custom {
+            thumb: IssColor::hex(0x475569),
+            track: IssColor::hex(0x0F172A),
+        }
     );
 
     // Fallback syntax `[var(--missing, #22c55e)]` works even with an empty theme.
@@ -241,7 +239,7 @@ fn typed_builders_mix_and_css_emission_parity() {
         .p_var("--spacing-card")
         .mix(IssStyle::new().bg_var("--color-surface"));
     assert!(mixed.has_theme_tokens());
-    assert_eq!(mixed.theme_bindings().len(), 2);
+    assert!(mixed.rule_count() >= 2);
 
     // CSS emission emits real `var(--...)` and `color-mix(in oklab, ...)`
     let inline_css = parsed.to_inline_css();
@@ -365,11 +363,11 @@ fn m20_opt_nested_theme_stack_stacked_variants_gradient_via_none_and_mix() {
          border border-(--color-border) rounded-(--radius-card)",
     )
     .unwrap();
-    let themed = stacked.resolve_theme_stack(&[&outer, &mid, &inner]);
+    let themed = stacked.resolve_theme_with_stack(&[&outer, &mid, &inner]);
     assert!(!themed.has_theme_tokens());
     assert_eq!(themed.as_style_ref().bg(), Some(IssColor::hex(0x0F172A)));
     assert_eq!(themed.as_style_ref().border_color(), Some(IssColor::hex(0x334155)));
-    assert_eq!(themed.as_style_ref().border_radius(), Some(crate::AuthoredCorners::from_px([14.0; 4])));
+    assert_eq!(themed.as_style_ref().authored_border_radius(), crate::AuthoredCorners::from_px([14.0; 4]));
 
     // Evaluate dark + hover + group-hover + @md (450px >= 448px)
     let ctx = SelectorEvalContext::default()
@@ -399,23 +397,36 @@ fn m20_opt_nested_theme_stack_stacked_variants_gradient_via_none_and_mix() {
         .to_var_alpha("--color-c", 0.8);
     assert_eq!(grad, grad_typed);
     let grad_r = grad.resolve_theme(&outer);
-    let grad_ref = grad_r.as_style_ref();
-    let cb = grad_ref.cold_bg().unwrap();
-    assert_eq!(cb.from_color(), Some(IssColor::hex(0x0EA5E9).with_opacity(0.6)));
-    assert_eq!(cb.via_color(), Some(IssColor::hex(0x6366F1).with_opacity(0.5)));
-    assert_eq!(cb.to_color(), Some(IssColor::hex(0xEC4899).with_opacity(0.8)));
+    let grad_stops = |spec: &IssStyle| -> Vec<IssColor> {
+        match &spec.compute_default().surface.background_layers.iter().next().unwrap().source {
+            crate::values::PaintImage::Gradient(g) => g.stops.iter().map(|st| st.color).collect(),
+            other => panic!("expected gradient, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        grad_stops(&grad_r),
+        vec![
+            IssColor::hex(0x0EA5E9).with_opacity(0.6),
+            IssColor::hex(0x6366F1).with_opacity(0.5),
+            IssColor::hex(0xEC4899).with_opacity(0.8),
+        ]
+    );
 
     // 1. Same-class `via-(--color-b) via-none` clears `via` cleanly
     let grad_reset_same = parse_classes("bg-linear-to-r from-(--color-a) via-(--color-b) via-none to-(--color-c)").unwrap();
     let gr1 = grad_reset_same.resolve_theme(&outer);
-    assert!(gr1.as_style_ref().cold_bg().unwrap().via_cleared());
-    assert_eq!(gr1.as_style_ref().cold_bg().unwrap().via_color(), None);
+    assert_eq!(grad_stops(&gr1), vec![IssColor::hex(0x0EA5E9), IssColor::hex(0xEC4899)]);
 
     // 2. `.mix(parse_classes("via-none"))` clears earlier `via-(--color-b)` cleanly
     let grad_reset_mix = grad.clone().mix(parse_classes("via-none").unwrap());
     let gr2 = grad_reset_mix.resolve_theme(&outer);
-    assert!(gr2.as_style_ref().cold_bg().unwrap().via_cleared());
-    assert_eq!(gr2.as_style_ref().cold_bg().unwrap().via_color(), None);
+    assert_eq!(
+        grad_stops(&gr2),
+        vec![
+            IssColor::hex(0x0EA5E9).with_opacity(0.6),
+            IssColor::hex(0xEC4899).with_opacity(0.8),
+        ]
+    );
 
     // 3. Typed `.via_var("--color-b").via_none()` clears earlier `via_var` cleanly
     let grad_reset_typed = IssStyle::new()
@@ -425,15 +436,13 @@ fn m20_opt_nested_theme_stack_stacked_variants_gradient_via_none_and_mix() {
         .via_none()
         .to_var("--color-c");
     let gr3 = grad_reset_typed.resolve_theme(&outer);
-    assert!(gr3.as_style_ref().cold_bg().unwrap().via_cleared());
-    assert_eq!(gr3.as_style_ref().cold_bg().unwrap().via_color(), None);
+    assert_eq!(grad_stops(&gr3), vec![IssColor::hex(0x0EA5E9), IssColor::hex(0xEC4899)]);
 
     // 4. `dark:via-none` clears `via-(--color-b)` in dark mode via fused `resolve_theme_and_viewport`
     let grad_dark_reset = parse_classes("bg-linear-to-r from-(--color-a) via-(--color-b) dark:via-none to-(--color-c)").unwrap();
     let vp_dark = ViewportResolveCtx { width: 800.0, is_dark: true, ..ViewportResolveCtx::default() };
     let gr4 = grad_dark_reset.as_style_ref().resolve_theme_and_viewport(&[&outer], &vp_dark);
-    assert!(gr4.as_style_ref().cold_bg().unwrap().via_cleared());
-    assert_eq!(gr4.as_style_ref().cold_bg().unwrap().via_color(), None);
+    assert_eq!(grad_stops(&gr4), vec![IssColor::hex(0x0EA5E9), IssColor::hex(0xEC4899)]);
 
     // 5. Concrete utility overriding earlier theme binding in same class list & `mix()`
     let override_same = parse_classes("bg-(--color-surface) bg-sky-500").unwrap().resolve_theme(&outer);
@@ -446,6 +455,6 @@ fn m20_opt_nested_theme_stack_stacked_variants_gradient_via_none_and_mix() {
     // 6. Fused `resolve_theme_and_viewport` matches two-step `resolve_theme_stack().resolve_viewport()` identically!
     let vp_ctx = ViewportResolveCtx { width: 800.0, is_dark: true, ..ViewportResolveCtx::default() };
     let fused = stacked.as_style_ref().resolve_theme_and_viewport(&[&outer, &mid, &inner], &vp_ctx);
-    let two_step = stacked.resolve_theme_stack(&[&outer, &mid, &inner]).resolve_viewport(&vp_ctx);
+    let two_step = stacked.resolve_theme_with_stack(&[&outer, &mid, &inner]).resolve_viewport(&vp_ctx);
     assert_eq!(fused, two_step);
 }

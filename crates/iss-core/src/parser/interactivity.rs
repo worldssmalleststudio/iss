@@ -333,7 +333,11 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             sink.set_compositor_hint(CompositorHint::AUTO);
             return Ok(true);
         }
-        "will-change-scroll" | "will-change-contents" => {
+        "will-change-scroll" => {
+            sink.set_compositor_hint(CompositorHint::WILL_CHANGE_SCROLL);
+            return Ok(true);
+        }
+        "will-change-contents" => {
             sink.set_compositor_hint(CompositorHint::WILL_CHANGE_CONTENTS);
             return Ok(true);
         }

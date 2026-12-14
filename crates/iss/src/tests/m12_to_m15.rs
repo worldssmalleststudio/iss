@@ -49,10 +49,21 @@ use crate::*;
         let r_md_dark_tw = TW_M12.resolve(800.0, true);
         let r_md_dark_typed = typed_s.resolve(800.0, true);
         assert_eq!(r_md_dark_tw.to_owned(), r_md_dark_typed);
-        assert_eq!(r_md_dark_tw.origin_z(), None);
-        assert!(r_md_dark_tw.rotate_none());
-        assert!(r_md_dark_tw.scale_none());
-        assert!(r_md_dark_tw.zoom_normal());
+        let c_md_dark = r_md_dark_tw.compute_default();
+        assert_eq!(
+            c_md_dark.effects.as_ref().map(|e| e.transform_origin[2].clone()),
+            Some(iss_core::values::ResolvedLength::ZERO)
+        );
+        assert!(c_md_dark.effects.as_ref().is_none_or(|e| {
+            !e.transforms.iter().any(|op| {
+                matches!(
+                    op,
+                    iss_core::values::TransformOp::Rotate3d(_, _, _, _)
+                        | iss_core::values::TransformOp::Scale3d(_, _, _)
+                )
+            })
+        }));
+        assert_eq!(c_md_dark.layout.zoom, 1.0);
     }
 
     #[test]
@@ -98,19 +109,40 @@ use crate::*;
         // 3. Keyframe evaluations (spin, pulse, ping, bounce) + IssContext::with_animation_time
         let ctx_spin = IssContext::new(480.0).with_animation_time(0.25);
         let spun = ctx_spin.resolve(tw!("w-10 h-10 bg-sky-500 animate-spin"));
-        assert!((spun.rotate().unwrap() - 90.0).abs() < 0.1);
+        let spun_rot = spun.compute_default().effects.as_ref().and_then(|e| {
+            e.transforms.iter().find_map(|op| match *op {
+                iss_core::values::TransformOp::Rotate3d(_, _, z, deg) if z.abs() > 0.5 => Some(deg),
+                _ => None,
+            })
+        });
+        assert!((spun_rot.unwrap() - 90.0).abs() < 0.1);
 
         let pulsed = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-pulse"), 1.0);
         assert!((pulsed.get_opacity().unwrap() - 0.5).abs() < 0.01);
 
         let pinged = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-ping"), 0.75);
-        assert!((pinged.get_scale_x().unwrap() - 2.0).abs() < 0.01);
+        let ping_sx = pinged.compute_default().effects.as_ref().and_then(|e| {
+            e.transforms.iter().find_map(|op| match *op {
+                iss_core::values::TransformOp::Scale3d(sx, _, _) => Some(sx),
+                _ => None,
+            })
+        });
+        assert!((ping_sx.unwrap() - 2.0).abs() < 0.01);
         assert!(pinged.get_opacity().unwrap() < 0.01);
 
         let bounced = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-bounce"), 0.0);
-        assert_eq!(bounced.get_translate_y(), Some(BgCoord::Percent(-25.0)));
+        let bounce_ty = |s: &IssStyle| -> Option<f32> {
+            s.compute_default().effects.as_ref().and_then(|e| {
+                e.transforms.iter().find_map(|op| match *op {
+                    iss_core::values::TransformOp::TranslatePct(_, y) => Some(y),
+                    iss_core::values::TransformOp::Translate3d(_, y, _) => Some(y),
+                    _ => None,
+                })
+            })
+        };
+        assert_eq!(bounce_ty(&bounced), Some(-25.0));
         let bounced_mid = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-bounce"), 0.5);
-        assert_eq!(bounced_mid.get_translate_y(), Some(BgCoord::Percent(0.0)));
+        assert!(bounce_ty(&bounced_mid).unwrap_or(0.0).abs() < 1e-4);
 
         // 4. Transition interpolation honors duration, delay, ease, and transition-property
         let from_s = tw!("w-16 h-10 bg-sky-500 opacity-100 transition-all duration-400 ease-in-out");
@@ -124,8 +156,8 @@ use crate::*;
         let to_c = tw!("w-32 bg-emerald-500 transition-colors duration-400 ease-linear");
         let mid_c = interpolate_styles(from_c, to_c, 200.0);
         assert_eq!(mid_c.width(), Some(IssLength::Px(128.0)));
-        assert_ne!(mid_c.get_bg(), from_c.bg());
-        assert_ne!(mid_c.get_bg(), to_c.bg());
+        assert_ne!(mid_c.get_bg(), from_c.as_style_ref().bg());
+        assert_ne!(mid_c.get_bg(), to_c.as_style_ref().bg());
 
         // 5. Simple widgets remain on FeatureFlags::NONE fast path when using transition-* / forced-color-adjust-*
         assert_eq!(
@@ -151,8 +183,8 @@ use crate::*;
         let from_svg = tw!("fill-sky-500 transition-colors duration-400 ease-linear");
         let to_svg = tw!("fill-emerald-500");
         let mid_svg = interpolate_styles(from_svg, to_svg, 200.0);
-        assert_ne!(mid_svg.get_svg_fill(), from_svg.into_iss().svg_fill());
-        assert_ne!(mid_svg.get_svg_fill(), to_svg.into_iss().svg_fill());
+        assert_ne!(mid_svg.svg_fill(), from_svg.into_iss().svg_fill());
+        assert_ne!(mid_svg.svg_fill(), to_svg.into_iss().svg_fill());
 
         // 3. `duration-initial` and `transition-none` snap immediately
         let from_init = tw!("opacity-0 transition duration-initial");
@@ -169,13 +201,19 @@ use crate::*;
             assert!((eval_cubic_bezier(0.25, 0.25, 0.75, 0.75, t) - t).abs() < 1e-6);
         }
 
-        // 5. ColdTransforms must remain unallocated when interpolating non-transform styles
+        // 5. No transform/filter/mask ops allocated when interpolating color + opacity styles
         let from_col = tw!("bg-sky-500 opacity-50 transition duration-200");
         let to_col = tw!("bg-emerald-500 opacity-100 transition duration-200");
         let mid_col = interpolate_styles(from_col, to_col, 100.0);
         assert!(
-            mid_col.as_style_ref().cold_transforms().is_none(),
-            "interpolating colors/opacity must not allocate ColdTransforms"
+            !mid_col.prop_mask().contains(iss_core::schema::PropId::Transform)
+                && mid_col.compute_default().effects.as_ref().is_none_or(|e| {
+                    e.transforms.is_empty()
+                        && e.filters.is_empty()
+                        && e.backdrop_filters.is_empty()
+                        && e.mask.is_empty()
+                }),
+            "interpolating colors/opacity must not synthesize transforms/filters/masks"
         );
     }
 
@@ -226,10 +264,9 @@ use crate::*;
 
         assert_eq!(compiled, parsed);
         assert_eq!(compiled, typed);
-        assert_eq!(core::mem::size_of::<crate::ir::ColdInteractivity>(), 40);
-        assert!(core::mem::size_of::<crate::ir::ColdInteractivity>() <= 40);
+        assert_eq!(core::mem::size_of::<TwStyle>(), 8);
 
-        let css = compiled.to_inline_css();
+        let css = crate::to_inline_css(&compiled.to_style());
         for expected in [
             "accent-color: #00a6f4",
             "appearance: none",
@@ -293,7 +330,10 @@ use crate::*;
         assert_eq!(narrow_light.scroll_snap_type(), Some(ScrollSnapType::X));
         assert_eq!(narrow_light.user_select(), Some(UserSelect::None));
         assert_eq!(narrow_light.touch_action(), TouchAction::PAN_X);
-        assert_eq!(narrow_light.hover_state().cursor, Some(Cursor::Pointer));
+        assert_eq!(
+            narrow_light.resolve_with_states(480.0, false, VariantKey::HOVER).cursor(),
+            Some(Cursor::Pointer)
+        );
 
         let wide_dark = var_tw.resolve(800.0, true);
         assert_eq!(wide_dark.accent_color(), Some(AccentColor::Color(palette::EMERALD_400)));
@@ -307,11 +347,17 @@ use crate::*;
         let base = tw!("cursor-grab pointer-events-none select-none scrollbar-thin scrollbar-thumb-sky-500");
         let over = tw!("cursor-grabbing pointer-events-auto select-text scrollbar-none");
         let mixed = base.mix(over);
-        assert_eq!(mixed.get_cursor(), Some(Cursor::Grabbing));
+        assert_eq!(mixed.cursor(), Some(Cursor::Grabbing));
         assert_eq!(mixed.get_pointer_events(), Some(PointerEvents::Auto));
-        assert_eq!(mixed.get_user_select(), Some(UserSelect::Text));
-        assert_eq!(mixed.get_scrollbar_width(), Some(ScrollbarWidth::None));
-        assert_eq!(mixed.get_scrollbar_thumb(), Some(ScrollbarColorPart::Color(palette::SKY_500)));
+        assert_eq!(mixed.user_select(), Some(UserSelect::Text));
+        assert_eq!(mixed.scrollbar_width(), Some(ScrollbarWidth::None));
+        assert_eq!(
+            mixed.compute_default().interaction.scrollbar_color,
+            iss_core::values::ResolvedScrollbarColors::Custom {
+                thumb: palette::SKY_500,
+                track: IssColor::TRANSPARENT,
+            }
+        );
 
         // 4. All 37 cursor variants map cleanly to Iced mouse::Interaction
         use iced::mouse::Interaction;
@@ -365,7 +411,7 @@ use crate::*;
         // 5. Simple cards stay on FeatureFlags::NONE fast path (0 interactivity overhead)
         let plain = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl");
         assert_eq!(plain.features(), FeatureFlags::NONE);
-        assert!(plain.cold_interactivity().is_none());
+        assert!(!plain.to_style().prop_mask().contains(iss_core::schema::PropId::Cursor));
 
         // 6. Scroll snap target solver, scrollbar snapshot & control helper checks
         let items = [(0.0, 100.0), (116.0, 100.0), (232.0, 100.0)];
@@ -705,24 +751,23 @@ use crate::*;
     #[test]
     fn milestone15_tw_macro_new_features_and_compactness() {
         // Verify compile-time tw!() handles trailing `!`, `2xl:`, `focus-visible:`, `calc()`,
-        // `/[37%]`, `oklch()`, stacked variants, and zero cold slabs on simple styles.
-        let simple = tw!("p-4 bg-zinc-900 rounded-xl");
-        assert!(simple.cold().is_none());
-        assert!(simple.cold_grid().is_none());
-        assert!(simple.cold_bg().is_none());
-        assert!(simple.typo().is_none());
-        assert!(simple.variants().is_empty());
+        // `/[37%]`, `oklch()`, stacked variants, and zero optional slabs on simple styles.
+        let simple = tw!("p-4 bg-zinc-900 rounded-xl").to_style();
+        assert!(simple.compute_default().effects.is_none());
+        assert!(simple.compute_default().animation.is_none());
+        assert!(simple.compute_default().text.reset.is_none());
+        assert!(!simple.has_conditional_decls());
 
-        let grid_only = tw!("grid grid-cols-3 gap-2");
-        assert!(grid_only.cold().is_none(), "grid-only style must not emit ColdLayout");
-        assert!(grid_only.cold_grid().is_some(), "grid-only style must emit ColdGrid");
+        let grid_only = tw!("grid grid-cols-3 gap-2").to_style();
+        assert!(grid_only.compute_default().effects.is_none());
+        assert!(grid_only.grid_template_columns().is_some());
 
         let rich = tw!(
             "p-[calc(1rem+4px)] bg-sky-500/[37%] bg-red-500! bg-blue-500 \
              2xl:p-8 sm:dark:hover:bg-amber-500 sm:dark:hover:bg-emerald-500! dark:focus-visible:outline-2"
         );
-        assert_eq!(rich.pad_top(), Some(20.0));
-        assert_eq!(rich.bg(), Some(palette::RED_500));
+        assert_eq!(rich.as_style_ref().pad_top(), Some(20.0));
+        assert_eq!(rich.as_style_ref().bg(), Some(palette::RED_500));
         assert_eq!(rich.resolve(1536.0, false).pad_top(), Some(32.0));
         assert_eq!(
             rich.resolve_with_states(800.0, true, VariantKey::HOVER).bg(),

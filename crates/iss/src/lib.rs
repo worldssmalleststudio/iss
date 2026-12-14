@@ -53,6 +53,7 @@ mod layout_m5;
 mod layout_widgets;
 pub(crate) mod paint_plan;
 mod pseudo;
+pub mod runtime;
 mod selector_box;
 mod selector_ctx;
 mod snap_scroll;
@@ -131,54 +132,81 @@ pub use crate::typography::{
 #[doc(hidden)]
 pub use iss_core as __private_core;
 
-/// Low-level compiled style IR slabs, codegen storage primitives, and CSS parity emitter helpers.
-///
-/// Most application code only needs top-level `iss::*`, [`typed`], or [`short`]. This module
-/// keeps internal layout/storage types accessible for benchmarks, tooling, and parity harnesses
-/// without cluttering the crate root.
+/// Low-level compiled style IR, schema, and verified CSS emitter primitives.
 pub mod ir {
     pub use iss_core::{
-        compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
-        format_selector_css, format_selector_css_with_theme_mode, CascadeKey, ColdBackground,
-        ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity,
-        ColdLayout, ColdMotionSvg, ColdPresentMask, ColdStorage, ColdTextStrings, ColdTransforms,
-        ColdTypoStorage, ColdTypoWithStrings, ColdTypography, CompactGridTrack, CompactShadow,
-        CompiledStyle, Decl, DeclStorage, EvalCtx, ExtendedVariantEntry, HotStyle, InheritedDecl,
-        InlineStr, OwnedDeclSet, PropertyOrder, StaticCold, StaticDeclBundle, StaticTypo,
-        StyleFlags, StyleOp, StyleOpMeta, TextStrSlot, ThemeVarPayload, VariantEntry,
+        compute_data, compute_data_with_ctx, escape_css_class_ident, CompactGridTrack,
+        CompactShadow, ComputedAnimation, ComputedEffects, ComputedInteraction, ComputedLayout,
+        ComputedStyle, ComputedSurface, ComputedText, ComputedTextReset, DirMask, EvalCtx, EvalEnv,
+        InheritedEnv, InheritedInteraction, IntraTier, MediaFlags, OwnedStyleSpec, Predicate,
+        PredicateFlags, PropBitSet, PropId, PropMeta, PropValue, PropertyOrder, Rule,
+        StaticStyleSpec, StyleSpec, StyleSpecData, TextEnv, TokenRule, VerifiedRuntime,
         DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
     };
 }
 
+/// Emits runtime-verified inline CSS declarations for `style`, statically proven against
+/// [`runtime::IssRuntime`] (`VerifiedRuntime`).
+#[inline]
+pub fn to_inline_css<'a>(style: impl IntoIss<'a>) -> String {
+    let sref = style.into_iss();
+    iss_core::css::emit_verified_css::<runtime::IssRuntime>(sref.as_spec())
+}
+
+/// Emits runtime-verified CSS rules (base + conditional variants) scoped to `scope_selector`,
+/// statically proven against [`runtime::IssRuntime`] (`VerifiedRuntime`).
+#[inline]
+pub fn to_css_rules<'a>(style: impl IntoIss<'a>, scope_selector: &str) -> String {
+    let sref = style.into_iss();
+    iss_core::css::emit_verified_css_rules::<runtime::IssRuntime>(sref.as_spec(), scope_selector)
+        .join("\n")
+}
+
+/// Emits runtime-verified CSS rules scoped to `scope_selector` under `theme_mode`,
+/// statically proven against [`runtime::IssRuntime`] (`VerifiedRuntime`).
+#[inline]
+pub fn to_css_rules_with_theme_mode<'a>(
+    style: impl IntoIss<'a>,
+    scope_selector: &str,
+    theme_mode: IssThemeMode,
+) -> String {
+    let sref = style.into_iss();
+    iss_core::css::emit_verified_css_rules_with_theme_mode::<runtime::IssRuntime>(
+        sref.as_spec(),
+        scope_selector,
+        theme_mode,
+    )
+    .join("\n")
+}
+
 pub use iss_core::{
-    palette, parse_classes, parse_classes_with_theme, AccentColor, AlignContent, AlignItems, AlignSelf, AnPlusB,
-    AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, AuthoredCorners, Axes, BackfaceVisibility,
-    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
-    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColorScheme, Columns,
-    ContainerBreakpoint, ContainerType, ContentValue, Corners, Cursor, DecorationColor, Display,
-    DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily,
-    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust,
-    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, Hyphens, InsetShadowPreset, IntoOptionalStyle, IntoThemeEase, Isolation,
-    IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssPointerKind, IssStyle, IssTheme,
-    IssThemeMode,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags,
-    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, ParseError, PointerEvents, Position, PseudoElement, Px, RadialExtent,
-    RadialShape, Resize, ResolvedCorners, ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    palette, parse_classes, parse_classes_with_theme, AccentColor, AlignContent, AlignItems,
+    AlignSelf, AnPlusB, AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget,
+    AuthoredCorners, Axes, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
+    BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
+    BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColorScheme, Columns,
+    ComputedStyle, ContainerBreakpoint, ContainerType, ContentValue, Corners, Cursor,
+    DecorationColor, Display, DropShadowPreset, EvalEnv, FeatureFlags, FieldSizing, FlexDirection,
+    FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
+    FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, Hyphens, InheritedEnv, InsetShadowPreset,
+    IntoOptionalStyle, IntoThemeEase, Isolation, IssColor, IssContrast, IssDirection, IssLength,
+    IssOffset, IssPointerKind, IssStyle, IssTheme, IssThemeMode, JustifyContent, JustifyItems,
+    JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition,
+    ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
+    MediaPref, MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit, ObjectPosition, OptF32,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError,
+    PointerEvents, Position, PseudoElement, Px, RadialExtent, RadialShape, Resize,
+    ResolvedCorners, ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
     ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
-    SelectorAtom, SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset,
-    Sides, SimpleState, StateStyle, StepPosition, StyleRef, SvgPaint, TableLayout, TextAlign,
-    TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, ThemeValue, ThemeVarBinding,
-    ThemeVarTarget, TouchAction, TransformStyle, TransitionBehavior, TransitionProperty,
-    TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign,
-    ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
+    SelectorAtom, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, Sides,
+    SimpleState, StepPosition, StyleRef, StyleSpec, SvgPaint, TableLayout, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, ThemeValue,
+    TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming,
+    TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign, ViewportResolveCtx,
+    Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
 };
 #[doc(hidden)]
 pub use iss_macros::{__private_tw, __private_tw_themed};
@@ -416,14 +444,14 @@ impl<'a> IntoIss<'a> for &TwStyle {
 impl<'a> IntoIss<'a> for IssStyle {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
-        StyleRef::Owned(self)
+        StyleRef::owned(self)
     }
 }
 
 impl<'a> IntoIss<'a> for &'a IssStyle {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
-        StyleRef::Borrowed(self)
+        StyleRef::borrowed(self)
     }
 }
 
@@ -437,11 +465,7 @@ impl<'a> IntoIss<'a> for StyleRef<'a> {
 impl<'a> IntoIss<'a> for &'a StyleRef<'a> {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
-        match self {
-            StyleRef::Static(c) => StyleRef::Static(c),
-            StyleRef::Borrowed(s) => StyleRef::Borrowed(s),
-            StyleRef::Owned(s) => StyleRef::Borrowed(s),
-        }
+        self.as_style_ref()
     }
 }
 
@@ -449,7 +473,7 @@ impl<'a> IntoIss<'a> for &str {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
         match parse_classes(self) {
-            Ok(style) => StyleRef::Owned(style),
+            Ok(style) => StyleRef::owned(style),
             Err(err) => panic!("ISS runtime class parse error: {err}"),
         }
     }
@@ -704,7 +728,7 @@ impl IssViewport {
         let sref = classes.into_iss();
         if let Some(theme) = &self.theme_tokens {
             if sref.has_theme_tokens() {
-                return StyleRef::Owned(
+                return StyleRef::owned(
                     sref.resolve_theme_and_viewport(&[theme.as_ref()], &self.to_resolve_ctx()),
                 );
             }

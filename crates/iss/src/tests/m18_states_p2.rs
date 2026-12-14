@@ -30,7 +30,7 @@ fn milestone18_viewport_rtl_and_media_preferences() {
     assert_eq!(ltr_r.resolved_padding(), [0.0, 8.0, 0.0, 24.0]);
     assert_eq!(ltr_r.bg(), Some(palette::ZINC_800));
     assert_eq!(ltr_r.text_color(), Some(palette::SKY_300));
-    assert_eq!(ltr_r.animation(), Some(AnimationPreset::Pulse));
+    assert_eq!(ltr_r.get_animation(), Some(AnimationPreset::Pulse));
     assert_eq!(ltr_r.flex_direction(), Some(FlexDirection::Row));
 
     let rtl_r = vp_rtl.resolve(s);
@@ -39,7 +39,7 @@ fn milestone18_viewport_rtl_and_media_preferences() {
     assert_eq!(rtl_r.resolved_border_widths(), [2.0, 2.0, 2.0, 2.0]);
     assert_eq!(rtl_r.bg(), Some(palette::INDIGO_700));
     assert_eq!(rtl_r.text_color(), Some(palette::AMBER_300));
-    assert_eq!(rtl_r.animation(), Some(AnimationPreset::None));
+    assert_eq!(rtl_r.get_animation(), Some(AnimationPreset::None));
     assert_eq!(rtl_r.flex_direction(), Some(FlexDirection::RowReverse));
     assert_eq!(rtl_r.text_align(), Some(TextAlign::Right));
 
