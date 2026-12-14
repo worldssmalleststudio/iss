@@ -227,11 +227,11 @@ export interface Stat {
   label: string;
 }
 
-// Figures from the project README (Benchmarks and parity) and its no-unsafe note.
+// Figures from the project README (Benchmarks and parity) and compile-time design.
 export const stats: Stat[] = [
   { value: '184', label: 'of 184 Tailwind CSS v4 utility pages covered' },
   { value: '98.92', unit: '%', label: 'mean pixel match with headless Chromium, over 63 runs' },
-  { value: '0', label: 'lines of unsafe Rust in the workspace' },
+  { value: '0', unit: 'ms', label: 'runtime class parsing; every tw!() compiles ahead of time' },
   { value: '0.14', lead: 'Iced', label: 'supported by ISS 0.2, MIT licensed' },
 ];
 
