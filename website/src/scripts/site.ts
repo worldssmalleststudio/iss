@@ -787,6 +787,75 @@ function initXray() {
   if (target) requestAnimationFrame(() => show(target));
 }
 
+function initCompareTabs() {
+  const rootEl = $('[data-cmp-tabs]');
+  if (!rootEl) return;
+  const bar = $('[data-tab-bar]', rootEl);
+  const glide = $<HTMLElement>('[data-tab-glide]', rootEl);
+  const tabs = $$<HTMLButtonElement>('[data-tab-btn]', rootEl);
+  const panels = $$<HTMLElement>('[data-tab-panel]', rootEl);
+  const copyBtn = $<HTMLButtonElement>('[data-cmp-copy]', rootEl);
+  if (!tabs.length) return;
+
+  let active = tabs[0].dataset.tabBtn ?? 'iss';
+
+  const moveGlide = (tab: HTMLButtonElement | undefined) => {
+    if (!glide || !tab) return;
+    glide.style.opacity = '1';
+    glide.style.width = `${tab.offsetWidth}px`;
+    glide.style.transform = `translateX(${tab.offsetLeft}px)`;
+  };
+
+  const setTab = (id: string) => {
+    active = id;
+    let activeBtn: HTMLButtonElement | undefined;
+    tabs.forEach((btn) => {
+      const on = btn.dataset.tabBtn === id;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) activeBtn = btn;
+    });
+    panels.forEach((p) => {
+      const on = p.dataset.tabPanel === id;
+      p.classList.toggle('is-active', on);
+      p.setAttribute('aria-hidden', on ? 'false' : 'true');
+    });
+    moveGlide(activeBtn);
+  };
+
+  tabs.forEach((btn, idx) => {
+    btn.addEventListener('click', () => setTab(btn.dataset.tabBtn ?? 'iss'));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      setTab(next.dataset.tabBtn ?? 'iss');
+      next.focus();
+    });
+  });
+
+  if (bar) {
+    const resync = () => moveGlide(tabs.find((b) => b.dataset.tabBtn === active) ?? tabs[0]);
+    requestAnimationFrame(resync);
+    document.fonts?.ready.then(resync);
+    window.addEventListener('resize', resync);
+  }
+
+  if (copyBtn) {
+    let copyTimer = 0;
+    copyBtn.addEventListener('click', () => {
+      const activePanel = panels.find((p) => p.dataset.tabPanel === active);
+      const src = activePanel?.querySelector<HTMLElement>('[data-copy-src]')?.dataset.copySrc ?? '';
+      const finish = () => {
+        copyBtn.classList.add('is-copied');
+        clearTimeout(copyTimer);
+        copyTimer = window.setTimeout(() => copyBtn.classList.remove('is-copied'), 1600);
+      };
+      navigator.clipboard?.writeText(src).then(finish, finish);
+    });
+  }
+}
+
 /* ---------------- Moment 3: the tw! sandbox ---------------- */
 
 type Verdict = { token: string; kind: 'ok' | 'error' | 'note'; message?: string; fix?: string | null };
@@ -1001,7 +1070,7 @@ function initSandbox() {
   if (copyBtn) {
     let copyTimer = 0;
     copyBtn.addEventListener('click', () => {
-      let snippet = `container(card).tw(tw!("${input.value.trim()}"))`;
+      let snippet = `let card = container(body).tw(tw!(\n    "${input.value.trim()}"\n));`;
       if (activeTab === 'theme') {
         snippet = themeBlock(LOOK[currentLook()]);
       } else if (activeTab === 'typed') {
@@ -1105,6 +1174,7 @@ export function boot() {
   initTokens();
   initBento();
   initXray();
+  initCompareTabs();
   initSandbox();
   initCta();
   initGitHubStars();

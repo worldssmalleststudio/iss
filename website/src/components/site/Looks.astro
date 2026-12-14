@@ -87,23 +87,27 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
             <div class="wb-pane is-active" role="tabpanel" id="wb-panel-tw" aria-labelledby="wb-tab-tw" data-wb-panel="tw">
               <div class="wb-editor" data-sb-bar>
                 <div class="wb-code-edge" aria-hidden="true">
-                  <span class="t-fn">container</span>(card).<span class="t-fn">tw</span>(<span class="t-mac">tw!</span>(<span class="t-str">"</span>
+                  <span class="t-kw">let</span> card = <span class="t-fn">container</span>(body).<span class="t-fn">tw</span>(<span class="t-mac">tw!</span>(
                 </div>
                 <div class="wb-field">
-                  <div class="wb-mirror" aria-hidden="true"><span data-sb-mirror set:html={classSpans(sandboxStart)} /></div>
-                  <textarea
-                    id="sb-input"
-                    class="wb-input"
-                    rows="3"
-                    spellcheck="false"
-                    autocomplete="off"
-                    autocapitalize="off"
-                    aria-label="Live tw! class string"
-                    aria-describedby="wb-diag-detail"
-                    data-sb-input
-                  >{sandboxStart}</textarea>
+                  <span class="wb-q" aria-hidden="true">"</span>
+                  <div class="wb-field-inner">
+                    <div class="wb-mirror" aria-hidden="true"><span data-sb-mirror set:html={classSpans(sandboxStart)} /></div>
+                    <textarea
+                      id="sb-input"
+                      class="wb-input"
+                      rows="3"
+                      spellcheck="false"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      aria-label="Live tw! class string"
+                      aria-describedby="wb-diag-detail"
+                      data-sb-input
+                    >{sandboxStart}</textarea>
+                  </div>
+                  <span class="wb-q wb-q-end" aria-hidden="true">"</span>
                 </div>
-                <div class="wb-code-edge" aria-hidden="true"><span class="t-str">"</span>))</div>
+                <div class="wb-code-edge" aria-hidden="true">));</div>
               </div>
 
               <div class="wb-diag" id="wb-diag-detail" data-wb-diag data-state="ok">

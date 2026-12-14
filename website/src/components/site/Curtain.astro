@@ -7,22 +7,42 @@ import { highlightRust } from '../../lib/highlight-rust';
 const by = Object.fromEntries(xray.map((x) => [x.id, x]));
 const css = xray.map((x) => twCss(`[data-tw-id="c-${x.id}"]`, x.tw)).join('\n');
 const x = (id: string) => ({ 'data-tw-id': `c-${id}`, 'data-x': id, 'data-x-widget': by[id].widget, 'data-x-tw': by[id].tw });
-const twLines = xray.filter((t) => ['window', 'pill', 'card', 'publish'].includes(t.id));
-const issSnippet = twLines.map((t) => `${t.widget}.tw(tw!("${t.tw}"))`).join('\n');
+
+const issSnippet = [
+  'use iss::prelude::*;',
+  '',
+  'let pill = container(text("3 ready")).tw(tw!(',
+  `    "${by.pill.tw}"`,
+  '));',
+  '',
+  'let card = container(crates).tw(tw!(',
+  `    "${by.card.tw}"`,
+  '));',
+  '',
+  'let publish = button("Publish").tw(tw!(',
+  `    "${by.publish.tw}"`,
+  '));',
+  '',
+  'let panel = column![header, card].tw(tw!(',
+  `    "${by.window.tw}"`,
+  '));',
+].join('\n');
+
+const issLines = issSnippet.split('\n').length;
 ---
 
 <section class="sec cmp-sec" id="compare" aria-labelledby="cmp-title">
   <div class="wrap sec-head sec-head-cmp">
     <span class="eyebrow">Same native look</span>
-    <h2 id="cmp-title" class="title">Same UI. A tenth of the Rust.</h2>
+    <h2 id="cmp-title" class="title">Same UI. A fraction of the Rust.</h2>
     <p class="sec-lede">
-      Iced draws this exact panel when you write style closures by hand. ISS replaces those closures with one checked
-      <code class="ic">tw!</code> string per widget. Hover any widget on the left to inspect its classes.
+      Iced draws this exact panel when you write style closures by hand. ISS replaces those closures with checked
+      <code class="ic">tw!</code> calls. Hover any widget on the left to inspect its classes.
     </p>
   </div>
 
   <div class="wrap cmp-grid">
-    <!-- Left: Single honest polished Releases panel with DevTools-style X-ray hover -->
+    <!-- Left: Polished frosted Releases panel with DevTools-style X-ray hover -->
     <div class="cmp-stage" data-xray-stage data-xray-root>
       <div class="cmp-fit">
         <div class="iss-tree" {...x('window')}>
@@ -55,36 +75,48 @@ const issSnippet = twLines.map((t) => `${t.widget}.tw(tw!("${t.tw}"))`).join('\n
       </div>
     </div>
 
-    <!-- Right: Monokai dark editor panes showing 4 lines vs 39 lines cleanly with zero clipping -->
-    <div class="cmp-codes">
-      <div class="ed-pane ed-pane-iss">
-        <div class="ed-head">
-          <div class="ed-head-l">
-            <span class="ed-file">releases.rs</span>
-            <span class="ed-pill ed-pill-hi">With ISS · {twLines.length} lines</span>
-          </div>
-          <button type="button" class="ed-copy" data-copy={issSnippet} aria-label="Copy ISS Rust snippet">
-            <Ico name="copy" size={13} class="ico-copy" />
-            <Ico name="check" size={13} class="ico-done" />
-            <span>Copy</span>
+    <!-- Right: Single fluid Monokai code pane switching cleanly between idiomatic ISS Rust and Stock Iced -->
+    <div class="ed-pane cmp-ed" data-cmp-tabs>
+      <div class="wb-head">
+        <div class="wb-tabs" role="tablist" aria-label="Rust implementation comparison" data-tab-bar>
+          <span class="wb-glide" data-tab-glide aria-hidden="true"></span>
+          <button
+            type="button"
+            class="wb-tab is-active"
+            role="tab"
+            id="cmp-tab-iss"
+            aria-selected="true"
+            aria-controls="cmp-panel-iss"
+            data-tab-btn="iss"
+          >
+            With ISS <span class="tab-cnt">{issLines} lines</span>
+          </button>
+          <button
+            type="button"
+            class="wb-tab"
+            role="tab"
+            id="cmp-tab-stock"
+            aria-selected="false"
+            aria-controls="cmp-panel-stock"
+            data-tab-btn="stock"
+          >
+            Stock Iced <span class="tab-cnt">{rawIcedLines} lines</span>
           </button>
         </div>
-        <pre class="ed-code ed-wrap"><code set:html={highlightRust(issSnippet)} /></pre>
+        <button type="button" class="ed-copy" data-cmp-copy aria-label="Copy active Rust snippet">
+          <Ico name="copy" size={13} class="ico-copy" />
+          <Ico name="check" size={13} class="ico-done" />
+          <span>Copy</span>
+        </button>
       </div>
 
-      <div class="ed-pane ed-pane-stock">
-        <div class="ed-head">
-          <div class="ed-head-l">
-            <span class="ed-file">releases_stock.rs</span>
-            <span class="ed-pill">Stock Iced · {rawIcedLines} lines</span>
-          </div>
-          <button type="button" class="ed-copy" data-copy={rawIcedCode} aria-label="Copy stock Iced Rust snippet">
-            <Ico name="copy" size={13} class="ico-copy" />
-            <Ico name="check" size={13} class="ico-done" />
-            <span>Copy</span>
-          </button>
+      <div class="wb-panes cmp-panes">
+        <div class="wb-pane is-active" role="tabpanel" id="cmp-panel-iss" aria-labelledby="cmp-tab-iss" data-tab-panel="iss">
+          <pre class="ed-code ed-wrap cmp-code" data-copy-src={issSnippet}><code set:html={highlightRust(issSnippet)} /></pre>
         </div>
-        <pre class="ed-code ed-scroll"><code set:html={highlightRust(rawIcedCode)} /></pre>
+        <div class="wb-pane" role="tabpanel" id="cmp-panel-stock" aria-labelledby="cmp-tab-stock" data-tab-panel="stock" aria-hidden="true">
+          <pre class="ed-code cmp-code cmp-code-scroll" data-copy-src={rawIcedCode}><code set:html={highlightRust(rawIcedCode)} /></pre>
+        </div>
       </div>
     </div>
   </div>

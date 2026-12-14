@@ -2153,7 +2153,7 @@ html[data-theme='dark'] .depth-glare {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 0 4px var(--surface-subtle);
+  border: 1px solid var(--line);
 }
 .depth-mid strong {
   display: block;
@@ -2476,7 +2476,7 @@ html[data-theme='dark'] .curve-tab.is-on {
 
 .cmp-stage {
   position: relative;
-  min-height: 440px;
+  height: 448px;
   border-radius: 24px;
   border: 1px solid var(--line);
   background: var(--stage-bg);
@@ -2484,36 +2484,7 @@ html[data-theme='dark'] .curve-tab.is-on {
   overflow: hidden;
   display: grid;
   place-items: center;
-  padding: 58px 24px 28px;
-}
-
-.cmp-badge {
-  position: absolute;
-  top: 16px;
-  left: 16px;
-  z-index: 4;
-  padding: 5px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  background: var(--surface);
-  color: var(--ink);
-  backdrop-filter: blur(14px);
-  border: 1px solid var(--line);
-}
-
-.atmo-mesh {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(48% 58% at 24% 28%, rgba(124, 196, 250, 0.36) 0%, transparent 66%),
-    radial-gradient(48% 58% at 78% 72%, rgba(246, 206, 152, 0.34) 0%, transparent 66%);
-  pointer-events: none;
-}
-html[data-theme='dark'] .atmo-mesh {
-  background:
-    radial-gradient(48% 58% at 24% 28%, rgba(86, 148, 212, 0.24) 0%, transparent 66%),
-    radial-gradient(48% 58% at 78% 72%, rgba(178, 98, 126, 0.24) 0%, transparent 66%);
+  padding: 28px 24px;
 }
 
 .cmp-fit {
@@ -2526,6 +2497,10 @@ html[data-theme='dark'] .atmo-mesh {
 .iss-tree {
   width: 100% !important;
   max-width: 100%;
+}
+.iss-tree button {
+  border: 0;
+  background: transparent;
 }
 .crate-name {
   font-weight: 500;
@@ -2570,11 +2545,32 @@ html[data-theme='dark'] .atmo-mesh {
 .xray-tag .t-num,
 .xray-tag .t-var { color: var(--ed-num); }
 
-.cmp-codes {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
+.cmp-ed {
+  height: 448px;
+  border-radius: 24px;
+}
+.cmp-panes {
+  min-height: 0;
+  overflow: hidden;
+}
+.cmp-code {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 20px;
+  font-size: 12.5px;
+  line-height: 1.66;
+}
+.cmp-code-scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+.tab-cnt {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Unified zero-purple Monokai dark editor panes */
@@ -2897,6 +2893,7 @@ html[data-theme='dark'] .ed-pane {
 
 .wb-pane {
   grid-area: 1 / 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   opacity: 0;
@@ -2939,8 +2936,10 @@ html[data-theme='dark'] .ed-pane {
 }
 
 .wb-field {
-  display: grid;
-  margin: 2px 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 4px 0 4px 16px;
   padding: 8px 12px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
@@ -2950,6 +2949,19 @@ html[data-theme='dark'] .ed-pane {
 .wb-field:focus-within {
   border-color: rgba(121, 192, 255, 0.45);
   background: rgba(255, 255, 255, 0.055);
+}
+.wb-field-inner {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.wb-q {
+  color: var(--ed-str);
+  user-select: none;
+  flex-shrink: 0;
+}
+.wb-q-end {
+  align-self: flex-end;
 }
 
 .wb-mirror,
@@ -3408,7 +3420,8 @@ html[data-theme='dark'] .ed-pane {
   .hero-actions { flex-direction: column; width: 100%; }
   .hero-actions > * { width: 100%; justify-content: center; }
   .np { width: 100% !important; max-width: 340px; }
-  .cmp-stage { min-height: 360px; padding: 54px 14px 20px; }
+  .cmp-stage { height: auto; min-height: 360px; padding: 24px 14px; }
+  .cmp-ed { height: 420px; }
   .nums { grid-template-columns: 1fr; }
   .num, .num + .num { padding: 20px 0; border-left: 0; border-top: 1px solid var(--line); }
   .num:first-child { border-top: 0; }
