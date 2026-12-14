@@ -11,7 +11,8 @@
 #![deny(
     clippy::wildcard_enum_match_arm,
     unreachable_patterns,
-    unused_variables
+    unused_variables,
+    dead_code
 )]
 
 #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
@@ -40,8 +41,8 @@ use iss_core::{MixBlendMode, ResolvedCorners};
 use crate::decorators::corners_to_radius;
 use crate::frame_context::FrameContext;
 use crate::paint_plan::{
-    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, PaintOp,
-    PaintPlan, SvgPaintOp, TextPaintOp,
+    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, LayerRole,
+    PaintOp, PaintPlan, SvgPaintOp, TextPaintOp,
 };
 
 // ============================================================================
@@ -249,6 +250,7 @@ pub(crate) trait CompositorBackend: sealed::Sealed {
         isolate: bool,
         hint: CompositorHint,
         cache_key: Option<u64>,
+        role: LayerRole,
         ctx: &FrameContext,
     );
     fn pop_layer(&mut self, ctx: &FrameContext);
@@ -308,6 +310,7 @@ pub(crate) fn replay_plan<B: CompositorBackend>(
                 isolate,
                 hint,
                 cache_key,
+                role,
             } => backend.push_layer(
                 *border_box,
                 *ink_bounds,
@@ -318,6 +321,7 @@ pub(crate) fn replay_plan<B: CompositorBackend>(
                 *isolate,
                 *hint,
                 *cache_key,
+                *role,
                 ctx,
             ),
             PaintOp::PopLayer => backend.pop_layer(ctx),
@@ -497,6 +501,13 @@ fn warn_feature_mismatch_once(enabled_only: &str) {
         eprintln!("[iss] WARNING: {msg}");
         debug_assert!(false, "{msg}");
     }
+}
+
+/// Returns `true` when `renderer` resolves to the active `wgpu` backend.
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn is_wgpu_renderer<R: 'static>(renderer: &mut R) -> bool {
+    matches!(resolve_backend(renderer), Some(BackendHandle::Wgpu(_)))
 }
 
 /// Downcasts a generic Iced `&mut R` to `&mut iced_wgpu::Renderer` via [`resolve_backend`].
@@ -690,6 +701,7 @@ fn replay_minimal_core_fallback<R, F>(
                 isolate: _,
                 hint: _,
                 cache_key: _,
+                role: _,
             } => {
                 renderer.start_layer(*ink_bounds);
             }
@@ -801,11 +813,16 @@ fn replay_minimal_core_fallback<R, F>(
                 bounds,
                 clip_bounds,
                 opacity,
+                linear_filter,
             }) => {
                 renderer.draw_image(
                     adv_image::Image {
                         handle: handle.clone(),
-                        filter_method: adv_image::FilterMethod::Linear,
+                        filter_method: if *linear_filter {
+                            adv_image::FilterMethod::Linear
+                        } else {
+                            adv_image::FilterMethod::Nearest
+                        },
                         rotation: iced::Radians(0.0),
                         opacity: *opacity,
                         snap: true,

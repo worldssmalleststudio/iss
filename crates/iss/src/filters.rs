@@ -1556,34 +1556,12 @@ where
 // ============================================================================
 
 /// Captures the rendered backdrop behind `bounds` expanded by `3 * sigma` clamped ONLY to the
-/// backdrop-root surface (never pre-cropped at the element border box), runs `chain` in exact
+/// backdrop-root surface (never pre-cropped at the element border box), applies an enclosing
+/// parent rounded-clip (`parent_rounded_clip`) BEFORE executing `chain` so unclipped child pixels
+/// outside a `rounded-* overflow-hidden` arc never bleed into blur, runs `chain` in exact
 /// authored order via [`iss_core::values::compile_filter_passes`] and shared
 /// [`crate::backend::blur_math::BlurSchedule`] in premultiplied sRGB on both `wgpu` and
 /// `tiny-skia`, crops to `bounds`, and clips to `eff_radius` with analytical SDF anti-aliasing.
-pub(crate) fn draw_backdrop_filter<Renderer>(
-    renderer: &mut Renderer,
-    bounds: Rectangle,
-    eff_radius: ResolvedCorners,
-    chain: &iss_core::values::FilterChain,
-    flush_before_read: bool,
-) -> bool
-where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-{
-    let parent_rounded_clip = crate::effects::active_backdrop_rounded_clip();
-    draw_backdrop_filter_with_parent_clip(
-        renderer,
-        bounds,
-        eff_radius,
-        chain,
-        flush_before_read,
-        parent_rounded_clip,
-    )
-}
-
-/// Like [`draw_backdrop_filter`], explicitly applying an enclosing parent rounded-clip
-/// (`parent_rounded_clip`) to the captured backdrop surface BEFORE executing `chain` so
-/// unclipped child pixels outside a `rounded-* overflow-hidden` arc never bleed into blur.
 pub(crate) fn draw_backdrop_filter_with_parent_clip<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,

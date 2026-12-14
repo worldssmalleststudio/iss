@@ -8,7 +8,8 @@
 #![deny(
     clippy::wildcard_enum_match_arm,
     unreachable_patterns,
-    unused_variables
+    unused_variables,
+    dead_code
 )]
 
 use std::sync::Arc;
@@ -28,6 +29,21 @@ pub(crate) struct ChildSlot(pub(crate) u16);
 pub(crate) struct LayerClipSpec {
     pub(crate) ref_box: Rectangle,
     pub(crate) shape: ResolvedClipGeometry,
+}
+
+/// Semantic role of a [`PaintOp::PushLayer`] boundary shared across both backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayerRole {
+    /// Standard Iced layer isolation (z-order / clip / border separation).
+    Standard,
+    /// Foreground layer immediately following [`PaintOp::DrawBackdrop`]; opens a real
+    /// compositing layer only when the preceding `DrawBackdrop` emitted a filtered backdrop.
+    BackdropForeground { flush_on_pop: bool },
+    /// Isolation layer above a custom background or inset ring/shadow.
+    AboveCustomBg {
+        skip_for_backdrop: bool,
+        flush_backdrop_first: bool,
+    },
 }
 
 /// Background fill / ring painting command recorded in a [`PaintPlan`].
@@ -109,6 +125,7 @@ pub(crate) enum SvgPaintOp {
         bounds: Rectangle,
         clip_bounds: Rectangle,
         opacity: f32,
+        linear_filter: bool,
     },
 }
 
@@ -137,6 +154,7 @@ pub(crate) enum PaintOp {
         isolate: bool,
         hint: CompositorHint,
         cache_key: Option<u64>,
+        role: LayerRole,
     },
     /// Pops the most recently pushed compositing / isolation layer.
     PopLayer,
@@ -180,11 +198,6 @@ impl PaintPlan {
     pub(crate) fn push(&mut self, op: PaintOp) {
         self.ops.push(op);
     }
-
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.ops.is_empty()
-    }
 }
 
 /// Ergonomic builder recording commands into a pooled [`PaintPlan`].
@@ -222,6 +235,7 @@ impl PaintPlanBuilder {
         isolate: bool,
         hint: CompositorHint,
         cache_key: Option<u64>,
+        role: LayerRole,
     ) {
         self.plan.push(PaintOp::PushLayer {
             border_box,
@@ -233,6 +247,7 @@ impl PaintPlanBuilder {
             isolate,
             hint,
             cache_key,
+            role,
         });
     }
 

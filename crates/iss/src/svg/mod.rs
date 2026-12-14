@@ -925,7 +925,7 @@ where
         // 1.5-2.5s synchronous `usvg::fontdb::Database::load_system_fonts()` disk scan on first
         // SVG draw (and its duplicate scan in `sub_engine`), with zero `tiny-skia` dependency!
         #[cfg(feature = "wgpu")]
-        if let Some(wgpu_r) = crate::gpu::downcast_wgpu_mut(renderer) {
+        if crate::backend::is_wgpu_renderer(renderer) {
             if !bounds.width.is_finite() || !bounds.height.is_finite() {
                 return;
             }
@@ -951,20 +951,21 @@ where
                     width: (w_px as f32) / dpr,
                     height: (h_px as f32) / dpr,
                 };
-                if let Some(clip) = bounds.intersection(viewport) {
-                    use iced::advanced::image::Renderer as _;
-                    wgpu_r.draw_image(
-                        adv_image::Image {
+                if let Some(clip_bounds) = bounds.intersection(viewport) {
+                    crate::frame_context::FrameContext::with(|ctx| {
+                        let mut builder =
+                            crate::paint_plan::PaintPlanBuilder::from_plan(ctx.take_paint_plan());
+                        builder.draw_svg(crate::paint_plan::SvgPaintOp::RasterImage {
                             handle,
-                            filter_method: adv_image::FilterMethod::Linear,
-                            rotation: iced::Radians(0.0),
+                            bounds: draw_bounds,
+                            clip_bounds,
                             opacity: 1.0,
-                            snap: true,
-                            border_radius: iced::border::Radius::default(),
-                        },
-                        draw_bounds,
-                        clip,
-                    );
+                            linear_filter: true,
+                        });
+                        let plan = builder.finish();
+                        crate::backend::execute_plan(renderer, &plan, ctx, |_slot, _r| {});
+                        ctx.recycle_paint_plan(plan);
+                    });
                 }
             }
             return;
@@ -998,22 +999,20 @@ where
                     width: (w_px as f32) / dpr,
                     height: (h_px as f32) / dpr,
                 };
-                renderer.draw_image(
-                    adv_image::Image {
+                crate::frame_context::FrameContext::with(|ctx| {
+                    let mut builder =
+                        crate::paint_plan::PaintPlanBuilder::from_plan(ctx.take_paint_plan());
+                    builder.draw_svg(crate::paint_plan::SvgPaintOp::RasterImage {
                         handle,
-                        filter_method: if dpr > 1.05 {
-                            adv_image::FilterMethod::Linear
-                        } else {
-                            adv_image::FilterMethod::Nearest
-                        },
-                        rotation: iced::Radians(0.0),
-                        border_radius: iced::border::Radius::default(),
+                        bounds: draw_bounds,
+                        clip_bounds: draw_bounds,
                         opacity: 1.0,
-                        snap: true,
-                    },
-                    draw_bounds,
-                    draw_bounds,
-                );
+                        linear_filter: dpr > 1.05,
+                    });
+                    let plan = builder.finish();
+                    crate::backend::execute_plan(renderer, &plan, ctx, |_slot, _r| {});
+                    ctx.recycle_paint_plan(plan);
+                });
             }
         }
 

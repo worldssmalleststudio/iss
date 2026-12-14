@@ -26,8 +26,8 @@ use crate::decorators::corners_to_radius;
 use crate::frame_context::FrameContext;
 use crate::gpu::GpuBackdropClipGuard;
 use crate::paint_plan::{
-    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, SvgPaintOp,
-    TextPaintOp,
+    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, LayerRole,
+    SvgPaintOp, TextPaintOp,
 };
 
 struct WgpuClipEntry {
@@ -36,8 +36,9 @@ struct WgpuClipEntry {
 }
 
 struct WgpuLayerEntry {
-    _bclip: GpuBackdropClipGuard,
+    _bclip: Option<GpuBackdropClipGuard>,
     _aclips: Option<ActiveClipGuard>,
+    pushed_layer: bool,
 }
 
 /// Concrete `wgpu` DisplayList player executing [`crate::paint_plan::PaintPlan`].
@@ -45,6 +46,7 @@ pub(crate) struct WgpuBackend<'a> {
     target: WgpuTarget<'a>,
     clip_stack: Vec<WgpuClipEntry>,
     layer_stack: Vec<WgpuLayerEntry>,
+    last_backdrop_emitted: bool,
 }
 
 impl<'a> WgpuBackend<'a> {
@@ -54,6 +56,7 @@ impl<'a> WgpuBackend<'a> {
             target,
             clip_stack: Vec::new(),
             layer_stack: Vec::new(),
+            last_backdrop_emitted: false,
         }
     }
 }
@@ -88,22 +91,44 @@ impl CompositorBackend for WgpuBackend<'_> {
         _isolate: bool,
         _hint: CompositorHint,
         _cache_key: Option<u64>,
+        role: LayerRole,
         _ctx: &FrameContext,
     ) {
-        let bclip = GpuBackdropClipGuard::push(ink_bounds);
-        let aclips = clip_path
-            .filter(|cp| !cp.shape.is_none())
-            .map(|cp| ActiveClipGuard::push(cp.ref_box, cp.shape.clone()));
-        self.target.as_wgpu_mut().start_layer(ink_bounds);
-        self.layer_stack.push(WgpuLayerEntry {
-            _bclip: bclip,
-            _aclips: aclips,
-        });
+        let should_push = match role {
+            LayerRole::Standard => true,
+            LayerRole::BackdropForeground { flush_on_pop: _ } => {
+                core::mem::take(&mut self.last_backdrop_emitted)
+            }
+            LayerRole::AboveCustomBg {
+                skip_for_backdrop: _,
+                flush_backdrop_first: _,
+            } => true,
+        };
+        if should_push {
+            let bclip = GpuBackdropClipGuard::push(ink_bounds);
+            let aclips = clip_path
+                .filter(|cp| !cp.shape.is_none())
+                .map(|cp| ActiveClipGuard::push(cp.ref_box, cp.shape.clone()));
+            self.target.as_wgpu_mut().start_layer(ink_bounds);
+            self.layer_stack.push(WgpuLayerEntry {
+                _bclip: Some(bclip),
+                _aclips: aclips,
+                pushed_layer: true,
+            });
+        } else {
+            self.layer_stack.push(WgpuLayerEntry {
+                _bclip: None,
+                _aclips: None,
+                pushed_layer: false,
+            });
+        }
     }
 
     fn pop_layer(&mut self, _ctx: &FrameContext) {
-        if self.layer_stack.pop().is_some() {
-            self.target.as_wgpu_mut().end_layer();
+        if let Some(entry) = self.layer_stack.pop() {
+            if entry.pushed_layer {
+                self.target.as_wgpu_mut().end_layer();
+            }
         }
     }
 
@@ -116,7 +141,7 @@ impl CompositorBackend for WgpuBackend<'_> {
         parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
         _ctx: &FrameContext,
     ) {
-        let _ = crate::filters::draw_backdrop_filter_with_parent_clip(
+        self.last_backdrop_emitted = crate::filters::draw_backdrop_filter_with_parent_clip(
             self.target.as_wgpu_mut(),
             bounds,
             eff_radius,
@@ -276,11 +301,16 @@ impl CompositorBackend for WgpuBackend<'_> {
                 bounds,
                 clip_bounds,
                 opacity,
+                linear_filter,
             } => {
                 self.target.as_wgpu_mut().draw_image(
                     adv_image::Image {
                         handle: handle.clone(),
-                        filter_method: adv_image::FilterMethod::Linear,
+                        filter_method: if *linear_filter {
+                            adv_image::FilterMethod::Linear
+                        } else {
+                            adv_image::FilterMethod::Nearest
+                        },
                         rotation: iced::Radians(0.0),
                         opacity: *opacity,
                         snap: true,

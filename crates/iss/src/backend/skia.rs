@@ -25,8 +25,8 @@ use crate::backend::{
 use crate::decorators::corners_to_radius;
 use crate::frame_context::FrameContext;
 use crate::paint_plan::{
-    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, SvgPaintOp,
-    TextPaintOp,
+    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, LayerRole,
+    SvgPaintOp, TextPaintOp,
 };
 
 struct SkiaClipEntry {
@@ -35,6 +35,8 @@ struct SkiaClipEntry {
 
 struct SkiaLayerEntry {
     _aclips: Option<ActiveClipGuard>,
+    pushed_layer: bool,
+    flush_backdrop_on_pop: bool,
 }
 
 /// Concrete `tiny-skia` DisplayList player executing [`crate::paint_plan::PaintPlan`].
@@ -42,6 +44,7 @@ pub(crate) struct SkiaBackend<'a> {
     target: SkiaTarget<'a>,
     clip_stack: Vec<SkiaClipEntry>,
     layer_stack: Vec<SkiaLayerEntry>,
+    last_backdrop_emitted: bool,
 }
 
 impl<'a> SkiaBackend<'a> {
@@ -51,6 +54,7 @@ impl<'a> SkiaBackend<'a> {
             target,
             clip_stack: Vec::new(),
             layer_stack: Vec::new(),
+            last_backdrop_emitted: false,
         }
     }
 }
@@ -81,18 +85,59 @@ impl CompositorBackend for SkiaBackend<'_> {
         _isolate: bool,
         _hint: CompositorHint,
         _cache_key: Option<u64>,
+        role: LayerRole,
         _ctx: &FrameContext,
     ) {
-        let aclips = clip_path
-            .filter(|cp| !cp.shape.is_none())
-            .map(|cp| ActiveClipGuard::push(cp.ref_box, cp.shape.clone()));
-        self.target.as_skia_mut().start_layer(ink_bounds);
-        self.layer_stack.push(SkiaLayerEntry { _aclips: aclips });
+        let (pushed_layer, flush_backdrop_on_pop) = match role {
+            LayerRole::Standard => {
+                self.target.as_skia_mut().start_layer(ink_bounds);
+                (true, false)
+            }
+            LayerRole::BackdropForeground { flush_on_pop } => {
+                if core::mem::take(&mut self.last_backdrop_emitted) {
+                    self.target.as_skia_mut().start_layer(ink_bounds);
+                    (true, flush_on_pop)
+                } else {
+                    (false, false)
+                }
+            }
+            LayerRole::AboveCustomBg {
+                skip_for_backdrop,
+                flush_backdrop_first,
+            } => {
+                if skip_for_backdrop {
+                    if flush_backdrop_first {
+                        crate::effects::flush_active_backdrop(self.target.as_skia_mut());
+                    }
+                    (false, false)
+                } else {
+                    self.target.as_skia_mut().start_layer(ink_bounds);
+                    (true, false)
+                }
+            }
+        };
+        let aclips = if pushed_layer {
+            clip_path
+                .filter(|cp| !cp.shape.is_none())
+                .map(|cp| ActiveClipGuard::push(cp.ref_box, cp.shape.clone()))
+        } else {
+            None
+        };
+        self.layer_stack.push(SkiaLayerEntry {
+            _aclips: aclips,
+            pushed_layer,
+            flush_backdrop_on_pop,
+        });
     }
 
     fn pop_layer(&mut self, _ctx: &FrameContext) {
-        if self.layer_stack.pop().is_some() {
-            self.target.as_skia_mut().end_layer();
+        if let Some(entry) = self.layer_stack.pop() {
+            if entry.pushed_layer {
+                self.target.as_skia_mut().end_layer();
+            }
+            if entry.flush_backdrop_on_pop && crate::effects::has_active_backdrop() {
+                crate::effects::flush_active_backdrop(self.target.as_skia_mut());
+            }
         }
     }
 
@@ -105,7 +150,7 @@ impl CompositorBackend for SkiaBackend<'_> {
         parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
         _ctx: &FrameContext,
     ) {
-        let _ = crate::filters::draw_backdrop_filter_with_parent_clip(
+        self.last_backdrop_emitted = crate::filters::draw_backdrop_filter_with_parent_clip(
             self.target.as_skia_mut(),
             bounds,
             eff_radius,
@@ -265,11 +310,16 @@ impl CompositorBackend for SkiaBackend<'_> {
                 bounds,
                 clip_bounds,
                 opacity,
+                linear_filter,
             } => {
                 self.target.as_skia_mut().draw_image(
                     adv_image::Image {
                         handle: handle.clone(),
-                        filter_method: adv_image::FilterMethod::Linear,
+                        filter_method: if *linear_filter {
+                            adv_image::FilterMethod::Linear
+                        } else {
+                            adv_image::FilterMethod::Nearest
+                        },
                         rotation: iced::Radians(0.0),
                         opacity: *opacity,
                         snap: true,
