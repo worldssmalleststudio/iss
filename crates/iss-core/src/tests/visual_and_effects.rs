@@ -896,3 +896,69 @@ use crate::*;
         assert_eq!(p.surface.background_clip, BgClip::Padding);
         assert_eq!(c.surface.background_clip, BgClip::Content);
     }
+
+    #[test]
+    fn pass1_compositor_overflow_opacity_bg_blend_clip_and_stacking_context_laws() {
+        // 1. Canonical creates_stacking_context() predicate
+        assert!(!parse_classes("relative bg-zinc-900").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("relative z-10").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("absolute z-0").unwrap().compute_default().creates_stacking_context());
+        assert!(!parse_classes("z-10").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("opacity-95").unwrap().compute_default().creates_stacking_context());
+        assert!(!parse_classes("opacity-100").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("isolate").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("-rotate-6").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("mix-blend-difference").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("backdrop-blur-md").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("blur-sm").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("[clip-path:circle(50%)]").unwrap().compute_default().creates_stacking_context());
+        assert!(parse_classes("mask-r-from-45%").unwrap().compute_default().creates_stacking_context());
+
+        // 2. Arbitrary overflow and overflow-clip-margin properties
+        let ov = parse_classes("[overflow:hidden] [overflow-clip-margin:10px]").unwrap();
+        let ov_c = ov.compute_default();
+        assert_eq!(ov_c.layout.overflow_x, Overflow::Hidden);
+        assert_eq!(ov_c.layout.overflow_y, Overflow::Hidden);
+        assert_eq!(ov.as_style_ref().overflow_clip_margin(), Some(10.0));
+        let ov2 = parse_classes("[overflow:clip_visible]").unwrap().compute_default();
+        assert_eq!(ov2.layout.overflow_x, Overflow::Clip);
+        assert_eq!(ov2.layout.overflow_y, Overflow::Visible);
+        assert!(parse_classes("[overflow-clip-margin:-4px]").is_err());
+
+        // 3. CSS Color 4 opacity clamping (`opacity-[1.4]`, `opacity-[125%]`)
+        let op = parse_classes("opacity-[1.4]").unwrap().compute_default();
+        assert_eq!(op.effects.as_ref().map(|e| e.opacity), Some(1.0));
+        let op_pct = parse_classes("opacity-[125%]").unwrap().compute_default();
+        assert_eq!(op_pct.effects.as_ref().map(|e| e.opacity), Some(1.0));
+        assert!(parse_classes("opacity-[-0.2]").is_err());
+
+        // 4. Arbitrary `[background-clip:content-box]` and multi-layer `[background-blend-mode:screen,multiply]`
+        let bc = parse_classes("bg-rose-600 [background-clip:content-box]")
+            .unwrap()
+            .compute_default();
+        assert_eq!(bc.surface.background_clip, BgClip::Content);
+
+        let multi = parse_classes(
+            "bg-stone-900 bg-[radial-gradient(circle,#f59e0b,transparent),linear-gradient(135deg,#0ea5e9,#f43f5e)] [background-blend-mode:screen,multiply]",
+        )
+        .unwrap()
+        .compute_default();
+        let blends: Vec<BgBlendMode> = multi
+            .surface
+            .background_layers
+            .iter()
+            .map(|l| l.blend)
+            .collect();
+        assert_eq!(blends, vec![BgBlendMode::Screen, BgBlendMode::Multiply]);
+
+        let dodge = parse_classes("bg-amber-400 bg-linear-to-r from-sky-500 to-white [background-blend-mode:color-dodge]")
+            .unwrap()
+            .compute_default();
+        let dodge_blends: Vec<BgBlendMode> = dodge
+            .surface
+            .background_layers
+            .iter()
+            .map(|l| l.blend)
+            .collect();
+        assert_eq!(dodge_blends, vec![BgBlendMode::ColorDodge]);
+    }

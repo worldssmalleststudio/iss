@@ -158,4 +158,159 @@ mod pixel_tests {
             "nested isolate inside active outer backdrop must still isolate to pure white, got {iso_over_backdrop:?}"
         );
     }
+
+    #[test]
+    fn pixel_regression_rotate_plus_mix_blend_difference_blends_without_panic() {
+        // Former hard-panic combo (`005`): `-rotate-6` + `mix-blend-difference` on the same node
+        // over a bright warm paper backdrop must blend to royal blue without panicking.
+        let elem = stack_tw(
+            [
+                box_tw(Space::new(), tw!("absolute inset-0 bg-amber-100")),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-6 top-6 w-[100px] h-[44px] rounded-xl bg-amber-400 -rotate-6 mix-blend-difference"),
+                ),
+            ],
+            tw!("relative w-[160px] h-[100px] overflow-hidden"),
+        );
+        let img = render_rgba(elem, 160, 100);
+        let center = px(&img, 160, 74, 48);
+        assert!(
+            center[2] > 160 && center[0] < 60,
+            "rotated amber-400 mix-blend-difference over amber-100 must blend to blue, got {center:?}"
+        );
+    }
+
+    #[test]
+    fn pixel_regression_z10_and_opacity_create_stacking_contexts() {
+        // `absolute z-10` isolates inner `mix-blend-difference` from outer dark slate backdrop.
+        let z10_elem = stack_tw(
+            [
+                box_tw(Space::new(), tw!("absolute inset-0 bg-slate-900")),
+                box_tw(
+                    box_tw(
+                        Space::new(),
+                        tw!("w-[80px] h-[40px] bg-amber-400 mix-blend-difference"),
+                    ),
+                    tw!("absolute left-5 top-5 w-[100px] h-[60px] p-2.5 bg-sky-500/20 z-10"),
+                ),
+            ],
+            tw!("relative w-[140px] h-[100px]"),
+        );
+        let z10_img = render_rgba(z10_elem, 140, 100);
+        let sample = px(&z10_img, 140, 60, 50);
+        assert!(
+            sample[0] > 230 && sample[1] > 140 && sample[2] < 80,
+            "z-10 must isolate amber-400 mix-blend-difference to warm orange, got {sample:?}"
+        );
+
+        // `opacity-95` traps inner `z-50` sky box underneath sibling `z-10` rose box (`023` Card 5).
+        let trap_elem = stack_tw(
+            [
+                box_tw(
+                    box_tw(Space::new(), tw!("relative z-50 w-[80px] h-[40px] bg-sky-500")),
+                    tw!("w-[90px] h-[60px] bg-amber-500 opacity-95 p-1"),
+                ),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-6 top-3 z-10 w-[70px] h-[40px] bg-rose-600"),
+                ),
+            ],
+            tw!("relative w-[120px] h-[80px] bg-zinc-950"),
+        );
+        let trap_img = render_rgba(trap_elem, 120, 80);
+        let overlap = px(&trap_img, 120, 45, 25);
+        assert!(
+            overlap[0] > 180 && overlap[2] < 120,
+            "sibling z-10 rose box must paint OVER z-50 trapped inside opacity-95, got {overlap:?}"
+        );
+    }
+
+    #[test]
+    fn pixel_regression_static_overflow_hidden_abs_escape_and_rounded_clip_corners() {
+        // Former hard `tiny-skia` panic (`022` Panel 4): `absolute right-2 bottom-2` nested inside
+        // a `position: static` `overflow-hidden` box must NOT panic and must anchor unclipped to
+        // the outer `relative` card.
+        let elem = stack_tw(
+            [crate::col_tw(
+                [box_tw(
+                    crate::col_tw(
+                        [box_tw(
+                            Space::new(),
+                            tw!("absolute right-2 bottom-2 w-[36px] h-[20px] rounded bg-sky-500"),
+                        )],
+                        tw!("w-full gap-1"),
+                    ),
+                    tw!("w-[80px] h-[50px] overflow-hidden bg-zinc-950 border border-amber-400"),
+                )],
+                tw!("w-full h-full"),
+            )],
+            tw!("relative w-[140px] h-[100px] bg-zinc-900 p-2"),
+        );
+        let img = render_rgba(elem, 140, 100);
+        // Bottom-right corner of outer relative card: x=140-8-18=114, y=100-8-10=82 (outside 80x50 static box).
+        let badge = px(&img, 140, 114, 82);
+        assert!(
+            badge[2] > 200 && badge[0] < 50,
+            "escaped absolute badge must paint unclipped at bottom-right of relative card, got {badge:?}"
+        );
+
+        // `022` Panel 1: negatively-margined grandchild must be clipped cleanly to rounded-3xl corners.
+        let rounded = box_tw(
+            box_tw(
+                box_tw(Space::new(), tw!("w-[120px] h-[90px] -ml-5 -mt-5 bg-sky-500")),
+                tw!("w-full h-full bg-zinc-800"),
+            ),
+            tw!("w-[100px] h-[80px] rounded-3xl overflow-hidden bg-zinc-950 p-4"),
+        );
+        let r_img = render_rgba(rounded, 100, 80);
+        let corner = px(&r_img, 100, 2, 2);
+        assert!(
+            corner[2] < 30,
+            "rounded-3xl overflow-hidden must clip negatively-margined grandchild at (2,2), got {corner:?}"
+        );
+    }
+
+    #[test]
+    fn pixel_regression_opacity_preserves_overflowing_badge_and_url_tile_zero_bleed() {
+        // `023` Card 2: overflowing badge on `opacity-65` must NOT be guillotined at parent border box.
+        let op_elem = stack_tw(
+            [stack_tw(
+                [box_tw(
+                    Space::new(),
+                    tw!("absolute -top-3 -right-3 w-[28px] h-[18px] rounded bg-rose-600"),
+                )],
+                tw!("relative left-8 top-8 w-[64px] h-[44px] bg-amber-500 opacity-65"),
+            )],
+            tw!("relative w-[140px] h-[100px] bg-zinc-950"),
+        );
+        let op_img = render_rgba(op_elem, 140, 100);
+        // Sample inside the protruding top-right badge outside the parent border box (x=100, y=26).
+        let badge = px(&op_img, 140, 100, 26);
+        assert!(
+            badge[0] > 90 && badge[0] < 210 && badge[2] < 90,
+            "overflowing badge on opacity-65 must paint at ~65% alpha outside border box, got {badge:?}"
+        );
+
+        // `017` URL tile: `bg-[url(...)] bg-repeat rounded-2xl` must NOT bleed outside card bounds on tiny-skia.
+        let tile_svg = "w-[80px] h-[80px] rounded-2xl border-2 border-zinc-700 bg-amber-400 bg-repeat bg-size-[20px_20px] bg-blend-multiply bg-[url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2720%27%20height=%2720%27%3E%3Crect%20width=%2720%27%20height=%2720%27%20fill=%27%23ef4444%27/%3E%3C/svg%3E)]";
+        let tile_style = iss_core::parse_classes(tile_svg).expect("valid tile classes");
+        let tile_elem = box_tw(
+            box_tw(Space::new(), tile_style),
+            tw!("w-[120px] h-[120px] p-5 bg-zinc-950"),
+        );
+        let tile_img = render_rgba(tile_elem, 120, 120);
+        // Outside the 80x80 card (at x=10, y=60) MUST remain pure zinc-950 (zero tile bleed!).
+        let outside = px(&tile_img, 120, 10, 60);
+        assert!(
+            outside[0] < 25 && outside[1] < 25 && outside[2] < 25,
+            "tiny-skia URL tile must NOT bleed outside card bounds at (10,60), got {outside:?}"
+        );
+        // Outside rounded-2xl corner of card (at x=21, y=21) MUST remain dark (rounded corners clipped!).
+        let corner = px(&tile_img, 120, 21, 21);
+        assert!(
+            corner[0] < 40,
+            "rounded-2xl URL tile must clip square corners at (21,21), got {corner:?}"
+        );
+    }
 }

@@ -10504,3 +10504,105 @@ fn wgpu_wave5a_p0_1_stateless_row_tw_cache_key_isolation_and_refresh() {
         &pb_rgba[bar_b_mid..bar_b_mid + 4]
     );
 }
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_pass1_rotate_mix_blend_and_static_overflow_abs_escape_no_panic() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    // 1. Former double-backend hard-panic combo (`005`): `-rotate-6` + `mix-blend-difference`
+    //    must blend to blue over warm amber-100 without panicking or poisoning the renderer.
+    let vp1 = Rectangle::with_size(Size::new(160.0, 100.0));
+    let mut blend_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+        [
+            box_tw(Space::new(), tw!("absolute inset-0 bg-amber-100")),
+            box_tw(
+                Space::new(),
+                tw!("absolute left-6 top-6 w-[100px] h-[44px] rounded-xl bg-amber-400 -rotate-6 mix-blend-difference"),
+            ),
+        ],
+        tw!("relative w-[160px] h-[100px] overflow-hidden"),
+    );
+    renderer.reset(vp1);
+    let mut t1 = Tree::new(&blend_elem);
+    let n1 = blend_elem.as_widget_mut().layout(
+        &mut t1,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp1.size()),
+    );
+    blend_elem.as_widget().draw(
+        &t1,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&n1),
+        mouse::Cursor::Unavailable,
+        &vp1,
+    );
+    let rgba1 = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer,
+        Size::new(160, 100),
+        1.0,
+        Color::BLACK,
+    );
+    let c1 = &rgba1[(48 * 160 + 74) * 4..(48 * 160 + 74) * 4 + 4];
+    assert!(
+        c1[2] > 160 && c1[0] < 60,
+        "wgpu -rotate-6 mix-blend-difference over amber-100 must blend to blue, got RGBA={c1:?}"
+    );
+
+    // 2. Former `+inf` layout / vanishing badge (`022` Panel 4): `absolute right-2 bottom-2`
+    //    inside `position: static` `overflow-hidden` must anchor unclipped to outer `relative`.
+    let vp2 = Rectangle::with_size(Size::new(140.0, 100.0));
+    let mut ov_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+        [col_tw(
+            [box_tw(
+                col_tw(
+                    [box_tw(
+                        Space::new(),
+                        tw!("absolute right-2 bottom-2 w-[36px] h-[20px] rounded bg-sky-500"),
+                    )],
+                    tw!("w-full gap-1"),
+                ),
+                tw!("w-[80px] h-[50px] overflow-hidden bg-zinc-950 border border-amber-400"),
+            )],
+            tw!("w-full h-full"),
+        )],
+        tw!("relative w-[140px] h-[100px] bg-zinc-900 p-2"),
+    );
+    renderer.reset(vp2);
+    let mut t2 = Tree::new(&ov_elem);
+    let n2 = ov_elem.as_widget_mut().layout(
+        &mut t2,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp2.size()),
+    );
+    ov_elem.as_widget().draw(
+        &t2,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&n2),
+        mouse::Cursor::Unavailable,
+        &vp2,
+    );
+    let rgba2 = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer,
+        Size::new(140, 100),
+        1.0,
+        Color::BLACK,
+    );
+    let c2 = &rgba2[(82 * 140 + 114) * 4..(82 * 140 + 114) * 4 + 4];
+    assert!(
+        c2[2] > 200 && c2[0] < 50,
+        "wgpu escaped absolute badge must paint unclipped at bottom-right of relative card, got RGBA={c2:?}"
+    );
+}
