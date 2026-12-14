@@ -51,6 +51,7 @@ mod interactivity;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
+pub(crate) mod paint_plan;
 mod pseudo;
 mod selector_box;
 mod selector_ctx;

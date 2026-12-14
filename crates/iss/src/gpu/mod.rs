@@ -20,7 +20,6 @@ mod shaders;
 #[allow(dead_code)]
 pub(crate) mod subtree;
 
-use std::any::{Any, TypeId};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
@@ -40,55 +39,22 @@ pub use shaders::{
     GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
 };
 pub use subtree::{
-    capture_or_reuse_overlay_gpu_backdrop, current_active_gpu_context,
-    current_gpu_backdrop_snapshot, current_live_gpu_device_epoch, draw_gpu_with_mix_blend,
-    flush_active_gpu_backdrop, flush_active_gpu_backdrop_for_cover, get_cached_text_shadow,
-    gpu_perf_stats, has_active_gpu_backdrop, insert_cached_text_shadow, reset_gpu_perf_stats,
-    run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig, ActiveGpuScopeGuard,
-    BackdropPreGlassKeyGuard, CaptureCacheKeyGuard, FrameZeroHandshakeGuard, GpuBackdropClipGuard,
-    GpuDeviceContext, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
+    active_gpu_backdrop_clip_radii, capture_or_reuse_overlay_gpu_backdrop,
+    current_active_gpu_context, current_gpu_backdrop_snapshot, current_live_gpu_device_epoch,
+    draw_gpu_with_mix_blend, flush_active_gpu_backdrop, flush_active_gpu_backdrop_for_cover,
+    get_cached_text_shadow, gpu_perf_stats, has_active_gpu_backdrop, insert_cached_text_shadow,
+    reset_gpu_perf_stats, run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig,
+    ActiveGpuScopeGuard, BackdropPreGlassKeyGuard, CaptureCacheKeyGuard, FrameZeroHandshakeGuard,
+    GpuBackdropClipGuard, GpuDeviceContext, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
 };
 
-/// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
-///
-/// Handles both:
-/// - Direct `iced_wgpu::Renderer` (pure `--no-default-features --features wgpu` builds), and
-/// - `iced::Renderer::Primary(wgpu)` (`iced_renderer::fallback::Renderer<iced_wgpu::Renderer,
-///   iced_tiny_skia::Renderer>` when both `wgpu` and `tiny-skia` features are enabled).
-///
-/// Mutually exclusive with `effects::downcast_skia_mut`: when the live renderer is `wgpu`,
-/// `downcast_wgpu_mut` returns `Some` and `downcast_skia_mut` returns `None`.
+/// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` via the single
+/// [`crate::backend::downcast_wgpu_mut`] adapter boundary.
 #[inline]
 pub fn downcast_wgpu_mut<Renderer: 'static>(
     renderer: &mut Renderer,
 ) -> Option<&mut iced_wgpu::Renderer> {
-    if TypeId::of::<Renderer>() == TypeId::of::<iced_wgpu::Renderer>() {
-        return (renderer as &mut dyn Any).downcast_mut::<iced_wgpu::Renderer>();
-    }
-    #[cfg(feature = "tiny-skia")]
-    if TypeId::of::<Renderer>() == TypeId::of::<iced::Renderer>() {
-        if let Some(iced::Renderer::Primary(wgpu_renderer)) =
-            (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()
-        {
-            return Some(wgpu_renderer);
-        }
-    }
-    #[cfg(not(feature = "tiny-skia"))]
-    if TypeId::of::<Renderer>() == TypeId::of::<iced::Renderer>()
-        && TypeId::of::<iced::Renderer>() != TypeId::of::<iced_wgpu::Renderer>()
-    {
-        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            const MSG: &str = "iss backend feature mismatch: `iced` has both `wgpu` and \
-                `tiny-skia` enabled (so `iced::Renderer` is the fallback enum), while `iss` \
-                was compiled with `wgpu` only (`default-features = false`). Keep `iss` default \
-                features enabled, or set `iced = { version = \"0.14\", default-features = false, \
-                features = [\"wgpu\"] }` so both crates agree on the renderer type.";
-            eprintln!("[iss] WARNING: {MSG}");
-            debug_assert!(false, "{MSG}");
-        }
-    }
-    None
+    crate::backend::downcast_wgpu_mut(renderer)
 }
 
 /// Returns `true` when `renderer` is backed by a live `iced_wgpu::Renderer`.
@@ -464,6 +430,50 @@ pub fn draw_gpu_ordered_filter_chain<Renderer: 'static>(
     clip_sdf_kind: u8,
     clip_sdf_params: [f32; 4],
 ) -> bool {
+    draw_gpu_ordered_filter_chain_clipped(
+        renderer,
+        bounds,
+        src_rgba,
+        width,
+        height,
+        is_srgb,
+        src_region,
+        crop_rect,
+        blur_edge_mode,
+        passes,
+        scale_factor,
+        opacity,
+        border_radius,
+        mask_r8,
+        clip_sdf_kind,
+        clip_sdf_params,
+        None,
+    )
+}
+
+/// Like [`draw_gpu_ordered_filter_chain`], applying an optional enclosing parent rounded-clip
+/// pre-mask `(box_rect_in_src_region_phys, radii_phys)` BEFORE filter/blur passes execute.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_ordered_filter_chain_clipped<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: impl Into<GpuPixelSource>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    src_region: Option<[u32; 4]>,
+    crop_rect: [f32; 4],
+    blur_edge_mode: u8,
+    passes: iss_core::storage::SmallCow<iss_core::values::FilterPass, 4>,
+    scale_factor: f32,
+    opacity: f32,
+    border_radius: ResolvedCorners,
+    mask_r8: Option<Arc<[u8]>>,
+    clip_sdf_kind: u8,
+    clip_sdf_params: [f32; 4],
+    parent_rounded_clip: Option<([f32; 4], [f32; 4])>,
+) -> bool {
     draw_gpu_primitive(
         renderer,
         bounds,
@@ -482,7 +492,8 @@ pub fn draw_gpu_ordered_filter_chain<Renderer: 'static>(
             mask_r8,
             clip_sdf_kind,
             clip_sdf_params,
-        ),
+        )
+        .with_parent_rounded_clip(parent_rounded_clip),
     )
 }
 

@@ -1,14 +1,52 @@
-//! Shared dual-backend rendering math, compositor utilities, and backend-specific frame state
-//! (`wgpu` + `tiny-skia`).
+//! Single backend adapter module, sealed `CompositorBackend` boundary, and backend-specific
+//! frame state (`wgpu` + `tiny-skia`).
+//!
+//! Architectural invariants enforced here:
+//! - This module is the ONLY module in `crates/iss` permitted to perform `std::any::Any` /
+//!   `TypeId` renderer or graphics paragraph downcasts.
+//! - Compiling `iss` without either `wgpu` or `tiny-skia` fails immediately at compile time.
+//! - `CompositorBackend` is sealed and has ZERO default method bodies; `replay_plan` matches
+//!   every `PaintOp` variant exhaustively with zero wildcards.
+
+#![deny(
+    clippy::wildcard_enum_match_arm,
+    unreachable_patterns,
+    unused_variables
+)]
 
 #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
 compile_error!("iss requires at least one rendering backend feature: `wgpu` or `tiny-skia`.");
 
 pub(crate) mod blur_math;
 pub(crate) mod clip_mask;
+#[cfg(feature = "tiny-skia")]
+pub(crate) mod skia;
+#[cfg(feature = "wgpu")]
+pub(crate) mod wgpu;
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+use iced::advanced::image as adv_image;
+use iced::advanced::renderer;
+use iced::border::Border;
+use iced::widget::image as widget_image;
+use iced::{Background, Color, Point, Rectangle, Shadow};
+use iced_graphics::text::cosmic_text as ct;
+use iss_core::values::{CompositorHint, FilterChain, ResolvedClipGeometry};
+use iss_core::{MixBlendMode, ResolvedCorners};
+
+use crate::decorators::corners_to_radius;
+use crate::frame_context::FrameContext;
+use crate::paint_plan::{
+    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, PaintOp,
+    PaintPlan, SvgPaintOp, TextPaintOp,
+};
+
+// ============================================================================
+// 1. Encapsulated Per-Backend Frame State (owned by `FrameContext`)
+// ============================================================================
 
 #[cfg(feature = "wgpu")]
 pub(crate) struct WgpuFrameState {
@@ -98,6 +136,686 @@ impl BackendFrameState {
             wgpu: WgpuFrameState::new(),
             #[cfg(feature = "tiny-skia")]
             skia: SkiaFrameState::new(),
+        }
+    }
+}
+
+// ============================================================================
+// 2. Sealed `CompositorBackend` Trait & Exhaustive DisplayList Player
+// ============================================================================
+
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
+
+/// Concrete `wgpu` renderer target passed into [`wgpu::WgpuBackend`], supporting both standalone
+/// `iced_wgpu::Renderer` and dual-backend `iced::Renderer::Primary(wgpu)` with zero `Any` leaks.
+#[cfg(feature = "wgpu")]
+pub(crate) enum WgpuTarget<'a> {
+    Direct(&'a mut iced_wgpu::Renderer),
+    #[cfg(feature = "tiny-skia")]
+    Fallback(&'a mut iced::Renderer),
+}
+
+#[cfg(feature = "wgpu")]
+impl WgpuTarget<'_> {
+    #[inline]
+    pub(crate) fn as_wgpu_mut(&mut self) -> &mut iced_wgpu::Renderer {
+        match self {
+            Self::Direct(r) => r,
+            #[cfg(feature = "tiny-skia")]
+            Self::Fallback(r) => match r {
+                iced::Renderer::Primary(w) => w,
+                iced::Renderer::Secondary(_) => {
+                    unreachable!("WgpuTarget::Fallback only wraps iced::Renderer::Primary")
+                }
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn invoke_slot(&mut self, slot: ChildSlot, drawer: &mut dyn SubtreeDrawer) {
+        match self {
+            Self::Direct(r) => drawer.draw_into_wgpu(slot, r),
+            #[cfg(feature = "tiny-skia")]
+            Self::Fallback(r) => drawer.draw_into_fallback(slot, r),
+        }
+    }
+}
+
+/// Concrete `tiny-skia` renderer target passed into [`skia::SkiaBackend`], supporting both
+/// standalone `iced_tiny_skia::Renderer` (including `wasm32`) and `iced::Renderer::Secondary`.
+#[cfg(feature = "tiny-skia")]
+pub(crate) enum SkiaTarget<'a> {
+    Direct(&'a mut iced_tiny_skia::Renderer),
+    #[cfg(feature = "wgpu")]
+    Fallback(&'a mut iced::Renderer),
+}
+
+#[cfg(feature = "tiny-skia")]
+impl SkiaTarget<'_> {
+    #[inline]
+    pub(crate) fn as_skia_mut(&mut self) -> &mut iced_tiny_skia::Renderer {
+        match self {
+            Self::Direct(r) => r,
+            #[cfg(feature = "wgpu")]
+            Self::Fallback(r) => match r {
+                iced::Renderer::Secondary(s) => s,
+                iced::Renderer::Primary(_) => {
+                    unreachable!("SkiaTarget::Fallback only wraps iced::Renderer::Secondary")
+                }
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn invoke_slot(&mut self, slot: ChildSlot, drawer: &mut dyn SubtreeDrawer) {
+        match self {
+            Self::Direct(r) => drawer.draw_into_skia(slot, r),
+            #[cfg(feature = "wgpu")]
+            Self::Fallback(r) => drawer.draw_into_fallback(slot, r),
+        }
+    }
+}
+
+/// Callback adapter invoking child/custom slot closures onto the active backend renderer without
+/// exposing `Any` downcasts anywhere outside `backend/mod.rs`.
+pub(crate) trait SubtreeDrawer {
+    #[cfg(feature = "wgpu")]
+    fn draw_into_wgpu(&mut self, slot: ChildSlot, target: &mut iced_wgpu::Renderer);
+    #[cfg(feature = "tiny-skia")]
+    fn draw_into_skia(&mut self, slot: ChildSlot, target: &mut iced_tiny_skia::Renderer);
+    #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+    fn draw_into_fallback(&mut self, slot: ChildSlot, target: &mut iced::Renderer);
+}
+
+/// Sealed dual-backend execution contract with ZERO default method bodies.
+///
+/// Adding any new `PaintOp` variant or method triggers a hard compile error in BOTH
+/// `WgpuBackend` and `SkiaBackend`.
+pub(crate) trait CompositorBackend: sealed::Sealed {
+    fn push_clip(&mut self, bounds: Rectangle, shape: &ResolvedClipGeometry, ctx: &FrameContext);
+    fn pop_clip(&mut self, ctx: &FrameContext);
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_layer(
+        &mut self,
+        border_box: Rectangle,
+        ink_bounds: Rectangle,
+        opacity: f32,
+        blend: MixBlendMode,
+        filters: &FilterChain,
+        clip_path: Option<&LayerClipSpec>,
+        isolate: bool,
+        hint: CompositorHint,
+        cache_key: Option<u64>,
+        ctx: &FrameContext,
+    );
+    fn pop_layer(&mut self, ctx: &FrameContext);
+
+    fn draw_backdrop(
+        &mut self,
+        bounds: Rectangle,
+        eff_radius: ResolvedCorners,
+        filters: &FilterChain,
+        flush_before_read: bool,
+        parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
+        ctx: &FrameContext,
+    );
+
+    fn draw_background(
+        &mut self,
+        op: &BackgroundPaintOp,
+        drawer: &mut dyn SubtreeDrawer,
+        ctx: &FrameContext,
+    );
+    fn draw_box_shadow(
+        &mut self,
+        op: &BoxShadowPaintOp,
+        drawer: &mut dyn SubtreeDrawer,
+        ctx: &FrameContext,
+    );
+    fn draw_border(
+        &mut self,
+        op: &BorderPaintOp,
+        drawer: &mut dyn SubtreeDrawer,
+        ctx: &FrameContext,
+    );
+    fn draw_text(&mut self, op: &TextPaintOp, ctx: &FrameContext);
+    fn draw_svg(&mut self, op: &SvgPaintOp, ctx: &FrameContext);
+    fn draw_child(&mut self, slot: ChildSlot, drawer: &mut dyn SubtreeDrawer, ctx: &FrameContext);
+}
+
+/// Exhaustive DisplayList replay shared identically by `WgpuBackend` and `SkiaBackend`.
+/// Zero wildcard arms allowed (`#![deny(clippy::wildcard_enum_match_arm)]`).
+pub(crate) fn replay_plan<B: CompositorBackend>(
+    backend: &mut B,
+    plan: &PaintPlan,
+    drawer: &mut dyn SubtreeDrawer,
+    ctx: &FrameContext,
+) {
+    for op in &plan.ops {
+        match op {
+            PaintOp::PushClip { bounds, shape } => backend.push_clip(*bounds, shape, ctx),
+            PaintOp::PopClip => backend.pop_clip(ctx),
+            PaintOp::PushLayer {
+                border_box,
+                ink_bounds,
+                opacity,
+                blend,
+                filters,
+                clip_path,
+                isolate,
+                hint,
+                cache_key,
+            } => backend.push_layer(
+                *border_box,
+                *ink_bounds,
+                *opacity,
+                *blend,
+                filters,
+                clip_path.as_ref(),
+                *isolate,
+                *hint,
+                *cache_key,
+                ctx,
+            ),
+            PaintOp::PopLayer => backend.pop_layer(ctx),
+            PaintOp::DrawBackdrop {
+                bounds,
+                eff_radius,
+                filters,
+                flush_before_read,
+                parent_rounded_clip,
+            } => backend.draw_backdrop(
+                *bounds,
+                *eff_radius,
+                filters,
+                *flush_before_read,
+                *parent_rounded_clip,
+                ctx,
+            ),
+            PaintOp::DrawBackground(bg) => backend.draw_background(bg, drawer, ctx),
+            PaintOp::DrawBoxShadow(sh) => backend.draw_box_shadow(sh, drawer, ctx),
+            PaintOp::DrawBorder(b) => backend.draw_border(b, drawer, ctx),
+            PaintOp::DrawText(t) => backend.draw_text(t, ctx),
+            PaintOp::DrawSvg(s) => backend.draw_svg(s, ctx),
+            PaintOp::DrawChild(slot) => backend.draw_child(*slot, drawer, ctx),
+        }
+    }
+}
+
+// ============================================================================
+// 3. Shared Core Primitive Helpers (used identically by WgpuBackend & SkiaBackend)
+// ============================================================================
+
+pub(crate) fn paint_outer_ring_quad<R: iced::advanced::Renderer>(
+    renderer: &mut R,
+    bounds: Rectangle,
+    width: f32,
+    color: Color,
+    outer_radius: ResolvedCorners,
+    opaque_solid_fill: bool,
+    uniform_solid_border: Option<(f32, Color)>,
+) {
+    let expanded = bounds.expand(width);
+    if opaque_solid_fill {
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: expanded,
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: corners_to_radius(outer_radius),
+                },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Background::Color(color),
+        );
+    } else {
+        let stroke_w = match uniform_solid_border.filter(|&(bw, bc)| bw >= 0.75 && bc.a >= 0.999) {
+            Some((bw, _)) => width + (bw * 0.5).min(0.75),
+            None => width,
+        };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: expanded,
+                border: Border {
+                    color,
+                    width: stroke_w,
+                    radius: corners_to_radius(outer_radius),
+                },
+                shadow: Shadow::default(),
+                snap: false,
+            },
+            Background::Color(Color::TRANSPARENT),
+        );
+    }
+}
+
+pub(crate) fn paint_divider_quad<R: iced::advanced::Renderer>(
+    renderer: &mut R,
+    from: Point,
+    to: Point,
+    width: f32,
+    color: Color,
+) {
+    if width <= 0.0 || color.a <= 0.0 {
+        return;
+    }
+    let min_x = from.x.min(to.x);
+    let min_y = from.y.min(to.y);
+    let dx = (to.x - from.x).abs();
+    let dy = (to.y - from.y).abs();
+    let bounds = if dx >= dy {
+        Rectangle {
+            x: min_x,
+            y: min_y,
+            width: dx,
+            height: width,
+        }
+    } else {
+        Rectangle {
+            x: min_x,
+            y: min_y,
+            width,
+            height: dy,
+        }
+    };
+    renderer.fill_quad(
+        renderer::Quad {
+            bounds,
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        },
+        Background::Color(color),
+    );
+}
+
+// ============================================================================
+// 4. THE SINGLE `Any` / `TypeId` Downcast Adapter Boundary in `crates/iss`
+// ============================================================================
+
+/// The single resolved backend handle in `crates/iss`.
+pub(crate) enum BackendHandle<'a> {
+    #[cfg(feature = "wgpu")]
+    Wgpu(WgpuTarget<'a>),
+    #[cfg(feature = "tiny-skia")]
+    Skia(SkiaTarget<'a>),
+}
+
+/// THE SINGLE renderer `Any` downcast boundary in `crates/iss`.
+#[inline]
+pub(crate) fn resolve_backend<R: 'static>(renderer: &mut R) -> Option<BackendHandle<'_>> {
+    #[cfg(feature = "wgpu")]
+    if TypeId::of::<R>() == TypeId::of::<iced_wgpu::Renderer>() {
+        return (renderer as &mut dyn Any)
+            .downcast_mut::<iced_wgpu::Renderer>()
+            .map(|r| BackendHandle::Wgpu(WgpuTarget::Direct(r)));
+    }
+    #[cfg(feature = "tiny-skia")]
+    if TypeId::of::<R>() == TypeId::of::<iced_tiny_skia::Renderer>() {
+        return (renderer as &mut dyn Any)
+            .downcast_mut::<iced_tiny_skia::Renderer>()
+            .map(|r| BackendHandle::Skia(SkiaTarget::Direct(r)));
+    }
+    #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+    if TypeId::of::<R>() == TypeId::of::<iced::Renderer>() {
+        let fb = (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()?;
+        return match fb {
+            iced::Renderer::Primary(_) => Some(BackendHandle::Wgpu(WgpuTarget::Fallback(fb))),
+            iced::Renderer::Secondary(_) => Some(BackendHandle::Skia(SkiaTarget::Fallback(fb))),
+        };
+    }
+    #[cfg(all(feature = "wgpu", not(feature = "tiny-skia")))]
+    if TypeId::of::<R>() == TypeId::of::<iced::Renderer>()
+        && TypeId::of::<iced::Renderer>() != TypeId::of::<iced_wgpu::Renderer>()
+    {
+        warn_feature_mismatch_once("wgpu");
+    }
+    #[cfg(all(feature = "tiny-skia", not(feature = "wgpu")))]
+    if TypeId::of::<R>() == TypeId::of::<iced::Renderer>()
+        && TypeId::of::<iced::Renderer>() != TypeId::of::<iced_tiny_skia::Renderer>()
+    {
+        warn_feature_mismatch_once("tiny-skia");
+    }
+    None
+}
+
+#[cfg(not(all(feature = "wgpu", feature = "tiny-skia")))]
+fn warn_feature_mismatch_once(enabled_only: &str) {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let msg = format!(
+            "iss backend feature mismatch: `iced` has both `wgpu` and `tiny-skia` enabled (so \
+             `iced::Renderer` is the fallback enum), while `iss` was compiled with `{enabled_only}` \
+             only (`default-features = false`). Keep `iss` default features enabled, or configure \
+             `iced` with `features = [\"{enabled_only}\"]` so both crates agree on the renderer type."
+        );
+        eprintln!("[iss] WARNING: {msg}");
+        debug_assert!(false, "{msg}");
+    }
+}
+
+/// Downcasts a generic Iced `&mut R` to `&mut iced_wgpu::Renderer` via [`resolve_backend`].
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn downcast_wgpu_mut<R: 'static>(renderer: &mut R) -> Option<&mut iced_wgpu::Renderer> {
+    match resolve_backend(renderer) {
+        Some(BackendHandle::Wgpu(target)) => Some(match target {
+            WgpuTarget::Direct(r) => r,
+            #[cfg(feature = "tiny-skia")]
+            WgpuTarget::Fallback(r) => match r {
+                iced::Renderer::Primary(w) => w,
+                iced::Renderer::Secondary(_) => unreachable!(),
+            },
+        }),
+        #[cfg(feature = "tiny-skia")]
+        Some(BackendHandle::Skia(_)) => None,
+        None => None,
+    }
+}
+
+/// Downcasts a generic Iced `&mut R` to `&mut iced_tiny_skia::Renderer` via [`resolve_backend`].
+#[cfg(feature = "tiny-skia")]
+#[inline]
+pub(crate) fn downcast_skia_mut<R: 'static>(
+    renderer: &mut R,
+) -> Option<&mut iced_tiny_skia::Renderer> {
+    match resolve_backend(renderer) {
+        Some(BackendHandle::Skia(target)) => Some(match target {
+            SkiaTarget::Direct(r) => r,
+            #[cfg(feature = "wgpu")]
+            SkiaTarget::Fallback(r) => match r {
+                iced::Renderer::Secondary(s) => s,
+                iced::Renderer::Primary(_) => unreachable!(),
+            },
+        }),
+        #[cfg(feature = "wgpu")]
+        Some(BackendHandle::Wgpu(_)) => None,
+        None => None,
+    }
+}
+
+/// Downcasts a generic Iced paragraph `&P` to `&iced_graphics::text::Paragraph`.
+#[cfg(feature = "tiny-skia")]
+#[inline]
+pub(crate) fn downcast_graphics_paragraph<P: 'static>(
+    para: &P,
+) -> Option<&iced_graphics::text::Paragraph> {
+    (para as &dyn Any).downcast_ref::<iced_graphics::text::Paragraph>()
+}
+
+struct GenericSubtreeDrawer<'a, R, F> {
+    draw_fn: &'a mut F,
+    _marker: core::marker::PhantomData<fn(&mut R)>,
+}
+
+impl<R, F> SubtreeDrawer for GenericSubtreeDrawer<'_, R, F>
+where
+    R: 'static,
+    F: FnMut(ChildSlot, &mut R),
+{
+    #[cfg(feature = "wgpu")]
+    fn draw_into_wgpu(&mut self, slot: ChildSlot, target: &mut iced_wgpu::Renderer) {
+        if let Some(r) = (target as &mut dyn Any).downcast_mut::<R>() {
+            (self.draw_fn)(slot, r);
+        }
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    fn draw_into_skia(&mut self, slot: ChildSlot, target: &mut iced_tiny_skia::Renderer) {
+        if let Some(r) = (target as &mut dyn Any).downcast_mut::<R>() {
+            (self.draw_fn)(slot, r);
+        }
+    }
+
+    #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+    fn draw_into_fallback(&mut self, slot: ChildSlot, target: &mut iced::Renderer) {
+        if let Some(r) = (target as &mut dyn Any).downcast_mut::<R>() {
+            (self.draw_fn)(slot, r);
+        }
+    }
+}
+
+/// Executes a recorded [`PaintPlan`] through the single sealed [`CompositorBackend`] boundary.
+pub(crate) fn execute_plan<R, F>(
+    renderer: &mut R,
+    plan: &PaintPlan,
+    ctx: &FrameContext,
+    mut draw_slot: F,
+) where
+    R: iced::advanced::Renderer
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
+    F: FnMut(ChildSlot, &mut R),
+{
+    let mut drawer = GenericSubtreeDrawer {
+        draw_fn: &mut draw_slot,
+        _marker: core::marker::PhantomData,
+    };
+    match resolve_backend(renderer) {
+        #[cfg(feature = "wgpu")]
+        Some(BackendHandle::Wgpu(target)) => {
+            let mut backend = wgpu::WgpuBackend::new(target);
+            replay_plan(&mut backend, plan, &mut drawer, ctx);
+        }
+        #[cfg(feature = "tiny-skia")]
+        Some(BackendHandle::Skia(target)) => {
+            let mut backend = skia::SkiaBackend::new(target);
+            replay_plan(&mut backend, plan, &mut drawer, ctx);
+        }
+        None => {
+            replay_minimal_core_fallback(renderer, plan, &mut draw_slot);
+        }
+    }
+}
+
+/// Dispatches a shaped `cosmic_text::Buffer` through a pooled [`PaintPlan`] onto the active
+/// [`CompositorBackend`] (`WgpuBackend` / `SkiaBackend`, L1 pinned inside `ctx`), returning
+/// `false` only for unknown mock renderers that do not support `fill_raw`.
+pub(crate) fn draw_raw_text<R: 'static>(
+    renderer: &mut R,
+    buffer: &Arc<ct::Buffer>,
+    position: Point,
+    color: Color,
+    clip_bounds: Rectangle,
+    ctx: &FrameContext,
+) -> bool {
+    struct NoopDrawer;
+    impl SubtreeDrawer for NoopDrawer {
+        #[cfg(feature = "wgpu")]
+        fn draw_into_wgpu(&mut self, _slot: ChildSlot, _target: &mut iced_wgpu::Renderer) {}
+        #[cfg(feature = "tiny-skia")]
+        fn draw_into_skia(&mut self, _slot: ChildSlot, _target: &mut iced_tiny_skia::Renderer) {}
+        #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+        fn draw_into_fallback(&mut self, _slot: ChildSlot, _target: &mut iced::Renderer) {}
+    }
+
+    let mut builder = crate::paint_plan::PaintPlanBuilder::from_plan(ctx.take_paint_plan());
+    builder.draw_text(TextPaintOp::RawBuffer {
+        buffer: Arc::clone(buffer),
+        position,
+        color,
+        clip_bounds,
+    });
+    let plan = builder.finish();
+    let mut drawer = NoopDrawer;
+    let drew = match resolve_backend(renderer) {
+        #[cfg(feature = "wgpu")]
+        Some(BackendHandle::Wgpu(target)) => {
+            let mut backend = wgpu::WgpuBackend::new(target);
+            replay_plan(&mut backend, &plan, &mut drawer, ctx);
+            true
+        }
+        #[cfg(feature = "tiny-skia")]
+        Some(BackendHandle::Skia(target)) => {
+            let mut backend = skia::SkiaBackend::new(target);
+            replay_plan(&mut backend, &plan, &mut drawer, ctx);
+            true
+        }
+        None => false,
+    };
+    ctx.recycle_paint_plan(plan);
+    drew
+}
+
+/// Minimal fallback player for unknown custom/mock `iced::advanced::Renderer` implementations
+/// (e.g. unit-test mock renderers that are neither `iced_wgpu` nor `iced_tiny_skia`).
+fn replay_minimal_core_fallback<R, F>(
+    renderer: &mut R,
+    plan: &PaintPlan,
+    draw_slot: &mut F,
+) where
+    R: iced::advanced::Renderer + adv_image::Renderer<Handle = widget_image::Handle>,
+    F: FnMut(ChildSlot, &mut R),
+{
+    for op in &plan.ops {
+        match op {
+            PaintOp::PushClip { bounds, shape: _ } => {
+                renderer.start_layer(*bounds);
+            }
+            PaintOp::PopClip => {
+                renderer.end_layer();
+            }
+            PaintOp::PushLayer {
+                border_box: _,
+                ink_bounds,
+                opacity: _,
+                blend: _,
+                filters: _,
+                clip_path: _,
+                isolate: _,
+                hint: _,
+                cache_key: _,
+            } => {
+                renderer.start_layer(*ink_bounds);
+            }
+            PaintOp::PopLayer => {
+                renderer.end_layer();
+            }
+            PaintOp::DrawBackdrop {
+                bounds: _,
+                eff_radius: _,
+                filters: _,
+                flush_before_read: _,
+                parent_rounded_clip: _,
+            } => {}
+            PaintOp::DrawBackground(bg) => match bg {
+                BackgroundPaintOp::Solid {
+                    bounds,
+                    color,
+                    radius,
+                    shadow,
+                    snap,
+                } => {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: *bounds,
+                            border: Border {
+                                color: Color::TRANSPARENT,
+                                width: 0.0,
+                                radius: corners_to_radius(*radius),
+                            },
+                            shadow: *shadow,
+                            snap: *snap,
+                        },
+                        Background::Color(*color),
+                    );
+                }
+                BackgroundPaintOp::OuterRing {
+                    bounds,
+                    width,
+                    color,
+                    outer_radius,
+                    opaque_solid_fill,
+                    uniform_solid_border,
+                } => {
+                    paint_outer_ring_quad(
+                        renderer,
+                        *bounds,
+                        *width,
+                        *color,
+                        *outer_radius,
+                        *opaque_solid_fill,
+                        *uniform_solid_border,
+                    );
+                }
+                BackgroundPaintOp::InsetRing {
+                    bounds,
+                    width,
+                    color,
+                    radius,
+                } => {
+                    crate::effects::draw_inset_ring(renderer, *bounds, *radius, *width, *color);
+                }
+                BackgroundPaintOp::CustomSlot(slot) => draw_slot(*slot, renderer),
+            },
+            PaintOp::DrawBoxShadow(sh) => match sh {
+                BoxShadowPaintOp::OuterSlot(slot) | BoxShadowPaintOp::InsetSlot(slot) => {
+                    draw_slot(*slot, renderer);
+                }
+            },
+            PaintOp::DrawBorder(border) => match border {
+                BorderPaintOp::UniformSolid {
+                    bounds,
+                    width,
+                    color,
+                    radius,
+                } => {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: *bounds,
+                            border: Border {
+                                color: *color,
+                                width: *width,
+                                radius: corners_to_radius(*radius),
+                            },
+                            shadow: Shadow::default(),
+                            snap: true,
+                        },
+                        Background::Color(Color::TRANSPARENT),
+                    );
+                }
+                BorderPaintOp::StyledSlot(slot) => draw_slot(*slot, renderer),
+                BorderPaintOp::Divider {
+                    from,
+                    to,
+                    width,
+                    color,
+                    style: _,
+                } => {
+                    paint_divider_quad(renderer, *from, *to, *width, *color);
+                }
+            },
+            PaintOp::DrawText(TextPaintOp::RawBuffer {
+                buffer: _,
+                position: _,
+                color: _,
+                clip_bounds: _,
+            }) => {}
+            PaintOp::DrawSvg(SvgPaintOp::RasterImage {
+                handle,
+                bounds,
+                clip_bounds,
+                opacity,
+            }) => {
+                renderer.draw_image(
+                    adv_image::Image {
+                        handle: handle.clone(),
+                        filter_method: adv_image::FilterMethod::Linear,
+                        rotation: iced::Radians(0.0),
+                        opacity: *opacity,
+                        snap: true,
+                        border_radius: iced::border::Radius::default(),
+                    },
+                    *bounds,
+                    *clip_bounds,
+                );
+            }
+            PaintOp::DrawChild(slot) => draw_slot(*slot, renderer),
         }
     }
 }

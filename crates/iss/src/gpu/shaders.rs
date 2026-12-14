@@ -914,7 +914,8 @@ struct ColorFilterUniforms {
     // (src_is_srgb, target_is_srgb, has_mask, mask_u_max)
     flags: vec4<f32>,
     // (mask_v_max, sdf_kind, color_opacity_legacy, 0.0)
-    // sdf_kind: 0=rounded_rect, 1=circle(cx,cy,r), 2=ellipse(cx,cy,rx,ry)
+    // sdf_kind: 0=rounded_rect, 1=circle(cx,cy,r), 2=ellipse(cx,cy,rx,ry),
+    //           3=parent_rounded_preclip(ops[0]=box_rect, border_radius=radii)
     mask_extra: vec4<f32>,
 }
 
@@ -1113,6 +1114,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let k1 = length(vec2<f32>(q.x / rx, q.y / ry));
         let dist = select(-min(rx, ry), k0 * (k0 - 1.0) / max(k1, 1e-6), k0 > 1e-6);
         cov = clamp(0.5 - dist, 0.0, 1.0);
+    } else if (sdf_kind == 3) {
+        // Parent rounded-clip pre-mask applied BEFORE backdrop blur so unclipped child pixels
+        // outside an enclosing `rounded-* overflow-hidden` arc cannot bleed into the blur kernel.
+        let px_p = input.uv * params.phys_size_opacity.xy;
+        let box_half = max(params.ops[0].zw * 0.5, vec2<f32>(0.5, 0.5));
+        let local_p = (px_p - params.ops[0].xy) - box_half;
+        let dist = rounded_rect_sdf(local_p, box_half, params.border_radius);
+        let clip_cov = clamp(0.5 - dist, 0.0, 1.0);
+        let out_a = clamp(a0 * params.phys_size_opacity.z * op_alpha_mul, 0.0, 1.0);
+        return vec4<f32>(out_rgb * clip_cov * out_a, out_a);
     } else {
         let radii = params.border_radius;
         if (max(max(radii.x, radii.y), max(radii.z, radii.w)) > 0.05) {
@@ -1976,6 +1987,36 @@ impl ColorFilterUniforms {
             has_mask,
             mask_uv_max,
             sdf_kind as f32,
+        )
+    }
+
+    /// Packs a parent rounded-clip pre-mask pass (`sdf_kind = 3`, `op_count = 0`) that masks RGB
+    /// outside `parent_box_phys` (`[off_x, off_y, w, h]` relative to the capture region) using
+    /// `parent_radii_phys` while optionally converting linear sRGB -> premultiplied sRGB `Rgba8Unorm`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn pack_parent_rounded_clip_bytes(
+        parent_box_phys: [f32; 4],
+        parent_radii_phys: [f32; 4],
+        uv_rect: [f32; 4],
+        phys_size: [f32; 2],
+        src_is_srgb: bool,
+    ) -> [u8; Self::BYTE_SIZE] {
+        let mut packed_ops = [[0.0f32; 4]; 8];
+        packed_ops[0] = parent_box_phys;
+        Self::serialize_raw(
+            packed_ops,
+            0.0,
+            uv_rect,
+            parent_radii_phys,
+            phys_size,
+            1.0,
+            1.0,
+            src_is_srgb,
+            false,
+            false,
+            [1.0, 1.0],
+            3.0,
         )
     }
 

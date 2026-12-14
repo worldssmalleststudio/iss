@@ -1,8 +1,5 @@
 //! Offscreen opacity, CSS mask, backdrop-group, and `mix-blend-mode` compositing.
 
-#[cfg(feature = "tiny-skia")]
-use std::any::Any;
-
 use crate::frame_context::FrameContext;
 
 /// Returns the confirmed `wgpu::Device` epoch of the enclosing `IssBackdropHost` (`0` if unconfirmed).
@@ -224,6 +221,8 @@ pub(crate) struct BackdropFrame {
     default_size: iced::Pixels,
     is_empty: bool,
     flush_key: Option<u64>,
+    clip_bounds: Rectangle,
+    clip_radii: ResolvedCorners,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -302,40 +301,38 @@ pub(crate) fn has_active_backdrop() -> bool {
     }
 }
 
-/// Downcasts a generic Iced `&mut Renderer` to `&mut iced_tiny_skia::Renderer` using 100% safe `Any`.
+/// Returns the enclosing backdrop group's logical bounds and rounded-clip radii when non-zero.
+#[inline]
+pub(crate) fn active_backdrop_rounded_clip() -> Option<(Rectangle, ResolvedCorners)> {
+    #[cfg(feature = "wgpu")]
+    if let Some(clip) = crate::gpu::active_gpu_backdrop_clip_radii() {
+        return Some(clip);
+    }
+    #[cfg(feature = "tiny-skia")]
+    {
+        FrameContext::with(|ctx| {
+            let stack = ctx.backend.skia.backdrop_stack.borrow();
+            let top = stack.last()?;
+            if top.clip_radii.is_zero() {
+                return None;
+            }
+            Some((top.clip_bounds, top.clip_radii))
+        })
+    }
+    #[cfg(not(feature = "tiny-skia"))]
+    {
+        None
+    }
+}
+
+/// Downcasts a generic Iced `&mut Renderer` to `&mut iced_tiny_skia::Renderer` via the single
+/// [`crate::backend::downcast_skia_mut`] adapter boundary.
 #[cfg(feature = "tiny-skia")]
+#[inline]
 pub(crate) fn downcast_skia_mut<Renderer: 'static>(
     renderer: &mut Renderer,
 ) -> Option<&mut iced_tiny_skia::Renderer> {
-    if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced_tiny_skia::Renderer>() {
-        return (renderer as &mut dyn Any).downcast_mut::<iced_tiny_skia::Renderer>();
-    }
-    #[cfg(feature = "wgpu")]
-    if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced::Renderer>() {
-        if let Some(iced::Renderer::Secondary(skia)) =
-            (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()
-        {
-            return Some(skia);
-        }
-    }
-    #[cfg(not(feature = "wgpu"))]
-    if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced::Renderer>()
-        && std::any::TypeId::of::<iced::Renderer>()
-            != std::any::TypeId::of::<iced_tiny_skia::Renderer>()
-    {
-        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            const MSG: &str = "iss backend feature mismatch: `iced` has both `wgpu` and \
-                `tiny-skia` enabled (so `iced::Renderer` is the fallback enum), while `iss` \
-                was compiled with `tiny-skia` only (`default-features = false`). Keep `iss` \
-                default features enabled, or set `iced = { version = \"0.14\", \
-                default-features = false, features = [\"tiny-skia\"] }` so both crates agree \
-                on the renderer type.";
-            eprintln!("[iss] WARNING: {MSG}");
-            debug_assert!(false, "{MSG}");
-        }
-    }
-    None
+    crate::backend::downcast_skia_mut(renderer)
 }
 
 /// Compile-time reciprocal table for fast integer un-premultiplication (`(c * LUT[a] + 128) >> 8`).
@@ -1941,6 +1938,8 @@ where
                 default_size,
                 is_empty: true,
                 flush_key: None,
+                clip_bounds: bounds,
+                clip_radii: clip_radii.unwrap_or(ResolvedCorners::ZERO),
             });
         });
         {

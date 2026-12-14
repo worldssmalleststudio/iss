@@ -1570,6 +1570,31 @@ pub(crate) fn draw_backdrop_filter<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    let parent_rounded_clip = crate::effects::active_backdrop_rounded_clip();
+    draw_backdrop_filter_with_parent_clip(
+        renderer,
+        bounds,
+        eff_radius,
+        chain,
+        flush_before_read,
+        parent_rounded_clip,
+    )
+}
+
+/// Like [`draw_backdrop_filter`], explicitly applying an enclosing parent rounded-clip
+/// (`parent_rounded_clip`) to the captured backdrop surface BEFORE executing `chain` so
+/// unclipped child pixels outside a `rounded-* overflow-hidden` arc never bleed into blur.
+pub(crate) fn draw_backdrop_filter_with_parent_clip<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    eff_radius: ResolvedCorners,
+    chain: &iss_core::values::FilterChain,
+    flush_before_read: bool,
+    parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
+) -> bool
+where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
     if chain.is_empty() {
         return false;
     }
@@ -1631,9 +1656,29 @@ where
             width: (out_w as f32) * inv_scale,
             height: (out_h as f32) * inv_scale,
         };
+        let parent_pre_clip = parent_rounded_clip
+            .or_else(|| {
+                (!snap.clip_radii.is_zero()).then_some((
+                    Rectangle {
+                        x: snap.origin_x,
+                        y: snap.origin_y,
+                        width: snap.log_w,
+                        height: snap.log_h,
+                    },
+                    snap.clip_radii,
+                ))
+            })
+            .filter(|&(_, r)| !r.is_zero())
+            .map(|(pb, pr)| {
+                let p_off_x = (pb.x - snap.origin_x) * snap.scale - (ex0 as f32);
+                let p_off_y = (pb.y - snap.origin_y) * snap.scale - (ey0 as f32);
+                let p_w = pb.width * snap.scale;
+                let p_h = pb.height * snap.scale;
+                ([p_off_x, p_off_y, p_w, p_h], pr.scale(snap.scale).to_array())
+            });
         match snap.pixels {
             crate::gpu::GpuPixelSource::GpuTexture(tex) => {
-                crate::gpu::draw_gpu_ordered_filter_chain(
+                crate::gpu::draw_gpu_ordered_filter_chain_clipped(
                     renderer,
                     dst_bounds,
                     tex,
@@ -1650,6 +1695,7 @@ where
                     None,
                     0,
                     [0.0; 4],
+                    parent_pre_clip,
                 );
             }
             crate::gpu::GpuPixelSource::CpuRgba(rgba) => {
@@ -1664,7 +1710,7 @@ where
                             .copy_from_slice(&rgba[src_off..src_off + dst_stride]);
                     }
                 }
-                crate::gpu::draw_gpu_ordered_filter_chain(
+                crate::gpu::draw_gpu_ordered_filter_chain_clipped(
                     renderer,
                     dst_bounds,
                     Arc::from(crop_rgba),
@@ -1681,6 +1727,7 @@ where
                     None,
                     0,
                     [0.0; 4],
+                    parent_pre_clip,
                 );
             }
         }
@@ -1772,6 +1819,14 @@ where
                     for r in eff_r_arr {
                         h = fx_mix(h, u64::from(r.to_bits()));
                     }
+                    if let Some((pb, pr)) = parent_rounded_clip {
+                        for v in [pb.x, pb.y, pb.width, pb.height] {
+                            h = fx_mix(h, u64::from(v.to_bits()));
+                        }
+                        for r in pr.to_array() {
+                            h = fx_mix(h, u64::from(r.to_bits()));
+                        }
+                    }
                     h = hash_filter_chain(chain, h);
                     let key = if let Some(fk) = crate::effects::active_backdrop_flush_key() {
                         h = fx_mix(h, fk);
@@ -1814,6 +1869,43 @@ where
                             f32::from(data[base]) * (1.0 / 255.0),
                             f32::from(a) * (1.0 / 255.0),
                         ];
+                    }
+                }
+
+                // Apply enclosing parent rounded-clip BEFORE executing blur/filter passes so
+                // unclipped child pixels outside a `rounded-* overflow-hidden` arc never bleed
+                // into the Gaussian blur kernel (matches `wgpu` `sdf_kind == 3`).
+                if let Some((pb, pr)) = parent_rounded_clip.filter(|&(_, r)| !r.is_zero()) {
+                    let pr_phys = pr.scale(scale);
+                    let pr_arr = pr_phys.to_array();
+                    let max_p_top = pr_arr[0].max(pr_arr[1]) + 2.0;
+                    let max_p_bot = pr_arr[2].max(pr_arr[3]) + 2.0;
+                    let max_p_left = pr_arr[0].max(pr_arr[3]) + 2.0;
+                    let max_p_right = pr_arr[1].max(pr_arr[2]) + 2.0;
+                    let px0 = pb.x * scale;
+                    let py0 = pb.y * scale;
+                    let pw = pb.width * scale;
+                    let ph = pb.height * scale;
+                    for py in 0..eh {
+                        let ly = (cap_y0 as f32 + py as f32 + 0.5) - py0;
+                        if ly >= max_p_top && ly <= (ph - max_p_bot) {
+                            continue;
+                        }
+                        let dst_row = py * ew;
+                        for px in 0..ew {
+                            let lx = (cap_x0 as f32 + px as f32 + 0.5) - px0;
+                            if lx >= max_p_left && lx <= (pw - max_p_right) {
+                                continue;
+                            }
+                            let d = crate::effects::rounded_rect_sdf(lx, ly, pw, ph, pr_phys);
+                            let cov = (0.5 - d).clamp(0.0, 1.0);
+                            if cov < 0.999 {
+                                let p = &mut rgba_f32[dst_row + px];
+                                p[0] *= cov;
+                                p[1] *= cov;
+                                p[2] *= cov;
+                            }
+                        }
                     }
                 }
 

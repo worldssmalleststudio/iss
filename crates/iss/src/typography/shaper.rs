@@ -2,8 +2,6 @@
 //! inheritance stack, and L1 `Weak<ct::Buffer>` frame-lifetime pinning.
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-use std::any::Any;
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use std::sync::Arc;
 
 use iced::advanced::text as adv_text;
@@ -171,7 +169,7 @@ pub fn _reset_raw_text_shape_stats() {
 }
 
 /// Pins an `Arc<ct::Buffer>` for the lifetime of the current and next frame (L1 safety).
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[cfg(all(test, any(feature = "wgpu", feature = "tiny-skia")))]
 #[inline]
 pub(crate) fn pin_text_buffer(buf: &Arc<iced_graphics::text::cosmic_text::Buffer>) {
     crate::frame_context::FrameContext::with(|ctx| ctx.pin_text_buffer(buf));
@@ -339,8 +337,8 @@ pub(super) fn shape_raw_text_buffer(
     out
 }
 
-/// Zero-`unsafe` dispatch to `iced_graphics::text::Renderer::fill_raw` across `iced::Renderer`,
-/// `iced_wgpu::Renderer`, and `iced_tiny_skia::Renderer`, pinning `Arc<ct::Buffer>` first (L1).
+/// Zero-`unsafe` dispatch to `iced_graphics::text::Renderer::fill_raw` through the single
+/// [`crate::backend::draw_raw_text`] adapter boundary (pinning `Arc<ct::Buffer>` first for L1).
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(super) fn draw_raw_text<R: 'static>(
     renderer: &mut R,
@@ -349,34 +347,9 @@ pub(super) fn draw_raw_text<R: 'static>(
     color: Color,
     clip_bounds: Rectangle,
 ) -> bool {
-    use iced_graphics::text::{Raw, Renderer as GTextRenderer};
-
-    pin_text_buffer(&raw.buffer);
-
-    let make_raw = || Raw {
-        buffer: Arc::downgrade(&raw.buffer),
-        position,
-        color,
-        clip_bounds,
-    };
-
-    let any = renderer as &mut dyn Any;
-    #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
-    if let Some(r) = any.downcast_mut::<iced::Renderer>() {
-        GTextRenderer::fill_raw(r, make_raw());
-        return true;
-    }
-    #[cfg(feature = "wgpu")]
-    if let Some(r) = any.downcast_mut::<iced_wgpu::Renderer>() {
-        GTextRenderer::fill_raw(r, make_raw());
-        return true;
-    }
-    #[cfg(feature = "tiny-skia")]
-    if let Some(r) = any.downcast_mut::<iced_tiny_skia::Renderer>() {
-        GTextRenderer::fill_raw(r, make_raw());
-        return true;
-    }
-    false
+    crate::frame_context::FrameContext::with(|ctx| {
+        crate::backend::draw_raw_text(renderer, &raw.buffer, position, color, clip_bounds, ctx)
+    })
 }
 
 #[cfg(all(test, any(feature = "wgpu", feature = "tiny-skia")))]

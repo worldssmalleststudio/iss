@@ -1794,6 +1794,7 @@ pub struct GpuBackdropSnapshot {
     pub phys_h: u32,
     pub scale: f32,
     pub is_srgb: bool,
+    pub clip_radii: ResolvedCorners,
 }
 
 pub(crate) struct GpuBackdropFrame {
@@ -2489,7 +2490,29 @@ pub fn current_gpu_backdrop_snapshot() -> Option<GpuBackdropSnapshot> {
             phys_h: top.phys_h,
             scale: top.scale,
             is_srgb: top.is_srgb,
+            clip_radii: top.clip_radii,
         })
+    })
+}
+
+/// Returns `true` when the active GPU backdrop group carries a non-zero rounded clip.
+#[inline]
+pub fn active_gpu_backdrop_clip_radii() -> Option<(Rectangle, ResolvedCorners)> {
+    crate::frame_context::FrameContext::with(|fc| {
+        let stack = fc.backend.wgpu.gpu_backdrop_stack.borrow();
+        let top = stack.last()?;
+        if top.clip_radii.is_zero() {
+            return None;
+        }
+        Some((
+            Rectangle {
+                x: top.origin_x,
+                y: top.origin_y,
+                width: top.log_w,
+                height: top.log_h,
+            },
+            top.clip_radii,
+        ))
     })
 }
 
@@ -2668,6 +2691,7 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
                         phys_h: crop_phys_h,
                         scale: eff_scale,
                         is_srgb: srgb,
+                        clip_radii: ResolvedCorners::ZERO,
                     }
                 } else {
                     GpuBackdropSnapshot {
@@ -2680,6 +2704,7 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
                         phys_h,
                         scale: eff_scale,
                         is_srgb: srgb,
+                        clip_radii: ResolvedCorners::ZERO,
                     }
                 }
             } else {
@@ -2693,6 +2718,7 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
                     phys_h,
                     scale: eff_scale,
                     is_srgb: srgb,
+                    clip_radii: ResolvedCorners::ZERO,
                 }
             }
         }
@@ -2711,6 +2737,7 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
                 phys_h,
                 scale: eff_scale,
                 is_srgb: iced_graphics::color::GAMMA_CORRECTION,
+                clip_radii: ResolvedCorners::ZERO,
             }
         }
     };

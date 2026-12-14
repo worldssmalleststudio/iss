@@ -1905,6 +1905,9 @@ pub enum GpuOp {
         mask_r8: Option<Arc<[u8]>>,
         clip_sdf_kind: u8,
         clip_sdf_params: [f32; 4],
+        /// Optional parent rounded-clip `(box_rect_in_src_region_phys, radii_phys)` applied
+        /// BEFORE filter/blur passes so rounded-overflow corners never bleed unclipped pixels.
+        parent_rounded_clip: Option<([f32; 4], [f32; 4])>,
     },
     /// GPU-native analytical N-stop, repeating, OKLab/OKLCH/HSL/sRGB gradient pass (`GRADIENT_WGSL`).
     /// Uses `<= 16` inline stops in uniforms, and a non-filterable `Rgba32Float` `textureLoad`
@@ -2223,7 +2226,25 @@ impl IssGpuPrimitive {
             mask_r8,
             clip_sdf_kind,
             clip_sdf_params,
+            parent_rounded_clip: None,
         })
+    }
+
+    /// Attaches a parent rounded-clip pre-mask `(box_rect_phys, radii_phys)` applied before any
+    /// blur or color-filter pass in an [`GpuOp::OrderedFilterChain`].
+    #[inline]
+    pub fn with_parent_rounded_clip(
+        mut self,
+        parent_rounded_clip: Option<([f32; 4], [f32; 4])>,
+    ) -> Self {
+        if let GpuOp::OrderedFilterChain {
+            parent_rounded_clip: ref mut slot,
+            ..
+        } = self.op
+        {
+            *slot = parent_rounded_clip;
+        }
+        self
     }
 
     /// Constructs an analytical rounded-rect SDF solid fill primitive.
@@ -3996,6 +4017,7 @@ impl primitive::Primitive for IssGpuPrimitive {
                 mask_r8,
                 clip_sdf_kind,
                 clip_sdf_params,
+                parent_rounded_clip,
             } => {
                 use crate::backend::blur_math::BlurSchedule;
                 use iss_core::values::FilterPass;
@@ -4036,6 +4058,87 @@ impl primitive::Primitive for IssGpuPrimitive {
                 let make_encoder_desc = || wgpu::CommandEncoderDescriptor {
                     label: Some("iss::gpu ordered filter chain encoder"),
                 };
+
+                // Apply enclosing parent rounded-clip BEFORE any blur/filter pass (and convert
+                // linear sRGB -> premultiplied sRGB `Rgba8Unorm` in the same single pass).
+                if let Some((parent_box_phys, parent_radii_phys)) = *parent_rounded_clip {
+                    let pre_dst = pipeline.pool.acquire(
+                        device,
+                        &pipeline.texture_layout,
+                        cur_w,
+                        cur_h,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                    );
+                    let u_bytes = ColorFilterUniforms::pack_parent_rounded_clip_bytes(
+                        parent_box_phys,
+                        parent_radii_phys,
+                        cur_uv,
+                        [cur_w as f32, cur_h as f32],
+                        cur_is_srgb,
+                    );
+                    let u_slot = pipeline.acquire_color_filter_uniform_slot(device);
+                    queue.write_buffer(
+                        &pipeline.color_filter_uniform_pool[u_slot].buffer,
+                        0,
+                        &u_bytes,
+                    );
+                    if let (Some(src_view), Some(dst_tex), Some(u_bind)) = (
+                        pipeline.resolved_view(cur_src),
+                        pipeline.pool.get(pre_dst),
+                        pipeline.color_filter_uniform_pool.get(u_slot),
+                    ) {
+                        let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("iss::gpu parent rounded preclip dual bg"),
+                            layout: &pipeline.dual_texture_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(src_view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::TextureView(
+                                        &pipeline.fallback_white_view,
+                                    ),
+                                },
+                            ],
+                        });
+                        let enc = encoder_opt
+                            .get_or_insert_with(|| device.create_command_encoder(&make_encoder_desc()));
+                        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("iss::gpu parent rounded preclip pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &dst_tex.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                        });
+                        rp.set_viewport(0.0, 0.0, cur_w as f32, cur_h as f32, 0.0, 1.0);
+                        rp.set_scissor_rect(0, 0, cur_w, cur_h);
+                        rp.set_pipeline(&pipeline.color_filter_unorm_pipeline);
+                        rp.set_bind_group(0, &u_bind.bg_linear, &[]);
+                        rp.set_bind_group(1, &dual_bg, &[]);
+                        rp.draw(0..6, 0..1);
+                    }
+                    cur_src = ResolvedSource::Pooled {
+                        handle: pre_dst,
+                        is_srgb: false,
+                    };
+                    cur_uv = [
+                        0.0,
+                        0.0,
+                        (cur_w as f32) / (pre_dst.bucket_w as f32),
+                        (cur_h as f32) / (pre_dst.bucket_h as f32),
+                    ];
+                    cur_is_srgb = false;
+                }
 
                 // Helper to convert sRGB source into premultiplied sRGB `Rgba8Unorm` before
                 // any blur or downsample pass so Gaussian averaging matches Chromium/tiny-skia.

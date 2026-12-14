@@ -1,9 +1,6 @@
 //! Paragraph text-shadow resolution and offscreen rasterization.
 
 #[cfg(feature = "tiny-skia")]
-use std::any::Any;
-
-#[cfg(feature = "tiny-skia")]
 use iced::advanced::image as adv_image;
 use iced::advanced::text as adv_text;
 #[cfg(feature = "tiny-skia")]
@@ -216,7 +213,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
         if any_blurred {
             if let (Some(skia), Some(skia_para)) = (
                 downcast_skia_mut(renderer),
-                (para as &dyn Any).downcast_ref::<iced_graphics::text::Paragraph>(),
+                crate::backend::downcast_graphics_paragraph(para),
             ) {
                 let min_b = skia_para.min_bounds();
                 if min_b.width > 0.0 && min_b.height > 0.0 {

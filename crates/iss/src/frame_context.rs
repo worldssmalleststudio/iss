@@ -101,7 +101,8 @@ pub(crate) struct FrameContext {
     pub(crate) effects_scratch: RefCell<EffectsScratch>,
     pub(crate) pseudo_solid_cache: RefCell<PseudoSolidCache>,
 
-    // 6. Backend-specific frame state (encapsulated inside `backend/mod.rs`)
+    // 6. Pooled DisplayList plans & backend-specific frame state
+    pub(crate) plan_pool: RefCell<Vec<crate::paint_plan::PaintPlan>>,
     pub(crate) backend: BackendFrameState,
 
     // 7. Asset error diagnostic hook
@@ -161,6 +162,7 @@ impl FrameContext {
             shadow_cache: RefCell::new(ShadowCache::new()),
             effects_scratch: RefCell::new(EffectsScratch::default()),
             pseudo_solid_cache: RefCell::new(PseudoSolidCache::new()),
+            plan_pool: RefCell::new(Vec::new()),
             backend: BackendFrameState::new(),
             asset_error_hook: RefCell::new(None),
         }
@@ -176,6 +178,28 @@ impl FrameContext {
     #[inline]
     pub(crate) fn try_with<R>(f: impl FnOnce(&Self) -> R) -> Result<R, std::thread::AccessError> {
         FRAME_CTX.try_with(f)
+    }
+
+    /// Acquires a cleared [`crate::paint_plan::PaintPlan`] from the per-thread pool.
+    #[inline]
+    pub(crate) fn take_paint_plan(&self) -> crate::paint_plan::PaintPlan {
+        let mut plan = self
+            .plan_pool
+            .borrow_mut()
+            .pop()
+            .unwrap_or_else(crate::paint_plan::PaintPlan::new);
+        plan.clear();
+        plan
+    }
+
+    /// Returns a [`crate::paint_plan::PaintPlan`] to the per-thread pool (retaining heap capacity).
+    #[inline]
+    pub(crate) fn recycle_paint_plan(&self, mut plan: crate::paint_plan::PaintPlan) {
+        plan.clear();
+        let mut pool = self.plan_pool.borrow_mut();
+        if pool.len() < 16 {
+            pool.push(plan);
+        }
     }
 
     /// Pins a shaped `cosmic_text::Buffer` for the remainder of the current frame (L1 safety).
