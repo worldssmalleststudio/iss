@@ -1549,6 +1549,7 @@ pub(crate) fn build_iss_box_config_and_inner(
                 .custom_vars()
                 .map(|s| std::sync::Arc::new(iss_core::IssTheme::from_css_vars(s))),
             custom_mask_specs,
+            style.clip_path(),
         ),
         meta: IssItemMeta {
             has_position,

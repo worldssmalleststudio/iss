@@ -865,6 +865,7 @@ where
         opacity,
         effects,
         None,
+        None,
         viewport,
         0.0,
         draw_fn,
@@ -873,7 +874,8 @@ where
 
 /// Like [`draw_subtree_with_opacity_and_mask`], with an explicit `extra_outer_pad` (computed via
 /// `crate::filters::decorations_outer_bleed_pad` or `crate::filters::style_outer_bleed_pad`) so
-/// outer `shadow-*` presets, `ring-*`, and `outline-*` + `outline-offset-*` are never clipped.
+/// outer `shadow-*` presets, `ring-*`, and `outline-*` + `outline-offset-*` are never clipped,
+/// plus optional first-class AA `clip-path` geometry (`clip_geom`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
     renderer: &mut Renderer,
@@ -884,6 +886,7 @@ pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
     opacity: f32,
     effects: Option<&ColdEffects>,
     custom_mask_specs: Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
+    clip_geom: Option<(Rectangle, &iss_core::values::ResolvedClipGeometry)>,
     viewport: &Rectangle,
     extra_outer_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
@@ -895,7 +898,9 @@ where
     {
         let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
             || custom_mask_specs.is_some_and(|s| !s.is_empty());
-        if !has_mask && is_fallback_opacity_forced() {
+        let active_clip = clip_geom.filter(|(_, g)| !g.is_none());
+        let has_clip = active_clip.is_some();
+        if !has_mask && !has_clip && is_fallback_opacity_forced() {
             return false;
         }
         if crate::gpu::is_wgpu_renderer(renderer) {
@@ -932,8 +937,8 @@ where
             ) else {
                 return false;
             };
-            if has_mask {
-                let mask_r8 = super::masks::cached_gpu_mask_r8(
+            let css_mask_r8 = if has_mask {
+                Some(super::masks::cached_gpu_mask_r8(
                     effects,
                     custom_mask_specs,
                     bounds,
@@ -945,7 +950,52 @@ where
                     cap.phys_w,
                     cap.phys_h,
                     cap.scale,
-                );
+                ))
+            } else {
+                None
+            };
+            if let Some((ref_box, geom)) = active_clip {
+                if let Some((sdf_kind, sdf_params)) =
+                    crate::backend::clip_mask::analytical_wgpu_clip_sdf(geom, ref_box, x0, y0)
+                {
+                    crate::gpu::draw_gpu_ordered_filter_chain(
+                        renderer,
+                        capture_vp,
+                        cap.pixels,
+                        cap.phys_w,
+                        cap.phys_h,
+                        cap.is_srgb,
+                        None,
+                        [0.0, 0.0, 1.0, 1.0],
+                        0,
+                        iss_core::storage::SmallCow::EMPTY,
+                        cap.scale,
+                        opacity,
+                        ResolvedCorners::ZERO,
+                        css_mask_r8,
+                        sdf_kind,
+                        sdf_params,
+                    );
+                } else {
+                    let clip_r8 = crate::backend::clip_mask::cached_gpu_clip_mask_r8(
+                        geom, ref_box, x0, y0, cap.phys_w, cap.phys_h, cap.scale,
+                    );
+                    let combined =
+                        crate::backend::clip_mask::intersect_r8_masks(css_mask_r8, Some(clip_r8))
+                            .expect("clip mask present");
+                    crate::gpu::draw_gpu_mask_composite(
+                        renderer,
+                        capture_vp,
+                        cap.pixels,
+                        combined,
+                        cap.phys_w,
+                        cap.phys_h,
+                        cap.is_srgb,
+                        true,
+                        opacity,
+                    );
+                }
+            } else if let Some(mask_r8) = css_mask_r8 {
                 crate::gpu::draw_gpu_mask_composite(
                     renderer,
                     capture_vp,
@@ -978,7 +1028,9 @@ where
     {
         let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
             || custom_mask_specs.is_some_and(|s| !s.is_empty());
-        if !has_mask && is_fallback_opacity_forced() {
+        let active_clip = clip_geom.filter(|(_, g)| !g.is_none());
+        let has_clip = active_clip.is_some();
+        if !has_mask && !has_clip && is_fallback_opacity_forced() {
             return false;
         }
         if downcast_skia_mut(renderer).is_none() {
@@ -1023,21 +1075,35 @@ where
                 ref mut mask_field,
                 ..
             } = *sc;
-            let mask_slice = if has_mask {
-                eval_mask_field(
-                    effects,
-                    custom_mask_specs,
-                    bounds,
-                    border_widths,
-                    border_radius,
-                    user_pad,
-                    x0,
-                    y0,
-                    phys_w,
-                    phys_h,
-                    scale,
-                    mask_field,
-                );
+            let mask_slice = if has_mask || has_clip {
+                if has_mask {
+                    eval_mask_field(
+                        effects,
+                        custom_mask_specs,
+                        bounds,
+                        border_widths,
+                        border_radius,
+                        user_pad,
+                        x0,
+                        y0,
+                        phys_w,
+                        phys_h,
+                        scale,
+                        mask_field,
+                    );
+                } else {
+                    mask_field.clear();
+                    mask_field.resize(phys_w * phys_h, 1.0);
+                }
+                if let Some((ref_box, geom)) = active_clip {
+                    let mut clip_buf = Vec::new();
+                    crate::backend::clip_mask::rasterize_clip_mask_f32(
+                        geom, ref_box, x0, y0, phys_w, phys_h, scale, &mut clip_buf,
+                    );
+                    for (m, c) in mask_field.iter_mut().zip(clip_buf.iter()) {
+                        *m *= *c;
+                    }
+                }
                 Some(&mask_field[..phys_w * phys_h])
             } else {
                 None

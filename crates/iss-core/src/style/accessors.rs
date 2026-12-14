@@ -585,6 +585,19 @@ impl<'a> StyleRef<'a> {
         self.text_strings().and_then(|s| s.get(TextStrSlot::MaskImageCustom))
     }
 
+    /// Raw CSS `clip-path` declaration string (for verified CSS emission).
+    #[inline]
+    pub fn clip_path_raw(&self) -> Option<&str> {
+        self.text_strings().and_then(|s| s.get(TextStrSlot::ClipPath))
+    }
+
+    /// Parsed typed [`crate::values::ClipShape`] for geometric hit-testing and AA compositing.
+    #[inline]
+    pub fn clip_path(&self) -> Option<crate::values::ClipShape> {
+        self.clip_path_raw()
+            .and_then(crate::values::parse_css_clip_path)
+    }
+
     #[inline]
     pub fn resolved_padding(&self) -> [f32; 4] { self.hot().resolved_padding() }
     #[inline]

@@ -924,6 +924,7 @@ where
                 .and_then(ColdEffects::mix_blend_mode)
                 .is_none_or(|m| m == MixBlendMode::Normal)
             && !cfg.has_active_mask()
+            && !cfg.has_active_clip_path()
             && cfg.filter_chain.is_empty()
             && cfg.backdrop_filter_chain.is_empty()
             && tr_opt.is_some_and(|tr| {
@@ -1116,8 +1117,22 @@ where
         let eff_border_radius = cfg.border_radius.resolve(bounds.width, bounds.height);
         let eff_border_widths = cfg.border_widths;
         let has_mask = cfg.has_active_mask();
+        let resolved_clip = cfg.clip_path().map(|shape| {
+            let ref_box = crate::backend::clip_mask::clip_reference_box(
+                shape,
+                bounds,
+                eff_border_widths,
+                cfg.user_pad,
+                cfg.margin,
+            );
+            let geom = shape.resolve(ref_box.width, ref_box.height);
+            (ref_box, geom)
+        });
+        let clip_arg = resolved_clip.as_ref().map(|(rb, g)| (*rb, g));
+        let has_clip_path = resolved_clip.as_ref().is_some_and(|(_, g)| !g.is_none());
         let has_element_filter = !cfg.filter_chain.is_empty();
-        let needs_subtree_layer = eff_opacity < 0.999 || has_mask || has_element_filter;
+        let needs_subtree_layer =
+            eff_opacity < 0.999 || has_mask || has_element_filter || has_clip_path;
 
         // If this element has BOTH a backdrop-filter AND an offscreen subtree layer (opacity/mask/filter),
         // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
@@ -1189,6 +1204,7 @@ where
                 eff_opacity,
                 cfg.cold_effects.as_ref(),
                 cfg.custom_mask_specs(),
+                clip_arg,
                 active_chain,
                 viewport,
                 extra_outer_pad,
@@ -1247,6 +1263,7 @@ where
                 eff_opacity,
                 cfg.cold_effects.as_ref(),
                 cfg.custom_mask_specs(),
+                clip_arg,
                 viewport,
                 extra_outer_pad,
                 |r, vp| {

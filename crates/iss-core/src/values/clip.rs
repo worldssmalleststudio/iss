@@ -955,9 +955,361 @@ fn append_arc_cubics(
     }
 }
 
+fn parse_clip_length(tok: &str) -> Option<ResolvedLength> {
+    let t = tok.trim();
+    if t == "0" {
+        return Some(ResolvedLength::Px(0.0));
+    }
+    if let Some(s) = t.strip_suffix('%') {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(ResolvedLength::Percent(v));
+    }
+    if let Some(s) = t.strip_suffix("px") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(ResolvedLength::Px(v));
+    }
+    if let Some(s) = t.strip_suffix("rem") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(ResolvedLength::Px(v * 16.0));
+    }
+    if let Some(s) = t.strip_suffix("em") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(ResolvedLength::Px(v * 16.0));
+    }
+    None
+}
+
+fn parse_clip_pos_axis(tok: &str, is_y: bool) -> Option<ResolvedLength> {
+    match tok.to_ascii_lowercase().as_str() {
+        "center" => Some(ResolvedLength::Percent(50.0)),
+        "left" if !is_y => Some(ResolvedLength::Percent(0.0)),
+        "right" if !is_y => Some(ResolvedLength::Percent(100.0)),
+        "top" if is_y => Some(ResolvedLength::Percent(0.0)),
+        "bottom" if is_y => Some(ResolvedLength::Percent(100.0)),
+        _ => parse_clip_length(tok),
+    }
+}
+
+fn parse_clip_at_center(tokens: &[&str]) -> Option<(ResolvedLength, ResolvedLength)> {
+    if tokens.is_empty() {
+        return None;
+    }
+    if tokens.len() == 1 {
+        return match tokens[0].to_ascii_lowercase().as_str() {
+            "left" => Some((ResolvedLength::Percent(0.0), ResolvedLength::Percent(50.0))),
+            "right" => Some((ResolvedLength::Percent(100.0), ResolvedLength::Percent(50.0))),
+            "top" => Some((ResolvedLength::Percent(50.0), ResolvedLength::Percent(0.0))),
+            "bottom" => Some((ResolvedLength::Percent(50.0), ResolvedLength::Percent(100.0))),
+            "center" => Some((ResolvedLength::Percent(50.0), ResolvedLength::Percent(50.0))),
+            _ => parse_clip_length(tokens[0]).map(|x| (x, ResolvedLength::Percent(50.0))),
+        };
+    }
+    let t0 = tokens[0].to_ascii_lowercase();
+    let t1 = tokens[1].to_ascii_lowercase();
+    if matches!(t0.as_str(), "top" | "bottom") || matches!(t1.as_str(), "left" | "right") {
+        Some((
+            parse_clip_pos_axis(tokens[1], false)?,
+            parse_clip_pos_axis(tokens[0], true)?,
+        ))
+    } else {
+        Some((
+            parse_clip_pos_axis(tokens[0], false)?,
+            parse_clip_pos_axis(tokens[1], true)?,
+        ))
+    }
+}
+
+fn parse_clip_radius(tok: &str) -> Option<ClipRadius> {
+    match tok.to_ascii_lowercase().as_str() {
+        "closest-side" => Some(ClipRadius::ClosestSide),
+        "farthest-side" => Some(ClipRadius::FarthestSide),
+        _ => parse_clip_length(tok).map(ClipRadius::Length),
+    }
+}
+
+fn split_clip_top_level_commas(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut start = 0usize;
+    for (i, b) in s.bytes().enumerate() {
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = s[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
+/// Parses a CSS `clip-path` value (`none`, `inset(...)`, `circle(...)`, `ellipse(...)`,
+/// `polygon(...)`, `path(...)`, with optional geometry reference box) into a typed [`ClipShape`].
+pub fn parse_css_clip_path(raw: &str) -> Option<ClipShape> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(ClipShape::None);
+    }
+
+    // Optional reference box prefix or suffix (`border-box`, `padding-box`, `content-box`, `margin-box`).
+    let mut ref_box = ClipBoxRef::BorderBox;
+    let mut expr = trimmed;
+    for (kw, bx) in [
+        ("border-box", ClipBoxRef::BorderBox),
+        ("padding-box", ClipBoxRef::PaddingBox),
+        ("content-box", ClipBoxRef::ContentBox),
+        ("margin-box", ClipBoxRef::MarginBox),
+    ] {
+        if let Some(rest) = expr.strip_prefix(kw) {
+            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                ref_box = bx;
+                expr = rest.trim();
+                break;
+            }
+        }
+        if let Some(rest) = expr.strip_suffix(kw) {
+            if rest.is_empty() || rest.ends_with(char::is_whitespace) {
+                ref_box = bx;
+                expr = rest.trim();
+                break;
+            }
+        }
+    }
+    if expr.is_empty() {
+        // Bare reference box (e.g. `clip-path: content-box`) acts as 0-inset on that box.
+        return Some(ClipShape::Inset {
+            top: ResolvedLength::Px(0.0),
+            right: ResolvedLength::Px(0.0),
+            bottom: ResolvedLength::Px(0.0),
+            left: ResolvedLength::Px(0.0),
+            radius: [
+                ResolvedLength::Px(0.0),
+                ResolvedLength::Px(0.0),
+                ResolvedLength::Px(0.0),
+                ResolvedLength::Px(0.0),
+            ],
+            ref_box,
+        });
+    }
+
+    let open = expr.find('(')?;
+    if !expr.ends_with(')') {
+        return None;
+    }
+    let fn_name = expr[..open].trim().to_ascii_lowercase();
+    let inner = expr[open + 1..expr.len() - 1].trim();
+
+    match fn_name.as_str() {
+        "inset" => {
+            let tokens: Vec<&str> = inner.split_whitespace().collect();
+            if tokens.is_empty() {
+                return None;
+            }
+            let round_pos = tokens.iter().position(|t| t.eq_ignore_ascii_case("round"));
+            let inset_toks = match round_pos {
+                Some(idx) => &tokens[..idx],
+                None => &tokens[..],
+            };
+            let round_toks = match round_pos {
+                Some(idx) => &tokens[idx + 1..],
+                None => &[][..],
+            };
+            let mut ins: Vec<ResolvedLength> = Vec::with_capacity(inset_toks.len());
+            for t in inset_toks {
+                ins.push(parse_clip_length(t)?);
+            }
+            let (top, right, bottom, left) = match ins.len() {
+                1 => (ins[0].clone(), ins[0].clone(), ins[0].clone(), ins[0].clone()),
+                2 => (ins[0].clone(), ins[1].clone(), ins[0].clone(), ins[1].clone()),
+                3 => (ins[0].clone(), ins[1].clone(), ins[2].clone(), ins[1].clone()),
+                4 => (ins[0].clone(), ins[1].clone(), ins[2].clone(), ins[3].clone()),
+                _ => return None,
+            };
+            let radius = if round_toks.is_empty() {
+                [
+                    ResolvedLength::Px(0.0),
+                    ResolvedLength::Px(0.0),
+                    ResolvedLength::Px(0.0),
+                    ResolvedLength::Px(0.0),
+                ]
+            } else {
+                // Ignore any optional `/ ry` elliptical radius suffix for corner radii.
+                let r_slice = match round_toks.iter().position(|&t| t == "/") {
+                    Some(idx) => &round_toks[..idx],
+                    None => round_toks,
+                };
+                let mut rs: Vec<ResolvedLength> = Vec::with_capacity(r_slice.len());
+                for t in r_slice {
+                    rs.push(parse_clip_length(t)?);
+                }
+                match rs.len() {
+                    1 => [rs[0].clone(), rs[0].clone(), rs[0].clone(), rs[0].clone()],
+                    2 => [rs[0].clone(), rs[1].clone(), rs[0].clone(), rs[1].clone()],
+                    3 => [rs[0].clone(), rs[1].clone(), rs[2].clone(), rs[1].clone()],
+                    4 => [rs[0].clone(), rs[1].clone(), rs[2].clone(), rs[3].clone()],
+                    _ => return None,
+                }
+            };
+            Some(ClipShape::Inset {
+                top,
+                right,
+                bottom,
+                left,
+                radius,
+                ref_box,
+            })
+        }
+        "circle" => {
+            let tokens: Vec<&str> = inner.split_whitespace().collect();
+            let at_pos = tokens.iter().position(|t| t.eq_ignore_ascii_case("at"));
+            let rad_toks = match at_pos {
+                Some(idx) => &tokens[..idx],
+                None => &tokens[..],
+            };
+            let center = match at_pos {
+                Some(idx) => parse_clip_at_center(&tokens[idx + 1..])?,
+                None => (ResolvedLength::Percent(50.0), ResolvedLength::Percent(50.0)),
+            };
+            let radius = match rad_toks.len() {
+                0 => ClipRadius::ClosestSide,
+                1 => parse_clip_radius(rad_toks[0])?,
+                _ => return None,
+            };
+            Some(ClipShape::Circle {
+                radius,
+                center,
+                ref_box,
+            })
+        }
+        "ellipse" => {
+            let tokens: Vec<&str> = inner.split_whitespace().collect();
+            let at_pos = tokens.iter().position(|t| t.eq_ignore_ascii_case("at"));
+            let rad_toks = match at_pos {
+                Some(idx) => &tokens[..idx],
+                None => &tokens[..],
+            };
+            let center = match at_pos {
+                Some(idx) => parse_clip_at_center(&tokens[idx + 1..])?,
+                None => (ResolvedLength::Percent(50.0), ResolvedLength::Percent(50.0)),
+            };
+            let (rx, ry) = match rad_toks.len() {
+                0 => (ClipRadius::ClosestSide, ClipRadius::ClosestSide),
+                2 => (parse_clip_radius(rad_toks[0])?, parse_clip_radius(rad_toks[1])?),
+                _ => return None,
+            };
+            Some(ClipShape::Ellipse {
+                rx,
+                ry,
+                center,
+                ref_box,
+            })
+        }
+        "polygon" => {
+            let parts = split_clip_top_level_commas(inner);
+            if parts.is_empty() {
+                return None;
+            }
+            let (fill_rule, point_parts) = if parts[0].eq_ignore_ascii_case("evenodd") {
+                (ClipFillRule::EvenOdd, &parts[1..])
+            } else if parts[0].eq_ignore_ascii_case("nonzero") {
+                (ClipFillRule::NonZero, &parts[1..])
+            } else {
+                (ClipFillRule::NonZero, &parts[..])
+            };
+            if point_parts.len() < 3 {
+                return None;
+            }
+            let mut pts = Vec::with_capacity(point_parts.len());
+            for p in point_parts {
+                let coords: Vec<&str> = p.split_whitespace().collect();
+                if coords.len() != 2 {
+                    return None;
+                }
+                pts.push((parse_clip_length(coords[0])?, parse_clip_length(coords[1])?));
+            }
+            Some(ClipShape::Polygon {
+                fill_rule,
+                points: crate::storage::SmallCow::from_vec(pts),
+                ref_box,
+            })
+        }
+        "path" => {
+            let parts = split_clip_top_level_commas(inner);
+            let (fill_rule, raw_d) = match parts.as_slice() {
+                [d] => (ClipFillRule::NonZero, *d),
+                [rule, d] if rule.eq_ignore_ascii_case("evenodd") => (ClipFillRule::EvenOdd, *d),
+                [rule, d] if rule.eq_ignore_ascii_case("nonzero") => (ClipFillRule::NonZero, *d),
+                _ => return None,
+            };
+            let d = raw_d.trim();
+            let unquoted = if (d.starts_with('"') && d.ends_with('"') && d.len() >= 2)
+                || (d.starts_with('\'') && d.ends_with('\'') && d.len() >= 2)
+            {
+                &d[1..d.len() - 1]
+            } else {
+                return None;
+            };
+            let verbs = parse_svg_path_verbs(unquoted)?;
+            if verbs.is_empty() {
+                return None;
+            }
+            Some(ClipShape::Path {
+                fill_rule,
+                verbs: SmallCopyCow::from_vec(verbs),
+                ref_box,
+            })
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_all_css_clip_path_shapes_and_resolves_geometry() {
+        let poly = parse_css_clip_path("polygon(0 0, 68% 0, 46% 100%, 0 100%)")
+            .expect("polygon parses");
+        let geom = poly.resolve(200.0, 100.0);
+        assert!(geom.contains_point([60.0, 50.0]));
+        assert!(!geom.contains_point([180.0, 10.0]));
+
+        let circ = parse_css_clip_path("circle(50% at 50% 50%)").expect("circle parses");
+        let cgeom = circ.resolve(100.0, 100.0);
+        assert!(cgeom.contains_point([50.0, 50.0]));
+        assert!(!cgeom.contains_point([5.0, 5.0]));
+
+        let ell = parse_css_clip_path("ellipse(40% 25% at center)").expect("ellipse parses");
+        assert!(matches!(ell.resolve(200.0, 100.0), ResolvedClipGeometry::Ellipse { .. }));
+
+        let ins = parse_css_clip_path("inset(10px 20px round 8px)").expect("inset parses");
+        assert!(matches!(ins.resolve(200.0, 100.0), ResolvedClipGeometry::Inset { .. }));
+
+        let path = parse_css_clip_path("path(evenodd, \"M 0 0 L 80 0 L 80 80 Z\")")
+            .expect("path parses");
+        assert!(path.resolve(100.0, 100.0).contains_point([60.0, 20.0]));
+
+        assert_eq!(parse_css_clip_path("none"), Some(ClipShape::None));
+        assert!(parse_css_clip_path("bogus(1, 2)").is_none());
+    }
 
     #[test]
     fn diagonal_polygon_contains_point_matches_rfc_trace() {

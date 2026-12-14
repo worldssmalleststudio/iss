@@ -276,6 +276,14 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             }
             return Ok(true);
         }
+        "clip-path" => {
+            // Validate strictly at parse/compile time via typed `parse_css_clip_path`.
+            if crate::values::parse_css_clip_path(val).is_none() {
+                return Err(ParseError::unknown(raw_token));
+            }
+            sink.set_text_str(TextStrSlot::ClipPath, val);
+            return Ok(true);
+        }
         "border-color" => {
             if push_var_binding_if_var(sink, ThemeVarTarget::BorderColor, 0b1111, val) {
                 return Ok(true);

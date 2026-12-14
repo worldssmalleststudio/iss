@@ -203,6 +203,42 @@ fn forward_child_cursor_through_pseudos(
     (mouse::Cursor::Available(clamped), Some(clamped))
 }
 
+/// Evaluates whether `cursor` passes all active ancestor `clip-path` geometries AND this box's
+/// own resolved `clip-path` geometry (`contains_point`).
+#[inline]
+fn resolve_box_clip(
+    cfg: &IssBoxConfig,
+    surface_bounds: Rectangle,
+) -> Option<(Rectangle, iss_core::values::ResolvedClipGeometry)> {
+    let shape = cfg.clip_path()?;
+    let ref_box = crate::backend::clip_mask::clip_reference_box(
+        shape,
+        surface_bounds,
+        cfg.border_widths,
+        cfg.user_pad,
+        cfg.margin,
+    );
+    let geom = shape.resolve(ref_box.width, ref_box.height);
+    (!geom.is_none()).then_some((ref_box, geom))
+}
+
+#[inline]
+fn cursor_passes_clip(
+    cursor: mouse::Cursor,
+    own_clip: Option<&(Rectangle, iss_core::values::ResolvedClipGeometry)>,
+) -> bool {
+    let Some(pt) = cursor.position() else {
+        return false;
+    };
+    if !crate::backend::clip_mask::point_inside_ancestor_clips(pt) {
+        return false;
+    }
+    if let Some((ref_box, geom)) = own_clip {
+        return geom.contains_point([pt.x - ref_box.x, pt.y - ref_box.y]);
+    }
+    true
+}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssBox<'a, Message, Theme, Renderer>
 where
@@ -886,8 +922,36 @@ where
             .static_cfg()
             .is_some_and(|cfg| cfg.pointer_events == Some(PointerEvents::None));
         let pre_suppressed = static_pe_none || is_pointer_events_suppressed();
+        let pre_clip_ok = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let own = resolve_box_clip(self.mode.static_cfg().expect("static cfg"), surface_bounds);
+                cursor_passes_clip(pre_inv_cursor, own.as_ref())
+            }
+            IssBoxMode::Dynamic(dyn_state) => {
+                let own = dyn_state.base_style.as_style_ref().clip_path().and_then(|shape| {
+                    let sref = dyn_state.base_style.as_style_ref();
+                    let pad = sref.resolved_padding();
+                    let rb = crate::backend::clip_mask::clip_reference_box(
+                        &shape,
+                        surface_bounds,
+                        sref.resolved_border_widths(),
+                        iced::Padding {
+                            top: pad[0],
+                            right: pad[1],
+                            bottom: pad[2],
+                            left: pad[3],
+                        },
+                        sref.resolved_margin(),
+                    );
+                    let geom = shape.resolve(rb.width, rb.height);
+                    (!geom.is_none()).then_some((rb, geom))
+                });
+                cursor_passes_clip(pre_inv_cursor, own.as_ref())
+            }
+        };
         let pre_is_over = !is_cursor_left
             && !pre_suppressed
+            && pre_clip_ok
             && cursor_over_surface_or_pseudos(
                 pre_inv_cursor,
                 &pre_shifted_vp,
@@ -1096,8 +1160,11 @@ where
             }
         }
 
+        let own_clip = resolve_box_clip(cfg_ref, surface_bounds);
+        let clip_ok = cursor_passes_clip(eff_cursor, own_clip.as_ref());
         let final_is_over = !is_cursor_left
             && !is_suppressed_or_hidden
+            && clip_ok
             && cursor_over_surface_or_pseudos(
                 eff_cursor,
                 &tx_viewport,
@@ -1354,9 +1421,14 @@ where
             && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
             && tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
 
-        let (child_cursor, projected_pt) = if !is_cursor_left && !is_suppressed_or_hidden {
+        let gated_eff_cursor = if clip_ok {
+            eff_cursor
+        } else {
+            mouse::Cursor::Unavailable
+        };
+        let (child_cursor, projected_pt) = if !is_cursor_left && !is_suppressed_or_hidden && clip_ok {
             forward_child_cursor_through_pseudos(
-                eff_cursor,
+                gated_eff_cursor,
                 &tx_viewport,
                 surface_bounds,
                 content_layout.bounds(),
@@ -1367,7 +1439,7 @@ where
                 after_pe_none,
             )
         } else {
-            (eff_cursor, None)
+            (gated_eff_cursor, None)
         };
         let virtual_move_event = projected_pt.and_then(|position| {
             matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
@@ -1375,6 +1447,8 @@ where
         });
         let child_event = virtual_move_event.as_ref().unwrap_or(event);
 
+        let _clip_guard = own_clip
+            .map(|(rb, g)| crate::backend::clip_mask::ActiveClipGuard::push(rb, g));
         let _persp_guard = cfg_ref.push_child_perspective(surface_bounds);
         let focus_guard = FocusReportGuard::enter();
         if !is_select_none_drag {
@@ -1546,7 +1620,35 @@ where
         let abs_before_bounds = abs_before_layout.map(|l| l.bounds());
         let abs_after_bounds = abs_after_layout.map(|l| l.bounds());
         let (pre_before_pe_none, pre_after_pe_none) = cached_pseudo_pe_none_flags(tree);
+        let pre_clip_ok = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let own = resolve_box_clip(self.mode.static_cfg().expect("static cfg"), surface_bounds);
+                cursor_passes_clip(pre_inv_cursor, own.as_ref())
+            }
+            IssBoxMode::Dynamic(dyn_state) => {
+                let own = dyn_state.base_style.as_style_ref().clip_path().and_then(|shape| {
+                    let sref = dyn_state.base_style.as_style_ref();
+                    let pad = sref.resolved_padding();
+                    let rb = crate::backend::clip_mask::clip_reference_box(
+                        &shape,
+                        surface_bounds,
+                        sref.resolved_border_widths(),
+                        iced::Padding {
+                            top: pad[0],
+                            right: pad[1],
+                            bottom: pad[2],
+                            left: pad[3],
+                        },
+                        sref.resolved_margin(),
+                    );
+                    let geom = shape.resolve(rb.width, rb.height);
+                    (!geom.is_none()).then_some((rb, geom))
+                });
+                cursor_passes_clip(pre_inv_cursor, own.as_ref())
+            }
+        };
         let cursor_over = !is_pointer_events_suppressed()
+            && pre_clip_ok
             && cursor_over_surface_or_pseudos(
                 pre_inv_cursor,
                 &pre_shifted_vp,
@@ -1586,7 +1688,10 @@ where
         };
         let (before_pe_none, after_pe_none) =
             pseudo_pointer_events_none_flags(resolved.abs_pseudos());
+        let draw_own_clip = resolve_box_clip(resolved.cfg(), surface_bounds);
+        let draw_clip_ok = cursor_passes_clip(eff_cursor, draw_own_clip.as_ref());
         let eff_cursor_over = !pe_suppressed
+            && draw_clip_ok
             && cursor_over_surface_or_pseudos(
                 eff_cursor,
                 &hit_vp,
@@ -1956,7 +2061,35 @@ where
             }
         };
         let (pre_before_pe_none, pre_after_pe_none) = cached_pseudo_pe_none_flags(tree);
+        let pre_clip_ok = match &self.mode {
+            IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
+                let own = resolve_box_clip(self.mode.static_cfg().expect("static cfg"), surface_bounds);
+                cursor_passes_clip(pre_inv_cursor, own.as_ref())
+            }
+            IssBoxMode::Dynamic(dyn_state) => {
+                let own = dyn_state.base_style.as_style_ref().clip_path().and_then(|shape| {
+                    let sref = dyn_state.base_style.as_style_ref();
+                    let pad = sref.resolved_padding();
+                    let rb = crate::backend::clip_mask::clip_reference_box(
+                        &shape,
+                        surface_bounds,
+                        sref.resolved_border_widths(),
+                        iced::Padding {
+                            top: pad[0],
+                            right: pad[1],
+                            bottom: pad[2],
+                            left: pad[3],
+                        },
+                        sref.resolved_margin(),
+                    );
+                    let geom = shape.resolve(rb.width, rb.height);
+                    (!geom.is_none()).then_some((rb, geom))
+                });
+                cursor_passes_clip(pre_inv_cursor, own.as_ref())
+            }
+        };
         let cursor_over = !is_pointer_events_suppressed()
+            && pre_clip_ok
             && cursor_over_surface_or_pseudos(
                 pre_inv_cursor,
                 &pre_shifted_vp,
@@ -1995,7 +2128,10 @@ where
             .inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
         let (before_pe_none, after_pe_none) =
             pseudo_pointer_events_none_flags(resolved.abs_pseudos());
+        let own_clip = resolve_box_clip(resolved.cfg(), surface_bounds);
+        let clip_ok = cursor_passes_clip(eff_cursor, own_clip.as_ref());
         let eff_cursor_over = !suppressed
+            && clip_ok
             && cursor_over_surface_or_pseudos(
                 eff_cursor,
                 &tx_viewport,
@@ -2114,7 +2250,7 @@ where
         } else {
             tx_viewport
         };
-        let child_cursor = if !suppressed {
+        let child_cursor = if !suppressed && clip_ok {
             forward_child_cursor_through_pseudos(
                 eff_cursor,
                 &tx_viewport,
@@ -2128,9 +2264,11 @@ where
             )
             .0
         } else {
-            eff_cursor
+            mouse::Cursor::Unavailable
         };
         let prev_explicit = crate::surface::replace_child_cursor_explicit(false);
+        let _clip_guard = own_clip
+            .map(|(rb, g)| crate::backend::clip_mask::ActiveClipGuard::push(rb, g));
         let _persp_guard = cfg.push_child_perspective(surface_bounds);
         let mut child_interaction = self.content.as_widget().mouse_interaction(
             &tree.children[0],
@@ -2140,6 +2278,7 @@ where
             renderer,
         );
         drop(_persp_guard);
+        drop(_clip_guard);
         let child_explicit = crate::surface::replace_child_cursor_explicit(prev_explicit);
         if cfg.user_select == Some(UserSelect::None)
             && child_interaction == mouse::Interaction::Text
@@ -2151,6 +2290,7 @@ where
             return child_interaction;
         }
         if !suppressed
+            && clip_ok
             && cursor_over_surface_or_pseudos(
                 eff_cursor,
                 &tx_viewport,

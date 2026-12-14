@@ -1084,6 +1084,7 @@ pub(crate) struct IssBoxExtras {
     pub(crate) custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
     pub(crate) custom_mask_specs:
         Option<std::sync::Arc<[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>>,
+    pub(crate) clip_path: Option<iss_core::values::ClipShape>,
 }
 
 impl IssBoxExtras {
@@ -1096,12 +1097,15 @@ impl IssBoxExtras {
         custom_mask_specs: Option<
             std::sync::Arc<[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
         >,
+        clip_path: Option<iss_core::values::ClipShape>,
     ) -> Option<Box<Self>> {
+        let clip_path = clip_path.filter(|c| !c.is_none());
         if transform_arbitrary.is_none()
             && bg_arbitrary_image.is_none()
             && cursor_custom.is_none()
             && custom_vars_theme.is_none()
             && custom_mask_specs.is_none()
+            && clip_path.is_none()
         {
             None
         } else {
@@ -1111,6 +1115,7 @@ impl IssBoxExtras {
                 cursor_custom,
                 custom_vars_theme,
                 custom_mask_specs,
+                clip_path,
             }))
         }
     }
@@ -1252,6 +1257,19 @@ impl IssBoxConfig {
             .as_ref()
             .is_some_and(ColdEffects::has_active_mask)
             || self.custom_mask_specs().is_some_and(|s| !s.is_empty())
+    }
+
+    #[inline]
+    pub(super) fn clip_path(&self) -> Option<&iss_core::values::ClipShape> {
+        self.extras
+            .as_deref()
+            .and_then(|e| e.clip_path.as_ref())
+            .filter(|c| !c.is_none())
+    }
+
+    #[inline]
+    pub(super) fn has_active_clip_path(&self) -> bool {
+        self.clip_path().is_some()
     }
 
     /// Computes dynamic offscreen capture padding around `bounds` for transformed subtrees so
@@ -1578,6 +1596,11 @@ impl IssBoxConfig {
             if let Some(raw) = self.transform_arbitrary() {
                 let _ = h.write_str(raw);
             }
+        }
+        if let Some(cp) = self.clip_path() {
+            let dbg_s = format!("{cp:?}");
+            h.u64(0xC11F_5AFE);
+            let _ = h.write_str(&dbg_s);
         }
         if let Some(img) = self.bg_arbitrary_image() {
             let _ = h.write_str(img);

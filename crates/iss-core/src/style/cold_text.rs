@@ -402,10 +402,11 @@ pub enum TextStrSlot {
     WillChangeCustom = 19,
     ContainerName = 20,
     CustomVars = 21,
+    ClipPath = 22,
 }
 
 impl TextStrSlot {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::FontFamilyCustom,
         Self::FontFeatureSettings,
         Self::ListStyleTypeCustom,
@@ -428,6 +429,7 @@ impl TextStrSlot {
         Self::WillChangeCustom,
         Self::ContainerName,
         Self::CustomVars,
+        Self::ClipPath,
     ];
 
     /// Canonical Tailwind CSS v4 [`PropertyOrder`](super::PropertyOrder) matching each slot's
@@ -443,7 +445,7 @@ impl TextStrSlot {
             | Self::ListStyleTypeCustom
             | Self::ListStyleImage
             | Self::Content => P::TYPO_PROP,
-            Self::MaskImageCustom => P::MASK_STOP_AXIS,
+            Self::MaskImageCustom | Self::ClipPath => P::MASK_STOP_AXIS,
             Self::FilterCustom => P::FILTER,
             Self::BackdropFilterCustom => P::BACKDROP_FILTER,
             Self::BgImageCustom => P::BG_IMAGE,
@@ -474,7 +476,7 @@ impl TextStrSlot {
             Self::ListStyleTypeCustom | Self::ListStyleImage => {
                 F::HAS_EXTENDED_TYPOGRAPHY.union(F::HAS_LIST_STYLE)
             }
-            Self::MaskImageCustom => F::HAS_EFFECTS,
+            Self::MaskImageCustom | Self::ClipPath => F::HAS_EFFECTS,
             Self::FilterCustom | Self::BackdropFilterCustom => F::HAS_FILTERS,
             Self::BgImageCustom => F::HAS_BG_EFFECTS,
             Self::TransformCustom => F::HAS_TRANSFORMS,

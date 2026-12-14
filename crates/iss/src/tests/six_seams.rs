@@ -639,3 +639,101 @@ fn seam1_scrollbar_vertical_rail_insets_away_from_rounded_pane_corners() {
         "expected vertically-inset pill thumb pixels in y=14..36, x=113..117, got {inset_pill_hits}"
     );
 }
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn p1_5_clip_path_polygon_and_circle_hit_testing_and_pixel_clip() {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::Headless as _;
+    use iced::advanced::widget::Tree;
+    use iced::advanced::{renderer, Layout};
+    use iced::{mouse, Point, Rectangle, Size};
+    use crate::box_tw;
+
+    let style_poly = crate::tw!(
+        "w-[200px] h-[100px] bg-red-500 hover:bg-blue-500 cursor-pointer [clip-path:polygon(0_0,68%_0,46%_100%,0_100%)]"
+    );
+    let mut el: iced::Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> =
+        box_tw(iced::widget::Space::new(), style_poly);
+    let mut renderer = iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0));
+    let mut tree = Tree::new(&el);
+    let limits = Limits::new(Size::ZERO, Size::new(200.0, 100.0));
+    let node = el.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let layout = Layout::new(&node);
+    let viewport = Rectangle::with_size(Size::new(200.0, 100.0));
+
+    // Geometric hit-testing: (90%, 10%) = (180, 10) is OUTSIDE diagonal polygon -> Interaction::None.
+    let outside_hit = el.as_widget().mouse_interaction(
+        &tree,
+        layout,
+        mouse::Cursor::Available(Point::new(180.0, 10.0)),
+        &viewport,
+        &renderer,
+    );
+    assert_eq!(outside_hit, mouse::Interaction::None);
+
+    // (30%, 50%) = (60, 50) is INSIDE diagonal polygon -> Interaction::Pointer.
+    let inside_hit = el.as_widget().mouse_interaction(
+        &tree,
+        layout,
+        mouse::Cursor::Available(Point::new(60.0, 50.0)),
+        &viewport,
+        &renderer,
+    );
+    assert_eq!(inside_hit, mouse::Interaction::Pointer);
+
+    // Pixel verification: inside polygon is red, outside polygon at (180, 10) is black backdrop!
+    el.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &iced::Theme::Light,
+        &renderer::Style::default(),
+        layout,
+        mouse::Cursor::Unavailable,
+        &viewport,
+    );
+    let rgba = renderer.screenshot(Size::new(200, 100), 1.0, iced::Color::BLACK);
+    let idx_in = ((50 * 200 + 40) * 4) as usize;
+    let idx_out = ((10 * 200 + 180) * 4) as usize;
+    assert!(
+        rgba[idx_in] > 200 && rgba[idx_in + 1] < 80,
+        "inside polygon must be red, got {:?}",
+        &rgba[idx_in..idx_in + 4]
+    );
+    assert!(
+        rgba[idx_out] < 10 && rgba[idx_out + 1] < 10 && rgba[idx_out + 2] < 10,
+        "outside diagonal polygon must be clipped to black backdrop, got {:?}",
+        &rgba[idx_out..idx_out + 4]
+    );
+
+    // Circular badge clip-path: [clip-path:circle(50%_at_50%_50%)]
+    let style_circ = crate::tw!("w-[100px] h-[100px] bg-emerald-500 cursor-pointer [clip-path:circle(50%_at_50%_50%)]");
+    let mut el_c: iced::Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> =
+        box_tw(iced::widget::Space::new(), style_circ);
+    let mut tree_c = Tree::new(&el_c);
+    let node_c = el_c
+        .as_widget_mut()
+        .layout(&mut tree_c, &renderer, &Limits::new(Size::ZERO, Size::new(100.0, 100.0)));
+    let layout_c = Layout::new(&node_c);
+    let vp_c = Rectangle::with_size(Size::new(100.0, 100.0));
+    assert_eq!(
+        el_c.as_widget().mouse_interaction(
+            &tree_c,
+            layout_c,
+            mouse::Cursor::Available(Point::new(5.0, 5.0)),
+            &vp_c,
+            &renderer,
+        ),
+        mouse::Interaction::None
+    );
+    assert_eq!(
+        el_c.as_widget().mouse_interaction(
+            &tree_c,
+            layout_c,
+            mouse::Cursor::Available(Point::new(50.0, 50.0)),
+            &vp_c,
+            &renderer,
+        ),
+        mouse::Interaction::Pointer
+    );
+}

@@ -18,8 +18,9 @@ pub use background::{
     ResolvedGradientStop, ResolvedImageSource,
 };
 pub use clip::{
-    parse_svg_path_verbs, ClipBoxRef, ClipFillRule, ClipRadius, ClipRadiusSpec, ClipShape,
-    ClipShapeSpec, PathVerb, ResolvedClipGeometry,
+    flatten_path_to_subpaths, parse_css_clip_path, parse_svg_path_verbs, rounded_rect_sdf_local,
+    ClipBoxRef, ClipFillRule, ClipRadius, ClipRadiusSpec, ClipShape, ClipShapeSpec, PathVerb,
+    ResolvedClipGeometry,
 };
 pub use filter::{
     compile_filter_passes, BackdropFilterDecl, ColorFilterOp, DropShadowOp, FilterChain,

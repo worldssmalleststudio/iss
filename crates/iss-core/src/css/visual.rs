@@ -701,6 +701,10 @@ impl<'a> StyleRef<'a> {
             decls.push(format!("background-blend-mode: {}", bbm.to_css()));
         }
 
+        if let Some(cp) = self.clip_path_raw() {
+            decls.push(format!("clip-path: {cp}"));
+        }
+
         // Masking (#111..#119)
         if let Some(ef) = self.cold_effects() {
             let mut emitted_composite = false;

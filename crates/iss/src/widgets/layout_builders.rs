@@ -936,6 +936,7 @@ where
                 .custom_vars()
                 .map(|s| std::sync::Arc::new(iss_core::IssTheme::from_css_vars(s))),
             crate::effects::parse_custom_mask_specs(&style),
+            style.clip_path(),
         ),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,
