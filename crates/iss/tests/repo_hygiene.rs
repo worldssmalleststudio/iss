@@ -319,3 +319,300 @@ fn external_oracle_parity_tests_are_ignored_for_ci() {
         unignored_tests.join("\n")
     );
 }
+
+/// Strips `//` line comments outside double-quoted string literals.
+fn strip_rust_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+        } else if b == b'"' {
+            in_str = true;
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            return &line[..i];
+        }
+        i += 1;
+    }
+    line
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn zero_unsafe_code_across_core_crates() {
+    let root = workspace_root();
+    let crate_libs = [
+        "crates/iss-core/src/lib.rs",
+        "crates/iss-macros/src/lib.rs",
+        "crates/iss/src/lib.rs",
+    ];
+    for rel in crate_libs {
+        let path = root.join(rel);
+        let raw = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        assert!(
+            raw.contains("#![forbid(unsafe_code)]"),
+            "{rel} must declare #![forbid(unsafe_code)]"
+        );
+    }
+
+    let mut files = Vec::new();
+    for dir in ["crates/iss-core/src", "crates/iss-macros/src", "crates/iss/src"] {
+        collect_rs_files(&root.join(dir), &mut files);
+    }
+    files.sort();
+
+    let unsafe_patterns = [
+        "unsafe {",
+        "unsafe fn ",
+        "unsafe trait ",
+        "unsafe impl ",
+        "unsafe extern ",
+    ];
+    let mut violations = Vec::new();
+    for file in &files {
+        let raw = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        let rel = file.strip_prefix(&root).unwrap_or(file);
+        for (idx, line) in raw.lines().enumerate() {
+            let code = strip_rust_line_comment(line);
+            for pat in unsafe_patterns {
+                if code.contains(pat) {
+                    violations.push(format!("{}:{}: forbidden `{pat}`", rel.display(), idx + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "unsafe code detected in core ISS crates:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn iss_core_zero_external_dependencies() {
+    let manifest_path = workspace_root().join("crates/iss-core/Cargo.toml");
+    let raw = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest_path.display()));
+
+    let mut current_section = String::new();
+    let mut deps = Vec::new();
+    for (idx, raw_line) in raw.lines().enumerate() {
+        let line = strip_toml_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && !line.starts_with("[[") {
+            current_section = line[1..line.len() - 1].trim().to_string();
+            continue;
+        }
+        let is_runtime_dep_section = current_section == "dependencies"
+            || current_section.starts_with("dependencies.")
+            || (current_section.ends_with(".dependencies")
+                && !current_section.contains("dev-dependencies")
+                && !current_section.contains("build-dependencies"));
+        if is_runtime_dep_section {
+            deps.push(format!("crates/iss-core/Cargo.toml:{}: {line}", idx + 1));
+        }
+    }
+    assert!(
+        deps.is_empty(),
+        "iss-core must maintain 0 external runtime dependencies, found:\n{}",
+        deps.join("\n")
+    );
+}
+
+#[test]
+fn single_any_downcast_adapter_module() {
+    let root = workspace_root();
+    let iss_src = root.join("crates/iss/src");
+    let mut files = Vec::new();
+    collect_rs_files(&iss_src, &mut files);
+    files.sort();
+
+    let mut modules_with_any = Vec::new();
+    for file in &files {
+        let raw = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        let rel = file.strip_prefix(&root).unwrap_or(file);
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let mut hits = Vec::new();
+        for (idx, line) in raw.lines().enumerate() {
+            let code = strip_rust_line_comment(line);
+            // Allow Iced's required `Operation::custom(..., state: &mut dyn std::any::Any)` trait
+            // method signature when forwarding without downcasting.
+            if code.trim_start().starts_with("fn custom(") && code.contains("dyn std::any::Any") {
+                continue;
+            }
+            if code.contains("dyn Any")
+                || code.contains("dyn std::any::Any")
+                || code.contains("dyn core::any::Any")
+                || code.contains("TypeId::of")
+            {
+                hits.push(format!("{rel_str}:{}: {}", idx + 1, code.trim()));
+            }
+        }
+        if !hits.is_empty() {
+            modules_with_any.push((rel_str, hits));
+        }
+    }
+
+    assert!(
+        modules_with_any.len() <= 1,
+        "at most 1 Any/TypeId adapter module is allowed in crates/iss/src (crates/iss/src/backend/mod.rs), found {}:\n{}",
+        modules_with_any.len(),
+        modules_with_any
+            .iter()
+            .map(|(m, h)| format!("  {m} ({} hits):\n    {}", h.len(), h.join("\n    ")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    if let Some((sole_module, _)) = modules_with_any.first() {
+        assert_eq!(
+            sole_module, "crates/iss/src/backend/mod.rs",
+            "the sole Any/TypeId adapter module must be crates/iss/src/backend/mod.rs, got {sole_module}"
+        );
+    }
+}
+
+#[test]
+fn single_frame_context_thread_local() {
+    let root = workspace_root();
+    let iss_src = root.join("crates/iss/src");
+    let mut files = Vec::new();
+    collect_rs_files(&iss_src, &mut files);
+    files.sort();
+
+    let mut hits = Vec::new();
+    for file in &files {
+        let raw = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        let rel = file.strip_prefix(&root).unwrap_or(file);
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        for (idx, line) in raw.lines().enumerate() {
+            let code = strip_rust_line_comment(line);
+            if code.contains("thread_local!") {
+                hits.push((rel_str.clone(), idx + 1, code.trim().to_string()));
+            }
+        }
+    }
+
+    assert!(
+        hits.len() <= 1,
+        "at most 1 thread_local! root (FrameContext) is allowed in crates/iss/src, found {}:\n{}",
+        hits.len(),
+        hits.iter()
+            .map(|(f, l, c)| format!("  {f}:{l}: {c}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    if let Some((sole_file, _, _)) = hits.first() {
+        assert_eq!(
+            sole_file, "crates/iss/src/frame_context.rs",
+            "the sole thread_local! root must live in crates/iss/src/frame_context.rs, got {sole_file}"
+        );
+    }
+}
+
+#[test]
+fn paint_plan_backend_and_typography_strict_lint_hygiene() {
+    let root = workspace_root();
+
+    // 1. `paint_plan.rs` must remain 100% backend-agnostic (zero backend feature #[cfg]s).
+    let paint_plan_path = root.join("crates/iss/src/paint_plan.rs");
+    let paint_plan_raw = fs::read_to_string(&paint_plan_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", paint_plan_path.display()));
+    for (idx, line) in paint_plan_raw.lines().enumerate() {
+        let code = strip_rust_line_comment(line);
+        assert!(
+            !code.contains("feature = \"wgpu\"") && !code.contains("feature = \"tiny-skia\""),
+            "crates/iss/src/paint_plan.rs:{} must not contain backend feature cfg guards: {}",
+            idx + 1,
+            code.trim()
+        );
+    }
+
+    // 2. DisplayList and backend modules must enforce strict #![deny(...)] headers.
+    let required_deny_files = [
+        "crates/iss/src/paint_plan.rs",
+        "crates/iss/src/backend/mod.rs",
+        "crates/iss/src/backend/wgpu.rs",
+        "crates/iss/src/backend/skia.rs",
+    ];
+    for rel in required_deny_files {
+        let raw = fs::read_to_string(root.join(rel))
+            .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+        for lint in [
+            "clippy::wildcard_enum_match_arm",
+            "unreachable_patterns",
+            "unused_variables",
+            "dead_code",
+        ] {
+            assert!(
+                raw.contains(lint),
+                "{rel} must deny `{lint}` at crate/module top"
+            );
+        }
+    }
+
+    // 3. Zero forbidden #[allow(dead_code | unused_variables | clippy::wildcard_enum_match_arm)]
+    //    across paint_plan, backend/, and typography/.
+    let mut strict_files = vec![paint_plan_path];
+    collect_rs_files(&root.join("crates/iss/src/backend"), &mut strict_files);
+    collect_rs_files(&root.join("crates/iss/src/typography"), &mut strict_files);
+    strict_files.sort();
+
+    let forbidden_allows = [
+        "dead_code",
+        "unused_variables",
+        "wildcard_enum_match_arm",
+    ];
+    let mut violations = Vec::new();
+    for file in &strict_files {
+        let raw = fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        let rel = file.strip_prefix(&root).unwrap_or(file);
+        for (idx, line) in raw.lines().enumerate() {
+            let code = strip_rust_line_comment(line);
+            if code.contains("#[allow(") || code.contains("#![allow(") {
+                for lint in forbidden_allows {
+                    if code.contains(lint) {
+                        violations.push(format!(
+                            "{}:{}: forbidden allow({lint}): {}",
+                            rel.display(),
+                            idx + 1,
+                            code.trim()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "forbidden #[allow(...)] attributes in paint_plan/backend/typography:\n{}",
+        violations.join("\n")
+    );
+}
