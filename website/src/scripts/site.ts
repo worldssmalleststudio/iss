@@ -832,6 +832,7 @@ function initSandbox() {
   const typedPanel = $('[data-sb-typed]', box);
   const typedCode = typedPanel && $('code', typedPanel);
   const reset = $<HTMLButtonElement>('[data-sb-reset]', box);
+  const copyBtn = $<HTMLButtonElement>('[data-wb-copy]', box);
   const chips = $$<HTMLButtonElement>('[data-chip]', box);
   const tabBar = $('[data-wb-tabs]', box);
   const glide = $<HTMLElement>('[data-wb-glide]', box);
@@ -973,6 +974,24 @@ function initSandbox() {
     input.value = start;
     render();
   });
+
+  if (copyBtn) {
+    let copyTimer = 0;
+    copyBtn.addEventListener('click', () => {
+      let snippet = `container(card).tw(tw!("${input.value.trim()}"))`;
+      if (activeTab === 'theme') {
+        snippet = themeBlock(LOOK[currentLook()]);
+      } else if (activeTab === 'typed') {
+        snippet = typedCode.textContent ?? '';
+      }
+      const finish = () => {
+        copyBtn.classList.add('is-copied');
+        clearTimeout(copyTimer);
+        copyTimer = window.setTimeout(() => copyBtn.classList.remove('is-copied'), 1600);
+      };
+      navigator.clipboard?.writeText(snippet).then(finish, finish);
+    });
+  }
 
   // Deep links: ?sb=<classes> opens the sandbox with that string, ?typed=1 selects the Typed tab.
   const sb = params.get('sb');

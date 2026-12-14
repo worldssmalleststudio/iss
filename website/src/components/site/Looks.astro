@@ -69,10 +69,17 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
                 Typed
               </button>
             </div>
-            <button type="button" class="wb-reset" data-sb-reset aria-label="Reset classes to default">
-              <Ico name="refresh" size={13} />
-              <span>Reset</span>
-            </button>
+            <div class="wb-head-acts">
+              <button type="button" class="ed-copy" data-wb-copy aria-label="Copy active code snippet">
+                <Ico name="copy" size={13} class="ico-copy" />
+                <Ico name="check" size={13} class="ico-done" />
+                <span>Copy</span>
+              </button>
+              <button type="button" class="wb-reset" data-sb-reset aria-label="Reset classes to default">
+                <Ico name="refresh" size={13} />
+                <span>Reset</span>
+              </button>
+            </div>
           </div>
 
           <div class="wb-panes">
