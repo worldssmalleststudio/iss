@@ -820,37 +820,94 @@ function conflicts(a: string, b: string): boolean {
 function initSandbox() {
   const box = $('[data-sandbox]');
   if (!box) return;
-  const input = $<HTMLInputElement>('[data-sb-input]', box);
+  const input = $<HTMLTextAreaElement>('[data-sb-input]', box);
   const mirror = $('[data-sb-mirror]', box);
   const style = $('style[data-tw-style="sandbox"]', box);
-  const diag = $('[data-sb-diag]', box);
-  const badge = $('[data-diag-badge]', box);
+  const statusPill = $<HTMLButtonElement>('[data-sb-diag]', box);
+  const statusBadge = $('[data-diag-badge]', box);
+  const diagBox = $('[data-wb-diag]', box);
+  const diagTag = $('[data-diag-tag]', box);
   const msg = $('[data-diag-msg]', box);
   const fixBtn = $<HTMLButtonElement>('[data-diag-fix]', box);
-  const typed = $('[data-sb-typed]', box);
-  const typedCode = typed && $('code', typed);
-  const typedToggle = $<HTMLButtonElement>('[data-typed-toggle]', box);
+  const typedPanel = $('[data-sb-typed]', box);
+  const typedCode = typedPanel && $('code', typedPanel);
   const reset = $<HTMLButtonElement>('[data-sb-reset]', box);
   const chips = $$<HTMLButtonElement>('[data-chip]', box);
+  const tabBar = $('[data-wb-tabs]', box);
+  const glide = $<HTMLElement>('[data-wb-glide]', box);
+  const tabs = $$<HTMLButtonElement>('[data-wb-tab]', box);
+  const panels = $$<HTMLElement>('[data-wb-panel]', box);
   const start = box.dataset.start ?? '';
-  if (!input || !mirror || !style || !diag || !badge || !msg || !fixBtn || !typed || !typedCode || !typedToggle || !reset) return;
+  if (!input || !mirror || !style || !statusPill || !statusBadge || !diagBox || !diagTag || !msg || !fixBtn || !typedPanel || !typedCode || !reset) return;
 
+  let activeTab = 'tw';
   let pendingFix: { from: string; to: string } | null = null;
-  let lastState = 'ok';
+
+  const moveGlide = (tab: HTMLButtonElement | undefined) => {
+    if (!glide || !tab) return;
+    glide.style.opacity = '1';
+    glide.style.width = `${tab.offsetWidth}px`;
+    glide.style.transform = `translateX(${tab.offsetLeft}px)`;
+  };
+
+  const setTab = (id: string) => {
+    activeTab = id;
+    let activeBtn: HTMLButtonElement | undefined;
+    tabs.forEach((btn) => {
+      const on = btn.dataset.wbTab === id;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) activeBtn = btn;
+    });
+    panels.forEach((p) => {
+      const on = p.dataset.wbPanel === id;
+      p.classList.toggle('is-active', on);
+      p.setAttribute('aria-hidden', on ? 'false' : 'true');
+    });
+    moveGlide(activeBtn);
+    if (id === 'typed') render();
+  };
+
+  tabs.forEach((btn, idx) => {
+    btn.addEventListener('click', () => setTab(btn.dataset.wbTab ?? 'tw'));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      setTab(next.dataset.wbTab ?? 'tw');
+      next.focus();
+    });
+  });
+
+  statusPill.addEventListener('click', () => {
+    if (activeTab !== 'tw') setTab('tw');
+    input.focus();
+  });
+
+  if (tabBar) {
+    const resync = () => moveGlide(tabs.find((b) => b.dataset.wbTab === activeTab) ?? tabs[0]);
+    requestAnimationFrame(resync);
+    document.fonts?.ready.then(resync);
+    window.addEventListener('resize', resync);
+  }
+
   const tokens = () => input.value.split(/\s+/).filter(Boolean);
 
   const render = () => {
+    const cleanVal = input.value.replace(/[\r\n]+/g, ' ');
+    if (cleanVal !== input.value) input.value = cleanVal;
+
     const toks = tokens();
     const verdicts = toks.map(judge);
     const good = verdicts.filter((v) => v.kind === 'ok').map((v) => v.token);
     style.textContent = `${twCss('[data-tw-id="sb-card"]', good.join(' '))}\n${twCss('[data-tw-id="sb-accept"]', sandboxAccept)}`;
 
     const bad = new Set(verdicts.filter((v) => v.kind !== 'ok').map((v) => v.token));
-    mirror.innerHTML = input.value
-      .split(/(\s+)/)
-      .map((part) => (part.trim() ? `<span${bad.has(part) ? ' class="t-bad"' : ''}>${esc(part)}</span>` : esc(part)))
-      .join('');
-    syncScroll();
+    mirror.innerHTML =
+      input.value
+        .split(/(\s+)/)
+        .map((part) => (part.trim() ? `<span${bad.has(part) ? ' class="t-bad"' : ''}>${esc(part)}</span>` : esc(part)))
+        .join('') + '\u200b';
 
     const err = verdicts.find((v) => v.kind === 'error');
     const note = verdicts.find((v) => v.kind === 'note');
@@ -858,47 +915,38 @@ function initSandbox() {
     pendingFix = null;
     if (err) {
       state = 'error';
-      badge.textContent = 'error';
+      statusBadge.textContent = '1 error';
+      diagTag.textContent = 'error';
       msg.innerHTML = esc(err.message ?? '').replace(`'${esc(err.token)}'`, `'<b>${esc(err.token)}</b>'`);
       if (err.fix) pendingFix = { from: err.token, to: err.fix };
     } else if (note) {
       state = 'note';
-      badge.textContent = 'note';
-      msg.textContent = `This preview doesn't draw '${note.token}'. ISS covers all 184 utility pages, so cargo check has the final word.`;
+      statusBadge.textContent = 'cargo check';
+      diagTag.textContent = 'note';
+      msg.textContent = `Preview skips '${note.token}'; cargo check validates all 184 utilities.`;
     } else {
-      badge.textContent = 'ok';
+      statusBadge.textContent = toks.length ? `${toks.length} ${toks.length === 1 ? 'class' : 'classes'} ok` : 'ready';
+      diagTag.textContent = 'ok';
       msg.textContent = toks.length
-        ? `All ${toks.length} classes parse. tw! checks this exact string when your app compiles.`
-        : 'Type a class, for example rounded-full or bg-sky-300.';
+        ? `All ${toks.length} classes parse at compile time.`
+        : 'Type a class like rounded-full or p-10.';
     }
-    diag.dataset.state = state;
+    statusPill.dataset.state = state;
+    diagBox.dataset.state = state;
     fixBtn.hidden = !pendingFix;
     if (pendingFix) fixBtn.textContent = `Use ${pendingFix.to}`;
-    if (state !== lastState && !reduced()) {
-      diag.classList.remove('is-pop');
-      void diag.offsetWidth;
-      diag.classList.add('is-pop');
-    }
-    lastState = state;
 
     chips.forEach((c) => c.setAttribute('aria-pressed', toks.includes(c.dataset.chip!) ? 'true' : 'false'));
 
-    if (!typed.hidden) {
-      const left = toks.length - good.length;
-      const note2 = left ? `\n// ${left} ${left === 1 ? 'class waits' : 'classes wait'} until ${left === 1 ? 'it parses' : 'they parse'}` : '';
-      typedCode.innerHTML = highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(good.join(' '))};${note2}`);
-    }
+    const left = toks.length - good.length;
+    const note2 = left ? `\n// ${left} ${left === 1 ? 'class waits' : 'classes wait'} until ${left === 1 ? 'it parses' : 'they parse'}` : '';
+    typedCode.innerHTML = highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(good.join(' '))};${note2}`);
   };
 
-  const syncScroll = () => {
-    const wrapEl = mirror.parentElement;
-    if (wrapEl) wrapEl.scrollLeft = input.scrollLeft;
-  };
-
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') e.preventDefault();
+  });
   input.addEventListener('input', render);
-  input.addEventListener('scroll', syncScroll);
-  input.addEventListener('keyup', syncScroll);
-  input.addEventListener('select', syncScroll);
 
   chips.forEach((c) =>
     c.addEventListener('click', () => {
@@ -926,20 +974,10 @@ function initSandbox() {
     render();
   });
 
-  typedToggle.addEventListener('click', () => {
-    const on = typedToggle.getAttribute('aria-pressed') !== 'true';
-    typedToggle.setAttribute('aria-pressed', on ? 'true' : 'false');
-    typed.hidden = !on;
-    render();
-  });
-
-  // Deep links: ?sb=<classes> opens the sandbox with that string, ?typed=1 with the builder shown.
+  // Deep links: ?sb=<classes> opens the sandbox with that string, ?typed=1 selects the Typed tab.
   const sb = params.get('sb');
   if (sb) input.value = sb;
-  if (params.get('typed') === '1') {
-    typedToggle.setAttribute('aria-pressed', 'true');
-    typed.hidden = false;
-  }
+  if (params.get('typed') === '1') setTab('typed');
   render();
 }
 

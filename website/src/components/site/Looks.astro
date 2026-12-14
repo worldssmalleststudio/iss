@@ -9,6 +9,7 @@ import { typedChain } from '../../lib/typed-builder';
 const css = twCss('[data-tw-id="sb-card"]', sandboxStart) + '\n' + twCss('[data-tw-id="sb-accept"]', sandboxAccept);
 const lookData = JSON.stringify(looks.map((l) => ({ id: l.id, name: l.name, scheme: l.scheme, ground: l.ground, block: themeBlock(l) })));
 const presetData = JSON.stringify(presets);
+const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
 ---
 
 <section class="sec looks-sec" id="themes" aria-labelledby="looks-title">
@@ -16,112 +17,132 @@ const presetData = JSON.stringify(presets);
     <span class="eyebrow eyebrow-warm">Live theming</span>
     <h2 id="looks-title" class="title">Swap the theme. Keep every class.</h2>
     <p class="sec-lede">
-      Each look is one <code class="ic">@theme</code> block. <code class="ic">theme_provider</code> swaps it while the app runs,
-      and every widget keeps its <code class="ic">tw!</code> string. Pick a look and the entire page follows.
+      Each look is one <code class="ic">@theme</code> block. Edit <code class="ic">tw!</code> classes, inspect the
+      generated typed builder, or swap themes in one place while the whole page follows.
     </p>
   </div>
 
+  <!-- One unified fluid workbench: themes, tw!() editor, @theme, typed builder, and live glass preview -->
   <div class="wrap">
-    <div class="looks" role="radiogroup" aria-label="Page theme" data-looks={lookData}>
-      {
-        looks.map((l, i) => (
-          <button type="button" class="look" role="radio" aria-checked={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-look-pick={l.id}>
-            <span class="look-sw" aria-hidden="true">
-              {l.swatch.map((c) => (
-                <i style={`background:${c}`} />
-              ))}
-            </span>
-            <span class="look-name">{l.name}</span>
-          </button>
-        ))
-      }
-    </div>
-  </div>
-
-  <div class="wrap sandbox" data-sandbox data-presets={presetData} data-start={sandboxStart}>
-    <div class="sb-stage">
-      <div class="ed-pane sb-ed">
-        <div class="ed-head">
-          <div class="ed-head-l">
-            <span class="ed-file">theme.rs</span>
-            <span class="ed-pill">Live @theme</span>
-          </div>
+    <div class="wb-shell" data-sandbox data-presets={presetData} data-start={sandboxStart}>
+      <div class="wb-bar">
+        <div class="wb-looks" role="radiogroup" aria-label="Page theme" data-looks={lookData}>
+          {
+            looks.map((l, i) => (
+              <button
+                type="button"
+                class="look look-sm"
+                role="radio"
+                aria-checked={i === 0 ? 'true' : 'false'}
+                tabindex={i === 0 ? 0 : -1}
+                data-look-pick={l.id}
+              >
+                <span class="look-sw" aria-hidden="true">
+                  {l.swatch.map((c) => (
+                    <i style={`background:${c}`} />
+                  ))}
+                </span>
+                <span class="look-name">{l.name}</span>
+              </button>
+            ))
+          }
         </div>
-        <pre class="ed-code sb-theme" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
+        <button type="button" class="wb-status" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
+          <span class="wb-dot" aria-hidden="true"></span>
+          <span class="wb-status-txt" data-diag-badge>{initCount} classes ok</span>
+        </button>
       </div>
 
-      <div class="sb-scene">
-        <article class="sb-card" data-tw-id="sb-card" aria-label="Preview styled by the class string below">
-          <div class="sb-top">
-            <span class="sb-av" aria-hidden="true">K</span>
-            <span class="sb-who"><strong>Kibby</strong><span>wants to review your tw! strings</span></span>
-          </div>
-          <p class="sb-msg">Three widgets changed in settings.rs. Want a second look before you ship?</p>
-          <div class="sb-acts">
-            <span class="sb-ghost">Later</span>
-            <span data-tw-id="sb-accept">Review</span>
-          </div>
-        </article>
-        <style data-tw-style="sandbox" set:html={css}></style>
-      </div>
-    </div>
-
-    <div class="sb-bar-wrap">
-      <div class="sb-top-row">
-        <label class="sb-label" for="sb-input">Live class editor</label>
-        <div class="sb-switch">
-          <button type="button" class="pill-toggle" data-typed-toggle aria-pressed="false">
-            <Ico name="code" size={14} /> Typed builder
-          </button>
-          <button type="button" class="pill-toggle" data-sb-reset>
-            <Ico name="refresh" size={14} /> Reset
-          </button>
-        </div>
-      </div>
-
-      <div class="sb-bar" data-sb-bar>
-        <span class="sb-mac" aria-hidden="true">tw!("</span>
-        <div class="sb-field">
-          <div class="sb-mirror" aria-hidden="true"><span data-sb-mirror set:html={classSpans(sandboxStart)} /></div>
-          <input
-            id="sb-input"
-            class="sb-input"
-            type="text"
-            value={sandboxStart}
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-            aria-describedby="sb-diag"
-            data-sb-input
-          />
-        </div>
-        <span class="sb-mac" aria-hidden="true">")</span>
-      </div>
-
-      <div class="sb-diag" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
-        <span class="diag-badge" data-diag-badge>ok</span>
-        <code class="diag-msg" data-diag-msg>All classes parse cleanly.</code>
-        <button type="button" class="diag-fix" data-diag-fix hidden>Apply fix</button>
-      </div>
-
-      <div class="sb-chips" role="group" aria-label="Try a class">
-        {
-          presets.map((p) => (
-            <button type="button" class={`chip${p.message ? ' chip-typo' : ''}`} data-chip={p.tw} aria-pressed="false">
-              {p.tw}
+      <div class="wb-grid">
+        <!-- Left: single fluid Monokai inspector with spring-gliding tabs -->
+        <div class="ed-pane wb-inspector">
+          <div class="wb-head">
+            <div class="wb-tabs" role="tablist" aria-label="Inspector view" data-wb-tabs>
+              <span class="wb-glide" data-wb-glide aria-hidden="true"></span>
+              <button type="button" class="wb-tab is-active" role="tab" id="wb-tab-tw" aria-selected="true" aria-controls="wb-panel-tw" data-wb-tab="tw">
+                tw!()
+              </button>
+              <button type="button" class="wb-tab" role="tab" id="wb-tab-theme" aria-selected="false" aria-controls="wb-panel-theme" data-wb-tab="theme">
+                @theme
+              </button>
+              <button type="button" class="wb-tab" role="tab" id="wb-tab-typed" aria-selected="false" aria-controls="wb-panel-typed" data-wb-tab="typed">
+                Typed
+              </button>
+            </div>
+            <button type="button" class="wb-reset" data-sb-reset aria-label="Reset classes to default">
+              <Ico name="refresh" size={13} />
+              <span>Reset</span>
             </button>
-          ))
-        }
-      </div>
+          </div>
 
-      <div class="ed-pane sb-typed-pane" data-sb-typed hidden>
-        <div class="ed-head">
-          <div class="ed-head-l">
-            <span class="ed-file">typed_builder.rs</span>
-            <span class="ed-pill">Equivalent Rust API</span>
+          <div class="wb-panes">
+            <!-- Tab 1: Live tw!() class editor + inline cargo check diagnostic + quick chips -->
+            <div class="wb-pane is-active" role="tabpanel" id="wb-panel-tw" aria-labelledby="wb-tab-tw" data-wb-panel="tw">
+              <div class="wb-editor" data-sb-bar>
+                <div class="wb-code-edge" aria-hidden="true">
+                  <span class="t-fn">container</span>(card).<span class="t-fn">tw</span>(<span class="t-mac">tw!</span>(<span class="t-str">"</span>
+                </div>
+                <div class="wb-field">
+                  <div class="wb-mirror" aria-hidden="true"><span data-sb-mirror set:html={classSpans(sandboxStart)} /></div>
+                  <textarea
+                    id="sb-input"
+                    class="wb-input"
+                    rows="3"
+                    spellcheck="false"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    aria-label="Live tw! class string"
+                    aria-describedby="wb-diag-detail"
+                    data-sb-input
+                  >{sandboxStart}</textarea>
+                </div>
+                <div class="wb-code-edge" aria-hidden="true"><span class="t-str">"</span>))</div>
+              </div>
+
+              <div class="wb-diag" id="wb-diag-detail" data-wb-diag data-state="ok">
+                <span class="wb-diag-tag" data-diag-tag>ok</span>
+                <code class="wb-diag-msg" data-diag-msg>All {initCount} classes parse at compile time.</code>
+                <button type="button" class="wb-fix" data-diag-fix hidden>Use fix</button>
+              </div>
+
+              <div class="wb-chips" role="group" aria-label="Try a class or typo">
+                {
+                  presets.map((p) => (
+                    <button type="button" class={`wb-chip${p.message ? ' wb-chip-typo' : ''}`} data-chip={p.tw} aria-pressed="false">
+                      {p.tw}
+                    </button>
+                  ))
+                }
+              </div>
+            </div>
+
+            <!-- Tab 2: Live @theme block synced to the selected look -->
+            <div class="wb-pane" role="tabpanel" id="wb-panel-theme" aria-labelledby="wb-tab-theme" data-wb-panel="theme" aria-hidden="true">
+              <pre class="ed-code wb-code-pane" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
+            </div>
+
+            <!-- Tab 3: Live Typed Rust builder synced 1:1 with tw!() -->
+            <div class="wb-pane" role="tabpanel" id="wb-panel-typed" aria-labelledby="wb-tab-typed" data-wb-panel="typed" data-sb-typed aria-hidden="true">
+              <pre class="ed-code wb-code-pane"><code set:html={highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(sandboxStart)};`)} /></pre>
+            </div>
           </div>
         </div>
-        <pre class="ed-code"><code set:html={highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(sandboxStart)};`)} /></pre>
+
+        <!-- Right: live frosted preview card over the active 2D anime backdrop -->
+        <div class="sb-scene wb-stage">
+          <article class="sb-card" data-tw-id="sb-card" aria-label="Preview styled by the class string in the inspector">
+            <div class="sb-top">
+              <span class="sb-av" aria-hidden="true">K</span>
+              <span class="sb-who"><strong>Kibby</strong><span>wants to review your tw! strings</span></span>
+            </div>
+            <p class="sb-msg">Three widgets changed in settings.rs. Want a second look before you ship?</p>
+            <div class="sb-acts">
+              <span class="sb-ghost">Later</span>
+              <span data-tw-id="sb-accept">Review</span>
+            </div>
+          </article>
+          <style data-tw-style="sandbox" set:html={css}></style>
+        </div>
       </div>
     </div>
   </div>
