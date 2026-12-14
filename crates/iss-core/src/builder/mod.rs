@@ -148,6 +148,11 @@ pub(super) trait SpecBuilderSink {
     fn push_prop(&mut self, value: PropValue<OwnedStorage>);
     fn push_dir_prop(&mut self, dir: DirMask, value: PropValue<OwnedStorage>);
     fn push_variant_prop(&mut self, key: VariantKey, value: PropValue<OwnedStorage>);
+    fn push_token_rule(
+        &mut self,
+        token: crate::token::TokenRef<OwnedStorage>,
+        value: crate::token::TokenExpr<OwnedStorage>,
+    );
 
     #[inline]
     fn push_pad(&mut self, mask: u8, px: f32) {
@@ -483,6 +488,22 @@ impl SpecBuilderSink for IssStyle {
             value,
         };
         *self = core::mem::take(self).with(StyleSpec::from_single_rule(rule));
+    }
+
+    #[inline]
+    fn push_token_rule(
+        &mut self,
+        token: crate::token::TokenRef<OwnedStorage>,
+        value: crate::token::TokenExpr<OwnedStorage>,
+    ) {
+        let tr = crate::style::spec::TokenRule {
+            predicate: Predicate::base(),
+            dir: DirMask::Both,
+            token,
+            tier: IntraTier::Normal,
+            value,
+        };
+        *self = core::mem::take(self).with(StyleSpec::from_single_token(tr));
     }
 }
 
@@ -939,6 +960,22 @@ impl SpecBuilderSink for VariantBuilder {
             value,
         };
         self.spec = core::mem::take(&mut self.spec).with(StyleSpec::from_single_rule(rule));
+    }
+
+    #[inline]
+    fn push_token_rule(
+        &mut self,
+        token: crate::token::TokenRef<OwnedStorage>,
+        value: crate::token::TokenExpr<OwnedStorage>,
+    ) {
+        let tr = crate::style::spec::TokenRule {
+            predicate: self.pred.clone(),
+            dir: self.dir,
+            token,
+            tier: self.tier,
+            value,
+        };
+        self.spec = core::mem::take(&mut self.spec).with(StyleSpec::from_single_token(tr));
     }
 }
 

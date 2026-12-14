@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use super::{SpecBuilderSink, VariantBuilder};
-use crate::color::{parse_arbitrary_color, parse_color_token};
+use crate::color::{parse_arbitrary_color, parse_color_token, IssColor};
 use crate::schema::PropValue;
 use crate::storage::OwnedStorage;
 use crate::style::IssStyle;
-use crate::token::TokenRef;
+use crate::token::{Token, TokenRef, TokenSettable, TokenTyped};
 use crate::values::{
     ColorExpr, ColorOrAuto, FontFamilyEntrySpec, GradientStopSpec, LengthExpr, LetterSpacingExpr,
-    LineHeightExpr, OffsetExpr, RingDecl, SizeExpr, ViaSlot,
+    LineHeightExpr, OffsetExpr, ResolvedLength, RingDecl, SizeExpr, ViaSlot,
 };
 
 #[inline]
@@ -333,6 +333,474 @@ macro_rules! impl_theme_var_builders {
             #[inline]
             pub fn caret_var(mut self, var: &str) -> Self {
                 self.push_prop(PropValue::CaretColor(ColorOrAuto::Color(color_var(var))));
+                self
+            }
+
+            // ================================================================
+            // Compile-time typed design token builders (`Token<IssColor>`,
+            // `Token<ResolvedLength>`, `set_token<T>`)
+            // ================================================================
+
+            /// Sets `background-color` from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn bg_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::BackgroundColor(token.as_color_expr()));
+                self
+            }
+
+            /// Sets `background-color` from a typed `Token<IssColor>` with a fixed alpha (`0.0..=1.0`).
+            #[inline]
+            pub fn bg_token_alpha(mut self, token: Token<IssColor>, alpha: f32) -> Self {
+                self.push_prop(PropValue::BackgroundColor(token.with_alpha(alpha)));
+                self
+            }
+
+            /// Sets `background-color` from a typed `Token<IssColor>` with a typed fallback color.
+            #[inline]
+            pub fn bg_token_or(mut self, token: Token<IssColor>, fallback: IssColor) -> Self {
+                self.push_prop(PropValue::BackgroundColor(token.with_fallback(fallback)));
+                self
+            }
+
+            /// Sets text `color` from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn text_color_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::Color(token.as_color_expr()));
+                self
+            }
+
+            /// Sets text `color` from a typed `Token<IssColor>` with a fixed alpha (`0.0..=1.0`).
+            #[inline]
+            pub fn text_color_token_alpha(mut self, token: Token<IssColor>, alpha: f32) -> Self {
+                self.push_prop(PropValue::Color(token.with_alpha(alpha)));
+                self
+            }
+
+            /// Sets text `color` from a typed `Token<IssColor>` with a typed fallback color.
+            #[inline]
+            pub fn text_color_token_or(
+                mut self,
+                token: Token<IssColor>,
+                fallback: IssColor,
+            ) -> Self {
+                self.push_prop(PropValue::Color(token.with_fallback(fallback)));
+                self
+            }
+
+            /// Sets all four border colors from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn border_color_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_border_color(0b1111, token.as_color_expr());
+                self
+            }
+
+            /// Sets all four border colors from a typed `Token<IssColor>` with a fixed alpha.
+            #[inline]
+            pub fn border_color_token_alpha(mut self, token: Token<IssColor>, alpha: f32) -> Self {
+                self.push_border_color(0b1111, token.with_alpha(alpha));
+                self
+            }
+
+            /// Sets all four border colors from a typed `Token<IssColor>` with a fallback color.
+            #[inline]
+            pub fn border_color_token_or(
+                mut self,
+                token: Token<IssColor>,
+                fallback: IssColor,
+            ) -> Self {
+                self.push_border_color(0b1111, token.with_fallback(fallback));
+                self
+            }
+
+            /// Sets `outline-color` from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn outline_color_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::OutlineColor(token.as_color_expr()));
+                self
+            }
+
+            /// Sets ring color from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn ring_color_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_ring(RingDecl {
+                    color: Some(token.as_color_expr()),
+                    ..RingDecl::empty()
+                });
+                self
+            }
+
+            /// Sets inset ring color from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn inset_ring_color_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_ring(RingDecl {
+                    inset_color: Some(token.as_color_expr()),
+                    ..RingDecl::empty()
+                });
+                self
+            }
+
+            /// Sets `text-decoration-color` from a compile-time typed `Token<IssColor>`.
+            #[inline]
+            pub fn decoration_color_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::TextDecorationColor(token.as_color_expr()));
+                self
+            }
+
+            /// Sets gradient `from-*` stop color from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn from_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_bg_slot(|s| {
+                    s.from = Some(GradientStopSpec {
+                        color: token.as_color_expr(),
+                        position: None,
+                        position_end: None,
+                        hint: None,
+                    });
+                });
+                self
+            }
+
+            /// Sets gradient `from-*` stop color with alpha from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn from_token_alpha(mut self, token: Token<IssColor>, alpha: f32) -> Self {
+                self.push_bg_slot(|s| {
+                    s.from = Some(GradientStopSpec {
+                        color: token.with_alpha(alpha),
+                        position: None,
+                        position_end: None,
+                        hint: None,
+                    });
+                });
+                self
+            }
+
+            /// Sets gradient `via-*` stop color from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn via_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_bg_slot(|s| {
+                    s.via = ViaSlot::Set(GradientStopSpec {
+                        color: token.as_color_expr(),
+                        position: None,
+                        position_end: None,
+                        hint: None,
+                    });
+                });
+                self
+            }
+
+            /// Sets gradient `via-*` stop color with alpha from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn via_token_alpha(mut self, token: Token<IssColor>, alpha: f32) -> Self {
+                self.push_bg_slot(|s| {
+                    s.via = ViaSlot::Set(GradientStopSpec {
+                        color: token.with_alpha(alpha),
+                        position: None,
+                        position_end: None,
+                        hint: None,
+                    });
+                });
+                self
+            }
+
+            /// Sets gradient `to-*` stop color from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn to_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_bg_slot(|s| {
+                    s.to = Some(GradientStopSpec {
+                        color: token.as_color_expr(),
+                        position: None,
+                        position_end: None,
+                        hint: None,
+                    });
+                });
+                self
+            }
+
+            /// Sets gradient `to-*` stop color with alpha from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn to_token_alpha(mut self, token: Token<IssColor>, alpha: f32) -> Self {
+                self.push_bg_slot(|s| {
+                    s.to = Some(GradientStopSpec {
+                        color: token.with_alpha(alpha),
+                        position: None,
+                        position_end: None,
+                        hint: None,
+                    });
+                });
+                self
+            }
+
+            /// Sets outer box-shadow color from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn shadow_color_token(
+                mut self,
+                token: Token<IssColor>,
+                alpha: Option<f32>,
+            ) -> Self {
+                self.push_shadow_slot(|s| {
+                    s.outer_color = Some(match alpha {
+                        Some(a) => token.with_alpha(a),
+                        None => token.as_color_expr(),
+                    });
+                });
+                self
+            }
+
+            /// Sets SVG `fill` from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn fill_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::SvgFill(crate::values::SvgPaintSpec::Color(
+                    token.as_color_expr(),
+                )));
+                self
+            }
+
+            /// Sets SVG `stroke` from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn stroke_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::SvgStroke(crate::values::SvgPaintSpec::Color(
+                    token.as_color_expr(),
+                )));
+                self
+            }
+
+            /// Sets `accent-color` from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn accent_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::AccentColor(ColorOrAuto::Color(
+                    token.as_color_expr(),
+                )));
+                self
+            }
+
+            /// Sets `caret-color` from a typed `Token<IssColor>`.
+            #[inline]
+            pub fn caret_token(mut self, token: Token<IssColor>) -> Self {
+                self.push_prop(PropValue::CaretColor(ColorOrAuto::Color(
+                    token.as_color_expr(),
+                )));
+                self
+            }
+
+            /// Sets all four padding edges from a compile-time typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn p_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b1111, token.as_length_expr());
+                self
+            }
+
+            /// Sets all four padding edges from a typed `Token<ResolvedLength>` with a pixel fallback.
+            #[inline]
+            pub fn p_token_or(mut self, token: Token<ResolvedLength>, fallback_px: f32) -> Self {
+                self.push_pad_len(0b1111, token.with_fallback_px(fallback_px));
+                self
+            }
+
+            /// Sets horizontal padding (`left` and `right`) from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn px_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b1010, token.as_length_expr());
+                self
+            }
+
+            /// Sets vertical padding (`top` and `bottom`) from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn py_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b0101, token.as_length_expr());
+                self
+            }
+
+            #[inline]
+            pub fn pt_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b0001, token.as_length_expr());
+                self
+            }
+
+            #[inline]
+            pub fn pr_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b0010, token.as_length_expr());
+                self
+            }
+
+            #[inline]
+            pub fn pb_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b0100, token.as_length_expr());
+                self
+            }
+
+            #[inline]
+            pub fn pl_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_pad_len(0b1000, token.as_length_expr());
+                self
+            }
+
+            /// Sets all four margin edges from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn m_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b1111, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn mx_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b1010, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn my_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b0101, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn mt_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b0001, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn mr_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b0010, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn mb_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b0100, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn ml_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_margin(0b1000, OffsetExpr::Length(token.as_length_expr()));
+                self
+            }
+
+            /// Sets both column and row gap from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn gap_token(mut self, token: Token<ResolvedLength>) -> Self {
+                let l = token.as_length_expr();
+                self.push_prop(PropValue::GapX(l.clone()));
+                self.push_prop(PropValue::GapY(l));
+                self
+            }
+
+            #[inline]
+            pub fn gap_x_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::GapX(token.as_length_expr()));
+                self
+            }
+
+            #[inline]
+            pub fn gap_y_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::GapY(token.as_length_expr()));
+                self
+            }
+
+            /// Sets `width` from a compile-time typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn w_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::Width(SizeExpr::Length(token.as_length_expr())));
+                self
+            }
+
+            /// Sets `height` from a compile-time typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn h_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::Height(SizeExpr::Length(token.as_length_expr())));
+                self
+            }
+
+            #[inline]
+            pub fn min_w_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::MinWidth(SizeExpr::Length(
+                    token.as_length_expr(),
+                )));
+                self
+            }
+
+            #[inline]
+            pub fn max_w_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::MaxWidth(SizeExpr::Length(
+                    token.as_length_expr(),
+                )));
+                self
+            }
+
+            #[inline]
+            pub fn min_h_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::MinHeight(SizeExpr::Length(
+                    token.as_length_expr(),
+                )));
+                self
+            }
+
+            #[inline]
+            pub fn max_h_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::MaxHeight(SizeExpr::Length(
+                    token.as_length_expr(),
+                )));
+                self
+            }
+
+            /// Sets both `width` and `height` from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn size_token(mut self, token: Token<ResolvedLength>) -> Self {
+                let s = SizeExpr::Length(token.as_length_expr());
+                self.push_prop(PropValue::Width(s.clone()));
+                self.push_prop(PropValue::Height(s));
+                self
+            }
+
+            /// Sets all four corner radii from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn rounded_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_radius(0b1111, token.as_length_expr());
+                self
+            }
+
+            /// Sets all four border widths from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn border_width_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_border_width(0b1111, token.as_length_expr());
+                self
+            }
+
+            /// Sets `font-size` from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn text_size_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::FontSize(token.as_length_expr()));
+                self
+            }
+
+            /// Sets `line-height` from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn leading_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::LineHeight(LineHeightExpr::Length(
+                    token.as_length_expr(),
+                )));
+                self
+            }
+
+            /// Sets `letter-spacing` from a typed `Token<ResolvedLength>`.
+            #[inline]
+            pub fn tracking_token(mut self, token: Token<ResolvedLength>) -> Self {
+                self.push_prop(PropValue::LetterSpacing(LetterSpacingExpr::Length(
+                    token.as_length_expr(),
+                )));
+                self
+            }
+
+            /// Emits a scoped token override (`[--name:value]`) with compile-time type checking
+            /// linking `token: Token<T>` and `value: impl TokenSettable<T>`.
+            #[inline]
+            pub fn set_token<T: TokenTyped>(
+                mut self,
+                token: Token<T>,
+                value: impl TokenSettable<T>,
+            ) -> Self {
+                self.push_token_rule(token.as_owned_ref(), value.into_token_expr());
                 self
             }
         }

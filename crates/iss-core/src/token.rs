@@ -158,6 +158,134 @@ impl<T: TokenTyped> Token<T> {
     }
 }
 
+impl Token<IssColor> {
+    /// Converts this typed color token into a [`ColorExpr<OwnedStorage>`] with no alpha modifier.
+    #[inline]
+    pub fn as_color_expr(self) -> ColorExpr<OwnedStorage> {
+        ColorExpr::Token {
+            token: self.as_owned_ref(),
+            alpha: None,
+            fallback: None,
+        }
+    }
+
+    /// Converts this typed color token into a [`ColorExpr<OwnedStorage>`] with a fixed alpha in `0.0..=1.0`.
+    #[inline]
+    pub fn with_alpha(self, alpha: f32) -> ColorExpr<OwnedStorage> {
+        ColorExpr::Token {
+            token: self.as_owned_ref(),
+            alpha: Some(crate::values::AlphaMod::Fixed(alpha.clamp(0.0, 1.0))),
+            fallback: None,
+        }
+    }
+
+    /// Converts this typed color token into a [`ColorExpr<OwnedStorage>`] with a fallback color.
+    #[inline]
+    pub fn with_fallback(self, fallback: IssColor) -> ColorExpr<OwnedStorage> {
+        ColorExpr::Token {
+            token: self.as_owned_ref(),
+            alpha: None,
+            fallback: Some(fallback),
+        }
+    }
+}
+
+impl Token<ResolvedLength> {
+    /// Converts this typed length token into a [`LengthExpr<OwnedStorage>`].
+    #[inline]
+    pub fn as_length_expr(self) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Token {
+            token: self.as_owned_ref(),
+            fallback_px: None,
+        }
+    }
+
+    /// Converts this typed length token into a [`LengthExpr<OwnedStorage>`] with a pixel fallback.
+    #[inline]
+    pub fn with_fallback_px(self, fallback_px: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Token {
+            token: self.as_owned_ref(),
+            fallback_px: Some(fallback_px),
+        }
+    }
+}
+
+/// Trait mapping typed Rust values into authored [`TokenExpr<OwnedStorage>`] for a given [`Token<T>`].
+///
+/// Enforces compile-time type safety on [`crate::StyleSpec::set_token`]: assigning a
+/// [`ResolvedLength`] to a `Token<IssColor>` (or vice versa) fails to compile.
+pub trait TokenSettable<T: TokenTyped> {
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage>;
+}
+
+impl TokenSettable<IssColor> for IssColor {
+    #[inline]
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage> {
+        TokenExpr::Color(ColorExpr::Solid(self))
+    }
+}
+
+impl TokenSettable<IssColor> for ColorExpr<OwnedStorage> {
+    #[inline]
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage> {
+        TokenExpr::Color(self)
+    }
+}
+
+impl TokenSettable<ResolvedLength> for ResolvedLength {
+    #[inline]
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage> {
+        let expr = match self {
+            ResolvedLength::Px(px) => LengthExpr::Px(px),
+            ResolvedLength::Percent(p) => LengthExpr::Percent(p),
+            ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+            ResolvedLength::Calc(ops) => {
+                use crate::values::{CalcOp, ResolvedCalcOp};
+                let converted: Vec<CalcOp<OwnedStorage>> = ops
+                    .as_slice()
+                    .iter()
+                    .map(|op| match *op {
+                        ResolvedCalcOp::Px(v) => CalcOp::Px(v),
+                        ResolvedCalcOp::Percent(p) => CalcOp::Percent(p),
+                        ResolvedCalcOp::Add => CalcOp::Add,
+                        ResolvedCalcOp::Sub => CalcOp::Sub,
+                        ResolvedCalcOp::Mul(k) => CalcOp::Mul(k),
+                        ResolvedCalcOp::Div(k) => CalcOp::Div(k),
+                        ResolvedCalcOp::MulBinary => CalcOp::MulBinary,
+                        ResolvedCalcOp::DivBinary => CalcOp::DivBinary,
+                        ResolvedCalcOp::Min => CalcOp::Min,
+                        ResolvedCalcOp::Max => CalcOp::Max,
+                        ResolvedCalcOp::Clamp => CalcOp::Clamp,
+                    })
+                    .collect();
+                LengthExpr::Calc(Arc::from(converted))
+            }
+        };
+        TokenExpr::Length(expr)
+    }
+}
+
+impl TokenSettable<ResolvedLength> for LengthExpr<OwnedStorage> {
+    #[inline]
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage> {
+        TokenExpr::Length(self)
+    }
+}
+
+impl TokenSettable<f32> for f32 {
+    #[inline]
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage> {
+        TokenExpr::Number(self)
+    }
+}
+
+impl TokenSettable<EasingSpec> for EasingSpec {
+    #[inline]
+    fn into_token_expr(self) -> TokenExpr<OwnedStorage> {
+        TokenExpr::Easing(self)
+    }
+}
+
 /// Trait binding concrete Rust value types to [`TokenValue`] variants.
 pub trait TokenTyped: Sized + 'static {
     fn into_token_value(self) -> TokenValue;
@@ -577,20 +705,37 @@ impl TokenTable {
 
 /// Declares compile-time typed design tokens with duplicate `TokenId` checking and a
 /// pre-sorted `default_table() -> Arc<TokenTable>` constructor.
+///
+/// Duplicate CSS token names fail at compile time:
+/// ```compile_fail,E0080
+/// use iss_core::{define_tokens, IssColor};
+/// define_tokens! {
+///     pub mod dup_tokens {
+///         pub A: IssColor = "--brand" => IssColor::hex(0x1e78b8);
+///         pub B: IssColor = "--brand" => IssColor::hex(0xb45309);
+///     }
+/// }
+/// ```
 #[macro_export]
 macro_rules! define_tokens {
     (
+        $(#[$mod_meta:meta])*
         $vis:vis mod $mod_name:ident {
             $(
+                $(#[$t_meta:meta])*
                 $t_vis:vis $const_name:ident : $ty:ty = $css_name:literal => $default:expr;
             )*
         }
     ) => {
+        $(#[$mod_meta])*
         $vis mod $mod_name {
             #[allow(unused_imports)]
             use super::*;
+            #[allow(unused_imports)]
+            use $crate::{EasingSpec, IssColor, ResolvedLength};
 
             $(
+                $(#[$t_meta])*
                 $t_vis const $const_name: $crate::token::Token<$ty> =
                     $crate::token::Token::new($css_name);
             )*
@@ -707,5 +852,95 @@ mod tests {
         );
         // Parent remains untouched.
         assert_eq!(cur.get_number(TokenId::from_name("--tok-5")), Some(5.0));
+    }
+
+    #[test]
+    fn typed_style_spec_token_builders_and_tw_interop() {
+        use crate::style::{EvalEnv, InheritedEnv, NodeStateFlags, StyleSpec};
+        use crate::values::ResolvedSize;
+
+        define_tokens! {
+            /// App design system tokens.
+            pub mod ui_tokens {
+                pub BRAND: IssColor = "--brand" => IssColor::hex(0x1e78b8);
+                pub BRAND_HOVER: IssColor = "--brand-hover" => IssColor::hex(0x0284c7);
+                pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0);
+                pub PAD_CARD: ResolvedLength = "--pad-card" => ResolvedLength::Px(20.0);
+                pub RADIUS_CARD: ResolvedLength = "--radius-card" => ResolvedLength::Px(12.0);
+                pub SCALE_K: f32 = "--scale-k" => 1.5;
+            }
+        }
+
+        let table = ui_tokens::default_table();
+        assert_eq!(table.get_typed(ui_tokens::SCALE_K), Some(1.5));
+
+        let spec = StyleSpec::new()
+            .bg_token(ui_tokens::BRAND)
+            .text_color_token_alpha(ui_tokens::BRAND, 0.5)
+            .border_color_token(ui_tokens::BRAND)
+            .w_token(ui_tokens::SIDE_W)
+            .p_token(ui_tokens::PAD_CARD)
+            .rounded_token(ui_tokens::RADIUS_CARD)
+            .hover(|s| s.bg_token_alpha(ui_tokens::BRAND_HOVER, 0.8))
+            .md(|s| s.set_token(ui_tokens::SIDE_W, ResolvedLength::Px(280.0)));
+
+        let parent = InheritedEnv::root(Arc::clone(&table));
+        let mobile = EvalEnv::default().with_viewport(375.0, 812.0);
+        let desktop_hover = EvalEnv::default()
+            .with_viewport(1024.0, 768.0)
+            .with_states(NodeStateFlags::HOVER);
+
+        let c_mobile = spec.compute(&parent, &mobile);
+        assert_eq!(
+            c_mobile.surface.background_color,
+            Some(IssColor::hex(0x1e78b8))
+        );
+        assert_eq!(
+            c_mobile.text.env.color,
+            IssColor::hex(0x1e78b8).with_opacity(0.5)
+        );
+        assert_eq!(
+            c_mobile.surface.border_colors.top,
+            IssColor::hex(0x1e78b8)
+        );
+        assert_eq!(
+            c_mobile.layout.width,
+            ResolvedSize::Length(ResolvedLength::Px(216.0))
+        );
+        assert_eq!(c_mobile.layout.padding.top, ResolvedLength::Px(20.0));
+        assert_eq!(
+            c_mobile.surface.border_radius.top_left,
+            ResolvedLength::Px(12.0)
+        );
+
+        let c_desktop = spec.compute(&parent, &desktop_hover);
+        assert_eq!(
+            c_desktop.surface.background_color,
+            Some(IssColor::hex(0x0284c7).with_opacity(0.8))
+        );
+        assert_eq!(
+            c_desktop.layout.width,
+            ResolvedSize::Length(ResolvedLength::Px(280.0))
+        );
+
+        // Interop: `tw!` class string resolves against the exact same `default_table()`.
+        let parsed = StyleSpec::from(
+            crate::parse_classes_spec("bg-(--brand) w-(--side-w) p-(--pad-card)").unwrap(),
+        );
+        let c_parsed = parsed.compute(&parent, &mobile);
+        assert_eq!(c_parsed.surface.background_color, c_mobile.surface.background_color);
+        assert_eq!(c_parsed.layout.width, c_mobile.layout.width);
+        assert_eq!(c_parsed.layout.padding, c_mobile.layout.padding);
+
+        // Fallback when token is unbound.
+        let unbound_spec = StyleSpec::new()
+            .bg_token_or(ui_tokens::BRAND, IssColor::hex(0x111622))
+            .p_token_or(ui_tokens::PAD_CARD, 14.0);
+        let c_empty = unbound_spec.compute(&InheritedEnv::default(), &mobile);
+        assert_eq!(
+            c_empty.surface.background_color,
+            Some(IssColor::hex(0x111622))
+        );
+        assert_eq!(c_empty.layout.padding.top, ResolvedLength::Px(14.0));
     }
 }

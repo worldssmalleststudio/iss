@@ -207,6 +207,8 @@ pub use iss_core::{
     TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming,
     TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign, ViewportResolveCtx,
     Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
+    EasingSpec, LengthExpr, ResolvedLength, Token, TokenExpr, TokenId, TokenRef, TokenSettable,
+    TokenTable, TokenTyped, TokenValue,
 };
 #[doc(hidden)]
 pub use iss_macros::{__private_tw, __private_tw_themed};
@@ -222,6 +224,115 @@ pub use iss_macros::{__private_tw, __private_tw_themed};
 macro_rules! tw {
     ($($tt:tt)*) => {
         $crate::__private_tw!($crate; $($tt)*)
+    };
+}
+
+/// Defines compile-time typed design tokens (`Token<IssColor>`, `Token<ResolvedLength>`,
+/// `Token<f32>`, `Token<EasingSpec>`, ...) with a compile-time duplicate `TokenId` assertion
+/// and a pre-sorted `default_table() -> Arc<TokenTable>` constructor.
+///
+/// Tokens defined with `define_tokens!` interoperate 1:1 with `tw!("bg-(--brand) w-(--side-w)")`
+/// and with compile-time type-checked [`StyleSpec`] builder methods (`.bg_token(...)`,
+/// `.w_token(...)`, `.p_token(...)`, `.set_token(...)`):
+///
+/// ```
+/// use iss::{define_tokens, EvalEnv, InheritedEnv, IssColor, ResolvedLength, StyleSpec};
+///
+/// define_tokens! {
+///     pub mod design_tokens {
+///         pub BRAND: IssColor = "--brand" => IssColor::hex(0x1e78b8);
+///         pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0);
+///         pub SCALE_K: f32 = "--scale-k" => 1.25;
+///     }
+/// }
+///
+/// let table = design_tokens::default_table();
+/// assert_eq!(table.get_typed(design_tokens::SCALE_K), Some(1.25));
+///
+/// let spec = StyleSpec::new()
+///     .bg_token(design_tokens::BRAND)
+///     .p_token(design_tokens::SIDE_W);
+/// let computed = spec.compute(&InheritedEnv::root(table), &EvalEnv::default());
+/// assert_eq!(computed.surface.background_color, Some(IssColor::hex(0x1e78b8)));
+/// assert_eq!(computed.layout.padding.top, ResolvedLength::Px(216.0));
+/// ```
+///
+/// Passing a `Token<ResolvedLength>` where a `Token<IssColor>` is required fails at compile time:
+/// ```compile_fail,E0308
+/// use iss::{define_tokens, ResolvedLength, StyleSpec};
+/// define_tokens! {
+///     mod t { pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0); }
+/// }
+/// let _ = StyleSpec::new().bg_token(t::SIDE_W);
+/// ```
+///
+/// Passing a `Token<IssColor>` where a `Token<ResolvedLength>` is required fails at compile time:
+/// ```compile_fail,E0308
+/// use iss::{define_tokens, IssColor, StyleSpec};
+/// define_tokens! {
+///     mod t { pub BRAND: IssColor = "--brand" => IssColor::hex(0x1e78b8); }
+/// }
+/// let _ = StyleSpec::new().w_token(t::BRAND);
+/// ```
+///
+/// Assigning a mismatched value type to `.set_token(...)` fails at compile time:
+/// ```compile_fail,E0277
+/// use iss::{define_tokens, IssColor, ResolvedLength, StyleSpec};
+/// define_tokens! {
+///     mod t { pub BRAND: IssColor = "--brand" => IssColor::hex(0x1e78b8); }
+/// }
+/// let _ = StyleSpec::new().set_token(t::BRAND, ResolvedLength::Px(12.0));
+/// ```
+///
+/// Declaring duplicate CSS custom property names in the same `define_tokens!` module fails at compile time:
+/// ```compile_fail,E0080
+/// use iss::{define_tokens, IssColor};
+/// define_tokens! {
+///     mod dup {
+///         pub A: IssColor = "--accent" => IssColor::hex(0x1e78b8);
+///         pub B: IssColor = "--accent" => IssColor::hex(0xb45309);
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! define_tokens {
+    (
+        $(#[$mod_meta:meta])*
+        $vis:vis mod $mod_name:ident {
+            $(
+                $(#[$t_meta:meta])*
+                $t_vis:vis $const_name:ident : $ty:ty = $css_name:literal => $default:expr;
+            )*
+        }
+    ) => {
+        $(#[$mod_meta])*
+        $vis mod $mod_name {
+            #[allow(unused_imports)]
+            use super::*;
+            #[allow(unused_imports)]
+            use $crate::__private_core::{EasingSpec, IssColor, ResolvedLength};
+
+            $(
+                $(#[$t_meta])*
+                $t_vis const $const_name: $crate::__private_core::token::Token<$ty> =
+                    $crate::__private_core::token::Token::new($css_name);
+            )*
+
+            const _: () = $crate::__private_core::token::assert_unique_token_ids(&[
+                $($const_name.id,)*
+            ]);
+
+            pub fn default_table() -> ::std::sync::Arc<$crate::__private_core::token::TokenTable> {
+                $crate::__private_core::token::TokenTable::from_entries([
+                    $(
+                        (
+                            $const_name.id,
+                            <$ty as $crate::__private_core::token::TokenTyped>::into_token_value($default),
+                        ),
+                    )*
+                ])
+            }
+        }
     };
 }
 

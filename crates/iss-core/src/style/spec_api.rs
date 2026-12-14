@@ -1762,6 +1762,15 @@ impl StyleSpec {
         ))
     }
 
+    /// Constructs a single-token-rule [`StyleSpec`].
+    pub fn from_single_token(token_rule: crate::style::spec::TokenRule<OwnedStorage>) -> Self {
+        Self::from(OwnedStyleSpec::from_canonical(
+            Vec::new(),
+            vec![token_rule],
+            SelectorMarkers::empty(),
+        ))
+    }
+
     /// Returns a copy with rules filtered by predicate `keep`.
     pub fn retain_rules(&self, mut keep: impl FnMut(&Rule<OwnedStorage>) -> bool) -> Self {
         let owned = self.to_owned_spec();
