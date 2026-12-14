@@ -120,13 +120,18 @@ impl Drop for TempDirGuard {
 
 /// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at the fixture's dimensions.
 pub fn render_iced(fixture: &ParityFixture) -> RgbaImage {
+    render_iced_scaled(fixture, 1.0)
+}
+
+/// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at `scale` (e.g. `1.0` or `2.0`).
+pub fn render_iced_scaled(fixture: &ParityFixture, scale: f32) -> RgbaImage {
     let elem = fixture.root.to_iced_with(fixture.width as f32, fixture.is_dark);
-    render_iced_element_sized(elem, fixture.width, fixture.height)
+    render_iced_element_scaled(elem, fixture.width, fixture.height, scale)
 }
 
 /// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `480x320`.
 pub fn render_iced_element(element: crate::fixtures::ParityElement) -> RgbaImage {
-    render_iced_element_sized(element, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
+    render_iced_element_scaled(element, VIEWPORT_WIDTH, VIEWPORT_HEIGHT, 1.0)
 }
 
 /// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `width x height`.
@@ -135,9 +140,23 @@ pub fn render_iced_element_sized(
     width: u32,
     height: u32,
 ) -> RgbaImage {
+    render_iced_element_scaled(element, width, height, 1.0)
+}
+
+/// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at
+/// logical `width x height` and HiDPI scale factor `scale`.
+pub fn render_iced_element_scaled(
+    element: crate::fixtures::ParityElement,
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> RgbaImage {
     ensure_pinned_fonts_loaded();
 
-    let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+    let scale = scale.max(0.25);
+    let phys_w = ((width as f32) * scale).round().max(1.0) as u32;
+    let phys_h = ((height as f32) * scale).round().max(1.0) as u32;
+    let viewport = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
     let mut renderer = iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0));
 
     let mut ui = UserInterface::build(
@@ -157,17 +176,19 @@ pub fn render_iced_element_sized(
         &mut clipboard,
         &mut messages,
     );
-    ui.draw(
-        &mut renderer,
-        &Theme::Dark,
-        &renderer::Style {
-            text_color: Color::WHITE,
-        },
-        mouse::Cursor::Unavailable,
-    );
+    iss::with_render_scale(scale, || {
+        ui.draw(
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            mouse::Cursor::Unavailable,
+        );
+    });
 
-    let mut pixmap = tiny_skia::Pixmap::new(width, height).expect("allocate tiny-skia pixmap");
-    let mut clip_mask = tiny_skia::Mask::new(width, height).expect("allocate tiny-skia mask");
+    let mut pixmap = tiny_skia::Pixmap::new(phys_w, phys_h).expect("allocate tiny-skia pixmap");
+    let mut clip_mask = tiny_skia::Mask::new(phys_w, phys_h).expect("allocate tiny-skia mask");
     let damage = Rectangle::with_size(viewport.logical_size());
     let bg = to_iced_color(CANVAS_BG);
 
@@ -181,7 +202,7 @@ pub fn render_iced_element_sized(
 
     // `iced_tiny_skia::engine::into_color` stores premultiplied BGRA in `tiny_skia::Pixmap`.
     // Convert back to un-premultiplied RGBA8 for PNG output and comparison.
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    let mut rgba = Vec::with_capacity((phys_w * phys_h * 4) as usize);
     for px in pixmap.data().chunks_exact(4) {
         let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
         let (r, g, b) = if a == 0 {
@@ -200,8 +221,8 @@ pub fn render_iced_element_sized(
     }
 
     RgbaImage {
-        width,
-        height,
+        width: phys_w,
+        height: phys_h,
         data: rgba,
     }
 }
@@ -209,10 +230,15 @@ pub fn render_iced_element_sized(
 /// Renders a fixture's Iced widget tree offscreen via headless `iced_wgpu::Renderer` at the
 /// fixture's dimensions.
 pub fn render_iced_wgpu(fixture: &ParityFixture) -> RgbaImage {
+    render_iced_wgpu_scaled(fixture, 1.0)
+}
+
+/// Renders a fixture's Iced widget tree offscreen via headless `iced_wgpu::Renderer` at `scale`.
+pub fn render_iced_wgpu_scaled(fixture: &ParityFixture, scale: f32) -> RgbaImage {
     let elem = fixture
         .root
         .to_iced_wgpu_with(fixture.width as f32, fixture.is_dark);
-    render_iced_wgpu_element_sized(elem, fixture.width, fixture.height)
+    render_iced_wgpu_element_scaled(elem, fixture.width, fixture.height, scale)
 }
 
 /// Renders an arbitrary [`ParityWgpuElement`] offscreen via headless `iced_wgpu::Renderer` at `width x height`.
@@ -221,7 +247,22 @@ pub fn render_iced_wgpu_element_sized(
     width: u32,
     height: u32,
 ) -> RgbaImage {
+    render_iced_wgpu_element_scaled(element, width, height, 1.0)
+}
+
+/// Renders an arbitrary [`ParityWgpuElement`] offscreen via headless `iced_wgpu::Renderer` at
+/// logical `width x height` and HiDPI scale factor `scale`.
+pub fn render_iced_wgpu_element_scaled(
+    element: ParityWgpuElement,
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> RgbaImage {
     ensure_pinned_fonts_loaded();
+
+    let scale = scale.max(0.25);
+    let phys_w = ((width as f32) * scale).round().max(1.0) as u32;
+    let phys_h = ((height as f32) * scale).round().max(1.0) as u32;
 
     let lock = WGPU_RENDERER.get_or_init(|| {
         let r = iced::futures::executor::block_on(
@@ -239,7 +280,7 @@ pub fn render_iced_wgpu_element_sized(
             .as_mut()
             .expect("headless iced_wgpu::Renderer must be available on this machine");
 
-        let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+        let viewport = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
         let bounds = Rectangle::with_size(viewport.logical_size());
         iced::advanced::Renderer::reset(renderer, bounds);
 
@@ -260,27 +301,29 @@ pub fn render_iced_wgpu_element_sized(
             &mut clipboard,
             &mut messages,
         );
-        ui.draw(
-            renderer,
-            &Theme::Dark,
-            &renderer::Style {
-                text_color: Color::WHITE,
-            },
-            mouse::Cursor::Unavailable,
-        );
+        iss::with_render_scale(scale, || {
+            ui.draw(
+                renderer,
+                &Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                mouse::Cursor::Unavailable,
+            );
+        });
 
         let bg = to_iced_color(CANVAS_BG);
         renderer.screenshot(&viewport, bg)
     };
     assert_eq!(
         data.len(),
-        (width * height * 4) as usize,
+        (phys_w * phys_h * 4) as usize,
         "wgpu screenshot size mismatch"
     );
 
     RgbaImage {
-        width,
-        height,
+        width: phys_w,
+        height: phys_h,
         data,
     }
 }
@@ -348,6 +391,15 @@ fn resolve_headless_browser() -> String {
 
 /// Renders a fixture's HTML document via a headless Chromium-family browser at the fixture's dimensions.
 pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
+    render_html_scaled(fixture, 1.0)
+}
+
+/// Renders a fixture's HTML document via a headless Chromium-family browser at `scale` (e.g. `1.0` or `2.0`).
+pub fn render_html_scaled(fixture: &ParityFixture, scale: f32) -> RgbaImage {
+    let scale = scale.max(0.25);
+    let phys_w = ((fixture.width as f32) * scale).round().max(1.0) as u32;
+    let phys_h = ((fixture.height as f32) * scale).round().max(1.0) as u32;
+
     let temp = TempDirGuard::new(fixture.id);
     let profile_dir = temp.path().join("profile");
     fs::create_dir_all(&profile_dir).expect("create headless browser profile dir");
@@ -389,7 +441,7 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
         .arg("--no-sandbox")
         .arg("--hide-scrollbars")
         .arg("--virtual-time-budget=1000")
-        .arg("--force-device-scale-factor=1")
+        .arg(format!("--force-device-scale-factor={scale}"))
         .arg(format!("--window-size={},{}", fixture.width, fixture.height))
         .arg(format!("--user-data-dir={}", profile_dir.display()))
         .arg(format!("--screenshot={}", png_path.display()))
@@ -412,7 +464,7 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
     let img = read_png_rgba(&png_path);
     assert_eq!(
         (img.width, img.height),
-        (fixture.width, fixture.height),
+        (phys_w, phys_h),
         "HTML screenshot dimensions mismatch for {}",
         fixture.id
     );
@@ -633,6 +685,8 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
         '=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
         '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        '@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
         _ => [0x00; 7],
     }
 }
@@ -790,6 +844,53 @@ pub fn stack_images_vertical(top: &RgbaImage, bottom: &RgbaImage) -> RgbaImage {
         let src = (y * bottom.width * 4) as usize;
         let len = (bottom.width * 4) as usize;
         out[dst..dst + len].copy_from_slice(&bottom.data[src..src + len]);
+    }
+
+    RgbaImage {
+        width: w,
+        height: h,
+        data: out,
+    }
+}
+
+/// Vertically stacks an arbitrary slice of comparison rows into a single contact sheet PNG
+/// separated by crisp 6px dark slate dividers.
+pub fn stack_rows_vertical(rows: &[RgbaImage]) -> RgbaImage {
+    assert!(!rows.is_empty(), "stack_rows_vertical requires at least one row");
+    let div: u32 = 6;
+    let w = rows.iter().map(|r| r.width).max().unwrap_or(1);
+    let h: u32 = rows.iter().map(|r| r.height).sum::<u32>()
+        + div * (rows.len().saturating_sub(1) as u32);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for px in out.chunks_exact_mut(4) {
+        px.copy_from_slice(&[0x0D, 0x11, 0x17, 0xFF]);
+    }
+
+    let mut y_off = 0u32;
+    for (idx, row) in rows.iter().enumerate() {
+        let x_off = (w - row.width) / 2;
+        for y in 0..row.height {
+            let dst = (((y_off + y) * w + x_off) * 4) as usize;
+            let src = (y * row.width * 4) as usize;
+            let len = (row.width * 4) as usize;
+            out[dst..dst + len].copy_from_slice(&row.data[src..src + len]);
+        }
+        y_off += row.height;
+        if idx + 1 < rows.len() {
+            for dy in 0..div {
+                let row_start = ((y_off + dy) * w * 4) as usize;
+                let color = if dy == 2 || dy == 3 {
+                    [0xF5, 0xE0, 0x27, 0xFF]
+                } else {
+                    [0x1E, 0x29, 0x3B, 0xFF]
+                };
+                for x in 0..w {
+                    let p = row_start + (x * 4) as usize;
+                    out[p..p + 4].copy_from_slice(&color);
+                }
+            }
+            y_off += div;
+        }
     }
 
     RgbaImage {

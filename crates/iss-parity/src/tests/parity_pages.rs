@@ -542,3 +542,117 @@ use super::{assert_fixture_parity, optional_out_dir};
             );
         }
     }
+
+    #[test]
+    fn landing_showcase_all_5_looks_render_distinct_frames() {
+        use crate::harness::{render_iced, render_iced_wgpu_scaled};
+
+        for look_idx in 0..5 {
+            let look = LandingLook::from_index(look_idx);
+            let fixtures = [
+                landing_soft_static_with_look(look),
+                landing_notif_deck_with_look(look),
+                landing_glass_pass_with_look(look),
+                landing_releases_panel_with_look(look),
+                landing_kibby_review_with_look(look),
+            ];
+            for fx in &fixtures {
+                let img = render_iced(fx);
+                assert_eq!((img.width, img.height), (fx.width, fx.height));
+            }
+        }
+
+        // Also smoke-test all 5 components on wgpu at @2x.
+        for fx in &landing_showcase_fixtures() {
+            let img = render_iced_wgpu_scaled(fx, 2.0);
+            assert_eq!((img.width, img.height), (fx.width * 2, fx.height * 2));
+        }
+
+        // Verify switching look across all 5 looks changes rendered pixels.
+        let mut prev = render_iced(&landing_kibby_review_with_look(LandingLook::Daylight)).data;
+        for look in &LandingLook::ALL[1..] {
+            let next = render_iced(&landing_kibby_review_with_look(*look)).data;
+            assert_ne!(
+                prev, next,
+                "switching landing look to {} must produce distinct rendered pixels",
+                look.id()
+            );
+            prev = next;
+        }
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
+    fn parity_landing_showcase() {
+        use crate::harness::{
+            compare_images, compose_labeled_diff_x4, render_html_scaled, render_iced_scaled,
+            render_iced_wgpu_scaled, stack_rows_vertical,
+        };
+        if !cfg!(feature = "web-colors") {
+            panic!(
+                "parity_landing_showcase compares headless wgpu against sRGB Chromium and requires `web-colors`; run: cargo test -p iss-parity --features web-colors --lib parity_landing_showcase -- --ignored --nocapture --test-threads=1"
+            );
+        }
+        let scale: f32 = std::env::var("ISS_LANDING_SCALE")
+            .ok()
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(2.0);
+        let sheet_path = std::env::var_os("ISS_LANDING_SHEET_PATH").map(std::path::PathBuf::from);
+        let out_dir = optional_out_dir();
+
+        let fixtures = landing_showcase_fixtures();
+        let mut wgpu_rows = Vec::with_capacity(fixtures.len());
+        let mut failures = Vec::new();
+
+        for fx in &fixtures {
+            let html = render_html_scaled(fx, scale);
+            let wgpu = render_iced_wgpu_scaled(fx, scale);
+            let skia = render_iced_scaled(fx, scale);
+            let (wgpu_m, _) = compare_images(fx, &html, &wgpu, 8);
+            let (skia_m, _) = compare_images(fx, &html, &skia, 8);
+            println!(
+                "[LANDING@{scale:.0}X][wgpu]      {}: tol_match={:.2}% exact={:.2}% mae={:.3} max_diff={}",
+                fx.id, wgpu_m.tol_match_pct, wgpu_m.exact_match_pct, wgpu_m.mae_rgb, wgpu_m.max_channel_diff
+            );
+            println!(
+                "[LANDING@{scale:.0}X][tiny-skia] {}: tol_match={:.2}% exact={:.2}% mae={:.3} max_diff={}",
+                fx.id, skia_m.tol_match_pct, skia_m.exact_match_pct, skia_m.mae_rgb, skia_m.max_channel_diff
+            );
+
+            let label = format!("ISS WGPU @{scale:.0}X - {}", fx.id.to_ascii_uppercase());
+            let wgpu_panel = compose_labeled_diff_x4(&html, &wgpu, &label, &wgpu_m);
+            if let Some(ref dir) = out_dir {
+                let skia_label =
+                    format!("ISS SKIA @{scale:.0}X - {}", fx.id.to_ascii_uppercase());
+                let skia_panel = compose_labeled_diff_x4(&html, &skia, &skia_label, &skia_m);
+                write_png_rgba(&dir.join(format!("{}_wgpu_diff.png", fx.id)), &wgpu_panel);
+                write_png_rgba(&dir.join(format!("{}_skia_diff.png", fx.id)), &skia_panel);
+            }
+            wgpu_rows.push(wgpu_panel);
+
+            if !wgpu_m.passed {
+                failures.push(format!(
+                    "wgpu {}: {:.2}% < {:.1}% (mae={:.3})",
+                    fx.id, wgpu_m.tol_match_pct, wgpu_m.min_required_pct, wgpu_m.mae_rgb
+                ));
+            }
+            if !skia_m.passed {
+                failures.push(format!(
+                    "tiny-skia {}: {:.2}% < {:.1}% (mae={:.3})",
+                    fx.id, skia_m.tol_match_pct, skia_m.min_required_pct, skia_m.mae_rgb
+                ));
+            }
+        }
+
+        if let Some(path) = sheet_path {
+            let sheet = stack_rows_vertical(&wgpu_rows);
+            write_png_rgba(&path, &sheet);
+            println!("[LANDING@{scale:.0}X] wrote 5-row parity contact sheet to {}", path.display());
+        }
+
+        assert!(
+            failures.is_empty(),
+            "Landing showcase parity failures at @{scale:.0}x:\n{}",
+            failures.join("\n")
+        );
+    }

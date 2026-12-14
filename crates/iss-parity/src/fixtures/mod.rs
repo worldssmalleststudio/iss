@@ -4,6 +4,7 @@ mod core_layout;
 mod core_states;
 mod core_states_p2;
 mod effects_filters;
+mod landing_showcase;
 mod layout_flex_grid;
 mod media_html;
 mod node;
@@ -17,6 +18,7 @@ pub use core_layout::*;
 pub use core_states::*;
 pub use core_states_p2::*;
 pub use effects_filters::*;
+pub use landing_showcase::*;
 pub use layout_flex_grid::*;
 pub use node::{
     test_pattern_data_url, test_pattern_handle, ParityElement, ParityFixture, ParityNode,
