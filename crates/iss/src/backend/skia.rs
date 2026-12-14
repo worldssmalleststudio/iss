@@ -23,6 +23,7 @@ use crate::backend::{
     paint_divider_quad, paint_outer_ring_quad, sealed, CompositorBackend, SkiaTarget, SubtreeDrawer,
 };
 use crate::decorators::corners_to_radius;
+use crate::effects::SkiaBackdropClipGuard;
 use crate::frame_context::FrameContext;
 use crate::paint_plan::{
     BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, LayerRole,
@@ -30,10 +31,12 @@ use crate::paint_plan::{
 };
 
 struct SkiaClipEntry {
+    _bclip: SkiaBackdropClipGuard,
     _aclips: Option<ActiveClipGuard>,
 }
 
 struct SkiaLayerEntry {
+    _bclip: Option<SkiaBackdropClipGuard>,
     _aclips: Option<ActiveClipGuard>,
     pushed_layer: bool,
     flush_backdrop_on_pop: bool,
@@ -63,9 +66,13 @@ impl sealed::Sealed for SkiaBackend<'_> {}
 
 impl CompositorBackend for SkiaBackend<'_> {
     fn push_clip(&mut self, bounds: Rectangle, shape: &ResolvedClipGeometry, _ctx: &FrameContext) {
+        let bclip = SkiaBackdropClipGuard::push(bounds);
         let aclips = (!shape.is_none()).then(|| ActiveClipGuard::push(bounds, shape.clone()));
         self.target.as_skia_mut().start_layer(bounds);
-        self.clip_stack.push(SkiaClipEntry { _aclips: aclips });
+        self.clip_stack.push(SkiaClipEntry {
+            _bclip: bclip,
+            _aclips: aclips,
+        });
     }
 
     fn pop_clip(&mut self, _ctx: &FrameContext) {
@@ -88,17 +95,19 @@ impl CompositorBackend for SkiaBackend<'_> {
         role: LayerRole,
         _ctx: &FrameContext,
     ) {
-        let (pushed_layer, flush_backdrop_on_pop) = match role {
+        let (bclip, pushed_layer, flush_backdrop_on_pop) = match role {
             LayerRole::Standard => {
+                let bclip = SkiaBackdropClipGuard::push(ink_bounds);
                 self.target.as_skia_mut().start_layer(ink_bounds);
-                (true, false)
+                (Some(bclip), true, false)
             }
             LayerRole::BackdropForeground { flush_on_pop } => {
                 if core::mem::take(&mut self.last_backdrop_emitted) {
+                    let bclip = SkiaBackdropClipGuard::push(ink_bounds);
                     self.target.as_skia_mut().start_layer(ink_bounds);
-                    (true, flush_on_pop)
+                    (Some(bclip), true, flush_on_pop)
                 } else {
-                    (false, false)
+                    (None, false, false)
                 }
             }
             LayerRole::AboveCustomBg {
@@ -109,10 +118,11 @@ impl CompositorBackend for SkiaBackend<'_> {
                     if flush_backdrop_first {
                         crate::effects::flush_active_backdrop(self.target.as_skia_mut());
                     }
-                    (false, false)
+                    (None, false, false)
                 } else {
+                    let bclip = SkiaBackdropClipGuard::push(ink_bounds);
                     self.target.as_skia_mut().start_layer(ink_bounds);
-                    (true, false)
+                    (Some(bclip), true, false)
                 }
             }
         };
@@ -124,6 +134,7 @@ impl CompositorBackend for SkiaBackend<'_> {
             None
         };
         self.layer_stack.push(SkiaLayerEntry {
+            _bclip: bclip,
             _aclips: aclips,
             pushed_layer,
             flush_backdrop_on_pop,
@@ -131,11 +142,21 @@ impl CompositorBackend for SkiaBackend<'_> {
     }
 
     fn pop_layer(&mut self, _ctx: &FrameContext) {
-        if let Some(entry) = self.layer_stack.pop() {
-            if entry.pushed_layer {
+        if let Some(SkiaLayerEntry {
+            _bclip,
+            _aclips,
+            pushed_layer,
+            flush_backdrop_on_pop,
+        }) = self.layer_stack.pop()
+        {
+            if pushed_layer {
                 self.target.as_skia_mut().end_layer();
             }
-            if entry.flush_backdrop_on_pop && crate::effects::has_active_backdrop() {
+            // Drop clip guards BEFORE flushing the backdrop so `active_clips` matches
+            // `skia`'s actual open clip stack depth.
+            drop(_bclip);
+            drop(_aclips);
+            if flush_backdrop_on_pop && crate::effects::has_active_backdrop() {
                 crate::effects::flush_active_backdrop(self.target.as_skia_mut());
             }
         }

@@ -630,6 +630,36 @@ fn hash_shadow_layers(layers: &[ResolvedShadowLayer]) -> u64 {
 }
 
 const MAX_RASTER_DIM: u32 = 4096;
+/// Keep rasterized shadow RGBA buffers strictly below `iced_wgpu`'s `MAX_SYNC_SIZE = 2 MiB`
+/// (`524,288` RGBA pixels) so large `@2x` `shadow-2xl` surfaces upload synchronously on frame 1
+/// instead of being deferred to `iced_wgpu`'s async worker thread (where frame 1 draws nothing).
+const MAX_SYNC_SHADOW_PIXELS: usize = 490_000;
+
+fn compute_outer_shadow_pads(layers: &[ResolvedShadowLayer], scale: f32) -> (f32, f32, f32, f32) {
+    let mut pad_l = 0.0f32;
+    let mut pad_r = 0.0f32;
+    let mut pad_t = 0.0f32;
+    let mut pad_b = 0.0f32;
+    for l in layers {
+        let blur_p = l.blur * scale;
+        let spread_p = l.spread * scale;
+        let dx_p = l.dx * scale;
+        let dy_p = l.dy * scale;
+        let blur_pad = (blur_p * 1.5).ceil() + (2.0 * scale).ceil();
+        let eff = (blur_pad + spread_p).max(0.0);
+        pad_l = pad_l.max(eff - dx_p);
+        pad_r = pad_r.max(eff + dx_p);
+        pad_t = pad_t.max(eff - dy_p);
+        pad_b = pad_b.max(eff + dy_p);
+    }
+    let max_pad = (160.0 * scale).min(384.0);
+    (
+        pad_l.ceil().clamp(0.0, max_pad),
+        pad_r.ceil().clamp(0.0, max_pad),
+        pad_t.ceil().clamp(0.0, max_pad),
+        pad_b.ceil().clamp(0.0, max_pad),
+    )
+}
 
 /// Draws multi-layer Gaussian outer drop shadows behind `bounds` at physical display scale
 /// (`current_render_scale()`), eliminating `@2x` 1-phys-px bilinear punch-out seams while keeping
@@ -650,7 +680,17 @@ pub(crate) fn draw_outer_shadows<Renderer>(
     {
         return;
     }
-    let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let mut scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    {
+        let (pl0, pr0, pt0, pb0) = compute_outer_shadow_pads(layers, scale);
+        let cw0 = ((bounds.width * scale).round() + pl0 + pr0).ceil().max(1.0);
+        let ch0 = ((bounds.height * scale).round() + pt0 + pb0).ceil().max(1.0);
+        let pixels0 = cw0 * ch0;
+        if pixels0 > MAX_SYNC_SHADOW_PIXELS as f32 {
+            let factor = ((MAX_SYNC_SHADOW_PIXELS as f32) / pixels0).sqrt();
+            scale = (scale * factor).clamp(0.5, scale);
+        }
+    }
     let scale_q = (scale * 64.0).round() as u32;
     let bw = (bounds.width * scale)
         .round()
@@ -681,27 +721,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         }
 
         // Compute tight physical-pixel padding needed for all outer shadow layers.
-        let mut pad_l = 0.0f32;
-        let mut pad_r = 0.0f32;
-        let mut pad_t = 0.0f32;
-        let mut pad_b = 0.0f32;
-        for l in layers {
-            let blur_p = l.blur * scale;
-            let spread_p = l.spread * scale;
-            let dx_p = l.dx * scale;
-            let dy_p = l.dy * scale;
-            let blur_pad = (blur_p * 1.5).ceil() + (2.0 * scale).ceil();
-            let eff = (blur_pad + spread_p).max(0.0);
-            pad_l = pad_l.max(eff - dx_p);
-            pad_r = pad_r.max(eff + dx_p);
-            pad_t = pad_t.max(eff - dy_p);
-            pad_b = pad_b.max(eff + dy_p);
-        }
-        let max_pad = (160.0 * scale).min(384.0);
-        let pl = pad_l.ceil().clamp(0.0, max_pad);
-        let pr = pad_r.ceil().clamp(0.0, max_pad);
-        let pt = pad_t.ceil().clamp(0.0, max_pad);
-        let pb = pad_b.ceil().clamp(0.0, max_pad);
+        let (pl, pr, pt, pb) = compute_outer_shadow_pads(layers, scale);
 
         let cw = (bw as f32 + pl + pr)
             .ceil()
@@ -903,7 +923,15 @@ pub(crate) fn draw_inset_shadows<Renderer>(
     {
         return;
     }
-    let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let mut scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    {
+        let pixels0 = (inner_bounds.width * scale).round().max(1.0)
+            * (inner_bounds.height * scale).round().max(1.0);
+        if pixels0 > MAX_SYNC_SHADOW_PIXELS as f32 {
+            let factor = ((MAX_SYNC_SHADOW_PIXELS as f32) / pixels0).sqrt();
+            scale = (scale * factor).clamp(0.5, scale);
+        }
+    }
     let scale_q = (scale * 64.0).round() as u32;
     let bw = (inner_bounds.width * scale)
         .round()

@@ -1830,6 +1830,9 @@ impl GpuBackdropClipGuard {
     #[inline]
     pub fn push(clip: Rectangle) -> Self {
         let pushed = crate::frame_context::FrameContext::with(|fc| {
+            if fc.backend.wgpu.offscreen_capture_depth.get() > 0 {
+                return false;
+            }
             if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                 top.active_clips.push(clip);
                 true
@@ -2136,6 +2139,16 @@ impl GpuSubtreeCapture {
             let wgpu_r = downcast_wgpu_mut(renderer)?;
             (wgpu_r.default_font(), wgpu_r.default_size())
         };
+        // If an outer GPU backdrop group is active (e.g. a card with BOTH `scale-*`/`opacity-*`
+        // AND `backdrop-blur-*`), flush the outer backdrop BEFORE swapping to the offscreen
+        // sub-renderer so descendant `backdrop-filter` nodes sample the live backdrop behind us.
+        let need_backdrop_flush = crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.offscreen_capture_depth.get() == 0
+                && !fc.backend.wgpu.gpu_backdrop_stack.borrow().is_empty()
+        });
+        if need_backdrop_flush {
+            flush_active_gpu_backdrop(renderer);
+        }
         let (active_ctx, _active_epoch, is_srgb) = current_live_gpu_epoch_and_srgb();
         let _gpu_scope = ActiveGpuScopeGuard::enter(active_ctx.clone());
         let full_cache_key = pending_key.map(|k| {
@@ -2282,6 +2295,11 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
     renderer: &mut Renderer,
     cover_bounds: Option<Rectangle>,
 ) -> bool {
+    if crate::frame_context::FrameContext::with(|fc| {
+        fc.backend.wgpu.offscreen_capture_depth.get() > 0
+    }) {
+        return false;
+    }
     let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
         return false;
     };
@@ -3109,8 +3127,12 @@ where
     };
 
     // Defensive guard: never swap/reset `main_renderer` if the active backdrop group has already
-    // been promoted to main (which would wipe previously drawn window content outside the group).
-    if promoted_to_main {
+    // been promoted to main, or while capturing an offscreen subtree.
+    if promoted_to_main
+        || crate::frame_context::FrameContext::with(|fc| {
+            fc.backend.wgpu.offscreen_capture_depth.get() > 0
+        })
+    {
         return false;
     }
 

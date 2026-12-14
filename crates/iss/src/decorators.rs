@@ -366,6 +366,8 @@ where
             let _child_r = ChildClampRadiusGuard::set_for_bounds(bounds);
             #[cfg(feature = "wgpu")]
             let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
+            #[cfg(feature = "tiny-skia")]
+            let _sbclip = crate::effects::SkiaBackdropClipGuard::push(clip_bounds);
             renderer.with_layer(clip_bounds, |renderer| {
                 self.content.as_widget().draw(
                     tree, renderer, theme, style, layout, cursor, &clip_bounds,
@@ -831,21 +833,12 @@ where
             );
         };
 
-        let isolate_siblings = {
-            #[cfg(feature = "wgpu")]
-            {
-                !crate::effects::has_active_backdrop() || crate::gpu::has_active_gpu_backdrop()
-            }
-            #[cfg(not(feature = "wgpu"))]
-            {
-                !crate::effects::has_active_backdrop()
-            }
-        };
-
         let draw_sibling = |i: usize, drawn: &mut bool, renderer: &mut Renderer| {
-            if *drawn && isolate_siblings {
+            if *drawn {
                 #[cfg(feature = "wgpu")]
                 let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                #[cfg(feature = "tiny-skia")]
+                let _sbclip = crate::effects::SkiaBackdropClipGuard::push(*viewport);
                 renderer.with_layer(*viewport, |renderer| draw_child(i, renderer));
             } else {
                 draw_child(i, renderer);
@@ -961,6 +954,8 @@ where
             if use_layers {
                 #[cfg(feature = "wgpu")]
                 let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                #[cfg(feature = "tiny-skia")]
+                let _sbclip = crate::effects::SkiaBackdropClipGuard::push(*viewport);
                 renderer.with_layer(*viewport, draw_layer);
             } else {
                 draw_layer(renderer);

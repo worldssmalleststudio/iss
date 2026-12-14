@@ -1913,6 +1913,8 @@ where
                 if let Some(clip) = Self::axis_clip_bounds(cfg, surface_bounds, &eff_vp) {
                     #[cfg(feature = "wgpu")]
                     let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip);
+                    #[cfg(feature = "tiny-skia")]
+                    let _sbclip = crate::effects::SkiaBackdropClipGuard::push(clip);
                     renderer.with_layer(clip, |renderer| {
                         self.content.as_widget().draw(
                             &tree.children[0],

@@ -2260,6 +2260,8 @@ where
             });
             #[cfg(feature = "wgpu")]
             let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip);
+            #[cfg(feature = "tiny-skia")]
+            let _sbclip = crate::effects::SkiaBackdropClipGuard::push(clip);
             renderer.with_layer(clip, |renderer| {
                 if let (Some(ref ps), Some(al), Some(at)) =
                     (&abs.before, abs_before_layout, tree.children.get(1))

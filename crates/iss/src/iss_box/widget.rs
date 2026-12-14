@@ -1940,6 +1940,8 @@ where
                         {
                             #[cfg(feature = "wgpu")]
                             let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
+                            #[cfg(feature = "tiny-skia")]
+                            let _sbclip = crate::effects::SkiaBackdropClipGuard::push(clip_bounds);
                             renderer.with_layer(clip_bounds, |renderer| {
                                 self.content.as_widget().draw(
                                     child_tree,

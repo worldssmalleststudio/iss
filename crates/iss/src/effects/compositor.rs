@@ -224,6 +224,48 @@ pub(crate) struct BackdropFrame {
     flush_key: Option<u64>,
     clip_bounds: Rectangle,
     clip_radii: ResolvedCorners,
+    active_clips: Vec<Rectangle>,
+}
+
+/// RAII guard recording a clip layer pushed onto the active `tiny-skia` backdrop renderer so
+/// [`flush_active_backdrop`] and [`draw_with_mix_blend`] preserve exact clip stack depth and
+/// bounds when swapping out the active group renderer.
+#[cfg(feature = "tiny-skia")]
+pub(crate) struct SkiaBackdropClipGuard {
+    pushed: bool,
+}
+
+#[cfg(feature = "tiny-skia")]
+impl SkiaBackdropClipGuard {
+    #[inline]
+    pub(crate) fn push(clip: Rectangle) -> Self {
+        let pushed = FrameContext::with(|ctx| {
+            if ctx.backend.skia.offscreen_capture_depth.get() > 0 {
+                return false;
+            }
+            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
+                top.active_clips.push(clip);
+                true
+            } else {
+                false
+            }
+        });
+        Self { pushed }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+impl Drop for SkiaBackdropClipGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pushed {
+            let _ = FrameContext::try_with(|ctx| {
+                if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
+                    let _ = top.active_clips.pop();
+                }
+            });
+        }
+    }
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -564,6 +606,16 @@ impl OffscreenBuffer {
             let skia = downcast_skia_mut(renderer)?;
             (skia.default_font(), skia.default_size())
         };
+        // If an outer backdrop group is active (e.g. a card combining `scale-*`/`opacity-*` with
+        // `backdrop-blur-*`), flush pending backdrop pixels BEFORE entering offscreen capture so
+        // descendant `backdrop-filter` nodes sample the live backdrop behind this subtree.
+        let need_backdrop_flush = FrameContext::with(|ctx| {
+            ctx.backend.skia.offscreen_capture_depth.get() == 0
+                && !ctx.backend.skia.backdrop_stack.borrow().is_empty()
+        });
+        if need_backdrop_flush {
+            flush_active_backdrop(renderer);
+        }
         let scale = if scale.is_finite() && scale > 0.05 {
             scale.clamp(0.05, 4.0)
         } else {
@@ -1291,7 +1343,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         {
             return false;
         }
-    let (full_w, full_h, scale, default_font, default_size) = FrameContext::with(|ctx| {
+    let (full_w, full_h, scale, default_font, default_size, active_clips) = FrameContext::with(|ctx| {
         let stack = ctx.backend.skia.backdrop_stack.borrow();
         let top = stack.last().expect("active backdrop");
         (
@@ -1300,6 +1352,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
             top.scale,
             top.default_font,
             top.default_size,
+            top.active_clips.clone(),
         )
     });
 
@@ -1307,6 +1360,15 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     {
         let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
         std::mem::swap(skia, &mut *prior_skia);
+        // Restore every open clip layer onto the freshly swapped-in group renderer so enclosing
+        // `renderer.with_layer(...)` / `end_layer()` scopes keep their exact clip stack depth.
+        for &clip in &active_clips {
+            iced::advanced::Renderer::start_layer(skia, clip);
+        }
+        // Close open clip layers on `prior_skia` so every recorded layer is flushed cleanly.
+        for _ in 0..active_clips.len() {
+            iced::advanced::Renderer::end_layer(&mut *prior_skia);
+        }
     }
 
     let layers = prior_skia.layers();
@@ -1499,6 +1561,11 @@ pub(crate) fn clear_active_backdrop_rounded(
         return;
     }
     FrameContext::with(|ctx| {
+        // Never punch a hole into the outer backdrop while rendering inside an offscreen
+        // transform/opacity/filter subtree capture (whose bounds are unscaled/pre-opacity).
+        if ctx.backend.skia.offscreen_capture_depth.get() > 0 {
+            return;
+        }
         let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
         let Some(top) = stack.last_mut() else {
             return;
@@ -1823,6 +1890,7 @@ where
                 flush_key: None,
                 clip_bounds: bounds,
                 clip_radii: clip_radii.unwrap_or(ResolvedCorners::ZERO),
+                active_clips: Vec::new(),
             });
         });
         {
@@ -2436,7 +2504,7 @@ where
             return false;
         }
 
-        let (full_w, full_h, scale, default_font, default_size) = FrameContext::with(|ctx| {
+        let (full_w, full_h, scale, default_font, default_size, active_clips) = FrameContext::with(|ctx| {
             let stack = ctx.backend.skia.backdrop_stack.borrow();
             let top = stack.last().expect("active backdrop");
             (
@@ -2445,6 +2513,7 @@ where
                 top.scale,
                 top.default_font,
                 top.default_size,
+                top.active_clips.clone(),
             )
         });
 
@@ -2453,6 +2522,12 @@ where
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *prior_skia);
+            for &clip in &active_clips {
+                iced::advanced::Renderer::start_layer(skia, clip);
+            }
+            for _ in 0..active_clips.len() {
+                iced::advanced::Renderer::end_layer(&mut *prior_skia);
+            }
         }
 
         // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
@@ -2525,6 +2600,12 @@ where
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *elem_skia);
+            for &clip in &active_clips {
+                iced::advanced::Renderer::start_layer(skia, clip);
+            }
+            for _ in 0..active_clips.len() {
+                iced::advanced::Renderer::end_layer(&mut *elem_skia);
+            }
         }
 
         // 4. Rasterize `elem_skia` and blend over `backdrop` using exact `mode` via reused scratch!

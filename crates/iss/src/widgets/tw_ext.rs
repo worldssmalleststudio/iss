@@ -222,6 +222,7 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
         || style.has_border()
         || style.has_border_radius()
         || style.shadow().is_some()
+        || style.has_flex_grid_item_meta()
         || (style.features().0 & FeatureFlags::CONTAINER_MASK) != 0
 }
 

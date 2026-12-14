@@ -19,7 +19,7 @@ pub(crate) use pixel_rect::PixelRect;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
     active_backdrop_flush_key, clear_active_backdrop_rounded, downcast_skia_mut, hash_skia_layers,
-    with_active_backdrop, with_overlay_skia_backdrop, OffscreenBuffer,
+    with_active_backdrop, with_overlay_skia_backdrop, OffscreenBuffer, SkiaBackdropClipGuard,
 };
 #[cfg(feature = "wgpu")]
 pub(crate) use compositor::current_overlay_confirmed_device_epoch;
