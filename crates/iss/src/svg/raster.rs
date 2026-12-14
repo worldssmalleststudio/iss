@@ -3,11 +3,11 @@
 use iced::widget::image as widget_image;
 use iced::Color;
 
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use crate::effects::PixelRect;
 #[cfg(feature = "tiny-skia")]
 use super::path::build_shape_path;
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::path::{shape_to_verbs, PathVerb};
 #[cfg(feature = "tiny-skia")]
 use super::{color_to_rgba8, CachedSvgEntry, SvgCacheKey, MAX_SVG_CACHE_ENTRIES, SVG_RASTER_CACHE};
@@ -192,7 +192,7 @@ pub(super) fn rasterize_svg_scene(
 // Zero-Dependency Pure-Rust Vector Rasterizer (`wgpu` fast path - zero `usvg` / `fontdb` scan!)
 // ============================================================================
 
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn flatten_quad(
     p0: (f32, f32),
     p1: (f32, f32),
@@ -216,7 +216,7 @@ fn flatten_quad(
     flatten_quad(m, q1, p2, tol_sq, depth + 1, out);
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn flatten_cubic(
     p0: (f32, f32),
     p1: (f32, f32),
@@ -245,7 +245,7 @@ fn flatten_cubic(
     flatten_cubic(m, p123, p23, p3, tol_sq, depth + 1, out);
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn verbs_to_subpaths(
     verbs: &[PathVerb],
     scale: f32,
@@ -316,7 +316,7 @@ fn verbs_to_subpaths(
     subpaths
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn blend_premul_over(dst: &mut [f32; 4], src_rgba: [f32; 4], cov: f32) {
     let sa = (src_rgba[3] * cov).clamp(0.0, 1.0);
@@ -332,7 +332,7 @@ fn blend_premul_over(dst: &mut [f32; 4], src_rgba: [f32; 4], cov: f32) {
 
 /// Exact signed distance to a line segment `(a, b)` with configurable start/end caps.
 /// Negative values are inside the stroke of half-width `half_w`.
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn segment_stroke_sdf(
     px: f32,
@@ -399,7 +399,7 @@ fn segment_stroke_sdf(
 }
 
 /// Exact signed distance from `(px, py)` to a small convex polygon (`verts` in perimeter order).
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn convex_poly_sdf(px: f32, py: f32, verts: &[(f32, f32)]) -> f32 {
     let n = verts.len();
@@ -443,7 +443,7 @@ fn convex_poly_sdf(px: f32, py: f32, verts: &[(f32, f32)]) -> f32 {
 /// Stamps an analytical `Miter` (with standard SVG `miter_limit = 4.0` bevel fallback) or `Bevel`
 /// line join into `stroke_cov` at vertex `curr` between incoming `prev -> curr` and outgoing
 /// `curr -> next`.
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[allow(clippy::too_many_arguments)]
 fn stamp_line_join(
     prev: (f32, f32),
@@ -558,7 +558,7 @@ fn stamp_line_join(
 
 /// Pure-safe-Rust 4x4 SSAA scanline + analytical stroke rasterizer for [`SvgScene`].
 /// Runs in `< 0.15ms` per icon with ZERO `usvg`, ZERO `resvg`, and ZERO `fontdb` disk scan!
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(super) fn rasterize_svg_scene_pure(
     scene: &SvgScene,
     width_px: u32,
@@ -567,6 +567,23 @@ pub(super) fn rasterize_svg_scene_pure(
     stroke: Option<Color>,
     stroke_width: f32,
 ) -> Option<widget_image::Handle> {
+    let rgba = rasterize_svg_scene_pure_rgba(scene, width_px, height_px, fill, stroke, stroke_width)?;
+    Some(widget_image::Handle::from_rgba(
+        width_px.min(MAX_RASTER_DIM),
+        height_px.min(MAX_RASTER_DIM),
+        rgba,
+    ))
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+pub(super) fn rasterize_svg_scene_pure_rgba(
+    scene: &SvgScene,
+    width_px: u32,
+    height_px: u32,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+) -> Option<Vec<u8>> {
     if width_px == 0 || height_px == 0 {
         return None;
     }
@@ -865,5 +882,263 @@ pub(super) fn rasterize_svg_scene_pure(
         rgba[base + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
-    Some(widget_image::Handle::from_rgba(width_px, height_px, rgba))
+    Some(rgba)
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn parse_xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let bytes = tag.as_bytes();
+    let name_b = name.as_bytes();
+    let mut i = 0usize;
+    while i + name_b.len() + 2 <= bytes.len() {
+        let prev_ok = i == 0 || bytes[i - 1].is_ascii_whitespace();
+        if prev_ok && bytes[i..].starts_with(name_b) {
+            let mut j = i + name_b.len();
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'=' {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                    let q = bytes[j];
+                    let start = j + 1;
+                    let mut end = start;
+                    while end < bytes.len() && bytes[end] != q {
+                        end += 1;
+                    }
+                    if end <= bytes.len() {
+                        return Some(&tag[start..end]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn parse_svg_num_attr(tag: &str, name: &str) -> Option<f32> {
+    let raw = parse_xml_attr(tag, name)?.trim();
+    let stripped = raw.strip_suffix("px").unwrap_or(raw).trim();
+    stripped.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn parse_svg_color_attr(raw: &str) -> Option<Color> {
+    let t = raw.trim();
+    if t.is_empty() || t.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let c = iss_core::parse_arbitrary_color(t)
+        .or_else(|| iss_core::color::parse_color_token(t))
+        .or_else(|| match t.to_ascii_lowercase().as_str() {
+            "red" => Some(iss_core::IssColor::rgba(255, 0, 0, 255)),
+            "green" => Some(iss_core::IssColor::rgba(0, 128, 0, 255)),
+            "blue" => Some(iss_core::IssColor::rgba(0, 0, 255, 255)),
+            "yellow" => Some(iss_core::IssColor::rgba(255, 255, 0, 255)),
+            "cyan" => Some(iss_core::IssColor::rgba(0, 255, 255, 255)),
+            "magenta" => Some(iss_core::IssColor::rgba(255, 0, 255, 255)),
+            "orange" => Some(iss_core::IssColor::rgba(255, 165, 0, 255)),
+            "purple" => Some(iss_core::IssColor::rgba(128, 0, 128, 255)),
+            "gray" | "grey" => Some(iss_core::IssColor::rgba(128, 128, 128, 255)),
+            "currentcolor" => Some(iss_core::IssColor::BLACK),
+            _ => None,
+        })?;
+    Some(Color::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0))
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn parse_svg_points(raw: &str) -> Vec<(f32, f32)> {
+    let nums: Vec<f32> = raw
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f32>().ok().filter(|v| v.is_finite()))
+        .collect();
+    nums.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+}
+
+/// Pure-safe-Rust SVG XML rasterizer for inline `data:image/svg+xml,...` and local `.svg`
+/// background/mask assets (works identically on `wgpu`-only, `tiny-skia`-only, and `wasm32`).
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+pub(crate) fn rasterize_svg_xml_rgba(xml: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let svg_start = xml.find("<svg").or_else(|| xml.find("<SVG"))?;
+    let svg_tag_end = svg_start + xml[svg_start..].find('>')?;
+    let svg_tag = &xml[svg_start..=svg_tag_end];
+
+    let view_box = parse_xml_attr(svg_tag, "viewBox").and_then(|vb| {
+        let nums: Vec<f32> = vb
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f32>().ok().filter(|v| v.is_finite()))
+            .collect();
+        (nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0)
+            .then_some((nums[0], nums[1], nums[2], nums[3]))
+    });
+    let w_attr = parse_svg_num_attr(svg_tag, "width");
+    let h_attr = parse_svg_num_attr(svg_tag, "height");
+    let (vx, vy, vw, vh) = match (view_box, w_attr, h_attr) {
+        (Some(vb), _, _) => vb,
+        (None, Some(w), Some(h)) if w > 0.0 && h > 0.0 => (0.0, 0.0, w, h),
+        (None, Some(w), None) if w > 0.0 => (0.0, 0.0, w, w),
+        (None, None, Some(h)) if h > 0.0 => (0.0, 0.0, h, h),
+        _ => (0.0, 0.0, 64.0, 64.0),
+    };
+    let out_w = (w_attr.unwrap_or(vw).round() as u32).clamp(1, MAX_RASTER_DIM);
+    let out_h = (h_attr.unwrap_or(vh).round() as u32).clamp(1, MAX_RASTER_DIM);
+    let root_fill = parse_xml_attr(svg_tag, "fill")
+        .map(parse_svg_color_attr)
+        .unwrap_or(Some(Color::BLACK));
+    let root_stroke = parse_xml_attr(svg_tag, "stroke").and_then(parse_svg_color_attr);
+    let root_sw = parse_svg_num_attr(svg_tag, "stroke-width").unwrap_or(1.0);
+
+    let pixel_count = (out_w as usize).checked_mul(out_h as usize)?;
+    let mut accum = vec![[0.0f32; 4]; pixel_count];
+
+    let mut cursor = svg_tag_end + 1;
+    while let Some(rel_lt) = xml[cursor..].find('<') {
+        let tag_start = cursor + rel_lt;
+        let Some(rel_gt) = xml[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end = tag_start + rel_gt;
+        let tag = &xml[tag_start..=tag_end];
+        cursor = tag_end + 1;
+
+        let inner = tag.trim_start_matches('<').trim_end_matches('>').trim();
+        if inner.starts_with('/') || inner.starts_with('!') || inner.starts_with('?') {
+            continue;
+        }
+        let name = inner
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        let mut scene = SvgScene::with_view_box(vx, vy, vw, vh);
+        let added = match name.as_str() {
+            "rect" => {
+                let x = parse_svg_num_attr(tag, "x").unwrap_or(0.0);
+                let y = parse_svg_num_attr(tag, "y").unwrap_or(0.0);
+                let w = parse_svg_num_attr(tag, "width").unwrap_or(vw);
+                let h = parse_svg_num_attr(tag, "height").unwrap_or(vh);
+                let rx = parse_svg_num_attr(tag, "rx").unwrap_or(0.0);
+                let ry = parse_svg_num_attr(tag, "ry").unwrap_or(rx);
+                scene = scene.rounded_rect(x, y, w, h, rx, ry);
+                true
+            }
+            "circle" => {
+                let cx = parse_svg_num_attr(tag, "cx").unwrap_or(0.0);
+                let cy = parse_svg_num_attr(tag, "cy").unwrap_or(0.0);
+                let r = parse_svg_num_attr(tag, "r").unwrap_or(0.0);
+                scene = scene.circle(cx, cy, r);
+                r > 0.0
+            }
+            "ellipse" => {
+                let cx = parse_svg_num_attr(tag, "cx").unwrap_or(0.0);
+                let cy = parse_svg_num_attr(tag, "cy").unwrap_or(0.0);
+                let rx = parse_svg_num_attr(tag, "rx").unwrap_or(0.0);
+                let ry = parse_svg_num_attr(tag, "ry").unwrap_or(0.0);
+                scene = scene.ellipse(cx, cy, rx, ry);
+                rx > 0.0 && ry > 0.0
+            }
+            "line" => {
+                let x1 = parse_svg_num_attr(tag, "x1").unwrap_or(0.0);
+                let y1 = parse_svg_num_attr(tag, "y1").unwrap_or(0.0);
+                let x2 = parse_svg_num_attr(tag, "x2").unwrap_or(0.0);
+                let y2 = parse_svg_num_attr(tag, "y2").unwrap_or(0.0);
+                scene = scene.line(x1, y1, x2, y2);
+                true
+            }
+            "polygon" => {
+                let pts = parse_xml_attr(tag, "points")
+                    .map(parse_svg_points)
+                    .unwrap_or_default();
+                let ok = pts.len() >= 3;
+                scene = scene.polygon(pts);
+                ok
+            }
+            "polyline" => {
+                let pts = parse_xml_attr(tag, "points")
+                    .map(parse_svg_points)
+                    .unwrap_or_default();
+                let ok = pts.len() >= 2;
+                scene = scene.polyline(pts);
+                ok
+            }
+            "path" => {
+                if let Some(d) = parse_xml_attr(tag, "d") {
+                    scene = scene.path(d);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !added {
+            continue;
+        }
+        if parse_xml_attr(tag, "fill-rule")
+            .is_some_and(|r| r.trim().eq_ignore_ascii_case("evenodd"))
+        {
+            scene = scene.fill_rule(SvgFillRule::EvenOdd);
+        }
+        let op = parse_svg_num_attr(tag, "opacity").unwrap_or(1.0).clamp(0.0, 1.0);
+        let fill_op = parse_svg_num_attr(tag, "fill-opacity")
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let stroke_op = parse_svg_num_attr(tag, "stroke-opacity")
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let fill = parse_xml_attr(tag, "fill")
+            .map(parse_svg_color_attr)
+            .unwrap_or(root_fill)
+            .map(|c| Color {
+                a: c.a * fill_op * op,
+                ..c
+            });
+        let stroke = parse_xml_attr(tag, "stroke")
+            .map(parse_svg_color_attr)
+            .unwrap_or(root_stroke)
+            .map(|c| Color {
+                a: c.a * stroke_op * op,
+                ..c
+            });
+        let sw = parse_svg_num_attr(tag, "stroke-width").unwrap_or(root_sw);
+
+        if let Some(layer_rgba) = rasterize_svg_scene_pure_rgba(&scene, out_w, out_h, fill, stroke, sw) {
+            for (dst, px) in accum.iter_mut().zip(layer_rgba.chunks_exact(4)) {
+                let sa = f32::from(px[3]) / 255.0;
+                if sa <= 1e-6 {
+                    continue;
+                }
+                let src = [
+                    f32::from(px[0]) / 255.0,
+                    f32::from(px[1]) / 255.0,
+                    f32::from(px[2]) / 255.0,
+                    sa,
+                ];
+                blend_premul_over(dst, src, 1.0);
+            }
+        }
+    }
+
+    let mut out = vec![0u8; pixel_count * 4];
+    for (i, &[pr, pg, pb, pa]) in accum.iter().enumerate() {
+        let a = pa.clamp(0.0, 1.0);
+        if a <= 1e-5 {
+            continue;
+        }
+        let inv_a = 1.0 / a;
+        let base = i * 4;
+        out[base] = (pr * inv_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[base + 1] = (pg * inv_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[base + 2] = (pb * inv_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[base + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    Some((out_w, out_h, out))
 }

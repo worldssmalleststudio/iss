@@ -1142,6 +1142,376 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Analytical N-stop, repeating, OKLab/OKLCH/HSL/sRGB gradient shader (`GRADIENT_WGSL`).
+///
+/// Respects both Iced's `max_bind_groups <= 2` and default `wgpu::Features::empty()`:
+/// - `@group(0) @binding(0)`: `GradientUniforms` (496 bytes, `<= 16` inline stops pre-converted via
+///   `PALETTE_WIDE_OKLAB`).
+/// - `@group(0) @binding(1)`: linear sampler (used ONLY for `u_clip_mask`).
+/// - `@group(1) @binding(0)`: `u_stop_table` (`Rgba32Float`, `filterable: false`, read strictly via
+///   `textureLoad` for `> 16` stops; 1x1 dummy otherwise).
+/// - `@group(1) @binding(1)`: `u_clip_mask` (`R8Unorm` anti-aliased clip mask or 1x1 white).
+pub const GRADIENT_WGSL: &str = r#"
+struct GradientUniforms {
+    header: vec4<f32>,         // (kind: 0=Lin|1=Rad|2=Conic, repeating: 0|1, interp_space, stop_count)
+    geom: vec4<f32>,           // Lin: (p0.x, p0.y, p1.x, p1.y); Rad: (cx, cy, rx, ry); Conic: (cx, cy, from_rad, 0)
+    repeat_bounds: vec4<f32>,  // (repeat_start, repeat_span, phys_w, phys_h)
+    border_radius: vec4<f32>,  // (tl, tr, br, bl) in physical px
+    flags: vec4<f32>,          // (target_is_srgb, has_clip_mask, mask_u_max, mask_v_max)
+    tile_a: vec4<f32>,         // (opacity, anchor_x_phys, anchor_y_phys, tile_w_phys)
+    tile_b: vec4<f32>,         // (tile_h_phys, stride_x_phys, stride_y_phys, bg_repeat_mode)
+    stop_colors: array<vec4<f32>, 16>,
+    stop_meta: array<vec4<f32>, 8>,
+}
+
+@group(0) @binding(0)
+var<uniform> params: GradientUniforms;
+@group(0) @binding(1)
+var u_sampler: sampler;
+@group(1) @binding(0)
+var u_stop_table: texture_2d<f32>;
+@group(1) @binding(1)
+var u_clip_mask: texture_2d<f32>;
+
+struct VertexOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOut {
+    var positions = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0,  1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 1.0,  1.0),
+        vec2<f32>( 1.0,  1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 1.0, -1.0),
+    );
+    var uvs = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(1.0, 1.0),
+    );
+    var out: VertexOut;
+    out.pos = vec4<f32>(positions[idx], 0.0, 1.0);
+    out.uv = uvs[idx];
+    return out;
+}
+
+fn srgb_to_lin_ch(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    return select(pow((x + 0.055) / 1.055, 2.4), x / 12.92, x <= 0.04045);
+}
+
+fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(srgb_to_lin_ch(c.r), srgb_to_lin_ch(c.g), srgb_to_lin_ch(c.b));
+}
+
+fn lin_to_srgb_ch(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    return select(1.055 * pow(x, 1.0 / 2.4) - 0.055, 12.92 * x, x <= 0.0031308);
+}
+
+fn oklab_to_srgb(l_in: f32, a_in: f32, b_in: f32) -> vec3<f32> {
+    let l_ = l_in + 0.39633778 * a_in + 0.21580376 * b_in;
+    let m_ = l_in - 0.105561346 * a_in - 0.06385417 * b_in;
+    let s_ = l_in - 0.08948418 * a_in - 1.2914855 * b_in;
+    let l = l_ * l_ * l_;
+    let m = m_ * m_ * m_;
+    let s = s_ * s_ * s_;
+    let lr = 4.0767417 * l - 3.3077116 * m + 0.23096994 * s;
+    let lg = -1.268438 * l + 2.6097574 * m - 0.34131938 * s;
+    let lb = -0.0041960863 * l - 0.7034186 * m + 1.7076147 * s;
+    return vec3<f32>(lin_to_srgb_ch(lr), lin_to_srgb_ch(lg), lin_to_srgb_ch(lb));
+}
+
+fn rem_euclid(x: f32, m: f32) -> f32 {
+    return x - floor(x / m) * m;
+}
+
+fn hsl_to_srgb(h_in: f32, s: f32, l: f32) -> vec3<f32> {
+    let h = rem_euclid(h_in, 360.0);
+    let c = (1.0 - abs(2.0 * l - 1.0)) * s;
+    let hp = h / 60.0;
+    let x = c * (1.0 - abs(rem_euclid(hp, 2.0) - 1.0));
+    let m = l - c * 0.5;
+    var rgb = vec3<f32>(0.0);
+    if (h < 60.0) {
+        rgb = vec3<f32>(c, x, 0.0);
+    } else if (h < 120.0) {
+        rgb = vec3<f32>(x, c, 0.0);
+    } else if (h < 180.0) {
+        rgb = vec3<f32>(0.0, c, x);
+    } else if (h < 240.0) {
+        rgb = vec3<f32>(0.0, x, c);
+    } else if (h < 300.0) {
+        rgb = vec3<f32>(x, 0.0, c);
+    } else {
+        rgb = vec3<f32>(c, 0.0, x);
+    }
+    return clamp(rgb + vec3<f32>(m), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn lerp_hue(h0: f32, h1: f32, t: f32, mode: u32, period: f32) -> f32 {
+    var d = rem_euclid(h1 - h0, period);
+    if (mode == 0u) {
+        if (d > period * 0.5) {
+            d = d - period;
+        }
+    } else if (mode == 1u) {
+        if (d > 0.0 && d < period * 0.5) {
+            d = d - period;
+        } else if (d == 0.0) {
+            d = period;
+        }
+    } else if (mode == 3u) {
+        if (d > 0.0) {
+            d = d - period;
+        }
+    }
+    return rem_euclid(h0 + d * t, period);
+}
+
+fn apply_hint(u: f32, hint_ratio: f32) -> f32 {
+    if (abs(hint_ratio - 0.5) <= 1e-4) {
+        return u;
+    }
+    if (hint_ratio <= 1e-5) {
+        return 1.0;
+    }
+    if (hint_ratio >= 0.99999) {
+        return 0.0;
+    }
+    if (u <= 0.0) {
+        return 0.0;
+    }
+    if (u >= 1.0) {
+        return 1.0;
+    }
+    let exp_v = 0.69314718 / (-log(hint_ratio));
+    return clamp(pow(u, exp_v), 0.0, 1.0);
+}
+
+fn fetch_stop_color(idx: u32, use_table: bool) -> vec4<f32> {
+    if (use_table) {
+        return textureLoad(u_stop_table, vec2<i32>(i32(idx), 0), 0);
+    }
+    return params.stop_colors[idx];
+}
+
+fn fetch_stop_meta(idx: u32, use_table: bool) -> vec2<f32> {
+    if (use_table) {
+        return textureLoad(u_stop_table, vec2<i32>(i32(idx), 1), 0).xy;
+    }
+    let m = params.stop_meta[idx >> 1u];
+    return select(m.xy, m.zw, (idx & 1u) != 0u);
+}
+
+fn interp_stops_to_srgb(c0: vec4<f32>, c1: vec4<f32>, u: f32, space: u32) -> vec4<f32> {
+    let a0 = c0.w;
+    let a1 = c1.w;
+    let a = a0 + (a1 - a0) * u;
+    if (a <= 1e-6) {
+        return vec4<f32>(0.0);
+    }
+    let inv_a = 1.0 / a;
+    if (space == 0u) {
+        let rgb = (c0.xyz * a0 + (c1.xyz * a1 - c0.xyz * a0) * u) * inv_a;
+        return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), a);
+    }
+    if (space == 1u) {
+        let lab = (c0.xyz * a0 + (c1.xyz * a1 - c0.xyz * a0) * u) * inv_a;
+        return vec4<f32>(oklab_to_srgb(lab.x, lab.y, lab.z), a);
+    }
+    if (space >= 2u && space <= 5u) {
+        let l = (c0.x * a0 + (c1.x * a1 - c0.x * a0) * u) * inv_a;
+        let ch = (c0.y * a0 + (c1.y * a1 - c0.y * a0) * u) * inv_a;
+        let mode = space - 2u;
+        var h = 0.0;
+        if (c0.y < 1e-4) {
+            h = c1.z;
+        } else if (c1.y < 1e-4) {
+            h = c0.z;
+        } else {
+            h = lerp_hue(c0.z, c1.z, u, mode, 6.2831853);
+        }
+        return vec4<f32>(oklab_to_srgb(l, ch * cos(h), ch * sin(h)), a);
+    }
+    // space 6..9: HSL
+    let mode = space - 6u;
+    var h = 0.0;
+    if (c0.y < 1e-4) {
+        h = c1.x;
+    } else if (c1.y < 1e-4) {
+        h = c0.x;
+    } else {
+        h = lerp_hue(c0.x, c1.x, u, mode, 360.0);
+    }
+    let s = (c0.y * a0 + (c1.y * a1 - c0.y * a0) * u) * inv_a;
+    let l = (c0.z * a0 + (c1.z * a1 - c0.z * a0) * u) * inv_a;
+    return vec4<f32>(hsl_to_srgb(h, s, l), a);
+}
+
+fn single_stop_to_srgb(c: vec4<f32>, space: u32) -> vec4<f32> {
+    if (space == 0u) {
+        return vec4<f32>(clamp(c.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), c.w);
+    }
+    if (space == 1u) {
+        return vec4<f32>(oklab_to_srgb(c.x, c.y, c.z), c.w);
+    }
+    if (space >= 2u && space <= 5u) {
+        return vec4<f32>(oklab_to_srgb(c.x, c.y * cos(c.z), c.y * sin(c.z)), c.w);
+    }
+    return vec4<f32>(hsl_to_srgb(c.x, c.y, c.z), c.w);
+}
+
+fn rounded_rect_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let r_right = select(radii.z, radii.y, p.y < 0.0);
+    let r_left  = select(radii.w, radii.x, p.y < 0.0);
+    let r = min(select(r_right, r_left, p.x < 0.0), min(half_size.x, half_size.y));
+    let q = abs(p) - half_size + vec2<f32>(r, r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
+}
+
+@fragment
+fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
+    let stop_count = u32(round(params.header.w));
+    if (stop_count == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let phys_size = params.repeat_bounds.zw;
+    let px = input.uv * phys_size;
+
+    let tw = max(params.tile_a.w, 1.0);
+    let th = max(params.tile_b.x, 1.0);
+    let stride_x = max(params.tile_b.y, tw);
+    let stride_y = max(params.tile_b.z, th);
+    let rep_mode = u32(round(params.tile_b.w));
+
+    let rx = px.x - params.tile_a.y;
+    let ry = px.y - params.tile_a.z;
+    var tx = rx;
+    var ty = ry;
+    if (rep_mode == 0u) {
+        tx = rem_euclid(rx, tw);
+        ty = rem_euclid(ry, th);
+    } else if (rep_mode == 1u) {
+        if (rx < 0.0 || rx >= tw || ry < 0.0 || ry >= th) {
+            return vec4<f32>(0.0);
+        }
+    } else if (rep_mode == 2u) {
+        tx = rem_euclid(rx, tw);
+        if (ry < 0.0 || ry >= th) {
+            return vec4<f32>(0.0);
+        }
+    } else if (rep_mode == 3u) {
+        if (rx < 0.0 || rx >= tw) {
+            return vec4<f32>(0.0);
+        }
+        ty = rem_euclid(ry, th);
+    } else {
+        // Space
+        if (stride_x > tw + 0.01) {
+            tx = rem_euclid(rx, stride_x);
+            if (tx >= tw) { return vec4<f32>(0.0); }
+        } else if (rx < 0.0 || rx >= tw) {
+            return vec4<f32>(0.0);
+        }
+        if (stride_y > th + 0.01) {
+            ty = rem_euclid(ry, stride_y);
+            if (ty >= th) { return vec4<f32>(0.0); }
+        } else if (ry < 0.0 || ry >= th) {
+            return vec4<f32>(0.0);
+        }
+    }
+
+    let kind = u32(round(params.header.x));
+    var t_raw = 0.0;
+    if (kind == 0u) {
+        let p0 = params.geom.xy;
+        let v = params.geom.zw - p0;
+        let denom = max(dot(v, v), 1e-6);
+        t_raw = dot(vec2<f32>(tx, ty) - p0, v) / denom;
+    } else if (kind == 1u) {
+        let d = (vec2<f32>(tx, ty) - params.geom.xy) / max(params.geom.zw, vec2<f32>(1e-4));
+        t_raw = length(d);
+    } else {
+        let d = vec2<f32>(tx, ty) - params.geom.xy;
+        let a = select(atan2(d.x, -d.y), 0.0, d.x == 0.0 && d.y == 0.0);
+        t_raw = rem_euclid(a - params.geom.z, 6.2831853) / 6.2831853;
+    }
+
+    var t = t_raw;
+    if (params.header.y >= 0.5 && params.repeat_bounds.y > 1e-6) {
+        t = params.repeat_bounds.x + rem_euclid(t_raw - params.repeat_bounds.x, params.repeat_bounds.y);
+    }
+
+    let space = u32(round(params.header.z));
+    let use_table = stop_count > 16u;
+    let first_m = fetch_stop_meta(0u, use_table);
+    let last_idx = stop_count - 1u;
+    let last_m = fetch_stop_meta(last_idx, use_table);
+
+    var srgb_a = vec4<f32>(0.0);
+    if (t <= first_m.x || stop_count == 1u) {
+        srgb_a = single_stop_to_srgb(fetch_stop_color(0u, use_table), space);
+    } else if (t >= last_m.x) {
+        srgb_a = single_stop_to_srgb(fetch_stop_color(last_idx, use_table), space);
+    } else {
+        var prev_m = first_m;
+        var found = false;
+        for (var i = 0u; i < last_idx; i = i + 1u) {
+            let next_m = fetch_stop_meta(i + 1u, use_table);
+            if (t < next_m.x || (i + 1u == last_idx && t <= next_m.x)) {
+                let span = next_m.x - prev_m.x;
+                if (span <= 1e-6) {
+                    srgb_a = single_stop_to_srgb(fetch_stop_color(i + 1u, use_table), space);
+                } else {
+                    let raw_u = clamp((t - prev_m.x) / span, 0.0, 1.0);
+                    let u = apply_hint(raw_u, prev_m.y);
+                    let c0 = fetch_stop_color(i, use_table);
+                    let c1 = fetch_stop_color(i + 1u, use_table);
+                    srgb_a = interp_stops_to_srgb(c0, c1, u, space);
+                }
+                found = true;
+                break;
+            }
+            prev_m = next_m;
+        }
+        if (!found) {
+            srgb_a = single_stop_to_srgb(fetch_stop_color(last_idx, use_table), space);
+        }
+    }
+
+    var cov = 1.0;
+    let radii = params.border_radius;
+    if (max(max(radii.x, radii.y), max(radii.z, radii.w)) > 0.05) {
+        let half_size = max(phys_size * 0.5, vec2<f32>(0.5, 0.5));
+        let local_p = (input.uv - vec2<f32>(0.5, 0.5)) * phys_size;
+        let dist = rounded_rect_sdf(local_p, half_size, radii);
+        cov = clamp(0.5 - dist, 0.0, 1.0);
+    }
+
+    var mask_a = 1.0;
+    if (params.flags.y >= 0.5) {
+        let mask_dims = vec2<f32>(textureDimensions(u_clip_mask));
+        let mask_half_tex = vec2<f32>(0.5, 0.5) / max(mask_dims, vec2<f32>(1.0, 1.0));
+        let raw_m_uv = vec2<f32>(input.uv.x * params.flags.z, input.uv.y * params.flags.w);
+        let m_uv_hi = max(vec2<f32>(params.flags.z, params.flags.w) - mask_half_tex, mask_half_tex);
+        let m_uv = clamp(raw_m_uv, mask_half_tex, m_uv_hi);
+        mask_a = textureSampleLevel(u_clip_mask, u_sampler, m_uv, 0.0).r;
+    }
+
+    let out_a = clamp(srgb_a.w * params.tile_a.x * cov * mask_a, 0.0, 1.0);
+    let out_rgb = select(srgb_a.xyz, srgb_to_lin(srgb_a.xyz), params.flags.x >= 0.5);
+    return vec4<f32>(out_rgb * out_a, out_a);
+}
+"#;
+
 /// Blit shader mode selector packed into `BlitUniforms::mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlitMode {
@@ -1737,3 +2107,69 @@ const _: () = assert!(MixBlendUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(GaussianBlurUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(ColorFilterUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(TransformUniforms::BYTE_SIZE.is_multiple_of(16));
+
+/// 496-byte 16-byte-aligned uniform payload for [`GRADIENT_WGSL`].
+#[derive(Debug, Clone, Copy)]
+pub struct GradientUniforms;
+
+impl GradientUniforms {
+    pub const BYTE_SIZE: usize = 496;
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn pack_bytes(
+        kind: u32,
+        repeating: bool,
+        interp_code: u32,
+        stop_count: u32,
+        geom: [f32; 4],
+        repeat_start: f32,
+        repeat_span: f32,
+        phys_size: [f32; 2],
+        border_radius: [f32; 4],
+        target_is_srgb: bool,
+        has_clip_mask: bool,
+        mask_uv_max: [f32; 2],
+        opacity: f32,
+        anchor_phys: [f32; 2],
+        tile_size_phys: [f32; 2],
+        stride_phys: [f32; 2],
+        repeat_mode: u32,
+        inline_colors: &[[f32; 4]; 16],
+        inline_meta: &[[f32; 4]; 8],
+    ) -> [u8; Self::BYTE_SIZE] {
+        let mut out = [0u8; Self::BYTE_SIZE];
+        let mut off = 0usize;
+        let mut push_vec4 = |v: [f32; 4]| {
+            for f in v {
+                out[off..off + 4].copy_from_slice(&f.to_le_bytes());
+                off += 4;
+            }
+        };
+        push_vec4([
+            kind as f32,
+            if repeating { 1.0 } else { 0.0 },
+            interp_code as f32,
+            stop_count as f32,
+        ]);
+        push_vec4(geom);
+        push_vec4([repeat_start, repeat_span, phys_size[0], phys_size[1]]);
+        push_vec4(border_radius);
+        push_vec4([
+            if target_is_srgb { 1.0 } else { 0.0 },
+            if has_clip_mask { 1.0 } else { 0.0 },
+            mask_uv_max[0],
+            mask_uv_max[1],
+        ]);
+        push_vec4([opacity, anchor_phys[0], anchor_phys[1], tile_size_phys[0]]);
+        push_vec4([tile_size_phys[1], stride_phys[0], stride_phys[1], repeat_mode as f32]);
+        for &c in inline_colors {
+            push_vec4(c);
+        }
+        for &m in inline_meta {
+            push_vec4(m);
+        }
+        out
+    }
+}
+
+const _: () = assert!(GradientUniforms::BYTE_SIZE.is_multiple_of(16));

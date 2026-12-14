@@ -29,7 +29,7 @@ use iced_wgpu::primitive::Renderer as _;
 use iss_core::ResolvedCorners;
 
 pub use iced_wgpu::wgpu;
-pub use pipeline::{GpuDropShadow, GpuOp, IssGpuPipeline, IssGpuPrimitive};
+pub use pipeline::{GpuOp, IssGpuPipeline, IssGpuPrimitive};
 pub use pool::{
     bucket_dim, bytes_per_pixel, physical_size, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
     DEFAULT_MAX_VRAM_BYTES, TEXTURE_BUCKET_QUANTUM,
@@ -525,5 +525,37 @@ pub fn draw_gpu_filter_chain_region<Renderer: 'static>(
             border_radius,
             mask_r8,
         ),
+    )
+}
+
+/// Enqueues an analytical N-stop, repeating, OKLab/OKLCH/HSL/sRGB gradient pass (`GRADIENT_WGSL`)
+/// directly on `wgpu` with zero full-box CPU rasterization.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_gradient<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    gradient: iss_core::values::ConcreteGradient,
+    border_radius: ResolvedCorners,
+    opacity: f32,
+    anchor_logical: [f32; 2],
+    tile_size_logical: [f32; 2],
+    stride_logical: [f32; 2],
+    repeat_mode: u32,
+    mask_r8: Option<(Arc<[u8]>, u32, u32)>,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::new(GpuOp::AnalyticalGradient {
+            gradient,
+            border_radius,
+            opacity,
+            anchor_logical,
+            tile_size_logical,
+            stride_logical,
+            repeat_mode,
+            mask_r8,
+        }),
     )
 }

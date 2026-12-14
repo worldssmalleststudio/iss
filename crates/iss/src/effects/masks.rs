@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use std::f32::consts::TAU;
-#[cfg(feature = "wgpu")]
 use std::sync::Arc;
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
@@ -15,11 +14,28 @@ use super::shadows::rounded_rect_sdf;
 #[cfg(feature = "wgpu")]
 use super::shadows::{f32_q, fnv1a_u64, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIES};
 
+use iss_core::storage::OwnedStorage;
+use iss_core::values::{parse_css_paint_image_list, PaintImageSpec};
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+use iss_core::values::{
+    resolve_gradient_to_concrete, resolve_image_source, ResolvedGradientKind,
+};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
     BgCoord, BgSize, BgSizeDim, ColdEffects, IssColor, MaskClip, MaskComposite, MaskMode,
     MaskOrigin, MaskRepeat, MaskType, RadialExtent, RadialShape, ResolvedCorners,
 };
+
+/// Parses arbitrary `mask-[...]` / `[mask-image:...]` CSS image lists (`TextStrSlot::MaskImageCustom`)
+/// into typed multi-layer [`PaintImageSpec`] slices preserving ALL N color stops, repeating gradients,
+/// and image assets across both `wgpu` and `tiny-skia`.
+pub(crate) fn parse_custom_mask_specs(
+    style: &iss_core::StyleRef<'_>,
+) -> Option<Arc<[PaintImageSpec<OwnedStorage>]>> {
+    let raw = style.mask_arbitrary_image()?;
+    let layers = parse_css_paint_image_list(raw)?;
+    (!layers.is_empty()).then(|| Arc::from(layers))
+}
 
 // ============================================================================
 // 4. Exact CSS Masking Level 1 Analytical Mask Field (`#111..#119`)
@@ -129,7 +145,8 @@ fn box_inset_rect(
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn eval_mask_field(
-    effects: &ColdEffects,
+    effects_opt: Option<&ColdEffects>,
+    custom_mask_specs: Option<&[PaintImageSpec<OwnedStorage>]>,
     bounds: Rectangle,
     border_widths: [f32; 4],
     border_radius: ResolvedCorners,
@@ -144,7 +161,9 @@ pub(crate) fn eval_mask_field(
     let n = out_w * out_h;
     field.clear();
     field.resize(n, 1.0);
-    if !effects.has_active_mask() {
+    let has_custom = custom_mask_specs.is_some_and(|s| !s.is_empty());
+    let effects = effects_opt.unwrap_or(&ColdEffects::EMPTY);
+    if !has_custom && !effects.has_active_mask() {
         return;
     }
 
@@ -246,6 +265,156 @@ pub(crate) fn eval_mask_field(
         explicit => explicit,
     };
     let comp = effects.mask_composite().unwrap_or(MaskComposite::Intersect);
+
+    // Custom N-stop / multi-layer typed `MaskStack` path (`mask-[...]`, `[mask-image:...]`).
+    if let Some(specs) = custom_mask_specs.filter(|s| !s.is_empty()) {
+        enum ResolvedMaskLayer {
+            Gradient(iss_core::values::ConcreteGradient),
+            Image(crate::backgrounds::CachedUrlImage),
+        }
+        let mut resolved_layers: Vec<ResolvedMaskLayer> = Vec::with_capacity(specs.len());
+        for spec in specs {
+            match spec {
+                PaintImageSpec::Gradient(gs) => {
+                    resolved_layers.push(ResolvedMaskLayer::Gradient(
+                        resolve_gradient_to_concrete(gs, tw, th, IssColor::BLACK),
+                    ));
+                }
+                PaintImageSpec::Image(src) => {
+                    let res = resolve_image_source(src);
+                    if let Some(img) = crate::backgrounds::load_resolved_image_cached(&res) {
+                        resolved_layers.push(ResolvedMaskLayer::Image(img));
+                    }
+                }
+            }
+        }
+        if resolved_layers.is_empty() {
+            return;
+        }
+        let inv_scale = 1.0 / scale.max(1e-4);
+        for py in 0..out_h {
+            let page_y = origin_y + (py as f32 + 0.5) * inv_scale;
+            let row = py * out_w;
+            let ry = page_y - anchor_y;
+            let ty_opt = match repeat {
+                MaskRepeat::Repeat | MaskRepeat::Round | MaskRepeat::RepeatY => {
+                    Some(ry.rem_euclid(th))
+                }
+                MaskRepeat::NoRepeat | MaskRepeat::RepeatX => {
+                    (ry >= 0.0 && ry < th).then_some(ry)
+                }
+                MaskRepeat::Space => {
+                    if gap_y > 0.0 {
+                        let m = ry.rem_euclid(stride_y);
+                        (m < th).then_some(m)
+                    } else {
+                        (ry >= 0.0 && ry < th).then_some(ry)
+                    }
+                }
+            };
+            for px in 0..out_w {
+                let page_x = origin_x + (px as f32 + 0.5) * inv_scale;
+                let clip_cov = if let Some((cr, cr_radii)) = clip_box {
+                    if page_x < cr.x
+                        || page_x > cr.x + cr.width
+                        || page_y < cr.y
+                        || page_y > cr.y + cr.height
+                    {
+                        field[row + px] = 0.0;
+                        continue;
+                    }
+                    if !cr_radii.is_zero() {
+                        let d = rounded_rect_sdf(
+                            page_x - cr.x,
+                            page_y - cr.y,
+                            cr.width,
+                            cr.height,
+                            cr_radii,
+                        );
+                        let cov = (0.5 - d * scale).clamp(0.0, 1.0);
+                        if cov <= 1e-5 {
+                            field[row + px] = 0.0;
+                            continue;
+                        }
+                        cov
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let Some(ty) = ty_opt else {
+                    field[row + px] = 0.0;
+                    continue;
+                };
+                let rx_off = page_x - anchor_x;
+                let tx_opt = match repeat {
+                    MaskRepeat::Repeat | MaskRepeat::Round | MaskRepeat::RepeatX => {
+                        Some(rx_off.rem_euclid(tw))
+                    }
+                    MaskRepeat::NoRepeat | MaskRepeat::RepeatY => {
+                        (rx_off >= 0.0 && rx_off < tw).then_some(rx_off)
+                    }
+                    MaskRepeat::Space => {
+                        if gap_x > 0.0 {
+                            let m = rx_off.rem_euclid(stride_x);
+                            (m < tw).then_some(m)
+                        } else {
+                            (rx_off >= 0.0 && rx_off < tw).then_some(rx_off)
+                        }
+                    }
+                };
+                let Some(tx) = tx_opt else {
+                    field[row + px] = 0.0;
+                    continue;
+                };
+
+                let mut acc = 0.0f32;
+                for rev_i in (0..resolved_layers.len()).rev() {
+                    let rgba = match &resolved_layers[rev_i] {
+                        ResolvedMaskLayer::Gradient(grad) => {
+                            crate::backgrounds::eval_concrete_gradient_at(grad, tx, ty)
+                        }
+                        ResolvedMaskLayer::Image(img) => {
+                            let ix = ((tx / tw) * img.width as f32)
+                                .floor()
+                                .clamp(0.0, (img.width.saturating_sub(1)) as f32)
+                                as usize;
+                            let iy = ((ty / th) * img.height as f32)
+                                .floor()
+                                .clamp(0.0, (img.height.saturating_sub(1)) as f32)
+                                as usize;
+                            let idx = (iy * img.width as usize + ix) * 4;
+                            if idx + 3 < img.rgba.len() {
+                                [
+                                    f32::from(img.rgba[idx]) / 255.0,
+                                    f32::from(img.rgba[idx + 1]) / 255.0,
+                                    f32::from(img.rgba[idx + 2]) / 255.0,
+                                    f32::from(img.rgba[idx + 3]) / 255.0,
+                                ]
+                            } else {
+                                [0.0; 4]
+                            }
+                        }
+                    };
+                    let val = if mode == MaskMode::Luminance {
+                        let a = rgba[3];
+                        (0.2126 * rgba[0] * a + 0.7152 * rgba[1] * a + 0.0722 * rgba[2] * a)
+                            .clamp(0.0, 1.0)
+                    } else {
+                        rgba[3].clamp(0.0, 1.0)
+                    };
+                    if rev_i == resolved_layers.len() - 1 {
+                        acc = val;
+                    } else {
+                        acc = composite_mask(comp, val, acc);
+                    }
+                }
+                field[row + px] = acc * clip_cov;
+            }
+        }
+        return;
+    }
 
     // Build ordered active gradient mask layers (index 0 = topmost, matching `css.rs`).
     enum LayerKind {
@@ -526,7 +695,8 @@ fn hash_bg_coord(h: &mut u64, coord: Option<BgCoord>) {
 #[cfg(feature = "wgpu")]
 #[allow(clippy::too_many_arguments)]
 fn hash_gpu_mask_key(
-    effects: &ColdEffects,
+    effects_opt: Option<&ColdEffects>,
+    custom_mask_specs: Option<&[PaintImageSpec<OwnedStorage>]>,
     bounds: Rectangle,
     border_widths: [f32; 4],
     border_radius: ResolvedCorners,
@@ -537,7 +707,70 @@ fn hash_gpu_mask_key(
     out_h: u32,
     scale: f32,
 ) -> u64 {
+    let effects = effects_opt.unwrap_or(&ColdEffects::EMPTY);
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    if let Some(specs) = custom_mask_specs {
+        fnv1a_u64(&mut h, &[0xA5]);
+        fnv1a_u64(&mut h, &(specs.len() as u64).to_le_bytes());
+        for spec in specs {
+            match spec {
+                PaintImageSpec::Gradient(g) => {
+                    let cg = resolve_gradient_to_concrete(
+                        g,
+                        bounds.width.max(1.0),
+                        bounds.height.max(1.0),
+                        IssColor::BLACK,
+                    );
+                    fnv1a_u64(&mut h, &[1, u8::from(cg.repeating), cg.interp as u8]);
+                    match cg.kind {
+                        ResolvedGradientKind::Linear { p0, p1 } => {
+                            fnv1a_u64(&mut h, &[1]);
+                            for v in [p0[0], p0[1], p1[0], p1[1]] {
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                        }
+                        ResolvedGradientKind::Radial { center, rx, ry } => {
+                            fnv1a_u64(&mut h, &[2]);
+                            for v in [center[0], center[1], rx, ry] {
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                        }
+                        ResolvedGradientKind::Conic {
+                            center,
+                            from_angle_rad,
+                        } => {
+                            fnv1a_u64(&mut h, &[3]);
+                            for v in [center[0], center[1], from_angle_rad] {
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                        }
+                    }
+                    for st in cg.stops.as_slice() {
+                        fnv1a_u64(&mut h, &[st.color.r, st.color.g, st.color.b, st.color.a]);
+                        fnv1a_u64(&mut h, &f32_q(st.t).to_le_bytes());
+                        fnv1a_u64(&mut h, &f32_q(st.hint_ratio).to_le_bytes());
+                    }
+                }
+                PaintImageSpec::Image(src) => {
+                    fnv1a_u64(&mut h, &[2]);
+                    match resolve_image_source(src) {
+                        iss_core::values::ResolvedImageSource::LocalFile { path, format } => {
+                            fnv1a_u64(&mut h, &[1, format as u8]);
+                            fnv1a_u64(&mut h, path.as_str().as_bytes());
+                        }
+                        iss_core::values::ResolvedImageSource::InlineBytes { bytes, format } => {
+                            fnv1a_u64(&mut h, &[2, format as u8]);
+                            fnv1a_u64(&mut h, &bytes);
+                        }
+                        iss_core::values::ResolvedImageSource::InlineSvg { data } => {
+                            fnv1a_u64(&mut h, &[3]);
+                            fnv1a_u64(&mut h, data.as_str().as_bytes());
+                        }
+                    }
+                }
+            }
+        }
+    }
     fnv1a_u64(&mut h, &effects.mask_flags.to_le_bytes());
     fnv1a_u64(&mut h, &[effects.mask_clip().map_or(0, |v| v as u8)]);
     fnv1a_u64(&mut h, &[effects.mask_origin().map_or(0, |v| v as u8)]);
@@ -607,7 +840,8 @@ fn hash_gpu_mask_key(
 #[cfg(feature = "wgpu")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cached_gpu_mask_r8(
-    effects: &ColdEffects,
+    effects: Option<&ColdEffects>,
+    custom_mask_specs: Option<&[PaintImageSpec<OwnedStorage>]>,
     bounds: Rectangle,
     border_widths: [f32; 4],
     border_radius: ResolvedCorners,
@@ -620,6 +854,7 @@ pub(crate) fn cached_gpu_mask_r8(
 ) -> Arc<[u8]> {
     let key = hash_gpu_mask_key(
         effects,
+        custom_mask_specs,
         bounds,
         border_widths,
         border_radius,
@@ -648,6 +883,7 @@ pub(crate) fn cached_gpu_mask_r8(
             let mut sc = sc_cell.borrow_mut();
             eval_mask_field(
                 effects,
+                custom_mask_specs,
                 bounds,
                 border_widths,
                 border_radius,
@@ -679,211 +915,61 @@ pub(crate) fn cached_gpu_mask_r8(
     })
 }
 
-fn split_mask_top_level_commas(raw: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut start = 0usize;
-    for (i, b) in raw.bytes().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(raw[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    let tail = raw[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail);
-    }
-    out
-}
+#[cfg(all(test, any(feature = "tiny-skia", feature = "wgpu")))]
+mod tests {
+    use super::*;
 
-fn parse_mask_stop_color_and_pos(
-    raw: &str,
-) -> (Option<iss_core::IssColor>, Option<(f32, bool)>) {
-    let trimmed = raw.trim();
-    let mut parts: Vec<&str> = Vec::new();
-    let mut depth = 0i32;
-    let mut start: Option<usize> = None;
-    for (i, b) in trimmed.bytes().enumerate() {
-        match b {
-            b'(' => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-                depth += 1;
-            }
-            b')' => depth = depth.saturating_sub(1),
-            b' ' | b'\t' if depth == 0 => {
-                if let Some(st) = start.take() {
-                    parts.push(&trimmed[st..i]);
-                }
-            }
-            _ => {
-                if start.is_none() {
-                    start = Some(i);
-                }
-            }
-        }
+    #[test]
+    fn four_stop_scroll_fade_mask_preserves_middle_stops() {
+        let style = iss_core::parse_classes(
+            "mask-[linear-gradient(transparent,black_10%,black_90%,transparent)]",
+        )
+        .expect("parse mask");
+        let specs = parse_custom_mask_specs(&style.as_style_ref()).expect("mask specs");
+        let bounds = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 20.0,
+            height: 100.0,
+        };
+        let mut field = Vec::new();
+        eval_mask_field(
+            None,
+            Some(&specs),
+            bounds,
+            [0.0; 4],
+            ResolvedCorners::ZERO,
+            Padding::ZERO,
+            0.0,
+            0.0,
+            20,
+            100,
+            1.0,
+            &mut field,
+        );
+        // Top edge (y=0.5 -> 0.5%) should be nearly transparent (< 0.1).
+        assert!(field[10] < 0.1, "top edge should fade out, got {}", field[10]);
+        // Middle band (y=25 -> 25%, y=50 -> 50%, y=75 -> 75%) must be fully opaque (1.0).
+        assert!(
+            (field[25 * 20 + 10] - 1.0).abs() < 1e-3,
+            "25% must be opaque, got {}",
+            field[25 * 20 + 10]
+        );
+        assert!(
+            (field[50 * 20 + 10] - 1.0).abs() < 1e-3,
+            "50% must be opaque, got {}",
+            field[50 * 20 + 10]
+        );
+        assert!(
+            (field[75 * 20 + 10] - 1.0).abs() < 1e-3,
+            "75% must be opaque, got {}",
+            field[75 * 20 + 10]
+        );
+        // Bottom edge (y=99.5 -> 99.5%) should be nearly transparent (< 0.1).
+        assert!(
+            field[99 * 20 + 10] < 0.1,
+            "bottom edge should fade out, got {}",
+            field[99 * 20 + 10]
+        );
     }
-    if let Some(st) = start {
-        parts.push(&trimmed[st..]);
-    }
-    let mut color = None;
-    let mut pos = None;
-    for p in parts {
-        if let Some(pct_s) = p.strip_suffix('%') {
-            if let Ok(v) = pct_s.trim().parse::<f32>() {
-                if v.is_finite() {
-                    pos = Some((v, false));
-                    continue;
-                }
-            }
-        } else if let Some(px_s) = p.strip_suffix("px") {
-            if let Ok(v) = px_s.trim().parse::<f32>() {
-                if v.is_finite() {
-                    pos = Some((v, true));
-                    continue;
-                }
-            }
-        }
-        if color.is_none() {
-            color = if p.eq_ignore_ascii_case("transparent") {
-                Some(iss_core::IssColor::TRANSPARENT)
-            } else {
-                iss_core::parse_arbitrary_color(p)
-                    .or_else(|| iss_core::color::parse_color_token(p))
-            };
-        }
-    }
-    (color, pos)
-}
-
-fn parse_mask_linear_angle(dir: &str) -> Option<f32> {
-    let t = dir.trim();
-    if let Some(deg_s) = t.strip_suffix("deg") {
-        return deg_s.trim().parse::<f32>().ok().filter(|v| v.is_finite());
-    }
-    match t {
-        "to top" => Some(0.0),
-        "to top right" | "to right top" => Some(45.0),
-        "to right" => Some(90.0),
-        "to bottom right" | "to right bottom" => Some(135.0),
-        "to bottom" => Some(180.0),
-        "to bottom left" | "to left bottom" => Some(225.0),
-        "to left" => Some(270.0),
-        "to top left" | "to left top" => Some(315.0),
-        _ => None,
-    }
-}
-
-/// Hydrates arbitrary `mask-[linear-gradient(...)]` / `mask-[radial-gradient(...)]` /
-/// `mask-[conic-gradient(...)]` strings (`TextStrSlot::MaskImageCustom`) into structured
-/// [`iss_core::ColdEffects`] mask fields executed identically on `wgpu` and `tiny-skia`.
-pub(crate) fn hydrate_arbitrary_mask_image(
-    style: &iss_core::StyleRef<'_>,
-    base: Option<iss_core::ColdEffects>,
-) -> Option<iss_core::ColdEffects> {
-    let Some(raw) = style.mask_arbitrary_image() else {
-        return base;
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return base;
-    }
-    let mut out = base.unwrap_or(iss_core::ColdEffects::EMPTY);
-    let set_stops = |stops: &[&str], layer: usize, eff: &mut iss_core::ColdEffects| {
-        if let Some(first) = stops.first() {
-            let (col, pos) = parse_mask_stop_color_and_pos(first);
-            if let Some(c) = col {
-                eff.mask_from_color = c;
-                eff.mask_stop_color_set |= 1 << 0;
-            }
-            if let Some((v, is_px)) = pos {
-                eff.mask_stop_pos[layer][0] = iss_core::MaskStops::encode_pos(v);
-                if is_px {
-                    eff.mask_stop_units |= 1u16 << (layer * 2);
-                } else {
-                    eff.mask_stop_units &= !(1u16 << (layer * 2));
-                }
-            }
-        }
-        if let Some(last) = stops.last() {
-            let (col, pos) = parse_mask_stop_color_and_pos(last);
-            if let Some(c) = col {
-                eff.mask_to_color = c;
-                eff.mask_stop_color_set |= 1 << 1;
-            }
-            if let Some((v, is_px)) = pos {
-                eff.mask_stop_pos[layer][1] = iss_core::MaskStops::encode_pos(v);
-                if is_px {
-                    eff.mask_stop_units |= 1u16 << (layer * 2 + 1);
-                } else {
-                    eff.mask_stop_units &= !(1u16 << (layer * 2 + 1));
-                }
-            }
-        }
-    };
-
-    if let Some(inner) = trimmed
-        .strip_prefix("linear-gradient(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let args = split_mask_top_level_commas(inner);
-        if args.len() >= 2 {
-            let (angle, stop_slice) = if let Some(a) = parse_mask_linear_angle(args[0]) {
-                (a, &args[1..])
-            } else {
-                (180.0, &args[..])
-            };
-            out.mask_flags =
-                (out.mask_flags & !iss_core::ColdEffects::MASK_NONE) | iss_core::ColdEffects::MASK_LINEAR;
-            out.mask_linear_angle_q = iss_core::ColdEffects::encode_q16(angle);
-            set_stops(stop_slice, 4, &mut out);
-            return Some(out);
-        }
-    } else if let Some(inner) = trimmed
-        .strip_prefix("radial-gradient(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let args = split_mask_top_level_commas(inner);
-        if args.len() >= 2 {
-            let first_is_color = parse_mask_stop_color_and_pos(args[0]).0.is_some();
-            let stop_slice = if first_is_color { &args[..] } else { &args[1..] };
-            if !first_is_color && args[0].contains("circle") {
-                out.set_mask_radial_shape(Some(iss_core::RadialShape::Circle));
-            }
-            out.mask_flags =
-                (out.mask_flags & !iss_core::ColdEffects::MASK_NONE) | iss_core::ColdEffects::MASK_RADIAL;
-            set_stops(stop_slice, 5, &mut out);
-            return Some(out);
-        }
-    } else if let Some(inner) = trimmed
-        .strip_prefix("conic-gradient(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let args = split_mask_top_level_commas(inner);
-        if args.len() >= 2 {
-            let (angle, stop_slice) = if let Some(rest) = args[0].strip_prefix("from ") {
-                let deg = rest
-                    .split_whitespace()
-                    .next()
-                    .and_then(|s| s.strip_suffix("deg"))
-                    .and_then(|n| n.parse::<f32>().ok())
-                    .unwrap_or(0.0);
-                (deg, &args[1..])
-            } else {
-                (0.0, &args[..])
-            };
-            out.mask_flags =
-                (out.mask_flags & !iss_core::ColdEffects::MASK_NONE) | iss_core::ColdEffects::MASK_CONIC;
-            out.mask_conic_angle_q = iss_core::ColdEffects::encode_q16(angle);
-            set_stops(stop_slice, 6, &mut out);
-            return Some(out);
-        }
-    }
-    base
 }

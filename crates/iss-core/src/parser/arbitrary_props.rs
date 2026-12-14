@@ -268,6 +268,14 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             }
             return Ok(true);
         }
+        "mask-image" | "mask" => {
+            if val == "none" {
+                sink.push_op(StyleOp::MaskNone);
+            } else {
+                sink.set_text_str(TextStrSlot::MaskImageCustom, val);
+            }
+            return Ok(true);
+        }
         "border-color" => {
             if push_var_binding_if_var(sink, ThemeVarTarget::BorderColor, 0b1111, val) {
                 return Ok(true);

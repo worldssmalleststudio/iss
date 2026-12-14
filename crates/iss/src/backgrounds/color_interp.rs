@@ -3,6 +3,7 @@
 use std::f32::consts::TAU;
 
 use iced::{Color, Rectangle};
+use iss_core::values::{ConcreteGradient, ResolvedGradientKind};
 use iss_core::{BgImageKind, ColdBackground, GradientDirection, GradientInterp, IssColor};
 
 /// Exact CSS Color 4 OKLab `(L, a, b)` coordinates for all 95 out-of-sRGB-gamut official
@@ -620,6 +621,161 @@ fn interpolate_color(c0: [f32; 4], c1: [f32; 4], t: f32, interp: GradientInterp)
             let l = (hsl0[2] * a0 + (hsl1[2] * a1 - hsl0[2] * a0) * t) * inv_a;
             let rgb = hsl_to_srgb(h, s, l);
             [rgb[0], rgb[1], rgb[2], a]
+        }
+    }
+}
+
+/// Applies a CSS Images 4 color transition midpoint hint ratio in `[0.0, 1.0]` to segment fraction `u`.
+#[inline]
+pub(crate) fn apply_color_hint(u: f32, hint_ratio: f32) -> f32 {
+    if (hint_ratio - 0.5).abs() <= 1e-4 {
+        return u;
+    }
+    if hint_ratio <= 1e-5 {
+        return 1.0;
+    }
+    if hint_ratio >= 1.0 - 1e-5 {
+        return 0.0;
+    }
+    if u <= 0.0 {
+        return 0.0;
+    }
+    if u >= 1.0 {
+        return 1.0;
+    }
+    let exp = std::f32::consts::LN_2 / (-hint_ratio.ln());
+    u.powf(exp).clamp(0.0, 1.0)
+}
+
+/// Evaluates the normalized gradient coordinate `t` at tile-local pixel `(tx, ty)`.
+#[inline]
+pub(crate) fn eval_concrete_gradient_t(grad: &ConcreteGradient, tx: f32, ty: f32) -> f32 {
+    match grad.kind {
+        ResolvedGradientKind::Linear { p0, p1 } => {
+            let vx = p1[0] - p0[0];
+            let vy = p1[1] - p0[1];
+            let denom = (vx * vx + vy * vy).max(1e-6);
+            ((tx - p0[0]) * vx + (ty - p0[1]) * vy) / denom
+        }
+        ResolvedGradientKind::Radial { center, rx, ry } => {
+            let nx = (tx - center[0]) / rx.max(1e-4);
+            let ny = (ty - center[1]) / ry.max(1e-4);
+            (nx * nx + ny * ny).sqrt()
+        }
+        ResolvedGradientKind::Conic {
+            center,
+            from_angle_rad,
+        } => {
+            let dx = tx - center[0];
+            let dy = ty - center[1];
+            let a = if dx == 0.0 && dy == 0.0 {
+                0.0
+            } else {
+                dx.atan2(-dy)
+            };
+            (a - from_angle_rad).rem_euclid(TAU) / TAU
+        }
+    }
+}
+
+/// Evaluates a [`ConcreteGradient`]'s arbitrary N stops (including repeating wrap, hard stops,
+/// and transition midpoint hints) at normalized coordinate `t`.
+pub(crate) fn eval_concrete_gradient_stops(grad: &ConcreteGradient, t_in: f32) -> [f32; 4] {
+    let stops = grad.stops.as_slice();
+    if stops.is_empty() {
+        return [0.0; 4];
+    }
+    let t = if grad.repeating && grad.repeat_span > 1e-6 {
+        grad.repeat_start + (t_in - grad.repeat_start).rem_euclid(grad.repeat_span)
+    } else {
+        t_in
+    };
+    if t <= stops[0].t {
+        return color_to_rgba_f32(stops[0].color);
+    }
+    let last = stops.len() - 1;
+    if t >= stops[last].t {
+        return color_to_rgba_f32(stops[last].color);
+    }
+    for i in 0..last {
+        let p0 = stops[i].t;
+        let p1 = stops[i + 1].t;
+        if t < p1 || (i + 1 == last && t <= p1) {
+            let span = p1 - p0;
+            if span <= 1e-6 {
+                return color_to_rgba_f32(stops[i + 1].color);
+            }
+            let raw_u = ((t - p0) / span).clamp(0.0, 1.0);
+            let u = apply_color_hint(raw_u, stops[i].hint_ratio);
+            return interpolate_color(
+                color_to_rgba_f32(stops[i].color),
+                color_to_rgba_f32(stops[i + 1].color),
+                u,
+                grad.interp,
+            );
+        }
+    }
+    color_to_rgba_f32(stops[last].color)
+}
+
+/// Evaluates a [`ConcreteGradient`] directly at tile-local pixel `(tx, ty)`.
+#[inline]
+pub(crate) fn eval_concrete_gradient_at(grad: &ConcreteGradient, tx: f32, ty: f32) -> [f32; 4] {
+    let t = eval_concrete_gradient_t(grad, tx, ty);
+    eval_concrete_gradient_stops(grad, t)
+}
+
+/// Maps `GradientInterp` to the WGSL `interp_space` opcode used by `GRADIENT_WGSL`.
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn gpu_interp_code(interp: GradientInterp) -> u32 {
+    match interp {
+        GradientInterp::Srgb => 0,
+        GradientInterp::Oklab => 1,
+        GradientInterp::Oklch | GradientInterp::OklchShorter => 2,
+        GradientInterp::OklchLonger => 3,
+        GradientInterp::OklchIncreasing => 4,
+        GradientInterp::OklchDecreasing => 5,
+        GradientInterp::Hsl | GradientInterp::HslShorter => 6,
+        GradientInterp::HslLonger => 7,
+        GradientInterp::HslIncreasing => 8,
+        GradientInterp::HslDecreasing => 9,
+    }
+}
+
+/// Pre-converts a gradient stop color into the exact interpolation coordinate space expected by
+/// `GRADIENT_WGSL`, preserving wide-gamut Tailwind v4 OKLab coordinates via `PALETTE_WIDE_OKLAB`.
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn prepare_gpu_stop_color(c: IssColor, interp: GradientInterp) -> [f32; 4] {
+    let rgba = color_to_rgba_f32(c);
+    let a = rgba[3];
+    match interp {
+        GradientInterp::Srgb => {
+            let s = to_extended_srgb(rgba);
+            [s[0], s[1], s[2], a]
+        }
+        GradientInterp::Oklab => {
+            let lab = to_true_oklab(rgba);
+            [lab[0], lab[1], lab[2], a]
+        }
+        GradientInterp::Oklch
+        | GradientInterp::OklchShorter
+        | GradientInterp::OklchLonger
+        | GradientInterp::OklchIncreasing
+        | GradientInterp::OklchDecreasing => {
+            let lab = to_true_oklab(rgba);
+            let ch = (lab[1] * lab[1] + lab[2] * lab[2]).sqrt();
+            let h = lab[2].atan2(lab[1]).rem_euclid(TAU);
+            [lab[0], ch, h, a]
+        }
+        GradientInterp::Hsl
+        | GradientInterp::HslShorter
+        | GradientInterp::HslLonger
+        | GradientInterp::HslIncreasing
+        | GradientInterp::HslDecreasing => {
+            let hsl = srgb_to_hsl(rgba[0], rgba[1], rgba[2]);
+            [hsl[0], hsl[1], hsl[2], a]
         }
     }
 }

@@ -864,6 +864,7 @@ where
         user_pad,
         opacity,
         effects,
+        None,
         viewport,
         0.0,
         draw_fn,
@@ -882,6 +883,7 @@ pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
     user_pad: Padding,
     opacity: f32,
     effects: Option<&ColdEffects>,
+    custom_mask_specs: Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
     viewport: &Rectangle,
     extra_outer_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
@@ -891,7 +893,8 @@ where
 {
     #[cfg(feature = "wgpu")]
     {
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
+            || custom_mask_specs.is_some_and(|s| !s.is_empty());
         if !has_mask && is_fallback_opacity_forced() {
             return false;
         }
@@ -931,7 +934,8 @@ where
             };
             if has_mask {
                 let mask_r8 = super::masks::cached_gpu_mask_r8(
-                    effects.expect("checked"),
+                    effects,
+                    custom_mask_specs,
                     bounds,
                     border_widths,
                     border_radius,
@@ -972,7 +976,8 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
+            || custom_mask_specs.is_some_and(|s| !s.is_empty());
         if !has_mask && is_fallback_opacity_forced() {
             return false;
         }
@@ -1020,7 +1025,8 @@ where
             } = *sc;
             let mask_slice = if has_mask {
                 eval_mask_field(
-                    effects.expect("checked"),
+                    effects,
+                    custom_mask_specs,
                     bounds,
                     border_widths,
                     border_radius,

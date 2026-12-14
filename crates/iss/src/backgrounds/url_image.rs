@@ -11,6 +11,7 @@ use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::{Color, Rectangle};
 
+use iss_core::values::{decode_base64_bytes, ImageFormat, ResolvedImageSource};
 use iss_core::{BgBlendMode, BgCoord, BgRepeat, BgSize, BgSizeDim, ColdBackground, ResolvedCorners};
 
 use crate::decorators::corners_to_radius;
@@ -60,34 +61,7 @@ pub(crate) fn extract_url_spec(raw: &str) -> Option<&str> {
     (!clean.is_empty()).then_some(clean)
 }
 
-/// Pure-Rust RFC 4648 base64 decoder ignoring ASCII whitespace.
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity((input.len() * 3) / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u32 = 0;
-
-    for &b in input.as_bytes() {
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => break,
-            b' ' | b'\n' | b'\r' | b'\t' => continue,
-            _ => return None,
-        };
-        buf = (buf << 6) | u32::from(val);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xFF) as u8);
-        }
-    }
-    Some(out)
-}
-
-/// Decodes PNG bytes into straight RGBA8 `(width, height, rgba)`.
+/// Decodes PNG bytes (including `ColorType::Indexed` with PLTE/tRNS) into straight RGBA8.
 fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     const MAX_PNG_DIM: u32 = 4096;
     const MAX_PNG_BYTES: usize = 64 * 1024 * 1024;
@@ -149,13 +123,136 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             }
             out
         }
-        png::ColorType::Indexed => return None,
+        png::ColorType::Indexed => {
+            let palette = reader.info().palette.as_deref()?;
+            let trns = reader.info().trns.as_deref();
+            let mut out = Vec::with_capacity(rgba_len);
+            for &idx in slice {
+                let i = usize::from(idx);
+                let p = i.checked_mul(3)?;
+                if p + 2 >= palette.len() {
+                    return None;
+                }
+                let a = trns.and_then(|t| t.get(i).copied()).unwrap_or(255);
+                out.extend_from_slice(&[palette[p], palette[p + 1], palette[p + 2], a]);
+            }
+            out
+        }
     };
 
     if rgba.len() != rgba_len {
         return None;
     }
     Some((info.width, info.height, rgba))
+}
+
+/// Decodes JPEG bytes into straight RGBA8 using pure-Rust `zune-jpeg`.
+fn decode_jpeg_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    const MAX_DIM: usize = 4096;
+    let mut decoder = zune_jpeg::JpegDecoder::new(bytes);
+    decoder.decode_headers().ok()?;
+    let (w, h) = decoder.dimensions()?;
+    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+        return None;
+    }
+    let opts = zune_jpeg::zune_core::options::DecoderOptions::default()
+        .jpeg_set_out_colorspace(zune_jpeg::zune_core::colorspace::ColorSpace::RGBA);
+    decoder.set_options(opts);
+    let rgba = decoder.decode().ok()?;
+    let expected = w.checked_mul(h)?.checked_mul(4)?;
+    if rgba.len() != expected {
+        return None;
+    }
+    Some((w as u32, h as u32, rgba))
+}
+
+/// Decodes WebP bytes into straight RGBA8 using pure-Rust `image-webp`.
+fn decode_webp_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    const MAX_DIM: u32 = 4096;
+    let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+        return None;
+    }
+    let has_alpha = decoder.has_alpha();
+    let channels = if has_alpha { 4usize } else { 3usize };
+    let buf_len = (w as usize).checked_mul(h as usize)?.checked_mul(channels)?;
+    let mut raw = vec![0u8; buf_len];
+    decoder.read_image(&mut raw).ok()?;
+    if has_alpha {
+        Some((w, h, raw))
+    } else {
+        let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+        for px in raw.chunks_exact(3) {
+            rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+        }
+        Some((w, h, rgba))
+    }
+}
+
+/// Decodes an image from raw bytes, sniffing magic headers first (`PNG`, `JPEG`, `WebP`, `SVG`)
+/// and falling back to `hint`.
+pub(crate) fn decode_image_bytes_rgba(
+    bytes: &[u8],
+    hint: Option<ImageFormat>,
+) -> Option<(u32, u32, Vec<u8>)> {
+    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        return decode_png_rgba(bytes);
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return decode_jpeg_rgba(bytes);
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return decode_webp_rgba(bytes);
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        let trimmed = text.trim_start();
+        if trimmed.starts_with("<svg")
+            || trimmed.starts_with("<SVG")
+            || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
+        {
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            return crate::svg::rasterize_svg_xml_rgba(trimmed);
+        }
+    }
+    match hint {
+        Some(ImageFormat::Png) => decode_png_rgba(bytes),
+        Some(ImageFormat::Jpeg) => decode_jpeg_rgba(bytes),
+        Some(ImageFormat::Webp) => decode_webp_rgba(bytes),
+        Some(ImageFormat::Svg) => {
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            {
+                std::str::from_utf8(bytes)
+                    .ok()
+                    .and_then(crate::svg::rasterize_svg_xml_rgba)
+            }
+            #[cfg(not(any(feature = "tiny-skia", feature = "wgpu")))]
+            {
+                None
+            }
+        }
+        None => decode_png_rgba(bytes)
+            .or_else(|| decode_jpeg_rgba(bytes))
+            .or_else(|| decode_webp_rgba(bytes)),
+    }
+}
+
+fn decode_percent_str(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn load_url_image_uncached(spec: &str) -> Option<CachedUrlImage> {
@@ -169,22 +266,53 @@ fn load_url_image_uncached(spec: &str) -> Option<CachedUrlImage> {
         return None;
     }
 
-    let bytes = if let Some(rest) = spec
+    let (bytes, hint) = if let Some(rest) = spec
         .strip_prefix("data:")
         .or_else(|| spec.strip_prefix("DATA:"))
     {
         let (meta, payload) = rest.split_once(',')?;
         let meta_lower = meta.to_ascii_lowercase();
-        if !meta_lower.contains(";base64") {
-            return None;
+        let is_base64 = meta_lower.contains(";base64");
+        if meta_lower.starts_with("image/svg+xml") {
+            let svg_bytes = if is_base64 {
+                decode_base64_bytes(payload)?
+            } else {
+                decode_percent_str(payload)?.into_bytes()
+            };
+            (svg_bytes, Some(ImageFormat::Svg))
+        } else {
+            if !is_base64 {
+                return None;
+            }
+            let fmt = if meta_lower.starts_with("image/png") {
+                Some(ImageFormat::Png)
+            } else if meta_lower.starts_with("image/jpeg") || meta_lower.starts_with("image/jpg") {
+                Some(ImageFormat::Jpeg)
+            } else if meta_lower.starts_with("image/webp") {
+                Some(ImageFormat::Webp)
+            } else {
+                None
+            };
+            (decode_base64_bytes(payload)?, fmt)
         }
-        decode_base64(payload)?
     } else {
         let path = spec.strip_prefix("file://").unwrap_or(spec);
-        std::fs::read(path).ok()?
+        let path_lower = path.to_ascii_lowercase();
+        let fmt = if path_lower.ends_with(".svg") {
+            Some(ImageFormat::Svg)
+        } else if path_lower.ends_with(".jpg") || path_lower.ends_with(".jpeg") {
+            Some(ImageFormat::Jpeg)
+        } else if path_lower.ends_with(".webp") {
+            Some(ImageFormat::Webp)
+        } else if path_lower.ends_with(".png") {
+            Some(ImageFormat::Png)
+        } else {
+            None
+        };
+        (std::fs::read(path).ok()?, fmt)
     };
 
-    let (width, height, rgba) = decode_png_rgba(&bytes)?;
+    let (width, height, rgba) = decode_image_bytes_rgba(&bytes, hint)?;
     URL_IMAGE_DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
     let handle = widget_image::Handle::from_rgba(width, height, rgba.clone());
     Some(CachedUrlImage {
@@ -193,6 +321,70 @@ fn load_url_image_uncached(spec: &str) -> Option<CachedUrlImage> {
         rgba: Arc::from(rgba),
         handle,
     })
+}
+
+/// Loads and caches a typed [`ResolvedImageSource`] (PNG including indexed, JPEG, WebP, SVG).
+pub(crate) fn load_resolved_image_cached(src: &ResolvedImageSource) -> Option<CachedUrlImage> {
+    let cache_key = match src {
+        ResolvedImageSource::LocalFile { path, .. } => format!("file:{}", path.as_str()),
+        ResolvedImageSource::InlineSvg { data } => format!("svg:{}", data.as_str()),
+        ResolvedImageSource::InlineBytes { bytes, format } => {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            crate::effects::fnv1a_u64(&mut h, bytes);
+            format!("bytes:{format:?}:{}:{h:016x}", bytes.len())
+        }
+    };
+    let mutex = URL_IMAGE_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut cache = mutex.lock().ok()?;
+    if let Some(pos) = cache.iter().position(|(k, _)| k == &cache_key) {
+        let last = cache.len() - 1;
+        if pos != last {
+            cache[pos..].rotate_left(1);
+        }
+        return cache[last].1.clone();
+    }
+    drop(cache);
+
+    let decoded = match src {
+        ResolvedImageSource::LocalFile { path, format } => {
+            let bytes = std::fs::read(path.as_str()).ok()?;
+            decode_image_bytes_rgba(&bytes, Some(*format))
+        }
+        ResolvedImageSource::InlineBytes { bytes, format } => {
+            decode_image_bytes_rgba(bytes, Some(*format))
+        }
+        ResolvedImageSource::InlineSvg { data } => {
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            {
+                crate::svg::rasterize_svg_xml_rgba(data.as_str())
+            }
+            #[cfg(not(any(feature = "tiny-skia", feature = "wgpu")))]
+            {
+                let _ = data;
+                None
+            }
+        }
+    }
+    .map(|(width, height, rgba)| {
+        URL_IMAGE_DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
+        let handle = widget_image::Handle::from_rgba(width, height, rgba.clone());
+        CachedUrlImage {
+            width,
+            height,
+            rgba: Arc::from(rgba),
+            handle,
+        }
+    });
+
+    let mut cache = mutex.lock().ok()?;
+    if let Some(pos) = cache.iter().position(|(k, _)| k == &cache_key) {
+        return cache[pos].1.clone();
+    }
+    if cache.len() >= MAX_URL_IMAGE_CACHE_ENTRIES {
+        cache.remove(0);
+    }
+    cache.push((cache_key, decoded.clone()));
+    decoded
 }
 
 /// Returns a bounded LRU-cached handle with CSS `background-blend-mode` applied between
@@ -343,6 +535,32 @@ where
     let Some(img) = load_url_image_cached(raw_bg_image) else {
         return false;
     };
+    draw_cached_image_layer(
+        renderer,
+        &img,
+        cold_bg,
+        clip_rect,
+        clip_radii,
+        origin_rect,
+        blend_base,
+        opacity,
+    );
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_cached_image_layer<Renderer>(
+    renderer: &mut Renderer,
+    img: &CachedUrlImage,
+    cold_bg: Option<&ColdBackground>,
+    clip_rect: Rectangle,
+    clip_radii: ResolvedCorners,
+    origin_rect: Rectangle,
+    blend_base: Option<(Color, BgBlendMode)>,
+    opacity: f32,
+) where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+{
     let draw_handle = match blend_base {
         Some((bc, bm)) if bm != BgBlendMode::Normal && bc.a > 0.0 => {
             blended_url_image_handle(&img, bc, bm)
@@ -533,5 +751,36 @@ where
             }
         }
     }
-    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_indexed_png_with_palette_and_trns() {
+        let mut buf = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut buf, 2, 1);
+            enc.set_color(png::ColorType::Indexed);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_palette(vec![255, 0, 0, 0, 255, 0]);
+            enc.set_trns(vec![255, 128]);
+            let mut writer = enc.write_header().expect("png header");
+            writer.write_image_data(&[0, 1]).expect("png data");
+        }
+        let (w, h, rgba) = decode_image_bytes_rgba(&buf, Some(ImageFormat::Png))
+            .expect("indexed png must decode");
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(rgba, vec![255, 0, 0, 255, 0, 255, 0, 128]);
+    }
+
+    #[test]
+    fn decodes_inline_svg_data_uri() {
+        let svg = r##"<svg width="4" height="4" viewBox="0 0 4 4"><rect x="0" y="0" width="4" height="4" fill="#ff0000"/></svg>"##;
+        let (w, h, rgba) = decode_image_bytes_rgba(svg.as_bytes(), Some(ImageFormat::Svg))
+            .expect("inline svg must decode");
+        assert_eq!((w, h), (4, 4));
+        assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+    }
 }

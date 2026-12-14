@@ -29,6 +29,8 @@ use crate::{to_iced_color, wrap_in_styled_container, IntoIss};
 use raster::rasterize_svg_scene_cached;
 #[cfg(feature = "wgpu")]
 use raster::rasterize_svg_scene_pure;
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+pub(crate) use raster::rasterize_svg_xml_rgba;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SvgLineCap {

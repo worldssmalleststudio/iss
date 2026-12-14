@@ -21,9 +21,10 @@ use super::pool::{
     DEFAULT_MAX_IDLE_FRAMES,
 };
 use super::shaders::{
-    BlitUniforms, ColorFilterUniforms, GaussianBlurUniforms, MaskCompositeUniforms,
-    MixBlendUniforms, TransformWarpUniforms, BLIT_SDF_WGSL, COLOR_FILTER_WGSL, GAUSSIAN_BLUR_WGSL,
-    MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
+    BlitUniforms, ColorFilterUniforms, GaussianBlurUniforms, GradientUniforms,
+    MaskCompositeUniforms, MixBlendUniforms, TransformWarpUniforms, BLIT_SDF_WGSL,
+    COLOR_FILTER_WGSL, GAUSSIAN_BLUR_WGSL, GRADIENT_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL,
+    TRANSFORM_WARP_WGSL,
 };
 use super::subtree::{
     current_active_gpu_context, get_or_register_live_gpu_device, readback_gpu_texture_rgba,
@@ -55,6 +56,7 @@ enum PreparedKind {
     MixBlend { dual_bg_idx: usize },
     GaussianBlurV,
     ColorFilter { dual_bg_idx: usize },
+    AnalyticalGradient { dual_bg_idx: Option<usize> },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -250,16 +252,22 @@ pub struct IssGpuPipeline {
     color_filter_pipeline: wgpu::RenderPipeline,
     color_filter_unorm_pipeline: wgpu::RenderPipeline,
     color_filter_unorm_over_pipeline: wgpu::RenderPipeline,
+    gradient_pipeline: wgpu::RenderPipeline,
     params_layout: wgpu::BindGroupLayout,
     warp_params_layout: wgpu::BindGroupLayout,
     color_filter_params_layout: wgpu::BindGroupLayout,
+    gradient_params_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     dual_texture_layout: wgpu::BindGroupLayout,
+    gradient_textures_layout: wgpu::BindGroupLayout,
     linear_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
     _fallback_white_tex: wgpu::Texture,
     fallback_white_view: wgpu::TextureView,
     fallback_white_bg: wgpu::BindGroup,
+    _fallback_stop_table_tex: wgpu::Texture,
+    fallback_stop_table_view: wgpu::TextureView,
+    fallback_gradient_bg: wgpu::BindGroup,
     pool: GpuTexturePool,
     uniform_pool: Vec<UniformSlot>,
     uniform_cursor: usize,
@@ -267,6 +275,9 @@ pub struct IssGpuPipeline {
     warp_uniform_cursor: usize,
     color_filter_uniform_pool: Vec<LinearUniformSlot>,
     color_filter_uniform_cursor: usize,
+    gradient_uniform_pool: Vec<LinearUniformSlot>,
+    gradient_uniform_cursor: usize,
+    gradient_stop_textures: Vec<wgpu::Texture>,
     dual_bind_groups: Vec<wgpu::BindGroup>,
     direct_bind_groups: Vec<wgpu::BindGroup>,
     direct_views: Vec<wgpu::TextureView>,
@@ -425,6 +436,36 @@ impl IssGpuPipeline {
                 ],
             });
             self.color_filter_uniform_pool
+                .push(LinearUniformSlot { buffer, bg_linear });
+        }
+        idx
+    }
+
+    fn acquire_gradient_uniform_slot(&mut self, device: &wgpu::Device) -> usize {
+        let idx = self.gradient_uniform_cursor;
+        self.gradient_uniform_cursor += 1;
+        if idx >= self.gradient_uniform_pool.len() {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("iss::gpu gradient uniform buffer"),
+                size: GradientUniforms::BYTE_SIZE as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bg_linear = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("iss::gpu gradient params bind group"),
+                layout: &self.gradient_params_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                    },
+                ],
+            });
+            self.gradient_uniform_pool
                 .push(LinearUniformSlot { buffer, bg_linear });
         }
         idx
@@ -1281,6 +1322,59 @@ impl primitive::Pipeline for IssGpuPipeline {
                 ],
             });
 
+        let gradient_params_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("iss::gpu gradient params bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                GradientUniforms::BYTE_SIZE as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        // Group 1 (gradient): Non-filterable Rgba32Float stop table (`textureLoad`) + filterable R8 clip mask
+        let gradient_textures_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("iss::gpu gradient textures bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("iss::gpu blit pipeline layout"),
             bind_group_layouts: &[&params_layout, &texture_layout],
@@ -1303,6 +1397,13 @@ impl primitive::Pipeline for IssGpuPipeline {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("iss::gpu color filter pipeline layout"),
                 bind_group_layouts: &[&color_filter_params_layout, &dual_texture_layout],
+                push_constant_ranges: &[],
+            });
+
+        let gradient_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("iss::gpu gradient pipeline layout"),
+                bind_group_layouts: &[&gradient_params_layout, &gradient_textures_layout],
                 push_constant_ranges: &[],
             });
 
@@ -1334,6 +1435,11 @@ impl primitive::Pipeline for IssGpuPipeline {
         let color_filter_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("iss::gpu color_filter wgsl"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(COLOR_FILTER_WGSL)),
+        });
+
+        let gradient_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("iss::gpu gradient wgsl"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(GRADIENT_WGSL)),
         });
 
         let straight_blend = wgpu::BlendState {
@@ -1448,6 +1554,15 @@ impl primitive::Pipeline for IssGpuPipeline {
             "iss::gpu color filter premul-srgb over pipeline",
         );
 
+        let gradient_pipeline = Self::create_blit_pipeline(
+            device,
+            &gradient_pipeline_layout,
+            &gradient_shader,
+            format,
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            "iss::gpu analytical gradient pipeline",
+        );
+
         // 1x1 opaque white fallback texture so solid-SDF passes reuse the exact 2-group layout.
         let fallback_white_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("iss::gpu 1x1 white fallback texture"),
@@ -1493,6 +1608,38 @@ impl primitive::Pipeline for IssGpuPipeline {
             }],
         });
 
+        // 1x1 Rgba32Float dummy stop table so <=16-stop gradients allocate 0 GPU textures per frame.
+        let fallback_stop_table_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("iss::gpu 1x1 rgba32float dummy stop table"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let fallback_stop_table_view =
+            fallback_stop_table_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let fallback_gradient_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("iss::gpu fallback gradient textures bind group"),
+            layout: &gradient_textures_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&fallback_stop_table_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&fallback_white_view),
+                },
+            ],
+        });
+
         Self {
             ctx,
             device_epoch,
@@ -1508,16 +1655,22 @@ impl primitive::Pipeline for IssGpuPipeline {
             color_filter_pipeline,
             color_filter_unorm_pipeline,
             color_filter_unorm_over_pipeline,
+            gradient_pipeline,
             params_layout,
             warp_params_layout,
             color_filter_params_layout,
+            gradient_params_layout,
             texture_layout,
             dual_texture_layout,
+            gradient_textures_layout,
             linear_sampler,
             nearest_sampler,
             _fallback_white_tex: fallback_white_tex,
             fallback_white_view,
             fallback_white_bg,
+            _fallback_stop_table_tex: fallback_stop_table_tex,
+            fallback_stop_table_view,
+            fallback_gradient_bg,
             pool: GpuTexturePool::default(),
             uniform_pool: Vec::new(),
             uniform_cursor: 0,
@@ -1525,6 +1678,9 @@ impl primitive::Pipeline for IssGpuPipeline {
             warp_uniform_cursor: 0,
             color_filter_uniform_pool: Vec::new(),
             color_filter_uniform_cursor: 0,
+            gradient_uniform_pool: Vec::new(),
+            gradient_uniform_cursor: 0,
+            gradient_stop_textures: Vec::new(),
             dual_bind_groups: Vec::new(),
             direct_bind_groups: Vec::new(),
             direct_views: Vec::new(),
@@ -1604,6 +1760,8 @@ impl primitive::Pipeline for IssGpuPipeline {
         self.uniform_cursor = 0;
         self.warp_uniform_cursor = 0;
         self.color_filter_uniform_cursor = 0;
+        self.gradient_uniform_cursor = 0;
+        self.gradient_stop_textures.clear();
         self.pool.end_frame();
     }
 }
@@ -1747,6 +1905,19 @@ pub enum GpuOp {
         mask_r8: Option<Arc<[u8]>>,
         clip_sdf_kind: u8,
         clip_sdf_params: [f32; 4],
+    },
+    /// GPU-native analytical N-stop, repeating, OKLab/OKLCH/HSL/sRGB gradient pass (`GRADIENT_WGSL`).
+    /// Uses `<= 16` inline stops in uniforms, and a non-filterable `Rgba32Float` `textureLoad`
+    /// table at `@group(1) @binding(0)` when `stops.len() > 16` (`wgpu::Features::empty()`).
+    AnalyticalGradient {
+        gradient: iss_core::values::ConcreteGradient,
+        border_radius: ResolvedCorners,
+        opacity: f32,
+        anchor_logical: [f32; 2],
+        tile_size_logical: [f32; 2],
+        stride_logical: [f32; 2],
+        repeat_mode: u32,
+        mask_r8: Option<(Arc<[u8]>, u32, u32)>,
     },
 }
 
@@ -4590,6 +4761,191 @@ impl primitive::Primitive for IssGpuPrimitive {
                     },
                 );
             }
+            GpuOp::AnalyticalGradient {
+                gradient,
+                border_radius,
+                opacity,
+                anchor_logical,
+                tile_size_logical,
+                stride_logical,
+                repeat_mode,
+                mask_r8,
+            } => {
+                let stops = gradient.stops.as_slice();
+                if stops.is_empty() {
+                    return;
+                }
+                let sf = viewport.scale_factor();
+                let (phys_w, phys_h) = physical_size(bounds.width, bounds.height, sf);
+                let (kind_code, geom_phys) = match gradient.kind {
+                    iss_core::values::ResolvedGradientKind::Linear { p0, p1 } => {
+                        (0u32, [p0[0] * sf, p0[1] * sf, p1[0] * sf, p1[1] * sf])
+                    }
+                    iss_core::values::ResolvedGradientKind::Radial { center, rx, ry } => {
+                        (1u32, [center[0] * sf, center[1] * sf, rx * sf, ry * sf])
+                    }
+                    iss_core::values::ResolvedGradientKind::Conic {
+                        center,
+                        from_angle_rad,
+                    } => (2u32, [center[0] * sf, center[1] * sf, from_angle_rad, 0.0]),
+                };
+                let interp_code = crate::backgrounds::gpu_interp_code(gradient.interp);
+                let stop_count = stops.len().min(1024) as u32;
+
+                let mut inline_colors = [[0.0f32; 4]; 16];
+                let mut inline_meta = [[0.0f32; 4]; 8];
+                if stop_count <= 16 {
+                    for (i, st) in stops.iter().enumerate() {
+                        inline_colors[i] =
+                            crate::backgrounds::prepare_gpu_stop_color(st.color, gradient.interp);
+                        let slot = i >> 1;
+                        if (i & 1) == 0 {
+                            inline_meta[slot][0] = st.t;
+                            inline_meta[slot][1] = st.hint_ratio;
+                        } else {
+                            inline_meta[slot][2] = st.t;
+                            inline_meta[slot][3] = st.hint_ratio;
+                        }
+                    }
+                }
+
+                // Resolve optional R8 clip mask and >16-stop Rgba32Float table.
+                let mask_info = mask_r8
+                    .as_ref()
+                    .and_then(|(bytes, mw, mh)| pipeline.resolve_mask_r8(device, queue, bytes, *mw, *mh));
+                let has_clip_mask = mask_info.is_some();
+                let mask_uv_max = match mask_info {
+                    Some((_, mbw, mbh)) => [
+                        (phys_w as f32) / (mbw as f32),
+                        (phys_h as f32) / (mbh as f32),
+                    ],
+                    None => [1.0, 1.0],
+                };
+
+                let dual_bg_idx = if stop_count > 16 || has_clip_mask {
+                    let stop_view_opt = if stop_count > 16 {
+                        let tex = device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("iss::gpu gradient stop table rgba32float"),
+                            size: wgpu::Extent3d {
+                                width: stop_count,
+                                height: 2,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba32Float,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST,
+                            view_formats: &[],
+                        });
+                        // Row 0: stop colors (N * 16 bytes), Row 1: (t, hint, 0, 0) (N * 16 bytes).
+                        let row_bytes = (stop_count as usize) * 16;
+                        let mut table_bytes = vec![0u8; row_bytes * 2];
+                        for (i, st) in stops.iter().take(stop_count as usize).enumerate() {
+                            let c = crate::backgrounds::prepare_gpu_stop_color(
+                                st.color,
+                                gradient.interp,
+                            );
+                            let base0 = i * 16;
+                            for (k, v) in c.into_iter().enumerate() {
+                                table_bytes[base0 + k * 4..base0 + k * 4 + 4]
+                                    .copy_from_slice(&v.to_le_bytes());
+                            }
+                            let base1 = row_bytes + i * 16;
+                            for (k, v) in [st.t, st.hint_ratio, 0.0, 0.0].into_iter().enumerate() {
+                                table_bytes[base1 + k * 4..base1 + k * 4 + 4]
+                                    .copy_from_slice(&v.to_le_bytes());
+                            }
+                        }
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture: &tex,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            &table_bytes,
+                            wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(row_bytes as u32),
+                                rows_per_image: Some(2),
+                            },
+                            wgpu::Extent3d {
+                                width: stop_count,
+                                height: 2,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                        pipeline.gradient_stop_textures.push(tex);
+                        Some(view)
+                    } else {
+                        None
+                    };
+                    let stop_view = stop_view_opt
+                        .as_ref()
+                        .unwrap_or(&pipeline.fallback_stop_table_view);
+                    let mask_view = mask_info
+                        .and_then(|(vidx, _, _)| pipeline.direct_views.get(vidx))
+                        .unwrap_or(&pipeline.fallback_white_view);
+                    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("iss::gpu gradient textures bind group"),
+                        layout: &pipeline.gradient_textures_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(stop_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(mask_view),
+                            },
+                        ],
+                    });
+                    let idx = pipeline.dual_bind_groups.len();
+                    pipeline.dual_bind_groups.push(bg);
+                    Some(idx)
+                } else {
+                    None
+                };
+
+                let u_bytes = GradientUniforms::pack_bytes(
+                    kind_code,
+                    gradient.repeating,
+                    interp_code,
+                    stop_count,
+                    geom_phys,
+                    gradient.repeat_start,
+                    gradient.repeat_span,
+                    [phys_w as f32, phys_h as f32],
+                    border_radius.scale(sf).to_array(),
+                    pipeline.format.is_srgb(),
+                    has_clip_mask,
+                    mask_uv_max,
+                    *opacity,
+                    [anchor_logical[0] * sf, anchor_logical[1] * sf],
+                    [tile_size_logical[0] * sf, tile_size_logical[1] * sf],
+                    [stride_logical[0] * sf, stride_logical[1] * sf],
+                    *repeat_mode,
+                    &inline_colors,
+                    &inline_meta,
+                );
+                let uniform_slot = pipeline.acquire_gradient_uniform_slot(device);
+                queue.write_buffer(
+                    &pipeline.gradient_uniform_pool[uniform_slot].buffer,
+                    0,
+                    &u_bytes,
+                );
+                pipeline.prepared.insert(
+                    self.id,
+                    PreparedDraw {
+                        uniform_slot,
+                        texture: PreparedTex::None,
+                        kind: PreparedKind::AnalyticalGradient { dual_bg_idx },
+                    },
+                );
+            }
         }
     }
 
@@ -4684,6 +5040,24 @@ impl primitive::Primitive for IssGpuPrimitive {
                 render_pass.set_pipeline(&pipeline.color_filter_pipeline);
                 render_pass.set_bind_group(0, &u_slot.bg_linear, &[]);
                 render_pass.set_bind_group(1, dual_bg, &[]);
+                render_pass.draw(0..6, 0..1);
+            }
+            PreparedKind::AnalyticalGradient { dual_bg_idx } => {
+                let Some(u_slot) = pipeline.gradient_uniform_pool.get(entry.uniform_slot) else {
+                    return true;
+                };
+                let tex_bg = match dual_bg_idx {
+                    Some(idx) => {
+                        let Some(bg) = pipeline.dual_bind_groups.get(idx) else {
+                            return true;
+                        };
+                        bg
+                    }
+                    None => &pipeline.fallback_gradient_bg,
+                };
+                render_pass.set_pipeline(&pipeline.gradient_pipeline);
+                render_pass.set_bind_group(0, &u_slot.bg_linear, &[]);
+                render_pass.set_bind_group(1, tex_bg, &[]);
                 render_pass.draw(0..6, 0..1);
             }
         }

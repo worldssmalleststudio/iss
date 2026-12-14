@@ -348,10 +348,18 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
                 style.set_bg_position_coords(x, y);
                 return Ok(true);
             }
+            if let Some(img_inner) = inner.strip_prefix("image:") {
+                let decoded = decode_tailwind_arbitrary_str(img_inner);
+                style.set_bg_image_str(&decoded);
+                return Ok(true);
+            }
             if inner.starts_with("url(")
                 || inner.starts_with("linear-gradient(")
                 || inner.starts_with("radial-gradient(")
                 || inner.starts_with("conic-gradient(")
+                || inner.starts_with("repeating-linear-gradient(")
+                || inner.starts_with("repeating-radial-gradient(")
+                || inner.starts_with("repeating-conic-gradient(")
             {
                 let decoded = decode_tailwind_arbitrary_str(inner);
                 style.set_bg_image_str(&decoded);

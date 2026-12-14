@@ -1082,6 +1082,8 @@ pub(crate) struct IssBoxExtras {
     pub(crate) bg_arbitrary_image: Option<String>,
     pub(crate) cursor_custom: Option<String>,
     pub(crate) custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
+    pub(crate) custom_mask_specs:
+        Option<std::sync::Arc<[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>>,
 }
 
 impl IssBoxExtras {
@@ -1091,11 +1093,15 @@ impl IssBoxExtras {
         bg_arbitrary_image: Option<String>,
         cursor_custom: Option<String>,
         custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
+        custom_mask_specs: Option<
+            std::sync::Arc<[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
+        >,
     ) -> Option<Box<Self>> {
         if transform_arbitrary.is_none()
             && bg_arbitrary_image.is_none()
             && cursor_custom.is_none()
             && custom_vars_theme.is_none()
+            && custom_mask_specs.is_none()
         {
             None
         } else {
@@ -1104,6 +1110,7 @@ impl IssBoxExtras {
                 bg_arbitrary_image,
                 cursor_custom,
                 custom_vars_theme,
+                custom_mask_specs,
             }))
         }
     }
@@ -1228,6 +1235,23 @@ impl IssBoxConfig {
         self.extras
             .as_deref()
             .and_then(|e| e.custom_vars_theme.as_ref().map(std::sync::Arc::clone))
+    }
+
+    #[inline]
+    pub(super) fn custom_mask_specs(
+        &self,
+    ) -> Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]> {
+        self.extras
+            .as_deref()
+            .and_then(|e| e.custom_mask_specs.as_deref())
+    }
+
+    #[inline]
+    pub(super) fn has_active_mask(&self) -> bool {
+        self.cold_effects
+            .as_ref()
+            .is_some_and(ColdEffects::has_active_mask)
+            || self.custom_mask_specs().is_some_and(|s| !s.is_empty())
     }
 
     /// Computes dynamic offscreen capture padding around `bounds` for transformed subtrees so

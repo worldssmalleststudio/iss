@@ -1171,6 +1171,7 @@ pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
     user_pad: Padding,
     opacity: f32,
     effects: Option<&ColdEffects>,
+    custom_mask_specs: Option<&[iss_core::values::PaintImageSpec<iss_core::storage::OwnedStorage>]>,
     chain: &iss_core::values::FilterChain,
     viewport: &Rectangle,
     extra_outer_pad: f32,
@@ -1222,10 +1223,12 @@ where
             return false;
         };
 
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
+            || custom_mask_specs.is_some_and(|s| !s.is_empty());
         let mask_r8 = if has_mask {
             Some(crate::effects::cached_gpu_mask_r8(
-                effects.expect("checked"),
+                effects,
+                custom_mask_specs,
                 bounds,
                 border_widths,
                 border_radius,
@@ -1306,7 +1309,8 @@ where
         let cap_w = buf.phys_w;
         let cap_h = buf.phys_h;
         let scale = buf.scale;
-        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask)
+            || custom_mask_specs.is_some_and(|s| !s.is_empty());
         let passes = iss_core::values::compile_filter_passes(chain.as_slice());
 
         let pre_cache_key = if max_blur >= 0.15 && !has_mask && max_ds_pad <= 0.0 {
@@ -1375,7 +1379,8 @@ where
 
                 let mask_slice = if has_mask {
                     crate::effects::eval_mask_field(
-                        effects.expect("checked"),
+                        effects,
+                        custom_mask_specs,
                         bounds,
                         border_widths,
                         border_radius,

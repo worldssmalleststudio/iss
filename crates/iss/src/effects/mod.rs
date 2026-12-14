@@ -37,7 +37,7 @@ pub use compositor::{current_render_scale, with_fallback_opacity_mode, with_rend
 pub(crate) use masks::cached_gpu_mask_r8;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use masks::eval_mask_field;
-pub(crate) use masks::hydrate_arbitrary_mask_image;
+pub(crate) use masks::parse_custom_mask_specs;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use shadows::gaussian_blur_alpha;
 pub(crate) use shadows::{

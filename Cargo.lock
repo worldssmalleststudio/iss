@@ -1234,10 +1234,12 @@ dependencies = [
  "iced_graphics",
  "iced_tiny_skia",
  "iced_wgpu",
+ "image-webp",
  "iss-core",
  "iss-macros",
  "png",
  "tiny-skia",
+ "zune-jpeg",
 ]
 
 [[package]]

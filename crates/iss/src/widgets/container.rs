@@ -1433,7 +1433,8 @@ pub(crate) fn build_iss_box_config_and_inner(
         (ow, ost, opt_col, ooff)
     });
     let cold_bg = style.cold_bg().copied();
-    let cold_effects = crate::effects::hydrate_arbitrary_mask_image(style, style.cold_effects().copied());
+    let cold_effects = style.cold_effects().copied();
+    let custom_mask_specs = crate::effects::parse_custom_mask_specs(style);
     let cold_filters = style.cold_filters().copied();
     let cold_transforms = style.cold_transforms().copied();
     let transform_arbitrary = style.transform_arbitrary().map(str::to_owned);
@@ -1547,6 +1548,7 @@ pub(crate) fn build_iss_box_config_and_inner(
             style
                 .custom_vars()
                 .map(|s| std::sync::Arc::new(iss_core::IssTheme::from_css_vars(s))),
+            custom_mask_specs,
         ),
         meta: IssItemMeta {
             has_position,

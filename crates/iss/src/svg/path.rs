@@ -434,7 +434,7 @@ pub(super) fn parse_svg_path_verbs(d: &str) -> Vec<PathVerb> {
     verbs
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(super) fn shape_to_verbs(shape: &SvgShape) -> Vec<PathVerb> {
     const K: f32 = 0.552_284_8;
     match shape {

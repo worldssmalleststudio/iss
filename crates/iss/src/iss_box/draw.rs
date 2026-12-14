@@ -923,10 +923,7 @@ where
                 .as_ref()
                 .and_then(ColdEffects::mix_blend_mode)
                 .is_none_or(|m| m == MixBlendMode::Normal)
-            && !cfg
-                .cold_effects
-                .as_ref()
-                .is_some_and(ColdEffects::has_active_mask)
+            && !cfg.has_active_mask()
             && cfg.filter_chain.is_empty()
             && cfg.backdrop_filter_chain.is_empty()
             && tr_opt.is_some_and(|tr| {
@@ -1118,10 +1115,7 @@ where
         }
         let eff_border_radius = cfg.border_radius.resolve(bounds.width, bounds.height);
         let eff_border_widths = cfg.border_widths;
-        let has_mask = cfg
-            .cold_effects
-            .as_ref()
-            .is_some_and(ColdEffects::has_active_mask);
+        let has_mask = cfg.has_active_mask();
         let has_element_filter = !cfg.filter_chain.is_empty();
         let needs_subtree_layer = eff_opacity < 0.999 || has_mask || has_element_filter;
 
@@ -1194,6 +1188,7 @@ where
                 cfg.user_pad,
                 eff_opacity,
                 cfg.cold_effects.as_ref(),
+                cfg.custom_mask_specs(),
                 active_chain,
                 viewport,
                 extra_outer_pad,
@@ -1251,6 +1246,7 @@ where
                 cfg.user_pad,
                 eff_opacity,
                 cfg.cold_effects.as_ref(),
+                cfg.custom_mask_specs(),
                 viewport,
                 extra_outer_pad,
                 |r, vp| {

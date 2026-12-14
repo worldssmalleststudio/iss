@@ -5,8 +5,12 @@ mod color_interp;
 mod raster;
 mod url_image;
 
-pub(crate) use color_interp::{lerp_color_css4, sample_bg_gradient_color};
-pub(crate) use url_image::{load_url_image_cached, CachedUrlImage};
+#[cfg(feature = "wgpu")]
+pub(crate) use color_interp::{gpu_interp_code, prepare_gpu_stop_color};
+pub(crate) use color_interp::{
+    eval_concrete_gradient_at, lerp_color_css4, sample_bg_gradient_color,
+};
+pub(crate) use url_image::{load_resolved_image_cached, load_url_image_cached, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
 use std::cell::RefCell;
@@ -18,6 +22,10 @@ use iced::gradient::Linear;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Gradient, Padding, Radians, Rectangle, Shadow};
 
+use iss_core::values::{
+    parse_css_paint_image_list, resolve_cold_bg_gradient_to_concrete, resolve_gradient_to_concrete,
+    resolve_image_source, ConcreteGradient, PaintImage, PaintImageSpec,
+};
 use iss_core::{
     BgAttachment, BgBlendMode, BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
     ColdBackground, GradientDirection, GradientInterp, IssColor, ResolvedCorners,
@@ -26,7 +34,7 @@ use iss_core::{
 use crate::decorators::corners_to_radius;
 use crate::effects::{f32_q, fnv1a_u64};
 use color_interp::{build_stop_list, has_wide_gamut_stop};
-use raster::rasterize_gradient_rgba;
+use raster::{rasterize_concrete_gradient_rgba, resolve_tile_layout};
 
 const MAX_BG_CACHE_ENTRIES: usize = 64;
 const MAX_BG_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -220,15 +228,25 @@ pub(crate) fn draw_background<Renderer>(
     bg_blend: Option<BgBlendMode>,
     opacity: f32,
 ) where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     let has_shadow = shadow.color.a > 0.0;
     let clip_mode = cold_bg.and_then(|b| b.clip).unwrap_or(BgClip::Border);
     let blend_mode = bg_blend.filter(|&m| m != BgBlendMode::Normal);
+    let parsed_arbitrary_layers = bg_arbitrary_image.and_then(parse_css_paint_image_list);
+    let has_parsed_layers = parsed_arbitrary_layers
+        .as_ref()
+        .is_some_and(|v| !v.is_empty());
     let has_grad = cold_bg.is_some_and(ColdBackground::has_gradient);
     let has_url_img = bg_arbitrary_image.is_some();
-    let url_img_ready = bg_arbitrary_image.is_some_and(|raw| url_image::load_url_image_cached(raw).is_some());
-    let blend_solid_with_grad = blend_mode.is_some() && bg_color.is_some() && has_grad;
+    let url_img_ready = bg_arbitrary_image
+        .is_some_and(|raw| url_image::load_url_image_cached(raw).is_some());
+    let blend_solid_with_grad = blend_mode.is_some()
+        && bg_color.is_some()
+        && (has_grad
+            || parsed_arbitrary_layers
+                .as_ref()
+                .is_some_and(|v| v.iter().any(|l| matches!(l, PaintImageSpec::Gradient(_)))));
     let blend_solid_with_url = blend_mode.is_some() && bg_color.is_some() && url_img_ready;
 
     // Shadow is always cast from the border box regardless of background-clip.
@@ -359,6 +377,83 @@ pub(crate) fn draw_background<Renderer>(
         }
     }
 
+    let cur_iss = IssColor::rgba(
+        (current_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (current_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (current_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (current_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    );
+
+    let origin_off_x = origin_rect.x - clip_rect.x;
+    let origin_off_y = origin_rect.y - clip_rect.y;
+    let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat) = resolve_tile_layout(
+        cold_bg,
+        origin_off_x,
+        origin_off_y,
+        origin_rect.width.max(1.0),
+        origin_rect.height.max(1.0),
+    );
+
+    // Multi-layer typed BackgroundStack (`bg-[radial-gradient(...),linear-gradient(...)]`,
+    // `bg-[repeating-linear-gradient(...)]`, `bg-[url(...)]` PNG/JPEG/WebP/SVG).
+    if has_parsed_layers {
+        if let Some(specs) = parsed_arbitrary_layers {
+            let layers: Vec<PaintImage> = specs
+                .iter()
+                .map(|spec| match spec {
+                    PaintImageSpec::Gradient(gs) => {
+                        PaintImage::Gradient(resolve_gradient_to_concrete(gs, tw, th, cur_iss))
+                    }
+                    PaintImageSpec::Image(src) => PaintImage::Image(resolve_image_source(src)),
+                })
+                .collect();
+
+            // Paint back-to-front per CSS Backgrounds Level 3 (index 0 = topmost).
+            let bottom_idx = layers.len().saturating_sub(1);
+            for (idx, layer) in layers.iter().enumerate().rev() {
+                let layer_blend = if idx == bottom_idx {
+                    bg_color.zip(blend_mode)
+                } else {
+                    None
+                };
+                match layer {
+                    PaintImage::Image(src) => {
+                        if let Some(img) = url_image::load_resolved_image_cached(src) {
+                            url_image::draw_cached_image_layer(
+                                renderer,
+                                &img,
+                                cold_bg,
+                                clip_rect,
+                                clip_radii,
+                                origin_rect,
+                                layer_blend,
+                                opacity,
+                            );
+                        }
+                    }
+                    PaintImage::Gradient(grad) => {
+                        draw_concrete_gradient_layer(
+                            renderer,
+                            grad,
+                            clip_rect,
+                            clip_radii,
+                            tw,
+                            th,
+                            anchor_x,
+                            anchor_y,
+                            stride_x,
+                            stride_y,
+                            repeat,
+                            layer_blend,
+                            opacity,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+    }
+
     if let Some(raw_img) = bg_arbitrary_image {
         let url_blend_base = bg_color.zip(blend_mode);
         if url_image::draw_url_background(
@@ -382,8 +477,19 @@ pub(crate) fn draw_background<Renderer>(
         return;
     }
 
-    // Fast path: cardinal linear gradient filling the exact clip box with no tiling/offset/blending.
-    if !blend_solid_with_grad {
+    let blend_base = if blend_solid_with_grad {
+        Some((bg_color.unwrap(), blend_mode.unwrap()))
+    } else {
+        None
+    };
+
+    // Fast path for cardinal sRGB linear gradient on software/tiny-skia renderer.
+    #[cfg(feature = "wgpu")]
+    let is_wgpu = crate::gpu::is_wgpu_renderer(renderer);
+    #[cfg(not(feature = "wgpu"))]
+    let is_wgpu = false;
+
+    if !is_wgpu && !blend_solid_with_grad {
         if let Some(linear) =
             try_native_cardinal_linear(cb, clip_rect, origin_rect, current_color, opacity)
         {
@@ -404,19 +510,79 @@ pub(crate) fn draw_background<Renderer>(
         }
     }
 
-    let blend_base = if blend_solid_with_grad {
-        Some((bg_color.unwrap(), blend_mode.unwrap()))
-    } else {
-        None
-    };
+    if let Some(grad) = resolve_cold_bg_gradient_to_concrete(cb, tw, th, cur_iss) {
+        draw_concrete_gradient_layer(
+            renderer,
+            &grad,
+            clip_rect,
+            clip_radii,
+            tw,
+            th,
+            anchor_x,
+            anchor_y,
+            stride_x,
+            stride_y,
+            repeat,
+            blend_base,
+            opacity,
+        );
+    }
+}
 
-    // Full analytical rasterized path with bounded thread-local handle cache.
-    let Some(handle) = get_or_rasterize_bg(
-        cb,
+#[allow(clippy::too_many_arguments)]
+fn draw_concrete_gradient_layer<Renderer>(
+    renderer: &mut Renderer,
+    grad: &ConcreteGradient,
+    clip_rect: Rectangle,
+    clip_radii: ResolvedCorners,
+    tw: f32,
+    th: f32,
+    anchor_x: f32,
+    anchor_y: f32,
+    stride_x: f32,
+    stride_y: f32,
+    repeat: BgRepeat,
+    blend_base: Option<(Color, BgBlendMode)>,
+    opacity: f32,
+) where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    #[cfg(feature = "wgpu")]
+    if blend_base.is_none() {
+        let rep_code = match repeat {
+            BgRepeat::Repeat | BgRepeat::Round => 0u32,
+            BgRepeat::NoRepeat => 1,
+            BgRepeat::RepeatX => 2,
+            BgRepeat::RepeatY => 3,
+            BgRepeat::Space => 4,
+        };
+        if crate::gpu::draw_gpu_gradient(
+            renderer,
+            clip_rect,
+            grad.clone(),
+            clip_radii,
+            opacity,
+            [anchor_x, anchor_y],
+            [tw, th],
+            [stride_x, stride_y],
+            rep_code,
+            None,
+        ) {
+            return;
+        }
+    }
+
+    let Some(handle) = get_or_rasterize_concrete_bg(
+        grad,
         clip_rect,
         clip_radii,
-        origin_rect,
-        current_color,
+        tw,
+        th,
+        anchor_x,
+        anchor_y,
+        stride_x,
+        stride_y,
+        repeat,
         blend_base,
         opacity,
     ) else {
@@ -516,12 +682,54 @@ fn try_native_cardinal_linear(
 
 const MAX_RASTER_DIM: u32 = 4096;
 
-fn get_or_rasterize_bg(
-    cb: &ColdBackground,
+fn hash_concrete_gradient(grad: &ConcreteGradient) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    match grad.kind {
+        iss_core::values::ResolvedGradientKind::Linear { p0, p1 } => {
+            fnv1a_u64(&mut h, &[1]);
+            for v in [p0[0], p0[1], p1[0], p1[1]] {
+                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+            }
+        }
+        iss_core::values::ResolvedGradientKind::Radial { center, rx, ry } => {
+            fnv1a_u64(&mut h, &[2]);
+            for v in [center[0], center[1], rx, ry] {
+                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+            }
+        }
+        iss_core::values::ResolvedGradientKind::Conic {
+            center,
+            from_angle_rad,
+        } => {
+            fnv1a_u64(&mut h, &[3]);
+            for v in [center[0], center[1], from_angle_rad] {
+                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+            }
+        }
+    }
+    fnv1a_u64(&mut h, &[u8::from(grad.repeating), grad.interp as u8]);
+    fnv1a_u64(&mut h, &f32_q(grad.repeat_start).to_le_bytes());
+    fnv1a_u64(&mut h, &f32_q(grad.repeat_span).to_le_bytes());
+    for st in grad.stops.as_slice() {
+        fnv1a_u64(&mut h, &[st.color.r, st.color.g, st.color.b, st.color.a]);
+        fnv1a_u64(&mut h, &f32_q(st.t).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(st.hint_ratio).to_le_bytes());
+    }
+    h
+}
+
+#[allow(clippy::too_many_arguments)]
+fn get_or_rasterize_concrete_bg(
+    grad: &ConcreteGradient,
     clip_rect: Rectangle,
     clip_radii: ResolvedCorners,
-    origin_rect: Rectangle,
-    current_color: Color,
+    tw: f32,
+    th: f32,
+    anchor_x: f32,
+    anchor_y: f32,
+    stride_x: f32,
+    stride_y: f32,
+    repeat: BgRepeat,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) -> Option<widget_image::Handle> {
@@ -535,16 +743,11 @@ fn get_or_rasterize_bg(
     let w = clip_rect.width.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
     let h = clip_rect.height.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
     let _ = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-    let origin_off_x = origin_rect.x - clip_rect.x;
-    let origin_off_y = origin_rect.y - clip_rect.y;
 
-    let mut spec_hash = hash_cold_bg(cb);
-    if cb.stop_keywords != 0 {
-        fnv1a_u64(&mut spec_hash, &f32_q(current_color.r).to_le_bytes());
-        fnv1a_u64(&mut spec_hash, &f32_q(current_color.g).to_le_bytes());
-        fnv1a_u64(&mut spec_hash, &f32_q(current_color.b).to_le_bytes());
-        fnv1a_u64(&mut spec_hash, &f32_q(current_color.a).to_le_bytes());
-    }
+    let mut spec_hash = hash_concrete_gradient(grad);
+    fnv1a_u64(&mut spec_hash, &[repeat as u8]);
+    fnv1a_u64(&mut spec_hash, &f32_q(stride_x).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(stride_y).to_le_bytes());
     if let Some((bc, bm)) = blend_base {
         fnv1a_u64(&mut spec_hash, &[1, bm as u8]);
         fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
@@ -563,10 +766,10 @@ fn get_or_rasterize_bg(
             f32_q(clip_radii_arr[2]),
             f32_q(clip_radii_arr[3]),
         ],
-        origin_off_x_bits: f32_q(origin_off_x),
-        origin_off_y_bits: f32_q(origin_off_y),
-        origin_w_bits: f32_q(origin_rect.width),
-        origin_h_bits: f32_q(origin_rect.height),
+        origin_off_x_bits: f32_q(anchor_x),
+        origin_off_y_bits: f32_q(anchor_y),
+        origin_w_bits: f32_q(tw),
+        origin_h_bits: f32_q(th),
         opacity_bits: f32_q(opacity),
         spec_hash,
     };
@@ -576,16 +779,18 @@ fn get_or_rasterize_bg(
         if let Some(handle) = cache.get(key) {
             return Some(handle);
         }
-        let pixels = rasterize_gradient_rgba(
-            cb,
+        let pixels = rasterize_concrete_gradient_rgba(
+            grad,
             w,
             h,
             clip_radii,
-            origin_off_x,
-            origin_off_y,
-            origin_rect.width.max(1.0),
-            origin_rect.height.max(1.0),
-            current_color,
+            tw,
+            th,
+            anchor_x,
+            anchor_y,
+            stride_x,
+            stride_y,
+            repeat,
             blend_base,
             opacity,
         );
