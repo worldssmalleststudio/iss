@@ -1,5 +1,4 @@
 ---
-import '@fontsource-variable/fredoka';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/site.css';
@@ -24,7 +23,7 @@ const site = 'https://iss.worldssmalleststudio.com';
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={`${site}/`} />
-    <meta name="theme-color" content="#FAF6EE" data-theme-color />
+    <meta name="theme-color" content="#F6F9FC" data-theme-color />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
 
@@ -43,10 +42,10 @@ const site = 'https://iss.worldssmalleststudio.com';
 
     <script is:inline>
       // Pick the look before first paint: ?look=<id>, then the saved look, then the docs'
-      // light or dark choice ('starlight-theme'), which maps to Sticker Cream or Roki Midnight.
+      // light or dark choice ('starlight-theme'), which maps to Daylight Glass or Roki Midnight.
       // ?plain=true (or ?minimal=true) swaps the sticker mark for the minimal ink mark.
       (function () {
-        var LOOKS = { cream: ['light', '#FAF6EE'], roki: ['dark', '#14151C'], carbon: ['dark', '#111113'], porcelain: ['light', '#FFFFFF'], paper: ['light', '#F5EFE6'] };
+        var LOOKS = { cream: ['light', '#F6F9FC'], roki: ['dark', '#0B0E16'], carbon: ['dark', '#111113'], porcelain: ['light', '#FFFFFF'], paper: ['light', '#F4F2EC'] };
         var root = document.documentElement;
         var q = new URLSearchParams(location.search);
         var look = q.get('look');
@@ -54,7 +53,6 @@ const site = 'https://iss.worldssmalleststudio.com';
           var docs = localStorage.getItem('starlight-theme');
           if (!LOOKS[look]) {
             look = localStorage.getItem('iss-look');
-            // A light or dark switch made in the docs wins over an older saved look.
             if (LOOKS[look] && (docs === 'light' || docs === 'dark') && LOOKS[look][0] !== docs) look = null;
           }
           if (!LOOKS[look]) look = docs === 'dark' ? 'roki' : 'cream';

@@ -1,195 +1,163 @@
 /*
- * ISS docs chrome, matched to the home page: Sticker Cream in light mode and Roki Midnight
- * in dark, ink edges with a crisp lip over soft layered shadows, Fredoka headings and the pastel
- * trio (sky, peach, butter) from the sticker logo. ThemeProvider.astro applies the saved
- * theme before first paint, and ThemeToggle.astro switches it from the header. Both share
- * the 'starlight-theme' key with the home page.
+ * ISS Starlight Docs Chrome: Kibby & WSS Design System v1.0
+ * Matched 1:1 with the Home page: Daylight Glass light & Roki Midnight smoked dark,
+ * hairline borders, layered low-opacity shadows, Plus Jakarta Sans + Inter, zero cartoon borders.
  */
 
 :root {
-  --sl-font: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --sl-font: 'Inter', 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
   --sl-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
-  --iss-display: 'Fredoka Variable', 'Fredoka', ui-rounded, system-ui, sans-serif;
+  --iss-display: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
 
-  --sl-nav-height: 4.25rem;
-  --sl-sidebar-width: 17.5rem;
+  --sl-nav-height: 4rem;
+  --sl-sidebar-width: 17.25rem;
   --sl-content-width: 64rem;
   --sl-content-pad-x: 2.25rem;
   --sl-line-height: 1.6;
   --sl-line-height-headings: 1.15;
 
-  /* Starlight asides and badges: note and tip in sky, success in cyan, never violet or green. */
+  /* Starlight asides and badges: sky and cyan, zero violet or green. */
   --sl-hue-blue: 205;
   --sl-hue-purple: 205;
-  --sl-hue-green: 190;
+  --sl-hue-green: 192;
 
-  --iss-sky: #7cc4fa;
-  --iss-peach: #f5a3ae;
-  --iss-butter: #f7d37a;
-  --iss-ink-fixed: #1e2028;
-  --iss-bw: 1.5px;
-
-  /* Render stages keep the dark ground the preview images were drawn on. */
-  --iss-stage-bg: #111018;
+  --iss-stage-bg: #111520;
   --iss-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* ---------- Light (default): Sticker Cream ---------- */
+/* ---------- Light (default): Daylight Glass ---------- */
 :root[data-theme='light'],
 [data-theme='light'] ::backdrop {
   color-scheme: light;
-  --sl-color-white: #1e2028;
-  --sl-color-gray-1: #2a2d38;
-  --sl-color-gray-2: #3b3f4c;
-  --sl-color-gray-3: #555a69;
-  --sl-color-gray-4: #9a9da8;
-  --sl-color-gray-5: #e7e1d6;
-  --sl-color-gray-6: #f4eee4;
-  --sl-color-gray-7: #f6f1e7;
-  --sl-color-black: #fffdf9;
+  --sl-color-white: #111622;
+  --sl-color-gray-1: #232b3d;
+  --sl-color-gray-2: #445066;
+  --sl-color-gray-3: #647088;
+  --sl-color-gray-4: #96a1b5;
+  --sl-color-gray-5: rgba(17, 22, 34, 0.09);
+  --sl-color-gray-6: #eef2f7;
+  --sl-color-gray-7: #f6f9fc;
+  --sl-color-black: #ffffff;
 
-  --sl-color-accent-low: #eaf5ff;
-  --sl-color-accent: #1f6fae;
-  --sl-color-accent-high: #0e4775;
+  --sl-color-accent-low: rgba(30, 120, 184, 0.10);
+  --sl-color-accent: #1e78b8;
+  --sl-color-accent-high: #124c78;
 
-  --sl-color-text: #3b3f4c;
-  --sl-color-text-accent: #1f6fae;
-  --sl-color-text-invert: #fffdf9;
-  --sl-color-bg: #faf6ee;
-  --sl-color-bg-nav: rgb(250 246 238 / 0.9);
-  --sl-color-bg-sidebar: #faf6ee;
-  --sl-color-bg-inline-code: #fff8e6;
-  --sl-color-hairline-light: #f1ebe1;
-  --sl-color-hairline: #e7e1d6;
-  --sl-color-hairline-shade: #d6cec0;
-  --sl-color-backdrop-overlay: rgb(250 246 238 / 0.72);
+  --sl-color-text: #3a4559;
+  --sl-color-text-accent: #1e78b8;
+  --sl-color-text-invert: #ffffff;
+  --sl-color-bg: #f6f9fc;
+  --sl-color-bg-nav: rgba(246, 249, 252, 0.80);
+  --sl-color-bg-sidebar: #f6f9fc;
+  --sl-color-bg-inline-code: #edf2f8;
+  --sl-color-hairline-light: rgba(17, 22, 34, 0.06);
+  --sl-color-hairline: rgba(17, 22, 34, 0.09);
+  --sl-color-hairline-shade: rgba(17, 22, 34, 0.14);
+  --sl-color-backdrop-overlay: rgba(246, 249, 252, 0.72);
 
   --iss-surface: #ffffff;
-  --iss-code-bg: #fffdf9;
-  --iss-line: #e7e1d6;
-  --iss-line-hi: #1e2028;
-  --iss-edge: #1e2028;
-  --iss-lip: #1e2028;
-  --iss-ink: #1e2028;
-  --iss-ink-2: #3b3f4c;
-  --iss-muted: #555a69;
-  --iss-head: #fffdf9;
-  --iss-accent-soft: #eaf5ff;
-  --iss-shadow: 0 2px 0 #1e2028, 0 2px 6px rgb(30 32 40 / 0.06), 0 10px 24px rgb(30 32 40 / 0.06);
-  --iss-shadow-hi: 0 3px 0 #1e2028, 0 4px 10px rgb(30 32 40 / 0.07), 0 16px 32px rgb(30 32 40 / 0.08);
-  --iss-current-bg: #7cc4fa;
-  --iss-current-ink: #12446b;
+  --iss-code-bg: #ffffff;
+  --iss-line: rgba(17, 22, 34, 0.09);
+  --iss-line-hi: rgba(17, 22, 34, 0.17);
+  --iss-ink: #111622;
+  --iss-ink-2: #445066;
+  --iss-head: #f8fafd;
+  --iss-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 22px rgba(15, 23, 42, 0.045);
+  --iss-shadow-hi: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 6px rgba(15, 23, 42, 0.05), 0 14px 32px rgba(15, 23, 42, 0.08);
+  --iss-current-bg: rgba(30, 120, 184, 0.11);
+  --iss-current-ink: #124c78;
 }
 
-/* ---------- Dark: Roki Midnight, obsidian with a muted wine accent, never #000 ---------- */
+/* ---------- Dark: Roki Midnight ---------- */
 :root,
 :root[data-theme='dark'],
 [data-theme='dark'] ::backdrop {
   color-scheme: dark;
-  --sl-color-white: #f1ebe7;
-  --sl-color-gray-1: #e6dfdb;
-  --sl-color-gray-2: #d3ccc8;
-  --sl-color-gray-3: #b4ada9;
-  --sl-color-gray-4: #8d8784;
-  --sl-color-gray-5: #34343d;
-  --sl-color-gray-6: #1f2029;
-  --sl-color-black: #14151c;
+  --sl-color-white: #f0f3f9;
+  --sl-color-gray-1: #dce2ee;
+  --sl-color-gray-2: #a8b3c8;
+  --sl-color-gray-3: #7f8ba4;
+  --sl-color-gray-4: #5a657d;
+  --sl-color-gray-5: rgba(226, 234, 248, 0.08);
+  --sl-color-gray-6: #161c2a;
+  --sl-color-gray-7: #0b0e16;
+  --sl-color-black: #0b0e16;
 
-  --sl-color-accent-low: #2a1c23;
-  --sl-color-accent: #8e4a60;
-  --sl-color-accent-high: #f3c6d3;
+  --sl-color-accent-low: rgba(115, 188, 233, 0.13);
+  --sl-color-accent: #73bce9;
+  --sl-color-accent-high: #c2e4fa;
 
-  --sl-color-text: #d3ccc8;
-  --sl-color-text-accent: #e7a9bb;
-  --sl-color-text-invert: #14151c;
-  --sl-color-bg: #14151c;
-  --sl-color-bg-nav: rgb(20 21 28 / 0.88);
-  --sl-color-bg-sidebar: #14151c;
-  --sl-color-bg-inline-code: #24252f;
-  --sl-color-hairline-light: rgb(255 255 255 / 0.05);
-  --sl-color-hairline: rgb(255 255 255 / 0.08);
-  --sl-color-hairline-shade: rgb(255 255 255 / 0.12);
-  --sl-color-backdrop-overlay: rgb(20 21 28 / 0.74);
+  --sl-color-text: #c2cbe0;
+  --sl-color-text-accent: #73bce9;
+  --sl-color-text-invert: #0b0e16;
+  --sl-color-bg: #0b0e16;
+  --sl-color-bg-nav: rgba(11, 14, 22, 0.80);
+  --sl-color-bg-sidebar: #0b0e16;
+  --sl-color-bg-inline-code: #171d2c;
+  --sl-color-hairline-light: rgba(226, 234, 248, 0.05);
+  --sl-color-hairline: rgba(226, 234, 248, 0.08);
+  --sl-color-hairline-shade: rgba(226, 234, 248, 0.13);
+  --sl-color-backdrop-overlay: rgba(11, 14, 22, 0.74);
 
-  --iss-surface: #1f2029;
-  --iss-code-bg: #1a1b23;
-  --iss-line: #34343d;
-  --iss-line-hi: #d9a7b5;
-  --iss-edge: #34343d;
-  --iss-lip: #07070b;
-  --iss-ink: #f1ebe7;
-  --iss-ink-2: #d3ccc8;
-  --iss-muted: #a39c98;
-  --iss-head: #1b1c24;
-  --iss-accent-soft: rgb(142 74 96 / 0.18);
-  --iss-shadow: 0 2px 0 #07070b, 0 4px 10px rgb(5 5 9 / 0.28), 0 14px 30px rgb(5 5 9 / 0.28);
-  --iss-shadow-hi: 0 3px 0 #07070b, 0 6px 14px rgb(5 5 9 / 0.32), 0 20px 40px rgb(5 5 9 / 0.32);
-  --iss-current-bg: #8e4a60;
-  --iss-current-ink: #fff1f5;
-
+  --iss-surface: #131824;
+  --iss-code-bg: #111622;
+  --iss-line: rgba(226, 234, 248, 0.08);
+  --iss-line-hi: rgba(226, 234, 248, 0.15);
+  --iss-ink: #f0f3f9;
+  --iss-ink-2: #a8b3c8;
+  --iss-head: #171d2c;
+  --iss-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 28px rgba(0, 0, 0, 0.32);
+  --iss-shadow-hi: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 16px 38px rgba(0, 0, 0, 0.42);
+  --iss-current-bg: rgba(115, 188, 233, 0.14);
+  --iss-current-ink: #c2e4fa;
 }
 
-/* Dark only: asides and badges at a calmer saturation, so nothing vibrates on the dark ground.
-   (The block above also matches a bare :root, so these must not live there or light mode gets them.) */
 :root[data-theme='dark'],
 [data-theme='dark'] ::backdrop {
-  --sl-color-blue: hsl(205 50% 68%);
-  --sl-color-blue-high: hsl(205 55% 86%);
-  --sl-color-purple: hsl(205 50% 68%);
-  --sl-color-purple-high: hsl(205 55% 86%);
-  --sl-color-green: hsl(190 38% 62%);
-  --sl-color-green-high: hsl(190 45% 86%);
-  --sl-color-orange: hsl(34 68% 64%);
-  --sl-color-orange-high: hsl(34 70% 86%);
-  --sl-color-red: hsl(352 62% 68%);
-  --sl-color-red-high: hsl(352 66% 88%);
+  --sl-color-blue: hsl(205 54% 68%);
+  --sl-color-blue-high: hsl(205 60% 86%);
+  --sl-color-purple: hsl(205 54% 68%);
+  --sl-color-purple-high: hsl(205 60% 86%);
+  --sl-color-green: hsl(192 42% 62%);
+  --sl-color-green-high: hsl(192 48% 86%);
+  --sl-color-orange: hsl(34 66% 64%);
+  --sl-color-orange-high: hsl(34 68% 86%);
+  --sl-color-red: hsl(352 60% 68%);
+  --sl-color-red-high: hsl(352 64% 88%);
 }
 
-/* ---------- Ground ---------- */
 body {
   background: var(--sl-color-bg);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  /* Plus Jakarta Sans sets tight word spaces; open them a touch for body copy. */
-  word-spacing: 0.05em;
-}
-
-code,
-pre,
-kbd,
-.expressive-code,
-.sl-markdown-content h1,
-.sl-markdown-content h2,
-.sl-markdown-content h3,
-h1#_top {
-  word-spacing: normal;
 }
 
 ::selection {
-  background: var(--iss-butter);
-  color: var(--iss-ink-fixed);
+  background: var(--iss-current-bg);
+  color: var(--iss-current-ink);
 }
 
 html:not([data-has-sidebar]) {
   --sl-content-width: 78rem;
 }
 
-/* Top bar and sidebars: porcelain (or slate), separated by a soft rule */
 header.header {
   background: var(--sl-color-bg-nav) !important;
-  backdrop-filter: blur(12px) saturate(120%);
-  -webkit-backdrop-filter: blur(12px) saturate(120%);
-  border-bottom: var(--iss-bw) solid var(--iss-line);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-bottom: 1px solid var(--iss-line);
 }
 
 .sidebar-pane {
   background: var(--sl-color-bg-sidebar) !important;
-  border-inline-end: var(--iss-bw) solid var(--iss-line) !important;
+  border-inline-end: 1px solid var(--iss-line) !important;
 }
 
 .right-sidebar {
-  border-inline-start: var(--iss-bw) solid var(--iss-line) !important;
+  border-inline-start: 1px solid var(--iss-line) !important;
   background: transparent;
 }
 
@@ -198,53 +166,46 @@ header.header {
     --sl-content-margin-inline: auto;
     width: calc(100% - 16.5rem);
   }
-  [data-has-sidebar][data-has-toc] .right-sidebar-container {
+  [data-has-sidebar][data-has-toc] .right-sidebar-container,
+  [data-has-sidebar][data-has-toc] .right-sidebar {
     width: 16.5rem;
     flex-shrink: 0;
   }
-  [data-has-sidebar][data-has-toc] .right-sidebar {
-    width: 16.5rem;
-  }
 }
 
-/* Brand: the sticker logo replaces the title text */
 .site-title {
   gap: 0.6rem !important;
   color: var(--iss-ink) !important;
 }
-
 .site-title img {
   width: auto !important;
-  height: 50px !important;
-  margin-block: -4px -6px;
+  height: 44px !important;
+  margin-block: -2px;
 }
 
-/* Typography: tight headings with more room above than below, so each one leads its own section */
 .sl-markdown-content h1,
 .sl-markdown-content h2,
 .sl-markdown-content h3,
 h1#_top {
   font-family: var(--iss-display);
-  letter-spacing: -0.005em;
-  font-weight: 600;
-  line-height: 1.15;
+  letter-spacing: -0.028em;
+  font-weight: 700;
+  line-height: 1.14;
   color: var(--iss-ink);
 }
 
 .sl-markdown-content :not(h1, h2, h3, h4, h5, h6) + h2:not(:where(.not-content *)) {
-  margin-top: 2.4em;
+  margin-top: 2.5em;
 }
-
 .sl-markdown-content :not(h1, h2, h3, h4, h5, h6) + h3:not(:where(.not-content *)) {
   margin-top: 2em;
 }
-
 .sl-markdown-content :is(h2, h3) + :not(h1, h2, h3, h4, h5, h6, :where(.not-content *)) {
-  margin-top: 0.6rem;
+  margin-top: 0.65rem;
 }
 
 .sl-markdown-content code:not(pre code) {
-  border-radius: 7px;
+  border-radius: 6px;
   padding: 0.12em 0.42em;
   font-size: 0.86em;
   border: 1px solid var(--iss-line);
@@ -253,10 +214,10 @@ h1#_top {
 
 .sl-markdown-content a {
   text-underline-offset: 0.18em;
-  text-decoration-thickness: 1.5px;
+  text-decoration-thickness: 1.25px;
 }
 
-/* Tables: a white card with an ink edge */
+/* Tables: quiet elevated surface with hairline rule */
 .sl-markdown-content table {
   display: table;
   width: 100%;
@@ -264,27 +225,25 @@ h1#_top {
   border-spacing: 0;
   border-radius: 14px;
   overflow: hidden;
-  border: var(--iss-bw) solid var(--iss-edge);
+  border: 1px solid var(--iss-line);
   background: var(--iss-surface);
+  box-shadow: var(--iss-shadow);
 }
-
 .sl-markdown-content thead th {
   background: var(--iss-head);
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--sl-color-gray-3);
-  border-bottom: var(--iss-bw) solid var(--iss-line);
-  padding: 0.7rem 0.9rem;
+  color: var(--sl-color-gray-2);
+  border-bottom: 1px solid var(--iss-line);
+  padding: 0.72rem 0.95rem;
 }
-
 .sl-markdown-content tbody td {
   border-bottom: 1px solid var(--iss-line);
-  padding: 0.62rem 0.9rem;
+  padding: 0.66rem 0.95rem;
   font-size: 0.88rem;
   vertical-align: top;
   font-variant-numeric: tabular-nums;
 }
-
 .sl-markdown-content tbody tr:last-child td {
   border-bottom: none;
 }
@@ -297,47 +256,39 @@ h1#_top {
   }
 }
 
-/* Tabs: sticker pills */
-starlight-tabs .tablist-wrapper {
-  border-bottom: 0;
-}
-
+/* Tabs */
+starlight-tabs .tablist-wrapper,
 starlight-tabs [role='tablist'] {
-  gap: 0.4rem;
   border-bottom: 0 !important;
+  gap: 0.35rem;
 }
-
 starlight-tabs [role='tab'] {
   font-size: 0.84rem;
   font-weight: 500;
-  padding: 0.38rem 1rem !important;
-  border: var(--iss-bw) solid var(--iss-line) !important;
+  padding: 0.36rem 0.95rem !important;
+  border: 1px solid var(--iss-line) !important;
   border-radius: 999px;
   margin-bottom: 0.5rem !important;
 }
-
 starlight-tabs [role='tab'][aria-selected='true'] {
   color: var(--iss-current-ink);
   background: var(--iss-current-bg);
-  border-color: var(--iss-ink-fixed) !important;
+  border-color: transparent !important;
   font-weight: 600;
-  box-shadow: 0 2px 0 var(--iss-ink-fixed);
 }
 
-/* Code frames: ink edge, crisp lip, soft layered shadow */
+/* Code frames */
 .expressive-code .frame {
   border-radius: 14px !important;
-  border: var(--iss-bw) solid var(--iss-edge) !important;
+  border: 1px solid var(--iss-line) !important;
   box-shadow: var(--iss-shadow) !important;
   overflow: hidden;
 }
-
 .expressive-code pre {
   background: var(--iss-code-bg) !important;
   border: 0 !important;
   font-variant-ligatures: none;
 }
-
 .expressive-code .frame .header {
   border-bottom: 1px solid var(--iss-line);
 }
@@ -346,44 +297,40 @@ starlight-tabs [role='tab'][aria-selected='true'] {
 .card,
 .sl-link-card {
   background: var(--iss-surface) !important;
-  border: var(--iss-bw) solid var(--iss-edge) !important;
+  border: 1px solid var(--iss-line) !important;
   border-radius: 16px !important;
   box-shadow: var(--iss-shadow);
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition: transform 160ms var(--iss-ease), box-shadow 180ms var(--iss-ease), border-color 160ms var(--iss-ease);
 }
-
 @media (hover: hover) and (pointer: fine) {
   .sl-link-card:hover {
-    transform: translateY(-1px);
+    transform: translateY(-2px);
+    border-color: var(--iss-line-hi) !important;
     box-shadow: var(--iss-shadow-hi);
   }
 }
-
 .sl-link-card:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--iss-lip);
+  transform: scale(0.985);
 }
 
-/* Docs preview components: same ink edge as the home page panels */
 html:root .iss-preview,
 html:root .iss-live-card {
-  border: var(--iss-bw) solid var(--iss-edge);
+  border: 1px solid var(--iss-line);
+  border-radius: 14px;
 }
 
-/* Sidebar: the current page is a sky sticker pill */
+/* Sidebar current link */
 nav.sidebar a[aria-current='page'] {
   background: var(--iss-current-bg) !important;
   color: var(--iss-current-ink) !important;
   font-weight: 600;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 var(--iss-bw) var(--iss-ink-fixed);
+  border-radius: 10px;
 }
-
 nav.sidebar a:not([aria-current='page']):hover {
-  border-radius: 999px;
+  border-radius: 10px;
 }
 
-/* Utility page metadata row */
+/* Metadata pills */
 .iss-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -391,52 +338,41 @@ nav.sidebar a:not([aria-current='page']):hover {
   gap: 0.5rem;
   margin: 0.75rem 0 1.25rem;
 }
-
 .iss-pill {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.28rem 0.75rem;
+  padding: 0.28rem 0.8rem;
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 500;
   color: var(--sl-color-gray-2);
   background: var(--iss-surface);
-  border: var(--iss-bw) solid var(--iss-line);
+  border: 1px solid var(--iss-line);
   text-decoration: none;
 }
-
 .iss-pill:hover {
   border-color: var(--iss-line-hi);
   color: var(--iss-ink);
 }
-
 .iss-pill-accent {
   font-weight: 600;
-  color: #573d00;
-  background: var(--iss-butter);
-  border-color: var(--iss-ink-fixed);
-}
-
-.iss-pill-accent:hover {
-  color: #573d00;
+  color: var(--iss-current-ink);
+  background: var(--iss-current-bg);
+  border-color: transparent;
 }
 
 @media (max-width: 720px) {
-  :root {
-    --sl-content-pad-x: 1rem;
-  }
+  :root { --sl-content-pad-x: 1rem; }
 }
 
-/* Asides: a white card with an ink edge and a thick colored spine */
 .starlight-aside {
   background: var(--iss-surface);
-  border: var(--iss-bw) solid var(--iss-edge);
-  border-inline-start: 6px solid var(--sl-color-asides-border);
+  border: 1px solid var(--iss-line);
+  border-inline-start: 3px solid var(--sl-color-asides-border);
   border-radius: 14px;
   box-shadow: var(--iss-shadow);
 }
-
 .starlight-aside__title {
   font-family: var(--iss-display);
   font-weight: 600;

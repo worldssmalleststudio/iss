@@ -6,18 +6,17 @@ import { highlightRust } from '../../lib/highlight-rust';
 
 const by = Object.fromEntries(xray.map((x) => [x.id, x]));
 const css = xray.map((x) => twCss(`[data-tw-id="c-${x.id}"]`, x.tw)).join('\n');
-// Each target carries its widget call and class string for the x-ray tag.
 const x = (id: string) => ({ 'data-tw-id': `c-${id}`, 'data-x': id, 'data-x-widget': by[id].widget, 'data-x-tw': by[id].tw });
 const twLines = xray.filter((t) => ['window', 'pill', 'card', 'publish'].includes(t.id));
 ---
 
 <section class="sec curtain-sec" id="curtain" aria-labelledby="curtain-title">
   <div class="wrap sec-head">
-    <span class="tag" data-tone="a1">Same widget tree</span>
+    <span class="eyebrow">Same widget tree</span>
     <h2 id="curtain-title" class="title">Drag from raw Iced to ISS.</h2>
     <p class="sec-lede">
-      Both halves draw the same column, rows and buttons. The left keeps Iced's stock styles. The right adds one
-      <code class="ic">tw!</code> string per widget. Hover a widget on the right to read its classes.
+      Both halves draw the same column, rows, and buttons. The left keeps Iced's stock styles. The right adds one
+      <code class="ic">tw!</code> string per widget. Hover any widget on the right to inspect its classes.
     </p>
   </div>
 
@@ -39,32 +38,28 @@ const twLines = xray.filter((t) => ['window', 'pill', 'card', 'publish'].include
       </div>
 
       <div class="cur-layer cur-iss" data-xray-root>
-        <div class="shapes shapes-cur" aria-hidden="true">
-          <span class="shape shape-disc"></span>
-          <span class="shape shape-slab"></span>
-          <span class="shape shape-dot"></span>
-        </div>
+        <div class="atmo-mesh" aria-hidden="true"></div>
         <div class="cur-fit">
-        <div class="iss-tree" {...x('window')}>
-          <div {...x('head')}>
-            <span {...x('title')}>Releases</span>
-            <span {...x('pill')}>3 ready</span>
-          </div>
-          <div {...x('card')}>
-            {
-              crates.map((c, i) => (
-                <div {...x('row')} class={i === crates.length - 1 ? 'last-row' : ''}>
-                  <span class="crate-name">{c.name}</span>
-                  <span {...x('meta')}>{c.size}</span>
-                </div>
-              ))
-            }
-            <div {...x('actions')}>
-              <button type="button" tabindex="-1" {...x('cancel')}>Cancel</button>
-              <button type="button" tabindex="-1" {...x('publish')}>Publish</button>
+          <div class="iss-tree" {...x('window')}>
+            <div {...x('head')}>
+              <span {...x('title')}>Releases</span>
+              <span {...x('pill')}>3 ready</span>
+            </div>
+            <div {...x('card')}>
+              {
+                crates.map((c, i) => (
+                  <div {...x('row')} class={i === crates.length - 1 ? 'last-row' : ''}>
+                    <span class="crate-name">{c.name}</span>
+                    <span {...x('meta')}>{c.size}</span>
+                  </div>
+                ))
+              }
+              <div {...x('actions')}>
+                <button type="button" tabindex="-1" {...x('cancel')}>Cancel</button>
+                <button type="button" tabindex="-1" {...x('publish')}>Publish</button>
+              </div>
             </div>
           </div>
-        </div>
         </div>
         <span class="cur-label cur-label-r">With ISS</span>
       </div>
@@ -81,7 +76,7 @@ const twLines = xray.filter((t) => ['window', 'pill', 'card', 'publish'].include
         aria-valuenow="50"
         aria-valuetext="Half raw Iced, half ISS"
       >
-        <span class="cur-knob" aria-hidden="true"><Ico name="chevron-left" size={18} /><span class="knob-bar"></span><Ico name="chevron-right" size={18} /></span>
+        <span class="cur-knob" aria-hidden="true"><Ico name="chevron-left" size={16} /><span class="knob-bar"></span><Ico name="chevron-right" size={16} /></span>
       </div>
 
       <div class="xray-tag" data-xray-tag aria-hidden="true">
@@ -100,7 +95,7 @@ const twLines = xray.filter((t) => ['window', 'pill', 'card', 'publish'].include
         <summary><span>See the {rawIcedLines} lines of raw Iced this replaced</span><Ico name="chevron-right" size={16} class="sum-ico" /></summary>
         <div class="code-pair">
           <figure class="code-fig">
-            <figcaption>Raw Iced, {rawIcedLines} lines for three of the widgets</figcaption>
+            <figcaption>Raw Iced, {rawIcedLines} lines for three widgets</figcaption>
             <pre class="code"><code set:html={highlightRust(rawIcedCode)} /></pre>
           </figure>
           <figure class="code-fig">

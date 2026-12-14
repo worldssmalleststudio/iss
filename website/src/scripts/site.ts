@@ -26,11 +26,11 @@ const params = new URLSearchParams(location.search);
 
 const LOOK = Object.fromEntries(looks.map((l) => [l.id, l])) as Record<LookId, Look>;
 const WIPE_EDGE: Record<LookId, string> = {
-  cream: '#F5A3AE',
-  roki: '#8E4A60',
+  cream: '#7CC4FA',
+  roki: '#C46C88',
   carbon: '#F5E027',
-  porcelain: '#C4DAEE',
-  paper: '#C8603F',
+  porcelain: '#C5D8EB',
+  paper: '#B86B14',
 };
 
 function bayer(size: number): Float32Array {

@@ -9,78 +9,101 @@ const css = twCss('[data-tw-id="hero-card"]', classes);
 ---
 
 <section class="hero" id="top" aria-labelledby="hero-title">
-  <div class="wrap hero-head">
+  <!-- Whisper-quiet geometric rings behind the mark, giving airy studio depth without clutter. -->
+  <svg class="hero-orbit" viewBox="0 0 1200 560" aria-hidden="true" focusable="false">
+    <circle cx="600" cy="230" r="190" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="600" cy="230" r="320" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="600" cy="230" r="460" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="888" cy="92" r="5" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="318" cy="368" r="7" fill="none" stroke="currentColor" stroke-width="1" />
+  </svg>
+
+  <div class="wrap hero-head" data-enter>
     <div class="hero-mark">
       <Wordmark variant="sticker" class="hero-sticker when-sticker" label="ISS" />
       <Wordmark variant="wordmark" class="hero-plain when-plain" label="ISS" />
-      <span class="stamp-ver" aria-label="Version 0.2">v0.2</span>
+      <span class="ver-pill" aria-label="Version 0.2">v0.2</span>
     </div>
-    <h1 id="hero-title" class="display">Tailwind for <span class="hl">Rust.</span></h1>
-    <p class="lede">Style native Iced apps with the classes you already know, checked before your app compiles.</p>
+    <h1 id="hero-title" class="display">Tailwind for Rust.</h1>
+    <p class="lede">Style native Iced apps with the Tailwind classes you already know, checked before your app compiles.</p>
     <div class="hero-actions">
-      <a class="btn btn-ink" href="/guides/getting-started/">Read the setup guide <Ico name="arrow" size={18} /></a>
+      <a class="btn btn-primary" href="/guides/getting-started/">Read the setup guide <Ico name="arrow" size={16} /></a>
       <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
         <code>cargo add iced iss</code>
         <span class="cmd-icons" aria-hidden="true">
-          <Ico name="copy" size={16} class="ico-copy" />
-          <Ico name="check" size={16} class="ico-done" />
+          <Ico name="copy" size={15} class="ico-copy" />
+          <Ico name="check" size={15} class="ico-done" />
         </span>
       </button>
-      <a class="text-link" href="/utilities/">Browse 184 utilities <Ico name="arrow" size={16} /></a>
+      <a class="text-link" href="/utilities/">Browse 184 utilities <Ico name="arrow" size={15} /></a>
     </div>
   </div>
 
   <div class="wrap show">
-    <!-- One flat scene (sky, sun, ground) gives the frosted glass something to blur. -->
-    <div class="show-stage">
-      <div class="show-scene" aria-hidden="true">
-        <span class="scene-sun"></span>
-        <span class="scene-ground"></span>
+    <!-- Atmospheric daylight/twilight glass stage so backdrop-blur-xl refracts believable soft light. -->
+    <div class="show-frame">
+      <div class="show-stage">
+        <div class="show-atmo" aria-hidden="true">
+          <span class="atmo-glow atmo-sky"></span>
+          <span class="atmo-glow atmo-sun"></span>
+          <span class="atmo-glow atmo-horizon"></span>
+        </div>
+
+        <article class="np" data-tw-id="hero-card" aria-label="Now playing card, styled by the class string below">
+          <div class="np-top">
+            <span class="np-art" aria-hidden="true">
+              <svg viewBox="0 0 64 64">
+                <defs>
+                  <linearGradient id="npSky" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#86C6F4" />
+                    <stop offset="55%" stop-color="#CBE4FA" />
+                    <stop offset="100%" stop-color="#F7DFC2" />
+                  </linearGradient>
+                  <radialGradient id="npOrb" cx="38%" cy="35%" r="52%">
+                    <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.95" />
+                    <stop offset="100%" stop-color="#F5CA7D" stop-opacity="0.25" />
+                  </radialGradient>
+                </defs>
+                <rect width="64" height="64" fill="url(#npSky)" />
+                <circle cx="24" cy="24" r="18" fill="url(#npOrb)" />
+                <path d="M0 46 Q20 34 38 42 T64 38 L64 64 L0 64 Z" fill="#1E4D78" fill-opacity="0.22" />
+                <path d="M0 53 Q24 44 46 50 T64 47 L64 64 L0 64 Z" fill="#142B47" fill-opacity="0.34" />
+              </svg>
+            </span>
+            <span class="np-meta">
+              <strong>Soft Static</strong>
+              <span>Kibby and the Iced Loops</span>
+            </span>
+            <span class="np-like" aria-hidden="true"><Ico name="star" size={17} /></span>
+          </div>
+          <div class="np-bar" aria-hidden="true"><span></span></div>
+          <div class="np-times" aria-hidden="true"><span>1:48</span><span>2:54</span></div>
+          <div class="np-ctrl" aria-hidden="true">
+            <span class="np-btn"><Ico name="prev" size={18} /></span>
+            <span class="np-btn np-play"><Ico name="pause" size={20} /></span>
+            <span class="np-btn"><Ico name="next" size={18} /></span>
+          </div>
+        </article>
+        <style data-tw-style="hero" set:html={css}></style>
       </div>
 
-      <article class="np" data-tw-id="hero-card" aria-label="Now playing card, styled by the class string below">
-        <div class="np-top">
-          <span class="np-art" aria-hidden="true">
-            <svg viewBox="0 0 64 64">
-              <rect width="64" height="64" fill="#7CC4FA" />
-              <circle cx="26" cy="30" r="17" fill="#F7D37A" stroke="#1E2028" stroke-width="2.5" />
-              <path d="M36 64a20 20 0 0 1 40 0Z" fill="#F5A3AE" stroke="#1E2028" stroke-width="2.5" />
-              <rect x="40" y="10" width="14" height="14" rx="4" fill="#FFFDF9" stroke="#1E2028" stroke-width="2.5" />
-            </svg>
-          </span>
-          <span class="np-meta">
-            <strong>Soft Static</strong>
-            <span>Kibby and the Iced Loops</span>
-          </span>
-          <span class="np-like" aria-hidden="true"><Ico name="star" size={18} /></span>
-        </div>
-        <div class="np-bar" aria-hidden="true"><span></span></div>
-        <div class="np-times" aria-hidden="true"><span>1:48</span><span>2:54</span></div>
-        <div class="np-ctrl" aria-hidden="true">
-          <span class="np-btn"><Ico name="prev" size={20} /></span>
-          <span class="np-btn np-play"><Ico name="pause" size={22} /></span>
-          <span class="np-btn"><Ico name="next" size={20} /></span>
-        </div>
-      </article>
-      <style data-tw-style="hero" set:html={css}></style>
+      <!-- The card's own class string, docked flush under the glass stage. -->
+      <div class="tokbar" role="group" aria-label="Classes on the card. Turn one off to see the card without it.">
+        <span class="tok-mac" aria-hidden="true">tw!("</span>
+        {
+          heroTokens.map((t) =>
+            t.toggle ? (
+              <button type="button" class="tok" data-tone={t.tone} data-tok={t.tw} aria-pressed="true">
+                {t.tw}
+              </button>
+            ) : (
+              <span class="tok-fixed">{t.tw}</span>
+            ),
+          )
+        }
+        <span class="tok-mac" aria-hidden="true">")</span>
+      </div>
     </div>
-
-    <!-- The card's own class string, docked to the stage. Each pill turns its class off and on. -->
-    <div class="tokbar" role="group" aria-label="Classes on the card. Turn one off to see the card without it.">
-      <span class="tok-mac" aria-hidden="true">tw!("</span>
-      {
-        heroTokens.map((t) =>
-          t.toggle ? (
-            <button type="button" class="tok" data-tone={t.tone} data-tok={t.tw} aria-pressed="true">
-              {t.tw}
-            </button>
-          ) : (
-            <span class="tok-fixed">{t.tw}</span>
-          ),
-        )
-      }
-      <span class="tok-mac" aria-hidden="true">")</span>
-    </div>
-    <p class="show-note">Turn a class off and the card drops it. <code class="ic">tw!</code> checks this exact string when you build.</p>
+    <p class="show-note">Click any class pill above to toggle it off the card. <code class="ic">tw!</code> checks this exact string when your app compiles.</p>
   </div>
 </section>

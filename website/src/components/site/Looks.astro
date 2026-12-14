@@ -13,11 +13,11 @@ const presetData = JSON.stringify(presets);
 
 <section class="sec looks-sec" id="themes" aria-labelledby="looks-title">
   <div class="wrap sec-head">
-    <span class="tag" data-tone="a2">Live theming</span>
+    <span class="eyebrow eyebrow-warm">Live theming</span>
     <h2 id="looks-title" class="title">Swap the theme. Keep every class.</h2>
     <p class="sec-lede">
       Each look is one <code class="ic">@theme</code> block. <code class="ic">theme_provider</code> swaps it while the app runs,
-      and every widget keeps its <code class="ic">tw!</code> string. Pick one and the whole page follows.
+      and every widget keeps its <code class="ic">tw!</code> string. Pick a look and the entire page follows.
     </p>
   </div>
 
@@ -40,13 +40,15 @@ const presetData = JSON.stringify(presets);
 
   <div class="wrap sandbox" data-sandbox data-presets={presetData} data-start={sandboxStart}>
     <div class="sb-stage">
-      <pre class="sb-theme" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
-      <div class="sb-scene">
-        <div class="shapes shapes-sb" aria-hidden="true">
-          <span class="shape shape-disc"></span>
-          <span class="shape shape-slab"></span>
-          <span class="shape shape-dot"></span>
+      <div class="sb-code-wrap">
+        <div class="sb-code-head">
+          <span>theme.rs</span>
+          <span>Live @theme tokens</span>
         </div>
+        <pre class="sb-theme" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
+      </div>
+      <div class="sb-scene">
+        <div class="atmo-mesh atmo-mesh-sb" aria-hidden="true"></div>
         <article class="sb-card" data-tw-id="sb-card" aria-label="Preview styled by the class string below">
           <div class="sb-top">
             <span class="sb-av" aria-hidden="true">K</span>
@@ -63,7 +65,7 @@ const presetData = JSON.stringify(presets);
     </div>
 
     <div class="sb-bar-wrap">
-      <label class="sb-label" for="sb-input">Type Tailwind classes. The card above follows every keystroke.</label>
+      <label class="sb-label" for="sb-input">Type Tailwind classes. The card above updates on every keystroke.</label>
       <div class="sb-bar" data-sb-bar>
         <span class="sb-mac" aria-hidden="true">tw!("</span>
         <div class="sb-field">
@@ -101,10 +103,10 @@ const presetData = JSON.stringify(presets);
         </div>
         <div class="sb-switch">
           <button type="button" class="pill-toggle" data-typed-toggle aria-pressed="false">
-            <Ico name="code" size={16} /> Typed builder
+            <Ico name="code" size={15} /> Typed builder
           </button>
           <button type="button" class="pill-toggle" data-sb-reset>
-            <Ico name="refresh" size={16} /> Reset the card
+            <Ico name="refresh" size={15} /> Reset card
           </button>
         </div>
       </div>
