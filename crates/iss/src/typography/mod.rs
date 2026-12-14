@@ -321,9 +321,12 @@ pub fn apply_text_transform(input: &str, transform: Option<TextTransform>) -> St
         Some(TextTransform::Uppercase) => input.to_uppercase(),
         Some(TextTransform::Lowercase) => input.to_lowercase(),
         Some(TextTransform::Capitalize) => {
+            // UAX #29 Word Boundaries (WB6/WB7): apostrophes (`'` / U+2019) between alphanumeric
+            // characters stay inside the word (`don't` -> `Don't`), while hyphens split (`co-op` -> `Co-Op`).
+            let chars: Vec<char> = input.chars().collect();
             let mut out = String::with_capacity(input.len());
             let mut at_word_start = true;
-            for ch in input.chars() {
+            for (i, &ch) in chars.iter().enumerate() {
                 if ch.is_alphanumeric() {
                     if at_word_start {
                         for uc in ch.to_uppercase() {
@@ -335,7 +338,14 @@ pub fn apply_text_transform(input: &str, transform: Option<TextTransform>) -> St
                     }
                 } else {
                     out.push(ch);
-                    at_word_start = true;
+                    let mid_word_apostrophe = matches!(ch, '\'' | '\u{2019}')
+                        && i > 0
+                        && chars[i - 1].is_alphanumeric()
+                        && i + 1 < chars.len()
+                        && chars[i + 1].is_alphanumeric();
+                    if !mid_word_apostrophe {
+                        at_word_start = true;
+                    }
                 }
             }
             out

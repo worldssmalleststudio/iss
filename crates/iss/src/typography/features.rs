@@ -156,18 +156,29 @@ impl ParsedFontFeatures {
         self.is_enabled(*b"ordn")
     }
 
-    /// Returns `true` when any explicit typographic span transformation (`smcp`, `c2sc`, `sups`,
-    /// `subs`, `zero`, `frac`, `afrc`, `ordn`) is active.
+    /// Returns `true` when any explicit typographic span transformation (`smcp`, `c2sc`, `afrc`,
+    /// or software fallbacks on non-HarfBuzz backends) is active.
+    ///
+    /// On `wgpu` and `tiny-skia`, `tnum`, `zero` (`slashed-zero`), `frac` (`diagonal-fractions`),
+    /// `ordn` (`ordinal`), `sups`, `subs`, `lnum`, `onum`, and `pnum` are shaped natively by
+    /// `cosmic-text 0.15` + `harfrust` via OpenType GSUB/GPOS tables.
     #[inline]
     pub(super) fn has_custom_span_shaping(&self) -> bool {
-        self.small_caps()
-            || self.all_small_caps()
-            || self.superscript()
-            || self.subscript()
-            || self.slashed_zero()
-            || self.diagonal_fractions()
-            || self.stacked_fractions()
-            || self.ordinal()
+        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+        {
+            self.small_caps() || self.all_small_caps() || self.stacked_fractions()
+        }
+        #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+        {
+            self.small_caps()
+                || self.all_small_caps()
+                || self.superscript()
+                || self.subscript()
+                || self.slashed_zero()
+                || self.diagonal_fractions()
+                || self.stacked_fractions()
+                || self.ordinal()
+        }
     }
 }
 

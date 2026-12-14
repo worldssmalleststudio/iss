@@ -15,8 +15,8 @@ use iced::{mouse, Background, Color, Element, Length, Point, Rectangle, Shadow, 
 
 use iss_core::{
     BgClip, ContentValue, FeatureFlags, IssLength, LineClamp, PseudoElement, SelectorEvalContext,
-    StyleRef, TextAlign, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextUnderlineOffset, WhiteSpace,
+    StyleRef, TextAlign, TextDecorationSkipInk, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextUnderlineOffset, WhiteSpace,
 };
 
 use crate::decorators::corners_to_radius;
@@ -79,25 +79,43 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
             fill_rect(renderer, x, y, width, thickness);
         }
         TextDecorationStyle::Double => {
-            let gap = thickness.max(1.0).round();
+            let gap = (thickness * 0.5).max(1.0).round();
             fill_rect(renderer, x, y, width, thickness);
             fill_rect(renderer, x, y + thickness + gap, width, thickness);
         }
         TextDecorationStyle::Dotted => {
             let dot = thickness.max(1.0);
-            let step = (dot * 2.0).max(2.5);
+            let step = (dot * 2.0).max(2.0);
             if !step.is_finite() || step <= 0.0 {
                 fill_rect(renderer, x, y, width, thickness);
                 return;
             }
             let count = ((width / step).ceil() as usize).min(MAX_DECORATION_STEPS);
+            let rad = (dot * 0.5).into();
             for i in 0..count {
                 let offset = (i as f32) * step;
                 if offset >= width {
                     break;
                 }
                 let dw = dot.min(width - offset);
-                fill_rect(renderer, x + offset, y, dw, thickness);
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle {
+                            x: x + offset,
+                            y,
+                            width: dw,
+                            height: dot,
+                        },
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: rad,
+                        },
+                        shadow: Shadow::default(),
+                        snap: false,
+                    },
+                    Background::Color(color),
+                );
             }
         }
         TextDecorationStyle::Dashed => {
@@ -119,22 +137,152 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
             }
         }
         TextDecorationStyle::Wavy => {
-            let amp = (thickness * 0.95).clamp(1.2, 2.5);
-            let period = (amp * 4.5).max(6.0);
-            let center_y = y + amp + 0.5;
-            let count = (width.ceil() as usize).min(MAX_DECORATION_STEPS);
+            let amp = (thickness * 0.90).clamp(1.25, 2.4);
+            let period = (amp * 4.4).max(6.0);
+            let center_y = y + amp;
+            let step = 0.5_f32;
+            let count = ((width / step).ceil() as usize).min(MAX_DECORATION_STEPS);
+            let rad = (thickness.max(1.0) * 0.5).into();
+            let stroke = thickness.max(1.0);
             for i in 0..count {
-                let offset = i as f32;
+                let offset = (i as f32) * step;
                 if offset >= width {
                     break;
                 }
                 let phase = (offset / period) * core::f32::consts::TAU;
                 let dy = phase.sin() * amp;
-                let sw = 1.0_f32.min(width - offset);
-                fill_rect(renderer, x + offset, center_y + dy, sw, thickness.max(1.0));
+                let sw = (step + 0.5).min(width - offset);
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle {
+                            x: x + offset,
+                            y: center_y + dy - stroke * 0.5,
+                            width: sw,
+                            height: stroke,
+                        },
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: rad,
+                        },
+                        shadow: Shadow::default(),
+                        snap: false,
+                    },
+                    Background::Color(color),
+                );
             }
         }
     }
+}
+
+/// Computes horizontal X exclusion intervals `[x0, x1]` where glyph descender ink intersects the
+/// underline band `[underline_y .. underline_y + thickness]` for CSS `text-decoration-skip-ink: auto`.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
+    spans: &[super::extended::PlacedSpan<P>],
+    lx: f32,
+    line_y: f32,
+    underline_y: f32,
+    thickness: f32,
+) -> Vec<(f32, f32)> {
+    use iced_graphics::text as gtext;
+    use iced_graphics::text::cosmic_text as ct;
+
+    let mut intervals: Vec<(f32, f32)> = Vec::new();
+    let band_top = underline_y - 0.5;
+    let band_bot = underline_y + thickness + 0.5;
+    let pad = (thickness * 0.75 + 1.25).clamp(1.5, 4.0);
+
+    let Ok(mut font_system) = gtext::font_system().write() else {
+        return intervals;
+    };
+    let mut swash_cache = ct::SwashCache::new();
+
+    for span in spans {
+        let Some(ref raw) = span.raw_buf else {
+            continue;
+        };
+        let span_x = lx + span.x_offset;
+        let span_y = line_y + raw.blink_y_offset + span.y_offset;
+        for run in raw.buffer.layout_runs() {
+            for glyph in run.glyphs.iter() {
+                let phys = glyph.physical((span_x, span_y + run.line_y), 1.0);
+                let Some(img) = swash_cache.get_image_uncached(font_system.raw(), phys.cache_key)
+                else {
+                    continue;
+                };
+                let gw = img.placement.width as usize;
+                let gh = img.placement.height as usize;
+                if gw == 0 || gh == 0 {
+                    continue;
+                }
+                let gx = (phys.x + img.placement.left) as f32;
+                let gy = (phys.y - img.placement.top) as f32;
+                if gy + (gh as f32) <= band_top || gy >= band_bot {
+                    continue;
+                }
+                let r0 = ((band_top - gy).floor().max(0.0) as usize).min(gh);
+                let r1 = ((band_bot - gy).ceil().max(0.0) as usize).min(gh);
+                let mut min_col = usize::MAX;
+                let mut max_col = 0usize;
+                match img.content {
+                    ct::SwashContent::Mask => {
+                        for r in r0..r1 {
+                            let row = r * gw;
+                            for c in 0..gw {
+                                if img.data[row + c] >= 24 {
+                                    min_col = min_col.min(c);
+                                    max_col = max_col.max(c);
+                                }
+                            }
+                        }
+                    }
+                    ct::SwashContent::SubpixelMask => {
+                        for r in r0..r1 {
+                            let row = r * gw * 4;
+                            for c in 0..gw {
+                                let i = row + c * 4;
+                                if img.data[i].max(img.data[i + 1]).max(img.data[i + 2]) >= 24 {
+                                    min_col = min_col.min(c);
+                                    max_col = max_col.max(c);
+                                }
+                            }
+                        }
+                    }
+                    ct::SwashContent::Color => {
+                        for r in r0..r1 {
+                            let row = r * gw * 4;
+                            for c in 0..gw {
+                                if img.data[row + c * 4 + 3] >= 24 {
+                                    min_col = min_col.min(c);
+                                    max_col = max_col.max(c);
+                                }
+                            }
+                        }
+                    }
+                }
+                if min_col <= max_col {
+                    intervals.push((gx + (min_col as f32) - pad, gx + (max_col as f32) + 1.0 + pad));
+                }
+            }
+        }
+    }
+
+    if intervals.len() <= 1 {
+        return intervals;
+    }
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f32, f32)> = Vec::with_capacity(intervals.len());
+    for (a, b) in intervals {
+        if let Some(last) = merged.last_mut() {
+            if a <= last.1 + 1.0 {
+                last.1 = last.1.max(b);
+                continue;
+            }
+        }
+        merged.push((a, b));
+    }
+    merged
 }
 
 struct DynamicTextSource {
@@ -235,11 +383,14 @@ fn build_text_config<'a>(
     };
     let style_width = style.effective_width();
     let style_height = style.effective_height();
+    let has_flex_grow = style.flex_grow().is_some_and(|g| g > 0.0);
     let width = match style_width {
         Some(w) => length_for_text(w),
+        None if has_flex_grow => Length::Fill,
         None => Length::Shrink,
     };
-    let fast_width = if fast_wrapping == text::Wrapping::None && style_width.is_none() {
+    let fast_width = if fast_wrapping == text::Wrapping::None && style_width.is_none() && !has_flex_grow
+    {
         Length::Shrink
     } else {
         width
@@ -289,6 +440,7 @@ fn build_text_config<'a>(
     let font_features = ParsedFontFeatures::parse(ffs.as_deref(), fvn);
     let tabular_nums = font_features.effective_tabular_nums(fvn);
 
+    let mask = style.prop_mask();
     TextConfig {
         content: transformed,
         style_width,
@@ -309,24 +461,32 @@ fn build_text_config<'a>(
         overflow_wrap: style.overflow_wrap(),
         hyphens: style.hyphens(),
         letter_spacing: style.letter_spacing(),
+        word_spacing: style.word_spacing(),
         tabular_nums,
         line_clamp: clamp_n,
+        has_explicit_line_clamp: mask.contains(iss_core::schema::PropId::LineClamp),
+        has_explicit_text_transform: mask.contains(iss_core::schema::PropId::TextTransform),
         text_indent: style.text_indent().unwrap_or(0.0),
         decoration_line: style.decoration_line(),
+        has_explicit_decoration_line: mask.contains(iss_core::schema::PropId::TextDecorationLine),
         decoration_color: style.decoration_color(),
         decoration_style: style.decoration_style().unwrap_or(TextDecorationStyle::Solid),
+        has_explicit_decoration_style: mask.contains(iss_core::schema::PropId::TextDecorationStyle),
         decoration_thickness: style
             .decoration_thickness()
             .unwrap_or(TextDecorationThickness::Auto),
+        has_explicit_decoration_thickness: mask
+            .contains(iss_core::schema::PropId::TextDecorationThickness),
         underline_offset: style
             .underline_offset()
             .unwrap_or(TextUnderlineOffset::Auto),
-        clip_overflow: style.is_clipped()
-            || clamp_n.is_some()
-            || matches!(
-                style.text_overflow(),
-                Some(TextOverflow::Clip | TextOverflow::Ellipsis)
-            ),
+        has_explicit_underline_offset: mask.contains(iss_core::schema::PropId::TextUnderlineOffset),
+        decoration_skip_ink: style
+            .decoration_skip_ink()
+            .unwrap_or(TextDecorationSkipInk::Auto),
+        has_explicit_decoration_skip_ink: mask
+            .contains(iss_core::schema::PropId::TextDecorationSkipInk),
+        clip_overflow: style.is_clipped() || clamp_n.is_some() || style.truncate(),
         fast_wrapping,
         bg_clip_gradient,
         text_shadows: computed
@@ -341,6 +501,7 @@ fn build_text_config<'a>(
             .reset
             .as_ref()
             .is_some_and(|r| !r.text_shadows.is_empty()),
+        has_explicit_text_shadow: mask.contains(iss_core::schema::PropId::TextShadow),
         opacity: style.opacity().unwrap_or(1.0),
         first_pseudo,
         before_run,
@@ -404,21 +565,19 @@ fn draw_text_config<Theme, Renderer>(
     // `iced_graphics::text::Renderer::fill_raw` (`cosmic-text 0.15` + `harfrust` + `swash`).
     #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     if let Some(ref raw) = state.raw_buffer {
-        if !text_shadows.is_empty() {
-            if let Some(ref para) = state.native_para {
-                let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
-                crate::effects::draw_paragraph_text_shadow(
-                    renderer,
-                    para,
-                    anchor,
-                    *viewport,
-                    base_text_hash,
-                    &text_shadows,
-                );
-            }
-        }
         let mut raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
         raw_anchor.y += raw.blink_y_offset;
+        if !text_shadows.is_empty() {
+            crate::effects::draw_raw_text_shadow(
+                renderer,
+                &raw.buffer,
+                raw.min_bounds,
+                raw_anchor,
+                *viewport,
+                base_text_hash,
+                &text_shadows,
+            );
+        }
         if forced_pal.is_none() && color.a < 0.999 {
             let active_bg_clip_ctx = if let Some(ref layers) = cfg.bg_clip_gradient {
                 Some(crate::backgrounds::BgClipTextCtx {
@@ -485,12 +644,6 @@ fn draw_text_config<Theme, Renderer>(
         *viewport
     };
 
-    let text_y_cal = if state.line_h_px - state.font_sz_px * 1.21 >= 2.5 {
-        -1.0
-    } else {
-        0.0
-    };
-
     let draw_lines = |renderer: &mut Renderer, clip: Rectangle| {
         if let Some(ref dc) = state.drop_cap {
             if let Some(bg) = dc.bg {
@@ -532,7 +685,7 @@ fn draw_text_config<Theme, Renderer>(
             };
             let lx = bounds.x + line.indent + align_x;
             let ly = bounds.y + (idx as f32) * state.line_h_px;
-            let ty = ly + text_y_cal;
+            let ty = ly;
             for (span_idx, span) in line.spans.iter().enumerate() {
                 if let Some((bg, pad, rad, bw, bh)) = span.bg_box {
                     renderer.fill_quad(
@@ -605,6 +758,28 @@ fn draw_text_config<Theme, Renderer>(
                     let span_hash = base_text_hash
                         ^ ((idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
                         ^ ((span_idx as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    if let Some(ref raw) = span.raw_buf {
+                        crate::effects::draw_raw_text_shadow(
+                            renderer,
+                            &raw.buffer,
+                            raw.min_bounds,
+                            Point::new(lx + span.x_offset, ty + raw.blink_y_offset + span.y_offset),
+                            clip,
+                            span_hash,
+                            &text_shadows,
+                        );
+                    } else {
+                        crate::effects::draw_paragraph_text_shadow(
+                            renderer,
+                            &span.para,
+                            Point::new(lx + span.x_offset, ty + span.y_offset),
+                            clip,
+                            span_hash,
+                            &text_shadows,
+                        );
+                    }
+                    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
                     crate::effects::draw_paragraph_text_shadow(
                         renderer,
                         &span.para,
@@ -619,7 +794,7 @@ fn draw_text_config<Theme, Renderer>(
                     draw_raw_text(
                         renderer,
                         raw,
-                        Point::new(lx + span.x_offset, ty + span.y_offset),
+                        Point::new(lx + span.x_offset, ty + raw.blink_y_offset + span.y_offset),
                         span_color,
                         clip,
                     )
@@ -671,6 +846,7 @@ fn draw_text_config<Theme, Renderer>(
                 state.font_sz_px,
                 state.line_h_px,
                 color,
+                &line.spans,
             );
         }
     };
@@ -1113,13 +1289,17 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let inside_indent = current_list_inside_indent();
+        let inh_typo = crate::frame_context::current_inherited_typo();
         match &self.source {
             TextSource::Hidden => layout::Node::new(Size::ZERO),
             TextSource::Static(cfg) => {
                 if crate::selector_ctx::has_active_inherited_ops() {
-                    let Some(live_cfg) = resolve_static_text_with_inherited(cfg) else {
+                    let Some(mut live_cfg) = resolve_static_text_with_inherited(cfg) else {
                         return layout::Node::new(Size::ZERO);
                     };
+                    if let Some(ref inh) = inh_typo {
+                        live_cfg = live_cfg.with_inherited_typo(inh);
+                    }
                     if live_cfg.sr_only {
                         return layout::Node::new(limits.resolve(
                             Length::Fixed(1.0),
@@ -1142,12 +1322,20 @@ where
                 let state = tree
                     .state
                     .downcast_mut::<IssTextState<Renderer::Paragraph>>();
-                cfg.layout_lines(state, renderer, limits, inside_indent)
+                if let Some(ref inh) = inh_typo {
+                    let eff = cfg.with_inherited_typo(inh);
+                    eff.layout_lines(state, renderer, limits, inside_indent)
+                } else {
+                    cfg.layout_lines(state, renderer, limits, inside_indent)
+                }
             }
             TextSource::Dynamic(dyn_src) => {
-                let Some(cfg) = dyn_src.resolve_config() else {
+                let Some(mut cfg) = dyn_src.resolve_config() else {
                     return layout::Node::new(Size::ZERO);
                 };
+                if let Some(ref inh) = inh_typo {
+                    cfg = cfg.with_inherited_typo(inh);
+                }
                 if cfg.sr_only {
                     return layout::Node::new(limits.resolve(
                         Length::Fixed(1.0),
@@ -1177,13 +1365,17 @@ where
             return;
         }
         let bounds = layout.bounds();
+        let inh_typo = crate::frame_context::current_inherited_typo();
         match &self.source {
             TextSource::Hidden => {}
             TextSource::Static(cfg) => {
                 if crate::selector_ctx::has_active_inherited_ops() {
-                    let Some(live_cfg) = resolve_static_text_with_inherited(cfg) else {
+                    let Some(mut live_cfg) = resolve_static_text_with_inherited(cfg) else {
                         return;
                     };
+                    if let Some(ref inh) = inh_typo {
+                        live_cfg = live_cfg.with_inherited_typo(inh);
+                    }
                     if live_cfg.sr_only {
                         return;
                     }
@@ -1208,21 +1400,38 @@ where
                 let state = tree
                     .state
                     .downcast_ref::<IssTextState<Renderer::Paragraph>>();
-                draw_text_config(
-                    cfg,
-                    state,
-                    &self.class,
-                    renderer,
-                    theme,
-                    defaults,
-                    bounds,
-                    viewport,
-                );
+                if let Some(ref inh) = inh_typo {
+                    let eff = cfg.with_inherited_typo(inh);
+                    draw_text_config(
+                        &eff,
+                        state,
+                        &self.class,
+                        renderer,
+                        theme,
+                        defaults,
+                        bounds,
+                        viewport,
+                    );
+                } else {
+                    draw_text_config(
+                        cfg,
+                        state,
+                        &self.class,
+                        renderer,
+                        theme,
+                        defaults,
+                        bounds,
+                        viewport,
+                    );
+                }
             }
             TextSource::Dynamic(dyn_src) => {
-                let Some(cfg) = dyn_src.resolve_config() else {
+                let Some(mut cfg) = dyn_src.resolve_config() else {
                     return;
                 };
+                if let Some(ref inh) = inh_typo {
+                    cfg = cfg.with_inherited_typo(inh);
+                }
                 if cfg.sr_only {
                     return;
                 }

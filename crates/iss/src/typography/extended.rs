@@ -13,8 +13,9 @@ use iced::{Color, Length, Pixels, Rectangle, Size};
 use iss_core::values::{BackgroundStack, BoxShadowList};
 use iss_core::{
     AuthoredCorners, DecorationColor, FontSmoothing, ForcedColorAdjust, Hyphens, IssLength,
-    LetterSpacing, LineHeight, OverflowWrap, TextAlign, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
+    LetterSpacing, LineHeight, OverflowWrap, TextAlign, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextUnderlineOffset, TextWrap,
+    WhiteSpace, WordBreak,
 };
 
 use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
@@ -78,6 +79,8 @@ pub(super) struct TextStylePropsKey {
     pub(super) line_height_bits: u32,
     pub(super) letter_spacing_kind: u8,
     pub(super) letter_spacing_bits: u32,
+    pub(super) word_spacing_kind: u8,
+    pub(super) word_spacing_bits: u32,
     pub(super) tabular_nums: bool,
     pub(super) line_clamp: Option<u16>,
     pub(super) truncate: bool,
@@ -203,6 +206,7 @@ impl TextStylePropsKey {
         });
         let (lh_kind, lh_bits) = line_height_key(eff_lh);
         let (ls_kind, ls_bits) = letter_spacing_key(cfg.letter_spacing);
+        let (ws_kind, ws_bits) = letter_spacing_key(cfg.word_spacing);
         let font_features_sig = if cfg.font_features.is_empty() {
             0
         } else {
@@ -218,6 +222,8 @@ impl TextStylePropsKey {
             line_height_bits: lh_bits,
             letter_spacing_kind: ls_kind,
             letter_spacing_bits: ls_bits,
+            word_spacing_kind: ws_kind,
+            word_spacing_bits: ws_bits,
             tabular_nums: cfg.tabular_nums,
             line_clamp: cfg.line_clamp,
             truncate: cfg.truncate,
@@ -263,19 +269,29 @@ pub(super) struct TextConfig<'a> {
     pub(super) overflow_wrap: Option<OverflowWrap>,
     pub(super) hyphens: Option<Hyphens>,
     pub(super) letter_spacing: Option<LetterSpacing>,
+    pub(super) word_spacing: Option<LetterSpacing>,
     pub(super) tabular_nums: bool,
     pub(super) line_clamp: Option<u16>,
+    pub(super) has_explicit_line_clamp: bool,
+    pub(super) has_explicit_text_transform: bool,
     pub(super) text_indent: f32,
     pub(super) decoration_line: TextDecorationLine,
+    pub(super) has_explicit_decoration_line: bool,
     pub(super) decoration_color: Option<DecorationColor>,
     pub(super) decoration_style: TextDecorationStyle,
+    pub(super) has_explicit_decoration_style: bool,
     pub(super) decoration_thickness: TextDecorationThickness,
+    pub(super) has_explicit_decoration_thickness: bool,
     pub(super) underline_offset: TextUnderlineOffset,
+    pub(super) has_explicit_underline_offset: bool,
+    pub(super) decoration_skip_ink: TextDecorationSkipInk,
+    pub(super) has_explicit_decoration_skip_ink: bool,
     pub(super) clip_overflow: bool,
     pub(super) fast_wrapping: text::Wrapping,
     pub(super) bg_clip_gradient: Option<BackgroundStack>,
     pub(super) text_shadows: BoxShadowList,
     pub(super) has_text_shadow_prop: bool,
+    pub(super) has_explicit_text_shadow: bool,
     pub(super) opacity: f32,
     pub(super) first_pseudo: Option<Box<FirstPseudoConfig>>,
     pub(super) before_run: Option<Box<InlinePseudoRun>>,
@@ -444,6 +460,71 @@ fn resolve_text_axis_len(opt: Option<IssLength>, base: Length, avail: f32) -> Le
 }
 
 impl<'a> TextConfig<'a> {
+    /// Applies active ancestor container typography (`text-shadow`, `text-decoration-*`,
+    /// `line-clamp`, `letter-spacing`, `word-spacing`, `text-transform`) when unset on `self`.
+    pub(super) fn with_inherited_typo(
+        &self,
+        inh: &crate::frame_context::InheritedTypoFrame,
+    ) -> TextConfig<'a> {
+        let mut out = self.clone();
+        if !out.has_explicit_text_shadow {
+            if let Some(ref ts) = inh.text_shadows {
+                out.text_shadows = ts.clone();
+                out.has_text_shadow_prop = !ts.is_empty();
+            }
+        }
+        if !out.has_explicit_decoration_line {
+            if let Some(dl) = inh.decoration_line {
+                if dl.has_any_line() {
+                    out.decoration_line = dl;
+                    if out.decoration_color.is_none() {
+                        out.decoration_color = inh.decoration_color;
+                    }
+                    if !out.has_explicit_decoration_style {
+                        if let Some(ds) = inh.decoration_style {
+                            out.decoration_style = ds;
+                        }
+                    }
+                    if !out.has_explicit_decoration_thickness {
+                        if let Some(dt) = inh.decoration_thickness {
+                            out.decoration_thickness = dt;
+                        }
+                    }
+                    if !out.has_explicit_underline_offset {
+                        if let Some(uo) = inh.underline_offset {
+                            out.underline_offset = uo;
+                        }
+                    }
+                    if !out.has_explicit_decoration_skip_ink {
+                        if let Some(sk) = inh.decoration_skip_ink {
+                            out.decoration_skip_ink = sk;
+                        }
+                    }
+                }
+            }
+        }
+        if !out.has_explicit_line_clamp {
+            if let Some(iss_core::LineClamp::Lines(n)) = inh.line_clamp {
+                if n >= 1 {
+                    out.line_clamp = Some(n);
+                    out.clip_overflow = true;
+                }
+            }
+        }
+        if out.letter_spacing.is_none() {
+            out.letter_spacing = inh.letter_spacing;
+        }
+        if out.word_spacing.is_none() {
+            out.word_spacing = inh.word_spacing;
+        }
+        if !out.has_explicit_text_transform {
+            if let Some(tt) = inh.text_transform {
+                out.content = super::apply_text_transform_cow(out.content, Some(tt));
+            }
+        }
+        out
+    }
+
     #[inline]
     pub(super) fn can_use_native_paragraph(&self, inside_indent: f32) -> bool {
         #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -453,6 +534,7 @@ impl<'a> TextConfig<'a> {
 
         !self.decoration_line.has_any_line()
             && native_handles_tracking_and_tnum
+            && self.word_spacing.is_none()
             && !self.font_features.has_custom_span_shaping()
             && self.text_align != TextAlign::Justify
             && self.line_clamp.is_none()
@@ -467,7 +549,6 @@ impl<'a> TextConfig<'a> {
             && self.first_pseudo.is_none()
             && self.before_run.is_none()
             && self.after_run.is_none()
-            && (!self.has_text_shadow_prop || self.font_size.is_some_and(|s| s >= 15.5))
     }
 
     pub(super) fn layout_lines<Renderer>(
@@ -478,10 +559,93 @@ impl<'a> TextConfig<'a> {
         inside_indent: f32,
     ) -> layout::Node
     where
-        Renderer: adv_text::Renderer<Font = Font>,
+        Renderer: adv_text::Renderer<Font = Font> + 'static,
     {
         let rtl = crate::selector_ctx::is_current_direction_rtl();
         let resolved_font = self.font_override.resolve(renderer.default_font());
+
+        let probe_mode =
+            crate::frame_context::FrameContext::with(|fc| fc.layout_probe_mode.get());
+        if matches!(
+            probe_mode,
+            crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: true }
+        ) && (self.clip_overflow || self.truncate)
+        {
+            let resolved_size = self
+                .font_size
+                .unwrap_or_else(|| renderer.default_size().0);
+            let lh = resolve_line_height_px(self.line_height, resolved_size);
+            return layout::Node::new(Size::new(0.0, lh));
+        }
+        if matches!(
+            probe_mode,
+            crate::frame_context::LayoutProbeMode::MinContentWidth
+                | crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: true }
+        ) {
+            let resolved_size = self
+                .font_size
+                .map(Pixels)
+                .unwrap_or_else(|| renderer.default_size());
+            let iced_lh = resolve_iced_line_height(self.line_height, resolved_size.0);
+            let nowrap = matches!(self.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
+                || self.truncate;
+            let wrapping = if nowrap {
+                adv_text::Wrapping::None
+            } else if matches!(self.word_break, Some(WordBreak::All)) {
+                adv_text::Wrapping::Glyph
+            } else {
+                adv_text::Wrapping::Word
+            };
+            let probe_bounds = Size::new(if nowrap { f32::INFINITY } else { 1.0 }, f32::INFINITY);
+            let tracking_px = self
+                .letter_spacing
+                .map_or(0.0, |ls| ls.resolve_px(resolved_size.0));
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            let sz = if tracking_px.abs() > 1e-4 || self.tabular_nums || !self.font_features.is_empty()
+            {
+                shape_raw_text_buffer(
+                    &self.content,
+                    resolved_font,
+                    resolved_size.0,
+                    iced_lh,
+                    tracking_px,
+                    probe_bounds,
+                    wrapping,
+                    adv_text::Alignment::Left,
+                    alignment::Vertical::Top,
+                    self.font_smoothing,
+                    self.font_features.tags(),
+                )
+                .min_bounds
+            } else {
+                Renderer::Paragraph::with_text(adv_text::Text {
+                    content: &self.content,
+                    bounds: probe_bounds,
+                    size: resolved_size,
+                    line_height: iced_lh,
+                    font: resolved_font,
+                    align_x: adv_text::Alignment::Left,
+                    align_y: alignment::Vertical::Top,
+                    shaping: adv_text::Shaping::Advanced,
+                    wrapping,
+                })
+                .min_bounds()
+            };
+            #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+            let sz = Renderer::Paragraph::with_text(adv_text::Text {
+                content: &self.content,
+                bounds: probe_bounds,
+                size: resolved_size,
+                line_height: iced_lh,
+                font: resolved_font,
+                align_x: adv_text::Alignment::Left,
+                align_y: alignment::Vertical::Top,
+                shaping: adv_text::Shaping::Advanced,
+                wrapping,
+            })
+            .min_bounds();
+            return layout::Node::new(sz);
+        }
 
         if self.can_use_native_paragraph(inside_indent) {
             let eff_w = resolve_text_axis_len(self.style_width, self.fast_width, limits.max().width);
@@ -550,14 +714,8 @@ impl<'a> TextConfig<'a> {
                 }
                 let shaping = adv_text::Shaping::Advanced;
                 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                let raw_buf = if self.font_smoothing.is_some()
-                    || !self.font_features.is_empty()
-                    || tracking_px.abs() > 1e-4
-                    || self.tabular_nums
-                    || self.bg_clip_gradient.is_some()
-                    || self.color.is_some_and(|c| c.a < 0.999)
-                {
-                    Some(shape_raw_text_buffer(
+                let raw_buf = crate::backend::renderer_supports_raw_text::<Renderer>().then(|| {
+                    shape_raw_text_buffer(
                         &self.content,
                         resolved_font,
                         resolved_size.0,
@@ -569,12 +727,10 @@ impl<'a> TextConfig<'a> {
                         alignment::Vertical::Top,
                         self.font_smoothing,
                         self.font_features.tags(),
-                    ))
-                } else {
-                    None
-                };
+                    )
+                });
                 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                let need_native_para = raw_buf.is_none() || self.has_text_shadow_prop;
+                let need_native_para = raw_buf.is_none();
                 #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
                 let need_native_para = true;
                 let para = need_native_para.then(|| {
@@ -687,6 +843,9 @@ impl<'a> TextConfig<'a> {
         let tracking_px = self
             .letter_spacing
             .map_or(0.0, |ls| ls.resolve_px(font_sz));
+        let word_spacing_px = self
+            .word_spacing
+            .map_or(0.0, |ws| ws.resolve_px(font_sz));
 
         let first_indent = self.text_indent + inside_indent;
         let wrap_cfg = WrapConfig {
@@ -708,6 +867,7 @@ impl<'a> TextConfig<'a> {
             size: font_sz,
             line_height: iced_lh,
             tracking_px,
+            word_spacing_px,
             tabular_nums: self.tabular_nums,
             smoothing: self.font_smoothing,
             features: iss_core::storage::SmallCopyCow::from_slice(self.font_features.tags()),
@@ -1050,9 +1210,10 @@ impl<'a> TextConfig<'a> {
             }
         }
 
-        // Apply `truncate` or `text-ellipsis` on single-line nowrap overflow.
-        let want_ellipsis =
-            self.truncate || matches!(self.text_overflow, Some(TextOverflow::Ellipsis));
+        // Apply `truncate` or `text-ellipsis` on single-line nowrap overflow ONLY when overflow
+        // clips (`overflow != visible`) per CSS Overflow / MDN `text-overflow` spec!
+        let want_ellipsis = self.truncate
+            || (self.clip_overflow && matches!(self.text_overflow, Some(TextOverflow::Ellipsis)));
         if want_ellipsis && !wrap_cfg.allow_wrap && max_w.is_finite() {
             for (txt, w, ind, _) in &mut raw_lines {
                 let avail = (max_w - *ind).max(1.0);
@@ -1114,7 +1275,6 @@ impl<'a> TextConfig<'a> {
             };
             let avail_w = (resolved.width - ind).max(0.0);
             let mut spans = if self.font_features.has_custom_span_shaping()
-                && !line_cfg.tabular_nums
                 && self.bg_clip_gradient.is_none()
             {
                 let (feat_spans, feat_w) = build_feature_line_spans::<Renderer::Paragraph>(
@@ -1213,7 +1373,7 @@ impl<'a> TextConfig<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_decorations<Renderer: iced::advanced::Renderer>(
+    pub(super) fn draw_decorations<Renderer>(
         &self,
         renderer: &mut Renderer,
         x: f32,
@@ -1222,7 +1382,10 @@ impl<'a> TextConfig<'a> {
         font_sz: f32,
         line_h: f32,
         text_color: Color,
-    ) {
+        spans: &[PlacedSpan<Renderer::Paragraph>],
+    ) where
+        Renderer: adv_text::Renderer<Font = Font>,
+    {
         if !self.decoration_line.has_any_line() || width <= 0.0 {
             return;
         }
@@ -1235,35 +1398,67 @@ impl<'a> TextConfig<'a> {
         }
         let thickness = match self.decoration_thickness {
             TextDecorationThickness::Px(px) => px,
-            TextDecorationThickness::Auto | TextDecorationThickness::FromFont => {
-                (font_sz / 14.0).clamp(1.0, 2.0).round()
-            }
+            TextDecorationThickness::FromFont => (font_sz * 0.0684).max(1.0),
+            TextDecorationThickness::Auto => (font_sz / 14.0).clamp(1.0, 2.0),
         };
         if thickness <= 0.0 {
             return;
         }
 
-        let half_leading = ((line_h - font_sz * 1.21) * 0.5).max(0.0);
-        let baseline_y = line_y + half_leading + font_sz * 0.835;
+        let baseline_y =
+            line_y + super::shaper::blink_estimated_baseline_y(font_sz, line_h);
 
-        let draw_stroke = |renderer: &mut Renderer, y: f32| {
-            draw_styled_line(renderer, x, y, width, thickness, self.decoration_style, color);
+        let draw_stroke = |renderer: &mut Renderer, sx: f32, sy: f32, sw: f32| {
+            draw_styled_line(renderer, sx, sy, sw, thickness, self.decoration_style, color);
         };
 
         if self.decoration_line.contains(TextDecorationLine::UNDERLINE) {
-            let offset = match self.underline_offset {
-                TextUnderlineOffset::Px(px) => px + 1.5,
-                TextUnderlineOffset::Auto => 2.0,
+            let base_under_off = (font_sz * 0.06).max(1.0).round();
+            let uy = match self.underline_offset {
+                TextUnderlineOffset::Px(px) => (baseline_y + base_under_off + px).round(),
+                TextUnderlineOffset::Auto => (baseline_y + base_under_off).round(),
             };
-            draw_stroke(renderer, (baseline_y + offset).round());
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            let skip_gaps = if self.decoration_skip_ink != TextDecorationSkipInk::None {
+                super::decorations::compute_underline_skip_ink_gaps(
+                    spans, x, line_y, uy, thickness,
+                )
+            } else {
+                Vec::new()
+            };
+            #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+            let skip_gaps: Vec<(f32, f32)> = {
+                let _ = spans;
+                Vec::new()
+            };
+            if skip_gaps.is_empty() {
+                draw_stroke(renderer, x, uy, width);
+            } else {
+                let mut cur = x;
+                let end_x = x + width;
+                for (g0, g1) in skip_gaps {
+                    let s0 = cur;
+                    let s1 = g0.min(end_x);
+                    if s1 - s0 >= 0.75 {
+                        draw_stroke(renderer, s0, uy, s1 - s0);
+                    }
+                    cur = cur.max(g1);
+                    if cur >= end_x {
+                        break;
+                    }
+                }
+                if end_x - cur >= 0.75 {
+                    draw_stroke(renderer, cur, uy, end_x - cur);
+                }
+            }
         }
         if self.decoration_line.contains(TextDecorationLine::OVERLINE) {
-            let oy = (line_y + half_leading - font_sz * 0.12 - (thickness - 1.0)).round();
-            draw_stroke(renderer, oy);
+            let oy = (baseline_y - font_sz * (2728.0 / 2816.0)).round();
+            draw_stroke(renderer, x, oy, width);
         }
         if self.decoration_line.contains(TextDecorationLine::LINE_THROUGH) {
             let sy = (baseline_y - font_sz * 0.30).round();
-            draw_stroke(renderer, sy);
+            draw_stroke(renderer, x, sy, width);
         }
     }
 }

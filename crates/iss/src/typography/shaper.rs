@@ -81,12 +81,12 @@ pub(crate) fn resolve_line_height_px(lh: Option<LineHeight>, font_sz: f32) -> f3
     }
 }
 
-/// Computes Blink-parity integer-rounded ascent/descent half-leading baseline Y relative to the
-/// line-box top (`SimpleFontData` integer ascent/descent + `FontHeight::AddLeading` floor half-leading).
+/// Computes Blink/FreeType-parity integer-ceiled ascent/descent half-leading baseline Y relative to
+/// the line-box top (`FT_Size_Metrics::ascender`/`descender` + `FontHeight::AddLeading` floor half-leading).
 #[inline]
 pub(crate) fn blink_baseline_y(line_height_px: f32, ascent_px: f32, descent_px: f32) -> f32 {
-    let b_asc = ascent_px.round();
-    let b_desc = descent_px.round();
+    let b_asc = ascent_px.ceil();
+    let b_desc = descent_px.ceil();
     let leading = line_height_px - (b_asc + b_desc);
     let half_leading = (leading * 0.5).floor();
     b_asc + half_leading

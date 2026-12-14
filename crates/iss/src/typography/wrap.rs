@@ -64,6 +64,7 @@ pub(super) struct WrapConfig {
     pub(super) size: f32,
     pub(super) line_height: adv_text::LineHeight,
     pub(super) tracking_px: f32,
+    pub(super) word_spacing_px: f32,
     pub(super) tabular_nums: bool,
     pub(super) smoothing: Option<FontSmoothing>,
     pub(super) features: SmallCopyCow<FontFeatureTag, 4>,
@@ -149,6 +150,11 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
     if s.is_empty() {
         return 0.0;
     }
+    let word_delta = if cfg.word_spacing_px.abs() > 1e-4 {
+        (s.bytes().filter(|&b| b == b' ').count() as f32) * cfg.word_spacing_px
+    } else {
+        0.0
+    };
     #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     if cfg.needs_raw_shaper() {
         let raw = shape_raw_text_buffer(
@@ -164,17 +170,17 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
             cfg.smoothing,
             cfg.features.as_slice(),
         );
-        return raw.min_bounds.width;
+        return (raw.min_bounds.width + word_delta).max(0.0);
     }
     let base_w = measure_str_plain_width::<P>(s, cfg.font, cfg.size, cfg.line_height);
     if cfg.tracking_px.abs() < 1e-4 {
-        return base_w;
+        return (base_w + word_delta).max(0.0);
     }
     let n = s.chars().count();
     if n > 1 {
-        (base_w + cfg.tracking_px * ((n - 1) as f32)).max(0.0)
+        (base_w + cfg.tracking_px * ((n - 1) as f32) + word_delta).max(0.0)
     } else {
-        base_w
+        (base_w + word_delta).max(0.0)
     }
 }
 
@@ -603,25 +609,70 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
         }
     }
 
+    // 2.5. Non-zero CSS `word-spacing`: split at `' '` boundaries while shaping each word in full
+    //      through HarfBuzz/cosmic-text so intra-word GPOS kerning & OpenType features stay intact.
+    if cfg.word_spacing_px.abs() > 1e-4 && line_text.contains(' ') {
+        let mut word_cfg = cfg.clone();
+        word_cfg.word_spacing_px = 0.0;
+        let base_sp_w = measure_str_width::<P>(" ", &word_cfg);
+        let step_sp_w = (base_sp_w + cfg.word_spacing_px).max(0.0);
+        let mut spans = Vec::new();
+        let mut cx = 0.0_f32;
+        for (idx, word) in line_text.split(' ').enumerate() {
+            if idx > 0 {
+                cx += step_sp_w;
+            }
+            if word.is_empty() {
+                continue;
+            }
+            let ww = measure_str_width::<P>(word, &word_cfg);
+            let (_, wp) = measure_str_plain::<P>(word, cfg.font, cfg.size, cfg.line_height);
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            let raw_buf = Some(shape_raw_text_buffer(
+                word,
+                cfg.font,
+                cfg.size,
+                cfg.line_height,
+                cfg.tracking_px,
+                Size::new(f32::INFINITY, f32::INFINITY),
+                adv_text::Wrapping::None,
+                adv_text::Alignment::Left,
+                alignment::Vertical::Top,
+                cfg.smoothing,
+                cfg.features.as_slice(),
+            ));
+            spans.push(PlacedSpan {
+                x_offset: cx,
+                y_offset: 0.0,
+                para: wp,
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                raw_buf,
+                color_override: None,
+                bg_box: None,
+                extra: SpanExtra::None,
+            });
+            cx += ww;
+        }
+        return spans;
+    }
+
     // 3. Unified single-span line shaped directly by `cosmic-text 0.15` (preserving GPOS kerning,
     //    `Attrs::letter_spacing`, and OpenType `tnum` / font features with zero software loops).
     let (_, p) = measure_str_plain::<P>(line_text, cfg.font, cfg.size, cfg.line_height);
     #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-    let raw_buf = cfg.needs_raw_shaper().then(|| {
-        shape_raw_text_buffer(
-            line_text,
-            cfg.font,
-            cfg.size,
-            cfg.line_height,
-            cfg.tracking_px,
-            Size::new(f32::INFINITY, f32::INFINITY),
-            adv_text::Wrapping::None,
-            adv_text::Alignment::Left,
-            alignment::Vertical::Top,
-            cfg.smoothing,
-            cfg.features.as_slice(),
-        )
-    });
+    let raw_buf = Some(shape_raw_text_buffer(
+        line_text,
+        cfg.font,
+        cfg.size,
+        cfg.line_height,
+        cfg.tracking_px,
+        Size::new(f32::INFINITY, f32::INFINITY),
+        adv_text::Wrapping::None,
+        adv_text::Alignment::Left,
+        alignment::Vertical::Top,
+        cfg.smoothing,
+        cfg.features.as_slice(),
+    ));
     vec![PlacedSpan {
         x_offset: 0.0,
         y_offset: 0.0,
