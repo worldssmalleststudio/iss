@@ -22,7 +22,7 @@ use crate::iss_box::{IssBox, IssDynamicBoxTag};
 use crate::selector_ctx::IssNodeState;
 use crate::typography::{resolve_iced_font, IssList, IssText};
 use crate::{
-    to_iced_color, to_iced_line_height, to_iced_shadow, IntoIss,
+    to_iced_color, to_iced_shadow, IntoIss,
 };
 use super::container::{
     effective_padding, resolve_box_lengths, wrap_in_styled_container,
@@ -1682,7 +1682,10 @@ where
         compute_input_padding_inner(style, hide_border)
     };
     let resolved_font = resolve_input_font(style, use_placeholder_font);
-    let resolved_lh = style.resolved_line_height().map(to_iced_line_height);
+    let resolved_lh = Some(crate::typography::shaper::resolve_iced_line_height(
+        style.resolved_line_height(),
+        style.font_size().unwrap_or(16.0),
+    ));
     if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
         width = match content_text {
             Some(txt) => {

@@ -281,7 +281,7 @@ pub(super) fn shape_raw_text_buffer(
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    let t0 = std::time::Instant::now();
+    let t0 = iced::time::Instant::now();
     let mut font_system = gtext::font_system().write().expect("Write font system");
     let mut buffer = ct::Buffer::new(font_system.raw(), ct::Metrics::new(font_size, abs_lh));
     buffer.set_size(font_system.raw(), Some(bounds.width), Some(bounds.height));

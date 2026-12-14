@@ -8,6 +8,7 @@ mod layout_flex_grid;
 mod media_html;
 mod node;
 mod node_html;
+mod phase1_regressions;
 mod responsive_dark;
 mod tables_motion_interactivity;
 mod typography_bg_border;
@@ -22,6 +23,7 @@ pub use node::{
     ParityTableCell, ParityTableRow, ParityWgpuElement, CANVAS_BG, TEST_PATTERN_H, TEST_PATTERN_W,
     VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
 };
+pub use phase1_regressions::*;
 pub use responsive_dark::*;
 pub use tables_motion_interactivity::*;
 pub use typography_bg_border::*;

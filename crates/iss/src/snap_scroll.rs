@@ -3,7 +3,7 @@
 //! and ambient scroll-offset tracking for `position: sticky` and `position: fixed` (`#16`).
 
 use std::cell::RefCell;
-use std::time::Instant;
+use iced::time::Instant;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;

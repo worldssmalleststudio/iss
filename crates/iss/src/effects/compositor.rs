@@ -320,6 +320,10 @@ struct OverlaySkiaBackdrop {
 thread_local! {
     static BACKDROP_STACK: RefCell<Vec<BackdropFrame>> = const { RefCell::new(Vec::new()) };
     static OVERLAY_SKIA_BACKDROP_CACHE: RefCell<Option<OverlaySkiaBackdrop>> = const { RefCell::new(None) };
+    /// Nesting depth of `OffscreenBuffer::capture_with_scale`. While `> 0`, the active
+    /// `renderer` is a swapped offscreen capture buffer with a translation transform, NOT
+    /// the enclosing backdrop group renderer, so `flush_active_backdrop` must not swap it.
+    static OFFSCREEN_CAPTURE_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Returns `true` if a `mix-blend-mode` / `backdrop-filter` capture group is currently active.
@@ -624,6 +628,7 @@ impl OffscreenBuffer {
                 if self.finished {
                     return;
                 }
+                let _ = OFFSCREEN_CAPTURE_DEPTH.try_with(|d| d.set(d.get().saturating_sub(1)));
                 if let (Some(skia), Some(mut orig)) =
                     (downcast_skia_mut(self.renderer), self.offscreen.take())
                 {
@@ -634,6 +639,7 @@ impl OffscreenBuffer {
         impl<R: 'static> SkiaSwapBack<'_, R> {
             fn finish(mut self) -> PooledRenderer {
                 self.finished = true;
+                OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
                 let mut orig = self
                     .offscreen
                     .take()
@@ -649,6 +655,7 @@ impl OffscreenBuffer {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *offscreen);
         }
+        OFFSCREEN_CAPTURE_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
         let guard = SkiaSwapBack {
             renderer,
             offscreen: Some(offscreen),
@@ -1440,7 +1447,10 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     }
     #[cfg(feature = "tiny-skia")]
     {
-        if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {
+        if !has_active_backdrop()
+            || OFFSCREEN_CAPTURE_DEPTH.with(Cell::get) > 0
+            || downcast_skia_mut(renderer).is_none()
+        {
             return false;
         }
     let (full_w, full_h, scale, default_font, default_size) = BACKDROP_STACK.with(|s| {
@@ -2549,7 +2559,10 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
-        if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {
+        if !has_active_backdrop()
+            || OFFSCREEN_CAPTURE_DEPTH.with(Cell::get) > 0
+            || downcast_skia_mut(renderer).is_none()
+        {
             return false;
         }
 

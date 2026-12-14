@@ -558,7 +558,7 @@ fn stamp_line_join(
 
 /// Pure-safe-Rust 4x4 SSAA scanline + analytical stroke rasterizer for [`SvgScene`].
 /// Runs in `< 0.15ms` per icon with ZERO `usvg`, ZERO `resvg`, and ZERO `fontdb` disk scan!
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[cfg(feature = "wgpu")]
 pub(super) fn rasterize_svg_scene_pure(
     scene: &SvgScene,
     width_px: u32,

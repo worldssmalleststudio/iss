@@ -17,9 +17,9 @@ use super::shadows::{f32_q, fnv1a_u64, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIE
 use iss_core::storage::OwnedStorage;
 use iss_core::values::{parse_css_paint_image_list, PaintImageSpec};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use iss_core::values::{
-    resolve_gradient_to_concrete, resolve_image_source, ResolvedGradientKind,
-};
+use iss_core::values::{resolve_gradient_to_concrete, resolve_image_source};
+#[cfg(feature = "wgpu")]
+use iss_core::values::ResolvedGradientKind;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
     BgCoord, BgSize, BgSizeDim, ColdEffects, IssColor, MaskClip, MaskComposite, MaskMode,

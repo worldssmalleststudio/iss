@@ -587,6 +587,172 @@ pub fn compose_side_by_side(html: &RgbaImage, iced: &RgbaImage, diff: &RgbaImage
     }
 }
 
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x0E, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        '%' => [0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        _ => [0x00; 7],
+    }
+}
+
+fn draw_bitmap_label(
+    buf: &mut [u8],
+    img_w: u32,
+    img_h: u32,
+    x0: u32,
+    y0: u32,
+    text: &str,
+    rgb: [u8; 3],
+) {
+    let scale = 2u32;
+    let mut cx = x0;
+    for ch in text.chars() {
+        let rows = glyph_5x7(ch);
+        for (ry, &bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits & (1 << (4 - rx))) != 0 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let px = cx + rx * scale + sx;
+                            let py = y0 + (ry as u32) * scale + sy;
+                            if px < img_w && py < img_h {
+                                let off = ((py * img_w + px) * 4) as usize;
+                                buf[off] = rgb[0];
+                                buf[off + 1] = rgb[1];
+                                buf[off + 2] = rgb[2];
+                                buf[off + 3] = 255;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cx += 6 * scale;
+    }
+}
+
+/// Composites a crisp labeled 3-panel `[Chromium | ISS | Diff x4]` comparison PNG with a 28px
+/// header bar displaying panel labels and pixel-match + MAE metrics.
+pub fn compose_labeled_diff_x4(
+    html: &RgbaImage,
+    iced: &RgbaImage,
+    iss_label: &str,
+    metrics: &ParityMetrics,
+) -> RgbaImage {
+    assert_eq!(html.width, iced.width);
+    assert_eq!(html.height, iced.height);
+    let w = html.width;
+    let h = html.height;
+    let div: u32 = 4;
+    let header_h: u32 = 28;
+    let total_w = w * 3 + div * 2;
+    let total_h = header_h + h;
+    let mut out = vec![0u8; (total_w * total_h * 4) as usize];
+
+    // Fill header bar dark slate (#111827).
+    for y in 0..header_h {
+        let row = (y * total_w * 4) as usize;
+        for x in 0..total_w {
+            let p = row + (x * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0x11, 0x18, 0x27, 0xFF]);
+        }
+    }
+    // 2px subtle bottom rule under header.
+    for y in (header_h - 2)..header_h {
+        let row = (y * total_w * 4) as usize;
+        for x in 0..total_w {
+            let p = row + (x * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0x33, 0x41, 0x55, 0xFF]);
+        }
+    }
+
+    let diff_label = format!(
+        "DIFF X4  MATCH={:.2}%  MAE={:.2}",
+        metrics.tol_match_pct, metrics.mae_rgb
+    );
+    draw_bitmap_label(&mut out, total_w, total_h, 10, 7, "CHROMIUM (TAILWIND V4)", [248, 250, 252]);
+    draw_bitmap_label(&mut out, total_w, total_h, w + div + 10, 7, iss_label, [125, 211, 252]);
+    draw_bitmap_label(&mut out, total_w, total_h, w * 2 + div * 2 + 10, 7, &diff_label, [250, 204, 21]);
+
+    for y in 0..h {
+        let dst_row = ((header_h + y) * total_w * 4) as usize;
+        let src_row = (y * w * 4) as usize;
+        let row_bytes = (w * 4) as usize;
+
+        out[dst_row..dst_row + row_bytes].copy_from_slice(&html.data[src_row..src_row + row_bytes]);
+        for dx in 0..div {
+            let p = dst_row + ((w + dx) * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
+        }
+        let mid_off = dst_row + ((w + div) * 4) as usize;
+        out[mid_off..mid_off + row_bytes].copy_from_slice(&iced.data[src_row..src_row + row_bytes]);
+        for dx in 0..div {
+            let p = dst_row + ((w * 2 + div + dx) * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
+        }
+        let right_off = dst_row + ((w * 2 + div * 2) * 4) as usize;
+        for x in 0..w {
+            let s = src_row + (x * 4) as usize;
+            let d = right_off + (x * 4) as usize;
+            let dr = (u16::from(html.data[s].abs_diff(iced.data[s])) * 4).min(255) as u8;
+            let dg = (u16::from(html.data[s + 1].abs_diff(iced.data[s + 1])) * 4).min(255) as u8;
+            let db = (u16::from(html.data[s + 2].abs_diff(iced.data[s + 2])) * 4).min(255) as u8;
+            out[d] = dr;
+            out[d + 1] = dg;
+            out[d + 2] = db;
+            out[d + 3] = 255;
+        }
+    }
+
+    RgbaImage {
+        width: total_w,
+        height: total_h,
+        data: out,
+    }
+}
+
 /// Vertically stacks two side-by-side comparison PNGs (used for combined `page_13_responsive.png`).
 pub fn stack_images_vertical(top: &RgbaImage, bottom: &RgbaImage) -> RgbaImage {
     let div: u32 = 4;

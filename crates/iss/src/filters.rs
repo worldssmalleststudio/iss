@@ -1926,7 +1926,7 @@ where
         };
 
         if let Some((x, y, draw_w, draw_h, snap_scale, handle)) = result {
-            if active_in_tree && max_blur_px >= 0.15 {
+            if active_in_tree && flush_before_read && max_blur_px >= 0.15 {
                 crate::effects::clear_active_backdrop_rounded(
                     bounds,
                     eff_radius,

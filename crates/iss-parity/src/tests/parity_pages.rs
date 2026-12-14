@@ -489,3 +489,55 @@ use super::{assert_fixture_parity, optional_out_dir};
     fn parity_page_62_theme_variables() {
         assert_fixture_parity(page_62_theme_variables());
     }
+
+    #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
+    fn parity_phase1_regressions() {
+        use crate::harness::{
+            compare_images, compose_labeled_diff_x4, render_html, render_iced, render_iced_wgpu,
+        };
+        assert!(
+            cfg!(feature = "web-colors"),
+            "parity_phase1_regressions compares headless wgpu against sRGB Chromium and requires `web-colors`; run: cargo test -p iss-parity --features web-colors --lib parity_phase1_regressions -- --ignored --nocapture --test-threads=1"
+        );
+        let out_dir = std::env::var_os("ISS_PHASE1_DIFF_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(optional_out_dir);
+        let fixtures = [
+            phase1_a_clip_path(),
+            phase1_b_backdrop_filter(),
+            phase1_c_bg_and_mask(),
+            phase1_d_typography(),
+        ];
+        for fx in &fixtures {
+            let html = render_html(fx);
+            let wgpu = render_iced_wgpu(fx);
+            let skia = render_iced(fx);
+            let (wgpu_m, _) = compare_images(fx, &html, &wgpu, 8);
+            let (skia_m, _) = compare_images(fx, &html, &skia, 8);
+            println!(
+                "[PHASE1][wgpu]      {}: tol_match={:.2}% exact={:.2}% mae={:.3} max_diff={}",
+                fx.id, wgpu_m.tol_match_pct, wgpu_m.exact_match_pct, wgpu_m.mae_rgb, wgpu_m.max_channel_diff
+            );
+            println!(
+                "[PHASE1][tiny-skia] {}: tol_match={:.2}% exact={:.2}% mae={:.3} max_diff={}",
+                fx.id, skia_m.tol_match_pct, skia_m.exact_match_pct, skia_m.mae_rgb, skia_m.max_channel_diff
+            );
+            if let Some(ref dir) = out_dir {
+                let wgpu_panel = compose_labeled_diff_x4(&html, &wgpu, "ISS (WGPU)", &wgpu_m);
+                let skia_panel = compose_labeled_diff_x4(&html, &skia, "ISS (TINY-SKIA)", &skia_m);
+                write_png_rgba(&dir.join(format!("{}_wgpu_diff.png", fx.id)), &wgpu_panel);
+                write_png_rgba(&dir.join(format!("{}_skia_diff.png", fx.id)), &skia_panel);
+            }
+            assert!(
+                wgpu_m.passed,
+                "Phase 1 wgpu parity failed for {}: {:.2}% < {:.1}%",
+                fx.id, wgpu_m.tol_match_pct, wgpu_m.min_required_pct
+            );
+            assert!(
+                skia_m.passed,
+                "Phase 1 tiny-skia parity failed for {}: {:.2}% < {:.1}%",
+                fx.id, skia_m.tol_match_pct, skia_m.min_required_pct
+            );
+        }
+    }

@@ -37,6 +37,12 @@ png = "0.17"
 zune-jpeg = "0.4"
 image-webp = "0.2"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["thread-pool"] }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 iced = { version = "0.14", default-features = false, features = ["thread-pool", "x11", "wayland"] }
 

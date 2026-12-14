@@ -1542,7 +1542,8 @@ where
                 );
             });
             #[cfg(feature = "tiny-skia")]
-            if crate::effects::has_active_backdrop()
+            if !flushed_backdrop
+                && crate::effects::has_active_backdrop()
                 && crate::effects::downcast_skia_mut(renderer).is_some()
             {
                 crate::effects::flush_active_backdrop(renderer);

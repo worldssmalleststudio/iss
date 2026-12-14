@@ -582,7 +582,7 @@ pub(crate) struct ActiveTransition {
     pub(crate) from_style: IssStyle,
     /// Clock anchor set on the first `Event::Window(window::Event::RedrawRequested(now))`
     /// after the transition starts so idle periods before an interaction never snap elapsed time.
-    pub(crate) started_at: Option<std::time::Instant>,
+    pub(crate) started_at: Option<iced::time::Instant>,
     pub(crate) total_ms: f32,
 }
 
@@ -592,7 +592,7 @@ pub(crate) struct ActiveTransition {
 pub(crate) struct TransitionState {
     pub(crate) target_style: IssStyle,
     pub(crate) active: Option<ActiveTransition>,
-    pub(crate) last_now: Option<std::time::Instant>,
+    pub(crate) last_now: Option<iced::time::Instant>,
     /// Base environment key (excluding transition/animation frame epochs) for `target_style`.
     pub(crate) last_env_key: u64,
     /// Monotonic frame epoch bumped whenever active interpolation advances or settles.
@@ -606,9 +606,9 @@ pub(crate) struct TransitionState {
 pub(crate) struct AnimationClock {
     pub(crate) preset: iss_core::AnimationPreset,
     /// Anchor timestamp captured on the first `Event::Window(window::Event::RedrawRequested(now))`.
-    pub(crate) started_at: Option<std::time::Instant>,
+    pub(crate) started_at: Option<iced::time::Instant>,
     /// Most recent `RedrawRequested(now)` timestamp observed by `Widget::update`.
-    pub(crate) last_now: Option<std::time::Instant>,
+    pub(crate) last_now: Option<iced::time::Instant>,
     /// Monotonic frame epoch bumped whenever elapsed animation time advances.
     pub(crate) frame_epoch: u64,
 }
@@ -781,7 +781,7 @@ impl IssBoxTreeState {
     /// (skips cloning `effective` and skips `styles_semantically_equal`).
     pub(crate) fn advance_active_transition(
         &mut self,
-        redraw_now: Option<std::time::Instant>,
+        redraw_now: Option<iced::time::Instant>,
     ) -> bool {
         let Some(tr) = self.transition.as_deref_mut() else {
             return false;
@@ -811,7 +811,7 @@ impl IssBoxTreeState {
         &mut self,
         next_target: IssStyle,
         env_key: u64,
-        redraw_now: Option<std::time::Instant>,
+        redraw_now: Option<iced::time::Instant>,
     ) -> bool {
         let tr = match self.transition.as_deref_mut() {
             Some(tr) => tr,
@@ -891,7 +891,7 @@ impl IssBoxTreeState {
     pub(crate) fn reconcile_animation(
         &mut self,
         active_preset: Option<iss_core::AnimationPreset>,
-        redraw_now: Option<std::time::Instant>,
+        redraw_now: Option<iced::time::Instant>,
     ) -> bool {
         let Some(preset) = active_preset else {
             self.animation = None;
@@ -1267,6 +1267,7 @@ impl IssBoxConfig {
             .filter(|c| !c.is_none())
     }
 
+    #[cfg(feature = "wgpu")]
     #[inline]
     pub(super) fn has_active_clip_path(&self) -> bool {
         self.clip_path().is_some()

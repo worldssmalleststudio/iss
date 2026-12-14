@@ -2,6 +2,7 @@
 //! SDF dispatch) and ancestor geometric clip hit-test stack.
 
 use std::cell::RefCell;
+#[cfg(feature = "wgpu")]
 use std::sync::Arc;
 
 use iced::{Padding, Point, Rectangle};
@@ -10,6 +11,7 @@ use iss_core::values::{
     ResolvedClipGeometry,
 };
 
+#[cfg(feature = "wgpu")]
 use crate::effects::{f32_q, fnv1a_u64};
 
 // ============================================================================
@@ -151,6 +153,7 @@ pub(crate) fn analytical_wgpu_clip_sdf(
 /// Rasterizes any [`ResolvedClipGeometry`] into `out` (`out_w * out_h` coverage values in `[0, 1]`)
 /// using analytical SDFs for `Inset`/`Circle`/`Ellipse` and 4x4 SSAA scanline rasterization for
 /// `Polygon`/`Path` (zero external dependencies; works identically on `wgpu`-only & `wasm32`).
+#[cfg(feature = "tiny-skia")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rasterize_clip_mask_f32(
     geom: &ResolvedClipGeometry,
