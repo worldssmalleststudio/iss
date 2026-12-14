@@ -1,3 +1,5 @@
+/* @ts-self-types="./iss_web_preview.d.ts" */
+
 /**
  * Interactive Iced + ISS preview instance mounted onto a single HTML5 `<canvas>`.
  */
@@ -230,6 +232,13 @@ export class PreviewApp {
         return ret >>> 0;
     }
     /**
+     * Updates the live backdrop blur radius (`0..=32` px) on `landing-glass-pass`.
+     * @param {number} blur_px
+     */
+    set_blur_px(blur_px) {
+        wasm.previewapp_set_blur_px(this.__wbg_ptr, blur_px);
+    }
+    /**
      * Switches the active demo on this canvas (e.g. Hero tab switch).
      * @param {string} demo_id
      */
@@ -249,7 +258,15 @@ export class PreviewApp {
         }
     }
     /**
-     * Updates demo-specific runtime parameters (glass utility flags, palette index, focus target).
+     * Switches the active landing look (`0..=4`: Daylight Glass, Midnight, WSS Carbon,
+     * Swiss Vermilion, Archival Paper) without rebuilding the canvas.
+     * @param {number} look_idx
+     */
+    set_look(look_idx) {
+        wasm.previewapp_set_look(this.__wbg_ptr, look_idx);
+    }
+    /**
+     * Updates demo-specific runtime parameters (hero toggle mask, blur radius, deck state).
      * @param {number} a
      * @param {number} b
      */
@@ -257,8 +274,20 @@ export class PreviewApp {
         wasm.previewapp_set_params(this.__wbg_ptr, a, b);
     }
     /**
-     * Lightweight bitmask describing live interactive widget states (hover/active/focus/group
-     * for Band 1, glass flags for Band 2, palette/enabled for Band 3).
+     * Applies a live `tw!()` class override to `landing-soft-static` or `landing-kibby-review`.
+     * Returns `true` when all classes parse cleanly, or `false` when a diagnostic is recorded
+     * (readable via `tw_diagnostic()`).
+     * @param {string} classes
+     * @returns {boolean}
+     */
+    set_tw_classes(classes) {
+        const ptr0 = passStringToWasm0(classes, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.previewapp_set_tw_classes(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
+     * Lightweight bitmask describing live interactive widget states.
      * @returns {number}
      */
     state_mask() {
@@ -273,6 +302,26 @@ export class PreviewApp {
     tick(dt_ms) {
         const ret = wasm.previewapp_tick(this.__wbg_ptr, dt_ms);
         return ret !== 0;
+    }
+    /**
+     * Returns the most recent `iss::parse_classes` diagnostic message (empty string when valid).
+     * @returns {string}
+     */
+    tw_diagnostic() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.previewapp_tw_diagnostic(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
+        }
     }
 }
 if (Symbol.dispose) PreviewApp.prototype[Symbol.dispose] = PreviewApp.prototype.free;

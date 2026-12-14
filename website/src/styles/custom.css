@@ -21,7 +21,8 @@
   --sl-hue-purple: 205;
   --sl-hue-green: 192;
 
-  --iss-stage-bg: #111520;
+  --iss-stage-bg: #10131a;
+  --iss-live-stage-bg: #10131a;
   --iss-muted: var(--sl-color-gray-3);
   --iss-accent-soft: var(--iss-current-bg);
   --iss-ease: cubic-bezier(0.23, 1, 0.32, 1);
@@ -68,6 +69,10 @@
   --iss-shadow-hi: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 6px rgba(15, 23, 42, 0.05), 0 14px 32px rgba(15, 23, 42, 0.08);
   --iss-current-bg: rgba(30, 120, 184, 0.11);
   --iss-current-ink: #124c78;
+  --iss-stage-bg: #f1f5f9;
+  --iss-live-stage-bg: #f1f5f9;
+  --iss-muted: #647088;
+  --iss-accent-soft: rgba(30, 120, 184, 0.12);
 }
 
 /* ---------- Dark: Midnight (neutral monochrome obsidian, matched 1:1 with Home) ---------- */
@@ -112,6 +117,10 @@
   --iss-shadow-hi: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 16px 38px rgba(0, 0, 0, 0.48);
   --iss-current-bg: rgba(255, 255, 255, 0.10);
   --iss-current-ink: #ffffff;
+  --iss-stage-bg: #10131a;
+  --iss-live-stage-bg: #10131a;
+  --iss-muted: #8893a8;
+  --iss-accent-soft: rgba(108, 184, 235, 0.16);
 }
 
 /* ---------- Dark: WSS Carbon (Matte Carbon + Signal Yellow) ---------- */
@@ -146,6 +155,10 @@
   --iss-head: #222227;
   --iss-current-bg: rgba(245, 224, 39, 0.14);
   --iss-current-ink: #f7e96d;
+  --iss-stage-bg: #10131a;
+  --iss-live-stage-bg: #111113;
+  --iss-muted: #8b8b96;
+  --iss-accent-soft: rgba(245, 224, 39, 0.16);
 }
 
 /* ---------- Light: Swiss Vermilion ---------- */
@@ -185,6 +198,10 @@
   --iss-head: #fafafa;
   --iss-current-bg: rgba(214, 58, 36, 0.10);
   --iss-current-ink: #9c2212;
+  --iss-stage-bg: #f1f5f9;
+  --iss-live-stage-bg: #ffffff;
+  --iss-muted: #666666;
+  --iss-accent-soft: rgba(214, 58, 36, 0.12);
 }
 
 /* ---------- Light: Archival Paper ---------- */
@@ -226,6 +243,10 @@
   --iss-shadow-hi: inset 0 1px 0 rgba(255, 252, 244, 0.92), 0 2px 6px rgba(38, 30, 22, 0.08), 0 14px 32px rgba(38, 30, 22, 0.10);
   --iss-current-bg: rgba(180, 83, 9, 0.14);
   --iss-current-ink: #78350f;
+  --iss-stage-bg: #f1f5f9;
+  --iss-live-stage-bg: #eee8db;
+  --iss-muted: #726352;
+  --iss-accent-soft: rgba(180, 83, 9, 0.14);
 }
 
 :root[data-theme='dark'],

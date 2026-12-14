@@ -17,6 +17,7 @@ export interface IssWasmModule {
 
 export interface IssPreviewInstance {
   set_demo(demoId: string): void;
+  set_look(lookIdx: number): void;
   resize(logicalWidth: number, logicalHeight: number, dpr: number): void;
   resize_physical(physWidth: number, physHeight: number, dpr: number): void;
   physical_width(): number;
@@ -62,7 +63,25 @@ const FONT_FILES = [
   'Inter-SemiBold.otf',
   'Inter-Bold.otf',
   'LiberationMono-Regular.ttf',
+  'LiberationMono-Bold.ttf',
 ];
+
+const LOOK_INDEX: Record<string, number> = {
+  cream: 0,
+  roki: 1,
+  carbon: 2,
+  swiss: 3,
+  paper: 4,
+};
+
+function getActiveLookIdx(): number {
+  const root = document.documentElement;
+  const look = root.dataset.look;
+  if (look && Object.prototype.hasOwnProperty.call(LOOK_INDEX, look)) {
+    return LOOK_INDEX[look];
+  }
+  return root.dataset.theme === 'dark' ? 1 : 0;
+}
 
 declare const __ISS_WASM_VERSION__: string | undefined;
 
@@ -132,7 +151,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     onStateChange,
     enableTabFocus,
   } = opts;
+  const measureTarget = canvas.parentElement ?? canvas;
   let currentDemo = opts.demoId;
+  let currentLook = -1;
   let app: IssPreviewInstance | null = null;
   let memory: WebAssembly.Memory | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
@@ -144,6 +165,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let moveRafId = 0;
   let resizeRafId = 0;
   let ro: ResizeObserver | null = null;
+  let lookMo: MutationObserver | null = null;
+  let observedDevicePx: { w: number; h: number } | null = null;
+  let lastIcedScale = 0;
   let pendingMove: [number, number] | null = null;
   let pendingParams: [number, number] | null = null;
   let lastStateMask = -1;
@@ -151,21 +175,42 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let pointerFocusing = false;
 
   function computeSurfaceSize(): { physW: number; physH: number; icedScale: number } {
-    const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
-    const cssW = rect.width > 1 ? rect.width : logicalWidth;
-    const cssH = rect.height > 1 ? rect.height : logicalHeight;
-    const physW = Math.max(1, Math.round(cssW * dpr));
-    const physH = Math.max(1, Math.round(cssH * dpr));
+    const rawDpr = Math.max(window.devicePixelRatio || 1, 0.5);
     const minLogW = minLogicalWidth ?? logicalWidth;
-    const icedScale = cssW >= minLogW ? dpr : Math.max(0.25, physW / minLogW);
+    let physW: number;
+    let physH: number;
+    if (observedDevicePx && observedDevicePx.w > 1 && observedDevicePx.h > 1) {
+      physW = Math.max(1, Math.round(observedDevicePx.w));
+      physH = Math.max(1, Math.round(observedDevicePx.h));
+      if (canvas.style.width) canvas.style.width = '';
+      if (canvas.style.height) canvas.style.height = '';
+    } else {
+      const dpr = Math.min(Math.max(rawDpr, 1), 3);
+      const rect = measureTarget.getBoundingClientRect();
+      const cssW = rect.width > 1 ? rect.width : logicalWidth;
+      const cssH = rect.height > 1 ? rect.height : logicalHeight;
+      physW = Math.max(1, Math.round(cssW * dpr));
+      physH = Math.max(1, Math.round(cssH * dpr));
+      canvas.style.width = `${physW / dpr}px`;
+      canvas.style.height = `${physH / dpr}px`;
+      const effectiveCssW = physW / dpr;
+      const icedScale = effectiveCssW >= minLogW - 0.5 ? dpr : Math.max(0.25, physW / minLogW);
+      return { physW, physH, icedScale };
+    }
+    const effectiveCssW = physW / rawDpr;
+    const icedScale = effectiveCssW >= minLogW - 0.5 ? rawDpr : Math.max(0.25, physW / minLogW);
     return { physW, physH, icedScale };
   }
 
   function syncSurfaceSize() {
     if (!app || destroyed) return;
     const { physW, physH, icedScale } = computeSurfaceSize();
-    if (app.physical_width() !== physW || app.physical_height() !== physH) {
+    if (
+      app.physical_width() !== physW ||
+      app.physical_height() !== physH ||
+      Math.abs(icedScale - lastIcedScale) > 0.001
+    ) {
+      lastIcedScale = icedScale;
       app.resize_physical(physW, physH, icedScale);
       renderAndBlit();
     }
@@ -177,6 +222,16 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       resizeRafId = 0;
       syncSurfaceSize();
     });
+  }
+
+  function syncLook() {
+    if (!app || destroyed) return;
+    const nextLook = getActiveLookIdx();
+    if (nextLook !== currentLook) {
+      currentLook = nextLook;
+      app.set_look(nextLook);
+      renderAndBlit();
+    }
   }
 
   function syncStateMask() {
@@ -391,6 +446,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       if (destroyed) return;
       memory = loaded.memory;
       const { physW, physH, icedScale } = computeSurfaceSize();
+      lastIcedScale = icedScale;
       ctx = canvas.getContext('2d', { alpha: false });
       app = new loaded.mod.PreviewApp(
         currentDemo,
@@ -399,6 +455,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         icedScale,
       );
       app.resize_physical(physW, physH, icedScale);
+      currentLook = getActiveLookIdx();
+      app.set_look(currentLook);
       if (pendingParams) {
         app.set_params(pendingParams[0], pendingParams[1]);
         pendingParams = null;
@@ -416,10 +474,33 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         canvas.addEventListener('blur', onBlur);
       }
       document.addEventListener('visibilitychange', onVisibility);
+      document.addEventListener('iss-look-sync', syncLook);
+      if (typeof MutationObserver !== 'undefined') {
+        lookMo = new MutationObserver(syncLook);
+        lookMo.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['data-look', 'data-theme'],
+        });
+      }
       window.addEventListener('resize', scheduleResize, { passive: true });
       if (typeof ResizeObserver !== 'undefined') {
-        ro = new ResizeObserver(scheduleResize);
-        ro.observe(canvas);
+        ro = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const dp = entry.devicePixelContentBoxSize?.[0];
+            if (dp && dp.inlineSize > 0 && dp.blockSize > 0) {
+              observedDevicePx = {
+                w: Math.round(dp.inlineSize),
+                h: Math.round(dp.blockSize),
+              };
+            }
+          }
+          scheduleResize();
+        });
+        try {
+          ro.observe(measureTarget, { box: 'device-pixel-content-box' });
+        } catch {
+          ro.observe(measureTarget);
+        }
       }
       onHydrated?.();
       scheduleTick();
@@ -460,6 +541,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       }
       if (app) {
         app.set_demo(nextId);
+        app.set_look(getActiveLookIdx());
         renderAndBlit();
         scheduleTick();
       }
@@ -481,6 +563,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       io.disconnect();
       ro?.disconnect();
       ro = null;
+      lookMo?.disconnect();
+      lookMo = null;
       if (tickRafId) cancelAnimationFrame(tickRafId);
       if (moveRafId) cancelAnimationFrame(moveRafId);
       if (resizeRafId) cancelAnimationFrame(resizeRafId);
@@ -500,6 +584,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         canvas.removeEventListener('blur', onBlur);
       }
       document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('iss-look-sync', syncLook);
       window.removeEventListener('resize', scheduleResize);
       if (app) {
         app.free();

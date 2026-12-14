@@ -1,5 +1,6 @@
 ---
 import Icon from './Icon.astro';
+import rendersManifest from '../data/renders-manifest.json';
 
 export interface PreviewFrame {
   label: string;
@@ -9,7 +10,7 @@ export interface PreviewFrame {
 }
 
 interface Props {
-  /** Single image filename under /renders/ (e.g. "util-padding.webp") */
+  /** Single image filename under /renders/ (e.g. "util-aspect-ratio.webp") */
   src?: string;
   /** Accessible alt description */
   alt: string;
@@ -19,19 +20,55 @@ interface Props {
   caption?: string;
 }
 
+interface ResolvedFrame extends PreviewFrame {
+  lightSrc: string;
+  darkSrc: string;
+  width: number;
+  height: number;
+}
+
 const { src, alt, frames, caption } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const resolveSrc = (file: string) => `${base}/renders/${file}`;
 
-const activeFrames: PreviewFrame[] =
+const dimsByName = new Map<string, { width: number; height: number }>();
+for (const entry of rendersManifest.renders) {
+  dimsByName.set(entry.name, { width: entry.width, height: entry.height });
+}
+
+function normalizeRenderFile(raw: string): { file: string; stem: string } {
+  const trimmed = raw.trim().replace(/^\/+/, '');
+  const withoutPrefix = trimmed
+    .replace(/^renders\/(light|dark)\//, '')
+    .replace(/^renders\//, '');
+  const file = withoutPrefix.endsWith('.webp') ? withoutPrefix : `${withoutPrefix}.webp`;
+  const stem = file.replace(/\.webp$/, '');
+  return { file, stem };
+}
+
+const isMulti = Boolean(frames && frames.length > 1);
+const fallbackWidth = 680;
+const fallbackHeight = isMulti ? 256 : 240;
+
+function resolveFrame(frame: PreviewFrame): ResolvedFrame {
+  const { file, stem } = normalizeRenderFile(frame.src);
+  const dims = dimsByName.get(stem);
+  return {
+    ...frame,
+    lightSrc: `${base}/renders/light/${file}`,
+    darkSrc: `${base}/renders/dark/${file}`,
+    width: dims?.width ?? fallbackWidth,
+    height: dims?.height ?? fallbackHeight,
+  };
+}
+
+const activeFrames: ResolvedFrame[] =
   frames && frames.length > 0
-    ? frames.map((f) => ({ ...f, src: resolveSrc(f.src) }))
+    ? frames.map(resolveFrame)
     : src
-      ? [{ label: '', src: resolveSrc(src) }]
+      ? [resolveFrame({ label: '', src })]
       : [];
 
 const initial = activeFrames[0];
-const isMulti = activeFrames.length > 1;
 ---
 
 {initial && (
@@ -49,7 +86,10 @@ const isMulti = activeFrames.length > 1;
               role="tab"
               aria-selected={i === 0 ? 'true' : 'false'}
               class:list={['iss-preview-pill', { 'is-active': i === 0 }]}
-              data-frame-src={frame.src}
+              data-frame-light={frame.lightSrc}
+              data-frame-dark={frame.darkSrc}
+              data-frame-width={frame.width}
+              data-frame-height={frame.height}
               data-frame-tw={frame.twClass ?? frame.label}
               data-frame-typed={frame.typedCall ?? ''}
             >
@@ -62,11 +102,26 @@ const isMulti = activeFrames.length > 1;
 
     <div class="iss-preview-stage">
       <img
-        src={initial.src}
+        class="iss-preview-img iss-preview-img--light"
+        src={initial.lightSrc}
         alt={alt}
+        width={initial.width}
+        height={initial.height}
+        style={`max-width: min(100%, ${initial.width}px);`}
         loading="eager"
         decoding="async"
-        data-preview-img
+        data-preview-img="light"
+      />
+      <img
+        class="iss-preview-img iss-preview-img--dark"
+        src={initial.darkSrc}
+        alt={alt}
+        width={initial.width}
+        height={initial.height}
+        style={`max-width: min(100%, ${initial.width}px);`}
+        loading="eager"
+        decoding="async"
+        data-preview-img="dark"
       />
     </div>
 
@@ -95,22 +150,46 @@ const isMulti = activeFrames.length > 1;
     document.querySelectorAll<HTMLElement>('[data-iss-preview]').forEach((root) => {
       if (root.dataset.bound === '1') return;
       root.dataset.bound = '1';
-      const img = root.querySelector<HTMLImageElement>('[data-preview-img]');
+      const lightImg = root.querySelector<HTMLImageElement>('[data-preview-img="light"]');
+      const darkImg = root.querySelector<HTMLImageElement>('[data-preview-img="dark"]');
       const twOut = root.querySelector<HTMLElement>('[data-preview-tw]');
       const typedOut = root.querySelector<HTMLElement>('[data-preview-typed]');
       const pills = Array.from(root.querySelectorAll<HTMLButtonElement>('.iss-preview-pill'));
-      pills.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const nextSrc = btn.dataset.frameSrc;
-          if (img && nextSrc) img.src = nextSrc;
-          if (twOut && btn.dataset.frameTw) twOut.textContent = btn.dataset.frameTw;
-          if (typedOut && btn.dataset.frameTyped) typedOut.textContent = btn.dataset.frameTyped;
-          pills.forEach((p) => {
-            const on = p === btn;
-            p.classList.toggle('is-active', on);
-            p.setAttribute('aria-selected', on ? 'true' : 'false');
-          });
+
+      const applyFrame = (btn: HTMLButtonElement) => {
+        const nextLight = btn.dataset.frameLight;
+        const nextDark = btn.dataset.frameDark;
+        const nextW = btn.dataset.frameWidth;
+        const nextH = btn.dataset.frameHeight;
+
+        if (lightImg && nextLight) {
+          lightImg.src = nextLight;
+          if (nextW) {
+            lightImg.width = Number(nextW);
+            lightImg.style.maxWidth = `min(100%, ${nextW}px)`;
+          }
+          if (nextH) lightImg.height = Number(nextH);
+        }
+        if (darkImg && nextDark) {
+          darkImg.src = nextDark;
+          if (nextW) {
+            darkImg.width = Number(nextW);
+            darkImg.style.maxWidth = `min(100%, ${nextW}px)`;
+          }
+          if (nextH) darkImg.height = Number(nextH);
+        }
+
+        if (twOut && btn.dataset.frameTw) twOut.textContent = btn.dataset.frameTw;
+        if (typedOut && btn.dataset.frameTyped) typedOut.textContent = btn.dataset.frameTyped;
+        pills.forEach((p) => {
+          const on = p === btn;
+          p.classList.toggle('is-active', on);
+          p.setAttribute('aria-selected', on ? 'true' : 'false');
         });
+      };
+
+      pills.forEach((btn) => {
+        btn.addEventListener('click', () => applyFrame(btn));
       });
     });
   }
@@ -153,36 +232,48 @@ const isMulti = activeFrames.length > 1;
     display: inline-flex;
     flex-wrap: wrap;
     gap: 0.25rem;
-    padding: 2px;
-    border-radius: 8px;
+    padding: 3px;
+    border-radius: 11px;
     background: var(--iss-head);
     border: 1px solid var(--iss-line);
   }
 
   .iss-preview-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
     border: none;
     background: transparent;
     color: var(--iss-muted);
     font-family: inherit;
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    padding: 0.3rem 0.62rem;
-    border-radius: 6px;
+    padding: 0.35rem 0.75rem;
+    border-radius: 8px;
     cursor: pointer;
-    transition: color 140ms ease, background 140ms ease;
+    transition:
+      color 140ms var(--iss-ease),
+      background-color 140ms var(--iss-ease),
+      transform 140ms var(--iss-ease);
   }
 
   .iss-preview-pill:hover {
     color: var(--iss-ink);
   }
 
+  .iss-preview-pill:active {
+    transform: scale(0.965);
+  }
+
   .iss-preview-pill.is-active {
     background: var(--iss-accent-soft);
-    color: var(--sl-color-text-accent);
+    color: var(--iss-current-ink, var(--sl-color-text-accent));
+    font-weight: 600;
   }
 
   .iss-preview-stage {
-    background: #111018;
+    background: var(--iss-stage-bg);
     display: grid;
     place-items: center;
     padding: 0.75rem 1rem;
@@ -190,13 +281,27 @@ const isMulti = activeFrames.length > 1;
     overflow: hidden;
   }
 
-  .iss-preview-stage img {
-    display: block;
-    width: auto;
-    max-width: min(100%, 520px);
+  .iss-preview-stage .iss-preview-img {
+    width: 100%;
     height: auto;
     min-width: 0;
     border-radius: 0;
+  }
+
+  .iss-preview-stage .iss-preview-img--light {
+    display: none;
+  }
+
+  .iss-preview-stage .iss-preview-img--dark {
+    display: block;
+  }
+
+  :global(:root[data-theme='light']) .iss-preview-stage .iss-preview-img--light {
+    display: block;
+  }
+
+  :global(:root[data-theme='light']) .iss-preview-stage .iss-preview-img--dark {
+    display: none;
   }
 
   .iss-preview-foot {
