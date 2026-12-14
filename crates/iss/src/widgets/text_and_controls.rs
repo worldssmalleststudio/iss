@@ -1653,10 +1653,10 @@ where
         compute_input_padding_inner(style, hide_border)
     };
     let resolved_font = resolve_input_font(style, use_placeholder_font);
-    let resolved_lh = Some(crate::typography::shaper::resolve_iced_line_height(
+    let resolved_lh = crate::typography::shaper::resolve_iced_line_height(
         style.resolved_line_height(),
         style.font_size().unwrap_or(16.0),
-    ));
+    );
     if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
         width = match content_text {
             Some(txt) => {
@@ -1666,7 +1666,7 @@ where
                         style,
                         pad,
                         resolved_font.unwrap_or(Font::DEFAULT),
-                        resolved_lh.unwrap_or_default(),
+                        resolved_lh,
                     );
                 pad.right = (pad.right - right_borrow).max(0.0);
                 Length::Fixed(measured_w)
@@ -1758,9 +1758,7 @@ where
     if let Some(sz) = style.font_size() {
         styled = styled.size(sz);
     }
-    if let Some(lh) = resolved_lh {
-        styled = styled.line_height(lh);
-    }
+    styled = styled.line_height(resolved_lh);
     if let Some(font) = resolved_font {
         styled = styled.font(font);
     }

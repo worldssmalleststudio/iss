@@ -1300,16 +1300,17 @@ fn evaluate_spec_data<S: Storage>(
         .as_ref()
         .map_or(IssColor::BLACK, |c| c.text.env.color);
 
-    // Collect winning rules per PropId in canonical order, folding composite declarations.
-    // Cascade origin: own (0) < `*:` (1) < `**:` (2).
-    let mut winners: Vec<(
+    type WinningRuleEntry = (
         PropId,
         IntraTier,
         bool,
         u8,
         Predicate<OwnedStorage>,
         PropValue<OwnedStorage>,
-    )> = Vec::new();
+    );
+    // Collect winning rules per PropId in canonical order, folding composite declarations.
+    // Cascade origin: own (0) < `*:` (1) < `**:` (2).
+    let mut winners: Vec<WinningRuleEntry> = Vec::new();
     let mut kept_conditional_rules: Vec<Rule<OwnedStorage>> = Vec::new();
     let mut matched_pseudo = false;
 
@@ -5785,7 +5786,8 @@ fn extract_forwarded_rules(
                 chain
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, a)| (i != comb_idx).then(|| a.to_owned_atom()))
+                    .filter(|(i, _)| *i != comb_idx)
+                    .map(|(_, a)| a.to_owned_atom())
                     .collect()
             };
             let mut child_pred = if parent_ctx.is_some() {

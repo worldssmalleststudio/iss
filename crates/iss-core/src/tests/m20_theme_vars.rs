@@ -5,7 +5,7 @@
 use crate::palette;
 use crate::style::{
     AccentColor, CaretColor, DecorationColor, FontFamily, IssLength, IssStyle, IssThemeMode,
-    LetterSpacing, LineHeight, NodeStateFlags, OutlineColor, PseudoElement, ScrollbarColorPart,
+    LetterSpacing, LineHeight, NodeStateFlags, OutlineColor, PseudoElement,
     SelectorEvalContext, ShadowColor, SvgPaint, VariantKey, ViewportResolveCtx,
 };
 use crate::{parse_classes, IssColor, IssTheme};

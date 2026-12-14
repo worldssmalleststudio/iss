@@ -906,7 +906,10 @@ impl<'a> ResolveCtx<'a> {
                             let cy = self.length(&c.1).resolve_px(1.0);
                             let extent = slots.radial_extent.unwrap_or(match size {
                                 RadialSizeSpec::Extent(e) => *e,
-                                _ => RadialExtent::FarthestCorner,
+                                RadialSizeSpec::ExplicitCircle(_)
+                                | RadialSizeSpec::ExplicitEllipse(_, _) => {
+                                    RadialExtent::FarthestCorner
+                                }
                             });
                             let (rx, ry) = match extent {
                                 RadialExtent::ClosestSide => {

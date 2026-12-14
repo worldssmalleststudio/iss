@@ -873,6 +873,7 @@ impl<S: Storage> GridTemplateSpec<S> {
 }
 
 /// Resolved CSS `grid-template-columns` / `grid-template-rows`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum ResolvedGridTemplate {
     #[default]

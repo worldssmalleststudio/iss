@@ -137,6 +137,7 @@ impl<S: Storage> LengthExpr<S> {
     }
 
     /// Resolves font/root-relative units into a box-size-independent [`ResolvedLength`].
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve_to_length(
         &self,
         root_font_px: f32,

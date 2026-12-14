@@ -3,8 +3,8 @@
 use crate::{
     evaluate, evaluate_ref, palette, parse_classes, BgCoord, BgSize, BgSizeDim,
     BorderColorKeyword, ChildPosition, ContainerType, Cursor, Display, EvalCtx,
-    FeatureFlags, FlexDirection, GridLine, IssContrast, IssDirection, IssLength, IssOffset,
-    IssStyle, IssTheme, LetterSpacing, NodeStateFlags, OptF32, Overflow, PseudoElement,
+    FeatureFlags, GridLine, IssContrast, IssDirection, IssLength, IssOffset,
+    IssStyle, IssTheme, LetterSpacing, NodeStateFlags, Overflow, PseudoElement,
     SelectorEvalContext, ShadowPreset, VariantKey, ViewportResolveCtx,
 };
 

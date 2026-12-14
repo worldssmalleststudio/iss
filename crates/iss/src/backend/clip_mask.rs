@@ -137,7 +137,10 @@ pub(crate) fn analytical_wgpu_clip_sdf(
             2,
             [ref_box.x - origin_x + cx, ref_box.y - origin_y + cy, rx, ry],
         )),
-        _ => None,
+        ResolvedClipGeometry::None
+        | ResolvedClipGeometry::Inset { .. }
+        | ResolvedClipGeometry::Polygon { .. }
+        | ResolvedClipGeometry::Path { .. } => None,
     }
 }
 

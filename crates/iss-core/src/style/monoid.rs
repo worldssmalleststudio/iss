@@ -381,18 +381,14 @@ pub fn compose_prop_values(
             })
         }
         (PropValue::FontVariantNumeric(a), PropValue::FontVariantNumeric(b)) => {
-            if *b == crate::FontVariantNumeric::NORMAL {
-                PropValue::FontVariantNumeric(*b)
-            } else if *a == crate::FontVariantNumeric::NORMAL {
+            if *b == crate::FontVariantNumeric::NORMAL || *a == crate::FontVariantNumeric::NORMAL {
                 PropValue::FontVariantNumeric(*b)
             } else {
                 PropValue::FontVariantNumeric(crate::FontVariantNumeric(a.0 | b.0))
             }
         }
         (PropValue::TextDecorationLine(a), PropValue::TextDecorationLine(b)) => {
-            if *b == crate::TextDecorationLine::NONE {
-                PropValue::TextDecorationLine(*b)
-            } else if *a == crate::TextDecorationLine::NONE {
+            if *b == crate::TextDecorationLine::NONE || *a == crate::TextDecorationLine::NONE {
                 PropValue::TextDecorationLine(*b)
             } else {
                 PropValue::TextDecorationLine(crate::TextDecorationLine(a.0 | b.0))

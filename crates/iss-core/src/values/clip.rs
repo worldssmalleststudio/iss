@@ -181,6 +181,7 @@ impl<S: Storage> ClipShapeSpec<S> {
 }
 
 /// Box-size-independent resolved `clip-path` stored in `ComputedEffects`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum ClipShape {
     #[default]
@@ -323,6 +324,7 @@ impl ClipShape {
 }
 
 /// Concrete pixel-space clip geometry (relative to `ref_box` origin `(0, 0)`).
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum ResolvedClipGeometry {
     #[default]

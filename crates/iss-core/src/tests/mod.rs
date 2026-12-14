@@ -82,15 +82,6 @@ impl StyleSpec {
         })
     }
 
-    pub(super) fn get_scale_z(&self) -> Option<f32> {
-        self.compute_default().effects.as_ref().and_then(|e| {
-            e.transforms.iter().rev().find_map(|op| match op {
-                TransformOp::Scale3d(_, _, z) => Some(*z),
-                _ => None,
-            })
-        })
-    }
-
     pub(super) fn get_rotate(&self) -> Option<f32> {
         self.compute_default().effects.as_ref().and_then(|e| {
             e.transforms.iter().rev().find_map(|op| match op {
@@ -139,15 +130,6 @@ impl StyleSpec {
             e.transforms.iter().rev().find_map(|op| match op {
                 TransformOp::Translate3d(_, y, _) if *y != 0.0 => Some(BgCoord::Px(*y)),
                 TransformOp::TranslatePct(_, py) if *py != 0.0 => Some(BgCoord::Percent(*py)),
-                _ => None,
-            })
-        })
-    }
-
-    pub(super) fn get_translate_z(&self) -> Option<f32> {
-        self.compute_default().effects.as_ref().and_then(|e| {
-            e.transforms.iter().rev().find_map(|op| match op {
-                TransformOp::Translate3d(_, _, z) if *z != 0.0 => Some(*z),
                 _ => None,
             })
         })
@@ -326,23 +308,8 @@ impl StyleRef<'_> {
     pub(super) fn get_scale_x(&self) -> Option<f32> {
         self.as_spec().get_scale_x()
     }
-    pub(super) fn get_scale_y(&self) -> Option<f32> {
-        self.as_spec().get_scale_y()
-    }
     pub(super) fn get_rotate(&self) -> Option<f32> {
         self.as_spec().get_rotate()
-    }
-    pub(super) fn get_translate_x(&self) -> Option<BgCoord> {
-        self.as_spec().get_translate_x()
-    }
-    pub(super) fn get_translate_y(&self) -> Option<BgCoord> {
-        self.as_spec().get_translate_y()
-    }
-    pub(super) fn get_skew_x(&self) -> Option<f32> {
-        self.as_spec().get_skew_x()
-    }
-    pub(super) fn get_skew_y(&self) -> Option<f32> {
-        self.as_spec().get_skew_y()
     }
 }
 

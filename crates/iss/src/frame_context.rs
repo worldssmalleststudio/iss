@@ -187,7 +187,7 @@ impl FrameContext {
             .plan_pool
             .borrow_mut()
             .pop()
-            .unwrap_or_else(crate::paint_plan::PaintPlan::new);
+            .unwrap_or_default();
         plan.clear();
         plan
     }

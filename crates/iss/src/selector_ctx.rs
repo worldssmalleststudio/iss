@@ -1425,9 +1425,9 @@ pub(crate) fn compute_resolve_env_key(
             self.u64(attrs.len() as u64);
             for a in attrs {
                 self.u64((a.kind as u64) | (u64::from(a.has_value) << 8));
-                self.bytes(a.key.as_str().as_bytes());
+                self.bytes(a.key.as_bytes());
                 self.u64(0xFF);
-                self.bytes(a.value.as_str().as_bytes());
+                self.bytes(a.value.as_bytes());
             }
         }
         #[inline]

@@ -2457,10 +2457,12 @@ fn parse_classes_spec_inner(
 
         let (predicate, outer_dir, util, tier) = parse_token_header(token)?;
 
-        if predicate.is_base() && outer_dir == DirMask::Both && tier == IntraTier::Normal {
-            if selectors::try_apply_selector_marker(&mut markers, util) {
-                continue;
-            }
+        if predicate.is_base()
+            && outer_dir == DirMask::Both
+            && tier == IntraTier::Normal
+            && selectors::try_apply_selector_marker(&mut markers, util)
+        {
+            continue;
         }
 
         collector.clear();

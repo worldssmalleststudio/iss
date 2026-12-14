@@ -1790,6 +1790,7 @@ pub struct GpuDropShadow {
     pub color_srgb: [f32; 4],
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum GpuOp {
     /// Zero-draw Frame 0 device registration handshake for `IssBackdropHost` cross-overlay capture.

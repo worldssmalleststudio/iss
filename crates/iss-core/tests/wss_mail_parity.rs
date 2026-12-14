@@ -935,7 +935,7 @@ fn unknown_tokens_still_fail_without_theme_registration() {
 #[test]
 fn seam2_missing_var_targets_and_viewport_calc_evaluation() {
     use iss_core::{
-        BgCoord, GridTrack, IssLength, IssOffset, ViewportResolveCtx,
+        GridTrack, IssLength, IssOffset, ViewportResolveCtx,
     };
 
     let theme = IssTheme::from_css_vars(WSS_MAIL_THEME_CSS)

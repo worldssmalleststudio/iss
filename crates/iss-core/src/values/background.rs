@@ -916,10 +916,8 @@ fn parse_angle_deg(tok: &str) -> Option<f32> {
         s.trim().parse::<f32>().ok()? * 360.0
     } else if let Some(s) = t.strip_suffix("rad") {
         s.trim().parse::<f32>().ok()?.to_degrees()
-    } else if let Some(s) = t.strip_suffix("grad") {
-        s.trim().parse::<f32>().ok()? * 0.9
     } else {
-        return None;
+        t.strip_suffix("grad")?.trim().parse::<f32>().ok()? * 0.9
     };
     deg.is_finite().then_some(deg)
 }
@@ -1208,14 +1206,14 @@ fn parse_linear_header(
     ))
 }
 
-fn parse_radial_header(
-    arg: &str,
-) -> Option<(
+type RadialHeaderParsed = (
     RadialShape,
     RadialSizeSpec<OwnedStorage>,
     (LengthExpr<OwnedStorage>, LengthExpr<OwnedStorage>),
     GradientInterp,
-)> {
+);
+
+fn parse_radial_header(arg: &str) -> Option<RadialHeaderParsed> {
     let tokens = split_top_level_ws(arg);
     if tokens.is_empty() {
         return None;
@@ -1281,13 +1279,10 @@ fn parse_radial_header(
                 i += 1;
             }
             _ => {
-                if let Some(len) = parse_stop_length(tokens[i], false) {
-                    explicit_lens.push(len);
-                    matched_any = true;
-                    i += 1;
-                } else {
-                    return None;
-                }
+                let len = parse_stop_length(tokens[i], false)?;
+                explicit_lens.push(len);
+                matched_any = true;
+                i += 1;
             }
         }
     }
@@ -1321,13 +1316,13 @@ fn parse_radial_header(
     ))
 }
 
-fn parse_conic_header(
-    arg: &str,
-) -> Option<(
+type ConicHeaderParsed = (
     f32,
     (LengthExpr<OwnedStorage>, LengthExpr<OwnedStorage>),
     GradientInterp,
-)> {
+);
+
+fn parse_conic_header(arg: &str) -> Option<ConicHeaderParsed> {
     let tokens = split_top_level_ws(arg);
     if tokens.is_empty() {
         return None;
@@ -1831,9 +1826,9 @@ pub fn resolve_gradient_to_concrete(
             let start_t = expanded[start_idx].t.unwrap_or(0.0);
             let end_t = expanded[end_idx.min(last_idx)].t.unwrap_or(1.0);
             let count = (end_idx - start_idx) as f32;
-            for j in (start_idx + 1)..end_idx {
-                let frac = (j - start_idx) as f32 / count.max(1.0);
-                expanded[j].t = Some(start_t + (end_t - start_t) * frac);
+            for (offset, item) in expanded[(start_idx + 1)..end_idx].iter_mut().enumerate() {
+                let frac = (offset + 1) as f32 / count.max(1.0);
+                item.t = Some(start_t + (end_t - start_t) * frac);
             }
             i = end_idx;
         } else {

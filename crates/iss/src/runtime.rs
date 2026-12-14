@@ -456,7 +456,7 @@ impl PaintStyleSink for PaintPlanBuilder {
     fn outline_width(&mut self, v: &f32) -> Handled<prop_tags::OutlineWidth> {
         self.surface
             .outline
-            .get_or_insert_with(|| ResolvedOutline {
+            .get_or_insert(ResolvedOutline {
                 width_px: 0.0,
                 style: OutlineStyle::None,
                 color: IssColor::BLACK,
@@ -468,7 +468,7 @@ impl PaintStyleSink for PaintPlanBuilder {
     fn outline_style(&mut self, v: &OutlineStyle) -> Handled<prop_tags::OutlineStyle> {
         self.surface
             .outline
-            .get_or_insert_with(|| ResolvedOutline {
+            .get_or_insert(ResolvedOutline {
                 width_px: 0.0,
                 style: OutlineStyle::None,
                 color: IssColor::BLACK,
@@ -480,7 +480,7 @@ impl PaintStyleSink for PaintPlanBuilder {
     fn outline_color(&mut self, v: &IssColor) -> Handled<prop_tags::OutlineColor> {
         self.surface
             .outline
-            .get_or_insert_with(|| ResolvedOutline {
+            .get_or_insert(ResolvedOutline {
                 width_px: 0.0,
                 style: OutlineStyle::None,
                 color: IssColor::BLACK,
@@ -492,7 +492,7 @@ impl PaintStyleSink for PaintPlanBuilder {
     fn outline_offset(&mut self, v: &f32) -> Handled<prop_tags::OutlineOffset> {
         self.surface
             .outline
-            .get_or_insert_with(|| ResolvedOutline {
+            .get_or_insert(ResolvedOutline {
                 width_px: 0.0,
                 style: OutlineStyle::None,
                 color: IssColor::BLACK,

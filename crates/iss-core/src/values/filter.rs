@@ -551,10 +551,8 @@ fn parse_drop_shadow_arg(arg: &str) -> Option<DropShadowOp> {
     for tok in &tokens {
         if let Some(px) = parse_filter_px(tok) {
             lengths.push(px);
-        } else if let Some(c) = crate::color::parse_arbitrary_color(tok) {
-            color = c;
         } else {
-            return None;
+            color = crate::color::parse_arbitrary_color(tok)?;
         }
     }
     if lengths.len() < 2 || lengths.len() > 3 {

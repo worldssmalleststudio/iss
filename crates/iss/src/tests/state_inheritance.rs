@@ -511,7 +511,12 @@ mod pixel_regression {
             Input(String),
             Toggle(bool),
         }
-        let _ = (Msg::Input(String::new()), Msg::Toggle(false));
+        for m in [Msg::Input(String::new()), Msg::Toggle(false)] {
+            match m {
+                Msg::Input(s) => assert!(s.is_empty()),
+                Msg::Toggle(v) => assert!(!v),
+            }
+        }
 
         // 1. `TextInput::tw` with outer wrapper (`cursor-text`) preserves `rounded-xl` on Active, Hovered, Focused, Disabled
         let make_input = |st: IssNodeState| -> Element<'static, Msg, iced::Theme, iced_tiny_skia::Renderer> {

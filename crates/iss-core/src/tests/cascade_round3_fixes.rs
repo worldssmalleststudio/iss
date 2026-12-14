@@ -4,7 +4,7 @@ use crate::{
     evaluate, evaluate_pseudo, forward_nested_inherited, palette, parse_classes, BgCoord, BgSize,
     BorderStyle, ContainerType, Cursor, EvalCtx, GridLine, GridTemplate, IssDirection, IssStyle,
     IssTheme, MixBlendMode, NodeStateFlags, Overflow, PseudoElement, SelectorEvalContext,
-    ShadowColor, SvgPaint, TextOverflow, TextTransform, UserSelect, VariantKey, ViewportResolveCtx,
+    SvgPaint, TextOverflow, TextTransform, UserSelect, VariantKey, ViewportResolveCtx,
     WhiteSpace,
 };
 

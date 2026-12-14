@@ -185,11 +185,6 @@ pub(crate) struct PaintPlan {
 
 impl PaintPlan {
     #[inline]
-    pub(crate) fn new() -> Self {
-        Self { ops: Vec::new() }
-    }
-
-    #[inline]
     pub(crate) fn clear(&mut self) {
         self.ops.clear();
     }

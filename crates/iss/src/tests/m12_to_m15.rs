@@ -266,7 +266,7 @@ use crate::*;
         assert_eq!(compiled, typed);
         assert_eq!(core::mem::size_of::<TwStyle>(), 8);
 
-        let css = crate::to_inline_css(&compiled.to_style());
+        let css = crate::to_inline_css(compiled.to_style());
         for expected in [
             "accent-color: #00a6f4",
             "appearance: none",

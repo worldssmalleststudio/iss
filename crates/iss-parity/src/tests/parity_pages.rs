@@ -496,10 +496,11 @@ use super::{assert_fixture_parity, optional_out_dir};
         use crate::harness::{
             compare_images, compose_labeled_diff_x4, render_html, render_iced, render_iced_wgpu,
         };
-        assert!(
-            cfg!(feature = "web-colors"),
-            "parity_phase1_regressions compares headless wgpu against sRGB Chromium and requires `web-colors`; run: cargo test -p iss-parity --features web-colors --lib parity_phase1_regressions -- --ignored --nocapture --test-threads=1"
-        );
+        if !cfg!(feature = "web-colors") {
+            panic!(
+                "parity_phase1_regressions compares headless wgpu against sRGB Chromium and requires `web-colors`; run: cargo test -p iss-parity --features web-colors --lib parity_phase1_regressions -- --ignored --nocapture --test-threads=1"
+            );
+        }
         let out_dir = std::env::var_os("ISS_PHASE1_DIFF_DIR")
             .map(std::path::PathBuf::from)
             .or_else(optional_out_dir);

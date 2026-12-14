@@ -316,7 +316,8 @@ fn parse_simple_length_atom(s: &str) -> Option<LengthExpr<OwnedStorage>> {
     if s == "0" {
         return Some(LengthExpr::Px(0.0));
     }
-    let unit_suffixes: &[(&str, fn(f32) -> LengthExpr<OwnedStorage>)] = &[
+    type UnitCtor = fn(f32) -> LengthExpr<OwnedStorage>;
+    let unit_suffixes: &[(&str, UnitCtor)] = &[
         ("cqmin", |v| LengthExpr::Container(ContainerUnit::Cqmin, v)),
         ("cqmax", |v| LengthExpr::Container(ContainerUnit::Cqmax, v)),
         ("vmin", |v| LengthExpr::Viewport(ViewportUnit::Vmin, v)),
@@ -1589,10 +1590,8 @@ pub(crate) fn parse_box_shadow_list(raw: &str) -> Option<BoxShadowDecl<OwnedStor
     for part in split_top_level_commas(trimmed) {
         if let Some((is_inset, cs)) = parse_arbitrary_shadow(part, true) {
             items.push(compact_shadow_to_spec(cs, is_inset));
-        } else if let Some(item) = parse_shadow_item_with_vars(part) {
-            items.push(item);
         } else {
-            return None;
+            items.push(parse_shadow_item_with_vars(part)?);
         }
     }
     if items.is_empty() {
@@ -1642,10 +1641,8 @@ fn parse_shadow_item_with_vars(raw: &str) -> Option<BoxShadowItemSpec<OwnedStora
                 return None;
             }
             color = Some(c);
-        } else if let Some(l) = parse_css_length_expr(p) {
-            lengths.push(l);
         } else {
-            return None;
+            lengths.push(parse_css_length_expr(p)?);
         }
     }
     if lengths.len() < 2 || lengths.len() > 4 {

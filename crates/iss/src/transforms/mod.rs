@@ -17,9 +17,10 @@ mod tests {
     use super::matrix::{compose_screen_matrix, PerspectiveCtx};
 
     fn effects_with(ops: &[TransformOp]) -> ComputedEffects {
-        let mut eff = ComputedEffects::default();
-        eff.transforms = iss_core::storage::SmallCopyCow::from_vec(ops.to_vec());
-        eff
+        ComputedEffects {
+            transforms: iss_core::storage::SmallCopyCow::from_vec(ops.to_vec()),
+            ..ComputedEffects::default()
+        }
     }
 
     #[test]

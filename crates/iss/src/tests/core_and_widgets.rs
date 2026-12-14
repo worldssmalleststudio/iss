@@ -672,8 +672,7 @@ use crate::*;
     #[test]
     fn cn_macro_monoid_laws_override_and_length_expr_css_interop() {
         use crate::{
-            cn, define_tokens, length::*, to_inline_css, tw, EvalEnv, InheritedEnv,
-            ResolvedLength, StyleSpec, TwStyle,
+            length::*, to_inline_css, EvalEnv, InheritedEnv, ResolvedLength, StyleSpec, TwStyle,
         };
 
         // Empty `cn![]` is exact monoid identity `StyleSpec::EMPTY`.
@@ -738,6 +737,10 @@ use crate::*;
                 pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0);
             }
         }
+        assert_eq!(
+            nav_tokens::default_table().get_length(nav_tokens::SIDE_W.id),
+            Some(ResolvedLength::Px(216.0))
+        );
         let layout_spec = StyleSpec::new()
             .w_expr(pct(100.0) - token(nav_tokens::SIDE_W))
             .p_expr(px(16.0) + rem(1.5));

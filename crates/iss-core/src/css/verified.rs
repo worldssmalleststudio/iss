@@ -111,8 +111,14 @@ pub fn emit_verified_css_rules_data<R: VerifiedRuntime, S: Storage>(
     theme_mode: IssThemeMode,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    type VariantRuleGroup<'a, St> = (
+        &'a Predicate<St>,
+        DirMask,
+        Vec<&'a TokenRule<St>>,
+        Vec<&'a Rule<St>>,
+    );
     // Group non-base rules and tokens by `(Predicate, DirMask)` preserving canonical order.
-    let mut groups: Vec<(&Predicate<S>, DirMask, Vec<&TokenRule<S>>, Vec<&Rule<S>>)> = Vec::new();
+    let mut groups: Vec<VariantRuleGroup<'_, S>> = Vec::new();
 
     for tr in spec.tokens.as_ref() {
         if tr.predicate.is_base() && tr.dir == DirMask::Both {
@@ -296,25 +302,26 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
             let vr = fmt_side_val(&rules[r].value);
             let vb = fmt_side_val(&rules[b].value);
             let vl = fmt_side_val(&rules[l].value);
-            if vt.is_some()
-                && vt == vr
-                && vt == vb
-                && vt == vl
-                && rules[t].tier == rules[r].tier
-                && rules[t].tier == rules[b].tier
-                && rules[t].tier == rules[l].tier
-            {
-                consumed[t] = true;
-                consumed[r] = true;
-                consumed[b] = true;
-                consumed[l] = true;
-                let imp = if rules[t].tier == IntraTier::Important {
-                    " !important"
-                } else {
-                    ""
-                };
-                out.push(format!("{css_shorthand}: {}{imp}", vt.unwrap()));
-                continue;
+            if let Some(ref vt_s) = vt {
+                if vt == vr
+                    && vt == vb
+                    && vt == vl
+                    && rules[t].tier == rules[r].tier
+                    && rules[t].tier == rules[b].tier
+                    && rules[t].tier == rules[l].tier
+                {
+                    consumed[t] = true;
+                    consumed[r] = true;
+                    consumed[b] = true;
+                    consumed[l] = true;
+                    let imp = if rules[t].tier == IntraTier::Important {
+                        " !important"
+                    } else {
+                        ""
+                    };
+                    out.push(format!("{css_shorthand}: {vt_s}{imp}"));
+                    continue;
+                }
             }
             // Partial `!important` (e.g. `p-4 pl-2!`) OR uniform `border-color` + 1-side override
             // (e.g. `border-red-500 border-t-blue-500`): if 3 sides share the same Normal value,
@@ -363,24 +370,25 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
             let ltr_r = find_base(props[1], DirMask::Ltr, &consumed);
             let rtl_l = find_base(props[3], DirMask::Rtl, &consumed);
             if let (Some(lr), Some(rl)) = (ltr_r, rtl_l) {
-                if vt.is_some()
-                    && vt == vb
-                    && vt == fmt_side_val(&rules[lr].value)
-                    && vt == fmt_side_val(&rules[rl].value)
-                    && rules[t].tier == rules[b].tier
-                    && rules[t].tier == rules[lr].tier
-                    && rules[t].tier == rules[rl].tier
-                {
-                    consumed[t] = true;
-                    consumed[b] = true;
-                    consumed[lr] = true;
-                    consumed[rl] = true;
-                    let imp = if rules[t].tier == IntraTier::Important {
-                        " !important"
-                    } else {
-                        ""
-                    };
-                    out.push(format!("{css_shorthand}: {}{imp}", vt.unwrap()));
+                if let Some(ref vt_s) = vt {
+                    if vt == vb
+                        && vt == fmt_side_val(&rules[lr].value)
+                        && vt == fmt_side_val(&rules[rl].value)
+                        && rules[t].tier == rules[b].tier
+                        && rules[t].tier == rules[lr].tier
+                        && rules[t].tier == rules[rl].tier
+                    {
+                        consumed[t] = true;
+                        consumed[b] = true;
+                        consumed[lr] = true;
+                        consumed[rl] = true;
+                        let imp = if rules[t].tier == IntraTier::Important {
+                            " !important"
+                        } else {
+                            ""
+                        };
+                        out.push(format!("{css_shorthand}: {vt_s}{imp}"));
+                    }
                 }
             }
         }
@@ -393,24 +401,25 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
                 let rtl_tl = find_base(props[0], DirMask::Rtl, &consumed);
                 let ltr_tr = find_base(props[1], DirMask::Ltr, &consumed);
                 if let (Some(rtl_tl), Some(ltr_tr)) = (rtl_tl, ltr_tr) {
-                    if vbr.is_some()
-                        && vbr == vbl
-                        && vbr == fmt_side_val(&rules[rtl_tl].value)
-                        && vbr == fmt_side_val(&rules[ltr_tr].value)
-                        && rules[br].tier == rules[bl].tier
-                        && rules[br].tier == rules[rtl_tl].tier
-                        && rules[br].tier == rules[ltr_tr].tier
-                    {
-                        consumed[br] = true;
-                        consumed[bl] = true;
-                        consumed[rtl_tl] = true;
-                        consumed[ltr_tr] = true;
-                        let imp = if rules[br].tier == IntraTier::Important {
-                            " !important"
-                        } else {
-                            ""
-                        };
-                        out.push(format!("border-radius: {}{imp}", vbr.unwrap()));
+                    if let Some(ref vbr_s) = vbr {
+                        if vbr == vbl
+                            && vbr == fmt_side_val(&rules[rtl_tl].value)
+                            && vbr == fmt_side_val(&rules[ltr_tr].value)
+                            && rules[br].tier == rules[bl].tier
+                            && rules[br].tier == rules[rtl_tl].tier
+                            && rules[br].tier == rules[ltr_tr].tier
+                        {
+                            consumed[br] = true;
+                            consumed[bl] = true;
+                            consumed[rtl_tl] = true;
+                            consumed[ltr_tr] = true;
+                            let imp = if rules[br].tier == IntraTier::Important {
+                                " !important"
+                            } else {
+                                ""
+                            };
+                            out.push(format!("border-radius: {vbr_s}{imp}"));
+                        }
                     }
                 }
             }
@@ -471,9 +480,13 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
             let strict_idx = find_base(PropId::ScrollSnapStrictness, DirMask::Both, &consumed);
             let strict_kw = if let Some(si) = strict_idx {
                 consumed[si] = true;
-                match rules[si].value {
-                    PropValue::ScrollSnapStrictness(ScrollSnapStrictness::Mandatory) => "mandatory",
-                    _ => "proximity",
+                if matches!(
+                    rules[si].value,
+                    PropValue::ScrollSnapStrictness(ScrollSnapStrictness::Mandatory)
+                ) {
+                    "mandatory"
+                } else {
+                    "proximity"
                 }
             } else {
                 "proximity"
@@ -600,25 +613,37 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
         if !r.predicate.is_base() {
             continue;
         }
-        match r.prop {
-            PropId::Display => has_display = true,
-            PropId::FlexDirection => has_flex_dir = true,
+        if r.prop == PropId::Display {
+            has_display = true;
+        } else if r.prop == PropId::FlexDirection {
+            has_flex_dir = true;
+        } else if matches!(
+            r.prop,
             PropId::BorderTopWidth
-            | PropId::BorderRightWidth
-            | PropId::BorderBottomWidth
-            | PropId::BorderLeftWidth => has_border_w = true,
+                | PropId::BorderRightWidth
+                | PropId::BorderBottomWidth
+                | PropId::BorderLeftWidth
+        ) {
+            has_border_w = true;
+        } else if matches!(
+            r.prop,
             PropId::BorderTopColor
-            | PropId::BorderRightColor
-            | PropId::BorderBottomColor
-            | PropId::BorderLeftColor => has_border_c = true,
-            PropId::TransitionProperty => {
-                if !matches!(r.value, PropValue::TransitionProperty(TransitionTargetSpec::None)) {
-                    has_active_transition = true;
-                }
+                | PropId::BorderRightColor
+                | PropId::BorderBottomColor
+                | PropId::BorderLeftColor
+        ) {
+            has_border_c = true;
+        } else if r.prop == PropId::TransitionProperty {
+            if !matches!(
+                r.value,
+                PropValue::TransitionProperty(TransitionTargetSpec::None)
+            ) {
+                has_active_transition = true;
             }
-            PropId::TransitionDuration => has_trans_dur = true,
-            PropId::TransitionTiming => has_trans_ease = true,
-            _ => {}
+        } else if r.prop == PropId::TransitionDuration {
+            has_trans_dur = true;
+        } else if r.prop == PropId::TransitionTiming {
+            has_trans_ease = true;
         }
     }
 
@@ -704,6 +729,7 @@ fn same_side_val<S: Storage>(a: &PropValue<S>, b: &PropValue<S>) -> bool {
     }
 }
 
+#[allow(clippy::wildcard_enum_match_arm)]
 fn fmt_side_val<S: Storage>(v: &PropValue<S>) -> Option<String> {
     match v {
         PropValue::PaddingTop(l)
@@ -1346,7 +1372,10 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                         EasingSpec::EaseIn => String::from("ease-in"),
                         EasingSpec::EaseOut => String::from("ease-out"),
                         EasingSpec::EaseInOut => String::from("ease-in-out"),
-                        other => fmt_easing(other),
+                        EasingSpec::Linear
+                        | EasingSpec::Initial
+                        | EasingSpec::CubicBezier(..)
+                        | EasingSpec::Steps { .. } => fmt_easing(*timing),
                     };
                     if delay_ms.abs() > 1e-4 {
                         format!(
@@ -1723,9 +1752,10 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                     hotspot,
                     fallback,
                 } => {
-                    let url_s = match src {
-                        ImageSource::LocalFile { path, .. } => format!("url({})", path.as_ref()),
-                        other => fmt_image_source(other),
+                    let url_s = if let ImageSource::LocalFile { path, .. } = src {
+                        format!("url({})", path.as_ref())
+                    } else {
+                        fmt_image_source(src)
                     };
                     match hotspot {
                         Some((x, y)) => format!(
@@ -2561,21 +2591,21 @@ fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Ve
                 let mut stops = Vec::new();
                 if let Some(ref f) = slots.from {
                     let mut s = fmt_color_expr(&f.color);
-                    if let Some(ref p) = slots.from_pos.as_ref().or(f.position.as_ref()) {
+                    if let Some(p) = slots.from_pos.as_ref().or(f.position.as_ref()) {
                         let _ = write!(s, " {}", fmt_length_expr(p));
                     }
                     stops.push(s);
                 }
                 if let ViaSlot::Set(ref v) = slots.via {
                     let mut s = fmt_color_expr(&v.color);
-                    if let Some(ref p) = slots.via_pos.as_ref().or(v.position.as_ref()) {
+                    if let Some(p) = slots.via_pos.as_ref().or(v.position.as_ref()) {
                         let _ = write!(s, " {}", fmt_length_expr(p));
                     }
                     stops.push(s);
                 }
                 if let Some(ref t) = slots.to {
                     let mut s = fmt_color_expr(&t.color);
-                    if let Some(ref p) = slots.to_pos.as_ref().or(t.position.as_ref()) {
+                    if let Some(p) = slots.to_pos.as_ref().or(t.position.as_ref()) {
                         let _ = write!(s, " {}", fmt_length_expr(p));
                     }
                     stops.push(s);
@@ -2905,7 +2935,12 @@ fn emit_box_shadow_decl<S: Storage>(
                     crate::ShadowPreset::TwoXs => &[(0.0, 1.0, 0.0, 0.0, 0.05)],
                     crate::ShadowPreset::Xs => &[(0.0, 1.0, 1.0, 0.0, 0.05)],
                     crate::ShadowPreset::Sm => &[(0.0, 2.0, 4.0, 0.0, 0.05)],
-                    _ => p.layers(),
+                    crate::ShadowPreset::None
+                    | crate::ShadowPreset::Md
+                    | crate::ShadowPreset::Lg
+                    | crate::ShadowPreset::Xl
+                    | crate::ShadowPreset::TwoXl
+                    | crate::ShadowPreset::Custom => p.layers(),
                 };
                 for &(ox, oy, blur, spread, da) in inset_layers {
                     let col = match &slots.inset_color {
@@ -3451,14 +3486,21 @@ fn format_predicate_rule<S: Storage>(
             SelectorAtom::Structural(s) => {
                 sel.push_str(fmt_simple_state(*s));
             }
-            SelectorAtom::SelfState(s) => match s {
-                SimpleState::Hover => sel.push_str(":is(:hover, .iss-hover)"),
-                SimpleState::Focus => sel.push_str(":is(:focus, .iss-focus)"),
-                SimpleState::FocusVisible => sel.push_str(":is(:focus-visible, .iss-focus-visible)"),
-                SimpleState::Active => sel.push_str(":is(:active, .iss-active)"),
-                SimpleState::Disabled => sel.push_str(":is(:disabled, .iss-disabled)"),
-                other => sel.push_str(fmt_simple_state(*other)),
-            },
+            SelectorAtom::SelfState(s) => {
+                if *s == SimpleState::Hover {
+                    sel.push_str(":is(:hover, .iss-hover)");
+                } else if *s == SimpleState::Focus {
+                    sel.push_str(":is(:focus, .iss-focus)");
+                } else if *s == SimpleState::FocusVisible {
+                    sel.push_str(":is(:focus-visible, .iss-focus-visible)");
+                } else if *s == SimpleState::Active {
+                    sel.push_str(":is(:active, .iss-active)");
+                } else if *s == SimpleState::Disabled {
+                    sel.push_str(":is(:disabled, .iss-disabled)");
+                } else {
+                    sel.push_str(fmt_simple_state(*s));
+                }
+            }
             SelectorAtom::NotState(s) => {
                 let _ = write!(sel, ":not({})", fmt_simple_state(*s));
             }
@@ -3524,15 +3566,15 @@ fn format_predicate_rule<S: Storage>(
                     sel = format!(":is({sel} *)");
                 }
             }
-            SelectorAtom::Pseudo(p) => match p {
-                PseudoElement::Marker => {
+            SelectorAtom::Pseudo(p) => {
+                if *p == PseudoElement::Marker {
                     sel = format!("{sel}::marker, {sel} *::marker");
-                }
-                PseudoElement::Selection => {
+                } else if *p == PseudoElement::Selection {
                     sel = format!("{sel}::selection, {sel} *::selection");
+                } else {
+                    sel.push_str(fmt_pseudo(*p));
                 }
-                other => sel.push_str(fmt_pseudo(*other)),
-            },
+            }
             SelectorAtom::Media(m) => match m {
                 MediaPref::Rtl => sel.push_str(r#":where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)"#),
                 MediaPref::Ltr => sel.push_str(r#":where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)"#),

@@ -45,6 +45,17 @@ enum Msg {
     Clicked,
 }
 
+impl Msg {
+    fn touch(&self) -> usize {
+        match self {
+            Self::Picked(s) => s.len(),
+            Self::Editor(a) => usize::from(matches!(a, text_editor::Action::Edit(_))),
+            Self::Slider(v) => v.to_bits() as usize,
+            Self::Clicked => 1,
+        }
+    }
+}
+
 #[test]
 fn seam2_compile_time_theme_macros_resolve_named_tokens() {
     let themed = tw!(
@@ -117,6 +128,7 @@ fn seam4_all_new_iced_014_tw_ext_adapters_compile_with_zero_raw_styles() {
         mouse_area(text("Hover me"))
             .on_press(Msg::Clicked)
             .tw(tw!("cursor-pointer px-2 py-1 rounded-md hover:bg-neutral-100"));
+    assert_eq!(Msg::Clicked.touch(), 1);
 
     let _tt: Element<'_, Msg, Theme, iced::Renderer> =
         tooltip(

@@ -598,7 +598,7 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
         })));
     }
     if !rules.is_empty() {
-        base = base.with(&IssStyle::from_rules(rules));
+        base = base.with(IssStyle::from_rules(rules));
     }
     *style = base;
 }
@@ -1446,7 +1446,7 @@ pub fn interpolate_styles<'a, 'b>(
         base_out.without_props(strip)
     };
     if !rules.is_empty() {
-        out = out.with(&IssStyle::from_rules(rules));
+        out = out.with(IssStyle::from_rules(rules));
     }
     out
 }

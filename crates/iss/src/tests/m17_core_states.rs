@@ -78,7 +78,14 @@ fn milestone17_native_tw_ergonomics_accepts_tw_typed_and_viewport() {
         Toggle(bool),
         Input(String),
     }
-    let _ = (Msg::Save, Msg::Toggle(false), Msg::Input(String::new()));
+    let sample = [Msg::Save, Msg::Toggle(false), Msg::Input(String::new())];
+    for m in &sample {
+        match m {
+            Msg::Save => {}
+            Msg::Toggle(v) => assert!(!*v),
+            Msg::Input(s) => assert!(s.is_empty()),
+        }
+    }
 
     let vp = IssViewport::with_theme(800.0, true);
 
@@ -163,7 +170,14 @@ fn milestone17_opt_native_tw_edge_cases_and_important_cascade() {
         Toggle(bool),
         Input(String),
     }
-    let _ = (Msg::Save, Msg::Toggle(false), Msg::Input(String::new()));
+    let sample = [Msg::Save, Msg::Toggle(false), Msg::Input(String::new())];
+    for m in &sample {
+        match m {
+            Msg::Save => {}
+            Msg::Toggle(v) => assert!(!*v),
+            Msg::Input(s) => assert!(s.is_empty()),
+        }
+    }
 
     // 1. Native button with plain string + text-white + cursor/disabled/ring/shadow/hover:scale/group-hover
     let _b_plain: Element<'_, Msg> = button("Save")

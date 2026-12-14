@@ -45,24 +45,24 @@ impl Storage for StaticStorage {
     fn to_small_copy_cow<T: Copy + Default + PartialEq + Debug + 'static, const N: usize>(
         slice: &&'static [T],
     ) -> SmallCopyCow<T, N> {
-        SmallCopyCow::Static(*slice)
+        SmallCopyCow::Static(slice)
     }
 
     #[inline]
     fn to_small_cow<T: Clone + PartialEq + Debug + 'static, const N: usize>(
         slice: &&'static [T],
     ) -> SmallCow<T, N> {
-        SmallCow::Static(*slice)
+        SmallCow::Static(slice)
     }
 
     #[inline]
     fn to_cow_slice<T: PartialEq + Debug + 'static>(slice: &&'static [T]) -> CowSlice<T> {
-        CowSlice::Static(*slice)
+        CowSlice::Static(slice)
     }
 
     #[inline]
     fn to_cow_str(s: &&'static str) -> CowStr {
-        CowStr::Static(*s)
+        CowStr::Static(s)
     }
 }
 
