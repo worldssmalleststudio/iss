@@ -708,10 +708,10 @@ pub fn landing_glass_pass_with_look(look: LandingLook) -> ParityFixture {
                                 "Optical blur",
                                 "text-xs font-semibold text-(--color-ink)",
                             ),
-                            ParityNode::text(
-                                "backdrop-blur-xl",
-                                "flex-1 font-mono text-[11px] text-(--color-brand)",
-                            ),
+                            ParityNode::NativeText {
+                                content: "backdrop-blur-xl",
+                                classes: "flex-1 font-mono text-[11px] text-(--color-brand)",
+                            },
                             ParityNode::text(
                                 "24px",
                                 "text-xs font-semibold text-(--color-ink) tabular-nums",
@@ -867,10 +867,10 @@ pub fn landing_kibby_review_with_look(look: LandingLook) -> ParityFixture {
                         ),
                     ],
                 ),
-                ParityNode::text(
-                    "Three widgets changed in settings.rs. Want a second look before you ship?",
-                    "mt-3.5 text-sm leading-relaxed text-(--color-ink)/85",
-                ),
+                ParityNode::NativeText {
+                    content: "Three widgets changed in settings.rs. Want a second look before you ship?",
+                    classes: "mt-3.5 text-sm leading-relaxed text-(--color-ink)/85",
+                },
                 ParityNode::row(
                     "mt-4 w-full items-center justify-end gap-2.5",
                     vec![

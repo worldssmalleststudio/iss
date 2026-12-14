@@ -611,17 +611,7 @@ impl ParityNode {
             }
             Self::Text { content, classes } => {
                 let style = resolve(classes);
-                let sr = style.as_style_ref();
-                if sr.has_margin()
-                    || sr.has_padding()
-                    || sr.bg().is_some()
-                    || sr.has_border()
-                    || sr.has_flex_grid_item_meta()
-                {
-                    text(*content).tw(style)
-                } else {
-                    text_tw(*content, style).into()
-                }
+                text_tw(*content, style).into()
             }
             Self::Button { classes, child } => {
                 let style = resolve(classes);

@@ -384,7 +384,6 @@ impl SoftStaticDemo {
                 ((m & HERO_TOK_SHADOW) != 0).then(|| tw!("shadow-xl")),
                 ((m & HERO_TOK_SCALE) != 0).then(|| tw!("scale-105")),
             ]
-            .into()
         };
 
         let cur_s = self.elapsed_secs.round() as u32;
@@ -429,13 +428,11 @@ impl SoftStaticDemo {
                                 svg_tw(
                                     album_wave_far(),
                                     tw!("absolute inset-0 w-[46px] h-[46px] fill-[#1e4d78]/25 stroke-none"),
-                                )
-                                .into(),
+                                ),
                                 svg_tw(
                                     album_wave_near(),
                                     tw!("absolute inset-0 w-[46px] h-[46px] fill-[#142b47]/35 stroke-none"),
-                                )
-                                .into(),
+                                ),
                             ],
                             tw!("w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2]"),
                         ),
@@ -743,8 +740,7 @@ impl GlassPassDemo {
         let card_style: IssStyle = cn![
             tw!("w-[340px] p-5 rounded-3xl bg-(--color-card)/70 border border-(--color-ink)/15 shadow-2xl flex flex-col gap-3.5"),
             blur_style,
-        ]
-        .into();
+        ];
 
         let pct = ((self.blur_px as f32 / 32.0) * 100.0).clamp(0.0, 100.0);
         let fill_style = parse_classes(&format!("w-[{pct:.0}%] h-full rounded-full bg-(--color-brand)"))
@@ -772,8 +768,7 @@ impl GlassPassDemo {
                                     svg_tw(
                                         ico_layers(),
                                         tw!("w-[13px] h-[13px] fill-none stroke-(--color-ink) stroke-[1.75]"),
-                                    )
-                                    .into(),
+                                    ),
                                     text("Backdrop blur")
                                         .tw(tw!("text-[11px] font-semibold text-(--color-ink)")),
                                 ],
@@ -1025,8 +1020,7 @@ impl KibbyReviewDemo {
         let card_style: IssStyle = cn![
             tw!("border border-(--color-ink)/10"),
             self.card_style.clone(),
-        ]
-        .into();
+        ];
 
         let status_msg = if self.reviewed {
             "Review opened. All three widgets pass compile-time tw!() checks."
