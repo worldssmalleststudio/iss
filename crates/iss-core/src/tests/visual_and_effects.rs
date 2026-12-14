@@ -962,3 +962,163 @@ use crate::*;
             .collect();
         assert_eq!(dodge_blends, vec![BgBlendMode::ColorDodge]);
     }
+
+    #[test]
+    fn pass2_transform_shadow_radius_border_image_outline_and_3d_props() {
+        // 1. 006 transform: combined skew(ax, ay) vs separate skew-x/skew-y, % scale, rotate3d
+        let skew_comb = parse_classes("transform-[skew(20deg,10deg)_scale(105%,95%)_rotate3d(1,1,0,38deg)]")
+            .unwrap()
+            .compute_default();
+        let ops = &skew_comb.effects.as_ref().unwrap().transforms;
+        assert_eq!(ops.len(), 3, "expected 3 transform ops, got {ops:?}");
+        assert_eq!(ops[0], crate::values::TransformOp::Skew(20.0, 10.0));
+        assert_eq!(ops[1], crate::values::TransformOp::Scale3d(1.05, 0.95, 1.0));
+        assert_eq!(
+            ops[2],
+            crate::values::TransformOp::Rotate3d(1.0, 1.0, 0.0, 38.0)
+        );
+
+        let skew_sep = parse_classes("skew-x-12 skew-y-6").unwrap().compute_default();
+        let sep_ops = &skew_sep.effects.as_ref().unwrap().transforms;
+        assert_eq!(
+            sep_ops.as_slice(),
+            &[
+                crate::values::TransformOp::Skew(12.0, 0.0),
+                crate::values::TransformOp::Skew(0.0, 6.0),
+            ],
+            "separate skew-x and skew-y utilities must emit sequential Skew ops"
+        );
+
+        // 2. 007 box-shadow: multi-layer shadow-[...], mixed inset/outer [box-shadow:...], inset-shadow-sm, theme shadow
+        let multi_sh = parse_classes("shadow-[5px_5px_0px_0px_#f59e0b,10px_10px_0px_0px_#0ea5e9]")
+            .unwrap()
+            .compute_default();
+        assert_eq!(multi_sh.surface.box_shadows.len(), 2);
+        assert_eq!(multi_sh.surface.box_shadows.as_slice()[0].offset_x, 5.0);
+        assert_eq!(multi_sh.surface.box_shadows.as_slice()[1].offset_x, 10.0);
+        assert_eq!(multi_sh.surface.box_shadows.as_slice()[1].color, IssColor::hex(0x0ea5e9));
+
+        let mixed_sh = parse_classes(
+            "[box-shadow:inset_0_3px_10px_rgba(0,0,0,0.85),inset_0_-2px_0_rgba(251,191,36,0.55),0_10px_22px_-4px_rgba(14,165,233,0.45)]",
+        )
+        .unwrap()
+        .compute_default();
+        let m_layers = mixed_sh.surface.box_shadows.as_slice();
+        assert_eq!(m_layers.len(), 3);
+        assert!(m_layers[0].inset && m_layers[1].inset && !m_layers[2].inset);
+        assert_eq!(m_layers[2].spread, -4.0);
+
+        let inset_sm = parse_classes("inset-shadow-sm").unwrap().compute_default();
+        let is_layers = inset_sm.surface.box_shadows.as_slice();
+        assert_eq!(is_layers.len(), 1, "inset-shadow-sm must use Tailwind v4 1-layer inset preset");
+        assert!(is_layers[0].inset);
+        assert_eq!(is_layers[0].offset_y, 2.0);
+        assert_eq!(is_layers[0].blur, 4.0);
+
+        let theme = crate::IssTheme::new()
+            .shadow("stack", "5px 5px 0px #f59e0b, 10px 10px 0px #0ea5e9");
+        let tbl = theme.to_token_table();
+        let tok = tbl.get(crate::TokenId::from_name("--shadow-stack"));
+        match tok {
+            Some(crate::TokenValue::Shadow(list)) => {
+                assert_eq!(list.len(), 2, "theme multi-layer shadow must preserve all layers");
+            }
+            other => panic!("expected TokenValue::Shadow with 2 layers, got {other:?}"),
+        }
+
+        // 3. 009 border-radius: elliptical slash, 8-value shorthand, 50% against (w,h), W3C 5.5 overlap clamping
+        let slash = parse_classes("rounded-[56px/20px]").unwrap().compute_default();
+        let rc = crate::ResolvedEllipticalCorners::from_computed(
+            &slash.surface.border_radius,
+            200.0,
+            100.0,
+        );
+        assert_eq!(rc.rx, [56.0; 4]);
+        assert_eq!(rc.ry, [20.0; 4]);
+
+        let eight = parse_classes("[border-radius:42px_10px_42px_10px/14px_38px_14px_38px]")
+            .unwrap()
+            .compute_default();
+        let rc8 = crate::ResolvedEllipticalCorners::from_computed(
+            &eight.surface.border_radius,
+            200.0,
+            100.0,
+        );
+        assert_eq!(rc8.rx, [42.0, 10.0, 42.0, 10.0]);
+        assert_eq!(rc8.ry, [14.0, 38.0, 14.0, 38.0]);
+
+        let pct50 = parse_classes("rounded-[50%]").unwrap().compute_default();
+        let rc50 = crate::ResolvedEllipticalCorners::from_computed(
+            &pct50.surface.border_radius,
+            214.0,
+            116.0,
+        );
+        assert!((rc50.rx[0] - 107.0).abs() < 0.01);
+        assert!((rc50.ry[0] - 58.0).abs() < 0.01);
+
+        let overlap = parse_classes("rounded-[180px_180px_24px_24px]")
+            .unwrap()
+            .compute_default();
+        let rc_ov = crate::ResolvedEllipticalCorners::from_computed(
+            &overlap.surface.border_radius,
+            214.0,
+            116.0,
+        );
+        let expected_f = (214.0_f32 / 360.0).min(116.0 / 204.0);
+        assert!((rc_ov.rx[0] - 180.0 * expected_f).abs() < 0.05);
+        assert!((rc_ov.rx[3] - 24.0 * expected_f).abs() < 0.05);
+
+        // 4. 010 border-image shorthand + longhands
+        let bi_short = parse_classes("[border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1]")
+            .unwrap()
+            .compute_default();
+        let bi = bi_short.surface.border_image.as_ref().expect("border_image resolved");
+        assert!(bi.source.is_some());
+        assert_eq!(bi.slice.sides, [crate::values::BorderImageSliceDim::Number(1.0); 4]);
+
+        let bi_long = parse_classes(
+            "[border-image-source:linear-gradient(90deg,#ef4444,#38bdf8)] [border-image-slice:12_fill] [border-image-width:6px] [border-image-outset:4px] [border-image-repeat:round_space]",
+        )
+        .unwrap();
+        let bi_l = bi_long.compute_default().surface.border_image.unwrap();
+        assert!(bi_l.source.is_some());
+        assert!(bi_l.slice.fill);
+        assert_eq!(bi_l.slice.sides[0], crate::values::BorderImageSliceDim::Number(12.0));
+        assert_eq!(
+            bi_l.repeat,
+            crate::values::BorderImageRepeatSpec {
+                x: crate::values::BorderImageRepeatMode::Round,
+                y: crate::values::BorderImageRepeatMode::Space,
+            }
+        );
+        let bi_css = bi_long.to_inline_css();
+        assert!(bi_css.contains("border-image-source:"), "{bi_css}");
+        assert!(bi_css.contains("border-image-slice: 12 12 12 12 fill"), "{bi_css}");
+        assert!(bi_css.contains("border-image-repeat: round space"), "{bi_css}");
+
+        // 5. 011 outline arbitrary shorthand + offset
+        let ol = parse_classes("[outline:3px_dotted_#38bdf8] [outline-offset:5px]")
+            .unwrap()
+            .compute_default();
+        let ol_s = ol.surface.outline.expect("outline resolved");
+        assert_eq!(ol_s.width_px, 3.0);
+        assert_eq!(ol_s.style, OutlineStyle::Dotted);
+        assert_eq!(ol_s.color, IssColor::hex(0x38bdf8));
+        assert_eq!(ol_s.offset_px, 5.0);
+
+        // 6. 024 perspective arbitrary 3D properties
+        let p3d = parse_classes(
+            "[perspective:260px] [perspective-origin:85%_85%] [transform-style:preserve-3d] [backface-visibility:hidden]",
+        )
+        .unwrap();
+        let p3d_ef = p3d.compute_default().effects.expect("effects resolved");
+        assert_eq!(p3d_ef.perspective_px, Some(260.0));
+        assert_eq!(p3d_ef.perspective_origin[0], crate::values::ResolvedLength::Percent(85.0));
+        assert_eq!(p3d_ef.perspective_origin[1], crate::values::ResolvedLength::Percent(85.0));
+        assert_eq!(p3d_ef.transform_style, TransformStyle::Preserve3d);
+        assert_eq!(p3d_ef.backface_visibility, BackfaceVisibility::Hidden);
+        let p3d_css = p3d.to_inline_css();
+        assert!(p3d_css.contains("perspective: 260px"), "{p3d_css}");
+        assert!(p3d_css.contains("transform-style: preserve-3d"), "{p3d_css}");
+        assert!(p3d_css.contains("backface-visibility: hidden"), "{p3d_css}");
+    }

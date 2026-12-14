@@ -313,4 +313,148 @@ mod pixel_tests {
             "rounded-2xl URL tile must clip square corners at (21,21), got {corner:?}"
         );
     }
+
+    #[test]
+    fn pass2_matrix_skew_rodrigues_and_cubic_spread_radius_math() {
+        use crate::transforms::Mat4;
+
+        // W3C combined skew(20deg, 10deg) in row-major Mat4: diagonal stays 1.0, strictly distinct from skewX(20)*skewY(10).
+        let combined = Mat4::skew(20.0, 10.0);
+        let chained = Mat4::skew(20.0, 0.0).mul(Mat4::skew(0.0, 10.0));
+        assert!((combined.0[0] - 1.0).abs() < 1e-6);
+        assert!((combined.0[5] - 1.0).abs() < 1e-6);
+        assert!((combined.0[1] - 20.0_f32.to_radians().tan()).abs() < 1e-5);
+        assert!((combined.0[4] - 10.0_f32.to_radians().tan()).abs() < 1e-5);
+        assert!(
+            (chained.0[0] - 1.0).abs() > 0.05,
+            "chained skewX*skewY must differ on diagonal m[0]={}",
+            chained.0[0]
+        );
+
+        // Rodrigues rotate3d(1, 1, 0, 90deg) maps (1, 1, 0) onto itself (axis invariant).
+        let rot = Mat4::rotate_3d(1.0, 1.0, 0.0, 90.0);
+        let rx = rot.0[0] + rot.0[1] + rot.0[3];
+        let ry = rot.0[4] + rot.0[5] + rot.0[7];
+        let rz = rot.transform_point_z(1.0, 1.0);
+        assert!((rx - 1.0).abs() < 1e-4 && (ry - 1.0).abs() < 1e-4 && rz.abs() < 1e-4);
+
+        // W3C Box-Shadow 7.1.1 cubic corner scaling: r=3, spread=12 -> 3 + 12*(1 + (0.25-1)^3) = 9.9375.
+        let r_adj = crate::effects::shadows::adjust_radius_for_spread(3.0, 12.0);
+        assert!(
+            (r_adj - 9.9375).abs() < 1e-3,
+            "W3C 7.1.1 cubic spread radius for r=3, spread=12 must be 9.9375, got {r_adj}"
+        );
+    }
+
+    #[test]
+    fn pixel_regression_pass2_shadows_elliptical_radius_border_image_outline_and_3d_flip() {
+        // 1. Multi-layer shadow-[...] paints BOTH amber (+5,+5) and sky (+10,+10) layers.
+        let sh_elem = stack_tw(
+            [box_tw(
+                Space::new(),
+                tw!("absolute left-6 top-6 w-[80px] h-[50px] rounded-lg bg-stone-100 shadow-[5px_5px_0px_0px_#f59e0b,10px_10px_0px_0px_#0ea5e9]"),
+            )],
+            tw!("relative w-[140px] h-[100px] bg-zinc-950"),
+        );
+        let sh_img = render_rgba(sh_elem, 140, 100);
+        let amber_px = px(&sh_img, 140, 60, 77); // 24 + 50 + 3 = 77 (inside 5px amber band)
+        let sky_px = px(&sh_img, 140, 60, 82); // 24 + 50 + 8 = 82 (inside 10px sky band)
+        assert!(
+            amber_px[0] > 200 && amber_px[1] > 120 && amber_px[2] < 40,
+            "first shadow layer must paint amber at (60,77), got {amber_px:?}"
+        );
+        assert!(
+            sky_px[2] > 200 && sky_px[0] < 40,
+            "second shadow layer must paint sky at (60,82), got {sky_px:?}"
+        );
+
+        // 2. Composed outer ring-2 + shadow-xl: ring MUST paint ON TOP of outer drop shadow.
+        let ring_sh = stack_tw(
+            [box_tw(
+                Space::new(),
+                tw!("absolute left-6 top-4 w-[90px] h-[50px] rounded-xl bg-stone-800 shadow-xl shadow-sky-500/50 ring-2 ring-amber-400"),
+            )],
+            tw!("relative w-[140px] h-[100px] bg-zinc-950"),
+        );
+        let rs_img = render_rgba(ring_sh, 140, 100);
+        let ring_bot = px(&rs_img, 140, 68, 67); // 16 + 50 + 1 = 67 (bottom ring edge)
+        assert!(
+            ring_bot[0] > 200 && ring_bot[1] > 150 && ring_bot[2] < 60,
+            "outer amber ring must paint ON TOP of sky shadow-xl at (68,67), got {ring_bot:?}"
+        );
+
+        // 3. Elliptical rounded-[50%] on 120x60 box clips square corner while filling ellipse interior.
+        let ellip = box_tw(
+            box_tw(Space::new(), tw!("w-[120px] h-[60px] rounded-[50%] bg-amber-400")),
+            tw!("w-[140px] h-[80px] p-2.5 bg-zinc-950"),
+        );
+        let el_img = render_rgba(ellip, 140, 80);
+        let el_center = px(&el_img, 140, 70, 40);
+        let el_corner = px(&el_img, 140, 14, 14);
+        assert!(el_center[0] > 220 && el_center[1] > 150, "ellipse center must be amber, got {el_center:?}");
+        assert!(el_corner[0] < 30, "ellipse corner (14,14) must be clipped to dark bg, got {el_corner:?}");
+
+        // 4. [border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1] renders amber top-left and sky bottom-right.
+        let bi_elem = box_tw(
+            box_tw(
+                Space::new(),
+                tw!("w-[100px] h-[60px] bg-zinc-950 border-[6px] [border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1]"),
+            ),
+            tw!("w-[120px] h-[80px] p-2.5 bg-zinc-900"),
+        );
+        let bi_img = render_rgba(bi_elem, 120, 80);
+        let tl_border = px(&bi_img, 120, 12, 12);
+        let br_border = px(&bi_img, 120, 107, 67);
+        assert!(
+            tl_border[0] > 180 && tl_border[2] < 80,
+            "border-image top-left corner must be amber, got {tl_border:?}"
+        );
+        assert!(
+            br_border[2] > 180 && br_border[0] < 80,
+            "border-image bottom-right corner must be sky, got {br_border:?}"
+        );
+
+        // 5. Negative outline-offset exceeding border-radius clamps to sharp square corner.
+        let ol_elem = box_tw(
+            box_tw(
+                Space::new(),
+                tw!("w-[100px] h-[60px] rounded-xl bg-stone-900 outline-[6px] outline-double outline-amber-300 -outline-offset-[14px]"),
+            ),
+            tw!("w-[120px] h-[80px] p-2.5 bg-slate-950"),
+        );
+        let ol_img = render_rgba(ol_elem, 120, 80);
+        // Outer boundary of outline is at inset 14 - 6 = 8px from card origin (10,10) -> (18,18).
+        let sharp_corner = px(&ol_img, 120, 19, 19);
+        assert!(
+            sharp_corner[0] > 150 && sharp_corner[1] > 120,
+            "negative-offset outline exceeding border-radius must have sharp corner at (19,19), got {sharp_corner:?}"
+        );
+
+        // 6. preserve-3d 150deg card flip: FRONT is culled, BACK (sky blue) renders cleanly!
+        let flip_elem = box_tw(
+            box_tw(
+                stack_tw(
+                    [
+                        box_tw(
+                            Space::new(),
+                            tw!("absolute inset-0 rounded-xl bg-amber-400 backface-hidden"),
+                        ),
+                        box_tw(
+                            Space::new(),
+                            tw!("absolute inset-0 rounded-xl bg-sky-500 rotate-y-180 backface-hidden"),
+                        ),
+                    ],
+                    tw!("relative w-[80px] h-[50px] transform-3d rotate-y-[150deg]"),
+                ),
+                tw!("w-[120px] h-[80px] flex items-center justify-center perspective-normal"),
+            ),
+            tw!("w-[120px] h-[80px] bg-zinc-950"),
+        );
+        let flip_img = render_rgba(flip_elem, 120, 80);
+        let flip_mid = px(&flip_img, 120, 60, 40);
+        assert!(
+            flip_mid[2] > 190 && flip_mid[0] < 60,
+            "preserve-3d 150deg flip must cull amber FRONT and render sky BACK at center, got {flip_mid:?}"
+        );
+    }
 }

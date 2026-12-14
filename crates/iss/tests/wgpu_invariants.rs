@@ -10606,3 +10606,112 @@ fn wgpu_pass1_rotate_mix_blend_and_static_overflow_abs_escape_no_panic() {
         "wgpu escaped absolute badge must paint unclipped at bottom-right of relative card, got RGBA={c2:?}"
     );
 }
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_pass2_multi_shadow_elliptical_border_image_and_preserve_3d_flip() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_wgpu = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(w, h),
+            1.0,
+            Color::BLACK,
+        )
+    };
+
+    // 1. Multi-layer shadow-[...] paints BOTH amber and sky layers on wgpu.
+    let sh_rgba = render_wgpu(
+        &mut renderer,
+        stack_tw(
+            [box_tw(
+                Space::new(),
+                tw!("absolute left-6 top-6 w-[80px] h-[50px] rounded-lg bg-stone-100 shadow-[5px_5px_0px_0px_#f59e0b,10px_10px_0px_0px_#0ea5e9]"),
+            )],
+            tw!("relative w-[140px] h-[100px] bg-zinc-950"),
+        ),
+        140,
+        100,
+    );
+    let amber = &sh_rgba[(77 * 140 + 60) * 4..(77 * 140 + 60) * 4 + 4];
+    let sky = &sh_rgba[(82 * 140 + 60) * 4..(82 * 140 + 60) * 4 + 4];
+    assert!(amber[0] > 200 && amber[1] > 120 && amber[2] < 40, "wgpu shadow layer 1 must be amber, got {amber:?}");
+    assert!(sky[2] > 200 && sky[0] < 40, "wgpu shadow layer 2 must be sky, got {sky:?}");
+
+    // 2. [border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1] renders amber TL and sky BR on wgpu.
+    let bi_rgba = render_wgpu(
+        &mut renderer,
+        box_tw(
+            box_tw(
+                Space::new(),
+                tw!("w-[100px] h-[60px] bg-zinc-950 border-[6px] [border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1]"),
+            ),
+            tw!("w-[120px] h-[80px] p-2.5 bg-zinc-900"),
+        ),
+        120,
+        80,
+    );
+    let tl = &bi_rgba[(12 * 120 + 12) * 4..(12 * 120 + 12) * 4 + 4];
+    let br = &bi_rgba[(67 * 120 + 107) * 4..(67 * 120 + 107) * 4 + 4];
+    assert!(tl[0] > 180 && tl[2] < 80, "wgpu border-image TL must be amber, got {tl:?}");
+    assert!(br[2] > 180 && br[0] < 80, "wgpu border-image BR must be sky, got {br:?}");
+
+    // 3. preserve-3d 150deg card flip: FRONT culled, BACK (sky blue) renders cleanly on wgpu!
+    let flip_rgba = render_wgpu(
+        &mut renderer,
+        box_tw(
+            box_tw(
+                stack_tw(
+                    [
+                        box_tw(
+                            Space::new(),
+                            tw!("absolute inset-0 rounded-xl bg-amber-400 backface-hidden"),
+                        ),
+                        box_tw(
+                            Space::new(),
+                            tw!("absolute inset-0 rounded-xl bg-sky-500 rotate-y-180 backface-hidden"),
+                        ),
+                    ],
+                    tw!("relative w-[80px] h-[50px] transform-3d rotate-y-[150deg]"),
+                ),
+                tw!("w-[120px] h-[80px] flex items-center justify-center perspective-normal"),
+            ),
+            tw!("w-[120px] h-[80px] bg-zinc-950"),
+        ),
+        120,
+        80,
+    );
+    let mid = &flip_rgba[(40 * 120 + 60) * 4..(40 * 120 + 60) * 4 + 4];
+    assert!(
+        mid[2] > 190 && mid[0] < 60,
+        "wgpu preserve-3d 150deg flip must cull amber FRONT and render sky BACK at center, got {mid:?}"
+    );
+}
