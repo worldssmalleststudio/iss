@@ -569,8 +569,9 @@ function initBento() {
       }
       items.forEach((it) => it.classList.toggle('is-active', it === target));
       glide.style.opacity = '1';
+      glide.style.width = `${target.offsetWidth}px`;
       glide.style.height = `${target.offsetHeight}px`;
-      glide.style.transform = `translateY(${target.offsetTop}px)`;
+      glide.style.transform = `translate(${target.offsetLeft}px, ${target.offsetTop}px)`;
     };
 
     items.forEach((item) => {
@@ -590,17 +591,11 @@ function initBento() {
     $$<HTMLButtonElement>('[data-pal-action]', palRoot).forEach((btn) =>
       btn.addEventListener('click', () => {
         const act = btn.dataset.palAction;
-        if (act === 'toggle-theme') {
-          setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', btn);
-          if (feedback) feedback.textContent = 'Switched live look with Bayer dither wipe';
-        }
-        if (act === 'copy-install') {
-          copyText('cargo add iced iss');
-          if (feedback) feedback.textContent = 'Copied: cargo add iced iss';
-        }
-        if (act === 'toggle-plain') {
-          setPlain(!plain());
-          if (feedback) feedback.textContent = plain() ? 'Switched to minimal ink mark' : 'Switched to pastel sticker mark';
+        if (act === 'toggle-theme') setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', btn);
+        if (act === 'copy-install') copyText('cargo add iced iss');
+        if (act === 'toggle-plain') setPlain(!plain());
+        if (act === 'reset-player') {
+          $$<HTMLButtonElement>('[data-tok][aria-pressed="false"]', rootEl).forEach((tok) => tok.click());
         }
       }),
     );

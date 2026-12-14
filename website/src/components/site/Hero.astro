@@ -2,14 +2,9 @@
 import Wordmark from './Wordmark.astro';
 import Ico from './Ico.astro';
 import BentoPlayer from './bento/BentoPlayer.astro';
-import BentoDialMixer from './bento/BentoDialMixer.astro';
-import BentoSwipeDeploy from './bento/BentoSwipeDeploy.astro';
 import BentoCardStack from './bento/BentoCardStack.astro';
 import BentoCommandPalette from './bento/BentoCommandPalette.astro';
-import BentoPaperSend from './bento/BentoPaperSend.astro';
-import BentoThemeZoom from './bento/BentoThemeZoom.astro';
 import BentoDepthGlass from './bento/BentoDepthGlass.astro';
-import BentoDownloadRing from './bento/BentoDownloadRing.astro';
 import { looks, bentoSnippets } from '../../data/landing';
 
 const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
@@ -46,8 +41,8 @@ const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
     </div>
   </div>
 
-  <!-- Full-width interactive specimen bento: 9 bespoke tactile UI components -->
-  <div class="bento-wrap">
+  <!-- Same 1320px outer rail (.wrap) as every section below, flush balanced columns -->
+  <div class="wrap bento-wrap">
     <div class="bento-shell" data-bento>
       <div class="bento-bar">
         <div class="bento-looks" role="radiogroup" aria-label="Switch showcase theme">
@@ -77,28 +72,14 @@ const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
         </div>
       </div>
 
-      <div class="bento-grid">
-        <div class="bento-col">
-          <BentoPlayer meta={byId.player} />
-          <BentoDialMixer meta={byId.dial} />
-          <BentoSwipeDeploy meta={byId.swipe} />
-        </div>
-
-        <div class="bento-col">
-          <BentoCardStack meta={byId.stack} />
+      <div class="bento-grid bento-grid-balanced">
+        <BentoPlayer meta={byId.player} />
+        <BentoCardStack meta={byId.stack} />
+        <BentoDepthGlass meta={byId.depth} />
+        <div class="bento-wide">
           <BentoCommandPalette meta={byId.palette} />
-          <BentoPaperSend meta={byId.kinetic} />
-        </div>
-
-        <div class="bento-col">
-          <BentoThemeZoom meta={byId.zoom} />
-          <BentoDepthGlass meta={byId.depth} />
-          <BentoDownloadRing meta={byId.download} />
         </div>
       </div>
     </div>
-    <p class="show-note">
-      Every card is interactive: drag the rotary dial, swipe to publish, shuffle the frosted deck, tilt the 3D glass pass, or click a mini look to switch all nine components at once.
-    </p>
   </div>
 </section>

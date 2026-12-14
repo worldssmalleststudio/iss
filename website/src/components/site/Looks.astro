@@ -12,7 +12,7 @@ const presetData = JSON.stringify(presets);
 ---
 
 <section class="sec looks-sec" id="themes" aria-labelledby="looks-title">
-  <div class="wrap sec-head">
+  <div class="wrap sec-head sec-head-looks">
     <span class="eyebrow eyebrow-warm">Live theming</span>
     <h2 id="looks-title" class="title">Swap the theme. Keep every class.</h2>
     <p class="sec-lede">
@@ -40,13 +40,16 @@ const presetData = JSON.stringify(presets);
 
   <div class="wrap sandbox" data-sandbox data-presets={presetData} data-start={sandboxStart}>
     <div class="sb-stage">
-      <div class="sb-code-wrap">
-        <div class="sb-code-head">
-          <span>theme.rs</span>
-          <span>Live @theme tokens</span>
+      <div class="ed-pane sb-ed">
+        <div class="ed-head">
+          <div class="ed-head-l">
+            <span class="ed-file">theme.rs</span>
+            <span class="ed-pill">Live @theme</span>
+          </div>
         </div>
-        <pre class="sb-theme" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
+        <pre class="ed-code sb-theme" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
       </div>
+
       <div class="sb-scene">
         <div class="atmo-mesh atmo-mesh-sb" aria-hidden="true"></div>
         <article class="sb-card" data-tw-id="sb-card" aria-label="Preview styled by the class string below">
@@ -65,7 +68,18 @@ const presetData = JSON.stringify(presets);
     </div>
 
     <div class="sb-bar-wrap">
-      <label class="sb-label" for="sb-input">Type Tailwind classes. The card above updates on every keystroke.</label>
+      <div class="sb-top-row">
+        <label class="sb-label" for="sb-input">Live class editor</label>
+        <div class="sb-switch">
+          <button type="button" class="pill-toggle" data-typed-toggle aria-pressed="false">
+            <Ico name="code" size={14} /> Typed builder
+          </button>
+          <button type="button" class="pill-toggle" data-sb-reset>
+            <Ico name="refresh" size={14} /> Reset
+          </button>
+        </div>
+      </div>
+
       <div class="sb-bar" data-sb-bar>
         <span class="sb-mac" aria-hidden="true">tw!("</span>
         <div class="sb-field">
@@ -87,31 +101,29 @@ const presetData = JSON.stringify(presets);
 
       <div class="sb-diag" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
         <span class="diag-badge" data-diag-badge>ok</span>
-        <code class="diag-msg" data-diag-msg>Every class parses. This is the string tw! checks at compile time.</code>
+        <code class="diag-msg" data-diag-msg>All classes parse cleanly.</code>
         <button type="button" class="diag-fix" data-diag-fix hidden>Apply fix</button>
       </div>
 
-      <div class="sb-tools">
-        <div class="sb-chips" role="group" aria-label="Try a class">
-          {
-            presets.map((p) => (
-              <button type="button" class={`chip${p.message ? ' chip-typo' : ''}`} data-chip={p.tw} aria-pressed="false">
-                {p.tw}
-              </button>
-            ))
-          }
-        </div>
-        <div class="sb-switch">
-          <button type="button" class="pill-toggle" data-typed-toggle aria-pressed="false">
-            <Ico name="code" size={15} /> Typed builder
-          </button>
-          <button type="button" class="pill-toggle" data-sb-reset>
-            <Ico name="refresh" size={15} /> Reset card
-          </button>
-        </div>
+      <div class="sb-chips" role="group" aria-label="Try a class">
+        {
+          presets.map((p) => (
+            <button type="button" class={`chip${p.message ? ' chip-typo' : ''}`} data-chip={p.tw} aria-pressed="false">
+              {p.tw}
+            </button>
+          ))
+        }
       </div>
 
-      <pre class="code sb-typed" data-sb-typed hidden><code set:html={highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(sandboxStart)};`)} /></pre>
+      <div class="ed-pane sb-typed-pane" data-sb-typed hidden>
+        <div class="ed-head">
+          <div class="ed-head-l">
+            <span class="ed-file">typed_builder.rs</span>
+            <span class="ed-pill">Equivalent Rust API</span>
+          </div>
+        </div>
+        <pre class="ed-code"><code set:html={highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(sandboxStart)};`)} /></pre>
+      </div>
     </div>
   </div>
 </section>

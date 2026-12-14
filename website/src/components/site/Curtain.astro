@@ -1,4 +1,5 @@
 ---
+import Ico from './Ico.astro';
 import { xray, crates, rawIcedCode, rawIcedLines } from '../../data/landing';
 import { twCss } from '../../lib/tw-preview';
 import { highlightRust } from '../../lib/highlight-rust';
@@ -11,12 +12,12 @@ const issSnippet = twLines.map((t) => `${t.widget}.tw(tw!("${t.tw}"))`).join('\n
 ---
 
 <section class="sec cmp-sec" id="compare" aria-labelledby="cmp-title">
-  <div class="wrap sec-head">
+  <div class="wrap sec-head sec-head-cmp">
     <span class="eyebrow">Same native look</span>
     <h2 id="cmp-title" class="title">Same UI. A tenth of the Rust.</h2>
     <p class="sec-lede">
       Iced draws this exact panel when you write style closures by hand. ISS replaces those closures with one checked
-      <code class="ic">tw!</code> string per widget. Hover any piece on the left to inspect its classes.
+      <code class="ic">tw!</code> string per widget. Hover any widget on the left to inspect its classes.
     </p>
   </div>
 
@@ -24,7 +25,6 @@ const issSnippet = twLines.map((t) => `${t.widget}.tw(tw!("${t.tw}"))`).join('\n
     <!-- Left: Single honest polished Releases panel with DevTools-style X-ray hover -->
     <div class="cmp-stage" data-xray-stage data-xray-root>
       <div class="atmo-mesh" aria-hidden="true"></div>
-      <span class="cmp-badge">Hover any widget to inspect <code class="ic">tw!</code></span>
 
       <div class="cmp-fit">
         <div class="iss-tree" {...x('window')}>
@@ -57,22 +57,36 @@ const issSnippet = twLines.map((t) => `${t.widget}.tw(tw!("${t.tw}"))`).join('\n
       </div>
     </div>
 
-    <!-- Right: Always-visible honest side-by-side code comparison (4 lines vs 39 lines) -->
+    <!-- Right: Monokai dark editor panes showing 4 lines vs 39 lines cleanly with zero clipping -->
     <div class="cmp-codes">
-      <div class="cmp-pane cmp-pane-iss">
-        <div class="cmp-pane-head">
-          <span class="cmp-pane-title">With ISS</span>
-          <span class="mtag mtag-accent">{twLines.length} lines · checked at compile time</span>
+      <div class="ed-pane ed-pane-iss">
+        <div class="ed-head">
+          <div class="ed-head-l">
+            <span class="ed-file">releases.rs</span>
+            <span class="ed-pill ed-pill-hi">With ISS · {twLines.length} lines</span>
+          </div>
+          <button type="button" class="ed-copy" data-copy={issSnippet} aria-label="Copy ISS Rust snippet">
+            <Ico name="copy" size={13} class="ico-copy" />
+            <Ico name="check" size={13} class="ico-done" />
+            <span>Copy</span>
+          </button>
         </div>
-        <pre class="code cmp-code"><code set:html={highlightRust(issSnippet)} /></pre>
+        <pre class="ed-code ed-wrap"><code set:html={highlightRust(issSnippet)} /></pre>
       </div>
 
-      <div class="cmp-pane cmp-pane-stock">
-        <div class="cmp-pane-head">
-          <span class="cmp-pane-title">Same look in stock Iced</span>
-          <span class="mtag">{rawIcedLines} lines of style closures</span>
+      <div class="ed-pane ed-pane-stock">
+        <div class="ed-head">
+          <div class="ed-head-l">
+            <span class="ed-file">releases_stock.rs</span>
+            <span class="ed-pill">Stock Iced · {rawIcedLines} lines</span>
+          </div>
+          <button type="button" class="ed-copy" data-copy={rawIcedCode} aria-label="Copy stock Iced Rust snippet">
+            <Ico name="copy" size={13} class="ico-copy" />
+            <Ico name="check" size={13} class="ico-done" />
+            <span>Copy</span>
+          </button>
         </div>
-        <pre class="code cmp-code cmp-code-scroll"><code set:html={highlightRust(rawIcedCode)} /></pre>
+        <pre class="ed-code ed-scroll"><code set:html={highlightRust(rawIcedCode)} /></pre>
       </div>
     </div>
   </div>

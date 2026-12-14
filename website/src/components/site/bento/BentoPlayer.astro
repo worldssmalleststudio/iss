@@ -11,7 +11,7 @@ const css = twCss('[data-tw-id="hero-card"]', heroClasses());
 ---
 
 <div
-  class="bcard bcard-stage"
+  class="bcard bcard-stage bcard-fill"
   data-bento-card={meta.id}
   data-bento-label={meta.label}
   data-bento-widget={meta.widget}
@@ -48,9 +48,6 @@ const css = twCss('[data-tw-id="hero-card"]', heroClasses());
         <span class="np-meta">
           <strong>Soft Static</strong>
           <span>Kibby and the Iced Loops</span>
-        </span>
-        <span class="np-eq is-playing" data-player-eq aria-hidden="true">
-          <i></i><i></i><i></i>
         </span>
         <button type="button" class="np-like" data-like-btn aria-pressed="true" aria-label="Favorite track">
           <Ico name="star" size={15} />

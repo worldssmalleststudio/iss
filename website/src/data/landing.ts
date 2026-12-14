@@ -29,17 +29,12 @@ export interface BentoSnippet {
   tw: string;
 }
 
-/** Real tw!() strings powering the 9 hero bento components (all checked by verify-landing-snippets). */
+/** Real tw!() strings powering the hero bento components (all checked by verify-landing-snippets). */
 export const bentoSnippets: BentoSnippet[] = [
   { id: 'player', label: 'Glass media player', widget: 'container(player)', tw: 'w-full p-5 rounded-3xl bg-white/75 backdrop-blur-xl shadow-xl text-zinc-950' },
-  { id: 'dial', label: 'PipeWire rotary dial', widget: 'container(mixer)', tw: 'p-5 rounded-2xl bg-(--color-card)/85 backdrop-blur-xl border border-zinc-950/10 shadow-md' },
-  { id: 'swipe', label: 'Swipe to publish', widget: 'container(capsule)', tw: 'p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
   { id: 'stack', label: '3D glass card stack', widget: 'column![notifs]', tw: 'p-4 rounded-3xl bg-white/75 backdrop-blur-xl border border-white/70 shadow-xl' },
-  { id: 'palette', label: 'Command palette', widget: 'container(palette)', tw: 'p-4 rounded-2xl bg-(--color-card)/90 backdrop-blur-xl border border-zinc-950/10 shadow-lg' },
-  { id: 'kinetic', label: 'Paper-plane send & checklist', widget: 'column![composer]', tw: 'flex flex-col gap-4 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
-  { id: 'zoom', label: 'Zoom-card theme switcher', widget: 'row![previews]', tw: 'flex gap-3 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
   { id: 'depth', label: '3D specular glass pass', widget: 'container(pass)', tw: 'p-5 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/70 shadow-2xl' },
-  { id: 'download', label: 'Download ring & curve', widget: 'container(bundle)', tw: 'flex flex-col gap-4 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
+  { id: 'palette', label: 'Command palette', widget: 'container(palette)', tw: 'p-4 rounded-2xl bg-(--color-card)/90 backdrop-blur-xl border border-zinc-950/10 shadow-lg' },
 ];
 
 const toggleable = new Set(heroToggles.map((t) => t.tw));

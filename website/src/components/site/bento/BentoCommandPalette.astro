@@ -22,7 +22,7 @@ const { meta } = Astro.props;
       <input
         type="text"
         class="pal-input"
-        placeholder="Type a command or action..."
+        placeholder="Run command..."
         aria-label="Filter showcase commands"
         data-pal-input
       />
@@ -33,37 +33,31 @@ const { meta } = Astro.props;
     </div>
 
     <div class="pal-list" data-pal-list>
-      <!-- Spring-gliding selection pill behind the hovered/active row -->
       <span class="pal-glide" data-pal-glide aria-hidden="true"></span>
 
       <button type="button" class="pal-item is-active" data-pal-action="toggle-theme" data-pal-text="switch theme dark light roki midnight daylight">
         <span class="pal-ico" aria-hidden="true"><Ico name="theme" size={14} /></span>
-        <span class="pal-txt"><strong>Toggle Daylight / Roki Midnight</strong><span>Runs live Bayer dither wipe</span></span>
+        <span class="pal-txt"><strong>Switch Daylight / Midnight</strong><span>Run Bayer dither wipe</span></span>
         <kbd class="kbd-cap">T</kbd>
       </button>
 
       <button type="button" class="pal-item" data-pal-action="copy-install" data-pal-text="copy cargo add iced iss install crate">
         <span class="pal-ico" aria-hidden="true"><Ico name="terminal" size={14} /></span>
-        <span class="pal-txt"><strong>Copy cargo add iced iss</strong><span>Paste straight into Cargo.toml</span></span>
+        <span class="pal-txt"><strong>Copy cargo add iced iss</strong><span>Copy install command</span></span>
         <kbd class="kbd-cap">C</kbd>
       </button>
 
       <button type="button" class="pal-item" data-pal-action="toggle-plain" data-pal-text="toggle plain sticker logo wordmark">
         <span class="pal-ico" aria-hidden="true"><Ico name="sparkle" size={14} /></span>
-        <span class="pal-txt"><strong>Swap sticker / ink mark</strong><span>Toggles ?plain=true live</span></span>
+        <span class="pal-txt"><strong>Swap sticker / ink mark</strong><span>Toggle minimal header logo</span></span>
         <kbd class="kbd-cap">P</kbd>
       </button>
 
-      <a class="pal-item" href="/utilities/" data-pal-text="open browse 184 utility docs reference">
-        <span class="pal-ico" aria-hidden="true"><Ico name="book" size={14} /></span>
-        <span class="pal-txt"><strong>Browse 184 utility pages</strong><span>Full Tailwind v4 class index</span></span>
-        <kbd class="kbd-cap">D</kbd>
-      </a>
-    </div>
-
-    <div class="pal-foot">
-      <span class="pal-feedback" data-pal-feedback>Hover to glide · Click any row to run</span>
-      <span class="pal-hints" aria-hidden="true"><kbd class="kbd-cap">↵</kbd> Run</span>
+      <button type="button" class="pal-item" data-pal-action="reset-player" data-pal-text="reset toggles card player default">
+        <span class="pal-ico" aria-hidden="true"><Ico name="refresh" size={14} /></span>
+        <span class="pal-txt"><strong>Reset hero card classes</strong><span>Turn all tw! toggles back on</span></span>
+        <kbd class="kbd-cap">R</kbd>
+      </button>
     </div>
   </div>
 </article>
