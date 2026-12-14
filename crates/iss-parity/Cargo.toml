@@ -13,6 +13,7 @@ web-colors = ["iss/web-colors", "iced/web-colors"]
 [dependencies]
 iss = { path = "../iss", default-features = false, features = ["wgpu", "tiny-skia"] }
 iss-core = { path = "../iss-core" }
+iss-web-preview = { path = "../iss-web-preview" }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "advanced", "image-without-codecs", "svg", "thread-pool", "x11", "wayland"] }
 iced_runtime = "0.14"
 iced_graphics = "0.14"

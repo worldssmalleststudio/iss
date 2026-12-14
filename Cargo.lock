@@ -1263,6 +1263,7 @@ dependencies = [
  "iced_tiny_skia",
  "iss",
  "iss-core",
+ "iss-web-preview",
  "png",
  "tiny-skia",
 ]

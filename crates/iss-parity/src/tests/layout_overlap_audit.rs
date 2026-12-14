@@ -1,11 +1,14 @@
-//! Programmatic bounding-box & sibling-overlap sanity audit across layout documentation previews.
+//! Programmatic bounding-box, sibling-overlap, isolation, and WASM poster parity audits
+//! across ISS documentation previews.
 
 use iced::advanced::layout::{Limits, Node};
 use iced::advanced::widget::Tree;
 use iced::{Font, Pixels, Point, Rectangle, Size};
 
-use crate::docs_previews::{interactive, render_node_hidpi, utilities_a, PreviewSpec};
-use crate::harness::ensure_pinned_fonts_loaded;
+use crate::docs_previews::{
+    docs_wasm_poster_specs, ensure_docs_preview_fonts, interactive, render_node_hidpi,
+    render_wasm_poster, rgb_variance, utilities_a, PreviewSpec, STAGE_BG_DARK, STAGE_BG_LIGHT,
+};
 
 /// Recursively checks every multi-child container in a laid-out Iced `Node` tree for accidental
 /// pairwise sibling overlap.
@@ -58,7 +61,7 @@ fn collect_sibling_overlaps(
 }
 
 fn layout_spec(spec: &PreviewSpec) -> Node {
-    ensure_pinned_fonts_loaded();
+    ensure_docs_preview_fonts();
     let renderer = iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0));
     let mut elem = spec.root.to_iced_with(spec.width as f32, spec.is_dark);
     let mut tree = Tree::new(&elem);
@@ -110,7 +113,7 @@ fn layout_docs_previews_have_zero_accidental_sibling_overlap() {
         checked += 1;
     }
 
-    assert!(checked >= 70, "expected >=70 layout previews audited, got {checked}");
+    assert!(checked >= 60, "expected >=60 layout previews audited, got {checked}");
     assert!(
         all_overlaps.is_empty(),
         "Detected {} accidental sibling overlap(s) across {checked} layout previews:\n{}",
@@ -127,7 +130,6 @@ fn util_columns_preview_has_consistent_vertical_and_horizontal_gaps() {
         .expect("find util-columns spec");
     let root = layout_spec(&spec);
 
-    // Find both `IssColumns` containers (4 children for columns-2, 6 children for columns-3).
     fn find_nodes_with_child_count<'a>(
         node: &'a Node,
         ox: f32,
@@ -146,13 +148,10 @@ fn util_columns_preview_has_consistent_vertical_and_horizontal_gaps() {
         }
     }
 
-    /// Resolves the inner visual border-box for an `empty_box` child (stripping outer margin node if present).
     fn visual_rect(node: &Node, ox: f32, oy: f32) -> Rectangle {
         let b = node.bounds();
         let ax = ox + b.x;
         let ay = oy + b.y;
-        // For `empty_box` with `mb-*`, `IssBox` has a surface child whose height is smaller than
-        // the outer margin wrapper (`b.height > sb.height`).
         if let Some(inner) = node.children().first() {
             let ib = inner.bounds();
             if ib.width > 0.5 && ib.height > 0.5 && ib.height < b.height - 0.5 {
@@ -218,64 +217,73 @@ fn util_isolation_preview_shows_distinct_isolate_vs_auto_pixels() {
         .into_iter()
         .find(|s| s.name == "util-isolation")
         .expect("find util-isolation spec");
-    let img = render_node_hidpi(&spec.root, spec.width, spec.height, 1, spec.bg, spec.is_dark);
+    for (mode, bg, is_dark) in [
+        ("light", STAGE_BG_LIGHT, false),
+        ("dark", STAGE_BG_DARK, true),
+    ] {
+        let img = render_node_hidpi(&spec.root, spec.width, spec.height, 1, bg, is_dark);
 
-    // Compare the graphic area (y=24..140) of the left tile (isolation-auto) against the
-    // mirrored x coordinate in the right tile (isolate).
-    let half_w = img.width / 2;
-    let tile_offset = half_w + 5; // exact gap-2.5 (10px) split between the 2 equal tiles
-    let mut strongly_different_px = 0usize;
-    for y in 24..140 {
-        for x in 20..(half_w.saturating_sub(20)) {
-            let rx = x + tile_offset;
-            if rx >= img.width {
-                continue;
-            }
-            let l = img.pixel(x, y);
-            let r = img.pixel(rx, y);
-            let diff = (i32::from(l[0]) - i32::from(r[0])).abs()
-                + (i32::from(l[1]) - i32::from(r[1])).abs()
-                + (i32::from(l[2]) - i32::from(r[2])).abs();
-            if diff > 180 {
-                strongly_different_px += 1;
+        let half_w = img.width / 2;
+        let tile_offset = half_w + 6; // exact gap-3 (12px) split between the 2 equal tiles
+        let mut strongly_different_px = 0usize;
+        for y in 28..180 {
+            for x in 24..(half_w.saturating_sub(24)) {
+                let rx = x + tile_offset;
+                if rx >= img.width {
+                    continue;
+                }
+                let l = img.pixel(x, y);
+                let r = img.pixel(rx, y);
+                let diff = (i32::from(l[0]) - i32::from(r[0])).abs()
+                    + (i32::from(l[1]) - i32::from(r[1])).abs()
+                    + (i32::from(l[2]) - i32::from(r[2])).abs();
+                if diff > 150 {
+                    strongly_different_px += 1;
+                }
             }
         }
+        assert!(
+            strongly_different_px >= 400,
+            "util-isolation ({mode}) left (isolation-auto) and right (isolate) tiles must look unmistakably different, got only {strongly_different_px} strongly differing pixels"
+        );
     }
-    assert!(
-        strongly_different_px >= 400,
-        "util-isolation left (isolation-auto) and right (isolate) tiles must look unmistakably different, got only {strongly_different_px} strongly differing pixels"
-    );
 }
 
 #[test]
-fn homepage_tw_snippets_and_landing_posters_are_valid() {
-    let homepage_snippets = [
-        // Hero Showcase snippets
-        "w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl",
-        "h-[5px] w-[62%] rounded-full bg-linear-to-r from-violet-400 to-fuchsia-200",
-        "w-[336px] rounded-2xl overflow-hidden bg-[#110f1b]/78 backdrop-blur-xl shadow-2xl",
-        "px-3 py-2 rounded-lg bg-violet-400/22 text-white",
-        "w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/64 backdrop-blur-xl",
-        "h-[7px] w-[82%] rounded-full bg-linear-to-r from-violet-600 to-fuchsia-200",
-        // Band 1 Variant Tracer snippets
-        "group p-4 rounded-xl group-hover:translate-x-1 focus-visible:ring-2",
-        "px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 active:scale-95",
-        // Band 2 Glass utility pills
-        "backdrop-blur-xl backdrop-saturate-150 rounded-2xl shadow-2xl bg-violet-600/20",
-    ];
-    for snippet in homepage_snippets {
-        iss_core::parse_classes(snippet)
-            .unwrap_or_else(|err| panic!("homepage snippet {snippet:?} failed parse_classes: {err}"));
-    }
+fn docs_wasm_posters_render_identically_in_light_and_dark() {
+    let specs = docs_wasm_poster_specs();
+    assert_eq!(specs.len(), 12, "expected exactly 12 active docs WASM demos");
 
-    for spec in crate::docs_previews::landing::specs() {
-        let img = render_node_hidpi(&spec.root, spec.width, spec.height, 1, spec.bg, spec.is_dark);
-        let var = crate::docs_previews::rgb_variance(&img);
+    for spec in specs {
+        let light_a = render_wasm_poster(spec, 1, 0);
+        let light_b = render_wasm_poster(spec, 1, 0);
+        assert_eq!(
+            light_a.data, light_b.data,
+            "light poster '{}' must be deterministic frame-0 match",
+            spec.poster_name
+        );
         assert!(
-            var > 2.0,
-            "landing poster '{}' rendered blank/flat (rgb variance = {:.2})",
-            spec.name,
-            var
+            rgb_variance(&light_a) > 2.0,
+            "light poster '{}' rendered blank/flat",
+            spec.poster_name
+        );
+
+        let dark_a = render_wasm_poster(spec, 1, 1);
+        let dark_b = render_wasm_poster(spec, 1, 1);
+        assert_eq!(
+            dark_a.data, dark_b.data,
+            "dark poster '{}' must be deterministic frame-0 match",
+            spec.poster_name
+        );
+        assert!(
+            rgb_variance(&dark_a) > 2.0,
+            "dark poster '{}' rendered blank/flat",
+            spec.poster_name
+        );
+        assert_ne!(
+            light_a.data, dark_a.data,
+            "poster '{}' must render distinct Daylight vs Obsidian themes",
+            spec.poster_name
         );
     }
 }

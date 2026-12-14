@@ -82,6 +82,10 @@ pub enum ParityNode {
     TestImage {
         classes: &'static str,
     },
+    /// HiDPI (`320x200`) Kibby & WSS neutral/cerulean/amber architectural specimen image (zero green/purple).
+    StudioImage {
+        classes: &'static str,
+    },
     /// Styled text (`text_tw`).
     Text {
         content: &'static str,
@@ -276,6 +280,10 @@ impl ParityNode {
 
     pub fn test_image(classes: &'static str) -> Self {
         Self::TestImage { classes }
+    }
+
+    pub fn studio_image(classes: &'static str) -> Self {
+        Self::StudioImage { classes }
     }
 
     pub fn text(content: &'static str, classes: &'static str) -> Self {
@@ -608,6 +616,10 @@ impl ParityNode {
             Self::TestImage { classes } => {
                 let style = resolve(classes);
                 image_tw(test_pattern_handle(), style)
+            }
+            Self::StudioImage { classes } => {
+                let style = resolve(classes);
+                image_tw(studio_specimen_handle(), style)
             }
             Self::Text { content, classes } => {
                 let style = resolve(classes);
@@ -957,6 +969,102 @@ pub fn test_pattern_handle() -> iced_image::Handle {
                 TEST_PATTERN_W,
                 TEST_PATTERN_H,
                 generate_test_pattern_rgba(),
+            )
+        })
+        .clone()
+}
+
+/// HiDPI (`320x200`) architectural geometric specimen dimensions for docs `object-fit`/`object-position`.
+pub const STUDIO_IMAGE_W: u32 = 320;
+pub const STUDIO_IMAGE_H: u32 = 200;
+
+fn generate_studio_specimen_rgba() -> Vec<u8> {
+    let w = STUDIO_IMAGE_W;
+    let h = STUDIO_IMAGE_H;
+    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    let cx = (w as f32) * 0.5;
+    let cy = (h as f32) * 0.5;
+    for y in 0..h {
+        for x in 0..w {
+            // Cool slate-navy architectural grid canvas
+            let mut rgb: [u8; 3] = if x % 40 < 2 || y % 40 < 2 {
+                [0x2b, 0x37, 0x4b]
+            } else {
+                [0x15, 0x1d, 0x2c]
+            };
+
+            // 4 distinct asymmetric corner markers (zero green, zero purple)
+            if x < 92 && y < 68 {
+                rgb = if x < 44 && y < 34 {
+                    [0x1e, 0x78, 0xb8] // cerulean
+                } else {
+                    [0x38, 0x98, 0xd8] // bright sky
+                };
+            } else if x >= w - 92 && y < 68 {
+                rgb = if x >= w - 44 && y < 34 {
+                    [0xb4, 0x62, 0x0e] // deep amber
+                } else {
+                    [0xe5, 0xa8, 0x5c] // warm amber
+                };
+            } else if x < 92 && y >= h - 68 {
+                rgb = if x < 44 && y >= h - 34 {
+                    [0x0f, 0x35, 0x5c] // deep navy
+                } else {
+                    [0x27, 0x4c, 0x77] // steel blue
+                };
+            } else if x >= w - 92 && y >= h - 68 {
+                rgb = if x >= w - 44 && y >= h - 34 {
+                    [0xc2, 0x41, 0x0c] // terracotta
+                } else {
+                    [0x47, 0x55, 0x69] // slate
+                };
+            }
+
+            // Crisp architectural frame border
+            if x < 6 || x >= w - 6 || y < 6 || y >= h - 6 {
+                rgb = [0xf1, 0xf5, 0xf9];
+            }
+
+            // Center crosshair guides
+            let dx = (x as f32 + 0.5) - cx;
+            let dy = (y as f32 + 0.5) - cy;
+            if dx.abs() < 2.0 || dy.abs() < 2.0 {
+                rgb = [0xe2, 0xe8, 0xf0];
+            }
+
+            // Concentric geometric target circles
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= 52.0 {
+                if dist >= 44.0 {
+                    rgb = [0xf8, 0xfa, 0xfc]; // crisp white outer ring
+                } else if dist >= 28.0 {
+                    rgb = [0x1e, 0x78, 0xb8]; // cerulean ring
+                } else if dist >= 22.0 {
+                    rgb = [0xe5, 0xa8, 0x5c]; // warm amber inner ring
+                } else {
+                    rgb = [0x0f, 0x17, 0x2a]; // deep slate core
+                }
+            }
+
+            let idx = ((y * w + x) * 4) as usize;
+            pixels[idx] = rgb[0];
+            pixels[idx + 1] = rgb[1];
+            pixels[idx + 2] = rgb[2];
+            pixels[idx + 3] = 255;
+        }
+    }
+    pixels
+}
+
+/// Shared Iced image handle for the HiDPI (`320x200`) studio architectural specimen.
+pub fn studio_specimen_handle() -> iced_image::Handle {
+    static HANDLE: OnceLock<iced_image::Handle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            iced_image::Handle::from_rgba(
+                STUDIO_IMAGE_W,
+                STUDIO_IMAGE_H,
+                generate_studio_specimen_rgba(),
             )
         })
         .clone()

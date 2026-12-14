@@ -603,7 +603,7 @@ impl ParityNode {
                 let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
                 format!("<div {class_attr}>{inner}</div>")
             }
-            Self::TestImage { classes } => {
+            Self::TestImage { classes } | Self::StudioImage { classes } => {
                 let user_tokens = parse_tokens(classes, scope);
                 let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
                 if !has_explicit_display(&user_tokens) {
