@@ -37,6 +37,7 @@ const MAX_BG_CACHE_BYTES: usize = 16 * 1024 * 1024;
 struct BgCacheKey {
     w: u32,
     h: u32,
+    scale_q: u32,
     clip_radii_bits: [u32; 4],
     origin_off_x_bits: u32,
     origin_off_y_bits: u32,
@@ -448,6 +449,7 @@ fn draw_concrete_gradient_layer<Renderer>(
         }
     }
 
+    let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
     let Some(handle) = get_or_rasterize_concrete_bg(
         grad,
         clip_rect,
@@ -461,29 +463,82 @@ fn draw_concrete_gradient_layer<Renderer>(
         repeat,
         blend_base,
         opacity,
+        s,
     ) else {
         return;
     };
-    let snapped_x = clip_rect.x.round();
-    let snapped_y = clip_rect.y.round();
-    let snapped_w = (clip_rect.x + clip_rect.width).round() - snapped_x;
-    let snapped_h = (clip_rect.y + clip_rect.height).round() - snapped_y;
-    let draw_rect = Rectangle {
-        x: snapped_x,
-        y: snapped_y,
-        width: snapped_w.max(1.0),
-        height: snapped_h.max(1.0),
+    let (draw_rect, filter, snap) = if s > 1.05 {
+        let inv_s = 1.0 / s;
+        let sx = (clip_rect.x * s).round() * inv_s;
+        let sy = (clip_rect.y * s).round() * inv_s;
+        let sw = ((clip_rect.x + clip_rect.width) * s).round() * inv_s - sx;
+        let sh = ((clip_rect.y + clip_rect.height) * s).round() * inv_s - sy;
+        (
+            Rectangle {
+                x: sx,
+                y: sy,
+                width: sw.max(inv_s),
+                height: sh.max(inv_s),
+            },
+            adv_image::FilterMethod::Linear,
+            false,
+        )
+    } else {
+        let snapped_x = clip_rect.x.round();
+        let snapped_y = clip_rect.y.round();
+        let snapped_w = (clip_rect.x + clip_rect.width).round() - snapped_x;
+        let snapped_h = (clip_rect.y + clip_rect.height).round() - snapped_y;
+        (
+            Rectangle {
+                x: snapped_x,
+                y: snapped_y,
+                width: snapped_w.max(1.0),
+                height: snapped_h.max(1.0),
+            },
+            adv_image::FilterMethod::Nearest,
+            true,
+        )
     };
     renderer.draw_image(
         adv_image::Image::new(handle)
-            .filter_method(adv_image::FilterMethod::Nearest)
-            .snap(true),
+            .filter_method(filter)
+            .snap(snap),
         draw_rect,
         draw_rect,
     );
 }
 
 const MAX_RASTER_DIM: u32 = 4096;
+
+fn scale_concrete_gradient(grad: &ConcreteGradient, s: f32) -> ConcreteGradient {
+    if (s - 1.0).abs() < 1e-4 {
+        return grad.clone();
+    }
+    let mut out = grad.clone();
+    out.kind = match grad.kind {
+        iss_core::values::ResolvedGradientKind::Linear { p0, p1 } => {
+            iss_core::values::ResolvedGradientKind::Linear {
+                p0: [p0[0] * s, p0[1] * s],
+                p1: [p1[0] * s, p1[1] * s],
+            }
+        }
+        iss_core::values::ResolvedGradientKind::Radial { center, rx, ry } => {
+            iss_core::values::ResolvedGradientKind::Radial {
+                center: [center[0] * s, center[1] * s],
+                rx: rx * s,
+                ry: ry * s,
+            }
+        }
+        iss_core::values::ResolvedGradientKind::Conic {
+            center,
+            from_angle_rad,
+        } => iss_core::values::ResolvedGradientKind::Conic {
+            center: [center[0] * s, center[1] * s],
+            from_angle_rad,
+        },
+    };
+    out
+}
 
 fn hash_concrete_gradient(grad: &ConcreteGradient) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -535,6 +590,7 @@ fn get_or_rasterize_concrete_bg(
     repeat: BgRepeat,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
+    scale: f32,
 ) -> Option<widget_image::Handle> {
     if !clip_rect.width.is_finite()
         || !clip_rect.height.is_finite()
@@ -543,8 +599,14 @@ fn get_or_rasterize_concrete_bg(
     {
         return None;
     }
-    let w = clip_rect.width.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
-    let h = clip_rect.height.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let s = scale.clamp(1.0, 3.0);
+    let scale_q = (s * 64.0).round() as u32;
+    let w = (clip_rect.width * s)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let h = (clip_rect.height * s)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
     let _ = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
 
     let mut spec_hash = hash_concrete_gradient(grad);
@@ -559,20 +621,22 @@ fn get_or_rasterize_concrete_bg(
         fnv1a_u64(&mut spec_hash, &f32_q(bc.a).to_le_bytes());
     }
 
-    let clip_radii_arr = clip_radii.to_array();
+    let clip_radii_phys = clip_radii.scale(s);
+    let clip_radii_arr = clip_radii_phys.to_array();
     let key = BgCacheKey {
         w,
         h,
+        scale_q,
         clip_radii_bits: [
             f32_q(clip_radii_arr[0]),
             f32_q(clip_radii_arr[1]),
             f32_q(clip_radii_arr[2]),
             f32_q(clip_radii_arr[3]),
         ],
-        origin_off_x_bits: f32_q(anchor_x),
-        origin_off_y_bits: f32_q(anchor_y),
-        origin_w_bits: f32_q(tw),
-        origin_h_bits: f32_q(th),
+        origin_off_x_bits: f32_q(anchor_x * s),
+        origin_off_y_bits: f32_q(anchor_y * s),
+        origin_w_bits: f32_q(tw * s),
+        origin_h_bits: f32_q(th * s),
         opacity_bits: f32_q(opacity),
         spec_hash,
     };
@@ -582,17 +646,18 @@ fn get_or_rasterize_concrete_bg(
         if let Some(handle) = cache.get(key) {
             return Some(handle);
         }
+        let grad_phys = scale_concrete_gradient(grad, s);
         let pixels = rasterize_concrete_gradient_rgba(
-            grad,
+            &grad_phys,
             w,
             h,
-            clip_radii,
-            tw,
-            th,
-            anchor_x,
-            anchor_y,
-            stride_x,
-            stride_y,
+            clip_radii_phys,
+            tw * s,
+            th * s,
+            anchor_x * s,
+            anchor_y * s,
+            stride_x * s,
+            stride_y * s,
             repeat,
             blend_base,
             opacity,

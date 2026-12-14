@@ -1055,6 +1055,7 @@ pub(crate) struct CachedFlush {
     key: u64,
     w: u32,
     h: u32,
+    scale_q: u32,
     bgra: std::rc::Rc<Vec<u8>>,
 }
 
@@ -1063,6 +1064,7 @@ pub(crate) struct CachedBackdropImage {
     key: u64,
     w: u32,
     h: u32,
+    scale_q: u32,
     handle: widget_image::Handle,
 }
 
@@ -1316,16 +1318,19 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         return true;
     }
 
+    let scale_q = (scale * 64.0).round() as u32;
     let flush_key = hash_skia_layers(layers).map(|lh| {
         (lh.rotate_left(5)
             ^ ((u64::from(full_w) << 32) | u64::from(full_h))
-            ^ u64::from(scale.to_bits()).rotate_left(13))
+            ^ u64::from(scale_q).rotate_left(13))
             .wrapping_mul(0x517c_c1b7_2722_0a95)
     });
     if let Some(key) = flush_key {
         let hit = FrameContext::with(|ctx| {
             let mut cache = ctx.backend.skia.flush_cache.borrow_mut();
-            let pos = cache.iter().position(|e| e.key == key && e.w == full_w && e.h == full_h)?;
+            let pos = cache
+                .iter()
+                .position(|e| e.key == key && e.w == full_w && e.h == full_h && e.scale_q == scale_q)?;
             let entry = cache.remove(pos);
             {
                 let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
@@ -1445,6 +1450,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                                 key,
                                 w: full_w,
                                 h: full_h,
+                                scale_q,
                                 bgra,
                             });
                         }
@@ -1946,14 +1952,19 @@ where
 
                 let bg_handle = if out_w > 0 && out_h > 0 {
                     if let Some(src) = frame.data() {
+                        let scale_q = (scale * 64.0).round() as u32;
                         let key = if let Some(fk) = frame.flush_key {
                             ((fk ^ ((out_w as u64) << 32) ^ (out_h as u64))
                                 .rotate_left(7)
                                 ^ ((x0 as u64) << 16)
-                                ^ (y0 as u64))
+                                ^ (y0 as u64)
+                                ^ u64::from(scale_q).rotate_left(21))
                                 .wrapping_mul(0x517c_c1b7_2722_0a95)
                         } else {
-                            let mut k = 0x9e37_79b9_7f4a_7c15u64 ^ ((out_w as u64) << 32) ^ (out_h as u64);
+                            let mut k = 0x9e37_79b9_7f4a_7c15u64
+                                ^ ((out_w as u64) << 32)
+                                ^ (out_h as u64)
+                                ^ u64::from(scale_q).rotate_left(21);
                             if x0 == 0 && out_w == stride {
                                 let start = y0 * stride * 4;
                                 let end = (y0 + out_h) * stride * 4;
@@ -1969,7 +1980,10 @@ where
                         let cached = {
                             let mut cache = ctx.backend.skia.static_backdrop_cache.borrow_mut();
                             let pos = cache.iter().position(|e| {
-                                e.key == key && e.w == out_w as u32 && e.h == out_h as u32
+                                e.key == key
+                                    && e.w == out_w as u32
+                                    && e.h == out_h as u32
+                                    && e.scale_q == scale_q
                             });
                             pos.map(|pos| {
                                 let entry = cache.remove(pos);
@@ -1989,6 +2003,7 @@ where
                                 key,
                                 w: out_w as u32,
                                 h: out_h as u32,
+                                scale_q,
                                 handle: h.clone(),
                             });
                             h

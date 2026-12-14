@@ -745,3 +745,287 @@ use crate::*;
         assert!(css.contains("var(--side-w)"), "expected var(--side-w) in css: {css}");
         assert!(css.contains("calc("), "expected calc() in css: {css}");
     }
+
+    #[test]
+    fn hidpi_offscreen_rasterizers_scale_pixmaps_at_2x_and_preserve_1x() {
+        use iced::advanced::image as adv_image;
+        use iced::advanced::layout;
+        use iced::advanced::renderer as adv_renderer;
+        use iced::advanced::widget::Tree;
+        use iced::{mouse, Background, Point, Rectangle, Size, Transformation};
+
+        #[derive(Default)]
+        struct RecordingImageRenderer {
+            rgba_dims: Vec<(u32, u32)>,
+            filters: Vec<adv_image::FilterMethod>,
+        }
+
+        impl adv_renderer::Renderer for RecordingImageRenderer {
+            fn start_layer(&mut self, _bounds: Rectangle) {}
+            fn end_layer(&mut self) {}
+            fn start_transformation(&mut self, _transformation: Transformation) {}
+            fn end_transformation(&mut self) {}
+            fn fill_quad(&mut self, _quad: adv_renderer::Quad, _background: impl Into<Background>) {}
+            fn reset(&mut self, _new_bounds: Rectangle) {}
+            fn allocate_image(
+                &mut self,
+                _handle: &adv_image::Handle,
+                callback: impl FnOnce(Result<adv_image::Allocation, adv_image::Error>)
+                    + Send
+                    + 'static,
+            ) {
+                callback(Err(adv_image::Error::Unsupported));
+            }
+        }
+
+        impl adv_image::Renderer for RecordingImageRenderer {
+            type Handle = iced_widget_image::Handle;
+            fn load_image(
+                &self,
+                _handle: &Self::Handle,
+            ) -> Result<adv_image::Allocation, adv_image::Error> {
+                Err(adv_image::Error::Unsupported)
+            }
+            fn measure_image(&self, handle: &Self::Handle) -> Option<Size<u32>> {
+                match handle {
+                    iced_widget_image::Handle::Rgba { width, height, .. } => {
+                        Some(Size::new(*width, *height))
+                    }
+                    _ => Some(Size::new(16, 16)),
+                }
+            }
+            fn draw_image(
+                &mut self,
+                image: adv_image::Image<Self::Handle>,
+                _bounds: Rectangle,
+                _clip_bounds: Rectangle,
+            ) {
+                if let iced_widget_image::Handle::Rgba { width, height, .. } = image.handle {
+                    self.rgba_dims.push((width, height));
+                    self.filters.push(image.filter_method);
+                }
+            }
+        }
+
+        impl iced::advanced::text::Renderer for RecordingImageRenderer {
+            type Font = iced::font::Font;
+            type Paragraph = ();
+            type Editor = ();
+            const ICON_FONT: iced::font::Font = iced::font::Font::DEFAULT;
+            const CHECKMARK_ICON: char = '\u{2713}';
+            const ARROW_DOWN_ICON: char = '\u{25BE}';
+            const SCROLL_UP_ICON: char = '\u{25B4}';
+            const SCROLL_DOWN_ICON: char = '\u{25BE}';
+            const SCROLL_LEFT_ICON: char = '\u{25C2}';
+            const SCROLL_RIGHT_ICON: char = '\u{25B8}';
+            const ICED_LOGO: char = '\u{2744}';
+            fn default_font(&self) -> iced::font::Font {
+                iced::font::Font::DEFAULT
+            }
+            fn default_size(&self) -> iced::Pixels {
+                iced::Pixels(16.0)
+            }
+            fn fill_paragraph(
+                &mut self,
+                _text: &Self::Paragraph,
+                _position: Point,
+                _color: Color,
+                _clip_bounds: Rectangle,
+            ) {
+            }
+            fn fill_editor(
+                &mut self,
+                _editor: &Self::Editor,
+                _position: Point,
+                _color: Color,
+                _clip_bounds: Rectangle,
+            ) {
+            }
+            fn fill_text(
+                &mut self,
+                _text: iced::advanced::Text<String, iced::font::Font>,
+                _position: Point,
+                _color: Color,
+                _clip_bounds: Rectangle,
+            ) {
+            }
+        }
+
+        let draw_at_scale = |style: TwStyle, scale: f32| -> (Vec<(u32, u32)>, Vec<adv_image::FilterMethod>) {
+            crate::with_render_scale(scale, || {
+                let mut elem: Element<'_, (), iced::Theme, RecordingImageRenderer> =
+                    box_tw(Space::new(), style);
+                let mut tree = Tree::new(&elem);
+                let mut renderer = RecordingImageRenderer::default();
+                let limits = layout::Limits::new(Size::ZERO, Size::new(240.0, 240.0));
+                let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+                let vp = Rectangle::new(Point::ORIGIN, Size::new(240.0, 240.0));
+                elem.as_widget().draw(
+                    &tree,
+                    &mut renderer,
+                    &iced::Theme::Dark,
+                    &adv_renderer::Style {
+                        text_color: Color::WHITE,
+                    },
+                    layout::Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &vp,
+                );
+                (renderer.rgba_dims, renderer.filters)
+            })
+        };
+
+        // 1. Radial gradient background (`backgrounds/mod.rs`)
+        let bg_style = tw!("w-[100px] h-[50px] rounded-xl bg-radial from-sky-400 to-indigo-700");
+        let (bg_1x, bg_1x_f) = draw_at_scale(bg_style, 1.0);
+        let (bg_2x, bg_2x_f) = draw_at_scale(bg_style, 2.0);
+        let (bg_1x_after, _) = draw_at_scale(bg_style, 1.0);
+        assert_eq!(bg_1x, vec![(100, 50)], "bg gradient @1x must stay exact 100x50");
+        assert_eq!(bg_2x, vec![(200, 100)], "bg gradient @2x must rasterize at 200x100");
+        assert_eq!(bg_1x_after, vec![(100, 50)], "bg cache must separate 1x and 2x by scale_q");
+        assert_eq!(bg_1x_f, vec![adv_image::FilterMethod::Nearest]);
+        assert_eq!(bg_2x_f, vec![adv_image::FilterMethod::Linear]);
+
+        // 2. Rounded dashed & dotted borders (`borders/patterned.rs`)
+        let dashed_style = tw!("w-[100px] h-[50px] rounded-xl border-2 border-dashed border-sky-500");
+        let (bd_1x, bd_1x_f) = draw_at_scale(dashed_style, 1.0);
+        let (bd_2x, bd_2x_f) = draw_at_scale(dashed_style, 2.0);
+        let (bd_1x_after, _) = draw_at_scale(dashed_style, 1.0);
+        assert_eq!(bd_1x, vec![(100, 50)], "dashed border @1x must stay exact 100x50");
+        assert_eq!(bd_2x, vec![(200, 100)], "dashed border @2x must rasterize at 200x100");
+        assert_eq!(bd_1x_after, vec![(100, 50)], "border cache must separate 1x and 2x by scale_q");
+        assert_eq!(bd_1x_f, vec![adv_image::FilterMethod::Nearest]);
+        assert_eq!(bd_2x_f, vec![adv_image::FilterMethod::Linear]);
+
+        let dotted_style = tw!("w-[80px] h-[40px] rounded-lg border-2 border-dotted border-rose-500");
+        assert_eq!(draw_at_scale(dotted_style, 1.0).0, vec![(80, 40)]);
+        assert_eq!(draw_at_scale(dotted_style, 2.0).0, vec![(160, 80)]);
+
+        // 3. Colored outer shadow + inset shadow (`effects/shadows.rs`)
+        let shadow_style =
+            tw!("w-[80px] h-[40px] rounded-xl bg-white shadow-lg shadow-sky-500/50 inset-shadow-sm");
+        let (sh_1x, _) = draw_at_scale(shadow_style, 1.0);
+        let (sh_2x, _) = draw_at_scale(shadow_style, 2.0);
+        let (sh_1x_after, _) = draw_at_scale(shadow_style, 1.0);
+        assert_eq!(sh_1x.len(), 2, "expected outer + inset shadow pixmaps");
+        assert_eq!(sh_2x.len(), 2);
+        assert_eq!(sh_1x_after, sh_1x, "shadow cache must preserve @1x dimensions after @2x");
+        for ((w1, h1), (w2, h2)) in sh_1x.iter().zip(sh_2x.iter()) {
+            assert!(
+                *w2 >= w1.saturating_mul(2).saturating_sub(2)
+                    && *h2 >= h1.saturating_mul(2).saturating_sub(2),
+                "expected @2x shadow pixmap ({w2}x{h2}) to scale ~2x from @1x ({w1}x{h1})"
+            );
+        }
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    #[test]
+    fn hidpi_2x_tiny_skia_offscreen_compositor_filters_transforms_and_backdrop() {
+        use iced::advanced::layout::{Layout, Limits};
+        use iced::advanced::renderer;
+        use iced::advanced::widget::Tree;
+        use iced::{mouse, Font, Pixels, Point, Rectangle, Size, Theme};
+        use iced_graphics::Viewport;
+
+        type SkiaElem = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
+
+        let build_scene = || -> SkiaElem {
+            stack_tw(
+                [
+                    // Radial gradient + rounded dashed border + colored shadow + inset shadow
+                    box_tw(
+                        text_tw("HiDPI", tw!("text-sm text-white text-shadow-sm")),
+                        tw!("absolute top-[8px] left-[8px] w-[144px] h-[52px] rounded-xl bg-radial from-sky-400 to-indigo-700 border-2 border-dashed border-white shadow-md shadow-sky-500/60 inset-shadow-sm p-2"),
+                    ),
+                    // Frosted backdrop-filter over gradient
+                    box_tw(
+                        Space::new(),
+                        tw!("absolute top-[24px] left-[92px] w-[52px] h-[36px] rounded-lg bg-white/25 backdrop-blur-sm border border-white/40"),
+                    ),
+                    // Element filter + opacity + mask
+                    box_tw(
+                        Space::new(),
+                        tw!("absolute top-[68px] left-[12px] w-[60px] h-[40px] rounded-lg bg-emerald-400 opacity-80 mask-b-from-60% blur-[1px] drop-shadow-md"),
+                    ),
+                    // 2D rotated transform card
+                    box_tw(
+                        Space::new(),
+                        tw!("absolute top-[70px] left-[90px] w-[50px] h-[36px] rounded-md bg-rose-500 rotate-12"),
+                    ),
+                ],
+                tw!("w-[160px] h-[120px] bg-slate-900"),
+            )
+        };
+
+        let render_at = |scale: f32| -> Vec<u8> {
+            let log_w = 160u32;
+            let log_h = 120u32;
+            let phys_w = (log_w as f32 * scale).round() as u32;
+            let phys_h = (log_h as f32 * scale).round() as u32;
+            crate::with_render_scale(scale, || {
+                let mut elem = build_scene();
+                let viewport = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+                let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+                let mut tree = Tree::new(&elem);
+                let limits = Limits::new(Size::ZERO, Size::new(log_w as f32, log_h as f32));
+                let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+                let vp_rect = Rectangle::new(Point::ORIGIN, Size::new(log_w as f32, log_h as f32));
+                elem.as_widget().draw(
+                    &tree,
+                    &mut renderer,
+                    &Theme::Dark,
+                    &renderer::Style::default(),
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &vp_rect,
+                );
+                let mut pixmap = tiny_skia::Pixmap::new(phys_w, phys_h).expect("pixmap");
+                let mut clip_mask = tiny_skia::Mask::new(phys_w, phys_h).expect("clip mask");
+                renderer.draw(
+                    &mut pixmap.as_mut(),
+                    &mut clip_mask,
+                    &viewport,
+                    &[Rectangle::with_size(viewport.logical_size())],
+                    Color::BLACK,
+                );
+                pixmap.data().to_vec()
+            })
+        };
+
+        let img_1x_before = render_at(1.0);
+        let img_2x = render_at(2.0);
+        let img_1x_after = render_at(1.0);
+
+        assert_eq!(img_1x_before.len(), 160 * 120 * 4);
+        assert_eq!(img_2x.len(), 320 * 240 * 4);
+        // Exact zero regression at scale 1.0 even after rendering & caching at 2.0.
+        assert_eq!(
+            img_1x_before, img_1x_after,
+            "@1x render must be bit-identical before and after @2x render"
+        );
+
+        // Verify true sub-pixel @2x crispness: within 2x2 physical pixel blocks,
+        // curved/rotated/gradient/filtered features must have distinct sub-pixels
+        // rather than uniform 2x2 nearest-neighbor duplicated blocks.
+        let mut subpixel_blocks = 0usize;
+        for ly in 0..120usize {
+            for lx in 0..160usize {
+                let px_at = |x: usize, y: usize| -> [u8; 4] {
+                    let i = (y * 320 + x) * 4;
+                    [img_2x[i], img_2x[i + 1], img_2x[i + 2], img_2x[i + 3]]
+                };
+                let p00 = px_at(lx * 2, ly * 2);
+                let p10 = px_at(lx * 2 + 1, ly * 2);
+                let p01 = px_at(lx * 2, ly * 2 + 1);
+                let p11 = px_at(lx * 2 + 1, ly * 2 + 1);
+                if p00 != p10 || p00 != p01 || p00 != p11 {
+                    subpixel_blocks += 1;
+                }
+            }
+        }
+        assert!(
+            subpixel_blocks >= 500,
+            "expected rich true @2x sub-pixel detail across offscreen rasterizers, got only {subpixel_blocks} distinct 2x2 blocks"
+        );
+    }

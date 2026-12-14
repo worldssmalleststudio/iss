@@ -1066,7 +1066,7 @@ where
                 h = fx_mix(h, lh);
                 h = fx_mix(h, u64::from(cap_w));
                 h = fx_mix(h, u64::from(cap_h));
-                h = fx_mix(h, u64::from(scale.to_bits()));
+                h = fx_mix(h, u64::from((scale * 64.0).round() as u32));
                 h = fx_mix(h, u64::from(opacity.to_bits()));
                 hash_filter_chain(chain, h)
             })
@@ -1100,7 +1100,7 @@ where
                     let mut h = 0x9e37_79b9_7f4a_7c15u64;
                     h = fx_mix(h, u64::from(cap_w));
                     h = fx_mix(h, u64::from(cap_h));
-                    h = fx_mix(h, u64::from(scale.to_bits()));
+                    h = fx_mix(h, u64::from((scale * 64.0).round() as u32));
                     h = fx_mix(h, u64::from(opacity.to_bits()));
                     h = hash_filter_chain(chain, h);
                     let key = hash_bytes_u64(h, src);
@@ -1524,7 +1524,7 @@ where
                     h = fx_mix(h, out_h as u64);
                     h = fx_mix(h, ew as u64);
                     h = fx_mix(h, eh as u64);
-                    h = fx_mix(h, u64::from(scale.to_bits()));
+                    h = fx_mix(h, u64::from((scale * 64.0).round() as u32));
                     for r in eff_r_arr {
                         h = fx_mix(h, u64::from(r.to_bits()));
                     }

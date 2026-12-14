@@ -85,6 +85,7 @@ pub(super) struct TextShadowCacheKey {
     pub(super) text_hash: u64,
     pub(super) w_q: u32,
     pub(super) h_q: u32,
+    pub(super) scale_q: u32,
     pub(super) frac_x_q: u32,
     pub(super) frac_y_q: u32,
     pub(super) spec_hash: u64,
@@ -650,6 +651,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         return;
     }
     let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let scale_q = (scale * 64.0).round() as u32;
     let bw = (bounds.width * scale)
         .round()
         .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
@@ -662,7 +664,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         is_inset: false,
         w: bw,
         h: bh,
-        scale_q: f32_q(scale),
+        scale_q,
         radii_q: [
             f32_q(radii_phys_arr[0]),
             f32_q(radii_phys_arr[1]),
@@ -902,6 +904,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         return;
     }
     let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let scale_q = (scale * 64.0).round() as u32;
     let bw = (inner_bounds.width * scale)
         .round()
         .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
@@ -914,7 +917,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         is_inset: true,
         w: bw,
         h: bh,
-        scale_q: f32_q(scale),
+        scale_q,
         radii_q: [
             f32_q(inner_radii_phys_arr[0]),
             f32_q(inner_radii_phys_arr[1]),

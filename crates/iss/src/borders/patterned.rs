@@ -17,6 +17,7 @@ const MAX_BORDER_CACHE_ENTRIES: usize = 64;
 struct BorderRasterKey {
     w: u32,
     h: u32,
+    scale_q: u32,
     bw_bits: u32,
     radii_bits: [u32; 4],
     rgba: [u8; 4],
@@ -296,21 +297,25 @@ fn sdf_rrect(px: f32, py: f32, w: f32, h: f32, radii: ResolvedCorners) -> f32 {
 const MAX_RASTER_DIM: u32 = 4096;
 
 fn get_or_rasterize_patterned_border(
-    w: u32,
-    h: u32,
-    bw: f32,
-    radii: ResolvedCorners,
+    log_w: f32,
+    log_h: f32,
+    bw_log: f32,
+    radii_log: ResolvedCorners,
     color: Color,
     is_dotted: bool,
+    scale: f32,
 ) -> Option<widget_image::Handle> {
-    let w = w.clamp(1, MAX_RASTER_DIM);
-    let h = h.clamp(1, MAX_RASTER_DIM);
+    let s = scale.clamp(1.0, 3.0);
+    let scale_q = (s * 64.0).round() as u32;
+    let w = (log_w * s).round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let h = (log_h * s).round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
     let wf = w as f32;
     let hf = h as f32;
-    if !bw.is_finite() || bw <= 0.0 {
+    if !bw_log.is_finite() || bw_log <= 0.0 {
         return None;
     }
-    let bw = bw.min(wf.max(hf));
+    let bw = (bw_log * s).min(wf.max(hf));
+    let radii = radii_log.scale(s);
     let rgba = [
         (color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
         (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -320,7 +325,8 @@ fn get_or_rasterize_patterned_border(
     let key = BorderRasterKey {
         w,
         h,
-        bw_bits: (bw * 16.0).round().to_bits(),
+        scale_q,
+        bw_bits: (bw_log * 16.0).round().to_bits(),
         radii_bits: radii.to_array().map(|r| (r * 16.0).round().to_bits()),
         rgba,
         is_dotted,
@@ -370,11 +376,13 @@ fn get_or_rasterize_patterned_border(
     let perim = (s7 + arc_tl).max(1.0);
 
     let (period, on_len) = if is_dotted {
-        let dot = bw.max(1.0);
+        let dot = bw.max(s);
         (dot * 2.0, dot)
     } else {
-        let (raw_dash, raw_gap) = blink_dash_and_gap(bw);
-        if bw < 3.0 {
+        let (raw_dash_log, raw_gap_log) = blink_dash_and_gap(bw_log);
+        let raw_dash = raw_dash_log * s;
+        let raw_gap = raw_gap_log * s;
+        if bw_log < 3.0 {
             // Blink uses exact unscaled 3w/2w periods on 1px/2px dashed strokes
             (raw_dash + raw_gap, raw_dash)
         } else {
@@ -459,7 +467,7 @@ fn get_or_rasterize_patterned_border(
             };
 
             let u = s.rem_euclid(period);
-            let pat_cov = if is_dotted && bw > 2.5 {
+            let pat_cov = if is_dotted && bw_log > 2.5 {
                 // Circular dot centered at u = on_len * 0.5 on centerline
                 let du = u - on_len * 0.5;
                 let d_mid = d_out + bw * 0.5;
@@ -525,15 +533,25 @@ fn draw_patterned_borders<Renderer>(
             && bounds.height.is_finite()
             && (has_radius || col.a < 0.999)
         {
-            let w = bounds.width.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
-            let h = bounds.height.round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
-            if let Some(handle) =
-                get_or_rasterize_patterned_border(w, h, bw, clamped, col, is_dotted)
-            {
+            let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
+            if let Some(handle) = get_or_rasterize_patterned_border(
+                bounds.width,
+                bounds.height,
+                bw,
+                clamped,
+                col,
+                is_dotted,
+                s,
+            ) {
+                let (filter, snap) = if s > 1.05 {
+                    (adv_image::FilterMethod::Linear, false)
+                } else {
+                    (adv_image::FilterMethod::Nearest, true)
+                };
                 renderer.draw_image(
                     adv_image::Image::new(handle)
-                        .filter_method(adv_image::FilterMethod::Nearest)
-                        .snap(true),
+                        .filter_method(filter)
+                        .snap(snap),
                     bounds,
                     bounds,
                 );

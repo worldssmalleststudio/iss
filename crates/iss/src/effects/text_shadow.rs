@@ -227,10 +227,12 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                         .min(1024.0 / log_ch)
                         .clamp(0.5, 3.0);
 
+                    let scale_q = (scale * 64.0).round() as u32;
                     let key = TextShadowCacheKey {
                         text_hash,
                         w_q: f32_q(min_b.width),
                         h_q: f32_q(min_b.height),
+                        scale_q,
                         frac_x_q: f32_q(frac_x),
                         frac_y_q: f32_q(frac_y),
                         spec_hash: hash_text_shadow_layers(layers, scale),
