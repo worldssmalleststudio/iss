@@ -451,8 +451,8 @@ where
                     } else {
                         StaticForwardGuard::enter_if_needed(cached.cfg.content_is_layout_delegate)
                     };
-                    let lov = match cached.layout_override {
-                        Some(ov) => PendingLayoutOverrideGuard::enter(ov),
+                    let lov = match &cached.layout_override {
+                        Some(ov) => PendingLayoutOverrideGuard::enter(ov.clone()),
                         None => PendingLayoutOverrideGuard::none(),
                     };
                     (anc, fwd, ContainerQueryGuard::none(), lov)
@@ -513,8 +513,8 @@ where
                 } else {
                     ContainerQueryGuard::none()
                 };
-                let lov = match cached.layout_override {
-                    Some(ov) => PendingLayoutOverrideGuard::enter(ov),
+                let lov = match &cached.layout_override {
+                    Some(ov) => PendingLayoutOverrideGuard::enter(ov.clone()),
                     None => PendingLayoutOverrideGuard::none(),
                 };
                 (Some(anc), StaticForwardGuard::none(), cq, lov)
@@ -550,6 +550,8 @@ where
             _ => unreachable!(),
         };
         let _lh_guard = crate::typography::shaper::TextEnvLineHeightGuard::push(cfg_ref.line_height);
+        let _typo_guard =
+            crate::frame_context::InheritedTypoGuard::push(cfg_ref.inherited_typo.as_deref());
         let inflow_pseudos = cached_rc.as_deref().and_then(|c| c.inflow_pseudos.as_ref());
         let abs_pseudos = cached_rc.as_deref().and_then(|c| c.abs_pseudos.as_ref());
 
@@ -658,7 +660,7 @@ where
                                     cb_fallback.height.max(0.0)
                                 },
                             );
-                            let child_hint = Self::box_size_hint(cfg_ref);
+                            let child_hint = Self::surface_size_hint(cfg_ref);
                             let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
                             let right_px =
                                 cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));
@@ -666,10 +668,14 @@ where
                             let bottom_px =
                                 cfg_ref.pos_bottom.and_then(|o| o.resolve(stack_size.height));
 
+                            let has_def_w = matches!(child_hint.width, Length::Fixed(_))
+                                || cfg_ref.style_width.is_some();
+                            let has_def_h = matches!(child_hint.height, Length::Fixed(_))
+                                || cfg_ref.style_height.is_some();
                             let (min_w, max_w) = match (left_px, right_px) {
                                 (Some(l), Some(r)) => {
                                     let avail = (stack_size.width - l - r).max(0.0);
-                                    if matches!(child_hint.width, Length::Fixed(_)) {
+                                    if has_def_w || (cfg_ref.margin_auto_mask & 0b1010) != 0 {
                                         (0.0, avail)
                                     } else {
                                         (avail, avail)
@@ -680,7 +686,7 @@ where
                             let (min_h, max_h) = match (top_px, bottom_px) {
                                 (Some(t), Some(b)) => {
                                     let avail = (stack_size.height - t - b).max(0.0);
-                                    if matches!(child_hint.height, Length::Fixed(_)) {
+                                    if has_def_h || (cfg_ref.margin_auto_mask & 0b0101) != 0 {
                                         (0.0, avail)
                                     } else {
                                         (avail, avail)
@@ -1726,6 +1732,8 @@ where
             return;
         }
         let _custom_vars_guard = cfg.custom_vars_theme().map(IssThemeTokenGuard::enter);
+        let _typo_guard =
+            crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
 
         let (_anc_guard, _fwd_guard, _cq_guard, _suppress_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -2263,6 +2271,8 @@ where
             return mouse::Interaction::None;
         }
         let _custom_vars_guard = cfg.custom_vars_theme().map(IssThemeTokenGuard::enter);
+        let _typo_guard =
+            crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
 
         if let Some(resize_mode) = cfg.resize.filter(|&r| r != Resize::None) {
             let is_dragging = tree

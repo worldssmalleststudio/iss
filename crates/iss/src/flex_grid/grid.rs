@@ -8,31 +8,38 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
 
+use iss_core::values::{
+    GridAutoRepeatKind, ResolvedGridTemplate, ResolvedGridTrack, ResolvedGridTrackBound,
+    ResolvedLength,
+};
 use iss_core::{
-    AlignContent, AlignItems, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound,
-    JustifyContent, JustifyItems,
+    AlignContent, AlignItems, GridAutoFlow, GridLine, GridTrack, GridTrackBound, JustifyContent,
+    JustifyItems,
 };
 
 use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
 use super::flex::FlexPaintOrderState;
 use super::{
-    align_content_to_distribution, compute_distribution, effective_align_items,
-    effective_justify_items, justify_to_distribution, read_child_meta, FlexGridItemMeta,
+    align_content_to_distribution, compute_appendix_e_paint_order, compute_distribution,
+    effective_align_items, effective_justify_items, justify_to_distribution, read_child_meta,
+    FlexGridItemMeta,
 };
 
-/// 2D CSS Grid layout widget supporting template track definitions (`grid-cols-*`,
-/// `grid-rows-*`, custom tracks, `minmax`), explicit & spanning item placement (`col-*`, `row-*`),
-/// occupancy-matrix auto-placement with `grid-flow-row/col/dense`, `auto-cols-*`/`auto-rows-*`,
-/// stable `order-*`, `gap-x/y`, and full 2D `justify-*`/`content-*`/`items-*`/`self-*`/`place-*`.
+/// 2D CSS Grid layout widget supporting arbitrary-length template tracks, `repeat(auto-fit/fill)`,
+/// CSS Grid Level 2 `subgrid`, `minmax(...)`, `min-content`/`max-content`, explicit & spanning
+/// placement (`col-*`, `row-*`), occupancy-matrix auto-placement (`grid-flow-row/col/dense`),
+/// out-of-flow `position: absolute` children, canonical Appendix E z-index painting, and 2D alignment.
 pub struct IssGrid<'a, Message, Theme, Renderer> {
     children: Vec<Element<'a, Message, Theme, Renderer>>,
-    template_cols: Option<GridTemplate>,
-    template_rows: Option<GridTemplate>,
+    template_cols: Option<ResolvedGridTemplate>,
+    template_rows: Option<ResolvedGridTemplate>,
     auto_flow: GridAutoFlow,
     auto_cols: GridTrack,
     auto_rows: GridTrack,
     gap_x: f32,
     gap_y: f32,
+    has_explicit_gap_x: bool,
+    has_explicit_gap_y: bool,
     justify_content: JustifyContent,
     align_content: AlignContent,
     justify_items: JustifyItems,
@@ -47,8 +54,8 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         children: Vec<Element<'a, Message, Theme, Renderer>>,
-        template_cols: Option<GridTemplate>,
-        template_rows: Option<GridTemplate>,
+        template_cols: Option<ResolvedGridTemplate>,
+        template_rows: Option<ResolvedGridTemplate>,
         auto_flow: GridAutoFlow,
         auto_cols: GridTrack,
         auto_rows: GridTrack,
@@ -70,6 +77,8 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
             auto_rows,
             gap_x: gap_x.max(0.0),
             gap_y: gap_y.max(0.0),
+            has_explicit_gap_x: false,
+            has_explicit_gap_y: false,
             justify_content,
             align_content,
             justify_items,
@@ -79,6 +88,15 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
             #[cfg(feature = "wgpu")]
             surface_visual_hash: 0,
         }
+    }
+
+    /// Marks whether `gap-x` / `gap-y` were explicitly authored on this grid (used by `subgrid`
+    /// to inherit the parent grid's gutter when the subgrid does not specify its own gap).
+    #[inline]
+    pub(crate) fn with_explicit_gaps(mut self, has_x: bool, has_y: bool) -> Self {
+        self.has_explicit_gap_x = has_x;
+        self.has_explicit_gap_y = has_y;
+        self
     }
 
     /// Records a compact 64-bit visual hash of a wrapping styled native `Container` surface
@@ -231,19 +249,181 @@ struct PlacedCell {
     cspan: usize,
 }
 
+fn resolved_bound_to_grid_bound(b: &ResolvedGridTrackBound, avail: f32) -> GridTrackBound {
+    match b {
+        ResolvedGridTrackBound::Auto => GridTrackBound::Auto,
+        ResolvedGridTrackBound::MinContent => GridTrackBound::MinContent,
+        ResolvedGridTrackBound::MaxContent => GridTrackBound::MaxContent,
+        ResolvedGridTrackBound::Fr(f) => GridTrackBound::Fr(*f),
+        ResolvedGridTrackBound::Length(ResolvedLength::Px(px)) => GridTrackBound::Px(*px),
+        ResolvedGridTrackBound::Length(ResolvedLength::Percent(p)) => GridTrackBound::Percent(*p),
+        ResolvedGridTrackBound::Length(other) => {
+            GridTrackBound::Px(other.resolve_px(if avail.is_finite() { avail } else { 0.0 }))
+        }
+    }
+}
+
+fn resolved_track_to_grid_track(t: &ResolvedGridTrack, avail: f32) -> GridTrack {
+    match t {
+        ResolvedGridTrack::Auto => GridTrack::Auto,
+        ResolvedGridTrack::MinContent => GridTrack::MinContent,
+        ResolvedGridTrack::MaxContent => GridTrack::MaxContent,
+        ResolvedGridTrack::Fr(f) => GridTrack::Fr(*f),
+        ResolvedGridTrack::Length(ResolvedLength::Px(px)) => GridTrack::Px(*px),
+        ResolvedGridTrack::Length(ResolvedLength::Percent(p)) => GridTrack::Percent(*p),
+        ResolvedGridTrack::Length(other) => {
+            GridTrack::Px(other.resolve_px(if avail.is_finite() { avail } else { 0.0 }))
+        }
+        ResolvedGridTrack::MinMax { min, max } => GridTrack::MinMax(
+            resolved_bound_to_grid_bound(min, avail),
+            resolved_bound_to_grid_bound(max, avail),
+        ),
+    }
+}
+
+fn track_definite_min_for_repeat(track: GridTrack, avail_axis: f32) -> f32 {
+    let bound_px = |b: GridTrackBound| -> Option<f32> {
+        match b {
+            GridTrackBound::Px(px) => Some(px.max(0.0)),
+            GridTrackBound::Percent(p) if avail_axis.is_finite() => {
+                Some((avail_axis * (p / 100.0)).max(0.0))
+            }
+            _ => None,
+        }
+    };
+    match track {
+        GridTrack::Px(px) => px.max(0.0),
+        GridTrack::Percent(p) if avail_axis.is_finite() => (avail_axis * (p / 100.0)).max(0.0),
+        GridTrack::MinMax(min_b, max_b) => bound_px(min_b).or_else(|| bound_px(max_b)).unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+struct ExpandedAxisTemplate {
+    subgrid_sizes: Option<Vec<f32>>,
+    explicit_tracks: Vec<GridTrack>,
+    auto_repeat_kind: Option<GridAutoRepeatKind>,
+    subgrid_gap: Option<f32>,
+}
+
+fn expand_axis_template(
+    tpl: Option<&ResolvedGridTemplate>,
+    avail_axis: f32,
+    gap: f32,
+    subgrid_ctx: Option<&crate::frame_context::SubgridAxisCtx>,
+    start_inset: f32,
+    end_inset: f32,
+) -> ExpandedAxisTemplate {
+    match tpl {
+        None | Some(ResolvedGridTemplate::None) => ExpandedAxisTemplate {
+            subgrid_sizes: None,
+            explicit_tracks: Vec::new(),
+            auto_repeat_kind: None,
+            subgrid_gap: None,
+        },
+        Some(ResolvedGridTemplate::Subgrid) => {
+            if let Some(ctx) = subgrid_ctx.filter(|c| !c.tracks.is_empty()) {
+                let mut tracks = ctx.tracks.clone();
+                let len = tracks.len();
+                if len == 1 {
+                    tracks[0] = (tracks[0] - start_inset - end_inset).max(0.0);
+                } else {
+                    tracks[0] = (tracks[0] - start_inset).max(0.0);
+                    tracks[len - 1] = (tracks[len - 1] - end_inset).max(0.0);
+                }
+                ExpandedAxisTemplate {
+                    subgrid_sizes: Some(tracks),
+                    explicit_tracks: Vec::new(),
+                    auto_repeat_kind: None,
+                    subgrid_gap: Some(ctx.gap),
+                }
+            } else {
+                ExpandedAxisTemplate {
+                    subgrid_sizes: None,
+                    explicit_tracks: Vec::new(),
+                    auto_repeat_kind: None,
+                    subgrid_gap: None,
+                }
+            }
+        }
+        Some(ResolvedGridTemplate::RepeatEqual(n)) => {
+            let count = usize::from(*n).min(MAX_GRID_LINE);
+            ExpandedAxisTemplate {
+                subgrid_sizes: None,
+                explicit_tracks: vec![
+                    GridTrack::MinMax(GridTrackBound::Px(0.0), GridTrackBound::Fr(1.0));
+                    count
+                ],
+                auto_repeat_kind: None,
+                subgrid_gap: None,
+            }
+        }
+        Some(ResolvedGridTemplate::Tracks(tracks)) => ExpandedAxisTemplate {
+            subgrid_sizes: None,
+            explicit_tracks: tracks
+                .iter()
+                .map(|t| resolved_track_to_grid_track(t, avail_axis))
+                .collect(),
+            auto_repeat_kind: None,
+            subgrid_gap: None,
+        },
+        Some(ResolvedGridTemplate::AutoRepeat { kind, tracks }) => {
+            let pat_tracks: Vec<GridTrack> = tracks
+                .iter()
+                .map(|t| resolved_track_to_grid_track(t, avail_axis))
+                .collect();
+            if pat_tracks.is_empty() {
+                return ExpandedAxisTemplate {
+                    subgrid_sizes: None,
+                    explicit_tracks: Vec::new(),
+                    auto_repeat_kind: None,
+                    subgrid_gap: None,
+                };
+            }
+            let pat_len = pat_tracks.len();
+            let pat_min: f32 = pat_tracks
+                .iter()
+                .map(|&t| track_definite_min_for_repeat(t, avail_axis))
+                .sum::<f32>()
+                + gap * (pat_len.saturating_sub(1) as f32);
+            let reps = if avail_axis.is_finite() && pat_min > 0.0 {
+                let denom = pat_min + gap;
+                let k = ((avail_axis + gap + 1e-3) / denom).floor().max(1.0) as usize;
+                k.min(MAX_GRID_LINE / pat_len.max(1)).max(1)
+            } else {
+                1
+            };
+            let mut expanded = Vec::with_capacity(reps * pat_len);
+            for _ in 0..reps {
+                expanded.extend_from_slice(&pat_tracks);
+            }
+            ExpandedAxisTemplate {
+                subgrid_sizes: None,
+                explicit_tracks: expanded,
+                auto_repeat_kind: Some(*kind),
+                subgrid_gap: None,
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve_grid_tracks(
     track_defs: &[GridTrack],
-    intrinsic_single: &[f32],
+    min_intrinsic: &[f32],
+    max_intrinsic: &[f32],
     avail_axis: f32,
     definite_axis: bool,
     gap: f32,
     stretch_auto: bool,
+    collapsed: &[bool],
 ) -> Vec<f32> {
     let count = track_defs.len();
     if count == 0 {
         return Vec::new();
     }
-    let total_gaps = gap * ((count - 1) as f32);
+    let active_count = (0..count).filter(|&i| !collapsed[i]).count();
+    let total_gaps = gap * (active_count.saturating_sub(1) as f32);
     let free_budget = if avail_axis.is_finite() {
         (avail_axis - total_gaps).max(0.0)
     } else {
@@ -252,65 +432,133 @@ fn resolve_grid_tracks(
 
     let mut sizes = vec![0.0_f32; count];
     let mut min_sizes = vec![0.0_f32; count];
+    let mut growth_limits = vec![0.0_f32; count];
     let mut fr_weights = vec![0.0_f32; count];
     let mut is_auto = vec![false; count];
 
-    let resolve_bound = |b: GridTrackBound, intrinsic: f32| -> f32 {
+    let resolve_bound = |b: GridTrackBound, min_intr: f32, max_intr: f32| -> f32 {
         match b {
             GridTrackBound::Px(px) => px.max(0.0),
             GridTrackBound::Percent(p) if avail_axis.is_finite() => {
                 (avail_axis * (p / 100.0)).max(0.0)
             }
-            GridTrackBound::Auto
-            | GridTrackBound::MinContent
-            | GridTrackBound::MaxContent
-            | GridTrackBound::Percent(_) => intrinsic.max(0.0),
+            GridTrackBound::MinContent => min_intr.max(0.0),
+            GridTrackBound::MaxContent => max_intr.max(0.0),
+            GridTrackBound::Auto | GridTrackBound::Percent(_) => min_intr.max(0.0),
             GridTrackBound::Fr(_) => 0.0,
         }
     };
 
     for i in 0..count {
-        let intr = intrinsic_single[i];
+        if collapsed[i] {
+            continue;
+        }
+        let mn_i = min_intrinsic[i].max(0.0);
+        let mx_i = max_intrinsic[i].max(mn_i);
         match track_defs[i] {
             GridTrack::Px(px) => {
-                sizes[i] = px.max(0.0);
-                min_sizes[i] = sizes[i];
+                let v = px.max(0.0);
+                sizes[i] = v;
+                min_sizes[i] = v;
+                growth_limits[i] = v;
             }
             GridTrack::Percent(p) => {
-                sizes[i] = if avail_axis.is_finite() {
+                let v = if avail_axis.is_finite() {
                     (avail_axis * (p / 100.0)).max(0.0)
                 } else {
-                    intr
+                    mx_i
                 };
-                min_sizes[i] = sizes[i];
+                sizes[i] = v;
+                min_sizes[i] = v;
+                growth_limits[i] = v;
             }
-            GridTrack::MinContent | GridTrack::MaxContent => {
-                sizes[i] = intr;
-                min_sizes[i] = intr;
+            GridTrack::MinContent => {
+                sizes[i] = mn_i;
+                min_sizes[i] = mn_i;
+                growth_limits[i] = mn_i;
+            }
+            GridTrack::MaxContent => {
+                sizes[i] = mx_i;
+                min_sizes[i] = mx_i;
+                growth_limits[i] = mx_i;
             }
             GridTrack::Auto => {
-                sizes[i] = intr;
-                min_sizes[i] = intr;
+                sizes[i] = mn_i;
+                min_sizes[i] = mn_i;
+                growth_limits[i] = mx_i;
                 is_auto[i] = true;
             }
             GridTrack::Fr(f) => {
-                min_sizes[i] = intr;
-                sizes[i] = intr;
+                // CSS Grid §7.2.3: `<flex>` is `minmax(auto, <flex>)`, so its automatic minimum
+                // size is the min-content contribution (`mn_i`), not max-content.
+                min_sizes[i] = mn_i;
+                sizes[i] = mn_i;
+                growth_limits[i] = f32::INFINITY;
                 fr_weights[i] = f.max(0.0);
             }
             GridTrack::MinMax(min_b, max_b) => {
-                let mn = resolve_bound(min_b, intr);
+                let mn = resolve_bound(min_b, mn_i, mx_i);
                 min_sizes[i] = mn;
                 match max_b {
                     GridTrackBound::Fr(f) => {
                         sizes[i] = mn;
+                        growth_limits[i] = f32::INFINITY;
                         fr_weights[i] = f.max(0.0);
                     }
                     other => {
-                        let mx = resolve_bound(other, intr).max(mn);
-                        sizes[i] = mx;
+                        let mx = match other {
+                            GridTrackBound::Auto => mx_i,
+                            _ => resolve_bound(other, mn_i, mx_i),
+                        }
+                        .max(mn);
+                        // CSS Grid §12.5-12.6: base size starts at `min_b` and grows up to `mx`
+                        // only during Maximize Tracks from available free space.
+                        sizes[i] = mn;
+                        growth_limits[i] = mx;
                     }
                 }
+            }
+        }
+    }
+
+    // CSS Grid §12.6 Maximize Tracks: grow bounded non-fr tracks from base size up to
+    // `growth_limits[i]` using remaining `free_budget`.
+    if definite_axis && free_budget.is_finite() {
+        let mut growable: Vec<usize> = (0..count)
+            .filter(|&i| {
+                !collapsed[i]
+                    && fr_weights[i] <= 0.0
+                    && growth_limits[i].is_finite()
+                    && sizes[i] + 1e-4 < growth_limits[i]
+            })
+            .collect();
+        while !growable.is_empty() {
+            let used: f32 = sizes.iter().sum();
+            let free = (free_budget - used).max(0.0);
+            if free <= 1e-4 {
+                break;
+            }
+            let share = free / (growable.len() as f32);
+            let mut any_capped = false;
+            for &i in &growable {
+                let room = growth_limits[i] - sizes[i];
+                if share >= room - 1e-4 {
+                    sizes[i] = growth_limits[i];
+                    any_capped = true;
+                }
+            }
+            if !any_capped {
+                for &i in &growable {
+                    sizes[i] = (sizes[i] + share).min(growth_limits[i]);
+                }
+                break;
+            }
+            growable.retain(|&i| sizes[i] + 1e-4 < growth_limits[i]);
+        }
+    } else {
+        for i in 0..count {
+            if !collapsed[i] && fr_weights[i] <= 0.0 && growth_limits[i].is_finite() {
+                sizes[i] = growth_limits[i];
             }
         }
     }
@@ -319,7 +567,9 @@ fn resolve_grid_tracks(
     if total_fr > 0.0 {
         if definite_axis && free_budget.is_finite() {
             // Iterative CSS Grid flexible track distribution honoring `minmax(min, Nfr)` floors.
-            let mut frozen: Vec<bool> = fr_weights.iter().map(|&f| f <= 0.0).collect();
+            let mut frozen: Vec<bool> = (0..count)
+                .map(|i| collapsed[i] || fr_weights[i] <= 0.0)
+                .collect();
             for _ in 0..count {
                 let frozen_sum: f32 = (0..count)
                     .filter(|&i| frozen[i])
@@ -358,24 +608,24 @@ fn resolve_grid_tracks(
         } else {
             // Indefinite container size: CSS Grid flex fraction = max(intrinsic / fr).
             let fr_unit = (0..count)
-                .filter(|&i| fr_weights[i] > 0.0)
-                .map(|i| intrinsic_single[i].max(min_sizes[i]) / fr_weights[i])
+                .filter(|&i| !collapsed[i] && fr_weights[i] > 0.0)
+                .map(|i| max_intrinsic[i].max(min_sizes[i]) / fr_weights[i])
                 .fold(0.0_f32, f32::max);
             for i in 0..count {
-                if fr_weights[i] > 0.0 {
+                if !collapsed[i] && fr_weights[i] > 0.0 {
                     sizes[i] = (fr_unit * fr_weights[i]).max(min_sizes[i]);
                 }
             }
         }
     } else if definite_axis && free_budget.is_finite() && stretch_auto {
-        let auto_count = is_auto.iter().filter(|&&a| a).count();
+        let auto_count = (0..count).filter(|&i| !collapsed[i] && is_auto[i]).count();
         if auto_count > 0 {
             let used: f32 = sizes.iter().sum();
             let rem = (free_budget - used).max(0.0);
             if rem > 0.0 {
                 let add = rem / (auto_count as f32);
                 for i in 0..count {
-                    if is_auto[i] {
+                    if !collapsed[i] && is_auto[i] {
                         sizes[i] += add;
                     }
                 }
@@ -429,31 +679,55 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let dyn_ov = crate::container_query::take_pending_layout_override();
+        let delegate_insets = crate::frame_context::FrameContext::with(|fc| {
+            fc.delegate_insets.take().unwrap_or_default()
+        });
         let eff_template_cols = dyn_ov
-            .and_then(|o| o.grid_template_columns)
-            .or(self.template_cols);
+            .as_ref()
+            .and_then(|o| o.grid_template_columns.as_ref())
+            .or(self.template_cols.as_ref());
         let eff_template_rows = dyn_ov
-            .and_then(|o| o.grid_template_rows)
-            .or(self.template_rows);
-        let eff_auto_flow = dyn_ov.and_then(|o| o.grid_auto_flow).unwrap_or(self.auto_flow);
+            .as_ref()
+            .and_then(|o| o.grid_template_rows.as_ref())
+            .or(self.template_rows.as_ref());
+        let eff_auto_flow = dyn_ov
+            .as_ref()
+            .and_then(|o| o.grid_auto_flow)
+            .unwrap_or(self.auto_flow);
         let eff_auto_cols = dyn_ov
+            .as_ref()
             .and_then(|o| o.grid_auto_columns)
             .unwrap_or(self.auto_cols);
         let eff_auto_rows = dyn_ov
+            .as_ref()
             .and_then(|o| o.grid_auto_rows)
             .unwrap_or(self.auto_rows);
-        let eff_gap_x = dyn_ov.and_then(|o| o.gap_x).unwrap_or(self.gap_x).max(0.0);
-        let eff_gap_y = dyn_ov.and_then(|o| o.gap_y).unwrap_or(self.gap_y).max(0.0);
+        let has_dyn_gap_x = dyn_ov.as_ref().is_some_and(|o| o.gap_x.is_some());
+        let has_dyn_gap_y = dyn_ov.as_ref().is_some_and(|o| o.gap_y.is_some());
+        let mut eff_gap_x = dyn_ov
+            .as_ref()
+            .and_then(|o| o.gap_x)
+            .unwrap_or(self.gap_x)
+            .max(0.0);
+        let mut eff_gap_y = dyn_ov
+            .as_ref()
+            .and_then(|o| o.gap_y)
+            .unwrap_or(self.gap_y)
+            .max(0.0);
         let eff_justify_content = dyn_ov
+            .as_ref()
             .and_then(|o| o.justify_content)
             .unwrap_or(self.justify_content);
         let eff_align_content = dyn_ov
+            .as_ref()
             .and_then(|o| o.align_content)
             .unwrap_or(self.align_content);
         let eff_justify_items = dyn_ov
+            .as_ref()
             .and_then(|o| o.justify_items)
             .unwrap_or(self.justify_items);
         let eff_align_items = dyn_ov
+            .as_ref()
             .and_then(|o| o.align_items)
             .unwrap_or(self.align_items);
 
@@ -474,11 +748,17 @@ where
         let definite_w = max_w.is_finite() && (!matches!(self.width, Length::Shrink) || tight_w);
         let definite_h = max_h.is_finite() && (!matches!(self.height, Length::Shrink) || tight_h);
 
+        let u_pad = delegate_insets.user_pad;
+        let b_pad = delegate_insets.border_pad;
+        let pad_h = u_pad.left + u_pad.right;
+        let pad_v = u_pad.top + u_pad.bottom;
+
         if n == 0 {
             let st = tree.state.downcast_mut::<FlexPaintOrderState>();
             st.ordered_indices.clear();
             st.sr_only_indices.clear();
             st.is_identity_order = true;
+            st.needs_layered_paint = false;
             st.subtree_flags =
                 crate::iss_box::SubtreeFlags(crate::iss_box::SubtreeFlags::POPULATED);
             let resolved = limits.resolve(self.width, self.height, Size::ZERO);
@@ -513,6 +793,14 @@ where
         let sr_only_mask: Vec<bool> = (0..n)
             .map(|i| !hidden_mask[i] && crate::iss_box::is_sr_only_tree(&tree.children[i]))
             .collect();
+        let abs_mask: Vec<bool> = (0..n)
+            .map(|i| {
+                !hidden_mask[i]
+                    && !sr_only_mask[i]
+                    && crate::iss_box::read_iss_item_meta(&tree.children[i])
+                        .is_some_and(|m| m.is_absolute)
+            })
+            .collect();
         let metas: Vec<FlexGridItemMeta> = self
             .children
             .iter()
@@ -521,14 +809,34 @@ where
             .collect();
 
         let mut ordered: Vec<usize> = (0..n)
-            .filter(|&i| !hidden_mask[i] && !sr_only_mask[i])
+            .filter(|&i| !hidden_mask[i] && !sr_only_mask[i] && !abs_mask[i])
             .collect();
         ordered.sort_by_key(|&i| metas[i].order);
-        let is_identity_order =
-            ordered.len() == n && ordered.iter().enumerate().all(|(i, &idx)| i == idx);
+
+        let mut paint_candidates: Vec<usize> = Vec::with_capacity(n);
+        let mut in_flow_iter = ordered.iter().copied().peekable();
+        for i in 0..n {
+            if hidden_mask[i] || sr_only_mask[i] {
+                continue;
+            }
+            if abs_mask[i] {
+                paint_candidates.push(i);
+            } else if let Some(nxt) = in_flow_iter.next() {
+                paint_candidates.push(nxt);
+            }
+        }
+        paint_candidates.extend(in_flow_iter);
+        let paint_order = compute_appendix_e_paint_order(&paint_candidates, &tree.children, true);
+        let is_identity_order = paint_order.len() == n
+            && paint_order.iter().enumerate().all(|(pos, &idx)| pos == idx);
+        let needs_layered_paint = paint_order.iter().any(|&idx| {
+            crate::iss_box::read_iss_item_meta(&tree.children[idx])
+                .is_some_and(|m| m.has_position || m.z_explicit)
+        });
         {
             let st = tree.state.downcast_mut::<FlexPaintOrderState>();
             st.is_identity_order = is_identity_order;
+            st.needs_layered_paint = needs_layered_paint;
             st.sr_only_indices.clear();
             for (i, &is_sr) in sr_only_mask.iter().enumerate() {
                 if is_sr {
@@ -538,15 +846,52 @@ where
             if is_identity_order {
                 st.ordered_indices.clear();
             } else {
-                st.ordered_indices = ordered.clone();
+                st.ordered_indices = paint_order;
             }
         }
 
+        let resolve_w = if self.width.is_fill() && !limits.max().width.is_finite() {
+            Length::Shrink
+        } else {
+            self.width
+        };
+        let resolve_h = if self.height.is_fill() && !limits.max().height.is_finite() {
+            Length::Shrink
+        } else {
+            self.height
+        };
         if ordered.is_empty() {
+            let resolved = limits.resolve(resolve_w, resolve_h, Size::ZERO);
+            let self_cb = Size::new(
+                (resolved.width + pad_h).max(0.0),
+                (resolved.height + pad_v).max(0.0),
+            );
+            let (abs_cb_size, abs_off) = if delegate_insets.host_is_abs_cb {
+                (self_cb, Point::new(-u_pad.left, -u_pad.top))
+            } else {
+                let anc_cb = crate::frame_context::FrameContext::with(|fc| {
+                    fc.layout_cb_stack.borrow().last().copied()
+                });
+                (anc_cb.unwrap_or(self_cb), Point::ORIGIN)
+            };
+            let abs_limits = layout::Limits::new(abs_cb_size, abs_cb_size);
             let sr_limits = layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0));
             let final_nodes = (0..n)
                 .map(|i| {
-                    if sr_only_mask[i] {
+                    if abs_mask[i] {
+                        let _sel_guard = need_sel.then(|| {
+                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
+                            crate::selector_ctx::ChildSelectorGuard::enter(
+                                iss_core::ChildPosition::new(i, n),
+                                &direct_ops,
+                                peers,
+                            )
+                        });
+                        self.children[i]
+                            .as_widget_mut()
+                            .layout(&mut tree.children[i], renderer, &abs_limits)
+                            .move_to(abs_off)
+                    } else if sr_only_mask[i] {
                         self.children[i].as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
@@ -561,13 +906,54 @@ where
             tree.state
                 .downcast_mut::<FlexPaintOrderState>()
                 .subtree_flags = flags;
-            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
             return layout::Node::with_children(resolved, final_nodes);
         }
 
-        // 2. Explicit grid counts & W3C CSS Grid auto-placement algorithm with occupancy matrix.
-        let explicit_cols = eff_template_cols.map_or(0, GridTemplate::track_count);
-        let explicit_rows = eff_template_rows.map_or(0, GridTemplate::track_count);
+        // 2. Expand explicit templates (`Tracks`, `AutoRepeat`, `Subgrid`) & run W3C auto-placement.
+        let subgrid_cols_ctx = if matches!(eff_template_cols, Some(ResolvedGridTemplate::Subgrid)) {
+            crate::frame_context::FrameContext::with(|fc| fc.subgrid_cols_stack.borrow().last().cloned())
+        } else {
+            None
+        };
+        let subgrid_rows_ctx = if matches!(eff_template_rows, Some(ResolvedGridTemplate::Subgrid)) {
+            crate::frame_context::FrameContext::with(|fc| fc.subgrid_rows_stack.borrow().last().cloned())
+        } else {
+            None
+        };
+        let exp_cols = expand_axis_template(
+            eff_template_cols,
+            max_w,
+            eff_gap_x,
+            subgrid_cols_ctx.as_ref(),
+            b_pad.left + u_pad.left,
+            b_pad.right + u_pad.right,
+        );
+        let exp_rows = expand_axis_template(
+            eff_template_rows,
+            max_h,
+            eff_gap_y,
+            subgrid_rows_ctx.as_ref(),
+            b_pad.top + u_pad.top,
+            b_pad.bottom + u_pad.bottom,
+        );
+        if let Some(sg) = exp_cols.subgrid_gap {
+            if !self.has_explicit_gap_x && !has_dyn_gap_x {
+                eff_gap_x = sg;
+            }
+        }
+        if let Some(sg) = exp_rows.subgrid_gap {
+            if !self.has_explicit_gap_y && !has_dyn_gap_y {
+                eff_gap_y = sg;
+            }
+        }
+        let explicit_cols = exp_cols
+            .subgrid_sizes
+            .as_ref()
+            .map_or(exp_cols.explicit_tracks.len(), Vec::len);
+        let explicit_rows = exp_rows
+            .subgrid_sizes
+            .as_ref()
+            .map_or(exp_rows.explicit_tracks.len(), Vec::len);
 
         let col_specs: Vec<AxisPlacement> = (0..n)
             .map(|i| {
@@ -871,98 +1257,189 @@ where
         let total_cols = occ.cols.max(explicit_cols).max(1);
         let total_rows = occ.rows.max(explicit_rows).max(1);
 
+        // Collapse empty `repeat(auto-fit, ...)` tracks per CSS Grid §7.2.3.2.
+        let mut collapsed_cols = vec![false; total_cols];
+        if exp_cols.auto_repeat_kind == Some(GridAutoRepeatKind::AutoFit) {
+            let mut occupied_col = vec![false; total_cols];
+            for &i in &ordered {
+                let c = cells[i];
+                for occ in occupied_col
+                    .iter_mut()
+                    .take((c.col + c.cspan).min(total_cols))
+                    .skip(c.col)
+                {
+                    *occ = true;
+                }
+            }
+            for c in 0..explicit_cols.min(total_cols) {
+                if !occupied_col[c] {
+                    collapsed_cols[c] = true;
+                }
+            }
+        }
+        let mut collapsed_rows = vec![false; total_rows];
+        if exp_rows.auto_repeat_kind == Some(GridAutoRepeatKind::AutoFit) {
+            let mut occupied_row = vec![false; total_rows];
+            for &i in &ordered {
+                let c = cells[i];
+                for occ in occupied_row
+                    .iter_mut()
+                    .take((c.row + c.rspan).min(total_rows))
+                    .skip(c.row)
+                {
+                    *occ = true;
+                }
+            }
+            for r in 0..explicit_rows.min(total_rows) {
+                if !occupied_row[r] {
+                    collapsed_rows[r] = true;
+                }
+            }
+        }
+
         // 3. Build track definitions for every column and row.
         let col_defs: Vec<GridTrack> = (0..total_cols)
             .map(|c| {
-                eff_template_cols
-                    .and_then(|tpl| tpl.track_at(c))
+                exp_cols
+                    .explicit_tracks
+                    .get(c)
+                    .copied()
                     .unwrap_or(eff_auto_cols)
             })
             .collect();
         let row_defs: Vec<GridTrack> = (0..total_rows)
             .map(|r| {
-                eff_template_rows
-                    .and_then(|tpl| tpl.track_at(r))
+                exp_rows
+                    .explicit_tracks
+                    .get(r)
+                    .copied()
                     .unwrap_or(eff_auto_rows)
             })
             .collect();
 
-        // 4. Resolve column track widths.
+        // 4. Resolve column track widths (using subgrid tracks directly when active).
         let is_rtl = crate::selector_ctx::is_current_direction_rtl()
-            || dyn_ov.is_some_and(|o| o.resolved_rtl);
-        let needs_col_intrinsic = col_defs.iter().any(|t| {
-            matches!(
-                t,
-                GridTrack::Auto
-                    | GridTrack::MinContent
-                    | GridTrack::MaxContent
-                    | GridTrack::Fr(_)
-                    | GridTrack::MinMax(
-                        GridTrackBound::Auto
-                            | GridTrackBound::MinContent
-                            | GridTrackBound::MaxContent,
-                        _
-                    )
-                    | GridTrack::MinMax(
-                        _,
-                        GridTrackBound::Auto
-                            | GridTrackBound::MinContent
-                            | GridTrackBound::MaxContent
-                    )
-            )
-        });
-        let mut col_intrinsics = vec![0.0_f32; total_cols];
-        if needs_col_intrinsic {
-            let probe_limits = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, f32::INFINITY));
-            for &i in &ordered {
-                let cell = cells[i];
-                let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                    crate::selector_ctx::ChildSelectorGuard::enter(
-                        iss_core::ChildPosition::new(i, n),
-                        &direct_ops,
-                        peers,
-                    )
-                });
-                let node = self.children[i].as_widget_mut().layout(
-                    &mut tree.children[i],
-                    renderer,
-                    &probe_limits,
-                );
-                let w = node.size().width;
-                if !w.is_finite() {
-                    continue;
-                }
-                if cell.cspan == 1 {
-                    col_intrinsics[cell.col] = col_intrinsics[cell.col].max(w);
-                } else {
-                    let per = (w - eff_gap_x * ((cell.cspan - 1) as f32)).max(0.0)
-                        / (cell.cspan as f32);
-                    for c in cell.col..(cell.col + cell.cspan) {
-                        if matches!(
-                            col_defs[c],
-                            GridTrack::Auto | GridTrack::MinContent | GridTrack::MaxContent
-                        ) {
-                            col_intrinsics[c] = col_intrinsics[c].max(per);
+            || dyn_ov.as_ref().is_some_and(|o| o.resolved_rtl);
+        let col_widths = if let Some(ref sg_cols) = exp_cols.subgrid_sizes {
+            let mut w = vec![0.0_f32; total_cols];
+            for (c, slot) in w.iter_mut().enumerate().take(total_cols) {
+                *slot = sg_cols.get(c).copied().unwrap_or(0.0);
+            }
+            w
+        } else {
+            let needs_col_max = col_defs.iter().any(|t| {
+                matches!(
+                    t,
+                    GridTrack::Auto
+                        | GridTrack::MaxContent
+                        | GridTrack::Fr(_)
+                        | GridTrack::MinMax(GridTrackBound::MaxContent, _)
+                        | GridTrack::MinMax(_, GridTrackBound::Auto | GridTrackBound::MaxContent)
+                )
+            });
+            let needs_col_min = col_defs.iter().any(|t| {
+                matches!(
+                    t,
+                    GridTrack::Auto
+                        | GridTrack::MinContent
+                        | GridTrack::Fr(_)
+                        | GridTrack::MinMax(
+                            GridTrackBound::Auto | GridTrackBound::MinContent,
+                            _
+                        )
+                        | GridTrack::MinMax(_, GridTrackBound::MinContent)
+                )
+            });
+            let mut col_min_intr = vec![0.0_f32; total_cols];
+            let mut col_max_intr = vec![0.0_f32; total_cols];
+            if needs_col_max || needs_col_min {
+                let probe_limits =
+                    layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, f32::INFINITY));
+                for &i in &ordered {
+                    let cell = cells[i];
+                    let _sel_guard = need_sel.then(|| {
+                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
+                        crate::selector_ctx::ChildSelectorGuard::enter(
+                            iss_core::ChildPosition::new(i, n),
+                            &direct_ops,
+                            peers,
+                        )
+                    });
+                    if needs_col_max {
+                        let node = self.children[i].as_widget_mut().layout(
+                            &mut tree.children[i],
+                            renderer,
+                            &probe_limits,
+                        );
+                        let w = node.size().width;
+                        if w.is_finite() {
+                            if cell.cspan == 1 {
+                                col_max_intr[cell.col] = col_max_intr[cell.col].max(w);
+                            } else {
+                                let per = (w - eff_gap_x * ((cell.cspan - 1) as f32)).max(0.0)
+                                    / (cell.cspan as f32);
+                                for c in cell.col..(cell.col + cell.cspan) {
+                                    if matches!(
+                                        col_defs[c],
+                                        GridTrack::Auto
+                                            | GridTrack::MinContent
+                                            | GridTrack::MaxContent
+                                    ) {
+                                        col_max_intr[c] = col_max_intr[c].max(per);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if needs_col_min {
+                        let _probe_g = crate::frame_context::LayoutProbeGuard::enter(
+                            crate::frame_context::LayoutProbeMode::MinContentWidth,
+                        );
+                        let node = self.children[i].as_widget_mut().layout(
+                            &mut tree.children[i],
+                            renderer,
+                            &probe_limits,
+                        );
+                        let w = node.size().width;
+                        if w.is_finite() {
+                            if cell.cspan == 1 {
+                                col_min_intr[cell.col] = col_min_intr[cell.col].max(w);
+                            } else {
+                                let per = (w - eff_gap_x * ((cell.cspan - 1) as f32)).max(0.0)
+                                    / (cell.cspan as f32);
+                                for c in cell.col..(cell.col + cell.cspan) {
+                                    if matches!(
+                                        col_defs[c],
+                                        GridTrack::Auto
+                                            | GridTrack::MinContent
+                                            | GridTrack::MaxContent
+                                    ) {
+                                        col_min_intr[c] = col_min_intr[c].max(per);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        let stretch_auto_cols =
-            matches!(eff_justify_content, JustifyContent::Normal | JustifyContent::Stretch);
-        let col_widths = resolve_grid_tracks(
-            &col_defs,
-            &col_intrinsics,
-            max_w,
-            definite_w,
-            eff_gap_x,
-            stretch_auto_cols,
-        );
+            let stretch_auto_cols =
+                matches!(eff_justify_content, JustifyContent::Normal | JustifyContent::Stretch);
+            resolve_grid_tracks(
+                &col_defs,
+                &col_min_intr,
+                &col_max_intr,
+                max_w,
+                definite_w,
+                eff_gap_x,
+                stretch_auto_cols,
+                &collapsed_cols,
+            )
+        };
 
+        let active_cols = (0..total_cols).filter(|&c| !collapsed_cols[c]).count();
         let total_cols_w: f32 =
-            col_widths.iter().sum::<f32>() + eff_gap_x * (total_cols.saturating_sub(1) as f32);
+            col_widths.iter().sum::<f32>() + eff_gap_x * (active_cols.saturating_sub(1) as f32);
         let container_w = if definite_w {
             max_w
         } else {
@@ -970,26 +1447,35 @@ where
         };
 
         let free_w = (container_w - total_cols_w).max(0.0);
-        let (lead_x, extra_gap_x) =
-            compute_distribution(free_w, total_cols, justify_to_distribution(eff_justify_content));
+        let (lead_x, extra_gap_x) = compute_distribution(
+            free_w,
+            active_cols.max(1),
+            justify_to_distribution(eff_justify_content),
+        );
         let mut col_x = vec![0.0_f32; total_cols];
         if is_rtl {
             let mut cur_right = container_w - lead_x;
             for c in 0..total_cols {
-                cur_right -= col_widths[c];
-                col_x[c] = cur_right;
-                cur_right -= eff_gap_x + extra_gap_x;
+                if collapsed_cols[c] {
+                    col_x[c] = cur_right;
+                } else {
+                    cur_right -= col_widths[c];
+                    col_x[c] = cur_right;
+                    cur_right -= eff_gap_x + extra_gap_x;
+                }
             }
         } else {
             let mut cur = lead_x;
             for c in 0..total_cols {
                 col_x[c] = cur;
-                cur += col_widths[c] + eff_gap_x + extra_gap_x;
+                if !collapsed_cols[c] {
+                    cur += col_widths[c] + eff_gap_x + extra_gap_x;
+                }
             }
         }
 
         // 5. Measure each item's natural height at its resolved cell width for row track sizing,
-        // caching nodes so items that already match their final row height skip Pass 3 re-layout.
+        // pushing `SubgridColsGuard` so nested `grid-cols-subgrid` children inherit exact columns.
         let mut row_intrinsics = vec![0.0_f32; total_rows];
         let mut multi_row_reqs: Vec<(usize, usize, f32)> = Vec::new();
         let mut row_nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
@@ -1015,6 +1501,12 @@ where
             let probe_limits = layout::Limits::new(
                 Size::new(if stretch_x { area_w } else { 0.0 }, 0.0),
                 Size::new(area_w, f32::INFINITY),
+            );
+            let _subgrid_cols_guard = crate::frame_context::SubgridColsGuard::enter(
+                crate::frame_context::SubgridAxisCtx {
+                    tracks: col_widths[cell.col..(cell.col + cell.cspan).min(total_cols)].to_vec(),
+                    gap: eff_gap_x + extra_gap_x,
+                },
             );
             let _sel_guard = need_sel.then(|| {
                 let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
@@ -1066,17 +1558,28 @@ where
 
         let stretch_auto_rows =
             matches!(eff_align_content, AlignContent::Normal | AlignContent::Stretch);
-        let row_heights = resolve_grid_tracks(
-            &row_defs,
-            &row_intrinsics,
-            max_h,
-            definite_h,
-            eff_gap_y,
-            stretch_auto_rows,
-        );
+        let row_heights = if let Some(ref sg_rows) = exp_rows.subgrid_sizes {
+            let mut h = vec![0.0_f32; total_rows];
+            for (r, slot) in h.iter_mut().enumerate().take(total_rows) {
+                *slot = sg_rows.get(r).copied().unwrap_or(0.0);
+            }
+            h
+        } else {
+            resolve_grid_tracks(
+                &row_defs,
+                &row_intrinsics,
+                &row_intrinsics,
+                max_h,
+                definite_h,
+                eff_gap_y,
+                stretch_auto_rows,
+                &collapsed_rows,
+            )
+        };
 
+        let active_rows = (0..total_rows).filter(|&r| !collapsed_rows[r]).count();
         let total_rows_h: f32 =
-            row_heights.iter().sum::<f32>() + eff_gap_y * (total_rows.saturating_sub(1) as f32);
+            row_heights.iter().sum::<f32>() + eff_gap_y * (active_rows.saturating_sub(1) as f32);
         let container_h = if definite_h {
             max_h
         } else {
@@ -1086,7 +1589,7 @@ where
         let free_h = (container_h - total_rows_h).max(0.0);
         let (lead_y, extra_gap_y) = compute_distribution(
             free_h,
-            total_rows,
+            active_rows.max(1),
             align_content_to_distribution(eff_align_content),
         );
         let mut row_y = vec![0.0_f32; total_rows];
@@ -1094,7 +1597,9 @@ where
             let mut cur = lead_y;
             for r in 0..total_rows {
                 row_y[r] = cur;
-                cur += row_heights[r] + eff_gap_y + extra_gap_y;
+                if !collapsed_rows[r] {
+                    cur += row_heights[r] + eff_gap_y + extra_gap_y;
+                }
             }
         }
 
@@ -1174,6 +1679,20 @@ where
                     ),
                     Size::new(area_w, area_h),
                 );
+                let _subgrid_cols_guard = crate::frame_context::SubgridColsGuard::enter(
+                    crate::frame_context::SubgridAxisCtx {
+                        tracks: col_widths[cell.col..(cell.col + cell.cspan).min(total_cols)]
+                            .to_vec(),
+                        gap: eff_gap_x + extra_gap_x,
+                    },
+                );
+                let _subgrid_rows_guard = crate::frame_context::SubgridRowsGuard::enter(
+                    crate::frame_context::SubgridAxisCtx {
+                        tracks: row_heights[cell.row..(cell.row + cell.rspan).min(total_rows)]
+                            .to_vec(),
+                        gap: eff_gap_y + extra_gap_y,
+                    },
+                );
                 let _sel_guard = need_sel.then(|| {
                     let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                     crate::selector_ctx::ChildSelectorGuard::enter(
@@ -1218,13 +1737,40 @@ where
             placed[i] = Some(node.move_to(Point::new(pos_x, pos_y)));
         }
 
+        let resolved = limits.resolve(resolve_w, resolve_h, Size::new(container_w, container_h));
+        let self_cb = Size::new(
+            (resolved.width + pad_h).max(0.0),
+            (resolved.height + pad_v).max(0.0),
+        );
+        let (abs_cb_size, abs_off) = if delegate_insets.host_is_abs_cb {
+            (self_cb, Point::new(-u_pad.left, -u_pad.top))
+        } else {
+            let anc_cb = crate::frame_context::FrameContext::with(|fc| {
+                fc.layout_cb_stack.borrow().last().copied()
+            });
+            (anc_cb.unwrap_or(self_cb), Point::ORIGIN)
+        };
+        let abs_limits = layout::Limits::new(abs_cb_size, abs_cb_size);
         let sr_limits = layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0));
         let final_nodes: Vec<layout::Node> = placed
             .into_iter()
             .enumerate()
             .map(|(i, opt)| {
                 opt.unwrap_or_else(|| {
-                    if sr_only_mask[i] {
+                    if abs_mask[i] {
+                        let _sel_guard = need_sel.then(|| {
+                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
+                            crate::selector_ctx::ChildSelectorGuard::enter(
+                                iss_core::ChildPosition::new(i, n),
+                                &direct_ops,
+                                peers,
+                            )
+                        });
+                        self.children[i]
+                            .as_widget_mut()
+                            .layout(&mut tree.children[i], renderer, &abs_limits)
+                            .move_to(abs_off)
+                    } else if sr_only_mask[i] {
                         self.children[i].as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
@@ -1240,7 +1786,6 @@ where
         tree.state
             .downcast_mut::<FlexPaintOrderState>()
             .subtree_flags = flags;
-        let resolved = limits.resolve(self.width, self.height, Size::new(container_w, container_h));
         layout::Node::with_children(resolved, final_nodes)
     }
 
@@ -1395,64 +1940,63 @@ where
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
+        let draw_one = |idx: usize, child_layout: Layout<'_>, renderer: &mut Renderer| {
+            let _sel_guard = need_sel.then(|| {
+                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
+                crate::selector_ctx::ChildSelectorGuard::enter(
+                    iss_core::ChildPosition::new(idx, n),
+                    &direct_ops,
+                    peers,
+                )
+            });
+            let _r = if clip_active {
+                Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+            } else {
+                None
+            };
+            self.children[idx].as_widget().draw(
+                &tree.children[idx],
+                renderer,
+                theme,
+                style,
+                child_layout,
+                cursor,
+                viewport,
+            );
+        };
         if st.is_identity_order {
-            for (idx, ((child, child_tree), child_layout)) in self
-                .children
-                .iter()
-                .zip(&tree.children)
-                .zip(layout.children())
-                .enumerate()
-            {
-                let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    crate::selector_ctx::ChildSelectorGuard::enter(
-                        iss_core::ChildPosition::new(idx, n),
-                        &direct_ops,
-                        peers,
-                    )
-                });
-                let _r = if clip_active {
-                    Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+            let mut drawn = false;
+            for (idx, child_layout) in layout.children().enumerate() {
+                if idx >= self.children.len() {
+                    break;
+                }
+                if st.needs_layered_paint && drawn {
+                    #[cfg(feature = "wgpu")]
+                    let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                    #[cfg(feature = "tiny-skia")]
+                    let _sbclip = crate::effects::SkiaBackdropClipGuard::push(*viewport);
+                    renderer.with_layer(*viewport, |r| draw_one(idx, child_layout, r));
                 } else {
-                    None
-                };
-                child.as_widget().draw(
-                    child_tree,
-                    renderer,
-                    theme,
-                    style,
-                    child_layout,
-                    cursor,
-                    viewport,
-                );
+                    draw_one(idx, child_layout, renderer);
+                }
+                drawn = true;
             }
         } else {
             let layout_len = layout.children().len();
+            let mut drawn = false;
             for &idx in &st.ordered_indices {
                 if idx < self.children.len() && idx < layout_len {
                     let child_layout = layout.child(idx);
-                    let _sel_guard = need_sel.then(|| {
-                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                        crate::selector_ctx::ChildSelectorGuard::enter(
-                            iss_core::ChildPosition::new(idx, n),
-                            &direct_ops,
-                            peers,
-                        )
-                    });
-                    let _r = if clip_active {
-                        Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+                    if st.needs_layered_paint && drawn {
+                        #[cfg(feature = "wgpu")]
+                        let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                        #[cfg(feature = "tiny-skia")]
+                        let _sbclip = crate::effects::SkiaBackdropClipGuard::push(*viewport);
+                        renderer.with_layer(*viewport, |r| draw_one(idx, child_layout, r));
                     } else {
-                        None
-                    };
-                    self.children[idx].as_widget().draw(
-                        &tree.children[idx],
-                        renderer,
-                        theme,
-                        style,
-                        child_layout,
-                        cursor,
-                        viewport,
-                    );
+                        draw_one(idx, child_layout, renderer);
+                    }
+                    drawn = true;
                 }
             }
         }

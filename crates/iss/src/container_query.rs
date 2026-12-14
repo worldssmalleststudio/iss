@@ -12,9 +12,10 @@
 
 use iced::advanced::layout;
 
+use iss_core::values::ResolvedGridTemplate;
 use iss_core::{
-    AlignContent, AlignItems, FlexDirection, FlexWrap, GridAutoFlow, GridTemplate, GridTrack,
-    IssLength, IssStyle, JustifyContent, JustifyItems, SelectorEvalContext,
+    AlignContent, AlignItems, FlexDirection, FlexWrap, GridAutoFlow, GridTrack, IssLength,
+    IssStyle, JustifyContent, JustifyItems, SelectorEvalContext,
 };
 
 use crate::iss_box::IssBoxConfig;
@@ -94,7 +95,7 @@ impl ContainerQueryStack {
 
 /// Dynamic layout properties resolved on a `@container`- or `dark:`-responsive flex/grid parent
 /// and consumed once by its immediate child [`crate::IssFlex`] or [`crate::IssGrid`] during `layout()`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct DynamicLayoutOverride {
     pub(crate) flex_direction: Option<FlexDirection>,
     pub(crate) flex_wrap: Option<FlexWrap>,
@@ -108,8 +109,8 @@ pub(crate) struct DynamicLayoutOverride {
     pub(crate) align_content: Option<AlignContent>,
     pub(crate) align_items: Option<AlignItems>,
     pub(crate) justify_items: Option<JustifyItems>,
-    pub(crate) grid_template_columns: Option<GridTemplate>,
-    pub(crate) grid_template_rows: Option<GridTemplate>,
+    pub(crate) grid_template_columns: Option<ResolvedGridTemplate>,
+    pub(crate) grid_template_rows: Option<ResolvedGridTemplate>,
     pub(crate) grid_auto_flow: Option<GridAutoFlow>,
     pub(crate) grid_auto_columns: Option<GridTrack>,
     pub(crate) grid_auto_rows: Option<GridTrack>,
@@ -122,6 +123,7 @@ pub(crate) struct DynamicLayoutOverride {
 impl DynamicLayoutOverride {
     pub(crate) fn from_style(style: &IssStyle) -> Self {
         let sref = style.as_style_ref();
+        let computed = sref.compute_default();
         let flex_direction = sref.flex_direction();
         let resolved_rtl = sref.rtl_flipped();
         Self {
@@ -137,8 +139,14 @@ impl DynamicLayoutOverride {
             align_content: sref.align_content(),
             align_items: sref.align_items(),
             justify_items: sref.justify_items(),
-            grid_template_columns: sref.grid_template_columns(),
-            grid_template_rows: sref.grid_template_rows(),
+            grid_template_columns: match computed.layout.grid_template_columns {
+                ResolvedGridTemplate::None => None,
+                other => Some(other),
+            },
+            grid_template_rows: match computed.layout.grid_template_rows {
+                ResolvedGridTemplate::None => None,
+                other => Some(other),
+            },
             grid_auto_flow: sref.grid_auto_flow(),
             grid_auto_columns: sref.grid_auto_columns(),
             grid_auto_rows: sref.grid_auto_rows(),
@@ -223,7 +231,7 @@ impl PendingLayoutOverrideGuard {
     #[inline]
     pub(crate) fn enter(ov: DynamicLayoutOverride) -> Self {
         let prev = crate::frame_context::FrameContext::with(|ctx| {
-            ctx.pending_layout_override.replace(Some(ov))
+            ctx.pending_layout_override.borrow_mut().replace(ov)
         });
         Self { prev, active: true }
     }
@@ -241,8 +249,9 @@ impl Drop for PendingLayoutOverrideGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            crate::frame_context::FrameContext::with(|ctx| {
-                ctx.pending_layout_override.set(self.prev);
+            let prev = self.prev.take();
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
+                *ctx.pending_layout_override.borrow_mut() = prev;
             });
         }
     }
@@ -251,7 +260,7 @@ impl Drop for PendingLayoutOverrideGuard {
 /// Consumes any pending dynamic layout override passed by an enclosing selector box.
 #[inline]
 pub(crate) fn take_pending_layout_override() -> Option<DynamicLayoutOverride> {
-    crate::frame_context::FrameContext::with(|ctx| ctx.pending_layout_override.take())
+    crate::frame_context::FrameContext::with(|ctx| ctx.pending_layout_override.borrow_mut().take())
 }
 
 /// Computes the CSS content-box inline width of a `@container` box from its [`IssBoxConfig`] and

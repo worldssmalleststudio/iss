@@ -207,6 +207,7 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         font_size: style.font_size().unwrap_or(16.0),
         min_box_x: pl + pr + bl + br,
         min_box_y: pt + pb + bt + bb,
+        margin_auto_mask: style.margin_auto_mask(),
     }
 }
 
@@ -359,7 +360,24 @@ pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
         || style.scroll_snap_align().is_some()
         || style.scroll_snap_type().is_some()
         || style.scroll_behavior() == Some(iss_core::ScrollBehavior::Smooth)
-        || matches!(style.position(), Some(Position::Sticky | Position::Fixed))
+        || matches!(
+            style.position(),
+            Some(Position::Relative | Position::Absolute | Position::Sticky | Position::Fixed)
+        )
+        || {
+            let m = style.prop_mask();
+            m.contains(iss_core::schema::PropId::TextShadow)
+                || m.contains(iss_core::schema::PropId::TextDecorationLine)
+                || m.contains(iss_core::schema::PropId::TextDecorationColor)
+                || m.contains(iss_core::schema::PropId::TextDecorationStyle)
+                || m.contains(iss_core::schema::PropId::TextDecorationThickness)
+                || m.contains(iss_core::schema::PropId::TextUnderlineOffset)
+                || m.contains(iss_core::schema::PropId::TextDecorationSkipInk)
+                || m.contains(iss_core::schema::PropId::LineClamp)
+                || m.contains(iss_core::schema::PropId::LetterSpacing)
+                || m.contains(iss_core::schema::PropId::WordSpacing)
+                || m.contains(iss_core::schema::PropId::TextTransform)
+        }
 }
 
 /// Single unified helper wrapping scrollable box content in `Scrollable(Container(content).padding(u_pad))`
@@ -1025,6 +1043,7 @@ fn is_transparent_delegate_style(style: &StyleRef<'_>) -> bool {
 fn delegate_needs_tight_min_propagation(style: &StyleRef<'_>) -> bool {
     let (box_w, box_h, _) = resolve_box_lengths(style);
     matches!(box_w, Length::Shrink)
+        || matches!(box_h, Length::Fixed(_) | Length::Fill)
         || (matches!(box_h, Length::Shrink)
             && (style.justify_content().is_some() || style.align_items().is_some()))
 }
@@ -1321,15 +1340,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         Some(Position::Absolute) => (PosMode::Absolute, true, false),
         Some(Position::Fixed) => (PosMode::Fixed, true, false),
         Some(Position::Sticky) => (PosMode::Sticky, true, false),
-        Some(Position::Relative)
-            if style.pos_top().is_some()
-                || style.pos_right().is_some()
-                || style.pos_bottom().is_some()
-                || style.pos_left().is_some()
-                || style.z_index().is_some() =>
-        {
-            (PosMode::Relative, true, true)
-        }
+        Some(Position::Relative) => (PosMode::Relative, true, true),
         _ => (PosMode::None, false, false),
     };
     let (z_index, z_explicit) = match style.z_index() {
@@ -1369,6 +1380,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         FlexGridItemMeta {
             has_explicit_width: matches!(style.effective_width(), Some(l) if !matches!(l, IssLength::Auto)),
             has_explicit_height: matches!(style.effective_height(), Some(l) if !matches!(l, IssLength::Auto)),
+            margin_auto_mask: style.margin_auto_mask(),
             ..FlexGridItemMeta::default()
         }
     };
@@ -1467,6 +1479,10 @@ pub(crate) fn build_iss_box_config_and_inner(
                 style.flex_direction(),
                 Some(FlexDirection::Col | FlexDirection::ColReverse)
             )),
+        is_block_container: matches!(
+            style.display(),
+            Some(Display::Block | Display::InlineBlock | Display::Inline)
+        ),
         background: raw_bg,
         bg_is_current,
         bg_current_color_source: style
@@ -1534,6 +1550,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         user_select: style.user_select(),
         will_change: crate::interactivity::resolve_effective_will_change(style),
         forced_color_adjust: style.forced_color_adjust(),
+        inherited_typo: crate::frame_context::InheritedTypoFrame::from_style(style).map(Box::new),
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
             style.scoped_tokens_theme().map(std::sync::Arc::new),

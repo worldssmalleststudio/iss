@@ -954,7 +954,40 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let natural = renderer.measure_image(&self.handle).unwrap_or(Size::new(0, 0));
-        let intrinsic = Size::new(natural.width as f32, natural.height as f32);
+        let nat_w = natural.width as f32;
+        let nat_h = natural.height as f32;
+        let intrinsic = Size::new(nat_w, nat_h);
+        if nat_w > 0.0 && nat_h > 0.0 {
+            let nat_ratio = nat_w / nat_h;
+            let min = limits.min();
+            let max = limits.max();
+            let tight_w = max.width.is_finite() && (max.width - min.width).abs() < 1e-3 && max.width > 0.0;
+            let tight_h = max.height.is_finite() && (max.height - min.height).abs() < 1e-3 && max.height > 0.0;
+            let def_w = (!matches!(self.width, Length::Shrink) && max.width.is_finite()) || tight_w;
+            let def_h = (!matches!(self.height, Length::Shrink) && max.height.is_finite()) || tight_h;
+            if def_w && !def_h {
+                let rw = limits.resolve(self.width, Length::Shrink, intrinsic).width;
+                let rh = (rw / nat_ratio).clamp(min.height, max.height);
+                return layout::Node::new(Size::new(rw, rh));
+            }
+            if def_h && !def_w {
+                let rh = limits.resolve(Length::Shrink, self.height, intrinsic).height;
+                let rw = (rh * nat_ratio).clamp(min.width, max.width);
+                return layout::Node::new(Size::new(rw, rh));
+            }
+            if !def_w && !def_h {
+                let clamped_w = nat_w.clamp(min.width, max.width);
+                let clamped_h = nat_h.clamp(min.height, max.height);
+                if (clamped_w - nat_w).abs() > 0.5 && (clamped_h - nat_h).abs() <= 0.5 {
+                    let rh = (clamped_w / nat_ratio).clamp(min.height, max.height);
+                    return layout::Node::new(Size::new(clamped_w, rh));
+                }
+                if (clamped_h - nat_h).abs() > 0.5 && (clamped_w - nat_w).abs() <= 0.5 {
+                    let rw = (clamped_h * nat_ratio).clamp(min.width, max.width);
+                    return layout::Node::new(Size::new(rw, clamped_h));
+                }
+            }
+        }
         let resolved = limits.resolve(self.width, self.height, intrinsic);
         layout::Node::new(resolved)
     }

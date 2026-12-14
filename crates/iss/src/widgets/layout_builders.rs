@@ -385,13 +385,17 @@ where
     .with_space_main(space_y, space_y_rev)
     .with_divider(divider)
     .with_surface_visual_hash(delegate_surface_visual_hash(style));
+    // Vertical flex delegates with definite width and auto height must preserve parent tight
+    // `limits.min().height` (e.g. stretched inside a fixed-height `box_tw` or `row_tw`) instead
+    // of letting native `Container::layout` erase `min_height` via `limits.loose()`.
+    let need_tight_height_box = force_iss_box || (!outer_has_height && outer_has_width);
     wrap_in_styled_container_with_state(
         flex.into(),
         style,
         None,
         None,
         false,
-        force_iss_box,
+        need_tight_height_box,
         forced_state,
         true,
     )
@@ -678,10 +682,17 @@ where
         Length::Shrink
     };
 
+    let computed = style.compute_default();
     let grid = IssGrid::new(
         children_vec,
-        style.grid_template_columns(),
-        style.grid_template_rows(),
+        match computed.layout.grid_template_columns {
+            iss_core::values::ResolvedGridTemplate::None => None,
+            other => Some(other),
+        },
+        match computed.layout.grid_template_rows {
+            iss_core::values::ResolvedGridTemplate::None => None,
+            other => Some(other),
+        },
         style.grid_auto_flow().unwrap_or(GridAutoFlow::Row),
         style.grid_auto_columns().unwrap_or(GridTrack::Auto),
         style.grid_auto_rows().unwrap_or(GridTrack::Auto),
@@ -694,6 +705,7 @@ where
         inner_w,
         inner_h,
     )
+    .with_explicit_gaps(style.gap_x().is_some(), style.gap_y().is_some())
     .with_surface_visual_hash(delegate_surface_visual_hash(&style));
 
     wrap_in_styled_container_with_state(
@@ -872,6 +884,7 @@ where
         align_y: None,
         content_is_layout_delegate: true,
         is_explicit_row_flex: false,
+        is_block_container: false,
         background: None,
         bg_is_current: false,
         bg_current_color_source: None,
@@ -933,6 +946,7 @@ where
         user_select: style.user_select(),
         will_change: crate::interactivity::resolve_effective_will_change(&style),
         forced_color_adjust: style.forced_color_adjust(),
+        inherited_typo: crate::frame_context::InheritedTypoFrame::from_style(&style).map(Box::new),
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
             style.scoped_tokens_theme().map(std::sync::Arc::new),

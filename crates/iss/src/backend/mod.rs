@@ -255,11 +255,13 @@ pub(crate) trait CompositorBackend: sealed::Sealed {
     );
     fn pop_layer(&mut self, ctx: &FrameContext);
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_backdrop(
         &mut self,
         bounds: Rectangle,
         eff_radius: ResolvedCorners,
         filters: &FilterChain,
+        opacity: f32,
         flush_before_read: bool,
         parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
         ctx: &FrameContext,
@@ -329,12 +331,14 @@ pub(crate) fn replay_plan<B: CompositorBackend>(
                 bounds,
                 eff_radius,
                 filters,
+                opacity,
                 flush_before_read,
                 parent_rounded_clip,
             } => backend.draw_backdrop(
                 *bounds,
                 *eff_radius,
                 filters,
+                *opacity,
                 *flush_before_read,
                 *parent_rounded_clip,
                 ctx,
@@ -448,6 +452,25 @@ pub(crate) enum BackendHandle<'a> {
     Wgpu(WgpuTarget<'a>),
     #[cfg(feature = "tiny-skia")]
     Skia(SkiaTarget<'a>),
+}
+
+/// Returns `true` when `R` is a concrete Iced renderer (`wgpu`, `tiny-skia`, or dual fallback)
+/// that supports `fill_raw` through [`draw_raw_text`].
+#[inline]
+pub(crate) fn renderer_supports_raw_text<R: 'static>() -> bool {
+    #[cfg(feature = "wgpu")]
+    if TypeId::of::<R>() == TypeId::of::<iced_wgpu::Renderer>() {
+        return true;
+    }
+    #[cfg(feature = "tiny-skia")]
+    if TypeId::of::<R>() == TypeId::of::<iced_tiny_skia::Renderer>() {
+        return true;
+    }
+    #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+    if TypeId::of::<R>() == TypeId::of::<iced::Renderer>() {
+        return true;
+    }
+    false
 }
 
 /// THE SINGLE renderer `Any` downcast boundary in `crates/iss`.
@@ -859,6 +882,7 @@ fn replay_minimal_core_fallback<R, F>(
                 bounds: _,
                 eff_radius: _,
                 filters: _,
+                opacity: _,
                 flush_before_read: _,
                 parent_rounded_clip: _,
             } => {}

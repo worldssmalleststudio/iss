@@ -137,6 +137,7 @@ impl CompositorBackend for WgpuBackend<'_> {
         bounds: Rectangle,
         eff_radius: ResolvedCorners,
         filters: &FilterChain,
+        opacity: f32,
         flush_before_read: bool,
         parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
         _ctx: &FrameContext,
@@ -146,6 +147,7 @@ impl CompositorBackend for WgpuBackend<'_> {
             bounds,
             eff_radius,
             filters,
+            opacity,
             flush_before_read,
             parent_rounded_clip,
         );

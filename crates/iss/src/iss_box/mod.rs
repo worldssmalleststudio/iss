@@ -135,15 +135,7 @@ impl IssItemMeta {
             Some(iss_core::Position::Absolute) => (PosMode::Absolute, true, false),
             Some(iss_core::Position::Fixed) => (PosMode::Fixed, true, false),
             Some(iss_core::Position::Sticky) => (PosMode::Sticky, true, false),
-            Some(iss_core::Position::Relative)
-                if style.pos_top().is_some()
-                    || style.pos_right().is_some()
-                    || style.pos_bottom().is_some()
-                    || style.pos_left().is_some()
-                    || style.z_index().is_some() =>
-            {
-                (PosMode::Relative, true, true)
-            }
+            Some(iss_core::Position::Relative) => (PosMode::Relative, true, true),
             _ => (PosMode::None, false, false),
         };
         let (z_index, z_explicit) = match style.z_index() {
@@ -206,6 +198,7 @@ impl IssItemMeta {
                 font_size: style.font_size().unwrap_or(16.0),
                 min_box_x: pl + pr + bl + br,
                 min_box_y: pt + pb + bt + bb,
+                margin_auto_mask: style.margin_auto_mask(),
             }
         } else {
             FlexGridItemMeta {
@@ -217,6 +210,7 @@ impl IssItemMeta {
                     style.effective_height(),
                     Some(l) if !matches!(l, IssLength::Auto)
                 ),
+                margin_auto_mask: style.margin_auto_mask(),
                 ..FlexGridItemMeta::default()
             }
         };
@@ -1027,6 +1021,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) align_y: Option<alignment::Vertical>,
     pub(crate) content_is_layout_delegate: bool,
     pub(crate) is_explicit_row_flex: bool,
+    pub(crate) is_block_container: bool,
     pub(crate) background: Option<Color>,
     pub(crate) bg_is_current: bool,
     pub(crate) bg_current_color_source: Option<Box<IssStyle>>,
@@ -1105,6 +1100,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) user_select: Option<UserSelect>,
     pub(crate) will_change: Option<WillChange>,
     pub(crate) forced_color_adjust: Option<ForcedColorAdjust>,
+    pub(crate) inherited_typo: Option<Box<crate::frame_context::InheritedTypoFrame>>,
     pub(crate) extras: Option<Box<IssBoxExtras>>,
 
     // Unified child metadata for parent containers
@@ -1878,12 +1874,12 @@ pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
         if meta.has_mix_blend || (st.cond_flags & COND_MIX_BLEND) != 0 {
             return true;
         }
-        // An opaque box that either clips its own children (`overflow-hidden`) or only contains
-        // backdrop/blend descendants inside clipped subtrees completely occludes everything behind
-        // it, so it owns its own tight backdrop group instead of forcing an ancestor (e.g. a
-        // full-window root container) to rasterize the entire window offscreen.
+        // Per W3C Filter Effects Level 2 Section 2, `overflow: hidden` does NOT create a Backdrop
+        // Root: a `backdrop-filter: blur(...)` descendant samples `3 * sigma` pixels outside an
+        // enclosing opaque clipped box. Only point-wise `mix-blend-mode` (zero spatial radius) is
+        // completely occluded by an opaque clipped container.
         if meta.opaque_surface && (meta.is_clipped || !subtree_has_unclipped_backdrop(tree)) {
-            return false;
+            return subtree_needs_backdrop_filter(tree);
         }
         // Per CSS Filter Effects 2 & Compositing 1, `isolation: isolate` isolates `mix-blend-mode`
         // descendants, NOT `backdrop-filter` descendants (which still sample the enclosing backdrop).
@@ -1910,11 +1906,6 @@ pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
         if let Some(st) = downcast_box_tree_state(child) {
             if st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0 {
                 return true;
-            }
-            if st.meta.opaque_surface
-                && (st.meta.is_clipped || !subtree_has_unclipped_backdrop(child))
-            {
-                continue;
             }
         }
         if subtree_needs_backdrop_filter(child) {

@@ -18,8 +18,9 @@ use crate::selector_ctx::{
 };
 use iss_core::ChildPosition;
 use super::{
-    align_content_to_distribution, compute_distribution, effective_align_items,
-    justify_to_distribution, read_flex_child_meta, resolve_iss_length, FlexGridItemMeta,
+    align_content_to_distribution, compute_appendix_e_paint_order, compute_distribution,
+    effective_align_items, justify_to_distribution, read_flex_child_meta, resolve_iss_length,
+    FlexGridItemMeta,
 };
 
 /// Inline divider metadata (`divide-x-*` / `divide-y-*` + `divide-*-reverse`) rendered
@@ -176,6 +177,7 @@ pub(super) struct FlexPaintOrderState {
     pub(super) ordered_indices: Vec<usize>,
     pub(super) sr_only_indices: Vec<usize>,
     pub(super) is_identity_order: bool,
+    pub(super) needs_layered_paint: bool,
     pub(super) subtree_flags: crate::iss_box::SubtreeFlags,
     pub(super) divider_rects: Vec<Rectangle>,
     pub(super) divider_horizontal: bool,
@@ -279,29 +281,43 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let dyn_ov = crate::container_query::take_pending_layout_override();
-        let eff_dir = dyn_ov.and_then(|o| o.flex_direction).unwrap_or(self.direction);
-        let eff_wrap = dyn_ov.and_then(|o| o.flex_wrap).unwrap_or(self.wrap);
-        let eff_gap_x = dyn_ov.and_then(|o| o.gap_x).unwrap_or(self.gap_x);
-        let eff_gap_y = dyn_ov.and_then(|o| o.gap_y).unwrap_or(self.gap_y);
+        let delegate_insets = crate::frame_context::FrameContext::with(|fc| {
+            fc.delegate_insets.take().unwrap_or_default()
+        });
+        let eff_dir = dyn_ov
+            .as_ref()
+            .and_then(|o| o.flex_direction)
+            .unwrap_or(self.direction);
+        let eff_wrap = dyn_ov
+            .as_ref()
+            .and_then(|o| o.flex_wrap)
+            .unwrap_or(self.wrap);
+        let eff_gap_x = dyn_ov.as_ref().and_then(|o| o.gap_x).unwrap_or(self.gap_x);
+        let eff_gap_y = dyn_ov.as_ref().and_then(|o| o.gap_y).unwrap_or(self.gap_y);
         let eff_justify = dyn_ov
+            .as_ref()
             .and_then(|o| o.justify_content)
             .unwrap_or(self.justify_content);
         let eff_align_content = dyn_ov
+            .as_ref()
             .and_then(|o| o.align_content)
             .unwrap_or(self.align_content);
         let eff_align_items = dyn_ov
+            .as_ref()
             .and_then(|o| o.align_items)
             .unwrap_or(self.align_items);
-        let eff_rtl_flipped = dyn_ov.map_or(self.already_rtl_flipped, |o| o.rtl_flipped);
+        let eff_rtl_flipped = dyn_ov
+            .as_ref()
+            .map_or(self.already_rtl_flipped, |o| o.rtl_flipped);
 
         let is_row = matches!(eff_dir, FlexDirection::Row | FlexDirection::RowReverse);
         let tls_rtl = crate::selector_ctx::is_current_direction_rtl()
-            || dyn_ov.is_some_and(|o| o.resolved_rtl);
+            || dyn_ov.as_ref().is_some_and(|o| o.resolved_rtl);
         let row_rtl_flip = is_row && tls_rtl && !eff_rtl_flipped;
         let col_rtl_cross = !is_row && (tls_rtl || eff_rtl_flipped);
         let main_reverse =
             matches!(eff_dir, FlexDirection::RowReverse | FlexDirection::ColReverse) ^ row_rtl_flip;
-        let eff_space_main = if let Some(ov) = dyn_ov {
+        let eff_space_main = if let Some(ref ov) = dyn_ov {
             if is_row {
                 ov.space_x.unwrap_or(0.0).max(0.0)
             } else {
@@ -310,7 +326,7 @@ where
         } else {
             self.space_main
         };
-        let eff_space_reverse = if let Some(ov) = dyn_ov {
+        let eff_space_reverse = if let Some(ref ov) = dyn_ov {
             if is_row {
                 ov.space_x_reverse
             } else {
@@ -326,14 +342,35 @@ where
             || peer_snaps.is_some()
             || tree.children.iter().any(is_selector_tree);
 
+        let probe_mode =
+            crate::frame_context::FrameContext::with(|fc| fc.layout_probe_mode.get());
+        let (eff_w_spec, eff_h_spec) = match probe_mode {
+            crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: true }
+            | crate::frame_context::LayoutProbeMode::MinContentWidth => {
+                (Length::Shrink, self.height)
+            }
+            crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: false } => {
+                (self.width, Length::Shrink)
+            }
+            crate::frame_context::LayoutProbeMode::Normal => (self.width, self.height),
+        };
+        let _inner_probe_guard = match probe_mode {
+            crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: false } => Some(
+                crate::frame_context::LayoutProbeGuard::enter(
+                    crate::frame_context::LayoutProbeMode::Normal,
+                ),
+            ),
+            _ => None,
+        };
+
         let (min_main, max_main, min_cross, max_cross, main_len_spec, cross_len_spec) = if is_row {
             (
                 limits.min().width,
                 limits.max().width,
                 limits.min().height,
                 limits.max().height,
-                self.width,
-                self.height,
+                eff_w_spec,
+                eff_h_spec,
             )
         } else {
             (
@@ -341,8 +378,8 @@ where
                 limits.max().height,
                 limits.min().width,
                 limits.max().width,
-                self.height,
-                self.width,
+                eff_h_spec,
+                eff_w_spec,
             )
         };
 
@@ -354,23 +391,32 @@ where
             st.subtree_flags =
                 crate::iss_box::SubtreeFlags(crate::iss_box::SubtreeFlags::POPULATED);
             st.divider_rects.clear();
-            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
+            let resolved = limits.resolve(eff_w_spec, eff_h_spec, Size::ZERO);
             return layout::Node::new(resolved);
         }
 
         let gap_main = if is_row { eff_gap_x } else { eff_gap_y };
         let gap_cross = if is_row { eff_gap_y } else { eff_gap_x };
 
+        let scroll_cross_h =
+            crate::frame_context::FrameContext::with(|fc| fc.scroll_flex_cross_h.take());
         let tight_main = max_main.is_finite() && (max_main - min_main).abs() < 1e-3 && max_main > 0.0;
         let tight_cross =
             max_cross.is_finite() && (max_cross - min_cross).abs() < 1e-3 && max_cross > 0.0;
-        let definite_main = max_main.is_finite() && (!matches!(main_len_spec, Length::Shrink) || tight_main);
+        let orig_definite_main =
+            max_main.is_finite() && (!matches!(main_len_spec, Length::Shrink) || tight_main);
+        let scroll_shrunk_main = if !is_row && !orig_definite_main {
+            scroll_cross_h.filter(|&h| h.is_finite() && h > 0.0)
+        } else {
+            None
+        };
+        let definite_main = orig_definite_main || scroll_shrunk_main.is_some();
         let definite_cross =
             max_cross.is_finite() && (!matches!(cross_len_spec, Length::Shrink) || tight_cross);
         let avail_main = if max_main.is_finite() {
             max_main
         } else {
-            f32::INFINITY
+            scroll_shrunk_main.unwrap_or(f32::INFINITY)
         };
         let avail_cross = if max_cross.is_finite() {
             max_cross
@@ -403,6 +449,14 @@ where
         let sr_only_mask: Vec<bool> = (0..n)
             .map(|i| !hidden_mask[i] && crate::iss_box::is_sr_only_tree(&tree.children[i]))
             .collect();
+        let abs_mask: Vec<bool> = (0..n)
+            .map(|i| {
+                !hidden_mask[i]
+                    && !sr_only_mask[i]
+                    && crate::iss_box::read_iss_item_meta(&tree.children[i])
+                        .is_some_and(|m| m.is_absolute)
+            })
+            .collect();
         let metas: Vec<FlexGridItemMeta> = self
             .children
             .iter()
@@ -410,15 +464,38 @@ where
             .map(|(i, c)| read_flex_child_meta(c, &tree.children[i], is_row))
             .collect();
 
+        // In-flow flex items ordered stably by `order-*` (excludes hidden, sr-only, and
+        // out-of-flow `position: absolute | fixed` children per CSS Flexbox Section 4.1).
         let mut ordered: Vec<usize> = (0..n)
-            .filter(|&i| !hidden_mask[i] && !sr_only_mask[i])
+            .filter(|&i| !hidden_mask[i] && !sr_only_mask[i] && !abs_mask[i])
             .collect();
         ordered.sort_by_key(|&i| metas[i].order);
-        let is_identity_order =
-            ordered.len() == n && ordered.iter().enumerate().all(|(i, &idx)| i == idx);
+
+        // Canonical CSS 2.2 Appendix E paint order across all visible children (in-flow + abs).
+        let mut paint_candidates: Vec<usize> = Vec::with_capacity(n);
+        let mut in_flow_iter = ordered.iter().copied().peekable();
+        for i in 0..n {
+            if hidden_mask[i] || sr_only_mask[i] {
+                continue;
+            }
+            if abs_mask[i] {
+                paint_candidates.push(i);
+            } else if let Some(nxt) = in_flow_iter.next() {
+                paint_candidates.push(nxt);
+            }
+        }
+        paint_candidates.extend(in_flow_iter);
+        let paint_order = compute_appendix_e_paint_order(&paint_candidates, &tree.children, true);
+        let is_identity_order = paint_order.len() == n
+            && paint_order.iter().enumerate().all(|(pos, &idx)| pos == idx);
+        let needs_layered_paint = paint_order.iter().any(|&idx| {
+            crate::iss_box::read_iss_item_meta(&tree.children[idx])
+                .is_some_and(|m| m.has_position || m.z_explicit)
+        });
         {
             let st = tree.state.downcast_mut::<FlexPaintOrderState>();
             st.is_identity_order = is_identity_order;
+            st.needs_layered_paint = needs_layered_paint;
             st.sr_only_indices.clear();
             for (i, &is_sr) in sr_only_mask.iter().enumerate() {
                 if is_sr {
@@ -428,19 +505,47 @@ where
             if is_identity_order {
                 st.ordered_indices.clear();
             } else {
-                st.ordered_indices = ordered.clone();
+                st.ordered_indices = paint_order;
             }
         }
+
+        let u_pad = delegate_insets.user_pad;
+        let pad_h = u_pad.left + u_pad.right;
+        let pad_v = u_pad.top + u_pad.bottom;
 
         if ordered.is_empty() {
             tree.state
                 .downcast_mut::<FlexPaintOrderState>()
                 .divider_rects
                 .clear();
+            let resolved = limits.resolve(eff_w_spec, eff_h_spec, Size::ZERO);
+            let self_cb = Size::new(
+                (resolved.width + pad_h).max(0.0),
+                (resolved.height + pad_v).max(0.0),
+            );
+            let (abs_cb_size, abs_off) = if delegate_insets.host_is_abs_cb {
+                (self_cb, Point::new(-u_pad.left, -u_pad.top))
+            } else {
+                let anc_cb = crate::frame_context::FrameContext::with(|fc| {
+                    fc.layout_cb_stack.borrow().last().copied()
+                });
+                (anc_cb.unwrap_or(self_cb), Point::ORIGIN)
+            };
+            let abs_limits = layout::Limits::new(abs_cb_size, abs_cb_size);
             let sr_limits = layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0));
             let final_nodes = (0..n)
                 .map(|i| {
-                    if sr_only_mask[i] {
+                    if abs_mask[i] {
+                        let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(false);
+                        let _sel_guard = need_sel.then(|| {
+                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
+                            ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                        });
+                        self.children[i]
+                            .as_widget_mut()
+                            .layout(&mut tree.children[i], renderer, &abs_limits)
+                            .move_to(abs_off)
+                    } else if sr_only_mask[i] {
                         self.children[i].as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
@@ -455,7 +560,6 @@ where
             tree.state
                 .downcast_mut::<FlexPaintOrderState>()
                 .subtree_flags = flags;
-            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
             return layout::Node::with_children(resolved, final_nodes);
         }
 
@@ -464,7 +568,7 @@ where
         let is_rtl_row = is_row && (tls_rtl || eff_rtl_flipped);
         let last_visible_dom_idx = (0..n)
             .rev()
-            .find(|&i| !hidden_mask[i] && !sr_only_mask[i]);
+            .find(|&i| !hidden_mask[i] && !sr_only_mask[i] && !abs_mask[i]);
         let mut pre_extra = vec![0.0_f32; n];
         let mut post_extra = vec![0.0_f32; n];
         let mut pre_div = vec![0.0_f32; n];
@@ -487,7 +591,11 @@ where
             });
 
             for i in 0..n {
-                if !hidden_mask[i] && last_visible_dom_idx.is_some_and(|last| i != last) {
+                if !hidden_mask[i]
+                    && !sr_only_mask[i]
+                    && !abs_mask[i]
+                    && last_visible_dom_idx.is_some_and(|last| i != last)
+                {
                     if eff_space_main > 0.0 {
                         if space_is_pre {
                             pre_extra[i] += eff_space_main;
@@ -593,6 +701,7 @@ where
                         };
                         layout::Limits::new(Size::new(cross_min, 0.0), Size::new(avail_cross, ph))
                     };
+                    let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                     let _sel_guard = need_sel.then(|| {
                         let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                         ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
@@ -631,6 +740,7 @@ where
                     };
                     layout::Limits::new(Size::new(cross_min, 0.0), Size::new(avail_cross, ph))
                 };
+                let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                 let _sel_guard = need_sel.then(|| {
                     let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                     ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
@@ -727,6 +837,65 @@ where
             let line_gaps = gap_main * ((k - 1) as f32) + line_extra;
             let sum_hypo: f32 = line.iter().map(|&i| hypo_main[i]).sum();
             let growing = container_main - line_gaps - sum_hypo > 0.0;
+
+            // CSS Flexbox Level 1 Section 4.5 automatic minimum main size (`min-width: auto` /
+            // `min-height: auto`) evaluated lazily ONLY when a line actually shrinks.
+            if !growing && definite_main {
+                for &i in line {
+                    let m = metas[i];
+                    let min_m_opt = if is_row { m.min_width } else { m.min_height };
+                    let s = m.flex_shrink.unwrap_or(1.0);
+                    if min_m_opt.is_none() && s > 0.0 {
+                        let item_clipped = crate::iss_box::downcast_box_tree_state(
+                            crate::iss_box::unwrap_transparent_scopes(&tree.children[i]),
+                        )
+                        .is_some_and(|st| st.meta.is_clipped);
+                        if !item_clipped {
+                            let explicit_m = if is_row {
+                                m.has_explicit_width
+                                    || matches!(self.children[i].as_widget().size().width, Length::Fixed(_))
+                            } else {
+                                m.has_explicit_height
+                                    || matches!(self.children[i].as_widget().size().height, Length::Fixed(_))
+                            };
+                            let probe_lim = if is_row {
+                                layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, avail_cross))
+                            } else {
+                                layout::Limits::new(Size::ZERO, Size::new(avail_cross, f32::INFINITY))
+                            };
+                            let content_min = {
+                                let _flex_guard =
+                                    crate::frame_context::FlexItemLayoutGuard::enter(true);
+                                let _g = crate::frame_context::LayoutProbeGuard::enter(
+                                    crate::frame_context::LayoutProbeMode::FlexContentMinMain {
+                                        is_row,
+                                    },
+                                );
+                                let pn = self.children[i].as_widget_mut().layout(
+                                    &mut tree.children[i],
+                                    renderer,
+                                    &probe_lim,
+                                );
+                                if is_row {
+                                    pn.size().width
+                                } else {
+                                    pn.size().height
+                                }
+                            };
+                            let specified_m = if explicit_m {
+                                base_main[i]
+                            } else {
+                                f32::INFINITY
+                            };
+                            let auto_min = content_min.min(specified_m).min(item_max_main[i]);
+                            if auto_min > item_min_main[i] {
+                                item_min_main[i] = auto_min;
+                                hypo_main[i] = base_main[i].clamp(item_min_main[i], item_max_main[i]);
+                            }
+                        }
+                    }
+                }
+            }
 
             let mut frozen = vec![false; k];
             let mut target = vec![0.0_f32; k];
@@ -917,6 +1086,7 @@ where
                             Size::new(avail_cross, final_main[i] + slack),
                         )
                     };
+                    let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                     let _sel_guard = need_sel.then(|| {
                         let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                         ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
@@ -1055,8 +1225,33 @@ where
                 .sum::<f32>()
                 + gap_main * (k.saturating_sub(1) as f32);
             let free_main = (container_main - used_main).max(0.0);
-            let (lead_main, between_main) =
-                compute_distribution(free_main, k, justify_to_distribution(eff_justify));
+
+            // CSS Flexbox Level 1 Section 8.1: main-axis `margin: auto` absorbs line free space
+            // and takes precedence over `justify-content`.
+            let (main_start_bit, main_end_bit) = if is_row {
+                if main_reverse { (2u8, 8u8) } else { (8u8, 2u8) }
+            } else if main_reverse {
+                (4u8, 1u8)
+            } else {
+                (1u8, 4u8)
+            };
+            let main_auto_count: usize = line
+                .iter()
+                .map(|&i| {
+                    let am = metas[i].margin_auto_mask;
+                    usize::from((am & main_start_bit) != 0) + usize::from((am & main_end_bit) != 0)
+                })
+                .sum();
+            let auto_margin_slot = if main_auto_count > 0 && free_main > 0.0 {
+                free_main / (main_auto_count as f32)
+            } else {
+                0.0
+            };
+            let (lead_main, between_main) = if main_auto_count > 0 {
+                (0.0, 0.0)
+            } else {
+                compute_distribution(free_main, k, justify_to_distribution(eff_justify))
+            };
 
             // Precompute effective CSS line-box bottom when vertical-align items (e.g. `align-sub`)
             // extend below the nominal line cross size `lc`.
@@ -1097,7 +1292,18 @@ where
                 lc
             };
             for &i in line {
-                cur_main += pre_extra[i];
+                let am = metas[i].margin_auto_mask;
+                let auto_main_pre = if (am & main_start_bit) != 0 {
+                    auto_margin_slot
+                } else {
+                    0.0
+                };
+                let auto_main_post = if (am & main_end_bit) != 0 {
+                    auto_margin_slot
+                } else {
+                    0.0
+                };
+                cur_main += pre_extra[i] + auto_main_pre;
                 let m = metas[i];
                 let eff_align = effective_align_items(eff_align_items, m.align_self);
                 let explicit_cross = if is_row {
@@ -1107,6 +1313,10 @@ where
                     m.has_explicit_width
                         || matches!(self.children[i].as_widget().size().width, Length::Fixed(_))
                 };
+                let (cross_start_bit, cross_end_bit) = if is_row { (1u8, 4u8) } else { (8u8, 2u8) };
+                let auto_cross_start = (am & cross_start_bit) != 0;
+                let auto_cross_end = (am & cross_end_bit) != 0;
+                let has_auto_cross = auto_cross_start || auto_cross_end;
 
                 // Edge-consistent Blink-parity integer pixel snapping (`round(start)`,
                 // `round(end) - round(start)`) so adjacent flex siblings sum exactly to the
@@ -1120,7 +1330,11 @@ where
                     || shrunk_below_probe[i]
                     || matches!(
                         m.flex_basis,
-                        Some(IssLength::Percent(_) | IssLength::Fraction(_, _))
+                        Some(
+                            IssLength::Percent(_)
+                                | IssLength::Fraction(_, _)
+                                | IssLength::CalcLinear(_, _)
+                        )
                     );
                 let snap_start = raw_main_coord.round();
                 let snap_end = (raw_main_coord + final_main[i]).round();
@@ -1134,7 +1348,8 @@ where
                     final_main[i]
                 };
 
-                let needs_stretch = eff_align == AlignItems::Stretch && !explicit_cross;
+                let needs_stretch =
+                    eff_align == AlignItems::Stretch && !explicit_cross && !has_auto_cross;
                 let already_stretched = node_stretched_to[i]
                     .is_some_and(|s| (s - snap_lc).abs() < 1e-3)
                     || (item_cross[i] - snap_lc).abs() < 1e-3;
@@ -1163,6 +1378,7 @@ where
                             Size::new(lc.max(item_cross[i]), commit_main),
                         )
                     };
+                    let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                     let _sel_guard = need_sel.then(|| {
                         let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                         ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
@@ -1182,7 +1398,15 @@ where
                     node.size().width
                 };
 
-                let cross_off = if let (true, Some(va)) = (is_row, m.vertical_align) {
+                let cross_off = if has_auto_cross {
+                    let free_c = (snap_lc - actual_cross).max(0.0);
+                    match (auto_cross_start, auto_cross_end) {
+                        (true, true) => (free_c * 0.5).round(),
+                        (true, false) => free_c.round(),
+                        (false, true) => 0.0,
+                        (false, false) => 0.0,
+                    }
+                } else if let (true, Some(va)) = (is_row, m.vertical_align) {
                     let ref_fs = if m.font_size > 0.0 { m.font_size } else { 16.0 };
                     let base_y = if line_max_baseline > 0.0 {
                         line_max_baseline
@@ -1259,7 +1483,7 @@ where
                     placed_spans.push((main_coord, main_coord + commit_main));
                 }
                 placed[i] = Some(node.move_to(pt));
-                cur_main += final_main[i] + post_extra[i] + gap_main + between_main;
+                cur_main += final_main[i] + post_extra[i] + auto_main_post + gap_main + between_main;
             }
 
             if let Some(div) = self.divider {
@@ -1335,13 +1559,67 @@ where
             st.divider_horizontal = !is_row;
         }
 
+        let reported_main = if scroll_shrunk_main.is_some() {
+            let max_final_line: f32 = lines
+                .iter()
+                .map(|line| {
+                    let sum: f32 = line
+                        .iter()
+                        .map(|&i| final_main[i] + pre_extra[i] + post_extra[i])
+                        .sum();
+                    sum + gap_main * (line.len().saturating_sub(1) as f32)
+                })
+                .fold(0.0_f32, f32::max);
+            max_final_line.max(container_main)
+        } else {
+            container_main
+        };
+        let final_size = if is_row {
+            Size::new(reported_main, container_cross)
+        } else {
+            Size::new(container_cross, reported_main)
+        };
+        let resolve_w = if eff_w_spec.is_fill() && !limits.max().width.is_finite() {
+            Length::Shrink
+        } else {
+            eff_w_spec
+        };
+        let resolve_h = if eff_h_spec.is_fill() && !limits.max().height.is_finite() {
+            Length::Shrink
+        } else {
+            eff_h_spec
+        };
+        let resolved = limits.resolve(resolve_w, resolve_h, final_size);
+        let self_cb = Size::new(
+            (resolved.width + pad_h).max(0.0),
+            (resolved.height + pad_v).max(0.0),
+        );
+        let (abs_cb_size, abs_off) = if delegate_insets.host_is_abs_cb {
+            (self_cb, Point::new(-u_pad.left, -u_pad.top))
+        } else {
+            let anc_cb = crate::frame_context::FrameContext::with(|fc| {
+                fc.layout_cb_stack.borrow().last().copied()
+            });
+            (anc_cb.unwrap_or(self_cb), Point::ORIGIN)
+        };
+        let abs_limits = layout::Limits::new(abs_cb_size, abs_cb_size);
         let sr_limits = layout::Limits::new(Size::ZERO, Size::new(1.0, 1.0));
         let final_nodes: Vec<layout::Node> = placed
             .into_iter()
             .enumerate()
             .map(|(i, opt)| {
                 opt.unwrap_or_else(|| {
-                    if sr_only_mask[i] {
+                    if abs_mask[i] {
+                        let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(false);
+                        let _sel_guard = need_sel.then(|| {
+                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
+                            ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                        });
+                        self.children[i]
+                            .as_widget_mut()
+                            .layout(&mut tree.children[i], renderer, &abs_limits)
+                            .move_to(abs_off)
+                    } else if sr_only_mask[i] {
                         self.children[i].as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
@@ -1353,16 +1631,10 @@ where
                 })
             })
             .collect();
-        let final_size = if is_row {
-            Size::new(container_main, container_cross)
-        } else {
-            Size::new(container_cross, container_main)
-        };
         let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
         tree.state
             .downcast_mut::<FlexPaintOrderState>()
             .subtree_flags = flags;
-        let resolved = limits.resolve(self.width, self.height, final_size);
         layout::Node::with_children(resolved, final_nodes)
     }
 
@@ -1501,56 +1773,59 @@ where
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(is_selector_tree);
+        let draw_one = |idx: usize, child_layout: Layout<'_>, renderer: &mut Renderer| {
+            let _sel_guard = need_sel.then(|| {
+                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
+                ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+            });
+            let _r = if clip_active {
+                Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+            } else {
+                None
+            };
+            self.children[idx].as_widget().draw(
+                &tree.children[idx],
+                renderer,
+                theme,
+                style,
+                child_layout,
+                cursor,
+                viewport,
+            );
+        };
         if st.is_identity_order {
-            for (idx, ((child, child_tree), child_layout)) in self
-                .children
-                .iter()
-                .zip(&tree.children)
-                .zip(layout.children())
-                .enumerate()
-            {
-                let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
-                });
-                let _r = if clip_active {
-                    Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+            let mut drawn = false;
+            for (idx, child_layout) in layout.children().enumerate() {
+                if idx >= self.children.len() {
+                    break;
+                }
+                if st.needs_layered_paint && drawn {
+                    #[cfg(feature = "wgpu")]
+                    let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                    #[cfg(feature = "tiny-skia")]
+                    let _sbclip = crate::effects::SkiaBackdropClipGuard::push(*viewport);
+                    renderer.with_layer(*viewport, |r| draw_one(idx, child_layout, r));
                 } else {
-                    None
-                };
-                child.as_widget().draw(
-                    child_tree,
-                    renderer,
-                    theme,
-                    style,
-                    child_layout,
-                    cursor,
-                    viewport,
-                );
+                    draw_one(idx, child_layout, renderer);
+                }
+                drawn = true;
             }
         } else {
             let layout_len = layout.children().len();
+            let mut drawn = false;
             for &idx in &st.ordered_indices {
                 if idx < self.children.len() && idx < layout_len {
                     let child_layout = layout.child(idx);
-                    let _sel_guard = need_sel.then(|| {
-                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                        ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
-                    });
-                    let _r = if clip_active {
-                        Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+                    if st.needs_layered_paint && drawn {
+                        #[cfg(feature = "wgpu")]
+                        let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+                        #[cfg(feature = "tiny-skia")]
+                        let _sbclip = crate::effects::SkiaBackdropClipGuard::push(*viewport);
+                        renderer.with_layer(*viewport, |r| draw_one(idx, child_layout, r));
                     } else {
-                        None
-                    };
-                    self.children[idx].as_widget().draw(
-                        &tree.children[idx],
-                        renderer,
-                        theme,
-                        style,
-                        child_layout,
-                        cursor,
-                        viewport,
-                    );
+                        draw_one(idx, child_layout, renderer);
+                    }
+                    drawn = true;
                 }
             }
         }

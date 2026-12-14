@@ -604,19 +604,8 @@ impl<'a, Message, Theme, Renderer> IssStack<'a, Message, Theme, Renderer> {
     }
 
     fn z_sorted_indices(&self, tree: &Tree) -> Vec<usize> {
-        let mut order: Vec<(i16, usize)> = self
-            .children
-            .iter()
-            .enumerate()
-            .map(|(i, _)| {
-                let z = Self::child_pos_info(&tree.children[i])
-                    .map(|st| st.z_index)
-                    .unwrap_or(0);
-                (z, i)
-            })
-            .collect();
-        order.sort_by_key(|&(z, idx)| (z, idx));
-        order.into_iter().map(|(_, idx)| idx).collect()
+        let indices: Vec<usize> = (0..self.children.len()).collect();
+        crate::flex_grid::compute_appendix_e_paint_order(&indices, &tree.children, false)
     }
 }
 
@@ -655,6 +644,7 @@ where
     fn size(&self) -> Size<Length> { Size::new(self.width, self.height) }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let _reset_flex_item = crate::frame_context::FlexItemLayoutGuard::enter(false);
         let pad_h = self.base_padding.left + self.base_padding.right;
         let pad_v = self.base_padding.top + self.base_padding.bottom;
         let base_limits = limits.loose().shrink(Size::new(pad_h, pad_v));
@@ -693,11 +683,17 @@ where
             }
         }
 
-        let stack_size = limits.resolve(
-            self.width,
-            self.height,
-            Size::new(intrinsic_w, intrinsic_h),
-        );
+        let rw = if self.width.is_fill() && !limits.max().width.is_finite() {
+            Length::Shrink
+        } else {
+            self.width
+        };
+        let rh = if self.height.is_fill() && !limits.max().height.is_finite() {
+            Length::Shrink
+        } else {
+            self.height
+        };
+        let stack_size = limits.resolve(rw, rh, Size::new(intrinsic_w, intrinsic_h));
 
         let overlay_limits = layout::Limits::new(stack_size, stack_size);
         for (i, child) in self.children.iter_mut().enumerate() {
@@ -849,19 +845,29 @@ where
         if let Some(outer_z) = current_z_pass() {
             if !self.isolated {
                 let mut drawn = false;
-                for i in 0..self.children.len() {
-                    let pos = Self::child_pos_info(&tree.children[i]);
-                    if outer_z == 0 {
-                        match pos {
-                            Some(st) if st.z_explicit => {
+                if outer_z == 0 {
+                    // CSS 2.2 Appendix E: within layer 0, static children paint before positioned
+                    // (`z-index: auto` or explicit `z-index: 0`) children.
+                    for i in 0..self.children.len() {
+                        if Self::child_pos_info(&tree.children[i]).is_none() {
+                            draw_sibling(i, &mut drawn, renderer);
+                        }
+                    }
+                    for i in 0..self.children.len() {
+                        if let Some(st) = Self::child_pos_info(&tree.children[i]) {
+                            if st.z_explicit {
                                 if st.z_index == 0 {
                                     let _guard = ZPassGuard::set(None);
                                     draw_sibling(i, &mut drawn, renderer);
                                 }
+                            } else {
+                                draw_sibling(i, &mut drawn, renderer);
                             }
-                            _ => draw_sibling(i, &mut drawn, renderer),
                         }
-                    } else {
+                    }
+                } else {
+                    for i in 0..self.children.len() {
+                        let pos = Self::child_pos_info(&tree.children[i]);
                         match pos {
                             Some(st) if st.z_explicit => {
                                 if st.z_index == outer_z {
@@ -896,15 +902,20 @@ where
             let _pass = ZPassGuard::set(Some(0));
             let mut drawn = false;
             for i in 0..self.children.len() {
-                let pos = Self::child_pos_info(&tree.children[i]);
-                match pos {
-                    Some(st) if st.z_explicit => {
+                if Self::child_pos_info(&tree.children[i]).is_none() {
+                    draw_sibling(i, &mut drawn, renderer);
+                }
+            }
+            for i in 0..self.children.len() {
+                if let Some(st) = Self::child_pos_info(&tree.children[i]) {
+                    if st.z_explicit {
                         if st.z_index == 0 {
                             let _local = ZPassGuard::set(None);
                             draw_sibling(i, &mut drawn, renderer);
                         }
+                    } else {
+                        draw_sibling(i, &mut drawn, renderer);
                     }
-                    _ => draw_sibling(i, &mut drawn, renderer),
                 }
             }
             return;
@@ -922,19 +933,27 @@ where
             let draw_layer = |renderer: &mut Renderer| {
                 let _pass = ZPassGuard::set(Some(layer_z));
                 let mut drawn = false;
-                for i in 0..self.children.len() {
-                    let pos = Self::child_pos_info(&tree.children[i]);
-                    if layer_z == 0 {
-                        match pos {
-                            Some(st) if st.z_explicit => {
+                if layer_z == 0 {
+                    for i in 0..self.children.len() {
+                        if Self::child_pos_info(&tree.children[i]).is_none() {
+                            draw_sibling(i, &mut drawn, renderer);
+                        }
+                    }
+                    for i in 0..self.children.len() {
+                        if let Some(st) = Self::child_pos_info(&tree.children[i]) {
+                            if st.z_explicit {
                                 if st.z_index == 0 {
                                     let _local = ZPassGuard::set(None);
                                     draw_sibling(i, &mut drawn, renderer);
                                 }
+                            } else {
+                                draw_sibling(i, &mut drawn, renderer);
                             }
-                            _ => draw_sibling(i, &mut drawn, renderer),
                         }
-                    } else {
+                    }
+                } else {
+                    for i in 0..self.children.len() {
+                        let pos = Self::child_pos_info(&tree.children[i]);
                         match pos {
                             Some(st) if st.z_explicit => {
                                 if st.z_index == layer_z {

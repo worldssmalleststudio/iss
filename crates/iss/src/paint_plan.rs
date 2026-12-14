@@ -165,6 +165,7 @@ pub(crate) enum PaintOp {
         bounds: Rectangle,
         eff_radius: ResolvedCorners,
         filters: FilterChain,
+        opacity: f32,
         flush_before_read: bool,
         parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
     },
@@ -252,11 +253,13 @@ impl PaintPlanBuilder {
     }
 
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_backdrop(
         &mut self,
         bounds: Rectangle,
         eff_radius: ResolvedCorners,
         filters: FilterChain,
+        opacity: f32,
         flush_before_read: bool,
         parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
     ) {
@@ -264,6 +267,7 @@ impl PaintPlanBuilder {
             bounds,
             eff_radius,
             filters,
+            opacity,
             flush_before_read,
             parent_rounded_clip,
         });

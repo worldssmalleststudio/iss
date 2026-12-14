@@ -1476,8 +1476,8 @@ where
                 } else {
                     ContainerQueryGuard::none()
                 };
-                let lov = match cached.layout_override {
-                    Some(ov) => PendingLayoutOverrideGuard::enter(ov),
+                let lov = match &cached.layout_override {
+                    Some(ov) => PendingLayoutOverrideGuard::enter(ov.clone()),
                     None => PendingLayoutOverrideGuard::none(),
                 };
                 (Some(anc), StaticForwardGuard::none(), cq, lov)
@@ -2756,10 +2756,17 @@ where
         Length::Shrink
     };
 
+    let computed = style.compute_default();
     let grid = IssGrid::new(
         children_vec,
-        style.grid_template_columns(),
-        style.grid_template_rows(),
+        match computed.layout.grid_template_columns {
+            iss_core::values::ResolvedGridTemplate::None => None,
+            other => Some(other),
+        },
+        match computed.layout.grid_template_rows {
+            iss_core::values::ResolvedGridTemplate::None => None,
+            other => Some(other),
+        },
         style.grid_auto_flow().unwrap_or(GridAutoFlow::Row),
         style.grid_auto_columns().unwrap_or(GridTrack::Auto),
         style.grid_auto_rows().unwrap_or(GridTrack::Auto),
@@ -2771,7 +2778,8 @@ where
         style.align_items().unwrap_or(AlignItems::Stretch),
         inner_w,
         inner_h,
-    );
+    )
+    .with_explicit_gaps(style.gap_x().is_some(), style.gap_y().is_some());
     wrap_in_surface(grid.into(), &style, None, None, state, true)
 }
 

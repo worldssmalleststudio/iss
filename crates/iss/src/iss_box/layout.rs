@@ -16,6 +16,23 @@ use crate::pseudo::{build_pseudo_box, resolve_offset_px};
 
 use super::{InflowPseudos, IssBox, IssBoxConfig};
 
+#[inline]
+fn resolve_finite(limits: layout::Limits, w: Length, h: Length, intrinsic: Size) -> Size {
+    // CSS Sizing Level 3: percentage `100%` (`Length::Fill`) against an indefinite (`INFINITY`)
+    // parent size computes to `auto` (`Length::Shrink` / intrinsic size), never `f32::INFINITY`.
+    let rw = if w.is_fill() && !limits.max().width.is_finite() {
+        Length::Shrink
+    } else {
+        w
+    };
+    let rh = if h.is_fill() && !limits.max().height.is_finite() {
+        Length::Shrink
+    } else {
+        h
+    };
+    limits.resolve(rw, rh, intrinsic)
+}
+
 impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -405,6 +422,105 @@ where
         inflow: Option<&InflowPseudos>,
         user_resized: Option<Size>,
     ) -> layout::Node {
+        // Step 0: CSS intrinsic-sizing probes (`min-content` / Flexbox §4.5 content-based min-main).
+        let probe_mode =
+            crate::frame_context::FrameContext::with(|fc| fc.layout_probe_mode.get());
+        if probe_mode != crate::frame_context::LayoutProbeMode::Normal && !cfg.is_contents {
+            let pad_h =
+                cfg.border_pad.left + cfg.border_pad.right + cfg.user_pad.left + cfg.user_pad.right;
+            let pad_v =
+                cfg.border_pad.top + cfg.border_pad.bottom + cfg.user_pad.top + cfg.user_pad.bottom;
+            match probe_mode {
+                crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: false } => {
+                    // For layout delegates (`row_tw` / `col_tw` / `grid_tw`), forward
+                    // `FlexContentMinMain` into the delegate so it resolves its own `Length::Fill`
+                    // height as `Length::Shrink` instead of `f32::INFINITY`.
+                    let _g = (!cfg.content_is_layout_delegate).then(|| {
+                        crate::frame_context::LayoutProbeGuard::enter(
+                            crate::frame_context::LayoutProbeMode::Normal,
+                        )
+                    });
+                    let w_avail = Self::resolve_axis(
+                        cfg.style_width,
+                        box_limits.max().width,
+                        cfg.content_extra.width,
+                    )
+                    .unwrap_or(box_limits.max().width);
+                    let inner_w = if w_avail.is_finite() {
+                        (w_avail - pad_h).max(0.0)
+                    } else {
+                        f32::INFINITY
+                    };
+                    let inner_lim =
+                        layout::Limits::new(Size::ZERO, Size::new(inner_w, f32::INFINITY));
+                    let cn = content
+                        .as_widget_mut()
+                        .layout(&mut child_trees[0], renderer, &inner_lim);
+                    let sz = cn.size();
+                    let out_w = if w_avail.is_finite() {
+                        w_avail
+                    } else {
+                        sz.width + pad_h
+                    };
+                    return layout::Node::new(Size::new(out_w, sz.height + pad_v));
+                }
+                crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: true } => {
+                    let _g = crate::frame_context::LayoutProbeGuard::enter(
+                        crate::frame_context::LayoutProbeMode::MinContentWidth,
+                    );
+                    let h_avail = Self::resolve_axis(
+                        cfg.style_height,
+                        box_limits.max().height,
+                        cfg.content_extra.height,
+                    )
+                    .unwrap_or(box_limits.max().height);
+                    let inner_h = if h_avail.is_finite() {
+                        (h_avail - pad_v).max(0.0)
+                    } else {
+                        f32::INFINITY
+                    };
+                    let inner_lim =
+                        layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, inner_h));
+                    let cn = content
+                        .as_widget_mut()
+                        .layout(&mut child_trees[0], renderer, &inner_lim);
+                    let sz = cn.size();
+                    return layout::Node::new(Size::new(sz.width + pad_h, sz.height + pad_v));
+                }
+                crate::frame_context::LayoutProbeMode::MinContentWidth => {
+                    if let Some(IssLength::Px(px)) = cfg.style_width {
+                        let w = (px + cfg.content_extra.width).max(0.0);
+                        let h = Self::resolve_axis(
+                            cfg.style_height,
+                            box_limits.max().height,
+                            cfg.content_extra.height,
+                        )
+                        .unwrap_or(pad_v);
+                        return layout::Node::new(Size::new(w, h));
+                    }
+                    let h_avail = Self::resolve_axis(
+                        cfg.style_height,
+                        box_limits.max().height,
+                        cfg.content_extra.height,
+                    )
+                    .unwrap_or(box_limits.max().height);
+                    let inner_h = if h_avail.is_finite() {
+                        (h_avail - pad_v).max(0.0)
+                    } else {
+                        f32::INFINITY
+                    };
+                    let inner_lim =
+                        layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, inner_h));
+                    let cn = content
+                        .as_widget_mut()
+                        .layout(&mut child_trees[0], renderer, &inner_lim);
+                    let sz = cn.size();
+                    return layout::Node::new(Size::new(sz.width + pad_h, sz.height + pad_v));
+                }
+                crate::frame_context::LayoutProbeMode::Normal => {}
+            }
+        }
+
         // Step A: Interactive user `resize` override (clamped to min/max constraints),
         // aspect ratio, or fractional/min/max sizing constraints.
         let resize_mode = cfg.resize.filter(|&r| r != Resize::None);
@@ -436,70 +552,103 @@ where
             layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h))
         } else if let Some(ratio) = cfg.aspect_ratio {
             let parent_max = box_limits.max();
+            let ex_w = cfg.content_extra.width;
+            let ex_h = cfg.content_extra.height;
             let mut min_w = box_limits.min().width;
             let mut max_w = parent_max.width;
             let mut min_h = box_limits.min().height;
             let mut max_h = parent_max.height;
 
-            if let Some(mw) =
-                Self::resolve_axis(cfg.max_width_len, parent_max.width, cfg.content_extra.width)
-            {
-                max_w = max_w.min(mw.max(0.0));
+            let explicit_max_w =
+                Self::resolve_axis(cfg.max_width_len, parent_max.width, ex_w).map(|v| v.max(0.0));
+            let explicit_min_w =
+                Self::resolve_axis(cfg.min_width, parent_max.width, ex_w).map(|v| v.max(0.0));
+            let explicit_max_h =
+                Self::resolve_axis(cfg.max_height_len, parent_max.height, ex_h).map(|v| v.max(0.0));
+            let explicit_min_h =
+                Self::resolve_axis(cfg.min_height, parent_max.height, ex_h).map(|v| v.max(0.0));
+
+            if let Some(mw) = explicit_max_w {
+                max_w = max_w.min(mw);
                 min_w = min_w.min(max_w);
             }
-            if let Some(mw) =
-                Self::resolve_axis(cfg.min_width, parent_max.width, cfg.content_extra.width)
-            {
+            if let Some(mw) = explicit_min_w {
                 // CSS Sizing Level 3: `min-width` wins over `max-width` within parent bounds.
-                min_w = min_w.max(mw.max(0.0)).min(parent_max.width);
+                min_w = min_w.max(mw).min(parent_max.width);
                 max_w = max_w.max(min_w);
             }
-            if let Some(mh) = Self::resolve_axis(
-                cfg.max_height_len,
-                parent_max.height,
-                cfg.content_extra.height,
-            ) {
-                max_h = max_h.min(mh.max(0.0));
+            if let Some(mh) = explicit_max_h {
+                max_h = max_h.min(mh);
                 min_h = min_h.min(max_h);
             }
-            if let Some(mh) =
-                Self::resolve_axis(cfg.min_height, parent_max.height, cfg.content_extra.height)
-            {
+            if let Some(mh) = explicit_min_h {
                 // CSS Sizing Level 3: `min-height` wins over `max-height` within parent bounds.
-                min_h = min_h.max(mh.max(0.0)).min(parent_max.height);
+                min_h = min_h.max(mh).min(parent_max.height);
                 max_h = max_h.max(min_h);
             }
 
             let tight_w = max_w.is_finite() && (max_w - min_w).abs() < 1e-3 && max_w > 0.0;
             let tight_h = max_h.is_finite() && (max_h - min_h).abs() < 1e-3 && max_h > 0.0;
 
-            let definite_w =
-                Self::resolve_axis(cfg.style_width, parent_max.width, cfg.content_extra.width)
-                    .or_else(|| {
-                        if ((cfg.flex_grow && cfg.style_height.is_none())
-                            || cfg.abs_stretch_x
-                            || tight_w)
-                            && max_w.is_finite()
-                        {
-                            Some(max_w)
-                        } else {
-                            None
-                        }
-                    });
+            let definite_w = Self::resolve_axis(cfg.style_width, parent_max.width, ex_w).or_else(
+                || {
+                    if ((cfg.flex_grow && cfg.style_height.is_none())
+                        || cfg.abs_stretch_x
+                        || tight_w)
+                        && max_w.is_finite()
+                    {
+                        Some(max_w)
+                    } else {
+                        None
+                    }
+                },
+            );
 
-            let definite_h =
-                Self::resolve_axis(cfg.style_height, parent_max.height, cfg.content_extra.height)
-                    .or_else(|| {
-                        if ((cfg.flex_grow && cfg.style_width.is_some())
-                            || cfg.abs_stretch_y
-                            || tight_h)
-                            && max_h.is_finite()
-                        {
-                            Some(max_h)
-                        } else {
-                            None
-                        }
-                    });
+            let definite_h = Self::resolve_axis(cfg.style_height, parent_max.height, ex_h).or_else(
+                || {
+                    if ((cfg.flex_grow && cfg.style_width.is_some())
+                        || cfg.abs_stretch_y
+                        || tight_h)
+                        && max_h.is_finite()
+                    {
+                        Some(max_h)
+                    } else {
+                        None
+                    }
+                },
+            );
+
+            // CSS Box Sizing Level 4 Section 5.2: transfer definite min/max constraints through
+            // `aspect-ratio` onto the opposite axis when that axis is auto-sized.
+            if definite_w.is_none() {
+                if let Some(emh) = explicit_max_h {
+                    let t_max_w = (emh - ex_h).max(0.0) * ratio + ex_w;
+                    max_w = max_w.min(t_max_w);
+                    min_w = min_w.min(max_w);
+                }
+                if let Some(emh) = explicit_min_h {
+                    let t_min_w = (emh - ex_h).max(0.0) * ratio + ex_w;
+                    min_w = min_w.max(t_min_w.min(max_w));
+                }
+            }
+            if definite_h.is_none() {
+                if let Some(emw) = explicit_max_w {
+                    let t_max_h = (emw - ex_w).max(0.0) / ratio + ex_h;
+                    max_h = max_h.min(t_max_h);
+                    min_h = min_h.min(max_h);
+                }
+                if let Some(emw) = explicit_min_w {
+                    let t_min_h = (emw - ex_w).max(0.0) / ratio + ex_h;
+                    min_h = min_h.max(t_min_h.min(max_h));
+                }
+            }
+
+            let child_fills_h = content.as_widget().size().height.is_fill();
+            let allow_auto_min_h = !cfg.is_clipped
+                && !cfg.is_scrollable
+                && cfg.style_height.is_none()
+                && !tight_h
+                && !child_fills_h;
 
             match (definite_w, definite_h) {
                 (Some(w), Some(h)) => {
@@ -509,12 +658,18 @@ where
                 }
                 (Some(w), None) => {
                     let rw = w.clamp(min_w, max_w);
-                    let rh = (rw / ratio).clamp(min_h, max_h);
-                    layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                    let content_h = (rw - ex_w).max(0.0) / ratio;
+                    let rh = (content_h + ex_h).clamp(min_h, max_h);
+                    if allow_auto_min_h {
+                        layout::Limits::new(Size::new(rw, rh), Size::new(rw, max_h.max(rh)))
+                    } else {
+                        layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                    }
                 }
                 (None, Some(h)) => {
                     let rh = h.clamp(min_h, max_h);
-                    let rw = (rh * ratio).clamp(min_w, max_w);
+                    let content_w = (rh - ex_h).max(0.0) * ratio;
+                    let rw = (content_w + ex_w).clamp(min_w, max_w);
                     layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
                 }
                 (None, None) => {
@@ -532,11 +687,13 @@ where
                     let psize = probe.size();
                     if psize.width > 0.0 {
                         let rw = psize.width.clamp(min_w, max_w);
-                        let rh = (rw / ratio).max(psize.height).clamp(min_h, max_h);
+                        let content_h = (rw - ex_w).max(0.0) / ratio;
+                        let rh = (content_h + ex_h).max(psize.height).clamp(min_h, max_h);
                         layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
                     } else if psize.height > 0.0 {
                         let rh = psize.height.clamp(min_h, max_h);
-                        let rw = (rh * ratio).clamp(min_w, max_w);
+                        let content_w = (rh - ex_h).max(0.0) * ratio;
+                        let rw = (content_w + ex_w).clamp(min_w, max_w);
                         layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
                     } else {
                         probe_limits
@@ -631,12 +788,40 @@ where
         let b_pad = cfg.border_pad;
         let u_pad = cfg.user_pad;
 
+        // Reset `in_flex_item_layout` before descending into inner content so CSS Flexbox §8.1
+        // auto-margin delegation applies only to direct flex items, never to nested boxes/stacks.
+        let _reset_flex_item_guard = crate::frame_context::FlexItemLayoutGuard::enter(false);
+
+        // Pass host box insets to immediate layout delegates (`IssFlex` / `IssGrid`) so
+        // out-of-flow `position: absolute` children position against the padding box and
+        // `grid-cols-subgrid` / `grid-rows-subgrid` trims start/end tracks by host border+padding.
+        let _delegate_insets_guard = cfg.content_is_layout_delegate.then(|| {
+            crate::frame_context::DelegateInsetsGuard::enter(
+                crate::frame_context::DelegateInsets {
+                    user_pad: u_pad,
+                    border_pad: b_pad,
+                    host_is_abs_cb: cfg.meta.is_abs_cb,
+                },
+            )
+        });
+
         // Explicitly guarded scrollable path: `user_pad` is ONLY delegated to the inner
         // `Scrollable(Container(inner).padding(u_pad))` when `has_wrapped_scrollable` is true!
         if cfg.is_scrollable && has_wrapped_scrollable {
             let pad_h = b_pad.left + b_pad.right;
             let pad_v = b_pad.top + b_pad.bottom;
             let inner_limits = limits.shrink(Size::new(pad_h, pad_v));
+            let _scroll_flex_guard = if !cfg.is_block_container
+                && !cfg.content_is_layout_delegate
+                && cfg.align_y.is_none()
+                && inner_limits.max().height.is_finite()
+                && !matches!(cfg.height, Length::Shrink)
+            {
+                let cross_h = (inner_limits.max().height - u_pad.top - u_pad.bottom).max(0.0);
+                Some(crate::frame_context::ScrollFlexCrossGuard::enter(Some(cross_h)))
+            } else {
+                None
+            };
             if let Some(inf) = inflow.filter(|p| !p.is_empty()) {
                 let (gsize, nodes) = Self::layout_inflow_group_parts(
                     content,
@@ -648,7 +833,7 @@ where
                 );
                 let placed = Self::shift_nodes(nodes, b_pad.left, b_pad.top);
                 let intrinsic = Size::new(gsize.width + pad_h, gsize.height + pad_v);
-                let size = limits.resolve(cfg.width, cfg.height, intrinsic);
+                let size = resolve_finite(limits, cfg.width, cfg.height, intrinsic);
                 return layout::Node::with_children(size, placed);
             }
             let content_node = content
@@ -659,7 +844,7 @@ where
                 content_node.size().width + pad_h,
                 content_node.size().height + pad_v,
             );
-            let size = limits.resolve(cfg.width, cfg.height, intrinsic);
+            let size = resolve_finite(limits, cfg.width, cfg.height, intrinsic);
             return layout::Node::with_children(size, vec![content_node]);
         }
 
@@ -715,6 +900,31 @@ where
             let delegate_tight_h = cfg.content_is_layout_delegate && tight_clip_h;
 
             let hint = content.as_widget().size_hint();
+            let child_box_meta = super::downcast_box_tree_state(
+                super::unwrap_transparent_scopes(&child_trees[0]),
+            )
+            .map(|st| st.meta);
+            let child_has_explicit_h = matches!(hint.height, Length::Fixed(_))
+                || child_box_meta.is_some_and(|m| m.flex_grid.has_explicit_height);
+            let child_can_flex_shrink = child_box_meta
+                .and_then(|m| m.flex_grid.flex_shrink)
+                .unwrap_or(1.0)
+                > 0.0;
+            let definite_clip_h =
+                clip_max_h.is_finite() && (!matches!(cfg.height, Length::Shrink) || tight_clip_h);
+            // Default `box_tw` (`!is_block_container`) is a CSS single-child row flex container:
+            // with default `align-items: stretch` (`align_y.is_none()`), an auto-height flex item
+            // (including bare `IssFlex`/`IssGrid` with fixed width) stretches vertically to the
+            // container's definite inner content height.
+            let flex_stretch_child_h = !cfg.is_block_container
+                && !cfg.content_is_layout_delegate
+                && cfg.align_y.is_none()
+                && definite_clip_h
+                && !child_has_explicit_h
+                && !hint.height.is_fill()
+                && (child_box_meta.is_some()
+                    || matches!(hint.width, Length::Fixed(_) | Length::Fill));
+
             let inner_w = if hint.width.is_fill()
                 || cfg.align_x.is_some()
                 || stretch_block_w
@@ -724,7 +934,11 @@ where
             } else {
                 Length::Shrink
             };
-            let inner_h = if hint.height.is_fill() || cfg.align_y.is_some() || delegate_tight_h {
+            let inner_h = if hint.height.is_fill()
+                || cfg.align_y.is_some()
+                || delegate_tight_h
+                || flex_stretch_child_h
+            {
                 Length::Fill
             } else {
                 Length::Shrink
@@ -735,7 +949,7 @@ where
             } else {
                 clip_limits.max().width
             };
-            let c_max_h = if cfg.clip_y && !inner_h.is_fill() {
+            let c_max_h = if (cfg.clip_y || child_has_explicit_h) && !inner_h.is_fill() {
                 f32::INFINITY
             } else {
                 clip_limits.max().height
@@ -745,7 +959,7 @@ where
             } else {
                 clip_limits.min().width
             };
-            let c_min_h = if cfg.clip_y && !inner_h.is_fill() {
+            let c_min_h = if (cfg.clip_y || child_has_explicit_h) && !inner_h.is_fill() {
                 0.0
             } else {
                 clip_limits.min().height
@@ -770,7 +984,9 @@ where
             } else {
                 0.0
             };
-            let content_min_h = if delegate_tight_h {
+            let content_min_h = if flex_stretch_child_h && base_content.max().height.is_finite() {
+                base_content.max().height
+            } else if delegate_tight_h {
                 (ctr_limits.min().height - u_v)
                     .max(0.0)
                     .min(base_content.max().height)
@@ -791,12 +1007,51 @@ where
                     false,
                 )
             } else {
-                let cn = content
+                let mut cn = content
                     .as_widget_mut()
                     .layout(&mut child_trees[0], renderer, &content_limits);
+                // Single-child CSS row-flex `flex-shrink: 1` floored at CSS §4.5 `min-width: auto`:
+                // when an overflowing child inside a definite-width clipped flex box exceeds
+                // `avail_w`, shrink it down to `max(avail_w, min_content_w)` unless `shrink-0`.
+                let avail_w = (clip_max_w - u_h).max(0.0);
+                if cfg.clip_x
+                    && !cfg.is_block_container
+                    && !cfg.content_is_layout_delegate
+                    && !inner_w.is_fill()
+                    && definite_clip_w
+                    && child_box_meta.is_some()
+                    && child_can_flex_shrink
+                    && cn.size().width > avail_w + 0.5
+                {
+                    let min_c_w = {
+                        let _g = crate::frame_context::LayoutProbeGuard::enter(
+                            crate::frame_context::LayoutProbeMode::FlexContentMinMain {
+                                is_row: true,
+                            },
+                        );
+                        let min_lim =
+                            layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, base_content.max().height));
+                        content
+                            .as_widget_mut()
+                            .layout(&mut child_trees[0], renderer, &min_lim)
+                            .size()
+                            .width
+                    };
+                    let target_w = avail_w.max(min_c_w).min(cn.size().width);
+                    if target_w < cn.size().width - 0.5 {
+                        let shrunk_lim = layout::Limits::new(
+                            Size::new(target_w, content_min_h),
+                            Size::new(target_w, base_content.max().height),
+                        );
+                        cn = content
+                            .as_widget_mut()
+                            .layout(&mut child_trees[0], renderer, &shrunk_lim);
+                    }
+                }
                 (cn.size(), vec![cn])
             };
-            let padded_size = ctr_limits.resolve(
+            let padded_size = resolve_finite(
+                ctr_limits,
                 inner_w,
                 inner_h,
                 Size::new(csize.width + u_h, csize.height + u_v),
@@ -825,7 +1080,8 @@ where
             let clamped_h = padded_size
                 .height
                 .clamp(clip_limits.min().height, clip_limits.max().height);
-            let size = limits.resolve(
+            let size = resolve_finite(
+                limits,
                 cfg.width,
                 cfg.height,
                 Size::new(clamped_w + b_h, clamped_h + b_v),
@@ -931,7 +1187,8 @@ where
                 total_pad.left + dx.max(0.0),
                 total_pad.top + dy.max(0.0),
             );
-            let size = limits.resolve(
+            let size = resolve_finite(
+                limits,
                 cfg.width,
                 cfg.height,
                 Size::new(aligned_w + pad_h, aligned_h + pad_v),
@@ -940,6 +1197,13 @@ where
         }
 
         let child_hint = content.as_widget().size();
+        let child_has_explicit_fixed_h = !cfg.content_is_layout_delegate
+            && !child_hint.height.is_fill()
+            && (matches!(child_hint.height, Length::Fixed(_))
+                || super::downcast_box_tree_state(super::unwrap_transparent_scopes(
+                    &child_trees[0],
+                ))
+                .is_some_and(|st| st.meta.flex_grid.has_explicit_height));
         // True container boxes (not same-element layout/control delegates) pass loose `(0, 0)` min
         // constraints to their child, matching `iced::widget::Container::layout` (`&limits.loose()`)
         // and `IssBox`'s aligned branch so adding `hover:`/`shadow-lg` never stretches fixed children.
@@ -961,18 +1225,25 @@ where
         } else {
             base_inner.min().width
         };
-        let inner_min_h =
-            if loose_child || (cfg.allow_overflow_y && !child_hint.height.is_fill()) {
-                0.0
-            } else {
-                base_inner.min().height
-            };
+        let inner_min_h = if loose_child
+            || (cfg.allow_overflow_y
+                && !child_hint.height.is_fill()
+                && !cfg.content_is_layout_delegate)
+        {
+            0.0
+        } else {
+            base_inner.min().height
+        };
         let inner_max_w = if cfg.allow_overflow_x && !child_hint.width.is_fill() {
             f32::INFINITY
         } else {
             base_inner.max().width
         };
-        let inner_max_h = if cfg.allow_overflow_y && !child_hint.height.is_fill() {
+        let inner_max_h = if (cfg.allow_overflow_y
+            && !child_hint.height.is_fill()
+            && !cfg.content_is_layout_delegate)
+            || child_has_explicit_fixed_h
+        {
             f32::INFINITY
         } else {
             base_inner.max().height
@@ -992,7 +1263,7 @@ where
             );
             let placed = Self::shift_nodes(raw_children, total_pad.left, total_pad.top);
             let intrinsic = Size::new(csize.width + pad_h, csize.height + pad_v);
-            let size = limits.resolve(cfg.width, cfg.height, intrinsic);
+            let size = resolve_finite(limits, cfg.width, cfg.height, intrinsic);
             return layout::Node::with_children(size, placed);
         }
         let content_node = content
@@ -1003,7 +1274,7 @@ where
             content_node.size().width + pad_h,
             content_node.size().height + pad_v,
         );
-        let size = limits.resolve(cfg.width, cfg.height, intrinsic);
+        let size = resolve_finite(limits, cfg.width, cfg.height, intrinsic);
         layout::Node::with_children(size, vec![content_node])
     }
 
@@ -1041,7 +1312,11 @@ where
         let auto_b = (am & 4) != 0;
         let auto_l = (am & 8) != 0;
 
-        if am != 0 {
+        // Inside `IssFlex`, CSS Flexbox Section 8.1 auto margins are distributed directly by
+        // `IssFlex` across line free space rather than expanding the flex item to `Length::Fill`.
+        let in_flex_item =
+            crate::frame_context::FrameContext::with(|fc| fc.in_flex_item_layout.get());
+        if am != 0 && !in_flex_item {
             let outer_w = if auto_l || auto_r || inner_hint.width.is_fill() || cfg.is_flex_1 {
                 Length::Fill
             } else {
@@ -1107,9 +1382,13 @@ where
             };
 
             let outer_size =
-                outer_limits.resolve(outer_w, outer_h, Size::new(aligned_w, aligned_h));
+                resolve_finite(outer_limits, outer_w, outer_h, Size::new(aligned_w, aligned_h));
             (snode.move_to(Point::new(dx, dy)), outer_size)
         } else {
+            let eff_ml = if auto_l { 0.0 } else { ml };
+            let eff_mr = if auto_r { 0.0 } else { mr };
+            let eff_mt = if auto_t { 0.0 } else { mt };
+            let eff_mb = if auto_b { 0.0 } else { mb };
             let outer_w = if inner_hint.width.is_fill() || cfg.is_flex_1 {
                 Length::Fill
             } else {
@@ -1121,10 +1400,40 @@ where
                 Length::Shrink
             };
             let outer_limits = limits.width(outer_w).height(outer_h);
-            let sum_h = ml + mr;
-            let sum_v = mt + mb;
+            let sum_h = eff_ml + eff_mr;
+            let sum_v = eff_mt + eff_mb;
+            let loose_w =
+                outer_limits.max().width.is_finite() && outer_limits.min().width + 0.5 < outer_limits.max().width;
+            let loose_h =
+                outer_limits.max().height.is_finite() && outer_limits.min().height + 0.5 < outer_limits.max().height;
+            let explicit_px_w = match cfg.style_width {
+                Some(IssLength::Px(px)) => Some((px + cfg.content_extra.width).max(0.0)),
+                _ => match cfg.width {
+                    Length::Fixed(px) => Some(px.max(0.0)),
+                    _ => None,
+                },
+            };
+            let explicit_px_h = match cfg.style_height {
+                Some(IssLength::Px(px)) => Some((px + cfg.content_extra.height).max(0.0)),
+                _ => match cfg.height {
+                    Length::Fixed(px) => Some(px.max(0.0)),
+                    _ => None,
+                },
+            };
             let inner_limits = if sum_h >= 0.0 && sum_v >= 0.0 {
-                outer_limits.shrink(Size::new(sum_h, sum_v))
+                let shrunk = outer_limits.shrink(Size::new(sum_h, sum_v));
+                // Per CSS Box Model & Flexbox cross-axis sizing, a fixed `w-[Npx]` / `h-[Npx]`
+                // box with positive margin (`ml-8 w-[64px]` inside `92px`) MUST NOT shrink below
+                // its explicit pixel size when outer limits are loose; it overflows cleanly.
+                let max_w = match explicit_px_w {
+                    Some(px) if loose_w => shrunk.max().width.max(px),
+                    _ => shrunk.max().width,
+                };
+                let max_h = match explicit_px_h {
+                    Some(px) if loose_h => shrunk.max().height.max(px),
+                    _ => shrunk.max().height,
+                };
+                layout::Limits::new(shrunk.min(), Size::new(max_w, max_h))
             } else {
                 let explicit_full_w = matches!(
                     cfg.style_width,
@@ -1144,7 +1453,13 @@ where
                             | IssLength::CalcLinear(_, _)
                     )
                 );
-                let max_w = if outer_limits.max().width.is_finite() {
+                let tight_outer_w = outer_limits.max().width.is_finite()
+                    && (outer_limits.max().width - outer_limits.min().width).abs() < 1e-3
+                    && outer_limits.max().width > 0.0;
+                let tight_outer_h = outer_limits.max().height.is_finite()
+                    && (outer_limits.max().height - outer_limits.min().height).abs() < 1e-3
+                    && outer_limits.max().height > 0.0;
+                let mut max_w = if outer_limits.max().width.is_finite() {
                     if explicit_full_w && sum_h < 0.0 {
                         outer_limits.max().width
                     } else {
@@ -1153,7 +1468,12 @@ where
                 } else {
                     f32::INFINITY
                 };
-                let max_h = if outer_limits.max().height.is_finite() {
+                if let Some(px) = explicit_px_w {
+                    if loose_w && sum_h > 0.0 {
+                        max_w = max_w.max(px);
+                    }
+                }
+                let mut max_h = if outer_limits.max().height.is_finite() {
                     if explicit_full_h && sum_v < 0.0 {
                         outer_limits.max().height
                     } else {
@@ -1162,14 +1482,19 @@ where
                 } else {
                     f32::INFINITY
                 };
-                let min_w = if outer_w.is_fill() && max_w.is_finite() {
+                if let Some(px) = explicit_px_h {
+                    if loose_h && sum_v > 0.0 {
+                        max_h = max_h.max(px);
+                    }
+                }
+                let min_w = if (outer_w.is_fill() || (tight_outer_w && sum_h < 0.0)) && max_w.is_finite() {
                     max_w
                 } else {
                     (outer_limits.min().width - sum_h.max(0.0))
                         .max(0.0)
                         .min(max_w)
                 };
-                let min_h = if outer_h.is_fill() && max_h.is_finite() {
+                let min_h = if (outer_h.is_fill() || (tight_outer_h && sum_v < 0.0)) && max_h.is_finite() {
                     max_h
                 } else {
                     (outer_limits.min().height - sum_v.max(0.0))
@@ -1189,12 +1514,13 @@ where
                 user_resized,
             );
             let ssz = snode.size();
-            let outer_size = outer_limits.resolve(
+            let outer_size = resolve_finite(
+                outer_limits,
                 outer_w,
                 outer_h,
                 Size::new((ssz.width + sum_h).max(0.0), (ssz.height + sum_v).max(0.0)),
             );
-            (snode.move_to(Point::new(ml, mt)), outer_size)
+            (snode.move_to(Point::new(eff_ml, eff_mt)), outer_size)
         }
     }
 

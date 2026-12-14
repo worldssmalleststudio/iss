@@ -184,9 +184,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-@fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let q = vec3<f32>(input.dst_uv.x, input.dst_uv.y, 1.0);
+fn eval_warp_tap(uv: vec2<f32>, src_size: vec2<f32>, fw_src: vec2<f32>) -> vec4<f32> {
+    let q = vec3<f32>(uv.x, uv.y, 1.0);
     let u = dot(params.inv_row0.xyz, q);
     let v = dot(params.inv_row1.xyz, q);
     let w = dot(params.inv_row2.xyz, q);
@@ -195,11 +194,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let safe_w = select(1.0, w, valid_w);
     let src_norm = vec2<f32>(u / safe_w, v / safe_w);
 
-    let src_size = max(params.src_size_opacity.xy, vec2<f32>(1.0, 1.0));
     let src_px = src_norm * src_size;
-    let fw = max(fwidth(src_px), vec2<f32>(1e-4));
-    let cov_min = clamp(src_px / fw + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
-    let cov_max = clamp((src_size - src_px) / fw + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    let cov_min = clamp(src_px / fw_src + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    let cov_max = clamp((src_size - src_px) / fw_src + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
     let edge_aa = cov_min.x * cov_min.y * cov_max.x * cov_max.y * f32(valid_w);
 
     // Clamp sample coordinates to valid texel centers [0.5, src_size - 0.5] so bucket padding never bleeds in
@@ -207,13 +204,39 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let safe_norm = clamped_px / src_size;
     let tex_uv = mix(params.uv_rect.xy, params.uv_rect.zw, safe_norm);
     let sampled = textureSample(u_src, u_sampler, tex_uv);
+    let premul = select(
+        vec4<f32>(sampled.rgb * sampled.a, sampled.a),
+        sampled,
+        params.src_size_opacity.w >= 0.5,
+    );
+    return premul * edge_aa;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let src_size = max(params.src_size_opacity.xy, vec2<f32>(1.0, 1.0));
+    let duv_dx = dpdx(input.dst_uv);
+    let duv_dy = dpdy(input.dst_uv);
+
+    // Compute half-pixel source derivative for smooth 4-tap RGSS edge coverage AA.
+    let qc = vec3<f32>(input.dst_uv.x, input.dst_uv.y, 1.0);
+    let wc = dot(params.inv_row2.xyz, qc);
+    let safe_wc = select(1.0, wc, wc > 1e-5);
+    let center_px = vec2<f32>(
+        dot(params.inv_row0.xyz, qc) / safe_wc,
+        dot(params.inv_row1.xyz, qc) / safe_wc,
+    ) * src_size;
+    let fw_src = max(fwidth(center_px) * 0.5, vec2<f32>(1e-4));
+
+    // 4-tap Rotated-Grid Supersampling (RGSS) eliminates 2x-source Nyquist stair-stepping
+    // along diagonal, skewed, and 3D perspective card borders and rounded arcs.
+    let t0 = eval_warp_tap(input.dst_uv + duv_dx * -0.375 + duv_dy * -0.125, src_size, fw_src);
+    let t1 = eval_warp_tap(input.dst_uv + duv_dx *  0.125 + duv_dy * -0.375, src_size, fw_src);
+    let t2 = eval_warp_tap(input.dst_uv + duv_dx * -0.125 + duv_dy *  0.375, src_size, fw_src);
+    let t3 = eval_warp_tap(input.dst_uv + duv_dx *  0.375 + duv_dy *  0.125, src_size, fw_src);
 
     let opacity = clamp(params.src_size_opacity.z, 0.0, 1.0);
-    let factor = opacity * edge_aa;
-    if (params.src_size_opacity.w >= 0.5) {
-        return sampled * factor;
-    }
-    return vec4<f32>(sampled.rgb * (sampled.a * factor), sampled.a * factor);
+    return (t0 + t1 + t2 + t3) * (0.25 * opacity);
 }
 "#;
 

@@ -42,6 +42,8 @@ pub(crate) struct FlexGridItemMeta {
     pub(crate) font_size: f32,
     pub(crate) min_box_x: f32,
     pub(crate) min_box_y: f32,
+    /// Bitmask of CSS `margin: auto` edges: bit 0 = top, bit 1 = right, bit 2 = bottom, bit 3 = left.
+    pub(crate) margin_auto_mask: u8,
 }
 
 pub(super) fn read_child_meta<Message, Theme, Renderer>(
@@ -61,6 +63,7 @@ where
                 || !matches!(hint.width, Length::Shrink),
             has_explicit_height: meta.flex_grid.has_explicit_height
                 || !matches!(hint.height, Length::Shrink),
+            margin_auto_mask: meta.flex_grid.margin_auto_mask,
             ..Default::default()
         };
     }
@@ -94,6 +97,7 @@ where
                 || !matches!(hint.width, Length::Shrink),
             has_explicit_height: meta.flex_grid.has_explicit_height
                 || !matches!(hint.height, Length::Shrink),
+            margin_auto_mask: meta.flex_grid.margin_auto_mask,
             ..Default::default()
         };
     }
@@ -231,4 +235,42 @@ pub(super) fn effective_justify_items(container: JustifyItems, item_self: Option
         Some(JustifySelf::Center) => JustifyItems::Center,
         Some(JustifySelf::Stretch) => JustifyItems::Stretch,
     }
+}
+
+/// Computes canonical W3C CSS 2.2 Appendix E painting order across direct children of
+/// [`IssFlex`], [`IssGrid`], or [`crate::decorators::IssStack`].
+///
+/// Buckets:
+/// - `0`: explicit negative `z-index` (`z < 0`), ascending `(z, seq)`
+/// - `1`: non-positioned static items without explicit `z-index` (flow order)
+/// - `2`: positioned items with `z-index: auto` or explicit `z == 0` (plus flex/grid items
+///   with explicit `z == 0` per CSS Flexbox L1 Section 4.1 / Grid L1 Section 5.4)
+/// - `3`: explicit positive `z-index` (`z > 0`), ascending `(z, seq)`
+pub(crate) fn compute_appendix_e_paint_order(
+    ordered_indices: &[usize],
+    child_trees: &[Tree],
+    is_flex_or_grid: bool,
+) -> Vec<usize> {
+    let mut keyed: Vec<(u8, i16, usize, usize)> = Vec::with_capacity(ordered_indices.len());
+    for (seq, &idx) in ordered_indices.iter().enumerate() {
+        let meta = child_trees.get(idx).and_then(read_iss_item_meta);
+        let (bucket, z_key) = match meta {
+            Some(m) => {
+                let z_active = m.z_explicit && (m.has_position || is_flex_or_grid);
+                if z_active && m.z_index < 0 {
+                    (0u8, m.z_index)
+                } else if z_active && m.z_index > 0 {
+                    (3u8, m.z_index)
+                } else if m.has_position || z_active {
+                    (2u8, 0i16)
+                } else {
+                    (1u8, 0i16)
+                }
+            }
+            None => (1u8, 0i16),
+        };
+        keyed.push((bucket, z_key, seq, idx));
+    }
+    keyed.sort_by_key(|&(bucket, z_key, seq, _)| (bucket, z_key, seq));
+    keyed.into_iter().map(|(_, _, _, idx)| idx).collect()
 }

@@ -130,25 +130,27 @@ fn warp_pixmap_into_rgba(
     if let Some([a00, a01, a02, a10, a11, a12]) = h_pix.as_affine_2d() {
         // 2D Affine division-free fast path: zero divisions & zero matrix multiplies inside the scanline loop.
         if ss == 2 {
-            let hx_fx = a00 * 0.5;
-            let hx_fy = a10 * 0.5;
-            let hy_fx = a01 * 0.5;
-            let hy_fy = a11 * 0.5;
-            let sx0 = dst_x0 + 0.25;
+            // 4-tap Rotated-Grid Supersampling (RGSS) matching `TRANSFORM_WARP_WGSL` on `wgpu`.
+            let offsets = [
+                (-0.375_f32, -0.125_f32),
+                (0.125_f32, -0.375_f32),
+                (-0.125_f32, 0.375_f32),
+                (0.375_f32, 0.125_f32),
+            ];
+            let deltas: [(f32, f32); 4] = offsets.map(|(ox, oy)| {
+                (a00 * ox + a01 * oy, a10 * ox + a11 * oy)
+            });
+            let sx0 = dst_x0 + 0.5;
             for py in 0..dh {
-                let sy = dst_y0 + (py as f32) + 0.25;
+                let sy = dst_y0 + (py as f32) + 0.5;
                 let mut fx = a00 * sx0 + a01 * sy + a02;
                 let mut fy = a10 * sx0 + a11 * sy + a12;
                 let row_off = py * dw;
                 for px in 0..dw {
                     let mut acc = [0.0f32; 4];
-                    let pts = [
-                        (fx, fy),
-                        (fx + hx_fx, fy + hx_fy),
-                        (fx + hy_fx, fy + hy_fy),
-                        (fx + hx_fx + hy_fx, fy + hx_fy + hy_fy),
-                    ];
-                    for (px_f, py_f) in pts {
+                    for (dfx, dfy) in deltas {
+                        let px_f = fx + dfx;
+                        let py_f = fy + dfy;
                         if px_f >= -1.0 && py_f >= -1.0 && px_f <= max_fx && py_f <= max_fy {
                             let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, px_f, py_f);
                             acc[0] += c[0] * 0.25;
@@ -189,24 +191,33 @@ fn warp_pixmap_into_rgba(
     let (dw_dx, dw_dy, w_c) = (hm[6], hm[7], hm[8]);
 
     if ss == 2 {
-        let (hx_u, hx_v, hx_w) = (du_dx * 0.5, dv_dx * 0.5, dw_dx * 0.5);
-        let (hy_u, hy_v, hy_w) = (du_dy * 0.5, dv_dy * 0.5, dw_dy * 0.5);
-        let sx0 = dst_x0 + 0.25;
+        // 4-tap Rotated-Grid Supersampling (RGSS) matching `TRANSFORM_WARP_WGSL` on `wgpu`.
+        let offsets = [
+            (-0.375_f32, -0.125_f32),
+            (0.125_f32, -0.375_f32),
+            (-0.125_f32, 0.375_f32),
+            (0.375_f32, 0.125_f32),
+        ];
+        let deltas: [(f32, f32, f32); 4] = offsets.map(|(ox, oy)| {
+            (
+                du_dx * ox + du_dy * oy,
+                dv_dx * ox + dv_dy * oy,
+                dw_dx * ox + dw_dy * oy,
+            )
+        });
+        let sx0 = dst_x0 + 0.5;
         for py in 0..dh {
-            let sy = dst_y0 + (py as f32) + 0.25;
+            let sy = dst_y0 + (py as f32) + 0.5;
             let mut u = du_dx * sx0 + du_dy * sy + u_c;
             let mut v = dv_dx * sx0 + dv_dy * sy + v_c;
             let mut w = dw_dx * sx0 + dw_dy * sy + w_c;
             let row_off = py * dw;
             for px in 0..dw {
                 let mut acc = [0.0f32; 4];
-                let samples = [
-                    (u, v, w),
-                    (u + hx_u, v + hx_v, w + hx_w),
-                    (u + hy_u, v + hy_v, w + hy_w),
-                    (u + hx_u + hy_u, v + hx_v + hy_v, w + hx_w + hy_w),
-                ];
-                for (su, sv, sw) in samples {
+                for (du, dv, dw_off) in deltas {
+                    let su = u + du;
+                    let sv = v + dv;
+                    let sw = w + dw_off;
                     if sw.abs() < 1e-6 {
                         continue;
                     }

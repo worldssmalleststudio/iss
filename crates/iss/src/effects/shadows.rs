@@ -265,6 +265,40 @@ pub(crate) fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: Resolved
         .sdf(px, py, w, h)
 }
 
+/// Evaluates silky-smooth 4-tap Rotated-Grid Supersampling (RGSS) analytic coverage along
+/// elliptical or circular rounded-corner boundaries (`|d| < 1.25`), fast-skipping interior and
+/// exterior pixels in a single SDF check.
+#[inline]
+pub(crate) fn smooth_elliptical_coverage(
+    radii: iss_core::ResolvedEllipticalCorners,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) -> f32 {
+    let d0 = radii.sdf(x, y, w, h);
+    if d0 <= -1.25 {
+        return 1.0;
+    }
+    if d0 >= 1.25 {
+        return 0.0;
+    }
+    const TAPS: [(f32, f32); 4] = [
+        (-0.375, -0.125),
+        (0.125, -0.375),
+        (0.375, 0.125),
+        (-0.125, 0.375),
+    ];
+    let mut sum = 0.0_f32;
+    for (ox, oy) in TAPS {
+        let d = radii.sdf(x + ox, y + oy, w, h);
+        // Each RGSS tap covers a 0.25px sub-band so integer-aligned straight edges stay exact
+        // (1.0 inside / 0.0 outside with zero blur) while curved elliptical arcs get smooth 4x AA.
+        sum += (0.5 - d * 4.0).clamp(0.0, 1.0);
+    }
+    sum * 0.25
+}
+
 /// CSS Backgrounds & Borders Level 3 §7.1.1 continuous cubic spread corner radius adjustment
 /// for both positive (`r < spread`) and negative (`r < -spread`) spread distances.
 #[inline]
@@ -774,6 +808,8 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                             || (y_in_body && px >= sr_left && px <= (sw - sr_right))
                         {
                             sc.blur_buf[row + x] = 1.0;
+                        } else if blur_p <= 0.5 {
+                            sc.blur_buf[row + x] = smooth_elliptical_coverage(sr, px, py, sw, sh);
                         } else {
                             let d = sr.sdf(px, py, sw, sh);
                             sc.blur_buf[row + x] = (0.5 - d).clamp(0.0, 1.0);

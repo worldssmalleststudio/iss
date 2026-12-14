@@ -32,6 +32,13 @@ use super::{
     AbsPseudos, InflowPseudos, IssBox, IssBoxConfig,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackdropDrawMode {
+    Normal,
+    Flushed,
+    DrawnExternally,
+}
+
 #[cfg(feature = "wgpu")]
 #[inline]
 fn subtree_has_backdrop_or_hazard(tree: &Tree) -> bool {
@@ -1069,7 +1076,7 @@ where
                                 tvp,
                                 1.0,
                                 1.0,
-                                false,
+                                BackdropDrawMode::Normal,
                                 true,
                             );
                         },
@@ -1171,7 +1178,7 @@ where
                                         tvp,
                                         1.0,
                                         1.0,
-                                        false,
+                                        BackdropDrawMode::Normal,
                                         true,
                                     );
                                 },
@@ -1354,19 +1361,75 @@ where
         let needs_subtree_layer =
             eff_opacity < 0.999 || has_mask || has_element_filter || has_clip_path;
 
-        // If this element has BOTH a backdrop-filter AND an offscreen subtree layer (opacity/mask/filter),
-        // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
+        // Per Blink/Skia compositing for `backdrop-filter` + `opacity < 1`: draw the filtered
+        // backdrop directly onto the enclosing backdrop surface at `eff_opacity` FIRST, then
+        // composite the element's own content inside the `eff_opacity` offscreen layer above it.
+        // For other offscreen subtree layers (element `filter`/`mask`/`clip-path`), flush the
+        // active backdrop before swapping to the offscreen subtree renderer.
         #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-        let flushed_backdrop = {
+        let backdrop_mode = {
             let has_backdrop_filter = !cfg.backdrop_filter_chain.is_empty();
-            if has_backdrop_filter && needs_subtree_layer && crate::effects::has_active_backdrop() {
-                crate::effects::flush_active_backdrop(renderer)
+            if has_backdrop_filter
+                && eff_opacity < 0.999
+                && !has_element_filter
+                && !has_mask
+                && !has_clip_path
+                && (crate::effects::has_active_backdrop() || crate::effects::is_in_overlay_draw())
+            {
+                let sx = bounds.x.round();
+                let sy = bounds.y.round();
+                let sw = ((bounds.x + bounds.width).round() - sx).max(0.0);
+                let sh = ((bounds.y + bounds.height).round() - sy).max(0.0);
+                let bd_bounds = Rectangle {
+                    x: sx,
+                    y: sy,
+                    width: sw,
+                    height: sh,
+                };
+                let raw_ellip = iss_core::ResolvedEllipticalCorners::from_computed(
+                    &cfg.computed.surface.border_radius,
+                    bd_bounds.width,
+                    bd_bounds.height,
+                );
+                let raw_r = raw_ellip.to_circular();
+                let parent_bd_clip = crate::effects::active_backdrop_rounded_clip();
+                let eff_bd_r = if parent_bd_clip.is_some() && raw_ellip.is_zero() {
+                    ResolvedCorners::ZERO
+                } else if !raw_ellip.fits_native_quad(bd_bounds.width, bd_bounds.height) {
+                    raw_r
+                } else {
+                    clamp_radii_to_clip_stack(bd_bounds, raw_r)
+                };
+                FrameContext::with(|ctx| {
+                    let mut bd_builder = PaintPlanBuilder::from_plan(ctx.take_paint_plan());
+                    bd_builder.draw_backdrop(
+                        bd_bounds,
+                        eff_bd_r,
+                        cfg.backdrop_filter_chain.clone(),
+                        eff_opacity,
+                        true,
+                        parent_bd_clip,
+                    );
+                    let bd_plan = bd_builder.finish();
+                    crate::backend::execute_plan(renderer, &bd_plan, ctx, |_slot, _r| {});
+                    ctx.recycle_paint_plan(bd_plan);
+                });
+                BackdropDrawMode::DrawnExternally
+            } else if has_backdrop_filter
+                && needs_subtree_layer
+                && crate::effects::has_active_backdrop()
+            {
+                if crate::effects::flush_active_backdrop(renderer) {
+                    BackdropDrawMode::Flushed
+                } else {
+                    BackdropDrawMode::Normal
+                }
             } else {
-                false
+                BackdropDrawMode::Normal
             }
         };
         #[cfg(not(any(feature = "tiny-skia", feature = "wgpu")))]
-        let flushed_backdrop = false;
+        let backdrop_mode = BackdropDrawMode::Normal;
 
         if has_element_filter {
             let active_chain = &cfg.filter_chain;
@@ -1421,7 +1484,7 @@ where
                         vp,
                         1.0,
                         1.0,
-                        flushed_backdrop,
+                        backdrop_mode,
                     );
                 },
             ) {
@@ -1478,7 +1541,7 @@ where
                         vp,
                         1.0,
                         1.0,
-                        flushed_backdrop,
+                        backdrop_mode,
                     );
                 },
             ) {
@@ -1533,7 +1596,7 @@ where
                             viewport,
                             fallback_opacity,
                             own_fallback,
-                            flushed_backdrop,
+                            backdrop_mode,
                         );
                     }
                 });
@@ -1554,7 +1617,7 @@ where
             viewport,
             fallback_opacity,
             own_fallback,
-            flushed_backdrop,
+            backdrop_mode,
         );
     }
 
@@ -1573,7 +1636,7 @@ where
         viewport: &Rectangle,
         fallback_opacity: f32,
         own_fallback: f32,
-        flushed_backdrop: bool,
+        backdrop_mode: BackdropDrawMode,
     ) {
         let Some(child_tree) = tree.children.first() else {
             return;
@@ -1675,7 +1738,7 @@ where
                         vp,
                         fallback_opacity,
                         own_fallback,
-                        flushed_backdrop,
+                        backdrop_mode,
                         false,
                     );
                 },
@@ -1697,7 +1760,7 @@ where
             viewport,
             fallback_opacity,
             own_fallback,
-            flushed_backdrop,
+            backdrop_mode,
             false,
         );
     }
@@ -1717,7 +1780,7 @@ where
         viewport: &Rectangle,
         fallback_opacity: f32,
         own_fallback: f32,
-        flushed_backdrop: bool,
+        backdrop_mode: BackdropDrawMode,
         skip_children: bool,
     ) {
         let Some(child_tree) = tree.children.first() else {
@@ -2106,12 +2169,14 @@ where
             let mut builder = PaintPlanBuilder::from_plan(ctx.take_paint_plan());
 
             // 0. Backdrop filter (with parent rounded-clip pre-mask before blur/filter)
-            if has_active_backdrop {
+            if has_active_backdrop && backdrop_mode != BackdropDrawMode::DrawnExternally {
+                let flush_backdrop = backdrop_mode == BackdropDrawMode::Normal;
                 builder.draw_backdrop(
                     bounds,
                     eff_radius,
                     cfg.backdrop_filter_chain.clone(),
-                    !flushed_backdrop,
+                    1.0,
+                    flush_backdrop,
                     parent_backdrop_clip,
                 );
                 builder.push_layer(
@@ -2125,7 +2190,7 @@ where
                     CompositorHint::default(),
                     None,
                     LayerRole::BackdropForeground {
-                        flush_on_pop: !flushed_backdrop,
+                        flush_on_pop: flush_backdrop,
                     },
                 );
             }

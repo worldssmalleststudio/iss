@@ -1293,18 +1293,21 @@ where
 /// authored order via [`iss_core::values::compile_filter_passes`] and shared
 /// [`crate::backend::blur_math::BlurSchedule`] in premultiplied sRGB on both `wgpu` and
 /// `tiny-skia`, crops to `bounds`, and clips to `eff_radius` with analytical SDF anti-aliasing.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_backdrop_filter_with_parent_clip<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     eff_radius: ResolvedCorners,
     chain: &iss_core::values::FilterChain,
+    opacity: f32,
     flush_before_read: bool,
     parent_rounded_clip: Option<(Rectangle, ResolvedCorners)>,
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
-    if chain.is_empty() {
+    let opacity = opacity.clamp(0.0, 1.0);
+    if chain.is_empty() || opacity <= 1e-4 {
         return false;
     }
 
@@ -1313,7 +1316,8 @@ where
         let (max_blur_px, _, eff_backdrop_opacity) = filter_chain_extents(chain);
         let snap_opt = if crate::gpu::has_active_gpu_backdrop() {
             if flush_before_read {
-                let is_full_replace = max_blur_px >= 0.15 && eff_backdrop_opacity >= 0.999;
+                let is_full_replace =
+                    max_blur_px >= 0.15 && eff_backdrop_opacity >= 0.999 && opacity >= 0.999;
                 crate::gpu::flush_active_gpu_backdrop_for_cover(
                     renderer,
                     is_full_replace.then_some(bounds),
@@ -1399,7 +1403,7 @@ where
                     1, // Clamp strictly at backdrop-root edges
                     passes,
                     snap.scale,
-                    1.0,
+                    opacity,
                     eff_radius,
                     None,
                     0,
@@ -1431,7 +1435,7 @@ where
                     1,
                     passes,
                     snap.scale,
-                    1.0,
+                    opacity,
                     eff_radius,
                     None,
                     0,
@@ -1525,6 +1529,7 @@ where
                     h = fx_mix(h, ew as u64);
                     h = fx_mix(h, eh as u64);
                     h = fx_mix(h, u64::from((scale * 64.0).round() as u32));
+                    h = fx_mix(h, u64::from(opacity.to_bits()));
                     for r in eff_r_arr {
                         h = fx_mix(h, u64::from(r.to_bits()));
                     }
@@ -1680,7 +1685,7 @@ where
                         if a0 <= 1e-6 {
                             continue;
                         }
-                        let out_a = (a0 * cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                        let out_a = (a0 * cov * opacity * 255.0).round().clamp(0.0, 255.0) as u8;
                         if out_a == 0 {
                             continue;
                         }
@@ -1722,7 +1727,7 @@ where
         };
 
         if let Some((x, y, draw_w, draw_h, snap_scale, handle)) = result {
-            if active_in_tree && flush_before_read && max_blur_px >= 0.15 {
+            if active_in_tree && flush_before_read && max_blur_px >= 0.15 && opacity >= 0.999 {
                 crate::effects::clear_active_backdrop_rounded(
                     bounds,
                     eff_radius,

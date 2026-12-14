@@ -233,7 +233,7 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
             for px in 0..w {
                 let x = px as f32 + 0.5;
                 let d_out = outer_radii.sdf(x, y, wf, hf);
-                if d_out > 0.75 {
+                if d_out > 1.25 {
                     continue;
                 }
                 let d_in = if iw > 0.0 && ih > 0.0 {
@@ -241,26 +241,50 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
                 } else {
                     10.0
                 };
-                if d_in < -0.75 {
+                if d_in < -1.25 {
                     continue;
                 }
+                let outer_cov =
+                    crate::effects::shadows::smooth_elliptical_coverage(outer_radii, x, y, wf, hf);
+                let inner_cov = if iw > 0.0 && ih > 0.0 {
+                    1.0 - crate::effects::shadows::smooth_elliptical_coverage(
+                        inner_radii,
+                        x - bl,
+                        y - bt,
+                        iw,
+                        ih,
+                    )
+                } else {
+                    1.0
+                };
                 let cov = if is_double {
-                    let outer_cov = (0.5 - d_out).clamp(0.0, 1.0);
-                    let d_mo = if mid_o_w > 0.0 && mid_o_h > 0.0 {
-                        mid_o_r.sdf(x - stripe_w[3], y - stripe_w[0], mid_o_w, mid_o_h)
+                    let mo_out = if mid_o_w > 0.0 && mid_o_h > 0.0 {
+                        1.0 - crate::effects::shadows::smooth_elliptical_coverage(
+                            mid_o_r,
+                            x - stripe_w[3],
+                            y - stripe_w[0],
+                            mid_o_w,
+                            mid_o_h,
+                        )
                     } else {
-                        10.0
+                        1.0
                     };
-                    let stripe1 = outer_cov * (d_mo + 0.5).clamp(0.0, 1.0);
-                    let d_mi = if mid_i_w > 0.0 && mid_i_h > 0.0 {
-                        mid_i_r.sdf(x - gap_off[3], y - gap_off[0], mid_i_w, mid_i_h)
+                    let stripe1 = outer_cov * mo_out;
+                    let mi_in = if mid_i_w > 0.0 && mid_i_h > 0.0 {
+                        crate::effects::shadows::smooth_elliptical_coverage(
+                            mid_i_r,
+                            x - gap_off[3],
+                            y - gap_off[0],
+                            mid_i_w,
+                            mid_i_h,
+                        )
                     } else {
-                        10.0
+                        0.0
                     };
-                    let stripe2 = (0.5 - d_mi).clamp(0.0, 1.0) * (d_in + 0.5).clamp(0.0, 1.0);
+                    let stripe2 = mi_in * inner_cov;
                     stripe1.max(stripe2)
                 } else {
-                    (0.5 - d_out).clamp(0.0, 1.0) * (d_in + 0.5).clamp(0.0, 1.0)
+                    outer_cov * inner_cov
                 };
                 if cov <= 0.001 {
                     continue;
@@ -581,7 +605,9 @@ fn get_or_rasterize_patterned_border(
             let bw = widths_p[0];
             let (period, on_len) = if is_dotted {
                 let dot = bw.max(s);
-                (dot * 2.0, dot)
+                let raw_period = dot * 2.0;
+                let n = (perim / raw_period).round().max(1.0);
+                (perim / n, dot)
             } else {
                 let (raw_dash_log, raw_gap_log) = blink_dash_and_gap(bw_log);
                 let raw_dash = raw_dash_log * s;

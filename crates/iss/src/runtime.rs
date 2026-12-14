@@ -49,8 +49,8 @@ use iss_core::{
     ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
     PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
     ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth, SvgPaint, TableLayout,
-    TextAlign, TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextTransform, TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
+    TextAlign, TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
     UserSelect, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
 };
 
@@ -736,6 +736,13 @@ impl TextStyleSink for TextEnvBuilder {
         self.reset.underline_offset = *v;
         Handled::prove(runtime_witness())
     }
+    fn text_decoration_skip_ink(
+        &mut self,
+        v: &TextDecorationSkipInk,
+    ) -> Handled<prop_tags::TextDecorationSkipInk> {
+        self.reset.decoration_skip_ink = *v;
+        Handled::prove(runtime_witness())
+    }
     fn text_overflow(&mut self, v: &TextOverflow) -> Handled<prop_tags::TextOverflow> {
         self.reset.text_overflow = *v;
         Handled::prove(runtime_witness())
@@ -1247,6 +1254,7 @@ impl IssRuntime {
             let _ = self.text_decoration_color(&tr.decoration_color);
             let _ = self.text_decoration_thickness(&tr.decoration_thickness);
             let _ = self.text_underline_offset(&tr.underline_offset);
+            let _ = self.text_decoration_skip_ink(&tr.decoration_skip_ink);
             let _ = self.text_overflow(&tr.text_overflow);
             let _ = self.line_clamp(&tr.line_clamp);
             let _ = self.text_shadow(&tr.text_shadows);
@@ -1746,6 +1754,12 @@ impl TextStyleSink for IssRuntime {
         v: &TextUnderlineOffset,
     ) -> Handled<prop_tags::TextUnderlineOffset> {
         self.text.text_underline_offset(v)
+    }
+    fn text_decoration_skip_ink(
+        &mut self,
+        v: &TextDecorationSkipInk,
+    ) -> Handled<prop_tags::TextDecorationSkipInk> {
+        self.text.text_decoration_skip_ink(v)
     }
     fn text_overflow(&mut self, v: &TextOverflow) -> Handled<prop_tags::TextOverflow> {
         self.text.text_overflow(v)

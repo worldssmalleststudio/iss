@@ -406,7 +406,7 @@ pub(super) fn rasterize_composited_bg_stack_rgba(
         for px in 0..w {
             let x = px as f32 + 0.5;
             let cov = if near_y_corner && (x < max_left_r || x > (wf - max_right_r)) {
-                (0.5 - clamped.sdf(x, y, wf, hf)).clamp(0.0, 1.0)
+                crate::effects::shadows::smooth_elliptical_coverage(clamped, x, y, wf, hf)
             } else {
                 1.0
             };
