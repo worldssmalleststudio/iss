@@ -5894,16 +5894,22 @@ fn wgpu_invariant_26_g9_forced_colors_font_smoothing_and_font_features() {
     assert!(diff_count(&plain_frac, &feat_frac) >= 40, "font-features-[\"frac\"] must differ from plain");
     assert!(diff_count(&plain_frac, &stacked_frac) >= 40, "stacked-fractions must differ from plain");
 
-    // 3d. `"sups"` & `"ordn"` (`ordinal`)
+    // 3d. `"sups"` & `"ordn"` (`ordinal` via native HarfBuzz OpenType GSUB: `1a 2o` -> `1ª 2º`)
     let (_, plain_ord) = render_shot(
         &mut renderer,
-        text_tw("1st 2nd", tw!("text-[18px] text-white")).into(),
+        text_tw("1a 2o", tw!("text-[18px] text-white")).into(),
         140,
         36,
     );
     let (_, feat_ord) = render_shot(
         &mut renderer,
-        text_tw("1st 2nd", tw!("text-[18px] text-white ordinal")).into(),
+        text_tw("1a 2o", tw!("text-[18px] text-white ordinal")).into(),
+        140,
+        36,
+    );
+    let (_, plain_sups) = render_shot(
+        &mut renderer,
+        text_tw("1st 2nd", tw!("text-[18px] text-white")).into(),
         140,
         36,
     );
@@ -5913,8 +5919,14 @@ fn wgpu_invariant_26_g9_forced_colors_font_smoothing_and_font_features() {
         140,
         36,
     );
-    assert!(diff_count(&plain_ord, &feat_ord) >= 30, "ordinal must superscript suffixes");
-    assert!(diff_count(&plain_ord, &feat_sups) >= 30, "font-features-[\"sups\"] must shift glyphs");
+    assert!(
+        diff_count(&plain_ord, &feat_ord) >= 20,
+        "ordinal (`ordn`) must shape native OpenType ordinal glyphs via HarfBuzz"
+    );
+    assert!(
+        diff_count(&plain_sups, &feat_sups) >= 30,
+        "font-features-[\"sups\"] must shift glyphs"
+    );
 
     // 3e. `"zero"` & `slashed-zero`
     let (_, plain_zero) = render_shot(

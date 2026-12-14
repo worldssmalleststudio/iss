@@ -287,3 +287,123 @@ fn arbitrary_prop_diagnostics_emit_actionable_suggestions() {
         err_val.diagnostic()
     );
 }
+
+#[test]
+fn pass3_layout_grid_flex_aspect_and_typography_parsing_and_compute() {
+    use crate::values::{GridAutoRepeatKind, GridTemplateSpec, ResolvedGridTemplate};
+    use crate::{
+        AspectRatio, FlexWrap, TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle,
+        TextOverflow,
+    };
+
+    // 013: Unlimited grid tracks, repeat(auto-fit/auto-fill), subgrid, bounded minmax.
+    let g_auto = parse_classes_spec("grid-cols-[repeat(auto-fit,minmax(100px,1fr))]").unwrap();
+    let g_rule = g_auto
+        .rules
+        .iter()
+        .find(|r| r.prop == PropId::GridTemplateColumns)
+        .unwrap();
+    assert!(matches!(
+        &g_rule.value,
+        PropValue::GridTemplateColumns(GridTemplateSpec::AutoRepeat {
+            kind: GridAutoRepeatKind::AutoFit,
+            ..
+        })
+    ));
+
+    let g_7 = parse_classes_spec("grid-cols-[52px_repeat(6,minmax(0,1fr))]").unwrap();
+    let g7_comp = compute_data(&g_7, &InheritedEnv::default(), &EvalEnv::default());
+    assert!(matches!(
+        &g7_comp.layout.grid_template_columns,
+        ResolvedGridTemplate::Tracks(tracks) if tracks.len() == 7
+    ));
+
+    let g_sub = parse_classes_spec("grid-cols-subgrid").unwrap();
+    let gsub_comp = compute_data(&g_sub, &InheritedEnv::default(), &EvalEnv::default());
+    assert!(matches!(
+        &gsub_comp.layout.grid_template_columns,
+        ResolvedGridTemplate::Subgrid
+    ));
+
+    // 014: calc flex-basis and arbitrary flex-wrap.
+    let fl = parse_classes_spec("basis-[calc(50%-4px)] [flex-wrap:wrap] ml-auto").unwrap();
+    let fl_comp = compute_data(&fl, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(fl_comp.layout.flex_wrap, FlexWrap::Wrap);
+    assert!(fl.present_mask.contains(PropId::FlexBasis));
+
+    // 015: [aspect-ratio:2/1] and aspect-[4_/_3].
+    let ar1 = parse_classes_spec("[aspect-ratio:2/1]").unwrap();
+    assert_eq!(
+        compute_data(&ar1, &InheritedEnv::default(), &EvalEnv::default())
+            .layout
+            .aspect_ratio,
+        AspectRatio::Ratio(2.0, 1.0)
+    );
+    let ar2 = parse_classes_spec("aspect-[4_/_3]").unwrap();
+    assert_eq!(
+        compute_data(&ar2, &InheritedEnv::default(), &EvalEnv::default())
+            .layout
+            .aspect_ratio,
+        AspectRatio::Ratio(4.0, 3.0)
+    );
+
+    // 018: Multi-layer text-shadow, omitted currentColor, [text-shadow:...], and TextShadowPreset::Lg.
+    let ts_multi = parse_classes_spec(
+        "text-shadow-[2px_2px_0px_#d97706,4px_4px_0px_#0284c7,6px_6px_8px_rgba(0,0,0,0.85)]",
+    )
+    .unwrap();
+    let ts_multi_comp = compute_data(&ts_multi, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(ts_multi_comp.text.reset.as_ref().unwrap().text_shadows.len(), 3);
+
+    let ts_cur = parse_classes_spec("text-amber-400 text-shadow-[0px_4px_6px]").unwrap();
+    let ts_cur_comp = compute_data(&ts_cur, &InheritedEnv::default(), &EvalEnv::default());
+    let ts_cur_r = ts_cur_comp.text.reset.as_ref().unwrap();
+    assert_eq!(ts_cur_r.text_shadows.len(), 1);
+    assert_eq!(ts_cur_r.text_shadows[0].color, ts_cur_comp.text.env.color);
+
+    let ts_arb = parse_classes_spec("[text-shadow:0_4px_8px_#38bdf8]").unwrap();
+    let ts_arb_comp = compute_data(&ts_arb, &InheritedEnv::default(), &EvalEnv::default());
+    let ts_arb_r = ts_arb_comp.text.reset.as_ref().unwrap();
+    assert_eq!(ts_arb_r.text_shadows.len(), 1);
+    assert!((ts_arb_r.text_shadows[0].blur - 8.0).abs() < 1e-3);
+
+    // TextShadowPreset::Lg must resolve to Tailwind v4.1 text-shadow-lg layers (3 layers, offset_y 1/3/4),
+    // NOT box-shadow-lg (offset_y 10 / 4).
+    let ts_lg = parse_classes_spec("text-shadow-lg").unwrap();
+    let ts_lg_comp = compute_data(&ts_lg, &InheritedEnv::default(), &EvalEnv::default());
+    let ts_lg_r = ts_lg_comp.text.reset.as_ref().unwrap();
+    assert_eq!(ts_lg_r.text_shadows.len(), 3);
+    assert!((ts_lg_r.text_shadows[0].offset_y - 1.0).abs() < 1e-3);
+
+    // 019: Tailwind v4 last-wins text-decoration-line, shorthand [text-decoration:...], skip-ink.
+    let td_last = parse_classes_spec("line-through underline").unwrap();
+    let td_last_comp = compute_data(&td_last, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        td_last_comp.text.reset.as_ref().unwrap().decoration_line,
+        TextDecorationLine::UNDERLINE
+    );
+
+    let td_sh = parse_classes_spec(
+        "[text-decoration:underline_overline_dotted_#38bdf8_2px] [text-decoration-skip-ink:none]",
+    )
+    .unwrap();
+    let td_sh_comp = compute_data(&td_sh, &InheritedEnv::default(), &EvalEnv::default());
+    let td_sh_r = td_sh_comp.text.reset.as_ref().unwrap();
+    assert_eq!(
+        td_sh_r.decoration_line,
+        TextDecorationLine(TextDecorationLine::UNDERLINE.0 | TextDecorationLine::OVERLINE.0)
+    );
+    assert_eq!(td_sh_r.decoration_style, TextDecorationStyle::Dotted);
+    assert_eq!(td_sh_r.decoration_skip_ink, TextDecorationSkipInk::None);
+
+    // 020 & 021: arbitrary text-overflow, letter-spacing, word-spacing.
+    let to = parse_classes_spec("[text-overflow:ellipsis] [letter-spacing:0.18em] [word-spacing:0.55em]")
+        .unwrap();
+    let to_comp = compute_data(&to, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        to_comp.text.reset.as_ref().unwrap().text_overflow,
+        TextOverflow::Ellipsis
+    );
+    assert!(to.present_mask.contains(PropId::LetterSpacing));
+    assert!(to.present_mask.contains(PropId::WordSpacing));
+}
