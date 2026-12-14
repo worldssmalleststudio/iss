@@ -668,3 +668,80 @@ use crate::*;
             "transforms + zoom fallback must remain visible on wgpu without panicking"
         );
     }
+
+    #[test]
+    fn cn_macro_monoid_laws_override_and_length_expr_css_interop() {
+        use crate::{
+            cn, define_tokens, length::*, to_inline_css, tw, EvalEnv, InheritedEnv,
+            ResolvedLength, StyleSpec, TwStyle,
+        };
+
+        // Empty `cn![]` is exact monoid identity `StyleSpec::EMPTY`.
+        assert_eq!(cn![], StyleSpec::EMPTY);
+        let a = tw!("p-4 bg-slate-900 rounded-xl");
+        let b = tw!("px-6 hover:bg-sky-600");
+        let c = tw!("p-2 rounded-t-none");
+
+        // Identity, idempotency, associativity directly through `cn![]`.
+        assert_eq!(cn![StyleSpec::EMPTY, a], a);
+        assert_eq!(cn![a, StyleSpec::EMPTY], a);
+        assert_eq!(cn![a, a], a);
+        assert_eq!(cn![cn![a, b], c], cn![a, cn![b, c]]);
+        assert_eq!(cn![a, b, c], a.with(b).with(c));
+
+        // Conditional Option and (bool, T) entries lower cleanly.
+        assert_eq!(cn![a, None::<TwStyle>, (false, b), (true, c)], a.with(c));
+
+        // Intra-string TW v4 PropertyOrder (`px-4 p-6` -> [24, 16, 24, 16]) vs
+        // cross-style monoid `cn![tw!("px-4"), tw!("p-6")]` -> [24, 24, 24, 24].
+        assert_eq!(
+            tw!("px-4 p-6").as_style_ref().resolved_padding(),
+            [24.0, 16.0, 24.0, 16.0]
+        );
+        assert_eq!(
+            cn![tw!("px-4"), tw!("p-6")].as_style_ref().resolved_padding(),
+            [24.0, 24.0, 24.0, 24.0]
+        );
+
+        // `with_override` strips base breakpoints without `!important`.
+        let base = tw!("p-4 md:p-8");
+        let caller = tw!("p-2");
+        let mobile = EvalEnv::default().with_viewport(375.0, 812.0);
+        let desktop = EvalEnv::default().with_viewport(1024.0, 768.0);
+        let root = InheritedEnv::default();
+
+        let normal = base.with(caller);
+        assert_eq!(
+            normal.compute(&root, &desktop).layout.padding.top,
+            ResolvedLength::Px(32.0)
+        );
+        let forced = base.with_override(caller);
+        assert_eq!(
+            forced.compute(&root, &mobile).layout.padding.top,
+            ResolvedLength::Px(8.0)
+        );
+        assert_eq!(
+            forced.compute(&root, &desktop).layout.padding.top,
+            ResolvedLength::Px(8.0)
+        );
+
+        // `concat_tw_cascade` preserves intra-string `!important` precedence.
+        let cascaded = tw!("p-4!").concat_tw_cascade(tw!("p-6"));
+        assert_eq!(
+            cascaded.compute(&root, &mobile).layout.padding.top,
+            ResolvedLength::Px(16.0)
+        );
+
+        // Ergonomic `LengthExpr` builder emits valid CSS via `to_inline_css`.
+        define_tokens! {
+            mod nav_tokens {
+                pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0);
+            }
+        }
+        let layout_spec = StyleSpec::new()
+            .w_expr(pct(100.0) - token(nav_tokens::SIDE_W))
+            .p_expr(px(16.0) + rem(1.5));
+        let css = to_inline_css(&layout_spec);
+        assert!(css.contains("var(--side-w)"), "expected var(--side-w) in css: {css}");
+        assert!(css.contains("calc("), "expected calc() in css: {css}");
+    }

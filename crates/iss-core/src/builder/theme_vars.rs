@@ -803,6 +803,221 @@ macro_rules! impl_theme_var_builders {
                 self.push_token_rule(token.as_owned_ref(), value.into_token_expr());
                 self
             }
+
+            // ================================================================
+            // Ergonomic typed `LengthExpr<OwnedStorage>` builders
+            // (`pct(100.0) - token(SIDE_W)`, `px(16.0) + rem(1.5)`, ...)
+            // ================================================================
+
+            /// Sets `width` from a typed `LengthExpr` (e.g. `pct(100.0) - token(SIDE_W)`).
+            #[inline]
+            pub fn w_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::Width(SizeExpr::Length(len)));
+                self
+            }
+
+            /// Sets `height` from a typed `LengthExpr`.
+            #[inline]
+            pub fn h_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::Height(SizeExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn min_w_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::MinWidth(SizeExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn max_w_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::MaxWidth(SizeExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn min_h_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::MinHeight(SizeExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn max_h_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::MaxHeight(SizeExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn size_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                let s = SizeExpr::Length(len);
+                self.push_prop(PropValue::Width(s.clone()));
+                self.push_prop(PropValue::Height(s));
+                self
+            }
+
+            #[inline]
+            pub fn basis_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::FlexBasis(SizeExpr::Length(len)));
+                self
+            }
+
+            /// Sets all four padding edges from a typed `LengthExpr` (e.g. `px(16.0) + rem(1.5)`).
+            #[inline]
+            pub fn p_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b1111, len);
+                self
+            }
+
+            #[inline]
+            pub fn px_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b1010, len);
+                self
+            }
+
+            #[inline]
+            pub fn py_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b0101, len);
+                self
+            }
+
+            #[inline]
+            pub fn pt_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b0001, len);
+                self
+            }
+
+            #[inline]
+            pub fn pr_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b0010, len);
+                self
+            }
+
+            #[inline]
+            pub fn pb_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b0100, len);
+                self
+            }
+
+            #[inline]
+            pub fn pl_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_pad_len(0b1000, len);
+                self
+            }
+
+            #[inline]
+            pub fn m_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b1111, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn mx_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b1010, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn my_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b0101, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn mt_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b0001, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn mr_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b0010, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn mb_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b0100, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn ml_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_margin(0b1000, OffsetExpr::Length(len));
+                self
+            }
+
+            #[inline]
+            pub fn gap_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::GapX(len.clone()));
+                self.push_prop(PropValue::GapY(len));
+                self
+            }
+
+            #[inline]
+            pub fn gap_x_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::GapX(len));
+                self
+            }
+
+            #[inline]
+            pub fn gap_y_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::GapY(len));
+                self
+            }
+
+            #[inline]
+            pub fn top_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::InsetTop(OffsetExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn right_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::InsetRight(OffsetExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn bottom_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::InsetBottom(OffsetExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn left_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::InsetLeft(OffsetExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn rounded_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_radius(0b1111, len);
+                self
+            }
+
+            #[inline]
+            pub fn border_width_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_border_width(0b1111, len);
+                self
+            }
+
+            #[inline]
+            pub fn text_size_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::FontSize(len));
+                self
+            }
+
+            #[inline]
+            pub fn leading_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::LineHeight(LineHeightExpr::Length(len)));
+                self
+            }
+
+            #[inline]
+            pub fn tracking_expr(mut self, len: LengthExpr<OwnedStorage>) -> Self {
+                self.push_prop(PropValue::LetterSpacing(LetterSpacingExpr::Length(len)));
+                self
+            }
         }
     };
 }

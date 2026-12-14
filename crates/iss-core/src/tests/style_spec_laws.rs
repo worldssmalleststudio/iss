@@ -979,3 +979,85 @@ fn token_alias_resolution_and_cycle_safety() {
         Some(42.0)
     );
 }
+
+#[test]
+fn ergonomic_length_expr_builders_and_operators() {
+    use crate::length::*;
+
+    crate::define_tokens! {
+        mod layout_tokens {
+            pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0);
+            pub GAP_BASE: ResolvedLength = "--gap-base" => ResolvedLength::Px(12.0);
+        }
+    }
+
+    let table = layout_tokens::default_table();
+    let parent = InheritedEnv::root(table);
+    let env = EvalEnv::default().with_viewport(1000.0, 800.0);
+
+    // `pct(100.0) - token(SIDE_W)` and `px(16.0) + rem(1.5)`
+    let spec = StyleSpec::new()
+        .w_expr(pct(100.0) - token(layout_tokens::SIDE_W))
+        .p_expr(px(16.0) + rem(1.5))
+        .gap_expr(token(layout_tokens::GAP_BASE) * 2.0)
+        .min_w_expr(clamp_len(px(24.0), vw(3.4), px(56.0)))
+        .max_w_expr(min_len(pct(50.0), px(400.0)))
+        .h_expr(max_len(px(48.0), rem(4.0)))
+        .mt_expr(-px(8.0) / 2.0);
+
+    let computed = spec.compute(&parent, &env);
+    assert_eq!(
+        computed.layout.width,
+        ResolvedSize::Length(ResolvedLength::Linear {
+            pct: 100.0,
+            px: -216.0
+        })
+    );
+    if let ResolvedSize::Length(ref w) = computed.layout.width {
+        assert!((w.resolve_px(1200.0) - 984.0).abs() < 1e-4);
+    }
+    // 16px + 1.5 * 16px = 40px
+    assert_eq!(computed.layout.padding.top, ResolvedLength::Px(40.0));
+    // 12px * 2 = 24px
+    assert_eq!(computed.layout.gap_x, ResolvedLength::Px(24.0));
+    assert_eq!(computed.layout.gap_y, ResolvedLength::Px(24.0));
+    // clamp(24, 3.4% of 1000 = 34, 56) = 34px
+    assert_eq!(
+        computed.layout.min_width,
+        ResolvedSize::Length(ResolvedLength::Px(34.0))
+    );
+    // min(50%, 400px) evaluated at 1000px -> 400px; at 600px -> 300px
+    if let ResolvedSize::Length(ref mw) = computed.layout.max_width {
+        assert!((mw.resolve_px(1000.0) - 400.0).abs() < 1e-4);
+        assert!((mw.resolve_px(600.0) - 300.0).abs() < 1e-4);
+    } else {
+        panic!("expected ResolvedSize::Length for max_width");
+    }
+    // max(48px, 64px) = 64px
+    assert_eq!(
+        computed.layout.height,
+        ResolvedSize::Length(ResolvedLength::Px(64.0))
+    );
+    // -8px / 2 = -4px
+    assert_eq!(
+        computed.layout.margin.top,
+        crate::values::ResolvedOffset::Length(ResolvedLength::Px(-4.0))
+    );
+
+    // Non-default root font size (20px): `px(16.0) + rem(1.5)` = 16 + 30 = 46px!
+    let mut env_big = env.clone();
+    env_big.root_font_size_px = 20.0;
+    let c_big = spec.compute(&parent, &env_big);
+    assert_eq!(c_big.layout.padding.top, ResolvedLength::Px(46.0));
+
+    // Unbound token fallback with `token_or`:
+    let fb_spec = StyleSpec::new().w_expr(pct(100.0) - token_or(layout_tokens::SIDE_W, 64.0));
+    let c_fb = fb_spec.compute(&InheritedEnv::default(), &env);
+    assert_eq!(
+        c_fb.layout.width,
+        ResolvedSize::Length(ResolvedLength::Linear {
+            pct: 100.0,
+            px: -64.0
+        })
+    );
+}

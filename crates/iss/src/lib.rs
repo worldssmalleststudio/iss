@@ -351,11 +351,46 @@ macro_rules! define_theme_tw {
     };
 }
 
-/// Ergonomic `tailwind-merge` style composition macro (`cn![base, cond.then(|| ...), override_tw]`).
+/// Ergonomic typed CSS length expression constructors (`pct(100.0) - token(SIDE_W)`,
+/// `px(16.0) + rem(1.5)`, `clamp_len(px(24.0), vw(3.4), px(56.0))`).
 ///
-/// Merges any number of [`TwStyle`], `&TwStyle`, [`IssStyle`], `&IssStyle`, [`StyleRef`], or
-/// `Option<...>` items left-to-right using deterministic `tailwind-merge` conflict semantics
-/// with **zero runtime class string parsing**.
+/// ```
+/// use iss::{define_tokens, length::*, EvalEnv, InheritedEnv, ResolvedLength, StyleSpec};
+///
+/// define_tokens! {
+///     mod t { pub SIDE_W: ResolvedLength = "--side-w" => ResolvedLength::Px(216.0); }
+/// }
+///
+/// let spec = StyleSpec::new()
+///     .w_expr(pct(100.0) - token(t::SIDE_W))
+///     .p_expr(px(16.0) + rem(1.5));
+/// let computed = spec.compute(&InheritedEnv::root(t::default_table()), &EvalEnv::default());
+/// assert_eq!(computed.layout.padding.top, ResolvedLength::Px(40.0));
+/// assert_eq!(
+///     computed.layout.width,
+///     iss::__private_core::values::ResolvedSize::Length(ResolvedLength::Linear {
+///         pct: 100.0,
+///         px: -216.0,
+///     })
+/// );
+/// ```
+///
+/// Passing a `Token<IssColor>` to `length::token(...)` fails at compile time:
+/// ```compile_fail,E0308
+/// use iss::{define_tokens, length::*, IssColor};
+/// define_tokens! {
+///     mod t { pub BRAND: IssColor = "--brand" => IssColor::hex(0x1e78b8); }
+/// }
+/// let _ = pct(100.0) - token(t::BRAND);
+/// ```
+pub mod length {
+    pub use iss_core::length::*;
+}
+
+/// Ergonomic `StyleSpec` monoid composition macro (`cn![base, cond.then(|| ...), override_tw]`).
+///
+/// Lowers directly onto [`StyleSpec::EMPTY`] and [`StyleSpec::with`] (associative, idempotent,
+/// congruent right-biased composition) with **zero runtime class string parsing**.
 ///
 /// ```
 /// use iss::{cn, tw};
@@ -368,19 +403,23 @@ macro_rules! define_theme_tw {
 /// ];
 /// assert_eq!(merged.as_style_ref().resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
 /// assert_eq!(merged.as_style_ref().authored_border_radius(), iss::AuthoredCorners::from_px([0.0, 0.0, 12.0, 12.0]));
+///
+/// // Caller `p-6` overrides base `px-4` cleanly via `StyleSpec::with`:
+/// let overridden = cn![tw!("px-4"), tw!("p-6")];
+/// assert_eq!(overridden.as_style_ref().resolved_padding(), [24.0, 24.0, 24.0, 24.0]);
 /// ```
 #[macro_export]
 macro_rules! cn {
     () => {
-        $crate::IssStyle::new()
+        $crate::StyleSpec::EMPTY
     };
     ($($item:expr),+ $(,)?) => {{
-        let mut __iss_cn = $crate::IssStyle::new();
+        let mut __iss_cn = $crate::StyleSpec::EMPTY;
         $(
             if let ::core::option::Option::Some(__iss_sr) =
                 $crate::IntoOptionalStyle::into_optional_style($item)
             {
-                __iss_cn.mix_in_place(__iss_sr);
+                __iss_cn = __iss_cn.with(__iss_sr);
             }
         )+
         __iss_cn

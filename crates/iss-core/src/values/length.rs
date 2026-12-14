@@ -1,9 +1,10 @@
 //! Typed CSS length and flat RPN `calc()` ASTs (`LengthExpr<S>`, `CalcOp<S>`, `ResolvedLength`).
 
+use core::ops::{Add, Div, Mul, Neg, Sub};
 use std::sync::Arc;
 
 use crate::storage::{OwnedStorage, SmallCopyCow, StaticStorage, Storage};
-use crate::token::{TokenId, TokenRef};
+use crate::token::{Token, TokenId, TokenRef};
 
 /// Viewport-relative CSS length units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -717,6 +718,298 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
         stack[sp - 1]
     } else {
         0.0
+    }
+}
+
+// ============================================================================
+// Ergonomic typed Rust `LengthExpr` builders & arithmetic operators
+// ============================================================================
+
+impl LengthExpr<OwnedStorage> {
+    fn push_rpn(&self, out: &mut Vec<CalcOp<OwnedStorage>>) {
+        match self {
+            Self::Px(v) => out.push(CalcOp::Px(*v)),
+            Self::Rem(v) => out.push(CalcOp::Rem(*v)),
+            Self::Em(v) => out.push(CalcOp::Em(*v)),
+            Self::Lh(v) => out.push(CalcOp::Lh(*v)),
+            Self::Percent(p) => out.push(CalcOp::Percent(*p)),
+            Self::Viewport(u, v) => out.push(CalcOp::Viewport(*u, *v)),
+            Self::Container(u, v) => out.push(CalcOp::Container(*u, *v)),
+            Self::Linear { pct, px } => {
+                out.push(CalcOp::Percent(*pct));
+                out.push(CalcOp::Px(*px));
+                out.push(CalcOp::Add);
+            }
+            Self::Token { token, fallback_px } => {
+                out.push(CalcOp::Token(token.clone()));
+                if let Some(fb) = fallback_px {
+                    out.push(CalcOp::Px(*fb));
+                    out.push(CalcOp::Fallback);
+                }
+            }
+            Self::Calc(ops) => out.extend(ops.iter().cloned()),
+        }
+    }
+
+    /// Combines two length expressions with `min(self, other)`.
+    #[inline]
+    pub fn min(self, other: Self) -> Self {
+        let mut ops = Vec::with_capacity(4);
+        self.push_rpn(&mut ops);
+        other.push_rpn(&mut ops);
+        ops.push(CalcOp::Min);
+        Self::Calc(Arc::from(ops))
+    }
+
+    /// Combines two length expressions with `max(self, other)`.
+    #[inline]
+    pub fn max(self, other: Self) -> Self {
+        let mut ops = Vec::with_capacity(4);
+        self.push_rpn(&mut ops);
+        other.push_rpn(&mut ops);
+        ops.push(CalcOp::Max);
+        Self::Calc(Arc::from(ops))
+    }
+
+    /// Clamps `self` between `min` and `max` (`clamp(min, self, max)`).
+    #[inline]
+    pub fn clamp_range(self, min: Self, max: Self) -> Self {
+        let mut ops = Vec::with_capacity(6);
+        min.push_rpn(&mut ops);
+        self.push_rpn(&mut ops);
+        max.push_rpn(&mut ops);
+        ops.push(CalcOp::Clamp);
+        Self::Calc(Arc::from(ops))
+    }
+}
+
+impl Add for LengthExpr<OwnedStorage> {
+    type Output = Self;
+
+    #[inline]
+    fn add(self, rhs: Self) -> Self::Output {
+        let mut ops = Vec::with_capacity(4);
+        self.push_rpn(&mut ops);
+        rhs.push_rpn(&mut ops);
+        ops.push(CalcOp::Add);
+        Self::Calc(Arc::from(ops))
+    }
+}
+
+impl Sub for LengthExpr<OwnedStorage> {
+    type Output = Self;
+
+    #[inline]
+    fn sub(self, rhs: Self) -> Self::Output {
+        let mut ops = Vec::with_capacity(4);
+        self.push_rpn(&mut ops);
+        rhs.push_rpn(&mut ops);
+        ops.push(CalcOp::Sub);
+        Self::Calc(Arc::from(ops))
+    }
+}
+
+impl Mul<f32> for LengthExpr<OwnedStorage> {
+    type Output = Self;
+
+    #[inline]
+    fn mul(self, rhs: f32) -> Self::Output {
+        let mut ops = Vec::with_capacity(3);
+        self.push_rpn(&mut ops);
+        ops.push(CalcOp::Mul(rhs));
+        Self::Calc(Arc::from(ops))
+    }
+}
+
+impl Mul<LengthExpr<OwnedStorage>> for f32 {
+    type Output = LengthExpr<OwnedStorage>;
+
+    #[inline]
+    fn mul(self, rhs: LengthExpr<OwnedStorage>) -> Self::Output {
+        rhs * self
+    }
+}
+
+impl Div<f32> for LengthExpr<OwnedStorage> {
+    type Output = Self;
+
+    #[inline]
+    fn div(self, rhs: f32) -> Self::Output {
+        let mut ops = Vec::with_capacity(3);
+        self.push_rpn(&mut ops);
+        ops.push(CalcOp::Div(rhs));
+        Self::Calc(Arc::from(ops))
+    }
+}
+
+impl Neg for LengthExpr<OwnedStorage> {
+    type Output = Self;
+
+    #[inline]
+    fn neg(self) -> Self::Output {
+        match self {
+            Self::Px(v) => Self::Px(-v),
+            Self::Rem(v) => Self::Rem(-v),
+            Self::Em(v) => Self::Em(-v),
+            Self::Lh(v) => Self::Lh(-v),
+            Self::Percent(p) => Self::Percent(-p),
+            Self::Viewport(u, v) => Self::Viewport(u, -v),
+            Self::Container(u, v) => Self::Container(u, -v),
+            Self::Linear { pct, px } => Self::Linear { pct: -pct, px: -px },
+            other => other * -1.0,
+        }
+    }
+}
+
+/// Ergonomic typed CSS length expression constructors (`px(16.0) + rem(1.5)`,
+/// `pct(100.0) - token(SIDE_W)`, `clamp_len(px(24.0), vw(3.4), px(56.0))`).
+pub mod builders {
+    use super::{ContainerUnit, LengthExpr, ResolvedLength, Token, ViewportUnit};
+    use crate::storage::OwnedStorage;
+
+    #[inline]
+    pub const fn px(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Px(v)
+    }
+
+    #[inline]
+    pub const fn rem(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Rem(v)
+    }
+
+    #[inline]
+    pub const fn em(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Em(v)
+    }
+
+    #[inline]
+    pub const fn lh(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Lh(v)
+    }
+
+    #[inline]
+    pub const fn pct(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Percent(v)
+    }
+
+    #[inline]
+    pub const fn vw(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Vw, v)
+    }
+
+    #[inline]
+    pub const fn vh(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Vh, v)
+    }
+
+    #[inline]
+    pub const fn vmin(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Vmin, v)
+    }
+
+    #[inline]
+    pub const fn vmax(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Vmax, v)
+    }
+
+    #[inline]
+    pub const fn dvw(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Dvw, v)
+    }
+
+    #[inline]
+    pub const fn dvh(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Dvh, v)
+    }
+
+    #[inline]
+    pub const fn svw(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Svw, v)
+    }
+
+    #[inline]
+    pub const fn svh(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Svh, v)
+    }
+
+    #[inline]
+    pub const fn lvw(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Lvw, v)
+    }
+
+    #[inline]
+    pub const fn lvh(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Viewport(ViewportUnit::Lvh, v)
+    }
+
+    #[inline]
+    pub const fn cqw(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Container(ContainerUnit::Cqw, v)
+    }
+
+    #[inline]
+    pub const fn cqh(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Container(ContainerUnit::Cqh, v)
+    }
+
+    #[inline]
+    pub const fn cqi(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Container(ContainerUnit::Cqi, v)
+    }
+
+    #[inline]
+    pub const fn cqb(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Container(ContainerUnit::Cqb, v)
+    }
+
+    #[inline]
+    pub const fn cqmin(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Container(ContainerUnit::Cqmin, v)
+    }
+
+    #[inline]
+    pub const fn cqmax(v: f32) -> LengthExpr<OwnedStorage> {
+        LengthExpr::Container(ContainerUnit::Cqmax, v)
+    }
+
+    /// References a compile-time typed `Token<ResolvedLength>` inside a length expression.
+    #[inline]
+    pub fn token(tok: Token<ResolvedLength>) -> LengthExpr<OwnedStorage> {
+        tok.as_length_expr()
+    }
+
+    /// References a compile-time typed `Token<ResolvedLength>` with a pixel fallback.
+    #[inline]
+    pub fn token_or(tok: Token<ResolvedLength>, fallback_px: f32) -> LengthExpr<OwnedStorage> {
+        tok.with_fallback_px(fallback_px)
+    }
+
+    /// Constructs `min(a, b)`.
+    #[inline]
+    pub fn min_len(
+        a: LengthExpr<OwnedStorage>,
+        b: LengthExpr<OwnedStorage>,
+    ) -> LengthExpr<OwnedStorage> {
+        a.min(b)
+    }
+
+    /// Constructs `max(a, b)`.
+    #[inline]
+    pub fn max_len(
+        a: LengthExpr<OwnedStorage>,
+        b: LengthExpr<OwnedStorage>,
+    ) -> LengthExpr<OwnedStorage> {
+        a.max(b)
+    }
+
+    /// Constructs `clamp(lo, val, hi)`.
+    #[inline]
+    pub fn clamp_len(
+        lo: LengthExpr<OwnedStorage>,
+        val: LengthExpr<OwnedStorage>,
+        hi: LengthExpr<OwnedStorage>,
+    ) -> LengthExpr<OwnedStorage> {
+        val.clamp_range(lo, hi)
     }
 }
 

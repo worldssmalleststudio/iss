@@ -165,6 +165,21 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn with(self, other: impl Into<StyleSpec>) -> StyleSpec {
+        self.inner.with(other)
+    }
+
+    #[inline]
+    pub fn with_override(self, other: impl Into<StyleSpec>) -> StyleSpec {
+        self.inner.with_override(other)
+    }
+
+    #[inline]
+    pub fn concat_tw_cascade(self, other: impl Into<StyleSpec>) -> StyleSpec {
+        self.inner.concat_tw_cascade(other)
+    }
+
+    #[inline]
     pub fn mix<'b>(self, other: impl Into<StyleRef<'b>>) -> StyleSpec {
         self.inner.with(other.into().into_owned())
     }

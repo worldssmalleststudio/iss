@@ -1135,6 +1135,11 @@ impl TwStyle {
     pub fn with_override(self, other: impl Into<StyleSpec>) -> StyleSpec {
         StyleSpec::Static(self.0).with_override(other)
     }
+
+    #[inline]
+    pub fn concat_tw_cascade(self, other: impl Into<StyleSpec>) -> StyleSpec {
+        StyleSpec::Static(self.0).concat_tw_cascade(other)
+    }
 }
 
 impl PartialEq for TwStyle {

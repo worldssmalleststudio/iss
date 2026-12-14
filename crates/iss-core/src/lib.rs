@@ -64,6 +64,7 @@ pub use theme::{IntoThemeEase, IssTheme, ThemeValue};
 pub use token::{
     Token, TokenExpr, TokenId, TokenRef, TokenSettable, TokenTable, TokenTyped, TokenValue,
 };
+pub use values::length::builders as length;
 pub use values::{EasingSpec, LengthExpr, ResolvedLength};
 
 #[cfg(test)]
