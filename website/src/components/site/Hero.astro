@@ -1,351 +1,84 @@
 ---
 import Wordmark from './Wordmark.astro';
 import Ico from './Ico.astro';
-import Code from './Code.astro';
-import PeekButton from './PeekButton.astro';
+import { heroTokens, heroClasses } from '../../data/landing';
+import { twCss } from '../../lib/tw-preview';
+import { renderTwCall } from '../../lib/render-code';
 
-const MAIL = [
-  {
-    id: 'm1',
-    from: 'Maya Lindqvist',
-    initials: 'ML',
-    av: '#3f78d6',
-    subject: 'Glass panels for the settings app',
-    snippet: 'I moved the sidebar onto backdrop-blur-xl and it finally matches the mockup.',
-    time: '09:12',
-    unread: true,
-    starred: false,
-    body: [
-      'I moved the settings sidebar onto backdrop-blur-xl with a 62% white fill, and it finally matches the mockup.',
-      'Two things before I merge: the dividers disappear in dark mode, and the active row needs a little more contrast. Could you take a look this afternoon?',
-    ],
-  },
-  {
-    id: 'm2',
-    from: 'Theo Marsh',
-    initials: 'TM',
-    av: '#c98a2b',
-    subject: 'Workspace pills',
-    snippet: 'The active pill animation feels right. Could the others get a hover state?',
-    time: '08:47',
-    unread: true,
-    starred: false,
-    body: [
-      'The active pill animation feels right. It settles without bouncing.',
-      'Could the inactive ones get a hover state? Right now nothing tells you they are clickable. I tried hover:bg-white/10 and it looks fine on both wallpapers.',
-    ],
-  },
-  {
-    id: 'm3',
-    from: 'Kibby',
-    initials: 'KB',
-    av: '#4b5a76',
-    subject: 'Bar config updated',
-    snippet: 'The clock uses tabular figures now, so the tray stops jittering.',
-    time: '08:10',
-    unread: false,
-    starred: true,
-    body: [
-      'Pulled the new bar config on both machines. The clock uses tabular figures now, so the minutes stop nudging the tray icons.',
-      'Battery and network icons are next.',
-    ],
-  },
-  {
-    id: 'm4',
-    from: 'Ines Okafor',
-    initials: 'IO',
-    av: '#d0708a',
-    subject: 'Lunch on Thursday?',
-    snippet: 'The ramen place by the station is open again.',
-    time: 'Yesterday',
-    unread: false,
-    starred: false,
-    body: [
-      'The ramen place by the station is open again. Thursday at one? I can book a table for four.',
-      'Bring the laptop if you want to show off the new theme switcher.',
-    ],
-  },
-  {
-    id: 'm5',
-    from: 'Arjun Mehta',
-    initials: 'AM',
-    av: '#2f5fb0',
-    subject: 'Re: Theme presets',
-    snippet: 'Paper is my favourite. It reads like a printed manual.',
-    time: 'Mon',
-    unread: false,
-    starred: false,
-    body: [
-      'Paper is my favourite. It reads like a printed manual, and the orange accent is easy on the eyes late at night.',
-      'Smoked could use a touch more contrast on secondary text.',
-    ],
-  },
-  {
-    id: 'm6',
-    from: 'Nadia Ferreira',
-    initials: 'NF',
-    av: '#8a6a4a',
-    subject: 'Release checklist',
-    snippet: 'Changelog is drafted and the docs build passes.',
-    time: 'Mon',
-    unread: false,
-    starred: false,
-    body: [
-      'Changelog is drafted and the docs build passes. One review left on the dark mode fix, then we tag it.',
-    ],
-  },
-];
-
-const first = MAIL[0];
+const chips = heroTokens.filter((t) => !t.locked);
+const initial = heroClasses();
+const css = twCss('[data-tw-id="hero-card"]', initial);
 ---
 
-<section class="hero" aria-labelledby="hero-title">
-  <div class="wrap hero-grid">
-    <div class="hero-copy enter">
-      <div class="hero-mark">
-        <Wordmark label="ISS" />
-        <Wordmark variant="sticker" label="ISS" />
+<section class="sec hero" id="top" aria-labelledby="hero-title">
+  <div class="frame hero-frame">
+    <div class="hero-copy">
+      <div class="hero-logo">
+        <Wordmark variant="wordmark" class="hero-wordmark" />
+        <Wordmark variant="sticker" class="hero-sticker" />
       </div>
-      <h1 id="hero-title">Tailwind classes for <em>native Rust apps</em></h1>
-      <p class="hero-sub">
-        ISS styles Iced widgets with the Tailwind CSS v4 classes you already write for the web. Every class is checked
-        when your app compiles, and a typo comes back with a suggestion.
+      <h1 id="hero-title">Tailwind CSS for native Rust apps</h1>
+      <p class="lede">
+        <span class="when-default">Write the Tailwind classes you already know on Iced widgets, and ISS checks every one of them when your app compiles.</span>
+        <span class="when-uwu">Write the Tailwind classes you already know on Iced widgets. ISS checks every one at compile time, even the cute ones.</span>
       </p>
       <div class="hero-actions">
-        <a class="btn btn-solid" href="/guides/getting-started/">
-          Get started
-          <Ico name="arrow-right" size={16} class="ico-arrow" />
-        </a>
-        <a class="btn btn-glass" href="/utilities/">Browse utilities</a>
-        <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy cargo add iced iss">
-          <code><span class="dim">$</span> cargo add iced iss</code>
-          <span class="cmd-copy">
-            <Ico name="copy" size={15} class="ico-copy" />
-            <Ico name="check" size={15} class="ico-done" />
-          </span>
-        </button>
+        <a class="btn btn-solid" href="/guides/getting-started/">Get started <Ico name="arrow" size={16} /></a>
+        <a class="btn btn-line" href="/utilities/">Browse 184 utilities</a>
       </div>
-      <p class="hero-facts">
-        <span>v0.2 for Iced 0.14</span>
-        <span>MIT licensed</span>
-        <span>No unsafe code</span>
-      </p>
-      <p class="uwu-note glass" role="status">
-        uwu mode is on. Your classes still compile.
-        <a href="/" data-uwu-off>Turn it off</a>
-      </p>
+      <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
+        <code><span class="cmd-prompt">$</span> cargo add iced iss</code>
+        <span class="cmd-icons" aria-hidden="true">
+          <Ico name="copy" size={15} class="ico-copy" />
+          <Ico name="check" size={15} class="ico-done" />
+        </span>
+      </button>
+      <p class="uwu-note" role="status">uwu mode is on. Your classes still compile. <a href="/" data-uwu-off>Turn it off</a></p>
     </div>
 
-    <div class="desk desk-enter" data-desk aria-label="A Linux desktop built from ISS styled widgets">
-      <div class="bar glass">
-        <div class="ws" role="tablist" aria-label="Workspaces">
-          {
-            [1, 2, 3, 4, 5].map((n) => (
-              <button type="button" role="tab" aria-current={n === 1 ? 'true' : 'false'} aria-label={`Workspace ${n}`} data-ws={n}>
-                {n}
-              </button>
-            ))
-          }
-        </div>
-        <div class="clock" data-clock><span class="date">Mon 14 Dec&nbsp;&nbsp;</span><span data-clock-time>09:41</span></div>
-        <div class="tray">
-          <span class="hide-sm" data-tray-wifi><Ico name="wifi" size={15} /></span>
-          <span class="hide-sm"><Ico name="volume" size={15} /></span>
-          <span class="batt"><Ico name="battery" size={16} /><span>82%</span></span>
+    <div class="panel play" data-hero>
+      <div class="panel-head">
+        <span class="panel-title">Live preview</span>
+        <span class="panel-hint">Click a class to switch it off</span>
+        <div class="seg" role="radiogroup" aria-label="Preview theme" data-scheme-switch="hero">
+          <button type="button" role="radio" aria-checked="true" data-value="light">Light</button>
+          <button type="button" role="radio" aria-checked="false" data-value="dark">Dark</button>
         </div>
       </div>
 
-      <div class="tiles">
-        <!-- Junco mail -->
-        <article class="win win-mail glass" data-peek="mail" data-mail aria-label="Junco mail">
-          <div class="win-head">
-            <div class="win-title">
-              <Ico name="inbox" size={16} />
-              <span>Inbox</span>
-              <span class="count" data-unread-count>2 unread</span>
-            </div>
-            <div class="win-tools">
-              <PeekButton target="mail" />
-              <span class="win-close" aria-hidden="true"><Ico name="x" size={12} stroke={2.2} /></span>
-            </div>
-          </div>
-          <div class="faces">
-            <div class="face-ui mail">
-              <div class="mail-list">
-                <label class="mail-search">
-                  <Ico name="search" size={15} />
-                  <span class="sr-only">Search mail</span>
-                  <input type="search" placeholder="Search mail" data-mail-search autocomplete="off" />
-                </label>
-                <div data-mail-rows>
-                  {
-                    MAIL.map((m, i) => (
-                      <button
-                        type="button"
-                        class:list={['row', { 'is-unread': m.unread, 'is-starred': m.starred }]}
-                        aria-current={i === 0 ? 'true' : 'false'}
-                        data-mail-id={m.id}
-                      >
-                        <span class="av" style={`--av:${m.av}`} aria-hidden="true">
-                          {m.initials}
-                        </span>
-                        <span class="row-main">
-                          <span class="row-from">{m.from}</span>
-                          <span class="row-subj">{m.subject}</span>
-                          <span class="row-snip">{m.snippet}</span>
-                        </span>
-                        <span class="row-meta">
-                          <span>{m.time}</span>
-                          <span class="dot" aria-hidden="true" />
-                          <Ico name="star" size={12} class="star-mini" />
-                        </span>
-                      </button>
-                    ))
-                  }
-                </div>
-              </div>
-
-              <div class="reader" data-reader>
-                <div class="reader-head">
-                  <div class="reader-tools">
-                    <button type="button" class="tool back" data-reader-back aria-label="Back to inbox">
-                      <Ico name="chevron-left" size={16} />
-                    </button>
-                    <button type="button" class="tool" data-reader-archive aria-label="Archive">
-                      <Ico name="archive" size={16} />
-                    </button>
-                    <button type="button" class="tool star-btn" data-reader-star aria-pressed="false" aria-label="Star">
-                      <Ico name="star" size={16} />
-                    </button>
-                    <button type="button" class="tool" data-reader-reply aria-label="Reply">
-                      <Ico name="reply" size={16} />
-                    </button>
-                  </div>
-                  <h3 class="reader-subj" data-reader-subj>{first.subject}</h3>
-                  <div class="reader-from">
-                    <span class="av" data-reader-av style={`--av:${first.av}`} aria-hidden="true">{first.initials}</span>
-                    <span>
-                      <strong data-reader-name>{first.from}</strong>
-                      to me
-                    </span>
-                    <span class="when" data-reader-time>{first.time}</span>
-                  </div>
-                </div>
-                <div class="reader-body" data-reader-body>
-                  {first.body.map((p) => <p>{p}</p>)}
-                </div>
-                <form class="compose" data-compose>
-                  <label class="sr-only" for="reply-input">Reply</label>
-                  <input id="reply-input" type="text" placeholder={`Reply to ${first.from.split(' ')[0]}`} autocomplete="off" data-compose-input />
-                  <button type="submit" class="send" disabled data-compose-send>
-                    <Ico name="send" size={14} />
-                    Send
-                  </button>
-                </form>
-              </div>
-            </div>
-            <div class="face-code">
-              <Code id="mail" label="Rust for the Junco mail window" />
-            </div>
-          </div>
-          <div class="toast" role="status" data-toast>
-            <Ico name="check" size={14} stroke={2.2} />
-            <span data-toast-text>Reply sent</span>
+      <div class="stage stage-wall" data-scheme="light" data-scheme-target="hero">
+        <div class="wall" aria-hidden="true">
+          <span class="wall-disc"></span>
+          <span class="wall-block"></span>
+          <span class="wall-dot"></span>
+        </div>
+        <article class="mail" data-tw-id="hero-card" aria-label="Preview of the styled mail card">
+          <header class="mail-top">
+            <span class="mail-av" aria-hidden="true">ML</span>
+            <span class="mail-who"><strong>Maya Lindqvist</strong><span>to Design</span></span>
+            <time class="mail-time">09:12</time>
+          </header>
+          <h3>Glass panels for the settings app</h3>
+          <p>The sidebar is on backdrop-blur-xl now and matches the mockup. Can you check it in dark mode?</p>
+          <div class="mail-actions" aria-hidden="true">
+            <span class="mbtn mbtn-solid"><Ico name="reply" size={14} /> Reply</span>
+            <span class="mbtn"><Ico name="archive" size={14} /> Archive</span>
           </div>
         </article>
-
-        <!-- Player -->
-        <article class="win win-player glass" data-peek="player" data-player aria-label="Music player">
-          <div class="win-head">
-            <div class="win-title">Now playing</div>
-            <div class="win-tools">
-              <PeekButton target="player" />
-              <span class="win-close" aria-hidden="true"><Ico name="x" size={12} stroke={2.2} /></span>
-            </div>
-          </div>
-          <div class="faces">
-            <div class="face-ui player">
-              <div class="np">
-                <span class="cover" aria-hidden="true" />
-                <div class="np-text">
-                  <div class="np-title">Night Ferry</div>
-                  <div class="np-artist">Lumen Coast</div>
-                </div>
-                <span class="eq" aria-hidden="true"><i /><i /><i /><i /></span>
-              </div>
-              <div class="scrub">
-                <label class="sr-only" for="np-pos">Track position</label>
-                <input id="np-pos" class="range" type="range" min="0" max="228" value="86" step="1" data-np-pos />
-                <div class="times">
-                  <span data-np-cur>1:26</span>
-                  <span>3:48</span>
-                </div>
-              </div>
-              <div class="transport">
-                <button type="button" class="tool" aria-label="Previous track" data-np-prev><Ico name="prev" size={18} /></button>
-                <button type="button" class="play" aria-label="Play" data-np-play>
-                  <Ico name="play" size={18} class="ico-play" />
-                  <Ico name="pause" size={18} class="ico-pause" />
-                </button>
-                <button type="button" class="tool" aria-label="Next track" data-np-next><Ico name="next" size={18} /></button>
-              </div>
-            </div>
-            <div class="face-code">
-              <Code id="player" label="Rust for the music player" />
-            </div>
-          </div>
-        </article>
-
-        <!-- Quick settings -->
-        <article class="win win-qs glass" data-peek="settings" aria-label="Quick settings">
-          <div class="win-head">
-            <div class="win-title">Quick settings</div>
-            <div class="win-tools">
-              <PeekButton target="settings" />
-              <span class="win-close" aria-hidden="true"><Ico name="x" size={12} stroke={2.2} /></span>
-            </div>
-          </div>
-          <div class="faces">
-            <div class="face-ui qs">
-              <div class="qs-grid">
-                <button type="button" class="qt" aria-pressed="true" data-qt="wifi" data-on="Home" data-off="Off">
-                  <span class="qt-ico"><Ico name="wifi" size={16} /></span>
-                  <span class="qt-text"><span class="qt-name">Wi-Fi</span><span class="qt-state">Home</span></span>
-                </button>
-                <button type="button" class="qt" aria-pressed="false" data-qt="bt" data-on="2 devices" data-off="Off">
-                  <span class="qt-ico"><Ico name="bluetooth" size={16} /></span>
-                  <span class="qt-text"><span class="qt-name">Bluetooth</span><span class="qt-state">Off</span></span>
-                </button>
-                <button type="button" class="qt" aria-pressed="false" data-qt="night" data-on="Until 07:00" data-off="Off">
-                  <span class="qt-ico"><Ico name="moon" size={16} /></span>
-                  <span class="qt-text"><span class="qt-name">Night light</span><span class="qt-state">Off</span></span>
-                </button>
-                <button type="button" class="qt" aria-pressed="false" data-qt="focus" data-on="Muted" data-off="Off">
-                  <span class="qt-ico"><Ico name="focus" size={16} /></span>
-                  <span class="qt-text"><span class="qt-name">Focus</span><span class="qt-state">Off</span></span>
-                </button>
-              </div>
-              <div class="qs-slider">
-                <Ico name="volume" size={16} />
-                <label class="sr-only" for="qs-vol">Volume</label>
-                <input id="qs-vol" class="range" type="range" min="0" max="100" value="64" data-qs-range />
-                <span class="val" data-qs-val>64</span>
-              </div>
-              <div class="qs-slider">
-                <Ico name="sun" size={16} />
-                <label class="sr-only" for="qs-bri">Brightness</label>
-                <input id="qs-bri" class="range" type="range" min="0" max="100" value="80" data-qs-range />
-                <span class="val" data-qs-val>80</span>
-              </div>
-            </div>
-            <div class="face-code">
-              <Code id="settings" label="Rust for the quick settings panel" />
-            </div>
-          </div>
-        </article>
+        <style data-tw-style="hero" set:html={css}></style>
       </div>
+
+      <div class="chips" role="group" aria-label="Classes on the card">
+        {
+          chips.map((t) => (
+            <button type="button" class="chip" aria-pressed="true" data-hero-chip={t.tw}>
+              {t.tw}
+            </button>
+          ))
+        }
+      </div>
+
+      <pre class="code code-tight" aria-label="Rust for this card"><code data-hero-code set:html={renderTwCall('container', 'mail', initial)} /></pre>
     </div>
   </div>
-
-  <script type="application/json" id="mail-data" set:html={JSON.stringify(MAIL)} />
 </section>

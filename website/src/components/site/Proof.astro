@@ -1,0 +1,94 @@
+---
+import Ico from './Ico.astro';
+import { stats, proofCards, switchClasses } from '../../data/landing';
+import { twCss } from '../../lib/tw-preview';
+import { renderTwCall } from '../../lib/render-code';
+
+const css = [
+  ...proofCards.map((c) => twCss(`[data-tw-id="proof-${c.id}"]`, c.classes)),
+  twCss('[data-tw-id="proof-switch"]', switchClasses),
+].join('\n');
+
+const callParts = (call: string) => {
+  const m = call.match(/^([a-z_]+)\((.*)\)$/)!;
+  return { fn: m[1], child: m[2] };
+};
+---
+
+<section class="sec" id="proof" aria-labelledby="proof-title">
+  <div class="frame">
+    <header class="sec-head">
+      <p class="eyebrow">Coverage and parity</p>
+      <h2 id="proof-title">Checked against Tailwind, class by class</h2>
+      <p>
+        ISS covers every utility page in the Tailwind CSS v4 reference. Its parity suite renders the same markup in
+        headless Chromium and in Iced, then compares the pixels.
+      </p>
+    </header>
+
+    <dl class="stats">
+      {
+        stats.map((s) => (
+          <div class="stat">
+            <dt>{s.label}</dt>
+            <dd>{s.value}</dd>
+          </div>
+        ))
+      }
+    </dl>
+
+    <div class="proof-grid">
+      {
+        proofCards.map((c) => {
+          const { fn, child } = callParts(c.call);
+          return (
+            <figure class="panel proof">
+              <div class="stage stage-plain proof-stage" data-scheme="light" data-scheme-follow>
+                {c.id === 'mail' && (
+                  <article class="mail mail-sm" data-tw-id="proof-mail">
+                    <header class="mail-top">
+                      <span class="mail-av" aria-hidden="true">JR</span>
+                      <span class="mail-who"><strong>Jonas Reyes</strong><span>Release notes</span></span>
+                      <time class="mail-time">14:03</time>
+                    </header>
+                    <p>Build 0.2 is tagged. The changelog is in the shared folder.</p>
+                  </article>
+                )}
+                {c.id === 'pill' && (
+                  <div class="pill" data-tw-id="proof-pill">
+                    <Ico name="wifi" size={15} />
+                    <span>Studio 5G</span>
+                    <span class="pill-sep" aria-hidden="true" />
+                    <Ico name="battery" size={15} />
+                    <span>82%</span>
+                    <span class="pill-sep" aria-hidden="true" />
+                    <span>16:40</span>
+                  </div>
+                )}
+                {c.id === 'setting' && (
+                  <div class="setting" data-tw-id="proof-setting">
+                    <span class="row-text">
+                      <strong>Reduce motion</strong>
+                      <span>Skip window animations</span>
+                    </span>
+                    <span class="switch" data-tw-id="proof-switch" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+              <figcaption>
+                <span class="proof-title">{c.title}</span>
+                <span class="proof-note">{c.note}</span>
+              </figcaption>
+              <pre class="code code-wrap code-sm"><code set:html={renderTwCall(fn, child, c.classes)} /></pre>
+            </figure>
+          );
+        })
+      }
+    </div>
+    <p class="proof-caption">
+      The previews are drawn by your browser from the class strings shown, the same strings an Iced app passes to
+      <code class="inline">tw!</code>.
+    </p>
+    <style set:html={css}></style>
+  </div>
+</section>

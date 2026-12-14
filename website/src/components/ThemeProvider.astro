@@ -1,0 +1,24 @@
+---
+// Applies the saved light or dark theme before first paint. Light is the default.
+// The home page saves the same 'starlight-theme' key, so a theme picked there carries into the docs.
+---
+
+<script is:inline>
+	window.StarlightThemeProvider = (() => {
+		const root = document.documentElement;
+		let theme = 'light';
+		try {
+			const saved = localStorage.getItem('starlight-theme');
+			if (saved === 'light' || saved === 'dark') theme = saved;
+		} catch {}
+		root.dataset.theme = theme;
+		return {
+			updatePickers() {
+				document.querySelectorAll('iss-theme-toggle button').forEach((b) => {
+					const dark = root.dataset.theme === 'dark';
+					b.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+				});
+			},
+		};
+	})();
+</script>

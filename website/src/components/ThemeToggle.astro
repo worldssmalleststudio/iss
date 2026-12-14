@@ -1,0 +1,78 @@
+---
+// Light and dark toggle for the docs header and mobile menu, matching the home page toggle.
+import { Icon } from '@astrojs/starlight/components';
+---
+
+<iss-theme-toggle>
+  <button type="button" class="iss-theme-btn" aria-label="Switch to dark mode">
+    <Icon name="sun" class="iss-sun" size="1.1rem" />
+    <Icon name="moon" class="iss-moon" size="1.1rem" />
+  </button>
+</iss-theme-toggle>
+
+<script>
+  type Theme = 'light' | 'dark';
+
+  function sync() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    document.querySelectorAll<HTMLButtonElement>('iss-theme-toggle button').forEach((b) =>
+      b.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'),
+    );
+  }
+
+  function apply(theme: Theme) {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    try {
+      localStorage.setItem('starlight-theme', theme);
+    } catch {
+      // Storage can be blocked; the theme still applies for this page.
+    }
+    sync();
+  }
+
+  class IssThemeToggle extends HTMLElement {
+    connectedCallback() {
+      sync();
+      this.querySelector('button')?.addEventListener('click', () =>
+        apply(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'),
+      );
+    }
+  }
+
+  if (!customElements.get('iss-theme-toggle')) customElements.define('iss-theme-toggle', IssThemeToggle);
+</script>
+
+<style>
+  .iss-theme-btn {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--iss-line);
+    background: var(--sl-color-bg);
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+    transition: color 150ms ease, background-color 150ms ease;
+  }
+
+  .iss-theme-btn:hover {
+    color: var(--iss-ink);
+    background: var(--iss-surface);
+  }
+
+  .iss-theme-btn:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 2px;
+  }
+
+  .iss-theme-btn :global(svg) {
+    grid-area: 1 / 1;
+  }
+
+  :global([data-theme='light']) .iss-theme-btn :global(.iss-moon),
+  :global([data-theme='dark']) .iss-theme-btn :global(.iss-sun) {
+    display: none;
+  }
+</style>

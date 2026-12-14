@@ -1,21 +1,47 @@
 ---
 import Wordmark from './Wordmark.astro';
+import Ico from './Ico.astro';
 ---
 
-<footer class="foot">
-  <div class="wrap">
-    <div class="foot-row glass">
-      <div class="foot-brand">
-        <Wordmark label="ISS" />
-        <span>by World's Smallest Studio · MIT licensed</span>
-      </div>
-      <nav class="foot-links" aria-label="Footer">
-        <a href="/guides/getting-started/">Docs</a>
-        <a href="/utilities/">Utilities</a>
-        <a href="https://github.com/worldssmalleststudio/iss">GitHub</a>
-        <a href="https://crates.io/crates/iss">crates.io</a>
-        <a href="/?uwu=true" class="uwu-link" data-uwu-toggle>?uwu=true</a>
-      </nav>
+<section class="sec cta" aria-labelledby="cta-title">
+  <div class="frame cta-frame">
+    <div class="cta-copy">
+      <h2 id="cta-title">Add ISS to your Iced app</h2>
+      <p>One crate, the Tailwind classes you already know, checked every time you build.</p>
     </div>
+    <div class="cta-actions">
+      <button type="button" class="cmd cmd-lg" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
+        <code><span class="cmd-prompt">$</span> cargo add iced iss</code>
+        <span class="cmd-icons" aria-hidden="true">
+          <Ico name="copy" size={15} class="ico-copy" />
+          <Ico name="check" size={15} class="ico-done" />
+        </span>
+      </button>
+      <div class="cta-links">
+        <a class="btn btn-solid" href="/guides/getting-started/">Read the docs <Ico name="arrow" size={16} /></a>
+        <a class="btn btn-line" href="/utilities/">Utilities</a>
+        <a class="btn btn-line" href="https://github.com/worldssmalleststudio/iss"><Ico name="github" size={16} /> GitHub</a>
+        <a class="btn btn-line" href="https://crates.io/crates/iss">crates.io</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="frame foot-frame">
+    <div class="foot-brand">
+      <Wordmark variant="lockup" class="foot-mark" />
+      <span>By World's Smallest Studio. MIT licensed.</span>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="/guides/getting-started/">Docs</a>
+      <a href="/utilities/">Utilities</a>
+      <a href="https://github.com/worldssmalleststudio/iss">GitHub</a>
+      <a href="https://crates.io/crates/iss">crates.io</a>
+      <a href="/?uwu=true" class="uwu-link" data-uwu-toggle>
+        <span class="when-default">?uwu=true</span>
+        <span class="when-uwu">?uwu=false</span>
+      </a>
+    </nav>
   </div>
 </footer>

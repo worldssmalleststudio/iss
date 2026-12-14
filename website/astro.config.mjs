@@ -43,8 +43,8 @@ export default defineConfig({
       },
       favicon: '/favicon.svg',
       components: {
-        ThemeSelect: './src/components/LookSelect.astro',
-        ThemeProvider: './src/components/LookProvider.astro',
+        ThemeSelect: './src/components/ThemeToggle.astro',
+        ThemeProvider: './src/components/ThemeProvider.astro',
       },
       social: [
         {
@@ -75,7 +75,7 @@ export default defineConfig({
           tag: 'link',
           attrs: {
             rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap',
+            href: 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@400;500&display=swap',
           },
         },
         {

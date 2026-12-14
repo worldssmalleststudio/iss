@@ -25,6 +25,7 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import brand_mark
 from docs_data.utilities_a import SECTIONS_A, UTILITIES_A
 from docs_data.utilities_b import SECTIONS_B, UTILITIES_B
 
@@ -297,8 +298,8 @@ export default defineConfig({{
       }},
       favicon: '/favicon.svg',
       components: {{
-        ThemeSelect: './src/components/LookSelect.astro',
-        ThemeProvider: './src/components/LookProvider.astro',
+        ThemeSelect: './src/components/ThemeToggle.astro',
+        ThemeProvider: './src/components/ThemeProvider.astro',
       }},
       social: [
         {{
@@ -329,7 +330,7 @@ export default defineConfig({{
           tag: 'link',
           attrs: {{
             rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap',
+            href: 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@400;500&display=swap',
           }},
         }},
         {{
@@ -1839,120 +1840,85 @@ import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
 
 # The "iss" wordmark from website/src/components/site/Wordmark.astro (viewBox 0 0 63 46),
 # as polylines so PIL can draw it. Each "s" is two straight runs joined by quarter arcs.
-def _wordmark_polylines(ox: float, oy: float, k: float) -> list[list[tuple[float, float]]]:
-    import math
-
-    def arc(cx: float, cy: float, r: float, a0: float, a1: float, n: int = 10) -> list[tuple[float, float]]:
-        return [
-            (cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n)))
-            for i in range(n + 1)
-        ]
-
-    def s_glyph(dx: float) -> list[tuple[float, float]]:
-        pts = [(35 + dx, 19)]
-        pts += arc(18.5 + dx, 23.5, 4.5, -90, -180)
-        pts += arc(18.5 + dx, 26.5, 4.5, 180, 90)
-        pts += arc(27.5 + dx, 35.5, 4.5, -90, 0)
-        pts += arc(27.5 + dx, 38.5, 4.5, 0, 90)
-        pts.append((11 + dx, 43))
-        return pts
-
-    lines = [[(3, 16), (3, 46)], s_glyph(0), s_glyph(28)]
-    return [[(ox + x * k, oy + y * k) for x, y in line] for line in lines]
-
-
-def _draw_wordmark(draw, ox: float, oy: float, k: float, ink, sheet) -> None:
-    draw.rounded_rectangle([ox + 3.4 * k, oy + 1.6 * k, ox + 9.4 * k, oy + 7.6 * k], radius=1.3 * k, fill=sheet)
-    draw.rounded_rectangle([ox, oy + 5 * k, ox + 6 * k, oy + 11 * k], radius=1.3 * k, fill=ink)
-    for line in _wordmark_polylines(ox, oy, k):
-        draw.line(line, fill=ink, width=round(6 * k), joint="curve")
-
-
 def generate_og_card() -> None:
-    """Render the 1200x630 Daylight OG card (<= 80 KB): wordmark, headline and the four looks."""
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
+    """Render the 1200x630 OG card (<= 80 KB) in the light site style: framed column, hatched rails, lockup, headline and a tw! snippet."""
+    from PIL import Image, ImageDraw, ImageFont, features
+
 
     out_path = os.path.join(WEBSITE_DIR, "public", "assets", "og-card.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
     W, H, SS = 1200, 630, 2  # drawn at 2x and scaled down for clean edges
-
-    # Sky mist ground with a warm glow in the top right, like the home page in Daylight.
-    small = Image.new("RGB", (240, 126))
-    px = small.load()
-    for y in range(126):
-        ny = y / 126.0
-        for x in range(240):
-            nx = x / 240.0
-            top = (205, 226, 245)
-            bottom = (236, 242, 248)
-            r, g, b = (top[i] + (bottom[i] - top[i]) * ny for i in range(3))
-            d = ((nx - 0.86) / 0.34) ** 2 + ((ny - 0.08) / 0.5) ** 2
-            glow = max(0.0, 1.0 - d) ** 2 * 0.55
-            r += (255 - r) * glow
-            g += (226 - g) * glow
-            b += (178 - b) * glow
-            px[x, y] = (int(r), int(g), int(b))
-    img = small.resize((W * SS, H * SS), Image.Resampling.BICUBIC).convert("RGBA")
+    img = Image.new("RGB", (W * SS, H * SS), (255, 255, 255))
+    draw = ImageDraw.Draw(img, "RGBA")
 
     font_dir = os.path.join(REPO_ROOT, "crates", "iss-parity", "assets", "fonts")
-    f_h1 = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 58 * SS)
-    f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 25 * SS)
-    f_card = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 17 * SS)
-    f_small = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 14 * SS)
-    f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 20 * SS)
+    f_h1 = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 62 * SS)
+    f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 24 * SS)
+    f_label = ImageFont.truetype(os.path.join(font_dir, "Inter-Medium.otf"), 15 * SS)
+    f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 19 * SS)
 
-    ink = (17, 19, 24, 255)
-    ink2 = (59, 67, 84, 255)
-    accent = (47, 107, 222, 255)
+    ink = (9, 9, 11, 255)
+    muted = (82, 82, 91, 255)
+    faint = (113, 113, 122, 255)
+    line = (228, 228, 231, 255)
+    sky = (2, 132, 199, 255)
+    amber = (180, 83, 9, 255)
 
-    # Four look cards on the right, each with the same small settings panel.
-    looks = [
-        ("Daylight", (226, 238, 249), (255, 255, 255), ink, (47, 107, 222)),
-        ("Midnight", (16, 21, 36), (27, 33, 50), (238, 242, 248, 255), (142, 197, 255)),
-        ("Paper", (241, 235, 224), (255, 253, 248), (27, 25, 21, 255), (194, 81, 28)),
-        ("Smoked Glass", (22, 23, 28), (38, 40, 46), (244, 239, 232, 255), (240, 180, 90)),
+    # Hatched rails outside a framed column, like the home page on a wide screen.
+    rail = 44
+    hatch = (9, 9, 11, 20)
+    for i in range(-H, W + H, 9):
+        draw.line([(i * SS, H * SS), ((i + H) * SS, 0)], fill=hatch, width=SS)
+    draw.rectangle([rail * SS, 0, (W - rail) * SS, H * SS], fill=(255, 255, 255, 255))
+    for x in (rail, W - rail):
+        draw.line([(x * SS, 0), (x * SS, H * SS)], fill=line, width=SS)
+    for y in (76, 554):
+        draw.line([(0, y * SS), (W * SS, y * SS)], fill=line, width=SS)
+        for x in (rail, W - rail):
+            draw.rectangle([(x - 4) * SS, (y - 4) * SS, (x + 4) * SS, (y + 4) * SS], fill=(255, 255, 255, 255), outline=(212, 212, 216, 255), width=SS)
+
+    # Lockup in the top bar.
+    brand_mark.draw_emblem(draw, 80 * SS, 22 * SS, 34 * SS, "light")
+    brand_mark.draw_wordmark(draw, 126 * SS, 26 * SS, 26 * SS, "light")
+    label = "iss.worldssmalleststudio.com"
+    draw.text(((W - rail - 36) * SS, 30 * SS), label, font=f_label, fill=faint, anchor="ra")
+
+    # Headline and one line of copy.
+    draw.text((80 * SS, 146 * SS), "Tailwind CSS for", font=f_h1, fill=ink)
+    draw.text((80 * SS, 218 * SS), "native Rust apps", font=f_h1, fill=ink)
+    draw.text((82 * SS, 320 * SS), "Tailwind classes on Iced widgets,", font=f_sub, fill=muted)
+    draw.text((82 * SS, 354 * SS), "checked when your app compiles.", font=f_sub, fill=muted)
+    draw.rounded_rectangle([80 * SS, 432 * SS, 364 * SS, 484 * SS], radius=26 * SS, fill=(250, 250, 250, 255), outline=line, width=SS)
+    draw.text((104 * SS, 446 * SS), "$", font=f_mono, fill=faint)
+    draw.text((128 * SS, 446 * SS), "cargo add iced iss", font=f_mono, fill=ink)
+
+    # A tw! snippet on a flat panel.
+    px0, py0, px1, py1 = 640, 136, 1112, 494
+    draw.rounded_rectangle([px0 * SS, py0 * SS, px1 * SS, py1 * SS], radius=14 * SS, fill=(250, 250, 250, 255), outline=line, width=SS)
+    draw.line([(px0 * SS, (py0 + 48) * SS), (px1 * SS, (py0 + 48) * SS)], fill=line, width=SS)
+    draw.text(((px0 + 20) * SS, (py0 + 15) * SS), "src/main.rs", font=f_label, fill=faint)
+    lh = 34
+    cx, cy = px0 + 24, py0 + 76
+    rows = [
+        [("use ", faint), ("iss", ink), ("::{", ink), ("tw", ink), (", ", ink), ("TwExt", amber), ("};", ink)],
+        [],
+        [("container", ink), ("(card).", ink), ("tw", ink), ("(", ink), ("tw!", sky), ("(", ink)],
+        [("    \"p-6 rounded-2xl shadow-lg", sky)],
+        [("     bg-white/70 backdrop-blur-xl", sky)],
+        [("     ", sky), ("dark:", amber), ("bg-zinc-900/70\"", sky)],
+        [("))", ink)],
     ]
-    cw, ch, gap = 228, 168, 18
-    gx, gy = 700, 128
-    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow)
-    for i in range(4):
-        x = (gx + (i % 2) * (cw + gap)) * SS
-        y = (gy + (i // 2) * (ch + gap)) * SS
-        sd.rounded_rectangle([x, y + 18 * SS, x + cw * SS, y + (ch + 10) * SS], radius=22 * SS, fill=(29, 52, 96, 60))
-    # Draw on RGB so translucent fills blend with what is underneath.
-    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(18 * SS))).convert("RGB")
-    draw = ImageDraw.Draw(img, "RGBA")
-    for i, (name, ground, panel, text, acc) in enumerate(looks):
-        x = (gx + (i % 2) * (cw + gap)) * SS
-        y = (gy + (i // 2) * (ch + gap)) * SS
-        draw.rounded_rectangle([x, y, x + cw * SS, y + ch * SS], radius=22 * SS, fill=ground + (255,))
-        p0, p1 = x + 14 * SS, y + 14 * SS
-        draw.rounded_rectangle([p0, p1, x + (cw - 14) * SS, y + 104 * SS], radius=14 * SS, fill=panel + (255,))
-        draw.text((p0 + 14 * SS, p1 + 12 * SS), "Night light", font=f_card, fill=text)
-        draw.text((p0 + 14 * SS, p1 + 36 * SS), "Until 07:00", font=f_small, fill=text[:3] + (150,))
-        tx = x + (cw - 14 - 14 - 40) * SS
-        draw.rounded_rectangle([tx, p1 + 16 * SS, tx + 40 * SS, p1 + 40 * SS], radius=12 * SS, fill=acc + (255,))
-        draw.ellipse([tx + 19 * SS, p1 + 19 * SS, tx + 37 * SS, p1 + 37 * SS], fill=(255, 255, 255, 255))
-        draw.rounded_rectangle([p0 + 14 * SS, p1 + 66 * SS, x + (cw - 28) * SS, p1 + 72 * SS], radius=3 * SS, fill=text[:3] + (36,))
-        draw.rounded_rectangle([p0 + 14 * SS, p1 + 66 * SS, p0 + 120 * SS, p1 + 72 * SS], radius=3 * SS, fill=acc + (255,))
-        draw.text((x + 16 * SS, y + 124 * SS), name, font=f_card, fill=text)
-
-    # Wordmark, headline, one line of copy and the install command.
-    _draw_wordmark(draw, 76 * SS, 82 * SS, 1.35 * SS, ink, accent)
-    draw.text((72 * SS, 190 * SS), "Tailwind classes", font=f_h1, fill=ink)
-    draw.text((72 * SS, 256 * SS), "for native Rust apps", font=f_h1, fill=ink)
-    draw.text((76 * SS, 360 * SS), "Style Iced widgets with the classes you already", font=f_sub, fill=ink2)
-    draw.text((76 * SS, 394 * SS), "know, checked when your app compiles.", font=f_sub, fill=ink2)
-    draw.rounded_rectangle([74 * SS, 466 * SS, 350 * SS, 520 * SS], radius=27 * SS, fill=(255, 255, 255, 170), outline=(17, 19, 24, 22), width=SS)
-    draw.text((98 * SS, 482 * SS), "$", font=f_mono, fill=(100, 109, 129, 255))
-    draw.text((122 * SS, 482 * SS), "cargo add iced iss", font=f_mono, fill=ink)
+    for r, parts in enumerate(rows):
+        x = cx * SS
+        for text, color in parts:
+            draw.text((x, (cy + r * lh) * SS), text, font=f_mono, fill=color)
+            x += draw.textlength(text, font=f_mono)
 
     img = img.resize((W, H), Image.Resampling.LANCZOS).convert("RGB")
-    # libimagequant keeps the small accent areas and dithers the sky without banding.
+    # libimagequant keeps thin hairlines and small sky text crisp at a small palette.
     method = Image.Quantize.LIBIMAGEQUANT if features.check_feature("libimagequant") else Image.Quantize.FASTOCTREE
-    for colors in (256, 192, 128):
+    for colors in (256, 192, 128, 96, 64):
         img.quantize(colors=colors, method=method).save(out_path, format="PNG", optimize=True)
         size_kb = os.path.getsize(out_path) / 1024.0
         if size_kb <= 80.0:
@@ -1961,20 +1927,17 @@ def generate_og_card() -> None:
 
 
 def generate_favicon_ico() -> None:
-    """Render a multi-size (16/32/48) favicon.ico matching website/public/favicon.svg."""
+    """Render a multi-size (16/32/48) favicon.ico from the same emblem as website/public/favicon.svg."""
     from PIL import Image, ImageDraw
+
 
     out_path = os.path.join(WEBSITE_DIR, "public", "favicon.ico")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    # favicon.svg uses a 32 unit grid; draw it 16x larger and let the ICO writer scale down.
-    k = 16
-    img = Image.new("RGBA", (32 * k, 32 * k), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, "RGBA")
-    draw.rounded_rectangle([0, 0, 32 * k - 1, 32 * k - 1], radius=8 * k, fill=(17, 19, 24, 255))
-    draw.rounded_rectangle([12 * k, 7 * k, 24 * k, 19 * k], radius=3 * k, fill=(142, 197, 255, 255))
-    draw.rounded_rectangle([8 * k, 13 * k, 20 * k, 25 * k], radius=3 * k, fill=(255, 255, 255, 255))
-
+    # Draw the 32 unit emblem 16x larger and let the ICO writer scale down.
+    size = 32 * 16
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    brand_mark.draw_emblem(ImageDraw.Draw(img, "RGBA"), 0, 0, size, "light")
     img.save(out_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
     print(f"Generated {out_path} ({os.path.getsize(out_path)} bytes)")
 
@@ -1991,6 +1954,7 @@ def main() -> None:
             shutil.rmtree(p)
 
     write_astro_config(utilities_by_section)
+    brand_mark.write_brand_assets(WEBSITE_DIR)
     write_home_page()
     write_guides()
     write_core_concepts()

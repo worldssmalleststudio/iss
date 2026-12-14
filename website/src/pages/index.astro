@@ -2,29 +2,27 @@
 import '../styles/site.css';
 import SiteNav from '../components/site/SiteNav.astro';
 import Hero from '../components/site/Hero.astro';
-import PaletteVault from '../components/site/PaletteVault.astro';
-import Tactile from '../components/site/Tactile.astro';
-import Depth from '../components/site/Depth.astro';
-import Looks from '../components/site/Looks.astro';
-import Check from '../components/site/Check.astro';
+import BeforeAfter from '../components/site/BeforeAfter.astro';
+import Explorer from '../components/site/Explorer.astro';
+import Compile from '../components/site/Compile.astro';
+import Proof from '../components/site/Proof.astro';
 import SiteFooter from '../components/site/SiteFooter.astro';
-import Ico from '../components/site/Ico.astro';
 
-const title = 'ISS: Tailwind classes for Rust Iced apps';
+const title = 'ISS: Tailwind CSS for native Rust apps';
 const description =
-  'ISS styles Rust Iced widgets with Tailwind CSS v4 classes checked at compile time, plus typed Rust builders.';
+  'ISS brings Tailwind CSS v4 classes to Rust Iced widgets. Every class is checked at compile time, and typed builders cover the same styles.';
 const site = 'https://iss.worldssmalleststudio.com';
 ---
 
 <!doctype html>
-<html lang="en" data-look="daylight">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={`${site}/`} />
-    <meta name="theme-color" content="#DCEBF7" data-theme-color />
+    <meta name="theme-color" content="#FFFFFF" data-theme-color />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
 
@@ -45,63 +43,36 @@ const site = 'https://iss.worldssmalleststudio.com';
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@400;500&display=swap"
     />
 
     <script is:inline>
-      // Apply the saved look and ?uwu=true before first paint.
+      // Apply the saved theme (shared with the docs) and ?uwu=true before first paint.
       (function () {
-        var looks = ['daylight', 'midnight', 'paper', 'smoked'];
         var root = document.documentElement;
-        var params = new URLSearchParams(location.search);
-        var look = params.get('look');
+        var theme = 'light';
         try {
-          if (!look || looks.indexOf(look) < 0) look = localStorage.getItem('iss-look');
+          var saved = localStorage.getItem('starlight-theme');
+          if (saved === 'light' || saved === 'dark') theme = saved;
         } catch (e) {}
-        if (!look || looks.indexOf(look) < 0) {
-          look = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'midnight' : 'daylight';
-        }
-        root.dataset.look = look;
-        if (params.get('uwu') === 'true') root.dataset.uwu = 'true';
+        root.dataset.theme = theme;
+        root.style.colorScheme = theme;
+        var meta = document.querySelector('[data-theme-color]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#09090B' : '#FFFFFF');
+        if (new URLSearchParams(location.search).get('uwu') === 'true') root.dataset.uwu = 'true';
       })();
     </script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <div class="sky" aria-hidden="true"></div>
     <div class="page">
       <SiteNav />
       <main id="main">
         <Hero />
-        <PaletteVault />
-        <Tactile />
-        <Depth />
-        <Looks />
-        <Check />
-
-        <section class="cta" aria-labelledby="cta-title">
-          <div class="wrap">
-            <h2 id="cta-title">Start with <em>one widget</em></h2>
-            <p>
-              Add the crate, give one container a class string, and grow from there. The guide walks you through your
-              first styled widget and the typed builders.
-            </p>
-            <div class="hero-actions">
-              <a class="btn btn-solid" href="/guides/getting-started/">
-                Read the guide
-                <Ico name="arrow-right" size={16} class="ico-arrow" />
-              </a>
-              <a class="btn btn-glass" href="/core-concepts/styling-with-utilities/">How utilities work</a>
-              <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy cargo add iced iss">
-                <code><span class="dim">$</span> cargo add iced iss</code>
-                <span class="cmd-copy">
-                  <Ico name="copy" size={15} class="ico-copy" />
-                  <Ico name="check" size={15} class="ico-done" />
-                </span>
-              </button>
-            </div>
-          </div>
-        </section>
+        <BeforeAfter />
+        <Explorer />
+        <Compile />
+        <Proof />
       </main>
       <SiteFooter />
     </div>

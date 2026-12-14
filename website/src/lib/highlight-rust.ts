@@ -1,5 +1,5 @@
 // Tiny build-time Rust highlighter for the landing page code panes.
-// It knows just enough Rust to color the snippets in src/data/snippets.ts.
+// It knows just enough Rust to color the snippets in src/data/landing.ts.
 
 const KEYWORDS = new Set([
   'use', 'let', 'fn', 'if', 'else', 'match', 'pub', 'const', 'mut', 'move', 'return', 'impl',
@@ -13,16 +13,18 @@ function classString(body: string): string {
   return body
     .split(/(\s+)/)
     .map((tok) => {
+      if (!tok.trim()) return tok;
+      // One span per class so wrapped code breaks between classes, never inside one.
       const m = tok.match(/^((?:[a-z0-9-]+(?:\/[a-z]+)?(?:-\[[^\]]+\])?:)+)(.*)$/);
-      if (!m) return esc(tok);
-      return `<span class="t-var">${esc(m[1])}</span>${esc(m[2])}`;
+      if (!m) return `<span class="nw">${esc(tok)}</span>`;
+      return `<span class="nw"><span class="t-var">${esc(m[1])}</span>${esc(m[2])}</span>`;
     })
     .join('');
 }
 
 export function highlightRust(src: string): string {
   const re =
-    /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|\b([a-z_][a-z0-9_]*!)|\b([A-Z][A-Za-z0-9_]*)\b|\b(\d+(?:\.\d+)?(?:px|f32)?)\b|\b([a-z_][a-z0-9_]*)(?=\s*\()|\b([a-z_][a-z0-9_]*)\b/g;
+    /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|\b([a-z_][a-z0-9_]*!)|\b([A-Z][A-Za-z0-9_]*)\b|\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:px|f32)?)\b|\b([a-z_][a-z0-9_]*)(?=\s*\()|\b([a-z_][a-z0-9_]*)\b/g;
   let out = '';
   let last = 0;
   for (const m of src.matchAll(re)) {
