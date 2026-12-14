@@ -1,43 +1,58 @@
 //! Strict Tailwind CSS v4 parser for `group`/`peer` markers and extended selector variant prefixes
 //! (`group-*`, `peer-*`, structural `first`/`last`/`only`/`odd`/`even`/`nth-*`/`empty`, `*`, `**`,
 //! `has-*`, `not-*`, `in-*`, pseudo-elements, standalone form states, `aria-*`/`data-*`, `rtl`/`ltr`,
-//! and media preferences).
+//! and media preferences) emitting lossless [`crate::style::spec::SelectorAtom<OwnedStorage>`].
 
+use std::sync::Arc;
+
+use crate::storage::OwnedStorage;
+use crate::style::spec::{SelectorAtom, SelectorMarkers};
 use crate::style::{
-    px_to_le_bytes, AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, InlineStr,
-    MediaPref, PseudoElement, SelectorAtom, SelectorMarkers, SimpleState,
+    AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, MediaPref, PseudoElement,
+    SimpleState,
 };
 
 fn is_valid_ident(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= 24
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Parses marker-only utility tokens (`group`, `group/<name>`, `peer`, `peer/<name>`).
-/// Container query tokens (`@container`, `@container/<name>`, `@container-normal`) are parsed
-/// as regular [`StyleOp::ContainerType`] declarations so conditional and `!important` overrides
-/// participate in the unified cascade.
-pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &str) -> bool {
+pub(super) fn try_apply_selector_marker(
+    markers: &mut SelectorMarkers<OwnedStorage>,
+    token: &str,
+) -> bool {
     if token == "group" {
-        markers.add_group();
+        markers.is_group = true;
         return true;
     }
     if token == "peer" {
-        markers.add_peer();
+        markers.is_peer = true;
         return true;
     }
     if let Some(name) = token.strip_prefix("group/") {
         if is_valid_ident(name) {
-            markers.add_group_name(name);
+            markers.is_group = true;
+            let mut g: Vec<Arc<str>> = markers.group_names.iter().cloned().collect();
+            if !g.iter().any(|x| x.as_ref() == name) {
+                g.push(Arc::from(name));
+                g.sort_unstable_by(|a, b| a.as_ref().cmp(b.as_ref()));
+                markers.group_names = Arc::from(g);
+            }
             return true;
         }
     }
     if let Some(name) = token.strip_prefix("peer/") {
         if is_valid_ident(name) {
-            markers.add_peer_name(name);
+            markers.is_peer = true;
+            let mut p: Vec<Arc<str>> = markers.peer_names.iter().cloned().collect();
+            if !p.iter().any(|x| x.as_ref() == name) {
+                p.push(Arc::from(name));
+                p.sort_unstable_by(|a, b| a.as_ref().cmp(b.as_ref()));
+                markers.peer_names = Arc::from(p);
+            }
             return true;
         }
     }
@@ -67,8 +82,7 @@ fn parse_query_length_px(raw: &str) -> Option<f32> {
     None
 }
 
-fn split_named_suffix(rest: &str) -> Option<(&str, InlineStr<24>)> {
-    // Only split on `/` outside `[...]` brackets.
+fn split_named_suffix(rest: &str) -> Option<(&str, Option<Arc<str>>)> {
     let bytes = rest.as_bytes();
     let mut depth = 0usize;
     let mut slash_idx = None;
@@ -89,23 +103,21 @@ fn split_named_suffix(rest: &str) -> Option<(&str, InlineStr<24>)> {
         if !is_valid_ident(name) {
             return None;
         }
-        Some((head, InlineStr::<24>::from_str(name)))
+        Some((head, Some(Arc::from(name))))
     } else {
-        Some((rest, InlineStr::EMPTY))
+        Some((rest, None))
     }
 }
 
-fn parse_arbitrary_bracket(s: &str) -> Option<InlineStr<24>> {
+fn parse_arbitrary_bracket(s: &str) -> Option<Arc<str>> {
     let inner = s.strip_prefix('[')?.strip_suffix(']')?.trim();
-    if inner.is_empty() || inner.len() > 24 {
+    if inner.is_empty() {
         return None;
     }
-    // Tailwind uses `_` for spaces inside arbitrary selectors.
-    let decoded = inner.replace('_', " ");
-    Some(InlineStr::<24>::from_str(&decoded))
+    Some(Arc::from(inner.replace('_', " ")))
 }
 
-fn canonicalize_attr_expr(raw: &str) -> Option<String> {
+fn canonicalize_attr_key_val(raw: &str) -> Option<(String, Option<String>)> {
     let inner = raw.trim();
     if inner.is_empty() {
         return None;
@@ -123,7 +135,7 @@ fn canonicalize_attr_expr(raw: &str) -> Option<String> {
         if key.is_empty() {
             return None;
         }
-        Some(format!("{key}={val_decoded}"))
+        Some((key.to_owned(), Some(val_decoded)))
     } else {
         if !inner
             .bytes()
@@ -131,43 +143,35 @@ fn canonicalize_attr_expr(raw: &str) -> Option<String> {
         {
             return None;
         }
-        Some(inner.to_owned())
+        Some((inner.to_owned(), None))
     }
 }
 
-/// Parses `aria-*` / `aria-[...]` or `data-*` / `data-[...]` suffix into `(AttrKind, canonical_expr)`.
-fn parse_attr_predicate(cond: &str) -> Option<(AttrKind, String)> {
+/// Parses `aria-*` / `aria-[...]` or `data-*` / `data-[...]` suffix into `(AttrKind, key, Option<val>)`.
+fn parse_attr_predicate(cond: &str) -> Option<(AttrKind, String, Option<String>)> {
     if let Some(rest) = cond.strip_prefix("aria-") {
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let expr = canonicalize_attr_expr(inner)?;
-            return Some((AttrKind::Aria, expr));
+            let (k, v) = canonicalize_attr_key_val(inner)?;
+            return Some((AttrKind::Aria, k, v));
         }
-        let expr = match rest {
-            "busy" => "busy=true",
-            "checked" => "checked=true",
-            "disabled" => "disabled=true",
-            "expanded" => "expanded=true",
-            "hidden" => "hidden=true",
-            "invalid" => "invalid=true",
-            "pressed" => "pressed=true",
-            "readonly" => "readonly=true",
-            "required" => "required=true",
-            "selected" => "selected=true",
+        let key = match rest {
+            "busy" | "checked" | "disabled" | "expanded" | "hidden" | "invalid" | "pressed"
+            | "readonly" | "required" | "selected" => rest,
             _ => return None,
         };
-        return Some((AttrKind::Aria, String::from(expr)));
+        return Some((AttrKind::Aria, String::from(key), Some(String::from("true"))));
     }
     if let Some(rest) = cond.strip_prefix("data-") {
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let expr = canonicalize_attr_expr(inner)?;
-            return Some((AttrKind::Data, expr));
+            let (k, v) = canonicalize_attr_key_val(inner)?;
+            return Some((AttrKind::Data, k, v));
         }
         if !rest.is_empty()
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            return Some((AttrKind::Data, rest.to_owned()));
+            return Some((AttrKind::Data, rest.to_owned(), None));
         }
         return None;
     }
@@ -177,27 +181,16 @@ fn parse_attr_predicate(cond: &str) -> Option<(AttrKind, String)> {
 fn make_attr_atom(
     kind: AttrKind,
     target: AttrTarget,
-    expr: &str,
-    name: InlineStr<24>,
-) -> Option<SelectorAtom> {
-    if name.is_empty() {
-        if expr.len() > 28 {
-            return None;
-        }
-        Some(SelectorAtom::Attr {
-            kind,
-            target,
-            expr: InlineStr::<28>::from_str(expr),
-        })
-    } else {
-        let name_str = name.as_str();
-        if expr.len() > SelectorAtom::NAMED_ATTR_MAX_EXPR
-            || name_str.len() > SelectorAtom::NAMED_ATTR_MAX_NAME
-            || expr.len() + name_str.len() > SelectorAtom::NAMED_ATTR_BUF_CAP
-        {
-            return None;
-        }
-        Some(SelectorAtom::named_attr(kind, target, expr, name_str))
+    key: String,
+    value: Option<String>,
+    scope_name: Option<Arc<str>>,
+) -> SelectorAtom<OwnedStorage> {
+    SelectorAtom::Attr {
+        kind,
+        target,
+        key: Arc::from(key),
+        value: value.map(Arc::from),
+        scope_name,
     }
 }
 
@@ -211,303 +204,334 @@ fn parse_nth_arg(rest: &str) -> Option<AnPlusB> {
     }
 }
 
+/// Parsed variant prefix effect applied onto a `Predicate<OwnedStorage>` and `DirMask`.
+pub(super) enum ParsedExtendedVariant {
+    VpMin(f32),
+    VpMax(f32),
+    CqMin { px: f32, name: Option<Arc<str>> },
+    CqMax { px: f32, name: Option<Arc<str>> },
+    Media(MediaPref),
+    Atom(SelectorAtom<OwnedStorage>),
+}
+
 /// Parses any Tailwind CSS v4 extended selector variant prefix (without trailing `:`).
-pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom> {
+pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<ParsedExtendedVariant> {
     if let Some(p) = PseudoElement::from_name(prefix) {
-        return Some(SelectorAtom::Pseudo(p));
+        return Some(ParsedExtendedVariant::Atom(SelectorAtom::Pseudo(p)));
     }
     if let Some(m) = MediaPref::from_name(prefix) {
-        return Some(SelectorAtom::Media(m));
+        return Some(ParsedExtendedVariant::Media(m));
     }
 
     match prefix {
-        "max-sm" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::SM_PX))),
-        "max-md" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::MD_PX))),
-        "max-lg" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::LG_PX))),
-        "max-xl" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::XL_PX))),
-        "max-2xl" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::XXL_PX))),
-        "*" => return Some(SelectorAtom::DirectChild),
-        "**" => return Some(SelectorAtom::AllDescendants),
-        "first" => return Some(SelectorAtom::Structural(SimpleState::First)),
-        "last" => return Some(SelectorAtom::Structural(SimpleState::Last)),
-        "only" => return Some(SelectorAtom::Structural(SimpleState::Only)),
-        "odd" => return Some(SelectorAtom::Structural(SimpleState::Odd)),
-        "even" => return Some(SelectorAtom::Structural(SimpleState::Even)),
-        "first-of-type" => return Some(SelectorAtom::Structural(SimpleState::FirstOfType)),
-        "last-of-type" => return Some(SelectorAtom::Structural(SimpleState::LastOfType)),
-        "only-of-type" => return Some(SelectorAtom::Structural(SimpleState::OnlyOfType)),
-        "empty" => return Some(SelectorAtom::Structural(SimpleState::Empty)),
-        // Standalone form & interactive pseudo-classes (Tailwind CSS v4)
-        "focus-within" => return Some(SelectorAtom::SelfState(SimpleState::FocusWithin)),
-        "checked" => return Some(SelectorAtom::SelfState(SimpleState::Checked)),
-        "indeterminate" => return Some(SelectorAtom::SelfState(SimpleState::Indeterminate)),
-        "default" => return Some(SelectorAtom::SelfState(SimpleState::Default)),
-        "required" => return Some(SelectorAtom::SelfState(SimpleState::Required)),
-        "valid" => return Some(SelectorAtom::SelfState(SimpleState::Valid)),
-        "invalid" => return Some(SelectorAtom::SelfState(SimpleState::Invalid)),
-        "in-range" => return Some(SelectorAtom::SelfState(SimpleState::InRange)),
-        "out-of-range" => return Some(SelectorAtom::SelfState(SimpleState::OutOfRange)),
-        "placeholder-shown" => return Some(SelectorAtom::SelfState(SimpleState::PlaceholderShown)),
-        "autofill" => return Some(SelectorAtom::SelfState(SimpleState::Autofill)),
-        "read-only" => return Some(SelectorAtom::SelfState(SimpleState::ReadOnly)),
-        "open" => return Some(SelectorAtom::SelfState(SimpleState::Open)),
-        "inert" => return Some(SelectorAtom::SelfState(SimpleState::Inert)),
-        "visited" => return Some(SelectorAtom::SelfState(SimpleState::Visited)),
-        "target" => return Some(SelectorAtom::SelfState(SimpleState::Target)),
-        "enabled" => return Some(SelectorAtom::SelfState(SimpleState::Enabled)),
+        "max-sm" => return Some(ParsedExtendedVariant::VpMax(Breakpoint::SM_PX)),
+        "max-md" => return Some(ParsedExtendedVariant::VpMax(Breakpoint::MD_PX)),
+        "max-lg" => return Some(ParsedExtendedVariant::VpMax(Breakpoint::LG_PX)),
+        "max-xl" => return Some(ParsedExtendedVariant::VpMax(Breakpoint::XL_PX)),
+        "max-2xl" => return Some(ParsedExtendedVariant::VpMax(Breakpoint::XXL_PX)),
+        "*" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::DirectChild)),
+        "**" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::AllDescendants)),
+        "first" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::First))),
+        "last" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::Last))),
+        "only" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::Only))),
+        "odd" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::Odd))),
+        "even" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::Even))),
+        "first-of-type" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::FirstOfType))),
+        "last-of-type" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::LastOfType))),
+        "only-of-type" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::OnlyOfType))),
+        "empty" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::Structural(SimpleState::Empty))),
+        "focus-within" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::FocusWithin))),
+        "checked" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Checked))),
+        "indeterminate" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Indeterminate))),
+        "default" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Default))),
+        "required" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Required))),
+        "valid" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Valid))),
+        "invalid" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Invalid))),
+        "in-range" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::InRange))),
+        "out-of-range" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::OutOfRange))),
+        "placeholder-shown" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::PlaceholderShown))),
+        "autofill" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Autofill))),
+        "read-only" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::ReadOnly))),
+        "open" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Open))),
+        "inert" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Inert))),
+        "visited" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Visited))),
+        "target" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Target))),
+        "enabled" => return Some(ParsedExtendedVariant::Atom(SelectorAtom::SelfState(SimpleState::Enabled))),
         _ => {}
     }
 
-    // Arbitrary viewport breakpoints (`min-[320px]:`, `max-[600px]:`, `min-[30rem]:`, `max-[40em]:`)
     if let Some(rest) = prefix.strip_prefix("min-") {
         if let Some(px) = parse_query_length_px(rest) {
-            return Some(SelectorAtom::ViewportMin(px_to_le_bytes(px)));
+            return Some(ParsedExtendedVariant::VpMin(px));
         }
     }
     if let Some(rest) = prefix.strip_prefix("max-") {
         if let Some(px) = parse_query_length_px(rest) {
-            return Some(SelectorAtom::ViewportMax(px_to_le_bytes(px)));
+            return Some(ParsedExtendedVariant::VpMax(px));
         }
     }
 
-    // Container query variants (`@3xs:`..`@7xl:`, `@max-3xs:`..`@max-7xl:`,
-    // `@min-[...]:`, `@max-[...]:`, and named `/<name>` forms).
     if let Some(rest) = prefix.strip_prefix('@') {
         let (cond, name) = split_named_suffix(rest)?;
         if let Some(inner) = cond.strip_prefix("min-") {
-            if let Some(px) = parse_query_length_px(inner) {
-                return Some(SelectorAtom::ContainerMin {
-                    px_le: px_to_le_bytes(px),
-                    name,
-                });
-            }
-            return None;
+            return parse_query_length_px(inner).map(|px| ParsedExtendedVariant::CqMin { px, name });
         }
         if let Some(inner) = cond.strip_prefix("max-") {
             if let Some(px) = parse_query_length_px(inner) {
-                return Some(SelectorAtom::ContainerMax {
-                    px_le: px_to_le_bytes(px),
-                    name,
-                });
+                return Some(ParsedExtendedVariant::CqMax { px, name });
             }
             if let Some(cb) = ContainerBreakpoint::from_name(inner) {
-                return Some(SelectorAtom::ContainerMax {
-                    px_le: px_to_le_bytes(cb.px()),
-                    name,
-                });
+                return Some(ParsedExtendedVariant::CqMax { px: cb.px(), name });
             }
             return None;
         }
         if let Some(cb) = ContainerBreakpoint::from_name(cond) {
-            return Some(SelectorAtom::ContainerMin {
-                px_le: px_to_le_bytes(cb.px()),
-                name,
-            });
+            return Some(ParsedExtendedVariant::CqMin { px: cb.px(), name });
         }
         return None;
     }
 
-    // Standalone `aria-*` / `aria-[...]` / `data-*` / `data-[...]`
-    if let Some((kind, expr)) = parse_attr_predicate(prefix) {
-        return make_attr_atom(kind, AttrTarget::SelfNode, &expr, InlineStr::EMPTY);
+    if let Some((kind, k, v)) = parse_attr_predicate(prefix) {
+        return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+            kind,
+            AttrTarget::SelfNode,
+            k,
+            v,
+            None,
+        )));
     }
 
     if let Some(rest) = prefix.strip_prefix("nth-last-of-type-") {
-        return parse_nth_arg(rest).map(SelectorAtom::NthLastOfType);
+        return parse_nth_arg(rest).map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NthLastOfType(ab)));
     }
     if let Some(rest) = prefix.strip_prefix("nth-of-type-") {
-        return parse_nth_arg(rest).map(SelectorAtom::NthOfType);
+        return parse_nth_arg(rest).map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NthOfType(ab)));
     }
     if let Some(rest) = prefix.strip_prefix("nth-last-") {
-        return parse_nth_arg(rest).map(SelectorAtom::NthLastChild);
+        return parse_nth_arg(rest).map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NthLastChild(ab)));
     }
     if let Some(rest) = prefix.strip_prefix("nth-") {
-        return parse_nth_arg(rest).map(SelectorAtom::NthChild);
+        return parse_nth_arg(rest).map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NthChild(ab)));
     }
 
     if let Some(rest) = prefix.strip_prefix("group-") {
         let (cond, name) = split_named_suffix(rest)?;
-        if let Some((kind, expr)) = parse_attr_predicate(cond) {
-            return make_attr_atom(kind, AttrTarget::Group, &expr, name);
+        if let Some((kind, k, v)) = parse_attr_predicate(cond) {
+            return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                kind,
+                AttrTarget::Group,
+                k,
+                v,
+                name,
+            )));
         }
         if let Some(has_rest) = cond.strip_prefix("has-") {
             if let Some(raw) = parse_arbitrary_bracket(has_rest) {
-                if raw.as_str().len() <= 16 && name.as_str().len() <= 16 {
-                    return Some(SelectorAtom::GroupHasArbitrary {
-                        raw: InlineStr::<16>::from_str(raw.as_str()),
-                        name: InlineStr::<16>::from_str(name.as_str()),
-                    });
-                }
-                return None;
+                return Some(ParsedExtendedVariant::Atom(SelectorAtom::GroupHasArbitrary {
+                    raw,
+                    name,
+                }));
             }
-            if let Some(st) = SimpleState::from_name(has_rest) {
-                return Some(SelectorAtom::GroupHas { state: st, name });
-            }
-            return None;
+            return SimpleState::from_name(has_rest)
+                .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::GroupHas { state, name }));
         }
         if let Some(not_rest) = cond.strip_prefix("not-") {
-            if let Some((kind, expr)) = parse_attr_predicate(not_rest) {
-                return make_attr_atom(kind, AttrTarget::NotGroup, &expr, name);
+            if let Some((kind, k, v)) = parse_attr_predicate(not_rest) {
+                return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                    kind,
+                    AttrTarget::NotGroup,
+                    k,
+                    v,
+                    name,
+                )));
             }
-            if let Some(st) = SimpleState::from_name(not_rest) {
-                return Some(SelectorAtom::GroupNot { state: st, name });
-            }
-            return None;
+            return SimpleState::from_name(not_rest)
+                .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::GroupNot { state, name }));
         }
-        if let Some(st) = SimpleState::from_name(cond) {
-            return Some(SelectorAtom::Group { state: st, name });
-        }
-        return None;
+        return SimpleState::from_name(cond)
+            .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::Group { state, name }));
     }
 
     if let Some(rest) = prefix.strip_prefix("peer-") {
         let (cond, name) = split_named_suffix(rest)?;
-        if let Some((kind, expr)) = parse_attr_predicate(cond) {
-            return make_attr_atom(kind, AttrTarget::Peer, &expr, name);
+        if let Some((kind, k, v)) = parse_attr_predicate(cond) {
+            return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                kind,
+                AttrTarget::Peer,
+                k,
+                v,
+                name,
+            )));
         }
         if let Some(has_rest) = cond.strip_prefix("has-") {
             if let Some(raw) = parse_arbitrary_bracket(has_rest) {
-                if raw.as_str().len() <= 16 && name.as_str().len() <= 16 {
-                    return Some(SelectorAtom::PeerHasArbitrary {
-                        raw: InlineStr::<16>::from_str(raw.as_str()),
-                        name: InlineStr::<16>::from_str(name.as_str()),
-                    });
-                }
-                return None;
+                return Some(ParsedExtendedVariant::Atom(SelectorAtom::PeerHasArbitrary {
+                    raw,
+                    name,
+                }));
             }
-            if let Some(st) = SimpleState::from_name(has_rest) {
-                return Some(SelectorAtom::PeerHas { state: st, name });
-            }
-            return None;
+            return SimpleState::from_name(has_rest)
+                .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::PeerHas { state, name }));
         }
         if let Some(not_rest) = cond.strip_prefix("not-") {
-            if let Some((kind, expr)) = parse_attr_predicate(not_rest) {
-                return make_attr_atom(kind, AttrTarget::NotPeer, &expr, name);
+            if let Some((kind, k, v)) = parse_attr_predicate(not_rest) {
+                return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                    kind,
+                    AttrTarget::NotPeer,
+                    k,
+                    v,
+                    name,
+                )));
             }
-            if let Some(st) = SimpleState::from_name(not_rest) {
-                return Some(SelectorAtom::PeerNot { state: st, name });
-            }
-            return None;
+            return SimpleState::from_name(not_rest)
+                .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::PeerNot { state, name }));
         }
-        if let Some(st) = SimpleState::from_name(cond) {
-            return Some(SelectorAtom::Peer { state: st, name });
-        }
-        return None;
+        return SimpleState::from_name(cond)
+            .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::Peer { state, name }));
     }
 
     if let Some(rest) = prefix.strip_prefix("not-") {
-        if let Some((kind, expr)) = parse_attr_predicate(rest) {
-            return make_attr_atom(kind, AttrTarget::NotSelf, &expr, InlineStr::EMPTY);
+        if let Some((kind, k, v)) = parse_attr_predicate(rest) {
+            return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                kind,
+                AttrTarget::NotSelf,
+                k,
+                v,
+                None,
+            )));
         }
         if let Some(grp_rest) = rest.strip_prefix("group-") {
             let (cond, name) = split_named_suffix(grp_rest)?;
-            if let Some((kind, expr)) = parse_attr_predicate(cond) {
-                return make_attr_atom(kind, AttrTarget::NotGroup, &expr, name);
+            if let Some((kind, k, v)) = parse_attr_predicate(cond) {
+                return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                    kind,
+                    AttrTarget::NotGroup,
+                    k,
+                    v,
+                    name,
+                )));
             }
-            if let Some(st) = SimpleState::from_name(cond) {
-                return Some(SelectorAtom::NotGroup { state: st, name });
-            }
-            return None;
+            return SimpleState::from_name(cond)
+                .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::NotGroup { state, name }));
         }
         if let Some(peer_rest) = rest.strip_prefix("peer-") {
             let (cond, name) = split_named_suffix(peer_rest)?;
-            if let Some((kind, expr)) = parse_attr_predicate(cond) {
-                return make_attr_atom(kind, AttrTarget::NotPeer, &expr, name);
+            if let Some((kind, k, v)) = parse_attr_predicate(cond) {
+                return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                    kind,
+                    AttrTarget::NotPeer,
+                    k,
+                    v,
+                    name,
+                )));
             }
-            if let Some(st) = SimpleState::from_name(cond) {
-                return Some(SelectorAtom::NotPeer { state: st, name });
-            }
-            return None;
+            return SimpleState::from_name(cond)
+                .map(|state| ParsedExtendedVariant::Atom(SelectorAtom::NotPeer { state, name }));
         }
         if let Some(in_rest) = rest.strip_prefix("in-") {
-            if let Some((kind, expr)) = parse_attr_predicate(in_rest) {
-                return make_attr_atom(kind, AttrTarget::NotInAncestor, &expr, InlineStr::EMPTY);
+            if let Some((kind, k, v)) = parse_attr_predicate(in_rest) {
+                return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                    kind,
+                    AttrTarget::NotInAncestor,
+                    k,
+                    v,
+                    None,
+                )));
             }
-            if let Some(st) = SimpleState::from_name(in_rest) {
-                return Some(SelectorAtom::NotIn(st));
-            }
-            return None;
+            return SimpleState::from_name(in_rest)
+                .map(|st| ParsedExtendedVariant::Atom(SelectorAtom::NotIn(st)));
         }
         if let Some(nth_last_ot) = rest.strip_prefix("nth-last-of-type-") {
-            return parse_nth_arg(nth_last_ot).map(SelectorAtom::NotNthLastOfType);
+            return parse_nth_arg(nth_last_ot)
+                .map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NotNthLastOfType(ab)));
         }
         if let Some(nth_ot) = rest.strip_prefix("nth-of-type-") {
-            return parse_nth_arg(nth_ot).map(SelectorAtom::NotNthOfType);
+            return parse_nth_arg(nth_ot)
+                .map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NotNthOfType(ab)));
         }
         if let Some(nth_last) = rest.strip_prefix("nth-last-") {
-            return parse_nth_arg(nth_last).map(SelectorAtom::NotNthLastChild);
+            return parse_nth_arg(nth_last)
+                .map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NotNthLastChild(ab)));
         }
         if let Some(nth) = rest.strip_prefix("nth-") {
-            return parse_nth_arg(nth).map(SelectorAtom::NotNthChild);
+            return parse_nth_arg(nth)
+                .map(|ab| ParsedExtendedVariant::Atom(SelectorAtom::NotNthChild(ab)));
         }
         if let Some(has_rest) = rest.strip_prefix("has-") {
-            if let Some((kind, expr)) = parse_attr_predicate(has_rest) {
-                return make_attr_atom(kind, AttrTarget::NotHasDescendant, &expr, InlineStr::EMPTY);
+            if let Some((kind, k, v)) = parse_attr_predicate(has_rest) {
+                return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                    kind,
+                    AttrTarget::NotHasDescendant,
+                    k,
+                    v,
+                    None,
+                )));
             }
-            if let Some(st) = SimpleState::from_name(has_rest) {
-                return Some(SelectorAtom::NotHas(st));
-            }
-            return None;
+            return SimpleState::from_name(has_rest)
+                .map(|st| ParsedExtendedVariant::Atom(SelectorAtom::NotHas(st)));
         }
         if let Some(sup_rest) = rest.strip_prefix("supports-") {
-            return parse_arbitrary_bracket(sup_rest).map(SelectorAtom::NotArbitrary);
+            return parse_arbitrary_bracket(sup_rest)
+                .map(|s| ParsedExtendedVariant::Atom(SelectorAtom::NotArbitrary(s)));
         }
         if let Some(raw) = parse_arbitrary_bracket(rest) {
-            return Some(SelectorAtom::NotArbitrary(raw));
+            return Some(ParsedExtendedVariant::Atom(SelectorAtom::NotArbitrary(raw)));
         }
-        if let Some(st) = SimpleState::from_name(rest) {
-            return Some(SelectorAtom::NotState(st));
-        }
-        return None;
+        return SimpleState::from_name(rest)
+            .map(|st| ParsedExtendedVariant::Atom(SelectorAtom::NotState(st)));
     }
 
     if let Some(rest) = prefix.strip_prefix("has-") {
-        if let Some((kind, expr)) = parse_attr_predicate(rest) {
-            return make_attr_atom(kind, AttrTarget::HasDescendant, &expr, InlineStr::EMPTY);
+        if let Some((kind, k, v)) = parse_attr_predicate(rest) {
+            return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                kind,
+                AttrTarget::HasDescendant,
+                k,
+                v,
+                None,
+            )));
         }
         if let Some(raw) = parse_arbitrary_bracket(rest) {
-            return Some(SelectorAtom::HasArbitrary(raw));
+            return Some(ParsedExtendedVariant::Atom(SelectorAtom::HasArbitrary(raw)));
         }
-        if let Some(st) = SimpleState::from_name(rest) {
-            return Some(SelectorAtom::HasState(st));
-        }
-        return None;
+        return SimpleState::from_name(rest)
+            .map(|st| ParsedExtendedVariant::Atom(SelectorAtom::HasState(st)));
     }
 
     if let Some(rest) = prefix.strip_prefix("in-") {
-        if let Some((kind, expr)) = parse_attr_predicate(rest) {
-            return make_attr_atom(kind, AttrTarget::InAncestor, &expr, InlineStr::EMPTY);
+        if let Some((kind, k, v)) = parse_attr_predicate(rest) {
+            return Some(ParsedExtendedVariant::Atom(make_attr_atom(
+                kind,
+                AttrTarget::InAncestor,
+                k,
+                v,
+                None,
+            )));
         }
         if let Some(raw) = parse_arbitrary_bracket(rest) {
-            return Some(SelectorAtom::InArbitrary(raw));
+            return Some(ParsedExtendedVariant::Atom(SelectorAtom::InArbitrary(raw)));
         }
-        if let Some(st) = SimpleState::from_name(rest) {
-            return Some(SelectorAtom::InState(st));
-        }
-        return None;
+        return SimpleState::from_name(rest)
+            .map(|st| ParsedExtendedVariant::Atom(SelectorAtom::InState(st)));
     }
 
-    // Arbitrary Tailwind CSS v4 selector variants (`[&>p]:`, `[&>p_code]:`, `[&_svg]:`,
-    // `[&::-webkit-search-cancel-button]:`, `[&:hover]:`, `[&[data-open]]:`, etc.)
     if let Some(inner) = prefix.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let trimmed = inner.trim();
         if !trimmed.is_empty() && trimmed.contains('&') {
             let decoded = trimmed.replace('_', " ");
-            match decoded.as_str() {
-                "&>*" | "& > *" => return Some(SelectorAtom::DirectChild),
-                "& *" => return Some(SelectorAtom::AllDescendants),
-                "&:hover" => return Some(SelectorAtom::SelfState(SimpleState::Hover)),
-                "&:focus" => return Some(SelectorAtom::SelfState(SimpleState::Focus)),
-                "&:focus-visible" => return Some(SelectorAtom::SelfState(SimpleState::FocusVisible)),
-                "&:focus-within" => return Some(SelectorAtom::SelfState(SimpleState::FocusWithin)),
-                "&:active" => return Some(SelectorAtom::SelfState(SimpleState::Active)),
-                "&:disabled" => return Some(SelectorAtom::SelfState(SimpleState::Disabled)),
-                "&:checked" => return Some(SelectorAtom::SelfState(SimpleState::Checked)),
-                _ => {}
-            }
-            if decoded.len() <= 32 {
-                return Some(SelectorAtom::Arbitrary(InlineStr::<32>::from_str(&decoded)));
-            }
+            let atom = match decoded.as_str() {
+                "&>*" | "& > *" => SelectorAtom::DirectChild,
+                "& *" => SelectorAtom::AllDescendants,
+                "&:hover" => SelectorAtom::SelfState(SimpleState::Hover),
+                "&:focus" => SelectorAtom::SelfState(SimpleState::Focus),
+                "&:focus-visible" => SelectorAtom::SelfState(SimpleState::FocusVisible),
+                "&:focus-within" => SelectorAtom::SelfState(SimpleState::FocusWithin),
+                "&:active" => SelectorAtom::SelfState(SimpleState::Active),
+                "&:disabled" => SelectorAtom::SelfState(SimpleState::Disabled),
+                "&:checked" => SelectorAtom::SelfState(SimpleState::Checked),
+                _ => SelectorAtom::Arbitrary(Arc::from(decoded)),
+            };
+            return Some(ParsedExtendedVariant::Atom(atom));
         }
     }
 

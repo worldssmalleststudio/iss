@@ -1,8 +1,9 @@
 //! Section 9 CSS filter and backdrop-filter utility parsers (`#120..#139`).
 
-use super::layout::split_top_level_tracks;
 use crate::color::{parse_color_token, IssColor};
+use crate::schema::PropValue;
 use crate::style::*;
+use super::spec_ast::parse_filter_decl_str;
 use super::visual::{
     parse_alpha_modifier, parse_arbitrary_shadow, parse_css_color_value, split_top_level_slash,
 };
@@ -202,134 +203,6 @@ fn apply_drop_shadow_rest<T: StyleSink>(
     Err(ParseError::unknown(raw_token))
 }
 
-fn parse_css_filter_arg_factor(arg: &str, clamp_unit: bool) -> Option<f32> {
-    let s = arg.trim();
-    let v = if let Some(pct) = s.strip_suffix('%') {
-        pct.trim().parse::<f32>().ok()? / 100.0
-    } else {
-        s.parse::<f32>().ok()?
-    };
-    if !v.is_finite() || v < 0.0 {
-        return None;
-    }
-    Some(if clamp_unit { v.clamp(0.0, 1.0) } else { v })
-}
-
-fn try_parse_arbitrary_filter_ops(inner: &str, is_backdrop: bool) -> Option<Vec<StyleOp>> {
-    let trimmed = inner.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed == "none" {
-        return Some(vec![if is_backdrop {
-            StyleOp::BackdropFilterNone
-        } else {
-            StyleOp::FilterNone
-        }]);
-    }
-    let parts = split_top_level_tracks(trimmed);
-    if parts.is_empty() {
-        return None;
-    }
-    let mut ops = Vec::with_capacity(parts.len());
-    for part in parts {
-        let lp = part.find('(')?;
-        if !part.ends_with(')') || lp + 1 >= part.len() {
-            return None;
-        }
-        let name = part[..lp].trim();
-        let arg = &part[lp + 1..part.len() - 1];
-        match name {
-            "blur" => {
-                let px = parse_css_nonneg_px(arg)?;
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropBlur(px)
-                } else {
-                    StyleOp::FilterBlur(px)
-                });
-            }
-            "brightness" => {
-                let f = parse_css_filter_arg_factor(arg, false)?;
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropBrightness(f)
-                } else {
-                    StyleOp::FilterBrightness(f)
-                });
-            }
-            "contrast" => {
-                let f = parse_css_filter_arg_factor(arg, false)?;
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropContrast(f)
-                } else {
-                    StyleOp::FilterContrast(f)
-                });
-            }
-            "grayscale" => {
-                let f = if arg.trim().is_empty() {
-                    1.0
-                } else {
-                    parse_css_filter_arg_factor(arg, true)?
-                };
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropGrayscale(f)
-                } else {
-                    StyleOp::FilterGrayscale(f)
-                });
-            }
-            "hue-rotate" => {
-                let deg = parse_filter_angle_deg(arg)?;
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropHueRotate(deg)
-                } else {
-                    StyleOp::FilterHueRotate(deg)
-                });
-            }
-            "invert" => {
-                let f = if arg.trim().is_empty() {
-                    1.0
-                } else {
-                    parse_css_filter_arg_factor(arg, true)?
-                };
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropInvert(f)
-                } else {
-                    StyleOp::FilterInvert(f)
-                });
-            }
-            "opacity" if is_backdrop => {
-                let f = parse_css_filter_arg_factor(arg, true)?;
-                ops.push(StyleOp::BackdropOpacity(f));
-            }
-            "saturate" => {
-                let f = parse_css_filter_arg_factor(arg, false)?;
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropSaturate(f)
-                } else {
-                    StyleOp::FilterSaturate(f)
-                });
-            }
-            "sepia" => {
-                let f = if arg.trim().is_empty() {
-                    1.0
-                } else {
-                    parse_css_filter_arg_factor(arg, true)?
-                };
-                ops.push(if is_backdrop {
-                    StyleOp::BackdropSepia(f)
-                } else {
-                    StyleOp::FilterSepia(f)
-                });
-            }
-            "drop-shadow" if !is_backdrop => {
-                let (_, cs) = parse_arbitrary_shadow(arg, false)?;
-                ops.push(StyleOp::FilterDropShadowCustom(cs));
-            }
-            _ => return None,
-        }
-    }
-    Some(ops)
-}
-
 pub(super) fn try_apply_filter_token<T: StyleSink>(
     sink: &mut T,
     token: &str,
@@ -419,20 +292,10 @@ pub(super) fn try_apply_filter_token<T: StyleSink>(
         .strip_prefix("filter-[")
         .and_then(|s| s.strip_suffix(']'))
     {
-        if inner.trim().is_empty() {
-            return Err(ParseError::unknown(raw_token));
-        }
-        if let Some(ops) = try_parse_arbitrary_filter_ops(inner, false) {
-            if ops.as_slice() != [StyleOp::FilterNone] {
-                sink.push_op(StyleOp::FilterNone);
-            }
-            for op in ops {
-                sink.push_op(op);
-            }
-        } else {
-            let normalized = inner.replace('_', " ");
-            sink.set_text_str(TextStrSlot::FilterCustom, normalized.trim());
-        }
+        let normalized = inner.replace('_', " ");
+        let decl = parse_filter_decl_str(normalized.trim(), false)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        sink.push_base(PropValue::Filter(decl));
         return Ok(true);
     }
 
@@ -488,20 +351,10 @@ pub(super) fn try_apply_filter_token<T: StyleSink>(
         .strip_prefix("backdrop-filter-[")
         .and_then(|s| s.strip_suffix(']'))
     {
-        if inner.trim().is_empty() {
-            return Err(ParseError::unknown(raw_token));
-        }
-        if let Some(ops) = try_parse_arbitrary_filter_ops(inner, true) {
-            if ops.as_slice() != [StyleOp::BackdropFilterNone] {
-                sink.push_op(StyleOp::BackdropFilterNone);
-            }
-            for op in ops {
-                sink.push_op(op);
-            }
-        } else {
-            let normalized = inner.replace('_', " ");
-            sink.set_text_str(TextStrSlot::BackdropFilterCustom, normalized.trim());
-        }
+        let normalized = inner.replace('_', " ");
+        let decl = parse_filter_decl_str(normalized.trim(), true)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        sink.push_base(PropValue::BackdropFilter(decl));
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("backdrop-blur-") {

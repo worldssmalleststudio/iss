@@ -1,7 +1,7 @@
 //! Typed builder methods for backgrounds, gradients, borders, outlines, effects, masks, and filters.
 
 use crate::color::IssColor;
-use crate::parser::StyleSink;
+use super::BuilderStyleSink;
 use crate::style::*;
 use super::{Px, TwUnit, VariantBuilder};
 

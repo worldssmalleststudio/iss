@@ -1,6 +1,6 @@
 //! Typed builder methods for spacing, sizing, layout, flexbox, grid, positioning, and borders/radii.
 
-use crate::parser::StyleSink;
+use super::BuilderStyleSink;
 use crate::style::*;
 use super::{Px, TwUnit, VariantBuilder};
 

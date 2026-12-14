@@ -10,8 +10,8 @@ use std::sync::Arc;
 use crate::schema::{PropBitSet, PropId, PropValue};
 use crate::storage::{OwnedStorage, StaticStorage, Storage};
 use crate::style::{
-    AnPlusB, AttrKind, AttrTarget, ContainerType, IssDirection, NodeStateFlags, PseudoElement,
-    SimpleState,
+    AnPlusB, AttrKind, AttrTarget, ContainerType, IssDirection, MediaPref, NodeStateFlags,
+    PseudoElement, SimpleState,
 };
 use crate::token::{TokenExpr, TokenRef};
 
@@ -139,6 +139,51 @@ pub enum SelectorAtom<S: Storage> {
     SelfState(SimpleState),
     NotState(SimpleState),
     Pseudo(PseudoElement),
+    Media(MediaPref),
+    ContainerMin {
+        px_q: u16,
+        name: Option<S::Str>,
+    },
+    ContainerMax {
+        px_q: u16,
+        name: Option<S::Str>,
+    },
+    HasState(SimpleState),
+    NotHas(SimpleState),
+    HasArbitrary(S::Str),
+    InState(SimpleState),
+    NotIn(SimpleState),
+    InArbitrary(S::Str),
+    GroupHas {
+        state: SimpleState,
+        name: Option<S::Str>,
+    },
+    GroupHasArbitrary {
+        raw: S::Str,
+        name: Option<S::Str>,
+    },
+    PeerHas {
+        state: SimpleState,
+        name: Option<S::Str>,
+    },
+    PeerHasArbitrary {
+        raw: S::Str,
+        name: Option<S::Str>,
+    },
+    NotGroup {
+        state: SimpleState,
+        name: Option<S::Str>,
+    },
+    NotPeer {
+        state: SimpleState,
+        name: Option<S::Str>,
+    },
+    NotNthChild(AnPlusB),
+    NotNthLastChild(AnPlusB),
+    NotNthOfType(AnPlusB),
+    NotNthLastOfType(AnPlusB),
+    NotArbitrary(S::Str),
+    Arbitrary(S::Str),
     Attr {
         kind: AttrKind,
         target: AttrTarget,
@@ -168,7 +213,28 @@ impl<S: Storage> SelectorAtom<S> {
             Self::SelfState(_) => 11,
             Self::NotState(_) => 12,
             Self::Pseudo(_) => 13,
-            Self::Attr { .. } => 14,
+            Self::Media(_) => 14,
+            Self::ContainerMin { .. } => 15,
+            Self::ContainerMax { .. } => 16,
+            Self::HasState(_) => 17,
+            Self::NotHas(_) => 18,
+            Self::HasArbitrary(_) => 19,
+            Self::InState(_) => 20,
+            Self::NotIn(_) => 21,
+            Self::InArbitrary(_) => 22,
+            Self::GroupHas { .. } => 23,
+            Self::GroupHasArbitrary { .. } => 24,
+            Self::PeerHas { .. } => 25,
+            Self::PeerHasArbitrary { .. } => 26,
+            Self::NotGroup { .. } => 27,
+            Self::NotPeer { .. } => 28,
+            Self::NotNthChild(_) => 29,
+            Self::NotNthLastChild(_) => 30,
+            Self::NotNthOfType(_) => 31,
+            Self::NotNthLastOfType(_) => 32,
+            Self::NotArbitrary(_) => 33,
+            Self::Arbitrary(_) => 34,
+            Self::Attr { .. } => 35,
         }
     }
 
@@ -200,6 +266,51 @@ impl<S: Storage> SelectorAtom<S> {
             Self::SelfState(s) => SelectorAtom::SelfState(*s),
             Self::NotState(s) => SelectorAtom::NotState(*s),
             Self::Pseudo(p) => SelectorAtom::Pseudo(*p),
+            Self::Media(m) => SelectorAtom::Media(*m),
+            Self::ContainerMin { px_q, name } => SelectorAtom::ContainerMin {
+                px_q: *px_q,
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::ContainerMax { px_q, name } => SelectorAtom::ContainerMax {
+                px_q: *px_q,
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::HasState(s) => SelectorAtom::HasState(*s),
+            Self::NotHas(s) => SelectorAtom::NotHas(*s),
+            Self::HasArbitrary(s) => SelectorAtom::HasArbitrary(Arc::from(s.as_ref())),
+            Self::InState(s) => SelectorAtom::InState(*s),
+            Self::NotIn(s) => SelectorAtom::NotIn(*s),
+            Self::InArbitrary(s) => SelectorAtom::InArbitrary(Arc::from(s.as_ref())),
+            Self::GroupHas { state, name } => SelectorAtom::GroupHas {
+                state: *state,
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::GroupHasArbitrary { raw, name } => SelectorAtom::GroupHasArbitrary {
+                raw: Arc::from(raw.as_ref()),
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::PeerHas { state, name } => SelectorAtom::PeerHas {
+                state: *state,
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::PeerHasArbitrary { raw, name } => SelectorAtom::PeerHasArbitrary {
+                raw: Arc::from(raw.as_ref()),
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::NotGroup { state, name } => SelectorAtom::NotGroup {
+                state: *state,
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::NotPeer { state, name } => SelectorAtom::NotPeer {
+                state: *state,
+                name: name.as_ref().map(|n| Arc::from(n.as_ref())),
+            },
+            Self::NotNthChild(ab) => SelectorAtom::NotNthChild(*ab),
+            Self::NotNthLastChild(ab) => SelectorAtom::NotNthLastChild(*ab),
+            Self::NotNthOfType(ab) => SelectorAtom::NotNthOfType(*ab),
+            Self::NotNthLastOfType(ab) => SelectorAtom::NotNthLastOfType(*ab),
+            Self::NotArbitrary(s) => SelectorAtom::NotArbitrary(Arc::from(s.as_ref())),
+            Self::Arbitrary(s) => SelectorAtom::Arbitrary(Arc::from(s.as_ref())),
             Self::Attr {
                 kind,
                 target,
@@ -258,6 +369,41 @@ impl<S: Storage> Ord for SelectorAtom<S> {
                 a.cmp(b)
             }
             (Self::Pseudo(a), Self::Pseudo(b)) => a.cmp(b),
+            (Self::Media(a), Self::Media(b)) => a.cmp(b),
+            (
+                Self::ContainerMin { px_q: p1, name: n1 },
+                Self::ContainerMin { px_q: p2, name: n2 },
+            )
+            | (
+                Self::ContainerMax { px_q: p1, name: n1 },
+                Self::ContainerMax { px_q: p2, name: n2 },
+            ) => p1.cmp(p2).then_with(|| cmp_opt_str::<S>(n1, n2)),
+            (Self::HasState(a), Self::HasState(b))
+            | (Self::NotHas(a), Self::NotHas(b))
+            | (Self::InState(a), Self::InState(b))
+            | (Self::NotIn(a), Self::NotIn(b)) => a.cmp(b),
+            (Self::HasArbitrary(a), Self::HasArbitrary(b))
+            | (Self::InArbitrary(a), Self::InArbitrary(b))
+            | (Self::NotArbitrary(a), Self::NotArbitrary(b))
+            | (Self::Arbitrary(a), Self::Arbitrary(b)) => a.as_ref().cmp(b.as_ref()),
+            (Self::GroupHas { state: s1, name: n1 }, Self::GroupHas { state: s2, name: n2 })
+            | (Self::PeerHas { state: s1, name: n1 }, Self::PeerHas { state: s2, name: n2 })
+            | (Self::NotGroup { state: s1, name: n1 }, Self::NotGroup { state: s2, name: n2 })
+            | (Self::NotPeer { state: s1, name: n1 }, Self::NotPeer { state: s2, name: n2 }) => {
+                s1.cmp(s2).then_with(|| cmp_opt_str::<S>(n1, n2))
+            }
+            (
+                Self::GroupHasArbitrary { raw: r1, name: n1 },
+                Self::GroupHasArbitrary { raw: r2, name: n2 },
+            )
+            | (
+                Self::PeerHasArbitrary { raw: r1, name: n1 },
+                Self::PeerHasArbitrary { raw: r2, name: n2 },
+            ) => r1.as_ref().cmp(r2.as_ref()).then_with(|| cmp_opt_str::<S>(n1, n2)),
+            (Self::NotNthChild(a), Self::NotNthChild(b))
+            | (Self::NotNthLastChild(a), Self::NotNthLastChild(b))
+            | (Self::NotNthOfType(a), Self::NotNthOfType(b))
+            | (Self::NotNthLastOfType(a), Self::NotNthLastOfType(b)) => a.cmp(b),
             (
                 Self::Attr {
                     kind: k1,
@@ -302,6 +448,33 @@ impl<S: Storage> Hash for SelectorAtom<S> {
             }
             Self::DirectChild | Self::AllDescendants => {}
             Self::Pseudo(p) => p.hash(state),
+            Self::Media(m) => m.hash(state),
+            Self::ContainerMin { px_q, name } | Self::ContainerMax { px_q, name } => {
+                px_q.hash(state);
+                name.as_ref().map(AsRef::as_ref).hash(state);
+            }
+            Self::HasState(s) | Self::NotHas(s) | Self::InState(s) | Self::NotIn(s) => {
+                s.hash(state);
+            }
+            Self::HasArbitrary(s)
+            | Self::InArbitrary(s)
+            | Self::NotArbitrary(s)
+            | Self::Arbitrary(s) => s.as_ref().hash(state),
+            Self::GroupHas { state: s, name }
+            | Self::PeerHas { state: s, name }
+            | Self::NotGroup { state: s, name }
+            | Self::NotPeer { state: s, name } => {
+                s.hash(state);
+                name.as_ref().map(AsRef::as_ref).hash(state);
+            }
+            Self::GroupHasArbitrary { raw, name } | Self::PeerHasArbitrary { raw, name } => {
+                raw.as_ref().hash(state);
+                name.as_ref().map(AsRef::as_ref).hash(state);
+            }
+            Self::NotNthChild(ab)
+            | Self::NotNthLastChild(ab)
+            | Self::NotNthOfType(ab)
+            | Self::NotNthLastOfType(ab) => ab.hash(state),
             Self::Attr {
                 kind,
                 target,
@@ -557,6 +730,14 @@ impl Predicate<OwnedStorage> {
     #[inline]
     pub fn with_cq_min_px(mut self, min_px: f32) -> Self {
         self.cq_min_q = (min_px.max(0.0) * 2.0).round() as u16;
+        self
+    }
+
+    /// Builder adding a container `max-width` breakpoint in CSS px (exclusive upper bound).
+    #[inline]
+    pub fn with_cq_max_px(mut self, max_px: f32) -> Self {
+        let q = (max_px.max(0.0) * 2.0).round() as u16;
+        self.cq_max_q = u16::MAX.saturating_sub(q).max(1);
         self
     }
 
@@ -1052,6 +1233,13 @@ mod emit_impls {
         }
     }
 
+    impl EmitConst for MediaPref {
+        #[inline]
+        fn emit_const(&self, out: &mut String, root: &str) {
+            let _ = write!(out, "{root}::MediaPref::{self:?}");
+        }
+    }
+
     impl EmitConst for AttrKind {
         #[inline]
         fn emit_const(&self, out: &mut String, root: &str) {
@@ -1142,6 +1330,123 @@ mod emit_impls {
                 Self::Pseudo(pe) => {
                     let _ = write!(out, "{p}::Pseudo(");
                     pe.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::Media(m) => {
+                    let _ = write!(out, "{p}::Media(");
+                    m.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::ContainerMin { px_q, name } => {
+                    let _ = write!(out, "{p}::ContainerMin {{ px_q: {px_q}_u16, name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::ContainerMax { px_q, name } => {
+                    let _ = write!(out, "{p}::ContainerMax {{ px_q: {px_q}_u16, name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::HasState(s) => {
+                    let _ = write!(out, "{p}::HasState(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::NotHas(s) => {
+                    let _ = write!(out, "{p}::NotHas(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::HasArbitrary(s) => {
+                    let _ = write!(out, "{p}::HasArbitrary(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::InState(s) => {
+                    let _ = write!(out, "{p}::InState(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::NotIn(s) => {
+                    let _ = write!(out, "{p}::NotIn(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::InArbitrary(s) => {
+                    let _ = write!(out, "{p}::InArbitrary(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::GroupHas { state, name } => {
+                    let _ = write!(out, "{p}::GroupHas {{ state: ");
+                    state.emit_const(out, root);
+                    out.push_str(", name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::GroupHasArbitrary { raw, name } => {
+                    let _ = write!(out, "{p}::GroupHasArbitrary {{ raw: ");
+                    raw.emit_const(out, root);
+                    out.push_str(", name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::PeerHas { state, name } => {
+                    let _ = write!(out, "{p}::PeerHas {{ state: ");
+                    state.emit_const(out, root);
+                    out.push_str(", name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::PeerHasArbitrary { raw, name } => {
+                    let _ = write!(out, "{p}::PeerHasArbitrary {{ raw: ");
+                    raw.emit_const(out, root);
+                    out.push_str(", name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::NotGroup { state, name } => {
+                    let _ = write!(out, "{p}::NotGroup {{ state: ");
+                    state.emit_const(out, root);
+                    out.push_str(", name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::NotPeer { state, name } => {
+                    let _ = write!(out, "{p}::NotPeer {{ state: ");
+                    state.emit_const(out, root);
+                    out.push_str(", name: ");
+                    name.emit_const(out, root);
+                    out.push_str(" }");
+                }
+                Self::NotNthChild(ab) => {
+                    let _ = write!(out, "{p}::NotNthChild(");
+                    ab.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::NotNthLastChild(ab) => {
+                    let _ = write!(out, "{p}::NotNthLastChild(");
+                    ab.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::NotNthOfType(ab) => {
+                    let _ = write!(out, "{p}::NotNthOfType(");
+                    ab.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::NotNthLastOfType(ab) => {
+                    let _ = write!(out, "{p}::NotNthLastOfType(");
+                    ab.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::NotArbitrary(s) => {
+                    let _ = write!(out, "{p}::NotArbitrary(");
+                    s.emit_const(out, root);
+                    out.push(')');
+                }
+                Self::Arbitrary(s) => {
+                    let _ = write!(out, "{p}::Arbitrary(");
+                    s.emit_const(out, root);
                     out.push(')');
                 }
                 Self::Attr {

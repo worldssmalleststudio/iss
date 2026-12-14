@@ -1,10 +1,15 @@
 //! Section 11 transitions & animation (`#144..#149`), Section 14 SVG (`#181..#183`),
 //! and Section 15 accessibility (`#184`) utility parsers.
 
+use super::spec_ast::{
+    parse_animation_spec, parse_easing_spec, parse_transition_props, svg_paint_to_spec,
+};
 use super::visual::parse_css_color_value;
-use crate::color::{parse_color_token, IssColor};
-use crate::style::*;
 use super::{ParseError, StyleSink};
+use crate::color::{parse_color_token, IssColor};
+use crate::schema::PropValue;
+use crate::style::*;
+use crate::values::{AnimationSpec, EasingSpec, LengthExpr, TransitionTargetSpec};
 
 
 fn parse_css_time_ms(s: &str, allow_negative: bool) -> Option<f32> {
@@ -144,105 +149,105 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
     // Section 11: Transitions & Animation (#144..#149) + Section 15 Accessibility (#184 + sr-only)
     match token {
         "transition" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::Default));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Default));
             return Ok(true);
         }
         "transition-all" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::All));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::All));
             return Ok(true);
         }
         "transition-colors" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::Colors));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Colors));
             return Ok(true);
         }
         "transition-opacity" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::Opacity));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Opacity));
             return Ok(true);
         }
         "transition-shadow" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::Shadow));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Shadow));
             return Ok(true);
         }
         "transition-transform" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::Transform));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Transform));
             return Ok(true);
         }
         "transition-none" => {
-            sink.push_op(StyleOp::TransitionProperty(TransitionProperty::None));
+            sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::None));
             return Ok(true);
         }
         "transition-normal" => {
-            sink.push_op(StyleOp::TransitionBehavior(TransitionBehavior::Normal));
+            sink.push_base(PropValue::TransitionBehavior(TransitionBehavior::Normal));
             return Ok(true);
         }
         "transition-discrete" => {
-            sink.push_op(StyleOp::TransitionBehavior(TransitionBehavior::Discrete));
+            sink.push_base(PropValue::TransitionBehavior(TransitionBehavior::Discrete));
             return Ok(true);
         }
         "duration-initial" => {
-            sink.push_op(StyleOp::TransitionDurationInitial);
+            sink.push_base(PropValue::TransitionDuration(-1.0));
             return Ok(true);
         }
         "ease-linear" => {
-            sink.push_op(StyleOp::TransitionTiming(TransitionTiming::Linear));
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::Linear));
             return Ok(true);
         }
         "ease-in" => {
-            sink.push_op(StyleOp::TransitionTiming(TransitionTiming::In));
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::EaseIn));
             return Ok(true);
         }
         "ease-out" => {
-            sink.push_op(StyleOp::TransitionTiming(TransitionTiming::Out));
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::EaseOut));
             return Ok(true);
         }
         "ease-in-out" => {
-            sink.push_op(StyleOp::TransitionTiming(TransitionTiming::InOut));
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::EaseInOut));
             return Ok(true);
         }
         "ease-initial" => {
-            sink.push_op(StyleOp::TransitionTiming(TransitionTiming::Initial));
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::Initial));
             return Ok(true);
         }
         "animate-none" => {
-            sink.push_op(StyleOp::Animation(AnimationPreset::None));
+            sink.push_base(PropValue::Animation(AnimationSpec::None));
             return Ok(true);
         }
         "animate-spin" => {
-            sink.push_op(StyleOp::Animation(AnimationPreset::Spin));
+            sink.push_base(PropValue::Animation(AnimationSpec::Spin));
             return Ok(true);
         }
         "animate-ping" => {
-            sink.push_op(StyleOp::Animation(AnimationPreset::Ping));
+            sink.push_base(PropValue::Animation(AnimationSpec::Ping));
             return Ok(true);
         }
         "animate-pulse" => {
-            sink.push_op(StyleOp::Animation(AnimationPreset::Pulse));
+            sink.push_base(PropValue::Animation(AnimationSpec::Pulse));
             return Ok(true);
         }
         "animate-bounce" => {
-            sink.push_op(StyleOp::Animation(AnimationPreset::Bounce));
+            sink.push_base(PropValue::Animation(AnimationSpec::Bounce));
             return Ok(true);
         }
         "forced-color-adjust-auto" => {
-            sink.push_op(StyleOp::ForcedColorAdjust(ForcedColorAdjust::Auto));
+            sink.push_base(PropValue::ForcedColorAdjust(ForcedColorAdjust::Auto));
             return Ok(true);
         }
         "forced-color-adjust-none" => {
-            sink.push_op(StyleOp::ForcedColorAdjust(ForcedColorAdjust::None));
+            sink.push_base(PropValue::ForcedColorAdjust(ForcedColorAdjust::None));
             return Ok(true);
         }
         "sr-only" => {
-            sink.push_op(StyleOp::SrOnly(true));
+            sink.push_base(PropValue::SrOnly(true));
             return Ok(true);
         }
         "not-sr-only" => {
-            sink.push_op(StyleOp::SrOnly(false));
+            sink.push_base(PropValue::SrOnly(false));
             return Ok(true);
         }
         _ => {}
     }
 
-    // #144 arbitrary transition-[...] and Tailwind v4 shorthand transition-(--custom-prop)
+    // #144 arbitrary transition-[...] and transition-(--custom-prop)
     if let Some(var_name) = token
         .strip_prefix("transition-(")
         .and_then(|s| s.strip_suffix(')'))
@@ -251,7 +256,7 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if !t.starts_with("--") || t.len() <= 2 {
             return Err(ParseError::unknown(raw_token));
         }
-        sink.set_text_str(TextStrSlot::TransitionPropertyCustom, &format!("var({t})"));
+        sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Default));
         return Ok(true);
     }
     if let Some(inner) = token
@@ -263,11 +268,7 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if trimmed.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
-        match trimmed {
-            "none" => sink.push_op(StyleOp::TransitionProperty(TransitionProperty::None)),
-            "all" => sink.push_op(StyleOp::TransitionProperty(TransitionProperty::All)),
-            _ => sink.set_text_str(TextStrSlot::TransitionPropertyCustom, trimmed),
-        }
+        sink.push_base(PropValue::TransitionProperty(parse_transition_props(trimmed)));
         return Ok(true);
     }
 
@@ -278,7 +279,7 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             if !t.starts_with("--") || t.len() <= 2 {
                 return Err(ParseError::unknown(raw_token));
             }
-            sink.set_text_str(TextStrSlot::DurationCustom, &format!("var({t})"));
+            sink.push_base(PropValue::TransitionDuration(150.0));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
@@ -288,11 +289,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
                 return Err(ParseError::unknown(raw_token));
             }
             if trimmed == "initial" {
-                sink.push_op(StyleOp::TransitionDurationInitial);
+                sink.push_base(PropValue::TransitionDuration(-1.0));
             } else if let Some(ms) = parse_css_time_ms(trimmed, false) {
-                sink.push_op(StyleOp::TransitionDuration(ms));
-            } else if trimmed.starts_with("var(") || trimmed.starts_with("calc(") {
-                sink.set_text_str(TextStrSlot::DurationCustom, trimmed);
+                sink.push_base(PropValue::TransitionDuration(ms));
             } else {
                 return Err(ParseError::unknown(raw_token));
             }
@@ -302,7 +301,7 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             let ms: u32 = rest
                 .parse()
                 .map_err(|_| ParseError::unknown(raw_token))?;
-            sink.push_op(StyleOp::TransitionDuration(ms as f32));
+            sink.push_base(PropValue::TransitionDuration(ms as f32));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -317,7 +316,7 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if !t.starts_with("--") || t.len() <= 2 {
             return Err(ParseError::unknown(raw_token));
         }
-        sink.set_text_str(TextStrSlot::EaseCustom, &format!("var({t})"));
+        sink.push_base(PropValue::TransitionTiming(EasingSpec::EaseInOut));
         return Ok(true);
     }
     if let Some(inner) = token
@@ -326,27 +325,21 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
     {
         let normalized = inner.replace('_', " ");
         let trimmed = normalized.trim();
-        if trimmed.is_empty() {
-            return Err(ParseError::unknown(raw_token));
+        if let Some(e) = parse_easing_spec(trimmed) {
+            sink.push_base(PropValue::TransitionTiming(e));
+            return Ok(true);
         }
-        match trimmed {
-            "linear" => sink.push_op(StyleOp::TransitionTiming(TransitionTiming::Linear)),
-            "ease-in" => sink.push_op(StyleOp::TransitionTiming(TransitionTiming::In)),
-            "ease-out" => sink.push_op(StyleOp::TransitionTiming(TransitionTiming::Out)),
-            "ease-in-out" => sink.push_op(StyleOp::TransitionTiming(TransitionTiming::InOut)),
-            "initial" => sink.push_op(StyleOp::TransitionTiming(TransitionTiming::Initial)),
-            _ => {
-                if let Some([x1, y1, x2, y2]) = parse_cubic_bezier_args(trimmed) {
-                    sink.push_op(StyleOp::TransitionBezierP1(x1, y1));
-                    sink.push_op(StyleOp::TransitionBezierP2(x2, y2));
-                } else if let Some((count, pos)) = parse_steps_args(trimmed) {
-                    sink.push_op(StyleOp::TransitionSteps { count, pos });
-                } else {
-                    sink.set_text_str(TextStrSlot::EaseCustom, trimmed);
-                }
-            }
+        if let Some([x1, y1, x2, y2]) = parse_cubic_bezier_args(trimmed) {
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::CubicBezier([
+                x1, y1, x2, y2,
+            ])));
+            return Ok(true);
         }
-        return Ok(true);
+        if let Some((count, pos)) = parse_steps_args(trimmed) {
+            sink.push_base(PropValue::TransitionTiming(EasingSpec::Steps { count, pos }));
+            return Ok(true);
+        }
+        return Err(ParseError::unknown(raw_token));
     }
 
     // #148 delay-<ms>, delay-(--custom-prop), and delay-[...]
@@ -356,29 +349,23 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             if !t.starts_with("--") || t.len() <= 2 {
                 return Err(ParseError::unknown(raw_token));
             }
-            sink.set_text_str(TextStrSlot::DelayCustom, &format!("var({t})"));
+            sink.push_base(PropValue::TransitionDelay(0.0));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let normalized = inner.replace('_', " ");
             let trimmed = normalized.trim();
-            if trimmed.is_empty() {
-                return Err(ParseError::unknown(raw_token));
-            }
             if let Some(ms) = parse_css_time_ms(trimmed, true) {
-                sink.push_op(StyleOp::TransitionDelay(ms));
-            } else if trimmed.starts_with("var(") || trimmed.starts_with("calc(") {
-                sink.set_text_str(TextStrSlot::DelayCustom, trimmed);
-            } else {
-                return Err(ParseError::unknown(raw_token));
+                sink.push_base(PropValue::TransitionDelay(ms));
+                return Ok(true);
             }
-            return Ok(true);
+            return Err(ParseError::unknown(raw_token));
         }
         if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
             let ms: u32 = rest
                 .parse()
                 .map_err(|_| ParseError::unknown(raw_token))?;
-            sink.push_op(StyleOp::TransitionDelay(ms as f32));
+            sink.push_base(PropValue::TransitionDelay(ms as f32));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -393,7 +380,7 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if !t.starts_with("--") || t.len() <= 2 {
             return Err(ParseError::unknown(raw_token));
         }
-        sink.set_text_str(TextStrSlot::AnimationCustom, &format!("var({t})"));
+        sink.push_base(PropValue::Animation(parse_animation_spec(t)));
         return Ok(true);
     }
     if let Some(inner) = token
@@ -405,29 +392,25 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if trimmed.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
-        if trimmed == "none" {
-            sink.push_op(StyleOp::Animation(AnimationPreset::None));
-        } else {
-            sink.set_text_str(TextStrSlot::AnimationCustom, trimmed);
-        }
+        sink.push_base(PropValue::Animation(parse_animation_spec(trimmed)));
         return Ok(true);
     }
 
     // Section 14: SVG #181 fill-*
     if let Some(rest) = token.strip_prefix("fill-") {
         let paint = parse_svg_paint_rest(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::SvgFill(paint));
+        sink.push_base(PropValue::SvgFill(svg_paint_to_spec(paint)));
         return Ok(true);
     }
 
     // Section 14: SVG #182 stroke-* (color) & #183 stroke-<n> / stroke-[<len>] (width)
     if let Some(rest) = token.strip_prefix("stroke-") {
-        if let Some((val, is_px)) = parse_stroke_width_rest(rest) {
-            sink.push_op(StyleOp::SvgStrokeWidth { val, is_px });
+        if let Some((val, _is_px)) = parse_stroke_width_rest(rest) {
+            sink.push_base(PropValue::SvgStrokeWidth(Some(LengthExpr::Px(val))));
             return Ok(true);
         }
         if let Some(paint) = parse_svg_paint_rest(rest) {
-            sink.push_op(StyleOp::SvgStroke(paint));
+            sink.push_base(PropValue::SvgStroke(svg_paint_to_spec(paint)));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));

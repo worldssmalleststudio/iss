@@ -13,6 +13,7 @@ mod m17_selectors;
 mod m18_states_p2;
 mod m19_responsive_dark;
 mod m20_theme_vars;
+mod parser_spec_v04;
 mod style_spec_laws;
 mod v4_wave1;
 mod v4_wave2;

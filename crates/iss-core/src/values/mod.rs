@@ -14,8 +14,9 @@ pub use background::{
     decode_base64_bytes, parse_css_paint_image_list, resolve_cold_bg_gradient_to_concrete,
     resolve_gradient_to_concrete, resolve_image_source, BackgroundStack, BgGradientSlots,
     BgImageDecl, BgLayerSpec, ComputedBgLayer, ComputedMaskLayer, ConcreteGradient, GradientKind,
-    GradientSpec, GradientStopSpec, ImageFormat, ImageSource, LinearDirection, MaskGradientSlots,
-    MaskImageDecl, MaskLayerSpec, MaskStack, PaintImage, PaintImageSpec, RadialSizeSpec,
+    GradientSpec, GradientStopSpec, ImageFormat, ImageSource, LinearDirection, MaskEdgeStopSpec,
+    MaskGradientSlots, MaskImageDecl, MaskLayerSpec, MaskStack, PaintImage, PaintImageSpec,
+    RadialSizeSpec,
     ResolvedGradientKind, ResolvedGradientStop, ResolvedImageSource, ViaSlot,
 };
 pub use clip::{
@@ -24,8 +25,8 @@ pub use clip::{
     ResolvedClipGeometry,
 };
 pub use filter::{
-    compile_filter_passes, BackdropFilterDecl, ColorFilterOp, DropShadowOp, FilterChain,
-    FilterChainSpec, FilterDecl, FilterOp, FilterOpSpec, FilterPass, FilterSlots,
+    compile_filter_passes, parse_css_filter_chain, BackdropFilterDecl, ColorFilterOp, DropShadowOp,
+    FilterChain, FilterChainSpec, FilterDecl, FilterOp, FilterOpSpec, FilterPass, FilterSlots,
 };
 pub use length::{
     CalcOp, ContainerUnit, LengthExpr, ResolvedCalcOp, ResolvedLength, ViewportUnit,

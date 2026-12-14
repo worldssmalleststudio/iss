@@ -4,11 +4,162 @@
 //! `.md(|s| ...)`, `.dark(|s| ...)`, `.hover(|s| ...)`, etc. via [`VariantBuilder`]) share one
 //! single [`StyleOp`] schema.
 
-use crate::parser::StyleSink;
+use crate::color::IssColor;
 use crate::style::{
     ExtendedVariantEntry, IssStyle, PropertyOrder, SelectorAtom, SelectorChain, StyleOp,
-    ThemeVarBinding, VariantEntry, VariantKey,
+    TextStrSlot, ThemeVarBinding, VariantEntry, VariantKey,
 };
+
+pub(super) trait BuilderStyleSink {
+    fn push_op(&mut self, op: StyleOp);
+    #[inline]
+    fn push_op_with_order(&mut self, op: StyleOp, _prop_order: PropertyOrder) {
+        self.push_op(op);
+    }
+    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp);
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding);
+
+    #[inline]
+    fn set_bg_image_str(&mut self, value: &str) {
+        self.push_op(StyleOp::BgImageStrReset);
+        for chunk in value.as_bytes().chunks(10) {
+            let mut bytes = [0u8; 10];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            self.push_op(StyleOp::BgImageStrChunk {
+                len: chunk.len() as u8,
+                bytes,
+            });
+        }
+    }
+
+    #[inline]
+    fn set_text_str(&mut self, slot: TextStrSlot, value: &str) {
+        self.push_op(StyleOp::TextStrReset(slot));
+        for chunk in value.as_bytes().chunks(10) {
+            let mut bytes = [0u8; 10];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            self.push_op(StyleOp::TextStrChunk {
+                slot,
+                len: chunk.len() as u8,
+                bytes,
+            });
+        }
+    }
+}
+
+impl BuilderStyleSink for IssStyle {
+    #[inline]
+    fn push_op(&mut self, op: StyleOp) {
+        self.push_op_with_order(op, op.property_order());
+    }
+
+    #[inline]
+    fn push_op_with_order(&mut self, op: StyleOp, po: PropertyOrder) {
+        self.decls
+            .push_op_fluent(VariantKey::BASE, SelectorChain::EMPTY, op, Some(po));
+        let eff_dir = if self.decls.resolved_rtl() {
+            crate::style::IssDirection::Rtl
+        } else {
+            crate::style::IssDirection::Ltr
+        };
+        if self.decls.has_base_important_decls() {
+            crate::style::evaluate_base_from_decls(self, eff_dir);
+            self.recompute_features();
+        } else {
+            self.apply_op_dir(op, eff_dir);
+            self.recompute_features();
+        }
+    }
+
+    #[inline]
+    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
+        self.decls.push_op_fluent(key, SelectorChain::EMPTY, op, None);
+        self.recompute_features();
+    }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        let payload = crate::style::ThemeVarPayload::from_binding(&binding);
+        self.decls
+            .push_theme_var_fluent(binding.key, binding.chain, payload);
+        self.recompute_features();
+    }
+}
+
+pub(super) fn apply_glass_preset_builder<T: BuilderStyleSink + ?Sized>(
+    sink: &mut T,
+    preset: &str,
+) -> bool {
+    match preset {
+        "glass-sheet-dark" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(8, 10, 18, 143)));
+            true
+        }
+        "glass-sheet-light" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 6)));
+            true
+        }
+        "glass-sidebar" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(4, 6, 14, 87)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
+            true
+        }
+        "glass-pane-dark" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(220, 228, 255, 8)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
+            true
+        }
+        "glass-pane-light" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 29)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
+            true
+        }
+        "glass-card-dark" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(220, 228, 255, 10)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 26)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 12.0 });
+            true
+        }
+        "glass-card-light" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 36)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 23)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 12.0 });
+            true
+        }
+        "glass-input-dark" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(6, 8, 14, 87)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 36)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 10.0 });
+            sink.push_op(StyleOp::TextColor(IssColor::rgba(245, 245, 248, 255)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::Bg(IssColor::rgba(6, 8, 14, 107)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 56)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::Bg(IssColor::rgba(6, 8, 14, 122)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderWidth { mask: 0b1111, px: 1.25 });
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderColor(IssColor::rgba(245, 224, 39, 166)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::Bg(IssColor::rgba(6, 8, 14, 56)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 20)));
+            true
+        }
+        "glass-input-light" => {
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 46)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 31)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 10.0 });
+            sink.push_op(StyleOp::TextColor(IssColor::rgba(20, 20, 26, 255)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::Bg(IssColor::rgba(255, 255, 255, 71)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 46)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::Bg(IssColor::rgba(255, 255, 255, 92)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 66)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::Bg(IssColor::rgba(255, 255, 255, 31)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 20)));
+            true
+        }
+        _ => false,
+    }
+}
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
 /// (e.g. `.p(4)` -> `16px`, `.px(2.5)` -> `10px`, `.top(-1)` -> `-4px`).
@@ -115,7 +266,7 @@ impl VariantBuilder {
     }
 }
 
-impl StyleSink for VariantBuilder {
+impl BuilderStyleSink for VariantBuilder {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
         if self.chain.is_empty() {

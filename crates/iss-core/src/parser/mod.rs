@@ -1,5 +1,7 @@
-//! Strict Tailwind CSS v4 utility class parser over the single [`StyleOp`] schema.
+//! Strict Tailwind CSS v4 utility class parser emitting canonical [`OwnedStyleSpec`] directly
+//! over the single [`crate::schema::define_css_properties!`] schema.
 //!
+//! Zero `StyleOp`, zero `TextStrSlot`, zero `TextStrChunk`/`BgImageStrChunk`, zero `InlineStr`.
 //! Also supports strictly opt-in **ISS Desktop Extensions** (`glass-sheet-dark/light`,
 //! `glass-sidebar`, `glass-pane-dark/light`, `glass-card-dark/light`, `glass-input-dark/light`)
 //! calibrated for `wgpu` linear-sRGB compositing.
@@ -14,6 +16,7 @@ mod keywords_visual;
 pub(crate) mod layout;
 mod motion;
 mod selectors;
+pub(crate) mod spec_ast;
 mod theme_vars;
 mod transforms;
 mod typography;
@@ -21,50 +24,123 @@ mod visual;
 
 pub use helpers::{parse_spacing_value, ParseError};
 
+use std::sync::Arc;
+
 use crate::color::IssColor;
-use crate::style::*;
+use crate::schema::PropValue;
+use crate::storage::OwnedStorage;
+use crate::style::monoid::{canonicalize_intra_tw, RawTwRule};
+use crate::style::spec::{
+    DirMask, IntraTier, MediaFlags, OwnedStyleSpec, Predicate, SelectorAtom, SelectorMarkers,
+    TokenRule,
+};
+use crate::style::{
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip,
+    BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Breakpoint, Clear, Columns, CompactShadow, ContainerType, ContentValue, DecorationColor,
+    Display, DropShadowPreset, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
+    FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp,
+    GridAutoFlow, GridLine, GridTemplate, GridTrack, Hyphens, InsetShadowPreset, Isolation,
+    IssLength, IssOffset, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
+    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
+    MaskMode, MaskOrigin, MaskRepeat, MaskType, MediaPref, MixBlendMode, NodeStateFlags, ObjectFit,
+    ObjectPosition, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
+    Position, PropertyOrder, RadialExtent, RadialShape, ShadowColor, ShadowPreset, SimpleState,
+    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, VerticalAlign,
+    Visibility, WhiteSpace, WordBreak, ZIndex,
+};
+use crate::token::{TokenExpr, TokenRef};
+use crate::values::{
+    BgGradientSlots, BgImageDecl, BoxShadowDecl, BoxShadowSlots, ClipPathSpec, ClipShapeSpec,
+    ColorExpr, CompositorHint, ContainerNameSpec, DropShadowOp, FilterChainSpec, FilterDecl,
+    FilterOp, FilterSlots, GradientKind, GradientStopSpec, LengthExpr, LinearDirection,
+    MaskEdgeStopSpec, MaskGradientSlots, MaskImageDecl, OffsetExpr, RadialSizeSpec, RingDecl,
+    TransformDecl, TransformSlots, ViaSlot,
+};
 use cursor::{ParseBudget, MAX_VARIANT_STEPS};
 use helpers::split_variant_colon;
+use selectors::ParsedExtendedVariant;
+use spec_ast::*;
 
+/// Canonical parser sink emitting typed [`PropValue<OwnedStorage>`] and [`TokenRule<OwnedStorage>`]
+/// declarations directly (zero `StyleOp`, zero `TextStrSlot`, zero `InlineStr`).
 pub(crate) trait StyleSink {
-    fn push_op(&mut self, op: StyleOp);
+    fn push_prop(&mut self, value: PropValue<OwnedStorage>, dir: DirMask, order: PropertyOrder);
+
+    fn push_variant_prop(
+        &mut self,
+        predicate: Predicate<OwnedStorage>,
+        value: PropValue<OwnedStorage>,
+        dir: DirMask,
+        order: PropertyOrder,
+    );
+
+    fn push_token(&mut self, token: TokenRef<OwnedStorage>, value: TokenExpr<OwnedStorage>);
+
     #[inline]
-    fn push_op_with_order(&mut self, op: StyleOp, _prop_order: PropertyOrder) {
-        self.push_op(op);
+    fn push_base(&mut self, value: PropValue<OwnedStorage>) {
+        let order = value.prop_id().meta().order;
+        self.push_prop(value, DirMask::Both, order);
     }
-    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp);
-    fn push_theme_binding(&mut self, binding: ThemeVarBinding);
+
+    #[inline]
+    fn push_base_order(&mut self, value: PropValue<OwnedStorage>, order: PropertyOrder) {
+        self.push_prop(value, DirMask::Both, order);
+    }
 
     #[inline]
     fn set_pad(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
-            if tv == rv && rv == bv && bv == lv {
-                self.push_op(StyleOp::Pad { mask: 0b1111, px: tv });
-                return;
-            }
+        let count = usize::from(t.is_some())
+            + usize::from(r.is_some())
+            + usize::from(b.is_some())
+            + usize::from(l.is_some());
+        let order = match count {
+            4 => PropertyOrder::PADDING_ALL,
+            2 => PropertyOrder::PADDING_AXIS,
+            _ => PropertyOrder::PADDING_SIDE,
+        };
+        if let Some(v) = t {
+            self.push_base_order(PropValue::PaddingTop(LengthExpr::Px(v)), order);
         }
-        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
-            if tv == bv {
-                self.push_op(StyleOp::Pad { mask: 0b0101, px: tv });
-                return;
-            }
+        if let Some(v) = r {
+            self.push_base_order(PropValue::PaddingRight(LengthExpr::Px(v)), order);
         }
-        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
-            if rv == lv {
-                self.push_op(StyleOp::Pad { mask: 0b1010, px: rv });
-                return;
-            }
+        if let Some(v) = b {
+            self.push_base_order(PropValue::PaddingBottom(LengthExpr::Px(v)), order);
         }
-        if let Some(v) = t { self.push_op(StyleOp::Pad { mask: 0b0001, px: v }); }
-        if let Some(v) = r { self.push_op(StyleOp::Pad { mask: 0b0010, px: v }); }
-        if let Some(v) = b { self.push_op(StyleOp::Pad { mask: 0b0100, px: v }); }
-        if let Some(v) = l { self.push_op(StyleOp::Pad { mask: 0b1000, px: v }); }
+        if let Some(v) = l {
+            self.push_base_order(PropValue::PaddingLeft(LengthExpr::Px(v)), order);
+        }
     }
 
     #[inline]
     fn set_pad_logical(&mut self, start: Option<f32>, end: Option<f32>) {
-        if let Some(v) = start { self.push_op(StyleOp::PadLogical { mask: 0b01, px: v }); }
-        if let Some(v) = end { self.push_op(StyleOp::PadLogical { mask: 0b10, px: v }); }
+        if let Some(v) = start {
+            self.push_prop(
+                PropValue::PaddingLeft(LengthExpr::Px(v)),
+                DirMask::Ltr,
+                PropertyOrder::PADDING_SIDE,
+            );
+            self.push_prop(
+                PropValue::PaddingRight(LengthExpr::Px(v)),
+                DirMask::Rtl,
+                PropertyOrder::PADDING_SIDE,
+            );
+        }
+        if let Some(v) = end {
+            self.push_prop(
+                PropValue::PaddingRight(LengthExpr::Px(v)),
+                DirMask::Ltr,
+                PropertyOrder::PADDING_SIDE,
+            );
+            self.push_prop(
+                PropValue::PaddingLeft(LengthExpr::Px(v)),
+                DirMask::Rtl,
+                PropertyOrder::PADDING_SIDE,
+            );
+        }
     }
 
     #[inline]
@@ -76,148 +152,409 @@ pub(crate) trait StyleSink {
         l: Option<f32>,
         _clear_x_auto: bool,
     ) {
-        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
-            if tv == rv && rv == bv && bv == lv {
-                self.push_op(StyleOp::Margin { mask: 0b1111, px: tv });
-                return;
-            }
+        let count = usize::from(t.is_some())
+            + usize::from(r.is_some())
+            + usize::from(b.is_some())
+            + usize::from(l.is_some());
+        let order = match count {
+            4 => PropertyOrder::MARGIN_ALL,
+            2 => PropertyOrder::MARGIN_AXIS,
+            _ => PropertyOrder::MARGIN_SIDE,
+        };
+        if let Some(v) = t {
+            self.push_base_order(
+                PropValue::MarginTop(OffsetExpr::Length(LengthExpr::Px(v))),
+                order,
+            );
         }
-        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
-            if tv == bv {
-                self.push_op(StyleOp::Margin { mask: 0b0101, px: tv });
-                return;
-            }
+        if let Some(v) = r {
+            self.push_base_order(
+                PropValue::MarginRight(OffsetExpr::Length(LengthExpr::Px(v))),
+                order,
+            );
         }
-        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
-            if rv == lv {
-                self.push_op(StyleOp::Margin { mask: 0b1010, px: rv });
-                return;
-            }
+        if let Some(v) = b {
+            self.push_base_order(
+                PropValue::MarginBottom(OffsetExpr::Length(LengthExpr::Px(v))),
+                order,
+            );
         }
-        if let Some(v) = t { self.push_op(StyleOp::Margin { mask: 0b0001, px: v }); }
-        if let Some(v) = r { self.push_op(StyleOp::Margin { mask: 0b0010, px: v }); }
-        if let Some(v) = b { self.push_op(StyleOp::Margin { mask: 0b0100, px: v }); }
-        if let Some(v) = l { self.push_op(StyleOp::Margin { mask: 0b1000, px: v }); }
+        if let Some(v) = l {
+            self.push_base_order(
+                PropValue::MarginLeft(OffsetExpr::Length(LengthExpr::Px(v))),
+                order,
+            );
+        }
     }
 
-    #[inline] fn set_margin_x_auto(&mut self) { self.push_op(StyleOp::MarginXAuto); }
-    #[inline] fn set_margin_auto(&mut self, mask: u8) { self.push_op(StyleOp::MarginAuto(mask)); }
-    #[inline] fn set_margin_auto_logical(&mut self, mask: u8) { self.push_op(StyleOp::MarginAutoLogical(mask)); }
+    #[inline]
+    fn set_margin_x_auto(&mut self) {
+        self.push_base_order(PropValue::MarginRight(OffsetExpr::Auto), PropertyOrder::MARGIN_AXIS);
+        self.push_base_order(PropValue::MarginLeft(OffsetExpr::Auto), PropertyOrder::MARGIN_AXIS);
+    }
+
+    #[inline]
+    fn set_margin_auto(&mut self, mask: u8) {
+        let count = mask.count_ones();
+        let order = match count {
+            4 => PropertyOrder::MARGIN_ALL,
+            2 => PropertyOrder::MARGIN_AXIS,
+            _ => PropertyOrder::MARGIN_SIDE,
+        };
+        if (mask & 0b0001) != 0 {
+            self.push_base_order(PropValue::MarginTop(OffsetExpr::Auto), order);
+        }
+        if (mask & 0b0010) != 0 {
+            self.push_base_order(PropValue::MarginRight(OffsetExpr::Auto), order);
+        }
+        if (mask & 0b0100) != 0 {
+            self.push_base_order(PropValue::MarginBottom(OffsetExpr::Auto), order);
+        }
+        if (mask & 0b1000) != 0 {
+            self.push_base_order(PropValue::MarginLeft(OffsetExpr::Auto), order);
+        }
+    }
+
+    #[inline]
+    fn set_margin_auto_logical(&mut self, mask: u8) {
+        if (mask & 0b01) != 0 {
+            self.push_prop(
+                PropValue::MarginLeft(OffsetExpr::Auto),
+                DirMask::Ltr,
+                PropertyOrder::MARGIN_SIDE,
+            );
+            self.push_prop(
+                PropValue::MarginRight(OffsetExpr::Auto),
+                DirMask::Rtl,
+                PropertyOrder::MARGIN_SIDE,
+            );
+        }
+        if (mask & 0b10) != 0 {
+            self.push_prop(
+                PropValue::MarginRight(OffsetExpr::Auto),
+                DirMask::Ltr,
+                PropertyOrder::MARGIN_SIDE,
+            );
+            self.push_prop(
+                PropValue::MarginLeft(OffsetExpr::Auto),
+                DirMask::Rtl,
+                PropertyOrder::MARGIN_SIDE,
+            );
+        }
+    }
+
     #[inline]
     fn set_margin_logical(&mut self, start: Option<f32>, end: Option<f32>, _clear_x_auto: bool) {
-        if let Some(v) = start { self.push_op(StyleOp::MarginLogical { mask: 0b01, px: v }); }
-        if let Some(v) = end { self.push_op(StyleOp::MarginLogical { mask: 0b10, px: v }); }
+        if let Some(v) = start {
+            self.push_prop(
+                PropValue::MarginLeft(OffsetExpr::Length(LengthExpr::Px(v))),
+                DirMask::Ltr,
+                PropertyOrder::MARGIN_SIDE,
+            );
+            self.push_prop(
+                PropValue::MarginRight(OffsetExpr::Length(LengthExpr::Px(v))),
+                DirMask::Rtl,
+                PropertyOrder::MARGIN_SIDE,
+            );
+        }
+        if let Some(v) = end {
+            self.push_prop(
+                PropValue::MarginRight(OffsetExpr::Length(LengthExpr::Px(v))),
+                DirMask::Ltr,
+                PropertyOrder::MARGIN_SIDE,
+            );
+            self.push_prop(
+                PropValue::MarginLeft(OffsetExpr::Length(LengthExpr::Px(v))),
+                DirMask::Rtl,
+                PropertyOrder::MARGIN_SIDE,
+            );
+        }
     }
-    #[inline] fn set_space_x(&mut self, px: f32) { self.push_op(StyleOp::SpaceX(px)); }
-    #[inline] fn set_space_y(&mut self, px: f32) { self.push_op(StyleOp::SpaceY(px)); }
-    #[inline] fn set_space_x_reverse(&mut self) { self.push_op(StyleOp::SpaceXReverse); }
-    #[inline] fn set_space_y_reverse(&mut self) { self.push_op(StyleOp::SpaceYReverse); }
+
+    #[inline]
+    fn set_space_x(&mut self, px: f32) {
+        self.push_base(PropValue::SpaceX(LengthExpr::Px(px)));
+    }
+    #[inline]
+    fn set_space_y(&mut self, px: f32) {
+        self.push_base(PropValue::SpaceY(LengthExpr::Px(px)));
+    }
+    #[inline]
+    fn set_space_x_reverse(&mut self) {
+        self.push_base(PropValue::SpaceXReverse(true));
+    }
+    #[inline]
+    fn set_space_y_reverse(&mut self) {
+        self.push_base(PropValue::SpaceYReverse(true));
+    }
+
     #[inline]
     fn set_gap(&mut self, x: Option<f32>, y: Option<f32>) {
-        match (x, y) {
-            (Some(xv), Some(yv)) if xv == yv => self.push_op(StyleOp::Gap { mask: 0b11, px: xv }),
-            (gx, gy) => {
-                if let Some(v) = gx { self.push_op(StyleOp::Gap { mask: 0b01, px: v }); }
-                if let Some(v) = gy { self.push_op(StyleOp::Gap { mask: 0b10, px: v }); }
-            }
+        let order = if x.is_some() && y.is_some() {
+            PropertyOrder::GAP_ALL
+        } else {
+            PropertyOrder::GAP_AXIS
+        };
+        if let Some(v) = x {
+            self.push_base_order(PropValue::GapX(LengthExpr::Px(v)), order);
+        }
+        if let Some(v) = y {
+            self.push_base_order(PropValue::GapY(LengthExpr::Px(v)), order);
         }
     }
-    #[inline] fn set_width(&mut self, len: IssLength) { self.push_op(StyleOp::Width(len)); }
-    #[inline] fn set_height(&mut self, len: IssLength) { self.push_op(StyleOp::Height(len)); }
-    #[inline] fn set_min_width(&mut self, len: IssLength) { self.push_op(StyleOp::MinWidth(len)); }
-    #[inline] fn set_max_width(&mut self, len: IssLength) { self.push_op(StyleOp::MaxWidth(len)); }
-    #[inline] fn set_min_height(&mut self, len: IssLength) { self.push_op(StyleOp::MinHeight(len)); }
-    #[inline] fn set_max_height(&mut self, len: IssLength) { self.push_op(StyleOp::MaxHeight(len)); }
-    #[inline] fn set_inline_size(&mut self, len: IssLength) { self.push_op(StyleOp::InlineSize(len)); }
-    #[inline] fn set_min_inline_size(&mut self, len: IssLength) { self.push_op(StyleOp::MinInlineSize(len)); }
-    #[inline] fn set_max_inline_size(&mut self, len: IssLength) { self.push_op(StyleOp::MaxInlineSize(len)); }
-    #[inline] fn set_block_size(&mut self, len: IssLength) { self.push_op(StyleOp::BlockSize(len)); }
-    #[inline] fn set_min_block_size(&mut self, len: IssLength) { self.push_op(StyleOp::MinBlockSize(len)); }
-    #[inline] fn set_max_block_size(&mut self, len: IssLength) { self.push_op(StyleOp::MaxBlockSize(len)); }
-    #[inline] fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.push_op(StyleOp::AspectRatio(ar)); }
-    #[inline] fn set_columns(&mut self, cols: Columns) { self.push_op(StyleOp::Columns(cols)); }
-    #[inline] fn set_break_before(&mut self, b: BreakEdge) { self.push_op(StyleOp::BreakBefore(b)); }
-    #[inline] fn set_break_after(&mut self, b: BreakEdge) { self.push_op(StyleOp::BreakAfter(b)); }
-    #[inline] fn set_break_inside(&mut self, b: BreakInside) { self.push_op(StyleOp::BreakInside(b)); }
-    #[inline] fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.push_op(StyleOp::BoxDecorationBreak(b)); }
-    #[inline] fn set_box_sizing(&mut self, b: BoxSizing) { self.push_op(StyleOp::BoxSizing(b)); }
-    #[inline] fn set_display(&mut self, d: Display) { self.push_op(StyleOp::Display(d)); }
-    #[inline] fn set_visibility(&mut self, v: Visibility) { self.push_op(StyleOp::Visibility(v)); }
-    #[inline] fn set_float(&mut self, f: Float) { self.push_op(StyleOp::Float(f)); }
-    #[inline] fn set_clear(&mut self, c: Clear) { self.push_op(StyleOp::Clear(c)); }
-    #[inline] fn set_isolation(&mut self, i: Isolation) { self.push_op(StyleOp::Isolation(i)); }
-    #[inline] fn set_object_fit(&mut self, f: ObjectFit) { self.push_op(StyleOp::ObjectFit(f)); }
-    #[inline] fn set_object_position(&mut self, p: ObjectPosition) { self.push_op(StyleOp::ObjectPosition(p)); }
-    #[inline] fn set_flex_direction(&mut self, dir: FlexDirection) { self.push_op(StyleOp::FlexDirection(dir)); }
-    #[inline] fn set_flex_wrap(&mut self, wrap: FlexWrap) { self.push_op(StyleOp::FlexWrap(wrap)); }
-    #[inline] fn set_flex_basis(&mut self, basis: IssLength) { self.push_op(StyleOp::FlexBasis(basis)); }
-    #[inline] fn set_flex_grow(&mut self, grow: f32) { self.push_op(StyleOp::FlexGrow(grow)); }
-    #[inline] fn set_flex_shrink(&mut self, shrink: f32) { self.push_op(StyleOp::FlexShrink(shrink)); }
+
+    #[inline]
+    fn set_size_shorthand(&mut self, len: IssLength) {
+        self.push_base_order(
+            PropValue::Width(iss_length_to_size_expr(len, false)),
+            PropertyOrder::SIZE_SHORTHAND,
+        );
+        self.push_base_order(
+            PropValue::Height(iss_length_to_size_expr(len, true)),
+            PropertyOrder::SIZE_SHORTHAND,
+        );
+    }
+    #[inline]
+    fn set_width(&mut self, len: IssLength) {
+        self.push_base(PropValue::Width(iss_length_to_size_expr(len, false)));
+    }
+    #[inline]
+    fn set_height(&mut self, len: IssLength) {
+        self.push_base(PropValue::Height(iss_length_to_size_expr(len, true)));
+    }
+    #[inline]
+    fn set_min_width(&mut self, len: IssLength) {
+        self.push_base(PropValue::MinWidth(iss_length_to_size_expr(len, false)));
+    }
+    #[inline]
+    fn set_max_width(&mut self, len: IssLength) {
+        self.push_base(PropValue::MaxWidth(iss_length_to_size_expr(len, false)));
+    }
+    #[inline]
+    fn set_min_height(&mut self, len: IssLength) {
+        self.push_base(PropValue::MinHeight(iss_length_to_size_expr(len, true)));
+    }
+    #[inline]
+    fn set_max_height(&mut self, len: IssLength) {
+        self.push_base(PropValue::MaxHeight(iss_length_to_size_expr(len, true)));
+    }
+    #[inline]
+    fn set_inline_size(&mut self, len: IssLength) {
+        self.push_base(PropValue::Width(iss_length_to_size_expr(len, false)));
+    }
+    #[inline]
+    fn set_min_inline_size(&mut self, len: IssLength) {
+        self.push_base(PropValue::MinWidth(iss_length_to_size_expr(len, false)));
+    }
+    #[inline]
+    fn set_max_inline_size(&mut self, len: IssLength) {
+        self.push_base(PropValue::MaxWidth(iss_length_to_size_expr(len, false)));
+    }
+    #[inline]
+    fn set_block_size(&mut self, len: IssLength) {
+        self.push_base(PropValue::Height(iss_length_to_size_expr(len, true)));
+    }
+    #[inline]
+    fn set_min_block_size(&mut self, len: IssLength) {
+        self.push_base(PropValue::MinHeight(iss_length_to_size_expr(len, true)));
+    }
+    #[inline]
+    fn set_max_block_size(&mut self, len: IssLength) {
+        self.push_base(PropValue::MaxHeight(iss_length_to_size_expr(len, true)));
+    }
+    #[inline]
+    fn set_aspect_ratio(&mut self, ar: AspectRatio) {
+        self.push_base(PropValue::AspectRatio(ar));
+    }
+    #[inline]
+    fn set_columns(&mut self, cols: Columns) {
+        self.push_base(PropValue::Columns(cols));
+    }
+    #[inline]
+    fn set_break_before(&mut self, b: BreakEdge) {
+        self.push_base(PropValue::BreakBefore(b));
+    }
+    #[inline]
+    fn set_break_after(&mut self, b: BreakEdge) {
+        self.push_base(PropValue::BreakAfter(b));
+    }
+    #[inline]
+    fn set_break_inside(&mut self, b: BreakInside) {
+        self.push_base(PropValue::BreakInside(b));
+    }
+    #[inline]
+    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) {
+        self.push_base(PropValue::BoxDecorationBreak(b));
+    }
+    #[inline]
+    fn set_box_sizing(&mut self, b: BoxSizing) {
+        self.push_base(PropValue::BoxSizing(b));
+    }
+    #[inline]
+    fn set_display(&mut self, d: Display) {
+        self.push_base(PropValue::Display(d));
+    }
+    #[inline]
+    fn set_visibility(&mut self, v: Visibility) {
+        self.push_base(PropValue::Visibility(v));
+    }
+    #[inline]
+    fn set_float(&mut self, f: Float) {
+        self.push_base(PropValue::Float(f));
+    }
+    #[inline]
+    fn set_clear(&mut self, c: Clear) {
+        self.push_base(PropValue::Clear(c));
+    }
+    #[inline]
+    fn set_isolation(&mut self, i: Isolation) {
+        self.push_base(PropValue::Isolation(i));
+    }
+    #[inline]
+    fn set_object_fit(&mut self, f: ObjectFit) {
+        self.push_base(PropValue::ObjectFit(f));
+    }
+    #[inline]
+    fn set_object_position(&mut self, p: ObjectPosition) {
+        self.push_base(PropValue::ObjectPosition(p));
+    }
+    #[inline]
+    fn set_flex_direction(&mut self, dir: FlexDirection) {
+        self.push_base(PropValue::FlexDirection(dir));
+    }
+    #[inline]
+    fn set_flex_wrap(&mut self, wrap: FlexWrap) {
+        self.push_base(PropValue::FlexWrap(wrap));
+    }
+    #[inline]
+    fn set_flex_basis(&mut self, basis: IssLength) {
+        self.push_base(PropValue::FlexBasis(iss_length_to_size_expr(basis, false)));
+    }
+    #[inline]
+    fn set_flex_grow(&mut self, grow: f32) {
+        self.push_base(PropValue::FlexGrow(grow));
+    }
+    #[inline]
+    fn set_flex_shrink(&mut self, shrink: f32) {
+        self.push_base(PropValue::FlexShrink(shrink));
+    }
     #[inline]
     fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength) {
-        self.push_op(StyleOp::FlexGrow(grow));
-        self.push_op(StyleOp::FlexShrink(shrink));
-        self.push_op(StyleOp::FlexBasis(basis));
+        self.push_base_order(PropValue::FlexGrow(grow), PropertyOrder::FLEX_SHORTHAND);
+        self.push_base_order(PropValue::FlexShrink(shrink), PropertyOrder::FLEX_SHORTHAND);
+        self.push_base_order(
+            PropValue::FlexBasis(iss_length_to_size_expr(basis, false)),
+            PropertyOrder::FLEX_SHORTHAND,
+        );
     }
-    #[inline] fn set_order(&mut self, order: i32) { self.push_op(StyleOp::Order(order)); }
+    #[inline]
+    fn set_order(&mut self, order: i32) {
+        self.push_base(PropValue::Order(order));
+    }
     #[inline]
     fn set_grid_template_columns(&mut self, tpl: GridTemplate) {
-        match tpl {
-            GridTemplate::None => self.push_op(StyleOp::GridColsNone),
-            GridTemplate::Subgrid => self.push_op(StyleOp::GridColsSubgrid),
-            GridTemplate::RepeatEqual(n) => self.push_op(StyleOp::GridColsRepeat(n)),
-            GridTemplate::Tracks { tracks, len } => {
-                self.push_op(StyleOp::GridColsResetTracks);
-                for &tr in tracks.iter().take(len as usize) {
-                    self.push_op(StyleOp::GridColsPushTrack(tr));
-                }
-            }
-        }
+        self.push_base(PropValue::GridTemplateColumns(grid_template_to_spec(tpl)));
     }
     #[inline]
     fn set_grid_template_rows(&mut self, tpl: GridTemplate) {
-        match tpl {
-            GridTemplate::None => self.push_op(StyleOp::GridRowsNone),
-            GridTemplate::Subgrid => self.push_op(StyleOp::GridRowsSubgrid),
-            GridTemplate::RepeatEqual(n) => self.push_op(StyleOp::GridRowsRepeat(n)),
-            GridTemplate::Tracks { tracks, len } => {
-                self.push_op(StyleOp::GridRowsResetTracks);
-                for &tr in tracks.iter().take(len as usize) {
-                    self.push_op(StyleOp::GridRowsPushTrack(tr));
-                }
-            }
-        }
+        self.push_base(PropValue::GridTemplateRows(grid_template_to_spec(tpl)));
     }
     #[inline]
     fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
-        if let Some(s) = start { self.push_op(StyleOp::GridColStart(s)); }
-        if let Some(e) = end { self.push_op(StyleOp::GridColEnd(e)); }
+        let order = if start.is_some() && end.is_some() {
+            PropertyOrder::GRID_COL_SHORTHAND
+        } else {
+            PropertyOrder::GRID_COL_LONGHAND
+        };
+        if let Some(s) = start {
+            self.push_base_order(PropValue::GridColumnStart(s), order);
+        }
+        if let Some(e) = end {
+            self.push_base_order(PropValue::GridColumnEnd(e), order);
+        }
     }
     #[inline]
     fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
-        if let Some(s) = start { self.push_op(StyleOp::GridRowStart(s)); }
-        if let Some(e) = end { self.push_op(StyleOp::GridRowEnd(e)); }
+        let order = if start.is_some() && end.is_some() {
+            PropertyOrder::GRID_ROW_SHORTHAND
+        } else {
+            PropertyOrder::GRID_ROW_LONGHAND
+        };
+        if let Some(s) = start {
+            self.push_base_order(PropValue::GridRowStart(s), order);
+        }
+        if let Some(e) = end {
+            self.push_base_order(PropValue::GridRowEnd(e), order);
+        }
     }
-    #[inline] fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) { self.push_op(StyleOp::GridAutoFlow(flow)); }
-    #[inline] fn set_grid_auto_columns(&mut self, track: GridTrack) { self.push_op(StyleOp::GridAutoColumns(CompactGridTrack::from_track(track))); }
-    #[inline] fn set_grid_auto_rows(&mut self, track: GridTrack) { self.push_op(StyleOp::GridAutoRows(CompactGridTrack::from_track(track))); }
-    #[inline] fn set_justify_content(&mut self, j: JustifyContent) { self.push_op(StyleOp::JustifyContent(j)); }
-    #[inline] fn set_justify_items(&mut self, ji: JustifyItems) { self.push_op(StyleOp::JustifyItems(ji)); }
-    #[inline] fn set_justify_self(&mut self, js: JustifySelf) { self.push_op(StyleOp::JustifySelf(js)); }
-    #[inline] fn set_align_content(&mut self, ac: AlignContent) { self.push_op(StyleOp::AlignContent(ac)); }
-    #[inline] fn set_align_items(&mut self, a: AlignItems) { self.push_op(StyleOp::AlignItems(a)); }
-    #[inline] fn set_align_self(&mut self, aself: AlignSelf) { self.push_op(StyleOp::AlignSelf(aself)); }
+    #[inline]
+    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) {
+        self.push_base(PropValue::GridAutoFlow(flow));
+    }
+    #[inline]
+    fn set_grid_auto_columns(&mut self, track: GridTrack) {
+        self.push_base(PropValue::GridAutoColumns(grid_track_to_spec(track)));
+    }
+    #[inline]
+    fn set_grid_auto_rows(&mut self, track: GridTrack) {
+        self.push_base(PropValue::GridAutoRows(grid_track_to_spec(track)));
+    }
+    #[inline]
+    fn set_justify_content(&mut self, j: JustifyContent) {
+        self.push_base(PropValue::JustifyContent(j));
+    }
+    #[inline]
+    fn set_justify_items(&mut self, ji: JustifyItems) {
+        self.push_base(PropValue::JustifyItems(ji));
+    }
+    #[inline]
+    fn set_justify_self(&mut self, js: JustifySelf) {
+        self.push_base(PropValue::JustifySelf(js));
+    }
+    #[inline]
+    fn set_align_content(&mut self, ac: AlignContent) {
+        self.push_base(PropValue::AlignContent(ac));
+    }
+    #[inline]
+    fn set_align_items(&mut self, a: AlignItems) {
+        self.push_base(PropValue::AlignItems(a));
+    }
+    #[inline]
+    fn set_align_self(&mut self, aself: AlignSelf) {
+        self.push_base(PropValue::AlignSelf(aself));
+    }
     #[inline]
     fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>) {
-        if let Some(v) = x { self.push_op(StyleOp::OverflowX(v)); }
-        if let Some(v) = y { self.push_op(StyleOp::OverflowY(v)); }
+        let order = if x.is_some() && y.is_some() {
+            PropertyOrder::OVERFLOW_ALL
+        } else {
+            PropertyOrder::OVERFLOW_AXIS
+        };
+        if let Some(v) = x {
+            self.push_base_order(PropValue::OverflowX(v), order);
+        }
+        if let Some(v) = y {
+            self.push_base_order(PropValue::OverflowY(v), order);
+        }
     }
     #[inline]
     fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>) {
-        if let Some(v) = x { self.push_op(StyleOp::OverscrollX(v)); }
-        if let Some(v) = y { self.push_op(StyleOp::OverscrollY(v)); }
+        let order = if x.is_some() && y.is_some() {
+            PropertyOrder::OVERSCROLL_ALL
+        } else {
+            PropertyOrder::OVERSCROLL_AXIS
+        };
+        if let Some(v) = x {
+            self.push_base_order(PropValue::OverscrollX(v), order);
+        }
+        if let Some(v) = y {
+            self.push_base_order(PropValue::OverscrollY(v), order);
+        }
     }
-    #[inline] fn set_position(&mut self, p: Position) { self.push_op(StyleOp::Position(p)); }
+    #[inline]
+    fn set_position(&mut self, p: Position) {
+        self.push_base(PropValue::Position(p));
+    }
     #[inline]
     fn set_pos(
         &mut self,
@@ -226,441 +563,1429 @@ pub(crate) trait StyleSink {
         b: Option<IssOffset>,
         l: Option<IssOffset>,
     ) {
-        if let Some(v) = t { self.push_op(StyleOp::PosTop(v)); }
-        if let Some(v) = r { self.push_op(StyleOp::PosRight(v)); }
-        if let Some(v) = b { self.push_op(StyleOp::PosBottom(v)); }
-        if let Some(v) = l { self.push_op(StyleOp::PosLeft(v)); }
-    }
-    #[inline] fn set_inset_inline_start(&mut self, v: IssOffset) { self.push_op(StyleOp::InsetInlineStart(v)); }
-    #[inline] fn set_inset_inline_end(&mut self, v: IssOffset) { self.push_op(StyleOp::InsetInlineEnd(v)); }
-    #[inline] fn set_z_index(&mut self, z: ZIndex) { self.push_op(StyleOp::ZIndex(z)); }
-    #[inline] fn set_bg(&mut self, c: IssColor) { self.push_op(StyleOp::Bg(c)); }
-    #[inline] fn set_bg_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgColorKeyword(kw)); }
-    #[inline] fn set_bg_attachment(&mut self, a: BgAttachment) { self.push_op(StyleOp::BgAttachment(a)); }
-    #[inline] fn set_bg_clip(&mut self, c: BgClip) { self.push_op(StyleOp::BgClip(c)); }
-    #[inline] fn set_bg_origin(&mut self, o: BgOrigin) { self.push_op(StyleOp::BgOrigin(o)); }
-    #[inline] fn set_bg_position_preset(&mut self, p: BgPositionPreset) { self.push_op(StyleOp::BgPositionPreset(p)); }
-    #[inline] fn set_bg_position_coords(&mut self, x: BgCoord, y: BgCoord) {
-        self.push_op(StyleOp::BgPosX(x));
-        self.push_op(StyleOp::BgPosY(y));
-    }
-    #[inline] fn set_bg_repeat(&mut self, r: BgRepeat) { self.push_op(StyleOp::BgRepeat(r)); }
-    #[inline] fn set_bg_size_preset(&mut self, p: BgSizePreset) { self.push_op(StyleOp::BgSizePreset(p)); }
-    #[inline] fn set_bg_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
-        self.push_op(StyleOp::BgSizeX(w));
-        self.push_op(StyleOp::BgSizeY(h));
-    }
-    #[inline] fn set_bg_image_none(&mut self) { self.push_op(StyleOp::BgImageNone); }
-    #[inline] fn set_bg_linear_dir(&mut self, d: GradientDirection) { self.push_op(StyleOp::BgLinearDir(d)); }
-    #[inline] fn set_bg_linear_angle(&mut self, deg: f32) { self.push_op(StyleOp::BgLinearAngle(deg)); }
-    #[inline] fn set_bg_radial(&mut self) { self.push_op(StyleOp::BgRadial); }
-    #[inline] fn set_bg_radial_shape(&mut self, s: RadialShape) { self.push_op(StyleOp::BgRadialShape(s)); }
-    #[inline] fn set_bg_radial_extent(&mut self, e: RadialExtent) { self.push_op(StyleOp::BgRadialExtent(e)); }
-    #[inline] fn set_bg_grad_at(&mut self, x: BgCoord, y: BgCoord) {
-        self.push_op(StyleOp::BgGradAtX(x));
-        self.push_op(StyleOp::BgGradAtY(y));
-    }
-    #[inline] fn set_bg_conic(&mut self, deg: f32) { self.push_op(StyleOp::BgConic(deg)); }
-    #[inline] fn set_bg_interp(&mut self, i: GradientInterp) { self.push_op(StyleOp::BgInterp(i)); }
-    #[inline] fn set_bg_from_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgFromColor(c)); }
-    #[inline] fn set_bg_from_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgFromColorKeyword(kw)); }
-    #[inline] fn set_bg_from_pos(&mut self, p: f32) { self.push_op(StyleOp::BgFromPos(p)); }
-    #[inline] fn set_bg_via_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgViaColor(c)); }
-    #[inline] fn set_bg_via_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgViaColorKeyword(kw)); }
-    #[inline] fn set_bg_via_pos(&mut self, p: f32) { self.push_op(StyleOp::BgViaPos(p)); }
-    #[inline] fn set_bg_via_none(&mut self) { self.push_op(StyleOp::BgViaNone); }
-    #[inline] fn set_bg_to_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgToColor(c)); }
-    #[inline] fn set_bg_to_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgToColorKeyword(kw)); }
-    #[inline] fn set_bg_to_pos(&mut self, p: f32) { self.push_op(StyleOp::BgToPos(p)); }
-    #[inline]
-    fn set_bg_image_str(&mut self, value: &str) {
-        self.push_op(StyleOp::BgImageStrReset);
-        for chunk in value.as_bytes().chunks(10) {
-            let mut bytes = [0u8; 10];
-            bytes[..chunk.len()].copy_from_slice(chunk);
-            self.push_op(StyleOp::BgImageStrChunk {
-                len: chunk.len() as u8,
-                bytes,
-            });
+        let count = usize::from(t.is_some())
+            + usize::from(r.is_some())
+            + usize::from(b.is_some())
+            + usize::from(l.is_some());
+        let order = match count {
+            4 => PropertyOrder::INSET_ALL,
+            2 => PropertyOrder::INSET_AXIS,
+            _ => PropertyOrder::INSET_SIDE,
+        };
+        if let Some(v) = t {
+            self.push_base_order(PropValue::InsetTop(iss_offset_to_offset_expr(v)), order);
+        }
+        if let Some(v) = r {
+            self.push_base_order(PropValue::InsetRight(iss_offset_to_offset_expr(v)), order);
+        }
+        if let Some(v) = b {
+            self.push_base_order(PropValue::InsetBottom(iss_offset_to_offset_expr(v)), order);
+        }
+        if let Some(v) = l {
+            self.push_base_order(PropValue::InsetLeft(iss_offset_to_offset_expr(v)), order);
         }
     }
-    #[inline] fn set_opacity(&mut self, op: f32) { self.push_op(StyleOp::Opacity(op)); }
+    #[inline]
+    fn set_inset_inline_start(&mut self, v: IssOffset) {
+        let expr = iss_offset_to_offset_expr(v);
+        self.push_prop(
+            PropValue::InsetLeft(expr.clone()),
+            DirMask::Ltr,
+            PropertyOrder::INSET_SIDE,
+        );
+        self.push_prop(
+            PropValue::InsetRight(expr),
+            DirMask::Rtl,
+            PropertyOrder::INSET_SIDE,
+        );
+    }
+    #[inline]
+    fn set_inset_inline_end(&mut self, v: IssOffset) {
+        let expr = iss_offset_to_offset_expr(v);
+        self.push_prop(
+            PropValue::InsetRight(expr.clone()),
+            DirMask::Ltr,
+            PropertyOrder::INSET_SIDE,
+        );
+        self.push_prop(
+            PropValue::InsetLeft(expr),
+            DirMask::Rtl,
+            PropertyOrder::INSET_SIDE,
+        );
+    }
+    #[inline]
+    fn set_z_index(&mut self, z: ZIndex) {
+        self.push_base(PropValue::ZIndex(z));
+    }
+
+    // --- Backgrounds & Gradients ---
+
+    #[inline]
+    fn set_bg(&mut self, c: IssColor) {
+        self.push_base(PropValue::BackgroundColor(ColorExpr::Solid(c)));
+    }
+    #[inline]
+    fn set_bg_color_keyword(&mut self, kw: BgColorKeyword) {
+        let expr = match kw {
+            BgColorKeyword::Inherit => ColorExpr::Inherit,
+            BgColorKeyword::Current => ColorExpr::CurrentColor { alpha: None },
+        };
+        self.push_base(PropValue::BackgroundColor(expr));
+    }
+    #[inline]
+    fn push_bg_slot(&mut self, slots: BgGradientSlots<OwnedStorage>) {
+        self.push_base(PropValue::BackgroundImage(BgImageDecl::Slots {
+            slots: Arc::new(slots),
+            resets_prior: false,
+        }));
+    }
+    #[inline]
+    fn set_bg_attachment(&mut self, a: BgAttachment) {
+        let mut s = BgGradientSlots::empty();
+        s.attachment = Some(a);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_clip(&mut self, c: BgClip) {
+        let mut s = BgGradientSlots::empty();
+        s.clip = Some(c);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_origin(&mut self, o: BgOrigin) {
+        let mut s = BgGradientSlots::empty();
+        s.origin = Some(o);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_position_preset(&mut self, p: BgPositionPreset) {
+        let mut s = BgGradientSlots::empty();
+        s.position = Some(bg_pos_preset_to_lengths(p));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_position_coords(&mut self, x: BgCoord, y: BgCoord) {
+        let mut s = BgGradientSlots::empty();
+        s.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_repeat(&mut self, r: BgRepeat) {
+        let mut s = BgGradientSlots::empty();
+        s.repeat = Some(r);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_size_preset(&mut self, p: BgSizePreset) {
+        let mut s = BgGradientSlots::empty();
+        s.size = Some(bg_size_preset_to_bg_size(p));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
+        let mut s = BgGradientSlots::empty();
+        s.size = Some(bg_size_dims_to_bg_size(w, h));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_image_none(&mut self) {
+        self.push_base(PropValue::BackgroundImage(BgImageDecl::None));
+    }
+    #[inline]
+    fn set_bg_linear_dir(&mut self, d: GradientDirection) {
+        let mut s = BgGradientSlots::empty();
+        s.kind = Some(GradientKind::Linear {
+            direction: LinearDirection::SideOrCorner(d),
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_linear_angle(&mut self, deg: f32) {
+        let mut s = BgGradientSlots::empty();
+        s.kind = Some(GradientKind::Linear {
+            direction: LinearDirection::AngleDeg(deg),
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_radial(&mut self) {
+        let mut s = BgGradientSlots::empty();
+        s.kind = Some(GradientKind::Radial {
+            shape: RadialShape::Ellipse,
+            size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
+            center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_radial_shape(&mut self, shape: RadialShape) {
+        let mut s = BgGradientSlots::empty();
+        s.radial_shape = Some(shape);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_radial_extent(&mut self, extent: RadialExtent) {
+        let mut s = BgGradientSlots::empty();
+        s.radial_extent = Some(extent);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_grad_at(&mut self, x: BgCoord, y: BgCoord) {
+        let mut s = BgGradientSlots::empty();
+        s.grad_at = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_conic(&mut self, deg: f32) {
+        let mut s = BgGradientSlots::empty();
+        s.kind = Some(GradientKind::Conic {
+            from_angle_deg: deg,
+            center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_interp(&mut self, i: GradientInterp) {
+        let mut s = BgGradientSlots::empty();
+        s.interp = Some(i);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_from_color(&mut self, c: IssColor) {
+        let mut s = BgGradientSlots::empty();
+        s.from = Some(GradientStopSpec {
+            color: ColorExpr::Solid(c),
+            position: None,
+            position_end: None,
+            hint: None,
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_from_color_keyword(&mut self, kw: BgColorKeyword) {
+        let mut s = BgGradientSlots::empty();
+        s.from = Some(GradientStopSpec {
+            color: match kw {
+                BgColorKeyword::Inherit => ColorExpr::Inherit,
+                BgColorKeyword::Current => ColorExpr::CurrentColor { alpha: None },
+            },
+            position: None,
+            position_end: None,
+            hint: None,
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_from_pos(&mut self, p: f32) {
+        let mut s = BgGradientSlots::empty();
+        s.from_pos = Some(LengthExpr::Percent(p));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_via_color(&mut self, c: IssColor) {
+        let mut s = BgGradientSlots::empty();
+        s.via = ViaSlot::Set(GradientStopSpec {
+            color: ColorExpr::Solid(c),
+            position: None,
+            position_end: None,
+            hint: None,
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_via_color_keyword(&mut self, kw: BgColorKeyword) {
+        let mut s = BgGradientSlots::empty();
+        s.via = ViaSlot::Set(GradientStopSpec {
+            color: match kw {
+                BgColorKeyword::Inherit => ColorExpr::Inherit,
+                BgColorKeyword::Current => ColorExpr::CurrentColor { alpha: None },
+            },
+            position: None,
+            position_end: None,
+            hint: None,
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_via_pos(&mut self, p: f32) {
+        let mut s = BgGradientSlots::empty();
+        s.via_pos = Some(LengthExpr::Percent(p));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_via_none(&mut self) {
+        let mut s = BgGradientSlots::empty();
+        s.via = ViaSlot::Cleared;
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_to_color(&mut self, c: IssColor) {
+        let mut s = BgGradientSlots::empty();
+        s.to = Some(GradientStopSpec {
+            color: ColorExpr::Solid(c),
+            position: None,
+            position_end: None,
+            hint: None,
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_to_color_keyword(&mut self, kw: BgColorKeyword) {
+        let mut s = BgGradientSlots::empty();
+        s.to = Some(GradientStopSpec {
+            color: match kw {
+                BgColorKeyword::Inherit => ColorExpr::Inherit,
+                BgColorKeyword::Current => ColorExpr::CurrentColor { alpha: None },
+            },
+            position: None,
+            position_end: None,
+            hint: None,
+        });
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_to_pos(&mut self, p: f32) {
+        let mut s = BgGradientSlots::empty();
+        s.to_pos = Some(LengthExpr::Percent(p));
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_blend_mode(&mut self, m: BgBlendMode) {
+        let mut s = BgGradientSlots::empty();
+        s.blend = Some(m);
+        self.push_bg_slot(s);
+    }
+    #[inline]
+    fn set_bg_image_decl(&mut self, decl: BgImageDecl<OwnedStorage>) {
+        self.push_base(PropValue::BackgroundImage(decl));
+    }
+
+    // --- Opacity, Borders, Radii, Rings, Dividers, Outlines ---
+
+    #[inline]
+    fn set_opacity(&mut self, op: f32) {
+        self.push_base(PropValue::Opacity(op));
+    }
     #[inline]
     fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
-            if tv == rv && rv == bv && bv == lv {
-                self.push_op(StyleOp::BorderWidth { mask: 0b1111, px: tv });
-                return;
-            }
+        let count = usize::from(t.is_some())
+            + usize::from(r.is_some())
+            + usize::from(b.is_some())
+            + usize::from(l.is_some());
+        let order = match count {
+            4 => PropertyOrder::BORDER_WIDTH_ALL,
+            2 => PropertyOrder::BORDER_WIDTH_AXIS,
+            _ => PropertyOrder::BORDER_WIDTH_SIDE,
+        };
+        if let Some(v) = t {
+            self.push_base_order(PropValue::BorderTopWidth(LengthExpr::Px(v)), order);
         }
-        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
-            if tv == bv {
-                self.push_op(StyleOp::BorderWidth { mask: 0b0101, px: tv });
-                return;
-            }
+        if let Some(v) = r {
+            self.push_base_order(PropValue::BorderRightWidth(LengthExpr::Px(v)), order);
         }
-        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
-            if rv == lv {
-                self.push_op(StyleOp::BorderWidth { mask: 0b1010, px: rv });
-                return;
-            }
+        if let Some(v) = b {
+            self.push_base_order(PropValue::BorderBottomWidth(LengthExpr::Px(v)), order);
         }
-        if let Some(v) = t { self.push_op(StyleOp::BorderWidth { mask: 0b0001, px: v }); }
-        if let Some(v) = r { self.push_op(StyleOp::BorderWidth { mask: 0b0010, px: v }); }
-        if let Some(v) = b { self.push_op(StyleOp::BorderWidth { mask: 0b0100, px: v }); }
-        if let Some(v) = l { self.push_op(StyleOp::BorderWidth { mask: 0b1000, px: v }); }
+        if let Some(v) = l {
+            self.push_base_order(PropValue::BorderLeftWidth(LengthExpr::Px(v)), order);
+        }
     }
     #[inline]
     fn set_border_width_logical(&mut self, mask: u8, px: f32) {
-        self.push_op(StyleOp::BorderWidthLogical { mask, px });
+        if (mask & 0b01) != 0 {
+            self.push_prop(
+                PropValue::BorderLeftWidth(LengthExpr::Px(px)),
+                DirMask::Ltr,
+                PropertyOrder::BORDER_WIDTH_SIDE,
+            );
+            self.push_prop(
+                PropValue::BorderRightWidth(LengthExpr::Px(px)),
+                DirMask::Rtl,
+                PropertyOrder::BORDER_WIDTH_SIDE,
+            );
+        }
+        if (mask & 0b10) != 0 {
+            self.push_prop(
+                PropValue::BorderRightWidth(LengthExpr::Px(px)),
+                DirMask::Ltr,
+                PropertyOrder::BORDER_WIDTH_SIDE,
+            );
+            self.push_prop(
+                PropValue::BorderLeftWidth(LengthExpr::Px(px)),
+                DirMask::Rtl,
+                PropertyOrder::BORDER_WIDTH_SIDE,
+            );
+        }
     }
-    #[inline] fn set_border_color(&mut self, c: IssColor) { self.push_op(StyleOp::BorderColor(c)); }
-    #[inline] fn set_border_side_color(&mut self, mask: u8, color: IssColor) {
-        self.push_op(StyleOp::BorderSideColor { mask, color });
+    #[inline]
+    fn set_border_color_expr_sides(&mut self, mask: u8, expr: ColorExpr<OwnedStorage>) {
+        let count = mask.count_ones();
+        let order = match count {
+            4 => PropertyOrder::BORDER_COLOR_ALL,
+            2 => PropertyOrder::BORDER_COLOR_AXIS,
+            _ => PropertyOrder::BORDER_COLOR_SIDE,
+        };
+        if (mask & 0b0001) != 0 {
+            self.push_base_order(PropValue::BorderTopColor(expr.clone()), order);
+        }
+        if (mask & 0b0010) != 0 {
+            self.push_base_order(PropValue::BorderRightColor(expr.clone()), order);
+        }
+        if (mask & 0b0100) != 0 {
+            self.push_base_order(PropValue::BorderBottomColor(expr.clone()), order);
+        }
+        if (mask & 0b1000) != 0 {
+            self.push_base_order(PropValue::BorderLeftColor(expr), order);
+        }
     }
-    #[inline] fn set_border_side_color_logical(&mut self, mask: u8, color: IssColor) {
-        self.push_op(StyleOp::BorderSideColorLogical { mask, color });
+    #[inline]
+    fn set_border_color(&mut self, c: IssColor) {
+        self.set_border_color_expr_sides(0b1111, ColorExpr::Solid(c));
     }
-    #[inline] fn set_border_side_color_keyword(&mut self, mask: u8, kw: BorderColorKeyword) {
-        self.push_op(StyleOp::BorderSideColorKeyword { mask, kw });
+    #[inline]
+    fn set_border_side_color(&mut self, mask: u8, color: IssColor) {
+        self.set_border_color_expr_sides(mask, ColorExpr::Solid(color));
     }
-    #[inline] fn set_border_side_color_keyword_logical(&mut self, mask: u8, kw: BorderColorKeyword) {
-        self.push_op(StyleOp::BorderSideColorKeywordLogical { mask, kw });
+    #[inline]
+    fn set_border_side_color_logical(&mut self, mask: u8, color: IssColor) {
+        let expr = ColorExpr::Solid(color);
+        if (mask & 0b01) != 0 {
+            self.push_prop(
+                PropValue::BorderLeftColor(expr.clone()),
+                DirMask::Ltr,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+            self.push_prop(
+                PropValue::BorderRightColor(expr.clone()),
+                DirMask::Rtl,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+        }
+        if (mask & 0b10) != 0 {
+            self.push_prop(
+                PropValue::BorderRightColor(expr.clone()),
+                DirMask::Ltr,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+            self.push_prop(
+                PropValue::BorderLeftColor(expr),
+                DirMask::Rtl,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+        }
     }
-    #[inline] fn set_border_color_keyword(&mut self, kw: BorderColorKeyword) {
-        self.push_op(StyleOp::BorderColorKeyword(kw));
+    #[inline]
+    fn set_border_side_color_keyword(&mut self, mask: u8, kw: BorderColorKeyword) {
+        self.set_border_color_expr_sides(mask, border_color_kw_to_expr(kw));
     }
-    #[inline] fn set_border_style(&mut self, s: BorderStyle) { self.push_op(StyleOp::BorderStyle(s)); }
+    #[inline]
+    fn set_border_side_color_keyword_logical(&mut self, mask: u8, kw: BorderColorKeyword) {
+        let expr = border_color_kw_to_expr(kw);
+        if (mask & 0b01) != 0 {
+            self.push_prop(
+                PropValue::BorderLeftColor(expr.clone()),
+                DirMask::Ltr,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+            self.push_prop(
+                PropValue::BorderRightColor(expr.clone()),
+                DirMask::Rtl,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+        }
+        if (mask & 0b10) != 0 {
+            self.push_prop(
+                PropValue::BorderRightColor(expr.clone()),
+                DirMask::Ltr,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+            self.push_prop(
+                PropValue::BorderLeftColor(expr),
+                DirMask::Rtl,
+                PropertyOrder::BORDER_COLOR_SIDE,
+            );
+        }
+    }
+    #[inline]
+    fn set_border_color_keyword(&mut self, kw: BorderColorKeyword) {
+        self.set_border_color_expr_sides(0b1111, border_color_kw_to_expr(kw));
+    }
+    #[inline]
+    fn set_border_style(&mut self, s: BorderStyle) {
+        self.push_base(PropValue::BorderStyle(s));
+    }
     #[inline]
     fn set_border_radius_corners(&mut self, corners: [Option<f32>; 4]) {
-        let mut mask = 0u8;
-        let mut first_val: Option<f32> = None;
-        let mut same = true;
-        for (i, &opt) in corners.iter().enumerate() {
-            if let Some(v) = opt {
-                mask |= 1u8 << i;
-                match first_val {
-                    None => first_val = Some(v),
-                    Some(fv) if (fv - v).abs() > 1e-5 => same = false,
-                    _ => {}
-                }
-            }
+        let count = corners.iter().filter(|c| c.is_some()).count();
+        let order = match count {
+            4 => PropertyOrder::RADIUS_ALL,
+            2 => PropertyOrder::RADIUS_SIDE,
+            _ => PropertyOrder::RADIUS_CORNER,
+        };
+        if let Some(v) = corners[0] {
+            self.push_base_order(PropValue::BorderTopLeftRadius(LengthExpr::Px(v)), order);
         }
-        if mask == 0 {
-            return;
+        if let Some(v) = corners[1] {
+            self.push_base_order(PropValue::BorderTopRightRadius(LengthExpr::Px(v)), order);
         }
-        if same {
-            if let Some(px) = first_val {
-                self.push_op(StyleOp::BorderRadius { mask, px });
-                return;
-            }
+        if let Some(v) = corners[2] {
+            self.push_base_order(PropValue::BorderBottomRightRadius(LengthExpr::Px(v)), order);
         }
-        for (i, &opt) in corners.iter().enumerate() {
-            if let Some(px) = opt {
-                self.push_op(StyleOp::BorderRadius { mask: 1u8 << i, px });
-            }
+        if let Some(v) = corners[3] {
+            self.push_base_order(PropValue::BorderBottomLeftRadius(LengthExpr::Px(v)), order);
         }
     }
     #[inline]
     fn set_border_radius_logical_corners(&mut self, corners: [Option<f32>; 4]) {
-        let mut mask = 0u8;
-        let mut first_val: Option<f32> = None;
-        let mut same = true;
-        for (i, &opt) in corners.iter().enumerate() {
-            if let Some(v) = opt {
-                mask |= 1u8 << i;
-                match first_val {
-                    None => first_val = Some(v),
-                    Some(fv) if (fv - v).abs() > 1e-5 => same = false,
-                    _ => {}
-                }
-            }
+        // Logical corners: [ss, se, ee, es] -> LTR: [tl, tr, br, bl], RTL: [tr, tl, bl, br].
+        let count = corners.iter().filter(|c| c.is_some()).count();
+        let order = match count {
+            4 => PropertyOrder::RADIUS_ALL,
+            2 => PropertyOrder::RADIUS_SIDE,
+            _ => PropertyOrder::RADIUS_CORNER,
+        };
+        if let Some(v) = corners[0] {
+            self.push_prop(PropValue::BorderTopLeftRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderTopRightRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
         }
-        if mask == 0 {
-            return;
+        if let Some(v) = corners[1] {
+            self.push_prop(PropValue::BorderTopRightRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderTopLeftRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
         }
-        if same {
-            if let Some(px) = first_val {
-                self.push_op(StyleOp::BorderRadiusLogical { mask, px });
-                return;
-            }
+        if let Some(v) = corners[2] {
+            self.push_prop(PropValue::BorderBottomRightRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderBottomLeftRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
         }
-        for (i, &opt) in corners.iter().enumerate() {
-            if let Some(px) = opt {
-                self.push_op(StyleOp::BorderRadiusLogical { mask: 1u8 << i, px });
-            }
+        if let Some(v) = corners[3] {
+            self.push_prop(PropValue::BorderBottomLeftRadius(LengthExpr::Px(v)), DirMask::Ltr, order);
+            self.push_prop(PropValue::BorderBottomRightRadius(LengthExpr::Px(v)), DirMask::Rtl, order);
         }
     }
-    #[inline] fn set_ring_width(&mut self, w: f32) { self.push_op(StyleOp::RingWidth(w)); }
-    #[inline] fn set_ring_color(&mut self, c: IssColor) { self.push_op(StyleOp::RingColor(c)); }
-    #[inline] fn set_divide_x(&mut self, w: f32) { self.push_op(StyleOp::DivideX(w)); }
-    #[inline] fn set_divide_y(&mut self, w: f32) { self.push_op(StyleOp::DivideY(w)); }
-    #[inline] fn set_divide_color(&mut self, c: IssColor) { self.push_op(StyleOp::DivideColor(c)); }
-    #[inline] fn set_divide_color_keyword(&mut self, kw: BorderColorKeyword) { self.push_op(StyleOp::DivideColorKeyword(kw)); }
-    #[inline] fn set_divide_style(&mut self, s: BorderStyle) { self.push_op(StyleOp::DivideStyle(s)); }
-    #[inline] fn set_divide_x_reverse(&mut self) { self.push_op(StyleOp::DivideXReverse); }
-    #[inline] fn set_divide_y_reverse(&mut self) { self.push_op(StyleOp::DivideYReverse); }
-    #[inline] fn set_outline_width(&mut self, w: f32) { self.push_op(StyleOp::OutlineWidth(w)); }
-    #[inline] fn set_outline_color(&mut self, c: OutlineColor) { self.push_op(StyleOp::OutlineColor(c)); }
-    #[inline] fn set_outline_style(&mut self, s: OutlineStyle) { self.push_op(StyleOp::OutlineStyle(s)); }
-    #[inline] fn set_outline_offset(&mut self, px: f32) { self.push_op(StyleOp::OutlineOffset(px)); }
+    #[inline]
+    fn set_ring_width(&mut self, w: f32) {
+        let mut r = RingDecl::empty();
+        r.width = Some(LengthExpr::Px(w));
+        self.push_base(PropValue::Ring(r));
+    }
+    #[inline]
+    fn set_ring_color(&mut self, c: IssColor) {
+        let mut r = RingDecl::empty();
+        r.color = Some(ColorExpr::Solid(c));
+        self.push_base(PropValue::Ring(r));
+    }
+    #[inline]
+    fn set_ring_inset(&mut self) {
+        let mut r = RingDecl::empty();
+        r.inset = Some(true);
+        self.push_base(PropValue::Ring(r));
+    }
+    #[inline]
+    fn set_ring_color_keyword(&mut self, kw: BorderColorKeyword) {
+        let mut r = RingDecl::empty();
+        r.color = Some(border_color_kw_to_expr(kw));
+        self.push_base(PropValue::Ring(r));
+    }
+    #[inline]
+    fn set_inset_ring_width(&mut self, w: f32) {
+        let mut r = RingDecl::empty();
+        r.inset_width = Some(LengthExpr::Px(w));
+        self.push_base(PropValue::Ring(r));
+    }
+    #[inline]
+    fn set_inset_ring_color(&mut self, c: ShadowColor) {
+        let mut r = RingDecl::empty();
+        r.inset_color = shadow_color_to_expr(c);
+        self.push_base(PropValue::Ring(r));
+    }
+    #[inline]
+    fn set_divide_x(&mut self, w: f32) {
+        self.push_base(PropValue::DivideX(Some(LengthExpr::Px(w))));
+    }
+    #[inline]
+    fn set_divide_y(&mut self, w: f32) {
+        self.push_base(PropValue::DivideY(Some(LengthExpr::Px(w))));
+    }
+    #[inline]
+    fn set_divide_color(&mut self, c: IssColor) {
+        self.push_base(PropValue::DivideColor(ColorExpr::Solid(c)));
+    }
+    #[inline]
+    fn set_divide_color_keyword(&mut self, kw: BorderColorKeyword) {
+        self.push_base(PropValue::DivideColor(border_color_kw_to_expr(kw)));
+    }
+    #[inline]
+    fn set_divide_style(&mut self, s: BorderStyle) {
+        self.push_base(PropValue::DivideStyle(s));
+    }
+    #[inline]
+    fn set_divide_x_reverse(&mut self) {
+        self.push_base(PropValue::DivideXReverse(true));
+    }
+    #[inline]
+    fn set_divide_y_reverse(&mut self) {
+        self.push_base(PropValue::DivideYReverse(true));
+    }
+    #[inline]
+    fn set_outline_shorthand(&mut self) {
+        self.push_base_order(
+            PropValue::OutlineStyle(OutlineStyle::Solid),
+            PropertyOrder::OUTLINE_SHORTHAND,
+        );
+        self.push_base_order(
+            PropValue::OutlineWidth(LengthExpr::Px(1.0)),
+            PropertyOrder::OUTLINE_SHORTHAND,
+        );
+    }
+    #[inline]
+    fn set_outline_width(&mut self, w: f32) {
+        self.push_base(PropValue::OutlineWidth(LengthExpr::Px(w)));
+    }
+    #[inline]
+    fn set_outline_color(&mut self, c: OutlineColor) {
+        self.push_base(PropValue::OutlineColor(outline_color_to_expr(c)));
+    }
+    #[inline]
+    fn set_outline_style(&mut self, s: OutlineStyle) {
+        self.push_base(PropValue::OutlineStyle(s));
+    }
+    #[inline]
+    fn set_outline_offset(&mut self, px: f32) {
+        self.push_base(PropValue::OutlineOffset(LengthExpr::Px(px)));
+    }
+
+    // --- Typography ---
+
     #[inline]
     fn set_font_size(&mut self, sz: f32, paired_lh: Option<f32>) {
-        self.push_op(StyleOp::FontSize {
-            px: sz,
-            paired_lh_idx: encode_paired_line_height(paired_lh),
-        });
-    }
-    #[inline] fn set_line_height(&mut self, lh: LineHeight) { self.push_op(StyleOp::LineHeight(lh)); }
-    #[inline] fn set_font_weight(&mut self, fw: FontWeight) { self.push_op(StyleOp::FontWeight(fw)); }
-    #[inline] fn set_font_family(&mut self, ff: FontFamily) { self.push_op(StyleOp::FontFamily(ff)); }
-    #[inline] fn set_font_style(&mut self, fs: FontStyle) { self.push_op(StyleOp::FontStyle(fs)); }
-    #[inline] fn set_font_smoothing(&mut self, fs: FontSmoothing) { self.push_op(StyleOp::FontSmoothing(fs)); }
-    #[inline] fn set_font_stretch(&mut self, fs: FontStretch) { self.push_op(StyleOp::FontStretch(fs)); }
-    #[inline] fn set_font_variant_numeric(&mut self, fvn: FontVariantNumeric) { self.push_op(StyleOp::FontVariantNumeric(fvn)); }
-    #[inline] fn set_letter_spacing(&mut self, ls: LetterSpacing) { self.push_op(StyleOp::LetterSpacing(ls)); }
-    #[inline] fn set_line_clamp(&mut self, lc: LineClamp) { self.push_op(StyleOp::LineClamp(lc)); }
-    #[inline] fn set_list_style_type(&mut self, lst: ListStyleType) { self.push_op(StyleOp::ListStyleType(lst)); }
-    #[inline] fn set_list_style_position(&mut self, lsp: ListStylePosition) { self.push_op(StyleOp::ListStylePosition(lsp)); }
-    #[inline] fn set_list_style_image(&mut self, lsi: ListStyleImage) { self.push_op(StyleOp::ListStyleImage(lsi)); }
-    #[inline] fn set_text_color(&mut self, c: IssColor) { self.push_op(StyleOp::TextColor(c)); }
-    #[inline] fn set_text_color_keyword(&mut self, kw: TextColorKeyword) { self.push_op(StyleOp::TextColorKeyword(kw)); }
-    #[inline] fn set_text_align(&mut self, ta: TextAlign) { self.push_op(StyleOp::TextAlign(ta)); }
-    #[inline] fn set_decoration_line(&mut self, line: TextDecorationLine) { self.push_op(StyleOp::TextDecorationLine(line)); }
-    #[inline] fn set_decoration_color(&mut self, c: DecorationColor) { self.push_op(StyleOp::TextDecorationColor(c)); }
-    #[inline] fn set_decoration_style(&mut self, s: TextDecorationStyle) { self.push_op(StyleOp::TextDecorationStyle(s)); }
-    #[inline] fn set_decoration_thickness(&mut self, t: TextDecorationThickness) { self.push_op(StyleOp::TextDecorationThickness(t)); }
-    #[inline] fn set_underline_offset(&mut self, uo: TextUnderlineOffset) { self.push_op(StyleOp::TextUnderlineOffset(uo)); }
-    #[inline] fn set_text_transform(&mut self, tt: TextTransform) { self.push_op(StyleOp::TextTransform(tt)); }
-    #[inline] fn set_text_overflow(&mut self, to: TextOverflow) { self.push_op(StyleOp::TextOverflow(to)); }
-    #[inline] fn set_text_wrap(&mut self, tw: TextWrap) { self.push_op(StyleOp::TextWrap(tw)); }
-    #[inline] fn set_text_indent(&mut self, px: f32) { self.push_op(StyleOp::TextIndent(px)); }
-    #[inline] fn set_tab_size(&mut self, n: u8) { self.push_op(StyleOp::TabSize(n)); }
-    #[inline] fn set_vertical_align(&mut self, va: VerticalAlign) { self.push_op(StyleOp::VerticalAlign(va)); }
-    #[inline] fn set_white_space(&mut self, ws: WhiteSpace) { self.push_op(StyleOp::WhiteSpace(ws)); }
-    #[inline]
-    fn set_truncate(&mut self) {
-        self.push_op_with_order(StyleOp::OverflowX(Overflow::Hidden), PropertyOrder::OVERFLOW_ALL);
-        self.push_op_with_order(StyleOp::OverflowY(Overflow::Hidden), PropertyOrder::OVERFLOW_ALL);
-        self.push_op(StyleOp::Truncate);
-    }
-    #[inline] fn set_word_break(&mut self, wb: WordBreak) { self.push_op(StyleOp::WordBreak(wb)); }
-    #[inline] fn set_overflow_wrap(&mut self, ow: OverflowWrap) { self.push_op(StyleOp::OverflowWrap(ow)); }
-    #[inline] fn set_hyphens(&mut self, h: Hyphens) { self.push_op(StyleOp::Hyphens(h)); }
-    #[inline] fn set_content_value(&mut self, cv: ContentValue) { self.push_op(StyleOp::ContentValue(cv)); }
-    #[inline]
-    fn set_text_str(&mut self, slot: TextStrSlot, value: &str) {
-        self.push_op(StyleOp::TextStrReset(slot));
-        for chunk in value.as_bytes().chunks(10) {
-            let mut bytes = [0u8; 10];
-            bytes[..chunk.len()].copy_from_slice(chunk);
-            self.push_op(StyleOp::TextStrChunk {
-                slot,
-                len: chunk.len() as u8,
-                bytes,
-            });
+        self.push_base_order(PropValue::FontSize(LengthExpr::Px(sz)), PropertyOrder::FONT_SIZE);
+        if let Some(lh_px) = paired_lh {
+            // Paired line-height uses FONT_SIZE order so explicit `leading-*` (LINE_HEIGHT) wins.
+            self.push_base_order(
+                PropValue::LineHeight(crate::values::LineHeightExpr::Length(LengthExpr::Px(lh_px))),
+                PropertyOrder::FONT_SIZE,
+            );
         }
     }
-    #[inline] fn set_shadow(&mut self, sh: ShadowPreset) { self.push_op(StyleOp::Shadow(sh)); }
-    #[inline] fn set_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::ShadowColor(c)); }
-    #[inline] fn set_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::ShadowAlpha(a)); }
-    #[inline] fn set_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::ShadowCustom(s)); }
-    #[inline] fn set_inset_shadow(&mut self, sh: InsetShadowPreset) { self.push_op(StyleOp::InsetShadow(sh)); }
-    #[inline] fn set_inset_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::InsetShadowColor(c)); }
-    #[inline] fn set_inset_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::InsetShadowAlpha(a)); }
-    #[inline] fn set_inset_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::InsetShadowCustom(s)); }
-    #[inline] fn set_ring_inset(&mut self) { self.push_op(StyleOp::RingInset); }
-    #[inline] fn set_ring_color_keyword(&mut self, kw: BorderColorKeyword) { self.push_op(StyleOp::RingColorKeyword(kw)); }
-    #[inline] fn set_inset_ring_width(&mut self, w: f32) { self.push_op(StyleOp::InsetRingWidth(w)); }
-    #[inline] fn set_inset_ring_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::InsetRingColor(c)); }
-    #[inline] fn set_text_shadow(&mut self, sh: TextShadowPreset) { self.push_op(StyleOp::TextShadow(sh)); }
-    #[inline] fn set_text_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::TextShadowColor(c)); }
-    #[inline] fn set_text_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::TextShadowAlpha(a)); }
-    #[inline] fn set_text_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::TextShadowCustom(s)); }
-    #[inline] fn set_mix_blend_mode(&mut self, m: MixBlendMode) { self.push_op(StyleOp::MixBlendMode(m)); }
-    #[inline] fn set_bg_blend_mode(&mut self, m: BgBlendMode) { self.push_op(StyleOp::BgBlendMode(m)); }
-    #[inline] fn set_mask_clip(&mut self, c: MaskClip) { self.push_op(StyleOp::MaskClip(c)); }
-    #[inline] fn set_mask_composite(&mut self, c: MaskComposite) { self.push_op(StyleOp::MaskComposite(c)); }
-    #[inline] fn set_mask_mode(&mut self, m: MaskMode) { self.push_op(StyleOp::MaskMode(m)); }
-    #[inline] fn set_mask_origin(&mut self, o: MaskOrigin) { self.push_op(StyleOp::MaskOrigin(o)); }
-    #[inline] fn set_mask_pos_preset(&mut self, p: BgPositionPreset) { self.push_op(StyleOp::MaskPosPreset(p)); }
-    #[inline] fn set_mask_pos_coords(&mut self, x: BgCoord, y: BgCoord) {
-        self.push_op(StyleOp::MaskPosX(x));
-        self.push_op(StyleOp::MaskPosY(y));
+    #[inline]
+    fn set_line_height(&mut self, lh: LineHeight) {
+        self.push_base_order(
+            PropValue::LineHeight(line_height_to_expr(lh)),
+            PropertyOrder::LINE_HEIGHT,
+        );
     }
-    #[inline] fn set_mask_repeat(&mut self, r: MaskRepeat) { self.push_op(StyleOp::MaskRepeat(r)); }
-    #[inline] fn set_mask_size_preset(&mut self, p: BgSizePreset) { self.push_op(StyleOp::MaskSizePreset(p)); }
-    #[inline] fn set_mask_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
-        self.push_op(StyleOp::MaskSizeX(w));
-        self.push_op(StyleOp::MaskSizeY(h));
+    #[inline]
+    fn set_font_weight(&mut self, fw: FontWeight) {
+        self.push_base(PropValue::FontWeight(fw));
     }
-    #[inline] fn set_mask_type(&mut self, t: MaskType) { self.push_op(StyleOp::MaskType(t)); }
-    #[inline] fn set_mask_none(&mut self) { self.push_op(StyleOp::MaskNone); }
-    #[inline] fn set_mask_linear_angle(&mut self, deg: f32) { self.push_op(StyleOp::MaskLinearAngle(deg)); }
-    #[inline] fn set_mask_radial(&mut self) { self.push_op(StyleOp::MaskRadial); }
-    #[inline] fn set_mask_radial_shape(&mut self, s: RadialShape) { self.push_op(StyleOp::MaskRadialShape(s)); }
-    #[inline] fn set_mask_radial_extent(&mut self, e: RadialExtent) { self.push_op(StyleOp::MaskRadialExtent(e)); }
-    #[inline] fn set_mask_radial_at(&mut self, x: BgCoord, y: BgCoord) {
-        self.push_op(StyleOp::MaskRadialAtX(x));
-        self.push_op(StyleOp::MaskRadialAtY(y));
+    #[inline]
+    fn set_font_family(&mut self, ff: FontFamily) {
+        self.push_base(PropValue::FontFamily(font_family_to_spec(ff)));
     }
-    #[inline] fn set_mask_conic_angle(&mut self, deg: f32) { self.push_op(StyleOp::MaskConicAngle(deg)); }
-    #[inline] fn set_mask_stop_color(&mut self, mask: u8, is_to: bool, color: IssColor) {
-        self.push_op(StyleOp::MaskStopColor { mask, is_to, color });
+    #[inline]
+    fn set_font_style(&mut self, fs: FontStyle) {
+        self.push_base(PropValue::FontStyle(fs));
     }
-    #[inline] fn set_mask_stop_pos(&mut self, mask: u8, is_to: bool, is_px: bool, val: f32) {
-        self.push_op(StyleOp::MaskStopPos { mask, is_to, is_px, val });
+    #[inline]
+    fn set_font_smoothing(&mut self, fs: FontSmoothing) {
+        self.push_base(PropValue::FontSmoothing(Some(fs)));
     }
-    #[inline] fn set_filter_none(&mut self) { self.push_op(StyleOp::FilterNone); }
-    #[inline] fn set_filter_blur(&mut self, px: f32) { self.push_op(StyleOp::FilterBlur(px)); }
-    #[inline] fn set_filter_blur_none(&mut self) { self.push_op(StyleOp::FilterBlurNone); }
-    #[inline] fn set_filter_brightness(&mut self, f: f32) { self.push_op(StyleOp::FilterBrightness(f)); }
-    #[inline] fn set_filter_contrast(&mut self, f: f32) { self.push_op(StyleOp::FilterContrast(f)); }
-    #[inline] fn set_filter_drop_shadow(&mut self, p: DropShadowPreset) { self.push_op(StyleOp::FilterDropShadow(p)); }
-    #[inline] fn set_filter_drop_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::FilterDropShadowColor(c)); }
-    #[inline] fn set_filter_drop_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::FilterDropShadowAlpha(a)); }
-    #[inline] fn set_filter_drop_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::FilterDropShadowCustom(s)); }
-    #[inline] fn set_filter_grayscale(&mut self, f: f32) { self.push_op(StyleOp::FilterGrayscale(f)); }
-    #[inline] fn set_filter_hue_rotate(&mut self, deg: f32) { self.push_op(StyleOp::FilterHueRotate(deg)); }
-    #[inline] fn set_filter_invert(&mut self, f: f32) { self.push_op(StyleOp::FilterInvert(f)); }
-    #[inline] fn set_filter_saturate(&mut self, f: f32) { self.push_op(StyleOp::FilterSaturate(f)); }
-    #[inline] fn set_filter_sepia(&mut self, f: f32) { self.push_op(StyleOp::FilterSepia(f)); }
-    #[inline] fn set_backdrop_filter_none(&mut self) { self.push_op(StyleOp::BackdropFilterNone); }
-    #[inline] fn set_backdrop_blur(&mut self, px: f32) { self.push_op(StyleOp::BackdropBlur(px)); }
-    #[inline] fn set_backdrop_blur_none(&mut self) { self.push_op(StyleOp::BackdropBlurNone); }
-    #[inline] fn set_backdrop_brightness(&mut self, f: f32) { self.push_op(StyleOp::BackdropBrightness(f)); }
-    #[inline] fn set_backdrop_contrast(&mut self, f: f32) { self.push_op(StyleOp::BackdropContrast(f)); }
-    #[inline] fn set_backdrop_grayscale(&mut self, f: f32) { self.push_op(StyleOp::BackdropGrayscale(f)); }
-    #[inline] fn set_backdrop_hue_rotate(&mut self, deg: f32) { self.push_op(StyleOp::BackdropHueRotate(deg)); }
-    #[inline] fn set_backdrop_invert(&mut self, f: f32) { self.push_op(StyleOp::BackdropInvert(f)); }
-    #[inline] fn set_backdrop_opacity(&mut self, f: f32) { self.push_op(StyleOp::BackdropOpacity(f)); }
-    #[inline] fn set_backdrop_saturate(&mut self, f: f32) { self.push_op(StyleOp::BackdropSaturate(f)); }
-    #[inline] fn set_backdrop_sepia(&mut self, f: f32) { self.push_op(StyleOp::BackdropSepia(f)); }
+    #[inline]
+    fn set_font_stretch(&mut self, fs: FontStretch) {
+        self.push_base(PropValue::FontStretch(fs));
+    }
+    #[inline]
+    fn set_font_variant_numeric(&mut self, fvn: FontVariantNumeric) {
+        self.push_base(PropValue::FontVariantNumeric(fvn));
+    }
+    #[inline]
+    fn set_letter_spacing(&mut self, ls: LetterSpacing) {
+        self.push_base(PropValue::LetterSpacing(letter_spacing_to_expr(ls)));
+    }
+    #[inline]
+    fn set_line_clamp(&mut self, lc: LineClamp) {
+        self.push_base(PropValue::LineClamp(lc));
+    }
+    #[inline]
+    fn set_list_style_type(&mut self, lst: ListStyleType) {
+        self.push_base(PropValue::ListStyleType(list_style_type_to_spec(lst)));
+    }
+    #[inline]
+    fn set_list_style_position(&mut self, lsp: ListStylePosition) {
+        self.push_base(PropValue::ListStylePosition(lsp));
+    }
+    #[inline]
+    fn set_list_style_image(&mut self, lsi: ListStyleImage) {
+        match lsi {
+            ListStyleImage::None => self.push_base(PropValue::ListStyleImage(None)),
+            ListStyleImage::Custom => {}
+        }
+    }
+    #[inline]
+    fn set_text_color(&mut self, c: IssColor) {
+        self.push_base(PropValue::Color(ColorExpr::Solid(c)));
+    }
+    #[inline]
+    fn set_text_color_keyword(&mut self, kw: TextColorKeyword) {
+        let expr = match kw {
+            TextColorKeyword::Inherit => ColorExpr::Inherit,
+            TextColorKeyword::Current => ColorExpr::CurrentColor { alpha: None },
+        };
+        self.push_base(PropValue::Color(expr));
+    }
+    #[inline]
+    fn set_text_align(&mut self, ta: TextAlign) {
+        self.push_base(PropValue::TextAlign(ta));
+    }
+    #[inline]
+    fn set_decoration_line(&mut self, line: TextDecorationLine) {
+        self.push_base(PropValue::TextDecorationLine(line));
+    }
+    #[inline]
+    fn set_decoration_color(&mut self, c: DecorationColor) {
+        self.push_base(PropValue::TextDecorationColor(decoration_color_to_expr(c)));
+    }
+    #[inline]
+    fn set_decoration_style(&mut self, s: TextDecorationStyle) {
+        self.push_base(PropValue::TextDecorationStyle(s));
+    }
+    #[inline]
+    fn set_decoration_thickness(&mut self, t: TextDecorationThickness) {
+        self.push_base(PropValue::TextDecorationThickness(t));
+    }
+    #[inline]
+    fn set_underline_offset(&mut self, uo: TextUnderlineOffset) {
+        self.push_base(PropValue::TextUnderlineOffset(uo));
+    }
+    #[inline]
+    fn set_text_transform(&mut self, tt: TextTransform) {
+        self.push_base(PropValue::TextTransform(tt));
+    }
+    #[inline]
+    fn set_text_overflow(&mut self, to: TextOverflow) {
+        self.push_base(PropValue::TextOverflow(to));
+    }
+    #[inline]
+    fn set_text_wrap(&mut self, tw: TextWrap) {
+        self.push_base(PropValue::TextWrap(tw));
+    }
+    #[inline]
+    fn set_text_indent(&mut self, px: f32) {
+        self.push_base(PropValue::TextIndent(LengthExpr::Px(px)));
+    }
+    #[inline]
+    fn set_tab_size(&mut self, n: u8) {
+        self.push_base(PropValue::TabSize(n));
+    }
+    #[inline]
+    fn set_vertical_align(&mut self, va: VerticalAlign) {
+        self.push_base(PropValue::VerticalAlign(va));
+    }
+    #[inline]
+    fn set_white_space(&mut self, ws: WhiteSpace) {
+        self.push_base(PropValue::WhiteSpace(ws));
+    }
+    #[inline]
+    fn set_truncate(&mut self) {
+        self.push_base_order(PropValue::OverflowX(Overflow::Hidden), PropertyOrder::OVERFLOW_ALL);
+        self.push_base_order(PropValue::OverflowY(Overflow::Hidden), PropertyOrder::OVERFLOW_ALL);
+        self.push_base(PropValue::TextOverflow(TextOverflow::Ellipsis));
+        self.push_base(PropValue::WhiteSpace(WhiteSpace::Nowrap));
+    }
+    #[inline]
+    fn set_word_break(&mut self, wb: WordBreak) {
+        self.push_base(PropValue::WordBreak(wb));
+    }
+    #[inline]
+    fn set_overflow_wrap(&mut self, ow: OverflowWrap) {
+        self.push_base(PropValue::OverflowWrap(ow));
+    }
+    #[inline]
+    fn set_hyphens(&mut self, h: Hyphens) {
+        self.push_base(PropValue::Hyphens(h));
+    }
+    #[inline]
+    fn set_content_value(&mut self, cv: ContentValue) {
+        let spec = match cv {
+            ContentValue::None => crate::values::ContentSpec::None,
+            ContentValue::Text => crate::values::ContentSpec::Text(Arc::from("")),
+        };
+        self.push_base(PropValue::Content(spec));
+    }
+
+    // --- Shadows, Blend, Masks ---
+
+    #[inline]
+    fn push_box_shadow_slot(&mut self, slots: BoxShadowSlots<OwnedStorage>) {
+        self.push_base(PropValue::BoxShadow(BoxShadowDecl::Slots {
+            slots: Arc::new(slots),
+            resets_prior: false,
+        }));
+    }
+    #[inline]
+    fn set_shadow(&mut self, sh: ShadowPreset) {
+        if matches!(sh, ShadowPreset::None) {
+            self.push_base(PropValue::BoxShadow(BoxShadowDecl::None));
+        } else {
+            let mut s = BoxShadowSlots::empty();
+            s.outer_preset = Some(sh);
+            self.push_box_shadow_slot(s);
+        }
+    }
+    #[inline]
+    fn set_shadow_color(&mut self, c: ShadowColor) {
+        let mut s = BoxShadowSlots::empty();
+        s.outer_color = shadow_color_to_expr(c);
+        self.push_box_shadow_slot(s);
+    }
+    #[inline]
+    fn set_shadow_alpha(&mut self, a: f32) {
+        let mut s = BoxShadowSlots::empty();
+        s.outer_alpha = Some(a);
+        self.push_box_shadow_slot(s);
+    }
+    #[inline]
+    fn set_shadow_custom(&mut self, s: CompactShadow) {
+        self.push_base(PropValue::BoxShadow(BoxShadowDecl::Explicit(Arc::from([
+            compact_shadow_to_spec(s, false),
+        ]))));
+    }
+    #[inline]
+    fn set_inset_shadow(&mut self, sh: InsetShadowPreset) {
+        let preset = match sh {
+            InsetShadowPreset::None => ShadowPreset::None,
+            InsetShadowPreset::TwoXs => ShadowPreset::TwoXs,
+            InsetShadowPreset::Xs => ShadowPreset::Xs,
+            InsetShadowPreset::Sm => ShadowPreset::Sm,
+            InsetShadowPreset::Custom => ShadowPreset::Custom,
+        };
+        let mut s = BoxShadowSlots::empty();
+        s.inset_preset = Some(preset);
+        self.push_box_shadow_slot(s);
+    }
+    #[inline]
+    fn set_inset_shadow_color(&mut self, c: ShadowColor) {
+        let mut s = BoxShadowSlots::empty();
+        s.inset_color = shadow_color_to_expr(c);
+        self.push_box_shadow_slot(s);
+    }
+    #[inline]
+    fn set_inset_shadow_alpha(&mut self, a: f32) {
+        let mut s = BoxShadowSlots::empty();
+        s.inset_alpha = Some(a);
+        self.push_box_shadow_slot(s);
+    }
+    #[inline]
+    fn set_inset_shadow_custom(&mut self, s: CompactShadow) {
+        self.push_base(PropValue::BoxShadow(BoxShadowDecl::Explicit(Arc::from([
+            compact_shadow_to_spec(s, true),
+        ]))));
+    }
+    #[inline]
+    fn push_text_shadow_slot(&mut self, slots: BoxShadowSlots<OwnedStorage>) {
+        self.push_base(PropValue::TextShadow(BoxShadowDecl::Slots {
+            slots: Arc::new(slots),
+            resets_prior: false,
+        }));
+    }
+    #[inline]
+    fn set_text_shadow(&mut self, sh: TextShadowPreset) {
+        if matches!(sh, TextShadowPreset::None) {
+            self.push_base(PropValue::TextShadow(BoxShadowDecl::None));
+        } else {
+            let preset = match sh {
+                TextShadowPreset::None => ShadowPreset::None,
+                TextShadowPreset::TwoXs => ShadowPreset::TwoXs,
+                TextShadowPreset::Xs => ShadowPreset::Xs,
+                TextShadowPreset::Sm => ShadowPreset::Sm,
+                TextShadowPreset::Md => ShadowPreset::Md,
+                TextShadowPreset::Lg => ShadowPreset::Lg,
+                TextShadowPreset::Custom => ShadowPreset::Custom,
+            };
+            let mut s = BoxShadowSlots::empty();
+            s.outer_preset = Some(preset);
+            self.push_text_shadow_slot(s);
+        }
+    }
+    #[inline]
+    fn set_text_shadow_color(&mut self, c: ShadowColor) {
+        let mut s = BoxShadowSlots::empty();
+        s.outer_color = shadow_color_to_expr(c);
+        self.push_text_shadow_slot(s);
+    }
+    #[inline]
+    fn set_text_shadow_alpha(&mut self, a: f32) {
+        let mut s = BoxShadowSlots::empty();
+        s.outer_alpha = Some(a);
+        self.push_text_shadow_slot(s);
+    }
+    #[inline]
+    fn set_text_shadow_custom(&mut self, s: CompactShadow) {
+        self.push_base(PropValue::TextShadow(BoxShadowDecl::Explicit(Arc::from([
+            compact_shadow_to_spec(s, false),
+        ]))));
+    }
+    #[inline]
+    fn set_mix_blend_mode(&mut self, m: MixBlendMode) {
+        self.push_base(PropValue::MixBlendMode(m));
+    }
+    #[inline]
+    fn push_mask_slot(&mut self, slots: MaskGradientSlots<OwnedStorage>) {
+        self.push_base(PropValue::MaskImage(MaskImageDecl::Slots {
+            slots: Arc::new(slots),
+            resets_prior: false,
+        }));
+    }
+    #[inline]
+    fn set_mask_clip(&mut self, c: MaskClip) {
+        let mut s = MaskGradientSlots::empty();
+        s.clip = Some(c);
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_composite(&mut self, c: MaskComposite) {
+        let mut s = MaskGradientSlots::empty();
+        s.composite = Some(c);
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_mode(&mut self, m: MaskMode) {
+        let mut s = MaskGradientSlots::empty();
+        s.mode = Some(m);
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_origin(&mut self, o: MaskOrigin) {
+        let mut s = MaskGradientSlots::empty();
+        s.origin = Some(o);
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_pos_preset(&mut self, p: BgPositionPreset) {
+        let mut s = MaskGradientSlots::empty();
+        s.position = Some(bg_pos_preset_to_lengths(p));
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_pos_coords(&mut self, x: BgCoord, y: BgCoord) {
+        let mut s = MaskGradientSlots::empty();
+        s.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_repeat(&mut self, r: MaskRepeat) {
+        let mut s = MaskGradientSlots::empty();
+        s.repeat = Some(r);
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_size_preset(&mut self, p: BgSizePreset) {
+        let mut s = MaskGradientSlots::empty();
+        s.size = Some(bg_size_preset_to_bg_size(p));
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
+        let mut s = MaskGradientSlots::empty();
+        s.size = Some(bg_size_dims_to_bg_size(w, h));
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_type(&mut self, t: MaskType) {
+        let mut s = MaskGradientSlots::empty();
+        s.mode = Some(match t {
+            MaskType::Alpha => MaskMode::Alpha,
+            MaskType::Luminance => MaskMode::Luminance,
+        });
+        self.push_mask_slot(s);
+    }
+    #[inline]
+    fn set_mask_none(&mut self) {
+        self.push_base_order(PropValue::MaskImage(MaskImageDecl::None), PropertyOrder::MASK_STOP_AXIS);
+    }
+    #[inline]
+    fn set_mask_linear_angle(&mut self, deg: f32) {
+        let mut s = MaskGradientSlots::empty();
+        s.kind = Some(GradientKind::Linear {
+            direction: LinearDirection::AngleDeg(deg),
+        });
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_radial(&mut self) {
+        let mut s = MaskGradientSlots::empty();
+        s.kind = Some(GradientKind::Radial {
+            shape: RadialShape::Ellipse,
+            size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
+            center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+        });
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_radial_shape(&mut self, shape: RadialShape) {
+        let mut s = MaskGradientSlots::empty();
+        s.radial_shape = Some(shape);
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_radial_extent(&mut self, extent: RadialExtent) {
+        let mut s = MaskGradientSlots::empty();
+        s.radial_extent = Some(extent);
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_radial_at(&mut self, x: BgCoord, y: BgCoord) {
+        let mut s = MaskGradientSlots::empty();
+        s.radial_at = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_conic_angle(&mut self, deg: f32) {
+        let mut s = MaskGradientSlots::empty();
+        s.kind = Some(GradientKind::Conic {
+            from_angle_deg: deg,
+            center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
+        });
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_stop_color(&mut self, mask: u8, is_to: bool, color: IssColor) {
+        let mut s = MaskGradientSlots::empty();
+        let edge_bits = mask & 0x0F;
+        if edge_bits != 0 {
+            for edge in 0..4usize {
+                if (edge_bits & (1 << edge)) != 0 {
+                    let mut es = MaskEdgeStopSpec::empty();
+                    if is_to {
+                        es.to_color = Some(ColorExpr::Solid(color));
+                    } else {
+                        es.from_color = Some(ColorExpr::Solid(color));
+                    }
+                    s.edge_stops[edge] = Some(es);
+                }
+            }
+            self.push_base_order(
+                PropValue::MaskImage(MaskImageDecl::Slots {
+                    slots: Arc::new(s),
+                    resets_prior: false,
+                }),
+                PropertyOrder::MASK_STOP_AXIS,
+            );
+            return;
+        }
+        let stop = GradientStopSpec {
+            color: ColorExpr::Solid(color),
+            position: None,
+            position_end: None,
+            hint: None,
+        };
+        if is_to {
+            s.to = Some(stop);
+        } else {
+            s.from = Some(stop);
+        }
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_stop_pos(&mut self, mask: u8, is_to: bool, is_px: bool, val: f32) {
+        let mut s = MaskGradientSlots::empty();
+        let pos = if is_px {
+            LengthExpr::Px(val)
+        } else {
+            LengthExpr::Percent(val)
+        };
+        let edge_bits = mask & 0x0F;
+        if edge_bits != 0 {
+            for edge in 0..4usize {
+                if (edge_bits & (1 << edge)) != 0 {
+                    let mut es = MaskEdgeStopSpec::empty();
+                    if is_to {
+                        es.to_pos = Some(pos.clone());
+                    } else {
+                        es.from_pos = Some(pos.clone());
+                    }
+                    s.edge_stops[edge] = Some(es);
+                }
+            }
+            self.push_base_order(
+                PropValue::MaskImage(MaskImageDecl::Slots {
+                    slots: Arc::new(s),
+                    resets_prior: false,
+                }),
+                PropertyOrder::MASK_STOP_AXIS,
+            );
+            return;
+        }
+        if is_to {
+            s.to_pos = Some(pos);
+        } else {
+            s.from_pos = Some(pos);
+        }
+        self.push_base_order(
+            PropValue::MaskImage(MaskImageDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            }),
+            PropertyOrder::MASK_STOP_AXIS,
+        );
+    }
+    #[inline]
+    fn set_mask_image_decl(&mut self, decl: MaskImageDecl<OwnedStorage>) {
+        self.push_base(PropValue::MaskImage(decl));
+    }
+
+    // --- Filters & Backdrop Filters ---
+
+    #[inline]
+    fn push_filter_slot(&mut self, slots: FilterSlots<OwnedStorage>, backdrop: bool) {
+        let decl = FilterDecl::Slots {
+            slots: Arc::new(slots),
+            resets_prior: false,
+        };
+        if backdrop {
+            self.push_base(PropValue::BackdropFilter(decl));
+        } else {
+            self.push_base(PropValue::Filter(decl));
+        }
+    }
+    #[inline]
+    fn set_filter_none(&mut self) {
+        self.push_base(PropValue::Filter(FilterDecl::Explicit(
+            FilterChainSpec::Concrete(Arc::from([] as [FilterOp; 0])),
+        )));
+    }
+    #[inline]
+    fn set_filter_blur(&mut self, px: f32) {
+        let mut s = FilterSlots::empty();
+        s.blur = Some(LengthExpr::Px(px));
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_blur_none(&mut self) {
+        self.set_filter_blur(0.0);
+    }
+    #[inline]
+    fn set_filter_brightness(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.brightness = Some(f);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_contrast(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.contrast = Some(f);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_drop_shadow(&mut self, p: DropShadowPreset) {
+        let mut s = FilterSlots::empty();
+        s.drop_shadow_preset = Some(p);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_drop_shadow_color(&mut self, c: ShadowColor) {
+        let mut s = FilterSlots::empty();
+        s.drop_shadow_color = shadow_color_to_expr(c);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_drop_shadow_alpha(&mut self, a: f32) {
+        let mut s = FilterSlots::empty();
+        s.drop_shadow_alpha = Some(a);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_drop_shadow_custom(&mut self, cs: CompactShadow) {
+        let mut s = FilterSlots::empty();
+        s.drop_shadow = Some(DropShadowOp {
+            offset_x: cs.dx(),
+            offset_y: cs.dy(),
+            blur_sigma: cs.blur(),
+            color: cs.color,
+        });
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_grayscale(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.grayscale = Some(f);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_hue_rotate(&mut self, deg: f32) {
+        let mut s = FilterSlots::empty();
+        s.hue_rotate_deg = Some(deg);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_invert(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.invert = Some(f);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_saturate(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.saturate = Some(f);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_filter_sepia(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.sepia = Some(f);
+        self.push_filter_slot(s, false);
+    }
+    #[inline]
+    fn set_backdrop_filter_none(&mut self) {
+        self.push_base(PropValue::BackdropFilter(FilterDecl::Explicit(
+            FilterChainSpec::Concrete(Arc::from([] as [FilterOp; 0])),
+        )));
+    }
+    #[inline]
+    fn set_backdrop_blur(&mut self, px: f32) {
+        let mut s = FilterSlots::empty();
+        s.blur = Some(LengthExpr::Px(px));
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_blur_none(&mut self) {
+        self.set_backdrop_blur(0.0);
+    }
+    #[inline]
+    fn set_backdrop_brightness(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.brightness = Some(f);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_contrast(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.contrast = Some(f);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_grayscale(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.grayscale = Some(f);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_hue_rotate(&mut self, deg: f32) {
+        let mut s = FilterSlots::empty();
+        s.hue_rotate_deg = Some(deg);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_invert(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.invert = Some(f);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_opacity(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.opacity = Some(f);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_saturate(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.saturate = Some(f);
+        self.push_filter_slot(s, true);
+    }
+    #[inline]
+    fn set_backdrop_sepia(&mut self, f: f32) {
+        let mut s = FilterSlots::empty();
+        s.sepia = Some(f);
+        self.push_filter_slot(s, true);
+    }
+
+    // --- Transforms & Compositor Hints ---
+
+    #[inline]
+    fn push_transform_slot(&mut self, slots: TransformSlots<OwnedStorage>) {
+        self.push_base(PropValue::Transform(TransformDecl::Slots {
+            slots: Arc::new(slots),
+            resets_prior: false,
+        }));
+    }
+    #[inline]
+    fn set_clip_path(&mut self, shape: ClipShapeSpec<OwnedStorage>) {
+        self.push_base(PropValue::ClipPath(ClipPathSpec(Arc::new(shape))));
+    }
+    #[inline]
+    fn set_compositor_hint(&mut self, hint: CompositorHint) {
+        self.push_base(PropValue::CompositorHint(hint));
+    }
+
     #[inline]
     fn apply_glass(&mut self, preset: &str) -> bool {
         apply_glass_preset_sink(self, preset)
     }
 }
 
-impl StyleSink for IssStyle {
-    #[inline]
-    fn push_op(&mut self, op: StyleOp) {
-        self.push_op_with_order(op, op.property_order());
-    }
-
-    #[inline]
-    fn push_op_with_order(&mut self, op: StyleOp, po: PropertyOrder) {
-        self.decls
-            .push_op_fluent(VariantKey::BASE, SelectorChain::EMPTY, op, Some(po));
-        let eff_dir = if self.decls.resolved_rtl() {
-            crate::style::IssDirection::Rtl
-        } else {
-            crate::style::IssDirection::Ltr
-        };
-        if self.decls.has_base_important_decls() {
-            crate::style::evaluate_base_from_decls(self, eff_dir);
-            self.recompute_features();
-        } else {
-            self.apply_op_dir(op, eff_dir);
-            self.recompute_features();
-        }
-    }
-
-    #[inline]
-    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
-        self.decls.push_op_fluent(key, SelectorChain::EMPTY, op, None);
-        self.recompute_features();
-    }
-
-    #[inline]
-    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        let payload = crate::style::ThemeVarPayload::from_binding(&binding);
-        self.decls
-            .push_theme_var_fluent(binding.key, binding.chain, payload);
-        self.recompute_features();
-    }
+/// Per-token canonical collector emitting `PropValue<OwnedStorage>` and `TokenRule<OwnedStorage>`.
+struct SpecCollector {
+    props: Vec<(PropValue<OwnedStorage>, DirMask, PropertyOrder)>,
+    sub_variants: Vec<(Predicate<OwnedStorage>, PropValue<OwnedStorage>, DirMask, PropertyOrder)>,
+    tokens: Vec<(TokenRef<OwnedStorage>, TokenExpr<OwnedStorage>)>,
 }
 
-/// Reusable per-token op collector so `parse_classes` derives canonical [`PropertyOrder`]
-/// directly from emitted [`StyleOp`] / [`ThemeVarBinding`] IR (zero string-prefix heuristics).
-struct TokenCollector {
-    ops: Vec<StyleOp>,
-    sub_variants: Vec<(VariantKey, StyleOp)>,
-    theme_bindings: Vec<ThemeVarBinding>,
-}
-
-impl TokenCollector {
+impl SpecCollector {
     #[inline]
     fn new() -> Self {
         Self {
-            ops: Vec::with_capacity(4),
+            props: Vec::with_capacity(4),
             sub_variants: Vec::new(),
-            theme_bindings: Vec::new(),
+            tokens: Vec::new(),
         }
     }
 
     #[inline]
     fn clear(&mut self) {
-        self.ops.clear();
+        self.props.clear();
         self.sub_variants.clear();
-        self.theme_bindings.clear();
+        self.tokens.clear();
     }
 }
 
-impl StyleSink for TokenCollector {
+impl StyleSink for SpecCollector {
     #[inline]
-    fn push_op(&mut self, op: StyleOp) {
-        self.ops.push(op);
+    fn push_prop(&mut self, value: PropValue<OwnedStorage>, dir: DirMask, order: PropertyOrder) {
+        self.props.push((value, dir, order));
     }
 
     #[inline]
-    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
-        self.sub_variants.push((key, op));
+    fn push_variant_prop(
+        &mut self,
+        predicate: Predicate<OwnedStorage>,
+        value: PropValue<OwnedStorage>,
+        dir: DirMask,
+        order: PropertyOrder,
+    ) {
+        self.sub_variants.push((predicate, value, dir, order));
     }
 
     #[inline]
-    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
-        self.theme_bindings.push(binding);
+    fn push_token(&mut self, token: TokenRef<OwnedStorage>, value: TokenExpr<OwnedStorage>) {
+        self.tokens.push((token, value));
     }
 }
 
-/// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`IssStyle`].
-///
-/// Supports both Tailwind v4 trailing `!` (`bg-red-500!`, `md:p-4!`) and Tailwind v3 leading `!`
-/// (`!bg-red-500`, `md:!p-4`) important modifiers, canonical Tailwind v4 [`PropertyOrder`]
-/// shorthand-before-longhand cascade ordering, stacked responsive/dark/interactive/group/peer/
-/// structural/child/relational variants across all 15 Tailwind CSS v4 sections, and bracket-safe
-/// arbitrary values.
-pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
-    parse_classes_inner(input, None)
+/// Parses a whitespace-separated list of Tailwind CSS v4 utility classes directly into a
+/// canonical [`OwnedStyleSpec`].
+pub fn parse_classes_spec(input: &str) -> Result<OwnedStyleSpec, ParseError> {
+    parse_classes_spec_inner(input, None)
 }
 
-/// Parses Tailwind CSS v4 utility classes while recognizing custom `@theme` tokens registered on
-/// `theme` (e.g. `bg-frost-shell`, `text-ink`, `border-hair`, `rounded-window`,
-/// `shadow-window-frost`, `inset-shadow-edge-frost`, `backdrop-blur-frost`, `ease-out-quint`,
-/// `animate-fade-up`, `text-meta`, `tracking-ui`), emitting dynamic [`ThemeVarBinding`]s.
+/// Parses Tailwind CSS v4 utility classes with `@theme` token resolution directly into a
+/// canonical [`OwnedStyleSpec`].
+pub fn parse_classes_spec_with_theme(
+    input: &str,
+    theme: &crate::theme::IssTheme,
+) -> Result<OwnedStyleSpec, ParseError> {
+    parse_classes_spec_inner(input, Some(theme))
+}
+
+/// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`crate::IssStyle`].
+pub fn parse_classes(input: &str) -> Result<crate::style::IssStyle, ParseError> {
+    let spec = parse_classes_spec(input)?;
+    Ok(crate::style::spec_bridge::spec_to_legacy_iss_style(&spec))
+}
+
+/// Parses Tailwind CSS v4 utility classes with custom `@theme` tokens into an [`crate::IssStyle`].
 pub fn parse_classes_with_theme(
     input: &str,
     theme: &crate::theme::IssTheme,
-) -> Result<IssStyle, ParseError> {
-    parse_classes_inner(input, Some(theme))
+) -> Result<crate::style::IssStyle, ParseError> {
+    let spec = parse_classes_spec_with_theme(input, theme)?;
+    Ok(crate::style::spec_bridge::spec_to_legacy_iss_style(&spec))
 }
 
-fn parse_classes_inner(
+fn intersect_dir(outer: DirMask, inner: DirMask) -> Option<DirMask> {
+    match (outer as u8) & (inner as u8) {
+        0b01 => Some(DirMask::Ltr),
+        0b10 => Some(DirMask::Rtl),
+        0b11 => Some(DirMask::Both),
+        _ => None,
+    }
+}
+
+fn combine_predicates(
+    outer: &Predicate<OwnedStorage>,
+    inner: &Predicate<OwnedStorage>,
+) -> Predicate<OwnedStorage> {
+    let mut chain: Vec<SelectorAtom<OwnedStorage>> = outer.chain.iter().cloned().collect();
+    chain.extend(inner.chain.iter().cloned());
+    Predicate {
+        specificity: outer.specificity.saturating_add(inner.specificity),
+        vp_min_q: outer.vp_min_q.max(inner.vp_min_q),
+        vp_max_q: outer.vp_max_q.max(inner.vp_max_q),
+        cq_min_q: outer.cq_min_q.max(inner.cq_min_q),
+        cq_max_q: outer.cq_max_q.max(inner.cq_max_q),
+        media_flags: outer.media_flags | inner.media_flags,
+        state_band: outer.state_band.max(inner.state_band),
+        state_subrank: outer.state_subrank.max(inner.state_subrank),
+        state_mask: outer.state_mask.union(inner.state_mask),
+        chain: Arc::from(chain),
+    }
+}
+
+fn parse_classes_spec_inner(
     input: &str,
     theme: Option<&crate::theme::IssTheme>,
-) -> Result<IssStyle, ParseError> {
-    let mut style = IssStyle::EMPTY;
-    let mut set = crate::style::OwnedDeclSet::default();
-    let mut collector = TokenCollector::new();
+) -> Result<OwnedStyleSpec, ParseError> {
+    let mut raw_rules: Vec<RawTwRule> = Vec::new();
+    let mut raw_tokens: Vec<TokenRule<OwnedStorage>> = Vec::new();
+    let mut markers = SelectorMarkers::empty();
+    let mut collector = SpecCollector::new();
 
     for token in input.split_whitespace() {
-        let (key, chain, util, important) = parse_token_header(token)?;
+        let (predicate, outer_dir, util, tier) = parse_token_header(token)?;
 
-        if key == VariantKey::BASE && chain.is_empty() && !important {
-            let mut probe = SelectorMarkers::EMPTY;
-            if selectors::try_apply_selector_marker(&mut probe, util) {
-                set.markers.merge(&probe);
+        if predicate.is_base() && outer_dir == DirMask::Both && tier == IntraTier::Normal {
+            if selectors::try_apply_selector_marker(&mut markers, util) {
                 continue;
             }
         }
@@ -672,8 +1997,14 @@ fn parse_classes_inner(
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             {
-                collector.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
-                collector.set_text_str(TextStrSlot::ContainerName, name);
+                collector.push_base(PropValue::ContainerType(ContainerType::InlineSize));
+                collector.push_base(PropValue::ContainerName(ContainerNameSpec(Some(Arc::from(
+                    name,
+                )))));
+                if predicate.is_base() {
+                    markers.container_type = ContainerType::InlineSize;
+                    markers.container_name = Some(Arc::from(name));
+                }
             } else {
                 return Err(ParseError::unknown(token));
             }
@@ -688,109 +2019,75 @@ fn parse_classes_inner(
             }
         }
 
-        let shorthand_override = PropertyOrder::shorthand_override_for_token_ops(&collector.ops);
-        let eff_key = if important {
-            key.union(VariantKey::IMPORTANT)
-        } else {
-            key
-        };
-        let chain_idx = set.intern_chain(chain);
+        if predicate.is_base() && util == "@container" {
+            markers.container_type = ContainerType::InlineSize;
+        } else if predicate.is_base() && util == "@container-normal" {
+            markers.container_type = ContainerType::Normal;
+        }
 
-        let is_truncate_bundle = matches!(
-            collector.ops.as_slice(),
-            [
-                StyleOp::OverflowX(Overflow::Hidden),
-                StyleOp::OverflowY(Overflow::Hidden),
-                StyleOp::Truncate,
-            ]
-        );
-        for &op in &collector.ops {
-            let po = if is_truncate_bundle && !matches!(op, StyleOp::Truncate) {
-                PropertyOrder::OVERFLOW_ALL
-            } else {
-                shorthand_override.unwrap_or_else(|| op.property_order())
-            };
-            let src = set.next_source_order;
-            set.next_source_order = src.saturating_add(1);
-            let cascade = crate::style::CascadeKey::from_variant(eff_key, &chain, po, src);
-            set.decls
-                .push(crate::style::Decl::concrete(eff_key, chain_idx, cascade, op));
+        for (value, prop_dir, order) in collector.props.drain(..) {
+            if let Some(dir) = intersect_dir(outer_dir, prop_dir) {
+                let prop = value.prop_id();
+                raw_rules.push(RawTwRule {
+                    predicate: predicate.clone(),
+                    dir,
+                    prop,
+                    tier,
+                    order,
+                    value,
+                });
+            }
         }
-        for &(sub_key, op) in &collector.sub_variants {
-            let combined_key = eff_key.union(sub_key);
-            let src = set.next_source_order;
-            set.next_source_order = src.saturating_add(1);
-            let cascade = crate::style::CascadeKey::from_variant(
-                combined_key,
-                &chain,
-                op.property_order(),
-                src,
-            );
-            set.decls
-                .push(crate::style::Decl::concrete(combined_key, chain_idx, cascade, op));
+        for (sub_pred, value, prop_dir, order) in collector.sub_variants.drain(..) {
+            if let Some(dir) = intersect_dir(outer_dir, prop_dir) {
+                let prop = value.prop_id();
+                raw_rules.push(RawTwRule {
+                    predicate: combine_predicates(&predicate, &sub_pred),
+                    dir,
+                    prop,
+                    tier,
+                    order,
+                    value,
+                });
+            }
         }
-        let theme_shorthand_override =
-            PropertyOrder::shorthand_override_for_theme_bindings(&collector.theme_bindings);
-        for &binding in &collector.theme_bindings {
-            let payload = crate::style::ThemeVarPayload::from_binding(&binding);
-            let theme_idx = set.intern_theme_var(payload);
-            let po = theme_shorthand_override.unwrap_or_else(|| payload.property_order());
-            let src = set.next_source_order;
-            set.next_source_order = src.saturating_add(1);
-            let cascade = crate::style::CascadeKey::from_variant(
-                eff_key,
-                &chain,
-                po,
-                src,
-            );
-            set.decls
-                .push(crate::style::Decl::theme_var(eff_key, chain_idx, theme_idx, cascade));
+        for (tok_ref, tok_expr) in collector.tokens.drain(..) {
+            raw_tokens.push(TokenRule {
+                predicate: predicate.clone(),
+                dir: outer_dir,
+                token: tok_ref,
+                tier,
+                value: tok_expr,
+            });
         }
     }
 
-    set.sort_canonical();
-
-    for d in &set.decls {
-        if d.is_base() && !d.is_theme_var() {
-            style.apply_op_dir(d.op, crate::style::IssDirection::Ltr);
-        }
-    }
-
-    if !set.decls.is_empty() || !set.markers.is_empty() {
-        style.decls = crate::style::DeclStorage::Owned(Box::new(set));
-    }
-
-    style.recompute_features();
-    Ok(style)
-}
-
-pub(super) fn parse_variant_prefix(prefix: &str) -> Option<VariantKey> {
-    match prefix {
-        "sm" => Some(VariantKey::SM),
-        "md" => Some(VariantKey::MD),
-        "lg" => Some(VariantKey::LG),
-        "xl" => Some(VariantKey::XL),
-        "2xl" => Some(VariantKey::XXL),
-        "dark" => Some(VariantKey::DARK),
-        "hover" => Some(VariantKey::HOVER),
-        "active" => Some(VariantKey::ACTIVE),
-        "focus" => Some(VariantKey::FOCUS),
-        "focus-visible" => Some(VariantKey::FOCUS_VISIBLE),
-        "disabled" => Some(VariantKey::DISABLED),
-        _ => None,
-    }
+    Ok(canonicalize_intra_tw(raw_rules, raw_tokens, markers))
 }
 
 pub(super) fn is_known_variant_prefix(prefix: &str) -> bool {
-    parse_variant_prefix(prefix).is_some()
-        || selectors::parse_extended_variant_prefix(prefix).is_some()
+    matches!(
+        prefix,
+        "sm" | "md"
+            | "lg"
+            | "xl"
+            | "2xl"
+            | "dark"
+            | "hover"
+            | "active"
+            | "focus"
+            | "focus-visible"
+            | "disabled"
+    ) || selectors::parse_extended_variant_prefix(prefix).is_some()
 }
 
 fn parse_token_header(
     raw_token: &str,
-) -> Result<(VariantKey, SelectorChain, &str, bool), ParseError> {
-    let mut key = VariantKey::BASE;
-    let mut chain = SelectorChain::EMPTY;
+) -> Result<(Predicate<OwnedStorage>, DirMask, &str, IntraTier), ParseError> {
+    let mut pred = Predicate::base();
+    let mut dir = DirMask::Both;
+    let mut chain: Vec<SelectorAtom<OwnedStorage>> = Vec::new();
+    let mut seen_basic_mask: u16 = 0;
     let mut rest = raw_token;
     let mut variant_budget = ParseBudget::with_fuel(MAX_VARIANT_STEPS);
 
@@ -804,137 +2101,280 @@ fn parse_token_header(
         if next.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
-        if let Some(flag) = parse_variant_prefix(prefix) {
-            // Interactive state variants and `dark:` AFTER `*:` or `**:` target the child/descendant
-            // element (e.g. `*:hover:text-white`, `*:dark:bg-slate-900`), whereas before `*:` they
-            // target the parent (`hover:*:text-white`, `dark:*:bg-slate-900`).
-            if (chain.contains_direct_child() || chain.contains_all_descendants())
-                && ((flag.0 & VariantKey::STATE_MASK) != 0 || flag == VariantKey::DARK)
-            {
-                let st = match prefix {
-                    "hover" => crate::style::SimpleState::Hover,
-                    "active" => crate::style::SimpleState::Active,
-                    "focus" => crate::style::SimpleState::Focus,
-                    "focus-visible" => crate::style::SimpleState::FocusVisible,
-                    "disabled" => crate::style::SimpleState::Disabled,
-                    "dark" => crate::style::SimpleState::Dark,
-                    _ => return Err(ParseError::unknown(raw_token)),
+
+        let after_combinator = chain
+            .iter()
+            .any(|a| matches!(a, SelectorAtom::DirectChild | SelectorAtom::AllDescendants));
+
+        match prefix {
+            "sm" | "md" | "lg" | "xl" | "2xl" => {
+                let (bit, px) = match prefix {
+                    "sm" => (1u16 << 0, Breakpoint::SM_PX),
+                    "md" => (1u16 << 1, Breakpoint::MD_PX),
+                    "lg" => (1u16 << 2, Breakpoint::LG_PX),
+                    "xl" => (1u16 << 3, Breakpoint::XL_PX),
+                    _ => (1u16 << 4, Breakpoint::XXL_PX),
                 };
-                let Some(next_chain) = chain.push(crate::style::SelectorAtom::SelfState(st)) else {
-                    return Err(ParseError::invalid(
-                        raw_token,
-                        "too many stacked extended selector variants (max 4)",
-                    ));
-                };
-                chain = next_chain;
-            } else {
-                if key.contains(flag) {
+                if (seen_basic_mask & bit) != 0 {
                     return Err(ParseError::unknown(raw_token));
                 }
-                key = key.union(flag);
+                seen_basic_mask |= bit;
+                pred = pred.with_vp_min_px(px);
             }
-        } else if let Some(atom) = selectors::parse_extended_variant_prefix(prefix) {
-            let Some(next_chain) = chain.push(atom) else {
-                return Err(ParseError::invalid(
-                    raw_token,
-                    "too many stacked extended selector variants (max 4)",
-                ));
-            };
-            chain = next_chain;
-        } else {
-            return Err(ParseError::unknown(raw_token));
+            "dark" => {
+                if after_combinator {
+                    chain.push(SelectorAtom::SelfState(SimpleState::Dark));
+                    pred.specificity = pred.specificity.saturating_add(1);
+                } else {
+                    if (seen_basic_mask & (1 << 5)) != 0 {
+                        return Err(ParseError::unknown(raw_token));
+                    }
+                    seen_basic_mask |= 1 << 5;
+                    pred = pred.with_dark();
+                }
+            }
+            "hover" | "active" | "focus" | "focus-visible" | "disabled" => {
+                if after_combinator {
+                    let st = match prefix {
+                        "hover" => SimpleState::Hover,
+                        "active" => SimpleState::Active,
+                        "focus" => SimpleState::Focus,
+                        "focus-visible" => SimpleState::FocusVisible,
+                        _ => SimpleState::Disabled,
+                    };
+                    chain.push(SelectorAtom::SelfState(st));
+                    pred.specificity = pred.specificity.saturating_add(1);
+                } else {
+                    let (bit, flag) = match prefix {
+                        "hover" => (1u16 << 6, NodeStateFlags::HOVER),
+                        "active" => (1u16 << 7, NodeStateFlags::ACTIVE),
+                        "focus" => (1u16 << 8, NodeStateFlags::FOCUS),
+                        "focus-visible" => (1u16 << 9, NodeStateFlags::FOCUS_VISIBLE),
+                        _ => (1u16 << 10, NodeStateFlags::DISABLED),
+                    };
+                    if (seen_basic_mask & bit) != 0 {
+                        return Err(ParseError::unknown(raw_token));
+                    }
+                    seen_basic_mask |= bit;
+                    pred = pred.with_state(flag);
+                }
+            }
+            _ => {
+                let Some(ext) = selectors::parse_extended_variant_prefix(prefix) else {
+                    return Err(ParseError::unknown(raw_token));
+                };
+                match ext {
+                    ParsedExtendedVariant::VpMin(px) => {
+                        pred = pred.with_vp_min_px(px);
+                    }
+                    ParsedExtendedVariant::VpMax(px) => {
+                        pred = pred.with_vp_max_px(px);
+                    }
+                    ParsedExtendedVariant::CqMin { px, name } => {
+                        if name.is_none() {
+                            pred = pred.with_cq_min_px(px);
+                        } else {
+                            let px_q = (px.max(0.0) * 2.0).round() as u16;
+                            chain.push(SelectorAtom::ContainerMin { px_q, name });
+                        }
+                    }
+                    ParsedExtendedVariant::CqMax { px, name } => {
+                        if name.is_none() {
+                            pred = pred.with_cq_max_px(px);
+                        } else {
+                            let px_q = u16::MAX.saturating_sub((px.max(0.0) * 2.0).round() as u16);
+                            chain.push(SelectorAtom::ContainerMax { px_q, name });
+                        }
+                    }
+                    ParsedExtendedVariant::Media(m) => match m {
+                        MediaPref::Rtl => dir = DirMask::Rtl,
+                        MediaPref::Ltr => dir = DirMask::Ltr,
+                        MediaPref::MotionReduce => pred.media_flags |= MediaFlags::MOTION_REDUCE,
+                        MediaPref::MotionSafe => pred.media_flags |= MediaFlags::MOTION_SAFE,
+                        MediaPref::ContrastMore => pred.media_flags |= MediaFlags::CONTRAST_MORE,
+                        MediaPref::ContrastLess => pred.media_flags |= MediaFlags::CONTRAST_LESS,
+                        MediaPref::ForcedColors => pred.media_flags |= MediaFlags::FORCED_COLORS,
+                        other => chain.push(SelectorAtom::Media(other)),
+                    },
+                    ParsedExtendedVariant::Atom(atom) => {
+                        let band = match &atom {
+                            SelectorAtom::Pseudo(_)
+                            | SelectorAtom::DirectChild
+                            | SelectorAtom::AllDescendants => 1,
+                            SelectorAtom::SelfState(SimpleState::FocusWithin) => {
+                                pred.state_subrank = pred.state_subrank.max(1);
+                                3
+                            }
+                            _ => 2,
+                        };
+                        pred.state_band = pred.state_band.max(band);
+                        pred.specificity = pred.specificity.saturating_add(1);
+                        chain.push(atom);
+                    }
+                }
+            }
         }
         rest = next;
     }
 
-    // Tailwind v4 trailing `!` (`bg-red-500!`, `md:p-4!`) or v3 leading `!` (`!bg-red-500`, `md:!p-4`).
-    let (important, util) = if let Some(stripped) = rest.strip_suffix('!') {
+    if !chain.is_empty() {
+        pred.chain = Arc::from(chain);
+    }
+
+    let (tier, util) = if let Some(stripped) = rest.strip_suffix('!') {
         if stripped.is_empty() || stripped.starts_with('!') || stripped.ends_with('!') {
             return Err(ParseError::unknown(raw_token));
         }
-        (true, stripped)
+        (IntraTier::Important, stripped)
     } else if let Some(stripped) = rest.strip_prefix('!') {
         if stripped.is_empty() || stripped.starts_with('!') || stripped.ends_with('!') {
             return Err(ParseError::unknown(raw_token));
         }
-        (true, stripped)
+        (IntraTier::Important, stripped)
     } else {
-        (false, rest)
+        (IntraTier::Normal, rest)
     };
 
-    Ok((key, chain, util, important))
+    Ok((pred, dir, util, tier))
 }
 
-/// Applies ISS Desktop Extension glass presets (calibrated for `wgpu` linear-sRGB compositing).
+/// Applies ISS Desktop Extension glass presets directly into canonical `PropValue` declarations.
 pub(crate) fn apply_glass_preset_sink<T: StyleSink + ?Sized>(sink: &mut T, preset: &str) -> bool {
+    let hover = Predicate::base().with_state(NodeStateFlags::HOVER);
+    let focus = Predicate::base().with_state(NodeStateFlags::FOCUS);
+    let disabled = Predicate::base().with_state(NodeStateFlags::DISABLED);
+
     match preset {
         "glass-sheet-dark" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(8, 10, 18, 143)));
+            sink.set_bg(IssColor::rgba(8, 10, 18, 143));
             true
         }
         "glass-sheet-light" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 6)));
+            sink.set_bg(IssColor::rgba(255, 255, 255, 6));
             true
         }
         "glass-sidebar" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(4, 6, 14, 87)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
+            sink.set_bg(IssColor::rgba(4, 6, 14, 87));
+            sink.set_border_radius_corners([Some(16.0); 4]);
             true
         }
         "glass-pane-dark" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(220, 228, 255, 8)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
+            sink.set_bg(IssColor::rgba(220, 228, 255, 8));
+            sink.set_border_radius_corners([Some(16.0); 4]);
             true
         }
         "glass-pane-light" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 29)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
+            sink.set_bg(IssColor::rgba(255, 255, 255, 29));
+            sink.set_border_radius_corners([Some(16.0); 4]);
             true
         }
         "glass-card-dark" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(220, 228, 255, 10)));
-            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
-            sink.push_op(StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 26)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 12.0 });
+            sink.set_bg(IssColor::rgba(220, 228, 255, 10));
+            sink.set_border_widths(Some(1.0), Some(1.0), Some(1.0), Some(1.0));
+            sink.set_border_color(IssColor::rgba(255, 255, 255, 26));
+            sink.set_border_radius_corners([Some(12.0); 4]);
             true
         }
         "glass-card-light" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 36)));
-            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
-            sink.push_op(StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 23)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 12.0 });
+            sink.set_bg(IssColor::rgba(255, 255, 255, 36));
+            sink.set_border_widths(Some(1.0), Some(1.0), Some(1.0), Some(1.0));
+            sink.set_border_color(IssColor::rgba(20, 20, 26, 23));
+            sink.set_border_radius_corners([Some(12.0); 4]);
             true
         }
         "glass-input-dark" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(6, 8, 14, 87)));
-            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
-            sink.push_op(StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 36)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 10.0 });
-            sink.push_op(StyleOp::TextColor(IssColor::rgba(245, 245, 248, 255)));
-            sink.push_variant_op(VariantKey::HOVER, StyleOp::Bg(IssColor::rgba(6, 8, 14, 107)));
-            sink.push_variant_op(VariantKey::HOVER, StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 56)));
-            sink.push_variant_op(VariantKey::FOCUS, StyleOp::Bg(IssColor::rgba(6, 8, 14, 122)));
-            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderWidth { mask: 0b1111, px: 1.25 });
-            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderColor(IssColor::rgba(245, 224, 39, 166)));
-            sink.push_variant_op(VariantKey::DISABLED, StyleOp::Bg(IssColor::rgba(6, 8, 14, 56)));
-            sink.push_variant_op(VariantKey::DISABLED, StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 20)));
+            sink.set_bg(IssColor::rgba(6, 8, 14, 87));
+            sink.set_border_widths(Some(1.0), Some(1.0), Some(1.0), Some(1.0));
+            sink.set_border_color(IssColor::rgba(255, 255, 255, 36));
+            sink.set_border_radius_corners([Some(10.0); 4]);
+            sink.set_text_color(IssColor::rgba(245, 245, 248, 255));
+            push_variant_bg_and_border(
+                sink,
+                &hover,
+                IssColor::rgba(6, 8, 14, 107),
+                IssColor::rgba(255, 255, 255, 56),
+                None,
+            );
+            push_variant_bg_and_border(
+                sink,
+                &focus,
+                IssColor::rgba(6, 8, 14, 122),
+                IssColor::rgba(245, 224, 39, 166),
+                Some(1.25),
+            );
+            push_variant_bg_and_border(
+                sink,
+                &disabled,
+                IssColor::rgba(6, 8, 14, 56),
+                IssColor::rgba(255, 255, 255, 20),
+                None,
+            );
             true
         }
         "glass-input-light" => {
-            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 46)));
-            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
-            sink.push_op(StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 31)));
-            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 10.0 });
-            sink.push_op(StyleOp::TextColor(IssColor::rgba(20, 20, 26, 255)));
-            sink.push_variant_op(VariantKey::HOVER, StyleOp::Bg(IssColor::rgba(255, 255, 255, 71)));
-            sink.push_variant_op(VariantKey::HOVER, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 46)));
-            sink.push_variant_op(VariantKey::FOCUS, StyleOp::Bg(IssColor::rgba(255, 255, 255, 92)));
-            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 66)));
-            sink.push_variant_op(VariantKey::DISABLED, StyleOp::Bg(IssColor::rgba(255, 255, 255, 31)));
-            sink.push_variant_op(VariantKey::DISABLED, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 20)));
+            sink.set_bg(IssColor::rgba(255, 255, 255, 46));
+            sink.set_border_widths(Some(1.0), Some(1.0), Some(1.0), Some(1.0));
+            sink.set_border_color(IssColor::rgba(20, 20, 26, 31));
+            sink.set_border_radius_corners([Some(10.0); 4]);
+            sink.set_text_color(IssColor::rgba(20, 20, 26, 255));
+            push_variant_bg_and_border(
+                sink,
+                &hover,
+                IssColor::rgba(255, 255, 255, 71),
+                IssColor::rgba(20, 20, 26, 46),
+                None,
+            );
+            push_variant_bg_and_border(
+                sink,
+                &focus,
+                IssColor::rgba(255, 255, 255, 92),
+                IssColor::rgba(20, 20, 26, 66),
+                None,
+            );
+            push_variant_bg_and_border(
+                sink,
+                &disabled,
+                IssColor::rgba(255, 255, 255, 31),
+                IssColor::rgba(20, 20, 26, 20),
+                None,
+            );
             true
         }
         _ => false,
+    }
+}
+
+fn push_variant_bg_and_border<T: StyleSink + ?Sized>(
+    sink: &mut T,
+    pred: &Predicate<OwnedStorage>,
+    bg: IssColor,
+    border_col: IssColor,
+    border_w: Option<f32>,
+) {
+    sink.push_variant_prop(
+        pred.clone(),
+        PropValue::BackgroundColor(ColorExpr::Solid(bg)),
+        DirMask::Both,
+        PropertyOrder::BG_COLOR,
+    );
+    let bc = ColorExpr::Solid(border_col);
+    for pv in [
+        PropValue::BorderTopColor(bc.clone()),
+        PropValue::BorderRightColor(bc.clone()),
+        PropValue::BorderBottomColor(bc.clone()),
+        PropValue::BorderLeftColor(bc),
+    ] {
+        sink.push_variant_prop(pred.clone(), pv, DirMask::Both, PropertyOrder::BORDER_COLOR_ALL);
+    }
+    if let Some(w) = border_w {
+        for pv in [
+            PropValue::BorderTopWidth(LengthExpr::Px(w)),
+            PropValue::BorderRightWidth(LengthExpr::Px(w)),
+            PropValue::BorderBottomWidth(LengthExpr::Px(w)),
+            PropValue::BorderLeftWidth(LengthExpr::Px(w)),
+        ] {
+            sink.push_variant_prop(pred.clone(), pv, DirMask::Both, PropertyOrder::BORDER_WIDTH_ALL);
+        }
     }
 }
 
@@ -980,11 +2420,13 @@ fn apply_base_token<T: StyleSink>(
         None => (false, token),
     };
 
-    if visual::try_apply_signed_effects_and_bg_prefix(style, token, pos_tok, neg_offset, raw_token)? {
+    if visual::try_apply_signed_effects_and_bg_prefix(style, token, pos_tok, neg_offset, raw_token)?
+    {
         return Ok(());
     }
 
-    if layout::try_apply_spacing_sizing_offset_prefix(style, token, pos_tok, neg_offset, raw_token)? {
+    if layout::try_apply_spacing_sizing_offset_prefix(style, token, pos_tok, neg_offset, raw_token)?
+    {
         return Ok(());
     }
 

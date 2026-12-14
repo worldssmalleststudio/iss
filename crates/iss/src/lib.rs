@@ -402,14 +402,14 @@ pub trait IntoIss<'a> {
 impl<'a> IntoIss<'a> for TwStyle {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
-        StyleRef::Static(self.0)
+        self.as_style_ref()
     }
 }
 
 impl<'a> IntoIss<'a> for &TwStyle {
     #[inline]
     fn into_iss(self) -> StyleRef<'a> {
-        StyleRef::Static(self.0)
+        self.as_style_ref()
     }
 }
 

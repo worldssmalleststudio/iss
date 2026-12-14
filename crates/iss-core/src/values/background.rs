@@ -275,10 +275,16 @@ impl ViaSlot<OwnedStorage> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BgGradientSlots<S: Storage> {
     pub kind: Option<GradientKind<S>>,
+    pub radial_shape: Option<RadialShape>,
+    pub radial_extent: Option<RadialExtent>,
     pub interp: Option<GradientInterp>,
+    pub grad_at: Option<(LengthExpr<S>, LengthExpr<S>)>,
     pub from: Option<GradientStopSpec<S>>,
+    pub from_pos: Option<LengthExpr<S>>,
     pub via: ViaSlot<S>,
+    pub via_pos: Option<LengthExpr<S>>,
     pub to: Option<GradientStopSpec<S>>,
+    pub to_pos: Option<LengthExpr<S>>,
     pub size: Option<BgSize>,
     pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
     pub repeat: Option<BgRepeat>,
@@ -294,10 +300,16 @@ impl<S: Storage> BgGradientSlots<S> {
     pub const fn empty() -> Self {
         Self {
             kind: None,
+            radial_shape: None,
+            radial_extent: None,
             interp: None,
+            grad_at: None,
             from: None,
+            from_pos: None,
             via: ViaSlot::Unset,
+            via_pos: None,
             to: None,
+            to_pos: None,
             size: None,
             position: None,
             repeat: None,
@@ -311,10 +323,19 @@ impl<S: Storage> BgGradientSlots<S> {
     pub fn to_owned_slots(&self) -> BgGradientSlots<OwnedStorage> {
         BgGradientSlots {
             kind: self.kind.as_ref().map(GradientKind::to_owned_spec),
+            radial_shape: self.radial_shape,
+            radial_extent: self.radial_extent,
             interp: self.interp,
+            grad_at: self
+                .grad_at
+                .as_ref()
+                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
             from: self.from.as_ref().map(GradientStopSpec::to_owned_spec),
+            from_pos: self.from_pos.as_ref().map(LengthExpr::to_owned_expr),
             via: self.via.to_owned_slot(),
+            via_pos: self.via_pos.as_ref().map(LengthExpr::to_owned_expr),
             to: self.to.as_ref().map(GradientStopSpec::to_owned_spec),
+            to_pos: self.to_pos.as_ref().map(LengthExpr::to_owned_expr),
             size: self.size,
             position: self
                 .position
@@ -334,10 +355,16 @@ impl BgGradientSlots<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
         Self {
             kind: other.kind.clone().or_else(|| self.kind.clone()),
+            radial_shape: other.radial_shape.or(self.radial_shape),
+            radial_extent: other.radial_extent.or(self.radial_extent),
             interp: other.interp.or(self.interp),
+            grad_at: other.grad_at.clone().or_else(|| self.grad_at.clone()),
             from: other.from.clone().or_else(|| self.from.clone()),
+            from_pos: other.from_pos.clone().or_else(|| self.from_pos.clone()),
             via: self.via.overlay(&other.via),
+            via_pos: other.via_pos.clone().or_else(|| self.via_pos.clone()),
             to: other.to.clone().or_else(|| self.to.clone()),
+            to_pos: other.to_pos.clone().or_else(|| self.to_pos.clone()),
             size: other.size.or(self.size),
             position: other.position.clone().or_else(|| self.position.clone()),
             repeat: other.repeat.or(self.repeat),
@@ -412,12 +439,61 @@ impl<S: Storage> MaskLayerSpec<S> {
     }
 }
 
+/// Single edge-mask stop configuration for Tailwind v4.1 `mask-{t,r,b,l}-{from,to}-*`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskEdgeStopSpec<S: Storage> {
+    pub from_color: Option<ColorExpr<S>>,
+    pub from_pos: Option<LengthExpr<S>>,
+    pub to_color: Option<ColorExpr<S>>,
+    pub to_pos: Option<LengthExpr<S>>,
+}
+
+impl Copy for MaskEdgeStopSpec<StaticStorage> {}
+
+impl<S: Storage> MaskEdgeStopSpec<S> {
+    pub const fn empty() -> Self {
+        Self {
+            from_color: None,
+            from_pos: None,
+            to_color: None,
+            to_pos: None,
+        }
+    }
+
+    pub fn to_owned_spec(&self) -> MaskEdgeStopSpec<OwnedStorage> {
+        MaskEdgeStopSpec {
+            from_color: self.from_color.as_ref().map(ColorExpr::to_owned_expr),
+            from_pos: self.from_pos.as_ref().map(LengthExpr::to_owned_expr),
+            to_color: self.to_color.as_ref().map(ColorExpr::to_owned_expr),
+            to_pos: self.to_pos.as_ref().map(LengthExpr::to_owned_expr),
+        }
+    }
+}
+
+impl MaskEdgeStopSpec<OwnedStorage> {
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
+            from_color: other.from_color.clone().or_else(|| self.from_color.clone()),
+            from_pos: other.from_pos.clone().or_else(|| self.from_pos.clone()),
+            to_color: other.to_color.clone().or_else(|| self.to_color.clone()),
+            to_pos: other.to_pos.clone().or_else(|| self.to_pos.clone()),
+        }
+    }
+}
+
 /// Composable Tailwind v4 mask utility slots (`mask-linear-*`, `mask-t-from-*`, `mask-alpha`, etc.).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaskGradientSlots<S: Storage> {
     pub kind: Option<GradientKind<S>>,
+    pub radial_shape: Option<RadialShape>,
+    pub radial_extent: Option<RadialExtent>,
+    pub radial_at: Option<(LengthExpr<S>, LengthExpr<S>)>,
     pub from: Option<GradientStopSpec<S>>,
+    pub from_pos: Option<LengthExpr<S>>,
     pub to: Option<GradientStopSpec<S>>,
+    pub to_pos: Option<LengthExpr<S>>,
+    /// Per-edge masks `[top, right, bottom, left]` for Tailwind v4.1 `mask-{t,r,b,l,x,y}-*`.
+    pub edge_stops: [Option<MaskEdgeStopSpec<S>>; 4],
     pub mode: Option<MaskMode>,
     pub composite: Option<MaskComposite>,
     pub size: Option<BgSize>,
@@ -433,8 +509,14 @@ impl<S: Storage> MaskGradientSlots<S> {
     pub const fn empty() -> Self {
         Self {
             kind: None,
+            radial_shape: None,
+            radial_extent: None,
+            radial_at: None,
             from: None,
+            from_pos: None,
             to: None,
+            to_pos: None,
+            edge_stops: [None, None, None, None],
             mode: None,
             composite: None,
             size: None,
@@ -448,8 +530,22 @@ impl<S: Storage> MaskGradientSlots<S> {
     pub fn to_owned_slots(&self) -> MaskGradientSlots<OwnedStorage> {
         MaskGradientSlots {
             kind: self.kind.as_ref().map(GradientKind::to_owned_spec),
+            radial_shape: self.radial_shape,
+            radial_extent: self.radial_extent,
+            radial_at: self
+                .radial_at
+                .as_ref()
+                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
             from: self.from.as_ref().map(GradientStopSpec::to_owned_spec),
+            from_pos: self.from_pos.as_ref().map(LengthExpr::to_owned_expr),
             to: self.to.as_ref().map(GradientStopSpec::to_owned_spec),
+            to_pos: self.to_pos.as_ref().map(LengthExpr::to_owned_expr),
+            edge_stops: [
+                self.edge_stops[0].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
+                self.edge_stops[1].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
+                self.edge_stops[2].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
+                self.edge_stops[3].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
+            ],
             mode: self.mode,
             composite: self.composite,
             size: self.size,
@@ -466,10 +562,28 @@ impl<S: Storage> MaskGradientSlots<S> {
 
 impl MaskGradientSlots<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
+        let merge_edge = |a: &Option<MaskEdgeStopSpec<OwnedStorage>>,
+                          b: &Option<MaskEdgeStopSpec<OwnedStorage>>| match (a, b) {
+            (Some(x), Some(y)) => Some(x.overlay(y)),
+            (None, Some(y)) => Some(y.clone()),
+            (Some(x), None) => Some(x.clone()),
+            (None, None) => None,
+        };
         Self {
             kind: other.kind.clone().or_else(|| self.kind.clone()),
+            radial_shape: other.radial_shape.or(self.radial_shape),
+            radial_extent: other.radial_extent.or(self.radial_extent),
+            radial_at: other.radial_at.clone().or_else(|| self.radial_at.clone()),
             from: other.from.clone().or_else(|| self.from.clone()),
+            from_pos: other.from_pos.clone().or_else(|| self.from_pos.clone()),
             to: other.to.clone().or_else(|| self.to.clone()),
+            to_pos: other.to_pos.clone().or_else(|| self.to_pos.clone()),
+            edge_stops: [
+                merge_edge(&self.edge_stops[0], &other.edge_stops[0]),
+                merge_edge(&self.edge_stops[1], &other.edge_stops[1]),
+                merge_edge(&self.edge_stops[2], &other.edge_stops[2]),
+                merge_edge(&self.edge_stops[3], &other.edge_stops[3]),
+            ],
             mode: other.mode.or(self.mode),
             composite: other.composite.or(self.composite),
             size: other.size.or(self.size),

@@ -66,20 +66,6 @@ impl<'a> StyleRef<'a> {
     }
 }
 
-impl TwStyle {
-    /// Returns `true` when this compile-time style carries unresolved theme-variable tokens.
-    #[inline]
-    pub const fn has_theme_tokens(self) -> bool {
-        self.0.features.contains(FeatureFlags::HAS_THEME_TOKENS)
-    }
-
-    /// Resolves theme-variable bindings against `theme`.
-    #[inline]
-    pub fn resolve_theme(self, theme: &IssTheme) -> IssStyle {
-        StyleRef::Static(self.0).resolve_theme(theme)
-    }
-}
-
 impl IssStyle {
     /// Compatibility accessor returning all out-of-line theme-variable bindings attached to this style.
     #[inline]

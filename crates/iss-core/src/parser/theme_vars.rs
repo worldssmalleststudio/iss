@@ -1,16 +1,38 @@
-//! Tailwind CSS v4 theme-variable reference parser:
+//! Tailwind CSS v4 theme-variable reference parser emitting typed [`PropValue<OwnedStorage>`]
+//! with lossless [`TokenRef<OwnedStorage>`] and flat RPN [`LengthExpr::Calc`] (zero `InlineStr`,
+//! zero `ThemeVarBinding`, zero 3-pass string round-trip).
+//!
+//! Supports:
 //! - Shorthand `(--var)` and `(--var)/<alpha>`
 //! - Typed shorthand `(length:--var)`, `(color:--var)/<alpha>`, `(family-name:--var)`, `(shadow:--var)`
-//! - Arbitrary `[var(--var)]`, `[var(--var)]/<alpha>`, `[var(--var, fallback)]`, `[var(--var, fallback)]/<alpha>`
-//! - Typed arbitrary `[length:var(--var, 1px)]`, `[color:var(--var, #fff)]`, `[family-name:var(--var)]`
+//! - Arbitrary `[var(--var)]`, `[var(--var)]/<alpha>`, `[var(--var, fallback)]`
+//! - Math expressions `[calc(100%-var(--side-w))]`, `[clamp(24px,3.4vw,56px)]`, `[min(...)]`, `[max(...)]`
+//! - Standalone viewport lengths `[22vh]`, `[10vw]`, `[100dvh]`
+//! - Dynamic grid templates `grid-cols-[var(--side-w)_minmax(0,1fr)]`
+//! - Named `@theme` utilities (`bg-frost-shell`, `rounded-window`, `backdrop-blur-frost`, etc.)
 
-use crate::color::parse_alpha_modifier_value;
-use crate::style::{InlineStr, OptF32, ThemeVarBinding, ThemeVarTarget};
+use std::sync::Arc;
+
+use crate::color::{parse_alpha_modifier_value, parse_color_token};
+use crate::schema::PropValue;
+use crate::storage::OwnedStorage;
+use crate::style::spec::DirMask;
+use crate::style::PropertyOrder;
 use crate::theme::{
-    parse_theme_color_str, parse_theme_length_px_strict, split_balanced_var_expr,
+    parse_theme_color_str, parse_theme_length_px_strict, split_balanced_var_expr, ThemeValue,
 };
+use crate::token::TokenRef;
+use crate::values::{
+    AlphaMod, BgGradientSlots, BoxShadowDecl, BoxShadowSlots, CalcOp, ColorExpr, ColorOrAuto,
+    FilterDecl, FilterSlots, GradientStopSpec, GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec,
+    LengthExpr, LetterSpacingExpr, LineHeightExpr, OffsetExpr, RingDecl, ScrollbarColorsSpec,
+    SizeExpr, SvgPaintSpec, TransformSlots, ViaSlot,
+};
+use super::helpers::parse_signed_css_px;
+use super::layout::split_top_level_tracks;
+use super::spec_ast::*;
 use super::typography::decode_tailwind_arbitrary_str;
-use super::visual::split_top_level_slash;
+use super::visual::{parse_css_color_value, split_top_level_slash};
 use super::{ParseError, StyleSink};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +45,72 @@ enum VarTypeHint {
     Image,
 }
 
-struct ParsedVarRef {
-    var_name: InlineStr<40>,
-    fallback: InlineStr<52>,
-    alpha: OptF32,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VarTarget {
+    Bg,
+    BgImage,
+    BgFromColor,
+    BgViaColor,
+    BgToColor,
+    TextColor,
+    BorderColor,
+    BorderSideColor,
+    BorderSideColorLogical,
+    BorderWidth,
+    BorderWidthLogical,
+    BorderRadius,
+    BorderRadiusLogical,
+    RingColor,
+    InsetRingColor,
+    OutlineColor,
+    DivideColor,
+    DecorationColor,
+    ShadowColor,
+    InsetShadowColor,
+    TextShadowColor,
+    DropShadowColor,
+    BoxShadow,
+    InsetBoxShadow,
+    AccentColor,
+    CaretColor,
+    ScrollbarThumb,
+    ScrollbarTrack,
+    SvgFill,
+    SvgStroke,
+    Pad,
+    PadLogical,
+    Margin,
+    MarginLogical,
+    Gap,
+    Width,
+    Height,
+    MinWidth,
+    MaxWidth,
+    MinHeight,
+    MaxHeight,
+    PosOffset,
+    PosLogical,
+    Translate,
+    FontSize,
+    LineHeight,
+    LetterSpacing,
+    FontFamily,
+    TransitionTiming,
+    Animation,
+    FilterBlur,
+    BackdropBlur,
+    FilterSaturate,
+    BackdropSaturate,
+    TransformOrigin,
+    GridColsTemplate,
+    GridRowsTemplate,
+}
+
+struct ParsedVar {
+    var_name: Option<String>,
+    raw_expr: String,
+    fallback: String,
+    alpha: Option<f32>,
     hint: VarTypeHint,
 }
 
@@ -35,7 +119,6 @@ fn is_valid_css_var_name(name: &str) -> bool {
         return false;
     };
     !rest.is_empty()
-        && name.len() <= 40
         && rest
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -60,48 +143,43 @@ fn split_type_hint(s: &str) -> (VarTypeHint, &str) {
     }
 }
 
-/// Parses a Tailwind v4 variable value RHS:
-/// `(--var)`, `(--var)/25`, `(length:--var)`, `[var(--var)]`, `[var(--var, fallback)]/50`,
-/// `[length:var(--var,1px)]`.
-fn parse_var_ref(rest: &str, allow_alpha: bool) -> Option<ParsedVarRef> {
+fn parse_var_ref(rest: &str, allow_alpha: bool) -> Option<ParsedVar> {
     let (lhs, alpha) = match split_top_level_slash(rest) {
         Some((l, r)) => {
             if !allow_alpha {
                 return None;
             }
             let a = parse_alpha_modifier_value(r)?;
-            (l, OptF32::some(a))
+            (l, Some(a))
         }
-        None => (rest, OptF32::NONE),
+        None => (rest, None),
     };
 
-    // Form 1: Tailwind v4 shorthand `(--var)` or `(hint:--var)`
     if let Some(inner) = lhs.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
         let (hint, name) = split_type_hint(inner);
         if !is_valid_css_var_name(name) {
             return None;
         }
-        return Some(ParsedVarRef {
-            var_name: InlineStr::<40>::from_str(name),
-            fallback: InlineStr::<52>::EMPTY,
+        return Some(ParsedVar {
+            var_name: Some(name.to_owned()),
+            raw_expr: format!("var({name})"),
+            fallback: String::new(),
             alpha,
             hint,
         });
     }
 
-    // Form 2: Arbitrary `[var(--var)]` or `[var(--var, fallback)]` or `[var(--a, var(--b, fallback))]`
-    // (including Tailwind underscore-as-space syntax inside brackets, e.g. `[var(--a,_var(--b,_#22c55e))]`).
     if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let decoded = decode_tailwind_arbitrary_str(inner);
         let (hint, expr) = split_type_hint(&decoded);
         let (raw_name, raw_fb_opt) = split_balanced_var_expr(expr)?;
-        let raw_fb = raw_fb_opt.unwrap_or("");
-        if !is_valid_css_var_name(raw_name) || raw_fb.len() > 52 {
+        if !is_valid_css_var_name(raw_name) {
             return None;
         }
-        return Some(ParsedVarRef {
-            var_name: InlineStr::<40>::from_str(raw_name),
-            fallback: InlineStr::<52>::from_str(raw_fb),
+        return Some(ParsedVar {
+            var_name: Some(raw_name.to_owned()),
+            raw_expr: expr.to_owned(),
+            fallback: raw_fb_opt.unwrap_or("").trim().to_owned(),
             alpha,
             hint,
         });
@@ -133,14 +211,16 @@ fn is_math_fn_expr(expr: &str) -> bool {
         return false;
     }
     let prefixes = ["calc(", "clamp(", "min(", "max("];
-    prefixes.iter().any(|p| {
-        lower.len() >= p.len() && lower[..p.len()].eq_ignore_ascii_case(p)
-    })
+    prefixes
+        .iter()
+        .any(|p| lower.len() >= p.len() && lower[..p.len()].eq_ignore_ascii_case(p))
 }
 
 fn is_viewport_length_literal(expr: &str) -> bool {
     let s = expr.trim();
-    for suffix in ["dvw", "dvh", "svw", "svh", "lvw", "lvh", "vmin", "vmax", "vw", "vh"] {
+    for suffix in [
+        "dvw", "dvh", "svw", "svh", "lvw", "lvh", "vmin", "vmax", "vw", "vh",
+    ] {
         if let Some(num) = s.strip_suffix(suffix) {
             if let Ok(v) = num.trim().parse::<f32>() {
                 return v.is_finite();
@@ -150,75 +230,42 @@ fn is_viewport_length_literal(expr: &str) -> bool {
     false
 }
 
-/// Parses either a direct variable reference (`(--var)`, `[var(--var, fb)]`), a deferred
-/// runtime math expression containing `var(--*)` (`[calc(720px+2*var(--pad))]`, `[clamp(...)]`),
-/// or a viewport-dependent CSS math/length expression (`[min(560px,calc(100%-32px))]`,
-/// `[calc(100vh-64px)]`, `[22vh]`).
-fn parse_var_ref_or_calc(rest: &str, allow_alpha: bool, allow_calc: bool) -> Option<ParsedVarRef> {
+fn parse_var_ref_or_calc(rest: &str, allow_alpha: bool, allow_calc: bool) -> Option<ParsedVar> {
     if let Some(v) = parse_var_ref(rest, allow_alpha) {
         return Some(v);
     }
     if !allow_calc {
         return None;
     }
-    let inner = rest.strip_prefix('[')?.strip_suffix(']')?;
+    let inner = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))?;
     let decoded = decode_tailwind_arbitrary_str(inner);
     let (hint, expr) = split_type_hint(&decoded);
-    let expr = expr.trim();
-    if expr.len() > 52 {
+    let trimmed = expr.trim();
+    if !is_math_fn_expr(trimmed) && !is_viewport_length_literal(trimmed) {
         return None;
     }
-    let is_var_math = expr.contains("var(--") && is_math_fn_expr(expr);
-    let is_static_vp_math = !expr.contains("var(--")
-        && (is_math_fn_expr(expr) || is_viewport_length_literal(expr))
-        && crate::theme::eval_theme_calc_expr(expr, &[], Some(1280.0), Some(800.0)).is_some();
-    if !is_var_math && !is_static_vp_math {
-        return None;
-    }
-    Some(ParsedVarRef {
-        var_name: InlineStr::<40>::from_str(crate::style::ThemeVarPayload::CALC_VAR_SENTINEL),
-        fallback: InlineStr::<52>::from_str(expr),
-        alpha: OptF32::NONE,
+    Some(ParsedVar {
+        var_name: None,
+        raw_expr: trimmed.to_owned(),
+        fallback: String::new(),
+        alpha: None,
         hint,
     })
 }
 
-fn is_inset_box_shadow_var(v: &ParsedVarRef) -> bool {
-    match v.hint {
-        VarTypeHint::Shadow => true,
-        VarTypeHint::Color => false,
-        _ => {
-            if v.alpha.is_some() {
-                return false;
-            }
-            let fb = terminal_fallback(v.fallback.as_str());
-            if !fb.is_empty() {
-                if parse_theme_color_str(fb).is_some() {
-                    return false;
-                }
-                if crate::theme::parse_theme_shadow_str(fb).is_some() {
-                    return true;
-                }
-            }
-            let name = v.var_name.as_str();
-            (name.starts_with("--inset-shadow-") || name.starts_with("--shadow-"))
-                && !name.contains("color")
-        }
-    }
-}
-/// Unwraps nested `var(--b, var(--c, leaf))` fallbacks to inspect the terminal literal fallback.
-fn terminal_fallback(mut fb: &str) -> &str {
+fn terminal_fallback(mut s: &str) -> &str {
     for _ in 0..8 {
-        if let Some((_, Some(inner_fb))) = split_balanced_var_expr(fb) {
-            fb = inner_fb;
+        let t = s.trim();
+        if let Some((_, Some(next_fb))) = split_balanced_var_expr(t) {
+            s = next_fb;
         } else {
-            break;
+            return t;
         }
     }
-    fb
+    s.trim()
 }
 
-fn is_border_width_var(v: &ParsedVarRef) -> bool {
+fn is_border_width_var(v: &ParsedVar) -> bool {
     match v.hint {
         VarTypeHint::Length => true,
         VarTypeHint::Color => false,
@@ -226,7 +273,7 @@ fn is_border_width_var(v: &ParsedVarRef) -> bool {
             if v.alpha.is_some() {
                 return false;
             }
-            let fb = terminal_fallback(v.fallback.as_str());
+            let fb = terminal_fallback(&v.fallback);
             if !fb.is_empty() {
                 if parse_theme_length_px_strict(fb).is_some() {
                     return true;
@@ -235,16 +282,13 @@ fn is_border_width_var(v: &ParsedVarRef) -> bool {
                     return false;
                 }
             }
-            let name = v.var_name.as_str();
-            !name.starts_with("--color-")
-                && (name.contains("width")
-                    || name.contains("border-w")
-                    || name.starts_with("--spacing"))
+            let name = v.var_name.as_deref().unwrap_or("");
+            name.contains("width") || name.contains("thickness")
         }
     }
 }
 
-fn is_box_shadow_var(v: &ParsedVarRef) -> bool {
+fn is_box_shadow_var(v: &ParsedVar) -> bool {
     match v.hint {
         VarTypeHint::Shadow => true,
         VarTypeHint::Color => false,
@@ -252,19 +296,719 @@ fn is_box_shadow_var(v: &ParsedVarRef) -> bool {
             if v.alpha.is_some() {
                 return false;
             }
-            let fb = terminal_fallback(v.fallback.as_str());
+            let fb = terminal_fallback(&v.fallback);
             if !fb.is_empty() && parse_theme_color_str(fb).is_some() {
                 return false;
             }
-            let name = v.var_name.as_str();
+            let name = v.var_name.as_deref().unwrap_or("");
             name.starts_with("--shadow-") && !name.contains("color")
         }
     }
 }
 
-/// Attempts to parse a Tailwind CSS v4 utility token referencing a CSS variable (`(--*)` or `[var(--*)]`).
-/// Returns `Ok(true)` when handled, `Ok(false)` if the token does not use theme-variable syntax
-/// (so normal static parsing continues), or `Err(ParseError)` for malformed variable tokens.
+fn is_inset_box_shadow_var(v: &ParsedVar) -> bool {
+    match v.hint {
+        VarTypeHint::Shadow => true,
+        VarTypeHint::Color => false,
+        _ => {
+            if v.alpha.is_some() {
+                return false;
+            }
+            let fb = terminal_fallback(&v.fallback);
+            if !fb.is_empty() && parse_theme_color_str(fb).is_some() {
+                return false;
+            }
+            let name = v.var_name.as_deref().unwrap_or("");
+            (name.starts_with("--inset-shadow-") || name.starts_with("--shadow-"))
+                && !name.contains("color")
+        }
+    }
+}
+
+fn parsed_var_to_color_expr(v: &ParsedVar) -> ColorExpr<OwnedStorage> {
+    let alpha = v.alpha.map(AlphaMod::Fixed);
+    let fb_str = terminal_fallback(&v.fallback);
+    let fallback = if fb_str.is_empty() {
+        None
+    } else {
+        parse_theme_color_str(fb_str)
+            .or_else(|| parse_css_color_value(fb_str))
+            .or_else(|| parse_color_token(fb_str))
+    };
+    if let Some(ref name) = v.var_name {
+        ColorExpr::Token {
+            token: TokenRef::from_owned_name(name),
+            alpha,
+            fallback,
+        }
+    } else if let Some(c) = fallback {
+        ColorExpr::Solid(match v.alpha {
+            Some(a) => c.with_opacity(a),
+            None => c,
+        })
+    } else {
+        ColorExpr::CurrentColor { alpha }
+    }
+}
+
+fn negate_length_expr(expr: LengthExpr<OwnedStorage>) -> LengthExpr<OwnedStorage> {
+    match expr {
+        LengthExpr::Px(v) => LengthExpr::Px(-v),
+        LengthExpr::Rem(v) => LengthExpr::Rem(-v),
+        LengthExpr::Em(v) => LengthExpr::Em(-v),
+        LengthExpr::Lh(v) => LengthExpr::Lh(-v),
+        LengthExpr::Percent(v) => LengthExpr::Percent(-v),
+        LengthExpr::Viewport(u, v) => LengthExpr::Viewport(u, -v),
+        LengthExpr::Container(u, v) => LengthExpr::Container(u, -v),
+        LengthExpr::Linear { pct, px } => LengthExpr::Linear { pct: -pct, px: -px },
+        LengthExpr::Token { token, fallback_px } => {
+            let mut ops = vec![CalcOp::Token(token)];
+            if let Some(fb) = fallback_px {
+                ops.push(CalcOp::Px(fb));
+                ops.push(CalcOp::Fallback);
+            }
+            ops.push(CalcOp::Mul(-1.0));
+            LengthExpr::Calc(Arc::from(ops))
+        }
+        LengthExpr::Calc(ops) => {
+            let mut v: Vec<CalcOp<OwnedStorage>> = ops.iter().cloned().collect();
+            v.push(CalcOp::Mul(-1.0));
+            LengthExpr::Calc(Arc::from(v))
+        }
+    }
+}
+
+fn parsed_var_to_length_expr(v: &ParsedVar, neg: bool) -> Option<LengthExpr<OwnedStorage>> {
+    let base = if let Some(ref name) = v.var_name {
+        let fb_str = terminal_fallback(&v.fallback);
+        let fallback_px = if fb_str.is_empty() {
+            None
+        } else {
+            parse_theme_length_px_strict(fb_str).or_else(|| parse_signed_css_px(fb_str))
+        };
+        LengthExpr::Token {
+            token: TokenRef::from_owned_name(name),
+            fallback_px,
+        }
+    } else {
+        parse_css_length_expr(&v.raw_expr)?
+    };
+    Some(if neg { negate_length_expr(base) } else { base })
+}
+
+/// Parses dynamic grid templates containing `var(--*)` into [`GridTemplateSpec<OwnedStorage>`].
+pub(super) fn parse_dynamic_grid_template(raw: &str) -> Option<GridTemplateSpec<OwnedStorage>> {
+    let parts = split_top_level_tracks(raw);
+    if parts.is_empty() {
+        return None;
+    }
+    let mut tracks = Vec::with_capacity(parts.len());
+    for part in parts {
+        tracks.push(parse_dynamic_grid_track(part)?);
+    }
+    Some(GridTemplateSpec::Tracks(Arc::from(tracks)))
+}
+
+fn parse_dynamic_grid_bound(s: &str) -> Option<GridTrackBoundSpec<OwnedStorage>> {
+    let t = s.trim();
+    match t {
+        "auto" => Some(GridTrackBoundSpec::Auto),
+        "min-content" => Some(GridTrackBoundSpec::MinContent),
+        "max-content" => Some(GridTrackBoundSpec::MaxContent),
+        _ => {
+            if let Some(fr) = t.strip_suffix("fr") {
+                let v: f32 = fr.trim().parse().ok()?;
+                return (v.is_finite() && v >= 0.0).then_some(GridTrackBoundSpec::Fr(v));
+            }
+            parse_css_length_expr(t).map(GridTrackBoundSpec::Length)
+        }
+    }
+}
+
+fn parse_dynamic_grid_track(s: &str) -> Option<GridTrackSpec<OwnedStorage>> {
+    let t = s.trim();
+    if let Some(body) = t.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')) {
+        let args = split_top_level_commas(body);
+        if args.len() == 2 {
+            return Some(GridTrackSpec::MinMax {
+                min: parse_dynamic_grid_bound(args[0])?,
+                max: parse_dynamic_grid_bound(args[1])?,
+            });
+        }
+        return None;
+    }
+    match parse_dynamic_grid_bound(t)? {
+        GridTrackBoundSpec::Auto => Some(GridTrackSpec::Auto),
+        GridTrackBoundSpec::MinContent => Some(GridTrackSpec::MinContent),
+        GridTrackBoundSpec::MaxContent => Some(GridTrackSpec::MaxContent),
+        GridTrackBoundSpec::Fr(v) => Some(GridTrackSpec::Fr(v)),
+        GridTrackBoundSpec::Length(l) => Some(GridTrackSpec::Length(l)),
+    }
+}
+
+fn emit_var_target<T: StyleSink + ?Sized>(
+    sink: &mut T,
+    target: VarTarget,
+    mask: u8,
+    neg: bool,
+    v: &ParsedVar,
+) -> bool {
+    match target {
+        VarTarget::Bg => {
+            sink.push_base(PropValue::BackgroundColor(parsed_var_to_color_expr(v)));
+        }
+        VarTarget::BgImage => {
+            if let Some(decl) = parse_bg_image_decl_str(&v.fallback) {
+                sink.set_bg_image_decl(decl);
+            }
+        }
+        VarTarget::BgFromColor => {
+            let mut s = BgGradientSlots::empty();
+            s.from = Some(GradientStopSpec {
+                color: parsed_var_to_color_expr(v),
+                position: None,
+                position_end: None,
+                hint: None,
+            });
+            sink.push_bg_slot(s);
+        }
+        VarTarget::BgViaColor => {
+            let mut s = BgGradientSlots::empty();
+            s.via = ViaSlot::Set(GradientStopSpec {
+                color: parsed_var_to_color_expr(v),
+                position: None,
+                position_end: None,
+                hint: None,
+            });
+            sink.push_bg_slot(s);
+        }
+        VarTarget::BgToColor => {
+            let mut s = BgGradientSlots::empty();
+            s.to = Some(GradientStopSpec {
+                color: parsed_var_to_color_expr(v),
+                position: None,
+                position_end: None,
+                hint: None,
+            });
+            sink.push_bg_slot(s);
+        }
+        VarTarget::TextColor => {
+            sink.push_base(PropValue::Color(parsed_var_to_color_expr(v)));
+        }
+        VarTarget::BorderColor => {
+            sink.set_border_color_expr_sides(0b1111, parsed_var_to_color_expr(v));
+        }
+        VarTarget::BorderSideColor => {
+            sink.set_border_color_expr_sides(mask, parsed_var_to_color_expr(v));
+        }
+        VarTarget::BorderSideColorLogical => {
+            let expr = parsed_var_to_color_expr(v);
+            if (mask & 0b01) != 0 {
+                sink.push_prop(
+                    PropValue::BorderLeftColor(expr.clone()),
+                    DirMask::Ltr,
+                    PropertyOrder::BORDER_COLOR_SIDE,
+                );
+                sink.push_prop(
+                    PropValue::BorderRightColor(expr.clone()),
+                    DirMask::Rtl,
+                    PropertyOrder::BORDER_COLOR_SIDE,
+                );
+            }
+            if (mask & 0b10) != 0 {
+                sink.push_prop(
+                    PropValue::BorderRightColor(expr.clone()),
+                    DirMask::Ltr,
+                    PropertyOrder::BORDER_COLOR_SIDE,
+                );
+                sink.push_prop(
+                    PropValue::BorderLeftColor(expr),
+                    DirMask::Rtl,
+                    PropertyOrder::BORDER_COLOR_SIDE,
+                );
+            }
+        }
+        VarTarget::BorderWidth => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let order = match mask.count_ones() {
+                4 => PropertyOrder::BORDER_WIDTH_ALL,
+                2 => PropertyOrder::BORDER_WIDTH_AXIS,
+                _ => PropertyOrder::BORDER_WIDTH_SIDE,
+            };
+            if (mask & 0b0001) != 0 {
+                sink.push_base_order(PropValue::BorderTopWidth(len.clone()), order);
+            }
+            if (mask & 0b0010) != 0 {
+                sink.push_base_order(PropValue::BorderRightWidth(len.clone()), order);
+            }
+            if (mask & 0b0100) != 0 {
+                sink.push_base_order(PropValue::BorderBottomWidth(len.clone()), order);
+            }
+            if (mask & 0b1000) != 0 {
+                sink.push_base_order(PropValue::BorderLeftWidth(len), order);
+            }
+        }
+        VarTarget::BorderWidthLogical => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            if (mask & 0b01) != 0 {
+                sink.push_prop(
+                    PropValue::BorderLeftWidth(len.clone()),
+                    DirMask::Ltr,
+                    PropertyOrder::BORDER_WIDTH_SIDE,
+                );
+                sink.push_prop(
+                    PropValue::BorderRightWidth(len.clone()),
+                    DirMask::Rtl,
+                    PropertyOrder::BORDER_WIDTH_SIDE,
+                );
+            }
+            if (mask & 0b10) != 0 {
+                sink.push_prop(
+                    PropValue::BorderRightWidth(len.clone()),
+                    DirMask::Ltr,
+                    PropertyOrder::BORDER_WIDTH_SIDE,
+                );
+                sink.push_prop(
+                    PropValue::BorderLeftWidth(len),
+                    DirMask::Rtl,
+                    PropertyOrder::BORDER_WIDTH_SIDE,
+                );
+            }
+        }
+        VarTarget::BorderRadius => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let order = match mask.count_ones() {
+                4 => PropertyOrder::RADIUS_ALL,
+                2 => PropertyOrder::RADIUS_SIDE,
+                _ => PropertyOrder::RADIUS_CORNER,
+            };
+            if (mask & 0b0001) != 0 {
+                sink.push_base_order(PropValue::BorderTopLeftRadius(len.clone()), order);
+            }
+            if (mask & 0b0010) != 0 {
+                sink.push_base_order(PropValue::BorderTopRightRadius(len.clone()), order);
+            }
+            if (mask & 0b0100) != 0 {
+                sink.push_base_order(PropValue::BorderBottomRightRadius(len.clone()), order);
+            }
+            if (mask & 0b1000) != 0 {
+                sink.push_base_order(PropValue::BorderBottomLeftRadius(len), order);
+            }
+        }
+        VarTarget::BorderRadiusLogical => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let order = match mask.count_ones() {
+                4 => PropertyOrder::RADIUS_ALL,
+                2 => PropertyOrder::RADIUS_SIDE,
+                _ => PropertyOrder::RADIUS_CORNER,
+            };
+            if (mask & 0b0001) != 0 {
+                sink.push_prop(PropValue::BorderTopLeftRadius(len.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderTopRightRadius(len.clone()), DirMask::Rtl, order);
+            }
+            if (mask & 0b0010) != 0 {
+                sink.push_prop(PropValue::BorderTopRightRadius(len.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderTopLeftRadius(len.clone()), DirMask::Rtl, order);
+            }
+            if (mask & 0b0100) != 0 {
+                sink.push_prop(PropValue::BorderBottomRightRadius(len.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderBottomLeftRadius(len.clone()), DirMask::Rtl, order);
+            }
+            if (mask & 0b1000) != 0 {
+                sink.push_prop(PropValue::BorderBottomLeftRadius(len.clone()), DirMask::Ltr, order);
+                sink.push_prop(PropValue::BorderBottomRightRadius(len), DirMask::Rtl, order);
+            }
+        }
+        VarTarget::RingColor => {
+            let mut r = RingDecl::empty();
+            r.color = Some(parsed_var_to_color_expr(v));
+            sink.push_base(PropValue::Ring(r));
+        }
+        VarTarget::InsetRingColor => {
+            let mut r = RingDecl::empty();
+            r.inset_color = Some(parsed_var_to_color_expr(v));
+            sink.push_base(PropValue::Ring(r));
+        }
+        VarTarget::OutlineColor => {
+            sink.push_base(PropValue::OutlineColor(parsed_var_to_color_expr(v)));
+        }
+        VarTarget::DivideColor => {
+            sink.push_base(PropValue::DivideColor(parsed_var_to_color_expr(v)));
+        }
+        VarTarget::DecorationColor => {
+            sink.push_base(PropValue::TextDecorationColor(parsed_var_to_color_expr(v)));
+        }
+        VarTarget::ShadowColor => {
+            let mut s = BoxShadowSlots::empty();
+            s.outer_color = Some(parsed_var_to_color_expr(v));
+            sink.push_box_shadow_slot(s);
+        }
+        VarTarget::InsetShadowColor => {
+            let mut s = BoxShadowSlots::empty();
+            s.inset_color = Some(parsed_var_to_color_expr(v));
+            sink.push_box_shadow_slot(s);
+        }
+        VarTarget::TextShadowColor => {
+            let mut s = BoxShadowSlots::empty();
+            s.outer_color = Some(parsed_var_to_color_expr(v));
+            sink.push_text_shadow_slot(s);
+        }
+        VarTarget::DropShadowColor => {
+            let mut s = crate::values::FilterSlots::empty();
+            s.drop_shadow_color = Some(parsed_var_to_color_expr(v));
+            sink.push_filter_slot(s, false);
+        }
+        VarTarget::BoxShadow | VarTarget::InsetBoxShadow => {
+            if let Some(decl) = parse_box_shadow_list(&v.fallback)
+                .or_else(|| parse_box_shadow_list(&v.raw_expr))
+            {
+                sink.push_base(PropValue::BoxShadow(decl));
+            } else {
+                sink.push_base(PropValue::BoxShadow(BoxShadowDecl::None));
+            }
+        }
+        VarTarget::AccentColor => {
+            sink.push_base(PropValue::AccentColor(ColorOrAuto::Color(
+                parsed_var_to_color_expr(v),
+            )));
+        }
+        VarTarget::CaretColor => {
+            sink.push_base(PropValue::CaretColor(ColorOrAuto::Color(
+                parsed_var_to_color_expr(v),
+            )));
+        }
+        VarTarget::ScrollbarThumb => {
+            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
+                thumb: Some(parsed_var_to_color_expr(v)),
+                track: None,
+            }));
+        }
+        VarTarget::ScrollbarTrack => {
+            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
+                thumb: None,
+                track: Some(parsed_var_to_color_expr(v)),
+            }));
+        }
+        VarTarget::SvgFill => {
+            sink.push_base(PropValue::SvgFill(SvgPaintSpec::Color(
+                parsed_var_to_color_expr(v),
+            )));
+        }
+        VarTarget::SvgStroke => {
+            sink.push_base(PropValue::SvgStroke(SvgPaintSpec::Color(
+                parsed_var_to_color_expr(v),
+            )));
+        }
+        VarTarget::Pad => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            let order = match mask.count_ones() {
+                4 => PropertyOrder::PADDING_ALL,
+                2 => PropertyOrder::PADDING_AXIS,
+                _ => PropertyOrder::PADDING_SIDE,
+            };
+            if (mask & 0b0001) != 0 {
+                sink.push_base_order(PropValue::PaddingTop(len.clone()), order);
+            }
+            if (mask & 0b0010) != 0 {
+                sink.push_base_order(PropValue::PaddingRight(len.clone()), order);
+            }
+            if (mask & 0b0100) != 0 {
+                sink.push_base_order(PropValue::PaddingBottom(len.clone()), order);
+            }
+            if (mask & 0b1000) != 0 {
+                sink.push_base_order(PropValue::PaddingLeft(len), order);
+            }
+        }
+        VarTarget::PadLogical => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            if (mask & 0b01) != 0 {
+                sink.push_prop(PropValue::PaddingLeft(len.clone()), DirMask::Ltr, PropertyOrder::PADDING_SIDE);
+                sink.push_prop(PropValue::PaddingRight(len.clone()), DirMask::Rtl, PropertyOrder::PADDING_SIDE);
+            }
+            if (mask & 0b10) != 0 {
+                sink.push_prop(PropValue::PaddingRight(len.clone()), DirMask::Ltr, PropertyOrder::PADDING_SIDE);
+                sink.push_prop(PropValue::PaddingLeft(len), DirMask::Rtl, PropertyOrder::PADDING_SIDE);
+            }
+        }
+        VarTarget::Margin => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            let off = OffsetExpr::Length(len);
+            let m4 = mask & 0b1111;
+            let order = match m4.count_ones() {
+                4 => PropertyOrder::MARGIN_ALL,
+                2 => PropertyOrder::MARGIN_AXIS,
+                _ => PropertyOrder::MARGIN_SIDE,
+            };
+            if (m4 & 0b0001) != 0 {
+                sink.push_base_order(PropValue::MarginTop(off.clone()), order);
+            }
+            if (m4 & 0b0010) != 0 {
+                sink.push_base_order(PropValue::MarginRight(off.clone()), order);
+            }
+            if (m4 & 0b0100) != 0 {
+                sink.push_base_order(PropValue::MarginBottom(off.clone()), order);
+            }
+            if (m4 & 0b1000) != 0 {
+                sink.push_base_order(PropValue::MarginLeft(off), order);
+            }
+        }
+        VarTarget::MarginLogical => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            let off = OffsetExpr::Length(len);
+            if (mask & 0b01) != 0 {
+                sink.push_prop(PropValue::MarginLeft(off.clone()), DirMask::Ltr, PropertyOrder::MARGIN_SIDE);
+                sink.push_prop(PropValue::MarginRight(off.clone()), DirMask::Rtl, PropertyOrder::MARGIN_SIDE);
+            }
+            if (mask & 0b10) != 0 {
+                sink.push_prop(PropValue::MarginRight(off.clone()), DirMask::Ltr, PropertyOrder::MARGIN_SIDE);
+                sink.push_prop(PropValue::MarginLeft(off), DirMask::Rtl, PropertyOrder::MARGIN_SIDE);
+            }
+        }
+        VarTarget::Gap => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let order = if mask == 0b11 {
+                PropertyOrder::GAP_ALL
+            } else {
+                PropertyOrder::GAP_AXIS
+            };
+            if (mask & 0b01) != 0 {
+                sink.push_base_order(PropValue::GapX(len.clone()), order);
+            }
+            if (mask & 0b10) != 0 {
+                sink.push_base_order(PropValue::GapY(len), order);
+            }
+        }
+        VarTarget::Width => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let order = if mask == 1 {
+                PropertyOrder::SIZE_SHORTHAND
+            } else {
+                PropertyOrder::SIZE_AXIS
+            };
+            sink.push_base_order(PropValue::Width(SizeExpr::Length(len)), order);
+        }
+        VarTarget::Height => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let order = if mask == 1 {
+                PropertyOrder::SIZE_SHORTHAND
+            } else {
+                PropertyOrder::SIZE_AXIS
+            };
+            sink.push_base_order(PropValue::Height(SizeExpr::Length(len)), order);
+        }
+        VarTarget::MinWidth => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            sink.push_base(PropValue::MinWidth(SizeExpr::Length(len)));
+        }
+        VarTarget::MaxWidth => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            sink.push_base(PropValue::MaxWidth(SizeExpr::Length(len)));
+        }
+        VarTarget::MinHeight => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            sink.push_base(PropValue::MinHeight(SizeExpr::Length(len)));
+        }
+        VarTarget::MaxHeight => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            sink.push_base(PropValue::MaxHeight(SizeExpr::Length(len)));
+        }
+        VarTarget::PosOffset => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            let off = OffsetExpr::Length(len);
+            let order = match mask.count_ones() {
+                4 => PropertyOrder::INSET_ALL,
+                2 => PropertyOrder::INSET_AXIS,
+                _ => PropertyOrder::INSET_SIDE,
+            };
+            if (mask & 0b0001) != 0 {
+                sink.push_base_order(PropValue::InsetTop(off.clone()), order);
+            }
+            if (mask & 0b0010) != 0 {
+                sink.push_base_order(PropValue::InsetRight(off.clone()), order);
+            }
+            if (mask & 0b0100) != 0 {
+                sink.push_base_order(PropValue::InsetBottom(off.clone()), order);
+            }
+            if (mask & 0b1000) != 0 {
+                sink.push_base_order(PropValue::InsetLeft(off), order);
+            }
+        }
+        VarTarget::PosLogical => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            let off = OffsetExpr::Length(len);
+            if (mask & 0b01) != 0 {
+                sink.push_prop(PropValue::InsetLeft(off.clone()), DirMask::Ltr, PropertyOrder::INSET_SIDE);
+                sink.push_prop(PropValue::InsetRight(off.clone()), DirMask::Rtl, PropertyOrder::INSET_SIDE);
+            }
+            if (mask & 0b10) != 0 {
+                sink.push_prop(PropValue::InsetRight(off.clone()), DirMask::Ltr, PropertyOrder::INSET_SIDE);
+                sink.push_prop(PropValue::InsetLeft(off), DirMask::Rtl, PropertyOrder::INSET_SIDE);
+            }
+        }
+        VarTarget::Translate => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            let mut s = TransformSlots::empty();
+            if (mask & 0b01) != 0 {
+                s.translate_x = Some(len.clone());
+            }
+            if (mask & 0b10) != 0 {
+                s.translate_y = Some(len);
+            }
+            sink.push_transform_slot(s);
+        }
+        VarTarget::FontSize => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            sink.push_base_order(PropValue::FontSize(len), PropertyOrder::FONT_SIZE);
+        }
+        VarTarget::LineHeight => {
+            let fb = terminal_fallback(&v.fallback);
+            if let Ok(r) = fb.parse::<f32>() {
+                if r.is_finite() && r > 0.0 {
+                    sink.push_base_order(
+                        PropValue::LineHeight(LineHeightExpr::Relative(r)),
+                        PropertyOrder::LINE_HEIGHT,
+                    );
+                    return true;
+                }
+            }
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            sink.push_base_order(
+                PropValue::LineHeight(LineHeightExpr::Length(len)),
+                PropertyOrder::LINE_HEIGHT,
+            );
+        }
+        VarTarget::LetterSpacing => {
+            let Some(len) = parsed_var_to_length_expr(v, neg) else {
+                return false;
+            };
+            sink.push_base(PropValue::LetterSpacing(LetterSpacingExpr::Length(len)));
+        }
+        VarTarget::FontFamily => {
+            let fb = if v.fallback.is_empty() {
+                v.var_name.as_deref().unwrap_or("sans-serif")
+            } else {
+                &v.fallback
+            };
+            sink.push_base(PropValue::FontFamily(parse_font_family_stack(fb)));
+        }
+        VarTarget::TransitionTiming => {
+            let e = parse_easing_spec(&v.fallback)
+                .unwrap_or(crate::values::EasingSpec::EaseInOut);
+            sink.push_base(PropValue::TransitionTiming(e));
+        }
+        VarTarget::Animation => {
+            let s = if v.fallback.is_empty() {
+                v.var_name.as_deref().unwrap_or("none")
+            } else {
+                &v.fallback
+            };
+            sink.push_base(PropValue::Animation(parse_animation_spec(s)));
+        }
+        VarTarget::FilterBlur | VarTarget::BackdropBlur => {
+            let Some(len) = parsed_var_to_length_expr(v, false) else {
+                return false;
+            };
+            let mut s = FilterSlots::empty();
+            s.blur = Some(len);
+            let decl = FilterDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            };
+            if target == VarTarget::BackdropBlur {
+                sink.push_base(PropValue::BackdropFilter(decl));
+            } else {
+                sink.push_base(PropValue::Filter(decl));
+            }
+        }
+        VarTarget::FilterSaturate | VarTarget::BackdropSaturate => {
+            let factor = terminal_fallback(&v.fallback)
+                .trim_end_matches('%')
+                .parse::<f32>()
+                .ok()
+                .map(|n| if v.fallback.contains('%') { n / 100.0 } else { n })
+                .unwrap_or(1.0);
+            let mut s = FilterSlots::empty();
+            s.saturate = Some(factor);
+            let decl = FilterDecl::Slots {
+                slots: Arc::new(s),
+                resets_prior: false,
+            };
+            if target == VarTarget::BackdropSaturate {
+                sink.push_base(PropValue::BackdropFilter(decl));
+            } else {
+                sink.push_base(PropValue::Filter(decl));
+            }
+        }
+        VarTarget::TransformOrigin => {
+            sink.push_base(PropValue::TransformOrigin([
+                LengthExpr::Percent(50.0),
+                LengthExpr::Percent(50.0),
+                LengthExpr::Px(0.0),
+            ]));
+        }
+        VarTarget::GridColsTemplate | VarTarget::GridRowsTemplate => {
+            let tpl = if let Some(spec) = parse_dynamic_grid_template(&v.raw_expr) {
+                spec
+            } else if let Some(ref name) = v.var_name {
+                GridTemplateSpec::Tracks(Arc::from([GridTrackSpec::Length(LengthExpr::Token {
+                    token: TokenRef::from_owned_name(name),
+                    fallback_px: None,
+                })]))
+            } else {
+                return false;
+            };
+            if target == VarTarget::GridColsTemplate {
+                sink.push_base(PropValue::GridTemplateColumns(tpl));
+            } else {
+                sink.push_base(PropValue::GridTemplateRows(tpl));
+            }
+        }
+    }
+    true
+}
+
+/// Attempts to parse a Tailwind CSS v4 utility token referencing a CSS variable (`(--*)`,
+/// `[var(--*)]`, `[calc(...)]`, `[clamp(...)]`, `[22vh]`).
 pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
     sink: &mut T,
     token: &str,
@@ -275,64 +1019,45 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
         None => (false, token),
     };
 
-    // Signed spacing / margin / offset / translate / tracking utilities supporting leading `-`
     if let Some((target, mask, rest)) = match_margin_or_tracking(pos) {
-        let allow_calc = !matches!(target, ThemeVarTarget::LetterSpacing);
+        let allow_calc = !matches!(target, VarTarget::LetterSpacing);
         if looks_like_var_rhs(rest) || (allow_calc && looks_like_vp_math_rhs(rest)) {
             let v = parse_var_ref_or_calc(rest, false, allow_calc)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_theme_binding(ThemeVarBinding::new(
-                target,
-                mask,
-                neg,
-                OptF32::NONE,
-                v.var_name,
-                v.fallback,
-            ));
-            return Ok(true);
+            if emit_var_target(sink, target, mask, neg, &v) {
+                return Ok(true);
+            }
+            return Err(ParseError::unknown(raw_token));
         }
     }
     if neg {
         return Ok(false);
     }
 
-    // 0. Dynamic grid templates containing `var(--*)` (e.g. `grid-cols-[var(--side-w)_minmax(0,1fr)]`)
+    // Dynamic grid templates containing `var(--*)`
     if let Some((target, rest)) = token
         .strip_prefix("grid-cols-")
-        .map(|r| (ThemeVarTarget::GridColsTemplate, r))
+        .map(|r| (VarTarget::GridColsTemplate, r))
         .or_else(|| {
             token
                 .strip_prefix("grid-rows-")
-                .map(|r| (ThemeVarTarget::GridRowsTemplate, r))
+                .map(|r| (VarTarget::GridRowsTemplate, r))
         })
     {
         if looks_like_var_rhs(rest) {
             if let Some(v) = parse_var_ref(rest, false) {
-                sink.push_theme_binding(ThemeVarBinding::new(
-                    target,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    v.var_name,
-                    v.fallback,
-                ));
+                emit_var_target(sink, target, 0, false, &v);
                 return Ok(true);
             }
             if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
                 let decoded = decode_tailwind_arbitrary_str(inner);
                 let trimmed = decoded.trim();
-                if trimmed.contains("var(--")
-                    && is_balanced_parens(trimmed)
-                    && trimmed.len() <= 52
-                {
-                    sink.push_theme_binding(ThemeVarBinding::new(
-                        target,
-                        0,
-                        false,
-                        OptF32::NONE,
-                        InlineStr::<40>::from_str(crate::style::ThemeVarPayload::CALC_VAR_SENTINEL),
-                        InlineStr::<52>::from_str(trimmed),
-                    ));
+                if let Some(spec) = parse_dynamic_grid_template(trimmed) {
+                    if target == VarTarget::GridColsTemplate {
+                        sink.push_base(PropValue::GridTemplateColumns(spec));
+                    } else {
+                        sink.push_base(PropValue::GridTemplateRows(spec));
+                    }
                     return Ok(true);
                 }
             }
@@ -340,65 +1065,36 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // 0b. `bg-(image:--*)` / `bg-[image:var(--*)]`
+    // `bg-(image:--*)` / `bg-(--*)`
     if let Some(rest) = token.strip_prefix("bg-") {
         if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if v.hint == VarTypeHint::Image {
-                ThemeVarTarget::BgImage
+                VarTarget::BgImage
             } else {
-                ThemeVarTarget::Bg
+                VarTarget::Bg
             };
-            sink.push_theme_binding(ThemeVarBinding::new(
-                target,
-                0,
-                false,
-                if target == ThemeVarTarget::Bg {
-                    v.alpha
-                } else {
-                    OptF32::NONE
-                },
-                v.var_name,
-                v.fallback,
-            ));
+            emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
     }
 
-    // 0c. `inset-shadow-(--*)` or `inset-shadow-[...var(--*)...]`
+    // `inset-shadow-(--*)` or `inset-shadow-[...var(--*)...]`
     if let Some(rest) = token.strip_prefix("inset-shadow-") {
         if looks_like_var_rhs(rest) {
             if let Some(v) = parse_var_ref(rest, true) {
                 let target = if is_inset_box_shadow_var(&v) {
-                    ThemeVarTarget::InsetBoxShadow
+                    VarTarget::InsetBoxShadow
                 } else {
-                    ThemeVarTarget::InsetShadowColor
+                    VarTarget::InsetShadowColor
                 };
-                sink.push_theme_binding(ThemeVarBinding::new(
-                    target,
-                    0,
-                    false,
-                    v.alpha,
-                    v.var_name,
-                    v.fallback,
-                ));
+                emit_var_target(sink, target, 0, false, &v);
                 return Ok(true);
             }
             if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
                 let decoded = decode_tailwind_arbitrary_str(inner);
-                let trimmed = decoded.trim();
-                if trimmed.contains("var(--")
-                    && is_balanced_parens(trimmed)
-                    && trimmed.len() <= 52
-                {
-                    sink.push_theme_binding(ThemeVarBinding::new(
-                        ThemeVarTarget::InsetBoxShadow,
-                        0,
-                        false,
-                        OptF32::NONE,
-                        InlineStr::<40>::from_str(crate::style::ThemeVarPayload::CALC_VAR_SENTINEL),
-                        InlineStr::<52>::from_str(trimmed),
-                    ));
+                if let Some(decl) = parse_box_shadow_list(decoded.trim()) {
+                    sink.push_base(PropValue::BoxShadow(decl));
                     return Ok(true);
                 }
             }
@@ -406,114 +1102,79 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // 0d. Filters, origin, and animation variable bindings
+    // Filters, origin, animation variable bindings
     if let Some((target, rest)) = token
         .strip_prefix("backdrop-blur-")
-        .map(|r| (ThemeVarTarget::BackdropBlur, r))
-        .or_else(|| token.strip_prefix("blur-").map(|r| (ThemeVarTarget::FilterBlur, r)))
+        .map(|r| (VarTarget::BackdropBlur, r))
+        .or_else(|| token.strip_prefix("blur-").map(|r| (VarTarget::FilterBlur, r)))
         .or_else(|| {
             token
                 .strip_prefix("backdrop-saturate-")
-                .map(|r| (ThemeVarTarget::BackdropSaturate, r))
+                .map(|r| (VarTarget::BackdropSaturate, r))
         })
         .or_else(|| {
             token
                 .strip_prefix("saturate-")
-                .map(|r| (ThemeVarTarget::FilterSaturate, r))
+                .map(|r| (VarTarget::FilterSaturate, r))
         })
         .or_else(|| {
             token
                 .strip_prefix("origin-")
-                .map(|r| (ThemeVarTarget::TransformOrigin, r))
+                .map(|r| (VarTarget::TransformOrigin, r))
         })
         .or_else(|| {
             token
                 .strip_prefix("animate-")
-                .map(|r| (ThemeVarTarget::Animation, r))
+                .map(|r| (VarTarget::Animation, r))
         })
     {
         if looks_like_var_rhs(rest) {
-            let allow_calc = matches!(
-                target,
-                ThemeVarTarget::BackdropBlur | ThemeVarTarget::FilterBlur
-            );
+            let allow_calc = matches!(target, VarTarget::BackdropBlur | VarTarget::FilterBlur);
             let v = parse_var_ref_or_calc(rest, false, allow_calc)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_theme_binding(ThemeVarBinding::new(
-                target,
-                0,
-                false,
-                OptF32::NONE,
-                v.var_name,
-                v.fallback,
-            ));
+            emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
     }
 
-    // 1. Border width vs border color (uniform, physical sides, and logical sides)
+    // Border width vs border color
     if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token) {
         if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if is_border_width_var(&v) {
                 if is_logical {
-                    ThemeVarTarget::BorderWidthLogical
+                    VarTarget::BorderWidthLogical
                 } else {
-                    ThemeVarTarget::BorderWidth
+                    VarTarget::BorderWidth
                 }
             } else if is_uniform {
-                ThemeVarTarget::BorderColor
+                VarTarget::BorderColor
             } else if is_logical {
-                ThemeVarTarget::BorderSideColorLogical
+                VarTarget::BorderSideColorLogical
             } else {
-                ThemeVarTarget::BorderSideColor
+                VarTarget::BorderSideColor
             };
-            sink.push_theme_binding(ThemeVarBinding::new(
-                target,
-                side_mask,
-                false,
-                v.alpha,
-                v.var_name,
-                v.fallback,
-            ));
+            emit_var_target(sink, target, side_mask, false, &v);
             return Ok(true);
         }
     }
 
-    // 2. Shadow color vs full box-shadow token (including `shadow-[inset_0_-1px_0_var(--color-hair)]`)
+    // Shadow color vs full box-shadow token
     if let Some(rest) = token.strip_prefix("shadow-") {
         if looks_like_var_rhs(rest) {
             if let Some(v) = parse_var_ref(rest, true) {
                 let target = if is_box_shadow_var(&v) {
-                    ThemeVarTarget::BoxShadow
+                    VarTarget::BoxShadow
                 } else {
-                    ThemeVarTarget::ShadowColor
+                    VarTarget::ShadowColor
                 };
-                sink.push_theme_binding(ThemeVarBinding::new(
-                    target,
-                    0,
-                    false,
-                    v.alpha,
-                    v.var_name,
-                    v.fallback,
-                ));
+                emit_var_target(sink, target, 0, false, &v);
                 return Ok(true);
             }
             if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
                 let decoded = decode_tailwind_arbitrary_str(inner);
-                let trimmed = decoded.trim();
-                if trimmed.contains("var(--")
-                    && is_balanced_parens(trimmed)
-                    && trimmed.len() <= 52
-                {
-                    sink.push_theme_binding(ThemeVarBinding::new(
-                        ThemeVarTarget::BoxShadow,
-                        0,
-                        false,
-                        OptF32::NONE,
-                        InlineStr::<40>::from_str(crate::style::ThemeVarPayload::CALC_VAR_SENTINEL),
-                        InlineStr::<52>::from_str(trimmed),
-                    ));
+                if let Some(decl) = parse_box_shadow_list(decoded.trim()) {
+                    sink.push_base(PropValue::BoxShadow(decl));
                     return Ok(true);
                 }
             }
@@ -521,18 +1182,11 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // 3. `text-` (text-shadow-* must be checked first!)
+    // `text-shadow-` and `text-`
     if let Some(rest) = token.strip_prefix("text-shadow-") {
         if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_theme_binding(ThemeVarBinding::new(
-                ThemeVarTarget::TextShadowColor,
-                0,
-                false,
-                v.alpha,
-                v.var_name,
-                v.fallback,
-            ));
+            emit_var_target(sink, VarTarget::TextShadowColor, 0, false, &v);
             return Ok(true);
         }
     }
@@ -540,103 +1194,48 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
         if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if v.hint == VarTypeHint::Length {
-                ThemeVarTarget::FontSize
+                VarTarget::FontSize
             } else {
-                ThemeVarTarget::TextColor
+                VarTarget::TextColor
             };
-            sink.push_theme_binding(ThemeVarBinding::new(
-                target,
-                0,
-                false,
-                if target == ThemeVarTarget::TextColor {
-                    v.alpha
-                } else {
-                    OptF32::NONE
-                },
-                v.var_name,
-                v.fallback,
-            ));
+            emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
     }
 
-    // 4. All remaining color utilities (supporting `/<alpha>` modifiers)
+    // Remaining color utilities
     if let Some((target, rest)) = match_color_prefix(token) {
         if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
-            let binding = ThemeVarBinding::new(
-                target,
-                0,
-                false,
-                v.alpha,
-                v.var_name,
-                v.fallback,
-            );
-            if target == ThemeVarTarget::AccentColor {
-                sink.push_op(crate::style::StyleOp::AccentColor(
-                    crate::style::AccentColor::Custom,
-                ));
-                sink.set_text_str(
-                    crate::style::TextStrSlot::AccentColorCustom,
-                    &binding.to_css_expr(),
-                );
-            } else if target == ThemeVarTarget::CaretColor {
-                sink.push_op(crate::style::StyleOp::CaretColor(
-                    crate::style::CaretColor::Custom,
-                ));
-                sink.set_text_str(
-                    crate::style::TextStrSlot::CaretColorCustom,
-                    &binding.to_css_expr(),
-                );
-            }
-            sink.push_theme_binding(binding);
+            emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
     }
 
-    // 5. `size-` emits both Width and Height bindings
+    // `size-` emits both Width and Height with SIZE_SHORTHAND order
     if let Some(rest) = token.strip_prefix("size-") {
         if looks_like_var_rhs(rest) || looks_like_vp_math_rhs(rest) {
             let v = parse_var_ref_or_calc(rest, false, true)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_theme_binding(ThemeVarBinding::new(
-                ThemeVarTarget::Width,
-                0,
-                false,
-                OptF32::NONE,
-                v.var_name,
-                v.fallback,
-            ));
-            sink.push_theme_binding(ThemeVarBinding::new(
-                ThemeVarTarget::Height,
-                0,
-                false,
-                OptF32::NONE,
-                v.var_name,
-                v.fallback,
-            ));
-            return Ok(true);
+            if emit_var_target(sink, VarTarget::Width, 1, false, &v)
+                && emit_var_target(sink, VarTarget::Height, 1, false, &v)
+            {
+                return Ok(true);
+            }
+            return Err(ParseError::unknown(raw_token));
         }
     }
 
-    // 6. Padding, gap, sizing, border-radius, typography, and easing utilities
+    // Padding, gap, sizing, border-radius, typography, easing
     if let Some((target, mask, rest)) = match_length_or_font_prefix(token) {
-        let allow_calc = !matches!(
-            target,
-            ThemeVarTarget::FontFamily | ThemeVarTarget::TransitionTiming
-        );
+        let allow_calc = !matches!(target, VarTarget::FontFamily | VarTarget::TransitionTiming);
         if looks_like_var_rhs(rest) || (allow_calc && looks_like_vp_math_rhs(rest)) {
             let v = parse_var_ref_or_calc(rest, false, allow_calc)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_theme_binding(ThemeVarBinding::new(
-                target,
-                mask,
-                false,
-                OptF32::NONE,
-                v.var_name,
-                v.fallback,
-            ));
-            return Ok(true);
+            if emit_var_target(sink, target, mask, false, &v) {
+                return Ok(true);
+            }
+            return Err(ParseError::unknown(raw_token));
         }
     }
 
@@ -648,9 +1247,6 @@ fn looks_like_var_rhs(rest: &str) -> bool {
     rest.starts_with('(') || (rest.starts_with('[') && rest.contains("var(--"))
 }
 
-/// Detects bracketed CSS math functions (`min(...)`, `max(...)`, `clamp(...)`, or `calc(...)`
-/// containing viewport units) and standalone viewport-unit lengths (`[22vh]`, `[10vw]`) that
-/// require deferred viewport-aware evaluation rather than static px/percent parsing.
 fn looks_like_vp_math_rhs(rest: &str) -> bool {
     let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
         return false;
@@ -671,132 +1267,85 @@ fn looks_like_vp_math_rhs(rest: &str) -> bool {
         return s.contains("vw")
             || s.contains("vh")
             || s.contains("vmin")
-            || s.contains("vmax");
+            || s.contains("vmax")
+            || s.contains("cqw")
+            || s.contains("cqh");
     }
     false
 }
 
-fn match_margin_or_tracking(pos: &str) -> Option<(ThemeVarTarget, u8, &str)> {
-    if let Some(r) = pos.strip_prefix("m-") {
-        return Some((ThemeVarTarget::Margin, 0b11111, r));
-    }
-    if let Some(r) = pos.strip_prefix("mx-") {
-        return Some((ThemeVarTarget::Margin, 0b11010, r));
-    }
-    if let Some(r) = pos.strip_prefix("my-") {
-        return Some((ThemeVarTarget::Margin, 0b00101, r));
-    }
-    if let Some(r) = pos.strip_prefix("mt-") {
-        return Some((ThemeVarTarget::Margin, 0b00001, r));
-    }
-    if let Some(r) = pos.strip_prefix("mr-") {
-        return Some((ThemeVarTarget::Margin, 0b10010, r));
-    }
-    if let Some(r) = pos.strip_prefix("mb-") {
-        return Some((ThemeVarTarget::Margin, 0b00100, r));
-    }
-    if let Some(r) = pos.strip_prefix("ml-") {
-        return Some((ThemeVarTarget::Margin, 0b11000, r));
-    }
-    if let Some(r) = pos.strip_prefix("ms-") {
-        return Some((ThemeVarTarget::MarginLogical, 0b10001, r));
-    }
-    if let Some(r) = pos.strip_prefix("me-") {
-        return Some((ThemeVarTarget::MarginLogical, 0b10010, r));
-    }
-    if let Some(r) = pos.strip_prefix("tracking-") {
-        return Some((ThemeVarTarget::LetterSpacing, 0, r));
-    }
-    if let Some(r) = pos.strip_prefix("inset-x-") {
-        return Some((ThemeVarTarget::PosOffset, 0b1010, r));
-    }
-    if let Some(r) = pos.strip_prefix("inset-y-") {
-        return Some((ThemeVarTarget::PosOffset, 0b0101, r));
-    }
-    if let Some(r) = pos.strip_prefix("inset-") {
-        return Some((ThemeVarTarget::PosOffset, 0b1111, r));
-    }
-    if let Some(r) = pos.strip_prefix("top-") {
-        return Some((ThemeVarTarget::PosOffset, 0b0001, r));
-    }
-    if let Some(r) = pos.strip_prefix("right-") {
-        return Some((ThemeVarTarget::PosOffset, 0b0010, r));
-    }
-    if let Some(r) = pos.strip_prefix("bottom-") {
-        return Some((ThemeVarTarget::PosOffset, 0b0100, r));
-    }
-    if let Some(r) = pos.strip_prefix("left-") {
-        return Some((ThemeVarTarget::PosOffset, 0b1000, r));
-    }
-    if let Some(r) = pos.strip_prefix("start-") {
-        return Some((ThemeVarTarget::PosLogical, 0b01, r));
-    }
-    if let Some(r) = pos.strip_prefix("end-") {
-        return Some((ThemeVarTarget::PosLogical, 0b10, r));
-    }
-    if let Some(r) = pos.strip_prefix("translate-x-") {
-        return Some((ThemeVarTarget::Translate, 0b01, r));
-    }
-    if let Some(r) = pos.strip_prefix("translate-y-") {
-        return Some((ThemeVarTarget::Translate, 0b10, r));
-    }
-    if let Some(r) = pos.strip_prefix("translate-") {
-        return Some((ThemeVarTarget::Translate, 0b11, r));
+fn match_margin_or_tracking(pos: &str) -> Option<(VarTarget, u8, &str)> {
+    const TABLE: &[(&str, VarTarget, u8)] = &[
+        ("m-", VarTarget::Margin, 0b11111),
+        ("mx-", VarTarget::Margin, 0b11010),
+        ("my-", VarTarget::Margin, 0b00101),
+        ("mt-", VarTarget::Margin, 0b00001),
+        ("mr-", VarTarget::Margin, 0b10010),
+        ("mb-", VarTarget::Margin, 0b00100),
+        ("ml-", VarTarget::Margin, 0b11000),
+        ("ms-", VarTarget::MarginLogical, 0b01),
+        ("me-", VarTarget::MarginLogical, 0b10),
+        ("tracking-", VarTarget::LetterSpacing, 0),
+        ("inset-x-", VarTarget::PosOffset, 0b1010),
+        ("inset-y-", VarTarget::PosOffset, 0b0101),
+        ("inset-", VarTarget::PosOffset, 0b1111),
+        ("top-", VarTarget::PosOffset, 0b0001),
+        ("right-", VarTarget::PosOffset, 0b0010),
+        ("bottom-", VarTarget::PosOffset, 0b0100),
+        ("left-", VarTarget::PosOffset, 0b1000),
+        ("start-", VarTarget::PosLogical, 0b01),
+        ("end-", VarTarget::PosLogical, 0b10),
+        ("translate-x-", VarTarget::Translate, 0b01),
+        ("translate-y-", VarTarget::Translate, 0b10),
+        ("translate-", VarTarget::Translate, 0b11),
+    ];
+    for &(prefix, target, mask) in TABLE {
+        if let Some(rest) = pos.strip_prefix(prefix) {
+            return Some((target, mask, rest));
+        }
     }
     None
 }
 
-/// Returns `(mask, is_logical, is_uniform, rest)`.
 fn match_border_prefix(tok: &str) -> Option<(u8, bool, bool, &str)> {
-    if let Some(r) = tok.strip_prefix("border-t-") {
-        return Some((0b0001, false, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-r-") {
-        return Some((0b0010, false, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-b-") {
-        return Some((0b0100, false, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-l-") {
-        return Some((0b1000, false, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-x-") {
-        return Some((0b1010, false, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-y-") {
-        return Some((0b0101, false, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-s-") {
-        return Some((0b01, true, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-e-") {
-        return Some((0b10, true, false, r));
-    }
-    if let Some(r) = tok.strip_prefix("border-") {
-        return Some((0b1111, false, true, r));
+    const TABLE: &[(&str, u8, bool, bool)] = &[
+        ("border-t-", 0b0001, false, false),
+        ("border-r-", 0b0010, false, false),
+        ("border-b-", 0b0100, false, false),
+        ("border-l-", 0b1000, false, false),
+        ("border-x-", 0b1010, false, false),
+        ("border-y-", 0b0101, false, false),
+        ("border-s-", 0b01, true, false),
+        ("border-e-", 0b10, true, false),
+        ("border-", 0b1111, false, true),
+    ];
+    for &(prefix, mask, is_log, is_uni) in TABLE {
+        if let Some(rest) = tok.strip_prefix(prefix) {
+            return Some((mask, is_log, is_uni, rest));
+        }
     }
     None
 }
 
-fn match_color_prefix(tok: &str) -> Option<(ThemeVarTarget, &str)> {
-    const TABLE: &[(&str, ThemeVarTarget)] = &[
-        ("scrollbar-thumb-", ThemeVarTarget::ScrollbarThumb),
-        ("scrollbar-track-", ThemeVarTarget::ScrollbarTrack),
-        ("inset-shadow-", ThemeVarTarget::InsetShadowColor),
-        ("drop-shadow-", ThemeVarTarget::DropShadowColor),
-        ("inset-ring-", ThemeVarTarget::InsetRingColor),
-        ("decoration-", ThemeVarTarget::DecorationColor),
-        ("outline-", ThemeVarTarget::OutlineColor),
-        ("divide-", ThemeVarTarget::DivideColor),
-        ("accent-", ThemeVarTarget::AccentColor),
-        ("stroke-", ThemeVarTarget::SvgStroke),
-        ("caret-", ThemeVarTarget::CaretColor),
-        ("ring-", ThemeVarTarget::RingColor),
-        ("from-", ThemeVarTarget::BgFromColor),
-        ("fill-", ThemeVarTarget::SvgFill),
-        ("via-", ThemeVarTarget::BgViaColor),
-        ("bg-", ThemeVarTarget::Bg),
-        ("to-", ThemeVarTarget::BgToColor),
+fn match_color_prefix(tok: &str) -> Option<(VarTarget, &str)> {
+    const TABLE: &[(&str, VarTarget)] = &[
+        ("scrollbar-thumb-", VarTarget::ScrollbarThumb),
+        ("scrollbar-track-", VarTarget::ScrollbarTrack),
+        ("inset-shadow-", VarTarget::InsetShadowColor),
+        ("drop-shadow-", VarTarget::DropShadowColor),
+        ("inset-ring-", VarTarget::InsetRingColor),
+        ("decoration-", VarTarget::DecorationColor),
+        ("outline-", VarTarget::OutlineColor),
+        ("divide-", VarTarget::DivideColor),
+        ("accent-", VarTarget::AccentColor),
+        ("stroke-", VarTarget::SvgStroke),
+        ("caret-", VarTarget::CaretColor),
+        ("ring-", VarTarget::RingColor),
+        ("from-", VarTarget::BgFromColor),
+        ("fill-", VarTarget::SvgFill),
+        ("via-", VarTarget::BgViaColor),
+        ("bg-", VarTarget::Bg),
+        ("to-", VarTarget::BgToColor),
     ];
     for &(prefix, target) in TABLE {
         if let Some(rest) = tok.strip_prefix(prefix) {
@@ -806,55 +1355,50 @@ fn match_color_prefix(tok: &str) -> Option<(ThemeVarTarget, &str)> {
     None
 }
 
-fn match_length_or_font_prefix(tok: &str) -> Option<(ThemeVarTarget, u8, &str)> {
-    const TABLE: &[(&str, ThemeVarTarget, u8)] = &[
-        // Padding
-        ("p-", ThemeVarTarget::Pad, 0b1111),
-        ("px-", ThemeVarTarget::Pad, 0b1010),
-        ("py-", ThemeVarTarget::Pad, 0b0101),
-        ("pt-", ThemeVarTarget::Pad, 0b0001),
-        ("pr-", ThemeVarTarget::Pad, 0b0010),
-        ("pb-", ThemeVarTarget::Pad, 0b0100),
-        ("pl-", ThemeVarTarget::Pad, 0b1000),
-        ("ps-", ThemeVarTarget::PadLogical, 0b01),
-        ("pe-", ThemeVarTarget::PadLogical, 0b10),
-        // Gap
-        ("gap-x-", ThemeVarTarget::Gap, 0b01),
-        ("gap-y-", ThemeVarTarget::Gap, 0b10),
-        ("gap-", ThemeVarTarget::Gap, 0b11),
-        // Sizing (longer prefixes before shorter!)
-        ("min-inline-", ThemeVarTarget::MinInlineSize, 0),
-        ("max-inline-", ThemeVarTarget::MaxInlineSize, 0),
-        ("min-block-", ThemeVarTarget::MinBlockSize, 0),
-        ("max-block-", ThemeVarTarget::MaxBlockSize, 0),
-        ("inline-", ThemeVarTarget::InlineSize, 0),
-        ("block-", ThemeVarTarget::BlockSize, 0),
-        ("min-w-", ThemeVarTarget::MinWidth, 0),
-        ("max-w-", ThemeVarTarget::MaxWidth, 0),
-        ("min-h-", ThemeVarTarget::MinHeight, 0),
-        ("max-h-", ThemeVarTarget::MaxHeight, 0),
-        ("w-", ThemeVarTarget::Width, 0),
-        ("h-", ThemeVarTarget::Height, 0),
-        // Border radius (longer prefixes before shorter!)
-        ("rounded-tl-", ThemeVarTarget::BorderRadius, 0b0001),
-        ("rounded-tr-", ThemeVarTarget::BorderRadius, 0b0010),
-        ("rounded-br-", ThemeVarTarget::BorderRadius, 0b0100),
-        ("rounded-bl-", ThemeVarTarget::BorderRadius, 0b1000),
-        ("rounded-ss-", ThemeVarTarget::BorderRadiusLogical, 0b0001),
-        ("rounded-se-", ThemeVarTarget::BorderRadiusLogical, 0b0010),
-        ("rounded-ee-", ThemeVarTarget::BorderRadiusLogical, 0b0100),
-        ("rounded-es-", ThemeVarTarget::BorderRadiusLogical, 0b1000),
-        ("rounded-t-", ThemeVarTarget::BorderRadius, 0b0011),
-        ("rounded-r-", ThemeVarTarget::BorderRadius, 0b0110),
-        ("rounded-b-", ThemeVarTarget::BorderRadius, 0b1100),
-        ("rounded-l-", ThemeVarTarget::BorderRadius, 0b1001),
-        ("rounded-s-", ThemeVarTarget::BorderRadiusLogical, 0b1001),
-        ("rounded-e-", ThemeVarTarget::BorderRadiusLogical, 0b0110),
-        ("rounded-", ThemeVarTarget::BorderRadius, 0b1111),
-        // Typography & Motion
-        ("font-", ThemeVarTarget::FontFamily, 0),
-        ("leading-", ThemeVarTarget::LineHeight, 0),
-        ("ease-", ThemeVarTarget::TransitionTiming, 0),
+fn match_length_or_font_prefix(tok: &str) -> Option<(VarTarget, u8, &str)> {
+    const TABLE: &[(&str, VarTarget, u8)] = &[
+        ("p-", VarTarget::Pad, 0b1111),
+        ("px-", VarTarget::Pad, 0b1010),
+        ("py-", VarTarget::Pad, 0b0101),
+        ("pt-", VarTarget::Pad, 0b0001),
+        ("pr-", VarTarget::Pad, 0b0010),
+        ("pb-", VarTarget::Pad, 0b0100),
+        ("pl-", VarTarget::Pad, 0b1000),
+        ("ps-", VarTarget::PadLogical, 0b01),
+        ("pe-", VarTarget::PadLogical, 0b10),
+        ("gap-x-", VarTarget::Gap, 0b01),
+        ("gap-y-", VarTarget::Gap, 0b10),
+        ("gap-", VarTarget::Gap, 0b11),
+        ("min-inline-", VarTarget::MinWidth, 0),
+        ("max-inline-", VarTarget::MaxWidth, 0),
+        ("min-block-", VarTarget::MinHeight, 0),
+        ("max-block-", VarTarget::MaxHeight, 0),
+        ("inline-", VarTarget::Width, 0),
+        ("block-", VarTarget::Height, 0),
+        ("min-w-", VarTarget::MinWidth, 0),
+        ("max-w-", VarTarget::MaxWidth, 0),
+        ("min-h-", VarTarget::MinHeight, 0),
+        ("max-h-", VarTarget::MaxHeight, 0),
+        ("w-", VarTarget::Width, 0),
+        ("h-", VarTarget::Height, 0),
+        ("rounded-tl-", VarTarget::BorderRadius, 0b0001),
+        ("rounded-tr-", VarTarget::BorderRadius, 0b0010),
+        ("rounded-br-", VarTarget::BorderRadius, 0b0100),
+        ("rounded-bl-", VarTarget::BorderRadius, 0b1000),
+        ("rounded-ss-", VarTarget::BorderRadiusLogical, 0b0001),
+        ("rounded-se-", VarTarget::BorderRadiusLogical, 0b0010),
+        ("rounded-ee-", VarTarget::BorderRadiusLogical, 0b0100),
+        ("rounded-es-", VarTarget::BorderRadiusLogical, 0b1000),
+        ("rounded-t-", VarTarget::BorderRadius, 0b0011),
+        ("rounded-r-", VarTarget::BorderRadius, 0b0110),
+        ("rounded-b-", VarTarget::BorderRadius, 0b1100),
+        ("rounded-l-", VarTarget::BorderRadius, 0b1001),
+        ("rounded-s-", VarTarget::BorderRadiusLogical, 0b1001),
+        ("rounded-e-", VarTarget::BorderRadiusLogical, 0b0110),
+        ("rounded-", VarTarget::BorderRadius, 0b1111),
+        ("font-", VarTarget::FontFamily, 0),
+        ("leading-", VarTarget::LineHeight, 0),
+        ("ease-", VarTarget::TransitionTiming, 0),
     ];
     for &(prefix, target, mask) in TABLE {
         if let Some(rest) = tok.strip_prefix(prefix) {
@@ -866,25 +1410,20 @@ fn match_length_or_font_prefix(tok: &str) -> Option<(ThemeVarTarget, u8, &str)> 
 
 fn is_valid_theme_token_ident(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= 32
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn split_named_alpha(rest: &str) -> Option<(&str, OptF32)> {
+fn split_named_alpha(rest: &str) -> Option<(&str, Option<f32>)> {
     match split_top_level_slash(rest) {
-        Some((l, r)) => {
-            let a = parse_alpha_modifier_value(r)?;
-            Some((l, OptF32::some(a)))
-        }
-        None => Some((rest, OptF32::NONE)),
+        Some((l, r)) => Some((l, Some(parse_alpha_modifier_value(r)?))),
+        None => Some((rest, None)),
     }
 }
 
-fn theme_value_to_fallback(val: &crate::theme::ThemeValue) -> InlineStr<52> {
-    use crate::theme::ThemeValue;
-    let formatted = match val {
+fn theme_value_to_fallback_string(val: &ThemeValue) -> String {
+    match val {
         ThemeValue::Color(c) => {
             if c.a == 255 {
                 format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
@@ -896,46 +1435,33 @@ fn theme_value_to_fallback(val: &crate::theme::ThemeValue) -> InlineStr<52> {
         ThemeValue::Number(n) => format!("{n}"),
         ThemeValue::Font(s) | ThemeValue::Shadow(s) | ThemeValue::Raw(s) => s.clone(),
         ThemeValue::Ease([x1, y1, x2, y2]) => format!("cubic-bezier({x1},{y1},{x2},{y2})"),
-    };
-    if formatted.len() <= 52 {
-        InlineStr::<52>::from_str(&formatted)
-    } else {
-        InlineStr::<52>::EMPTY
     }
 }
 
 fn push_named_var<T: StyleSink + ?Sized>(
     sink: &mut T,
     theme: &crate::theme::IssTheme,
-    target: ThemeVarTarget,
+    target: VarTarget,
     mask: u8,
     negate: bool,
-    alpha: OptF32,
+    alpha: Option<f32>,
     canonical_var: &str,
 ) -> bool {
-    if canonical_var.len() > 40 {
-        return false;
-    }
     let fallback = theme
         .get(canonical_var)
-        .map(theme_value_to_fallback)
-        .unwrap_or(InlineStr::<52>::EMPTY);
-    sink.push_theme_binding(ThemeVarBinding::new(
-        target,
-        mask,
-        negate,
-        alpha,
-        InlineStr::<40>::from_str(canonical_var),
+        .map(theme_value_to_fallback_string)
+        .unwrap_or_default();
+    let v = ParsedVar {
+        var_name: Some(canonical_var.to_owned()),
+        raw_expr: format!("var({canonical_var})"),
         fallback,
-    ));
-    true
+        alpha,
+        hint: VarTypeHint::None,
+    };
+    emit_var_target(sink, target, mask, negate, &v)
 }
 
-/// Resolves custom Tailwind CSS v4 `@theme` named utilities (e.g. `bg-frost-shell`, `text-ink`,
-/// `border-hair`, `rounded-window`, `shadow-window-frost`, `inset-shadow-edge-frost`,
-/// `backdrop-blur-frost`, `ease-out-quint`, `animate-fade-up`, `text-meta`, `tracking-ui`)
-/// against tokens registered on `theme`, emitting dynamic [`ThemeVarBinding`]s with inline
-/// fallbacks from `theme` so they work both standalone and with live `theme_provider` overrides.
+/// Resolves custom Tailwind CSS v4 `@theme` named utilities against tokens registered on `theme`.
 pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
     sink: &mut T,
     token: &str,
@@ -947,7 +1473,6 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         None => (false, token),
     };
 
-    // Signed tracking (`tracking-ui`, `-tracking-ui`)
     if let Some(rest) = pos.strip_prefix("tracking-") {
         if is_valid_theme_token_ident(rest) {
             let var = format!("--tracking-{rest}");
@@ -955,10 +1480,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                 return Ok(push_named_var(
                     sink,
                     theme,
-                    ThemeVarTarget::LetterSpacing,
+                    VarTarget::LetterSpacing,
                     0,
                     neg,
-                    OptF32::NONE,
+                    None,
                     &var,
                 ));
             }
@@ -968,135 +1493,38 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         return Ok(false);
     }
 
-    // `backdrop-blur-<name>` and `blur-<name>` -> `--blur-<name>`
-    if let Some(rest) = token.strip_prefix("backdrop-blur-") {
-        if is_valid_theme_token_ident(rest) {
-            let var = format!("--blur-{rest}");
-            if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    ThemeVarTarget::BackdropBlur,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
-            }
-        }
-    }
-    if let Some(rest) = token.strip_prefix("blur-") {
-        if is_valid_theme_token_ident(rest) {
-            let var = format!("--blur-{rest}");
-            if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    ThemeVarTarget::FilterBlur,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
+    let simple_theme_prefixes: &[(&str, &str, VarTarget)] = &[
+        ("backdrop-blur-", "--blur-", VarTarget::BackdropBlur),
+        ("blur-", "--blur-", VarTarget::FilterBlur),
+        ("ease-", "--ease-", VarTarget::TransitionTiming),
+        ("animate-", "--animate-", VarTarget::Animation),
+        ("font-", "--font-", VarTarget::FontFamily),
+        ("leading-", "--leading-", VarTarget::LineHeight),
+    ];
+    for &(tok_p, var_p, target) in simple_theme_prefixes {
+        if let Some(rest) = token.strip_prefix(tok_p) {
+            if is_valid_theme_token_ident(rest) {
+                let var = format!("{var_p}{rest}");
+                if theme.has_var(&var) {
+                    return Ok(push_named_var(sink, theme, target, 0, false, None, &var));
+                }
             }
         }
     }
 
-    // `ease-<name>` -> `--ease-<name>`
-    if let Some(rest) = token.strip_prefix("ease-") {
-        if is_valid_theme_token_ident(rest) {
-            let var = format!("--ease-{rest}");
-            if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    ThemeVarTarget::TransitionTiming,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
-            }
-        }
-    }
-
-    // `animate-<name>` -> `--animate-<name>`
-    if let Some(rest) = token.strip_prefix("animate-") {
-        if is_valid_theme_token_ident(rest) {
-            let var = format!("--animate-{rest}");
-            if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    ThemeVarTarget::Animation,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
-            }
-        }
-    }
-
-    // `font-<name>` -> `--font-<name>`
-    if let Some(rest) = token.strip_prefix("font-") {
-        if is_valid_theme_token_ident(rest) {
-            let var = format!("--font-{rest}");
-            if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    ThemeVarTarget::FontFamily,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
-            }
-        }
-    }
-
-    // `leading-<name>` -> `--leading-<name>`
-    if let Some(rest) = token.strip_prefix("leading-") {
-        if is_valid_theme_token_ident(rest) {
-            let var = format!("--leading-{rest}");
-            if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    ThemeVarTarget::LineHeight,
-                    0,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
-            }
-        }
-    }
-
-    // `rounded*-<name>` -> `--radius-<name>`
     if let Some((target, mask, rest)) = match_length_or_font_prefix(token) {
         if matches!(
             target,
-            ThemeVarTarget::BorderRadius | ThemeVarTarget::BorderRadiusLogical
+            VarTarget::BorderRadius | VarTarget::BorderRadiusLogical
         ) && is_valid_theme_token_ident(rest)
         {
             let var = format!("--radius-{rest}");
             if theme.has_var(&var) {
-                return Ok(push_named_var(
-                    sink,
-                    theme,
-                    target,
-                    mask,
-                    false,
-                    OptF32::NONE,
-                    &var,
-                ));
+                return Ok(push_named_var(sink, theme, target, mask, false, None, &var));
             }
         }
     }
 
-    // `inset-shadow-<name>[/<alpha>]` -> `--inset-shadow-<name>` (or `--color-<name>`)
     if let Some(rest) = token.strip_prefix("inset-shadow-") {
         if let Some((name, alpha)) = split_named_alpha(rest) {
             if is_valid_theme_token_ident(name) {
@@ -1106,10 +1534,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                         return Ok(push_named_var(
                             sink,
                             theme,
-                            ThemeVarTarget::InsetBoxShadow,
+                            VarTarget::InsetBoxShadow,
                             0,
                             false,
-                            OptF32::NONE,
+                            None,
                             &svar,
                         ));
                     }
@@ -1119,7 +1547,7 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     return Ok(push_named_var(
                         sink,
                         theme,
-                        ThemeVarTarget::InsetShadowColor,
+                        VarTarget::InsetShadowColor,
                         0,
                         false,
                         alpha,
@@ -1130,7 +1558,6 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // `shadow-<name>[/<alpha>]` -> `--shadow-<name>` (or `--color-<name>`)
     if let Some(rest) = token.strip_prefix("shadow-") {
         if let Some((name, alpha)) = split_named_alpha(rest) {
             if is_valid_theme_token_ident(name) {
@@ -1140,10 +1567,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                         return Ok(push_named_var(
                             sink,
                             theme,
-                            ThemeVarTarget::BoxShadow,
+                            VarTarget::BoxShadow,
                             0,
                             false,
-                            OptF32::NONE,
+                            None,
                             &svar,
                         ));
                     }
@@ -1153,7 +1580,7 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     return Ok(push_named_var(
                         sink,
                         theme,
-                        ThemeVarTarget::ShadowColor,
+                        VarTarget::ShadowColor,
                         0,
                         false,
                         alpha,
@@ -1164,7 +1591,6 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // `text-shadow-<name>[/<alpha>]` -> `--color-<name>`
     if let Some(rest) = token.strip_prefix("text-shadow-") {
         if let Some((name, alpha)) = split_named_alpha(rest) {
             if is_valid_theme_token_ident(name) {
@@ -1173,7 +1599,7 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     return Ok(push_named_var(
                         sink,
                         theme,
-                        ThemeVarTarget::TextShadowColor,
+                        VarTarget::TextShadowColor,
                         0,
                         false,
                         alpha,
@@ -1184,7 +1610,6 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // `text-<name>[/<alpha>]` -> `--color-<name>` OR `--text-<name>` (+ optional `--text-<name>--line-height`)
     if let Some(rest) = token.strip_prefix("text-") {
         if let Some((name, alpha)) = split_named_alpha(rest) {
             if is_valid_theme_token_ident(name) {
@@ -1193,7 +1618,7 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     return Ok(push_named_var(
                         sink,
                         theme,
-                        ThemeVarTarget::TextColor,
+                        VarTarget::TextColor,
                         0,
                         false,
                         alpha,
@@ -1206,10 +1631,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                         let ok = push_named_var(
                             sink,
                             theme,
-                            ThemeVarTarget::FontSize,
+                            VarTarget::FontSize,
                             0,
                             false,
-                            OptF32::NONE,
+                            None,
                             &tvar,
                         );
                         let lh_var = format!("--text-{name}--line-height");
@@ -1217,10 +1642,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                             push_named_var(
                                 sink,
                                 theme,
-                                ThemeVarTarget::LineHeight,
+                                VarTarget::LineHeight,
                                 0,
                                 false,
-                                OptF32::NONE,
+                                None,
                                 &lh_var,
                             );
                         }
@@ -1231,18 +1656,17 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // `border[-side]-<name>[/<alpha>]` -> `--color-<name>`
     if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token) {
         if let Some((name, alpha)) = split_named_alpha(rest) {
             if is_valid_theme_token_ident(name) {
                 let cvar = format!("--color-{name}");
                 if theme.has_var(&cvar) {
                     let target = if is_uniform {
-                        ThemeVarTarget::BorderColor
+                        VarTarget::BorderColor
                     } else if is_logical {
-                        ThemeVarTarget::BorderSideColorLogical
+                        VarTarget::BorderSideColorLogical
                     } else {
-                        ThemeVarTarget::BorderSideColor
+                        VarTarget::BorderSideColor
                     };
                     return Ok(push_named_var(
                         sink,
@@ -1258,23 +1682,12 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         }
     }
 
-    // All other color utilities (`bg-*`, `fill-*`, `stroke-*`, `ring-*`, `inset-ring-*`, `outline-*`,
-    // `decoration-*`, `divide-*`, `accent-*`, `caret-*`, `from-*`, `via-*`, `to-*`, `drop-shadow-*`,
-    // `scrollbar-thumb-*`, `scrollbar-track-*`) -> `--color-<name>`
     if let Some((target, rest)) = match_color_prefix(token) {
         if let Some((name, alpha)) = split_named_alpha(rest) {
             if is_valid_theme_token_ident(name) {
                 let cvar = format!("--color-{name}");
                 if theme.has_var(&cvar) {
-                    return Ok(push_named_var(
-                        sink,
-                        theme,
-                        target,
-                        0,
-                        false,
-                        alpha,
-                        &cvar,
-                    ));
+                    return Ok(push_named_var(sink, theme, target, 0, false, alpha, &cvar));
                 }
             }
         }

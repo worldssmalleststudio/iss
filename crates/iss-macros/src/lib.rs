@@ -7,9 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod emit;
-mod emit_op;
 
-use iss_core::{parse_classes, parse_classes_with_theme, IssTheme};
+use iss_core::{parse_classes_spec, parse_classes_spec_with_theme, IssTheme};
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
 /// Parses Tailwind CSS v4 utility classes at compile time and returns a `Copy` `TwStyle` handle.
@@ -63,11 +62,11 @@ pub fn __private_tw_themed(input: TokenStream) -> TokenStream {
         Err((msg, span)) => return compile_error_tokens(&msg, span),
     };
     let theme = IssTheme::from_css_vars(&theme_css);
-    let style = match parse_classes_with_theme(&class_str, &theme) {
+    let spec = match parse_classes_spec_with_theme(&class_str, &theme) {
         Ok(s) => s,
         Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
     };
-    emit::emit_compiled_style_tokens(&style, &root_tokens)
+    emit::emit_style_spec_tokens(&spec, &root_tokens)
 }
 
 fn expand_tw(root_tokens: &[TokenTree], input: TokenStream) -> TokenStream {
@@ -92,11 +91,11 @@ fn expand_tw(root_tokens: &[TokenTree], input: TokenStream) -> TokenStream {
                     Err((msg, span)) => return compile_error_tokens(&msg, span),
                 };
                 let theme = IssTheme::from_css_vars(&theme_css);
-                let style = match parse_classes_with_theme(&class_str, &theme) {
+                let spec = match parse_classes_spec_with_theme(&class_str, &theme) {
                     Ok(s) => s,
                     Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
                 };
-                return emit::emit_compiled_style_tokens(&style, root_tokens);
+                return emit::emit_style_spec_tokens(&spec, root_tokens);
             }
         }
     }
@@ -107,12 +106,12 @@ fn expand_tw(root_tokens: &[TokenTree], input: TokenStream) -> TokenStream {
             Err((msg, span)) => return compile_error_tokens(&msg, span),
         };
 
-    let style = match parse_classes(&class_str) {
+    let spec = match parse_classes_spec(&class_str) {
         Ok(s) => s,
         Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
     };
 
-    emit::emit_compiled_style_tokens(&style, root_tokens)
+    emit::emit_style_spec_tokens(&spec, root_tokens)
 }
 
 fn split_root_prefix(input: TokenStream) -> Result<(Vec<TokenTree>, TokenStream), (String, Span)> {

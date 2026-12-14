@@ -1,7 +1,7 @@
 //! Typed Rust builder methods for `group`/`peer` markers and extended selector variants
 //! (`group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
 
-use crate::parser::StyleSink;
+use super::BuilderStyleSink;
 use crate::style::{
     px_to_le_bytes, AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, ContainerType,
     InlineStr, IssStyle, MediaPref, PseudoElement, SelectorAtom, SelectorChain, SimpleState,

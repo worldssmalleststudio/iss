@@ -18,7 +18,8 @@ use crate::values::{
     FilterOp, FilterOpSpec, FilterSlots, FontFamilyEntrySpec, FontFamilyStackSpec,
     FontFeatureListSpec, FontFeatureTag, GradientKind, GradientSpec, GradientStopSpec,
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
-    LetterSpacingExpr, LineHeightExpr, LinearDirection, ListStyleTypeSpec, MaskGradientSlots,
+    LetterSpacingExpr, LineHeightExpr, LinearDirection, ListStyleTypeSpec, MaskEdgeStopSpec,
+    MaskGradientSlots,
     MaskImageDecl, MaskLayerSpec, OffsetExpr, PaintImageSpec, PathVerb, RadialSizeSpec, RingDecl,
     ScrollbarColorsSpec, SizeExpr, SvgPaintSpec, TransformDecl, TransformOpSpec, TransformSlots,
     TransitionTargetSpec, ViaSlot, ViewportUnit,
@@ -35,7 +36,7 @@ use crate::{
     ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
     PointerEvents, Position, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
-    ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    DropShadowPreset, ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
     TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
     TouchAction, TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
     WhiteSpace, WordBreak, ZIndex,
@@ -381,6 +382,7 @@ impl_emit_const_unit_enum!(
     ScrollSnapStop => "ScrollSnapStop",
     ScrollSnapType => "ScrollSnapType",
     ScrollSnapStrictness => "ScrollSnapStrictness",
+    DropShadowPreset => "DropShadowPreset",
     ShadowPreset => "ShadowPreset",
     StepPosition => "StepPosition",
     GradientDirection => "GradientDirection",
@@ -1456,6 +1458,12 @@ impl EmitConst for FilterSlots<OwnedStorage> {
         self.sepia.emit_const(out, root);
         out.push_str(", drop_shadow: ");
         self.drop_shadow.emit_const(out, root);
+        out.push_str(", drop_shadow_preset: ");
+        self.drop_shadow_preset.emit_const(out, root);
+        out.push_str(", drop_shadow_color: ");
+        self.drop_shadow_color.emit_const(out, root);
+        out.push_str(", drop_shadow_alpha: ");
+        self.drop_shadow_alpha.emit_const(out, root);
         out.push_str(" }");
     }
 }
@@ -1682,14 +1690,26 @@ impl EmitConst for BgGradientSlots<OwnedStorage> {
             "{root}::values::BgGradientSlots::<{root}::storage::StaticStorage> {{ kind: "
         );
         self.kind.emit_const(out, root);
+        out.push_str(", radial_shape: ");
+        self.radial_shape.emit_const(out, root);
+        out.push_str(", radial_extent: ");
+        self.radial_extent.emit_const(out, root);
         out.push_str(", interp: ");
         self.interp.emit_const(out, root);
+        out.push_str(", grad_at: ");
+        self.grad_at.emit_const(out, root);
         out.push_str(", from: ");
         self.from.emit_const(out, root);
+        out.push_str(", from_pos: ");
+        self.from_pos.emit_const(out, root);
         out.push_str(", via: ");
         self.via.emit_const(out, root);
+        out.push_str(", via_pos: ");
+        self.via_pos.emit_const(out, root);
         out.push_str(", to: ");
         self.to.emit_const(out, root);
+        out.push_str(", to_pos: ");
+        self.to_pos.emit_const(out, root);
         out.push_str(", size: ");
         self.size.emit_const(out, root);
         out.push_str(", position: ");
@@ -1759,6 +1779,23 @@ impl EmitConst for MaskLayerSpec<OwnedStorage> {
     }
 }
 
+impl EmitConst for MaskEdgeStopSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::MaskEdgeStopSpec::<{root}::storage::StaticStorage> {{ from_color: "
+        );
+        self.from_color.emit_const(out, root);
+        out.push_str(", from_pos: ");
+        self.from_pos.emit_const(out, root);
+        out.push_str(", to_color: ");
+        self.to_color.emit_const(out, root);
+        out.push_str(", to_pos: ");
+        self.to_pos.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
 impl EmitConst for MaskGradientSlots<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
         let _ = write!(
@@ -1766,10 +1803,22 @@ impl EmitConst for MaskGradientSlots<OwnedStorage> {
             "{root}::values::MaskGradientSlots::<{root}::storage::StaticStorage> {{ kind: "
         );
         self.kind.emit_const(out, root);
+        out.push_str(", radial_shape: ");
+        self.radial_shape.emit_const(out, root);
+        out.push_str(", radial_extent: ");
+        self.radial_extent.emit_const(out, root);
+        out.push_str(", radial_at: ");
+        self.radial_at.emit_const(out, root);
         out.push_str(", from: ");
         self.from.emit_const(out, root);
+        out.push_str(", from_pos: ");
+        self.from_pos.emit_const(out, root);
         out.push_str(", to: ");
         self.to.emit_const(out, root);
+        out.push_str(", to_pos: ");
+        self.to_pos.emit_const(out, root);
+        out.push_str(", edge_stops: ");
+        self.edge_stops.emit_const(out, root);
         out.push_str(", mode: ");
         self.mode.emit_const(out, root);
         out.push_str(", composite: ");
@@ -2037,18 +2086,24 @@ impl EmitConst for TransformSlots<OwnedStorage> {
         self.translate_y.emit_const(out, root);
         out.push_str(", translate_z: ");
         self.translate_z.emit_const(out, root);
+        out.push_str(", translate_resets_prior: ");
+        self.translate_resets_prior.emit_const(out, root);
         out.push_str(", scale_x: ");
         self.scale_x.emit_const(out, root);
         out.push_str(", scale_y: ");
         self.scale_y.emit_const(out, root);
         out.push_str(", scale_z: ");
         self.scale_z.emit_const(out, root);
+        out.push_str(", scale_resets_prior: ");
+        self.scale_resets_prior.emit_const(out, root);
         out.push_str(", rotate_x_deg: ");
         self.rotate_x_deg.emit_const(out, root);
         out.push_str(", rotate_y_deg: ");
         self.rotate_y_deg.emit_const(out, root);
         out.push_str(", rotate_z_deg: ");
         self.rotate_z_deg.emit_const(out, root);
+        out.push_str(", rotate_resets_prior: ");
+        self.rotate_resets_prior.emit_const(out, root);
         out.push_str(", skew_x_deg: ");
         self.skew_x_deg.emit_const(out, root);
         out.push_str(", skew_y_deg: ");
@@ -2162,6 +2217,10 @@ impl EmitConst for RingDecl<OwnedStorage> {
         self.color.emit_const(out, root);
         out.push_str(", inset: ");
         self.inset.emit_const(out, root);
+        out.push_str(", inset_width: ");
+        self.inset_width.emit_const(out, root);
+        out.push_str(", inset_color: ");
+        self.inset_color.emit_const(out, root);
         out.push_str(" }");
     }
 }

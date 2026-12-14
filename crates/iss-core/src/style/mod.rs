@@ -9,6 +9,7 @@ pub mod compute;
 pub mod computed;
 pub mod monoid;
 pub mod spec;
+pub(crate) mod spec_bridge;
 
 mod accessors;
 mod apply;
@@ -50,7 +51,7 @@ pub use monoid::{
 pub use spec::{
     DirMask, IntraTier, MediaFlags, OwnedStyleSpec, Predicate, PredicateFlags, Rule,
     SelectorAtom as SpecSelectorAtom, SelectorMarkers as SpecSelectorMarkers, StaticStyleSpec,
-    StyleSpec, StyleSpecData, TokenRule, TwStyle as SpecTwStyle,
+    StyleSpec, StyleSpecData, TokenRule, TwStyle,
 };
 pub use breakpoints::*;
 pub use cold_effects::*;

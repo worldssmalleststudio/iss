@@ -21,8 +21,8 @@ use iced::{mouse, touch, Background, Color, Element, Event, Length, Padding, Poi
 use iss_core::{
     AccentColor, Appearance, CaretColor, ColorScheme, Cursor, IssColor, IssStyle, LineHeight,
     NodeStateFlags, Overflow, PointerEvents, ScrollSnapAlign, ScrollSnapStrictness,
-    ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, StyleRef, TouchAction, TwStyle,
-    WillChange, DEFAULT_BORDER_COLOR,
+    ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, StyleRef, TouchAction, WillChange,
+    DEFAULT_BORDER_COLOR,
 };
 
 use crate::decorators::corners_to_radius;
@@ -1615,10 +1615,10 @@ where
                 maybe_intercept_vertical_rail(st, width_mode, bar_width, bar_margin, status)
             });
         } else if let StyleRef::Static(compiled) = style {
-            let tw_style = TwStyle(compiled);
+            let compiled = *compiled;
             scroller = scroller.style(move |_theme: &Theme, status| {
                 let st = if crate::selector_ctx::has_active_inherited_ops() {
-                    let owned = tw_style.to_style();
+                    let owned = compiled.to_style();
                     eval_scrollable_style(&owned, &IssNodeState::NONE, status)
                 } else {
                     sb_snap.to_iced_style(status)

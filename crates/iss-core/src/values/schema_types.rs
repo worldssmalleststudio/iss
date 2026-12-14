@@ -85,10 +85,22 @@ impl BoxShadowSlots<OwnedStorage> {
         Self {
             outer_preset: other.outer_preset.or(self.outer_preset),
             outer_color: other.outer_color.clone().or_else(|| self.outer_color.clone()),
-            outer_alpha: other.outer_alpha.or(self.outer_alpha),
+            outer_alpha: other.outer_alpha.or_else(|| {
+                if other.outer_preset.is_some() {
+                    None
+                } else {
+                    self.outer_alpha
+                }
+            }),
             inset_preset: other.inset_preset.or(self.inset_preset),
             inset_color: other.inset_color.clone().or_else(|| self.inset_color.clone()),
-            inset_alpha: other.inset_alpha.or(self.inset_alpha),
+            inset_alpha: other.inset_alpha.or_else(|| {
+                if other.inset_preset.is_some() {
+                    None
+                } else {
+                    self.inset_alpha
+                }
+            }),
         }
     }
 }
@@ -473,8 +485,8 @@ impl ResolvedCursor {
 pub enum ScrollbarColorsSpec<S: Storage> {
     Auto,
     Custom {
-        thumb: ColorExpr<S>,
-        track: ColorExpr<S>,
+        thumb: Option<ColorExpr<S>>,
+        track: Option<ColorExpr<S>>,
     },
 }
 
@@ -485,8 +497,8 @@ impl<S: Storage> ScrollbarColorsSpec<S> {
         match self {
             Self::Auto => ScrollbarColorsSpec::Auto,
             Self::Custom { thumb, track } => ScrollbarColorsSpec::Custom {
-                thumb: thumb.to_owned_expr(),
-                track: track.to_owned_expr(),
+                thumb: thumb.as_ref().map(ColorExpr::to_owned_expr),
+                track: track.as_ref().map(ColorExpr::to_owned_expr),
             },
         }
     }
@@ -870,22 +882,48 @@ pub enum ResolvedGridTemplate {
     Tracks(crate::storage::SmallCow<ResolvedGridTrack, 4>),
 }
 
-/// Authored Tailwind v4 `ring-*` declaration.
+/// Authored Tailwind v4 `ring-*` and `inset-ring-*` declaration (composable right-biased slots).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RingDecl<S: Storage> {
-    pub width: LengthExpr<S>,
+    pub width: Option<LengthExpr<S>>,
     pub color: Option<ColorExpr<S>>,
-    pub inset: bool,
+    pub inset: Option<bool>,
+    pub inset_width: Option<LengthExpr<S>>,
+    pub inset_color: Option<ColorExpr<S>>,
 }
 
 impl Copy for RingDecl<StaticStorage> {}
 
 impl<S: Storage> RingDecl<S> {
+    pub const fn empty() -> Self {
+        Self {
+            width: None,
+            color: None,
+            inset: None,
+            inset_width: None,
+            inset_color: None,
+        }
+    }
+
     pub fn to_owned_decl(&self) -> RingDecl<OwnedStorage> {
         RingDecl {
-            width: self.width.to_owned_expr(),
+            width: self.width.as_ref().map(LengthExpr::to_owned_expr),
             color: self.color.as_ref().map(ColorExpr::to_owned_expr),
             inset: self.inset,
+            inset_width: self.inset_width.as_ref().map(LengthExpr::to_owned_expr),
+            inset_color: self.inset_color.as_ref().map(ColorExpr::to_owned_expr),
+        }
+    }
+}
+
+impl RingDecl<OwnedStorage> {
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
+            width: other.width.clone().or_else(|| self.width.clone()),
+            color: other.color.clone().or_else(|| self.color.clone()),
+            inset: other.inset.or(self.inset),
+            inset_width: other.inset_width.clone().or_else(|| self.inset_width.clone()),
+            inset_color: other.inset_color.clone().or_else(|| self.inset_color.clone()),
         }
     }
 }
@@ -905,6 +943,8 @@ pub struct ResolvedRing {
     pub width_px: f32,
     pub color: IssColor,
     pub inset: bool,
+    pub inset_width_px: f32,
+    pub inset_color: IssColor,
 }
 
 /// Authored SVG `fill` / `stroke` paint expression.

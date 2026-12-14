@@ -26,7 +26,10 @@ pub mod values;
 
 pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::{parse_alpha_modifier_value, parse_arbitrary_color, IssColor};
-pub use parser::{parse_classes, parse_classes_with_theme, ParseError};
+pub use parser::{
+    parse_classes, parse_classes_spec, parse_classes_spec_with_theme, parse_classes_with_theme,
+    ParseError,
+};
 pub use theme::{IntoThemeEase, IssTheme, ThemeValue};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, escape_css_class_ident,

@@ -1,7 +1,7 @@
 //! Typed builder methods for typography, tables, transforms, transitions, animations, SVG, a11y, and interactivity.
 
 use crate::color::IssColor;
-use crate::parser::{apply_glass_preset_sink, StyleSink};
+use super::{apply_glass_preset_builder as apply_glass_preset_sink, BuilderStyleSink};
 use crate::style::*;
 use super::{Px, TwUnit, VariantBuilder};
 

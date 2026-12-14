@@ -544,8 +544,7 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
     }
     if let Some(rest) = token.strip_prefix("size-") {
         let len = parse_size_length(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_width(len);
-        style.set_height(len);
+        style.set_size_shorthand(len);
         return Ok(true);
     }
     Ok(false)

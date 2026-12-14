@@ -617,14 +617,14 @@ pub trait IntoOptionalStyle<'a> {
 impl<'a> IntoOptionalStyle<'a> for TwStyle {
     #[inline]
     fn into_optional_style(self) -> Option<StyleRef<'a>> {
-        Some(StyleRef::Static(self.0))
+        Some(self.as_style_ref())
     }
 }
 
 impl<'a> IntoOptionalStyle<'a> for &TwStyle {
     #[inline]
     fn into_optional_style(self) -> Option<StyleRef<'a>> {
-        Some(StyleRef::Static(self.0))
+        Some(self.as_style_ref())
     }
 }
 

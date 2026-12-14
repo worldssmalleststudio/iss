@@ -790,10 +790,10 @@ where
         if is_static_control_style(&style, &state) {
             let snap = SliderStaticSnap::from_style(&style);
             if let StyleRef::Static(compiled) = &style {
-                let tw_style = TwStyle(compiled);
+                let compiled = *compiled;
                 self = self.style(move |_theme: &Theme, status| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = tw_style.to_style();
+                        let owned = compiled.to_style();
                         return eval_slider_style(&owned, &IssNodeState::NONE, status);
                     }
                     snap.to_style(status)

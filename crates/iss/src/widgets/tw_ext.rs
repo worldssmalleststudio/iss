@@ -1005,10 +1005,10 @@ where
         let light_snap = InteractiveSnapshot::from_style_for_button(&light_style);
         let dark_snap = InteractiveSnapshot::from_style_for_button(&dark_style);
         let styled = if let StyleRef::Static(compiled) = style {
-            let tw_style = TwStyle(compiled);
+            let compiled = *compiled;
             btn.style(move |_theme: &Theme, status| {
                 if crate::selector_ctx::has_active_inherited_ops() {
-                    let owned = tw_style.to_style();
+                    let owned = compiled.to_style();
                     return eval_button_style_in_scope(
                         &owned,
                         &IssNodeState::NONE,
@@ -1057,10 +1057,10 @@ where
             iss_core::SelectorEvalContext::new().with_direction(iss_core::IssDirection::Rtl);
         let rtl_snap = InteractiveSnapshot::from_style_with_ctx_for_button(style, &rtl_ctx);
         let styled = if let StyleRef::Static(compiled) = style {
-            let tw_style = TwStyle(compiled);
+            let compiled = *compiled;
             btn.style(move |_theme: &Theme, status| {
                 if crate::selector_ctx::has_active_inherited_ops() {
-                    let owned = tw_style.to_style();
+                    let owned = compiled.to_style();
                     return eval_button_style_in_scope(
                         &owned,
                         &IssNodeState::NONE,
@@ -1098,10 +1098,10 @@ where
     }
     let snap = InteractiveSnapshot::from_style_for_button(style);
     let styled = if let StyleRef::Static(compiled) = style {
-        let tw_style = TwStyle(compiled);
+        let compiled = *compiled;
         btn.style(move |_theme: &Theme, status| {
             if crate::selector_ctx::has_active_inherited_ops() {
-                let owned = tw_style.to_style();
+                let owned = compiled.to_style();
                 return eval_button_style_in_scope(
                     &owned,
                     &IssNodeState::NONE,
@@ -2902,10 +2902,10 @@ where
         if is_static_control_style(&style, &state) {
             let snap = SliderStaticSnap::from_style(&style);
             if let StyleRef::Static(compiled) = &style {
-                let tw_style = TwStyle(compiled);
+                let compiled = *compiled;
                 self = self.style(move |_theme: &Theme, status| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = tw_style.to_style();
+                        let owned = compiled.to_style();
                         return eval_slider_style(&owned, &IssNodeState::NONE, status);
                     }
                     snap.to_style(status)
@@ -2970,10 +2970,10 @@ where
         if is_static_control_style(&style, &state) {
             let snap = ProgressBarStaticSnap::from_style(&style);
             if let StyleRef::Static(compiled) = &style {
-                let tw_style = TwStyle(compiled);
+                let compiled = *compiled;
                 self = self.style(move |_theme: &Theme| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = tw_style.to_style();
+                        let owned = compiled.to_style();
                         return eval_progress_bar_style(&owned, &IssNodeState::NONE);
                     }
                     snap.to_style()
@@ -3044,10 +3044,10 @@ where
         if is_static_control_style(&style, &state) {
             let snap = TogglerStaticSnap::from_style(&style);
             if let StyleRef::Static(compiled) = &style {
-                let tw_style = TwStyle(compiled);
+                let compiled = *compiled;
                 self = self.style(move |_theme: &Theme, status| {
                     if crate::selector_ctx::has_active_inherited_ops() {
-                        let owned = tw_style.to_style();
+                        let owned = compiled.to_style();
                         return eval_toggler_style(&owned, &IssNodeState::NONE, status);
                     }
                     snap.to_style(status)

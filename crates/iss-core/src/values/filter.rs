@@ -71,6 +71,9 @@ pub struct FilterSlots<S: Storage> {
     pub saturate: Option<f32>,
     pub sepia: Option<f32>,
     pub drop_shadow: Option<DropShadowOp>,
+    pub drop_shadow_preset: Option<crate::DropShadowPreset>,
+    pub drop_shadow_color: Option<ColorExpr<S>>,
+    pub drop_shadow_alpha: Option<f32>,
 }
 
 impl Copy for FilterSlots<StaticStorage> {}
@@ -88,6 +91,9 @@ impl<S: Storage> FilterSlots<S> {
             saturate: None,
             sepia: None,
             drop_shadow: None,
+            drop_shadow_preset: None,
+            drop_shadow_color: None,
+            drop_shadow_alpha: None,
         }
     }
 
@@ -103,6 +109,9 @@ impl<S: Storage> FilterSlots<S> {
             saturate: self.saturate,
             sepia: self.sepia,
             drop_shadow: self.drop_shadow,
+            drop_shadow_preset: self.drop_shadow_preset,
+            drop_shadow_color: self.drop_shadow_color.as_ref().map(ColorExpr::to_owned_expr),
+            drop_shadow_alpha: self.drop_shadow_alpha,
         }
     }
 }
@@ -121,6 +130,18 @@ impl FilterSlots<OwnedStorage> {
             saturate: other.saturate.or(self.saturate),
             sepia: other.sepia.or(self.sepia),
             drop_shadow: other.drop_shadow.or(self.drop_shadow),
+            drop_shadow_preset: other.drop_shadow_preset.or(self.drop_shadow_preset),
+            drop_shadow_color: other
+                .drop_shadow_color
+                .clone()
+                .or_else(|| self.drop_shadow_color.clone()),
+            drop_shadow_alpha: other.drop_shadow_alpha.or_else(|| {
+                if other.drop_shadow_preset.is_some() {
+                    None
+                } else {
+                    self.drop_shadow_alpha
+                }
+            }),
         }
     }
 }

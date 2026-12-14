@@ -7,8 +7,7 @@ pub(super) fn try_apply_visual_keyword<T: StyleSink>(style: &mut T, token: &str)
     match token {
         // Section 7: Outline standalone keywords (#102..#104)
         "outline" => {
-            style.set_outline_style(OutlineStyle::Solid);
-            style.set_outline_width(1.0);
+            style.set_outline_shorthand();
             true
         }
         "outline-solid" => {

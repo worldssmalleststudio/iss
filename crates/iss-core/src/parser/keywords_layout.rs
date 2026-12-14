@@ -1,5 +1,6 @@
 //! Exact standalone keyword utilities for layout, flexbox, grid, typography, borders, and dividers.
 
+use crate::schema::PropValue;
 use crate::style::*;
 use super::StyleSink;
 
@@ -14,11 +15,11 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             true
         }
         "@container" => {
-            style.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
+            style.push_base(PropValue::ContainerType(ContainerType::InlineSize));
             true
         }
         "@container-normal" => {
-            style.push_op(StyleOp::ContainerType(ContainerType::Normal));
+            style.push_base(PropValue::ContainerType(ContainerType::Normal));
             true
         }
         "block" => {

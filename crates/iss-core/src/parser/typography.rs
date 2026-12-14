@@ -1,9 +1,13 @@
 //! Font, line-height, tracking, decoration, list, truncation, and text utility parsers.
 
 use super::layout::parse_positive_u16_or_arbitrary;
+use super::spec_ast::*;
 use super::visual::split_top_level_slash;
 use crate::color::parse_color_token;
+use crate::schema::PropValue;
 use crate::style::*;
+use crate::values::ContentSpec;
+use std::sync::Arc;
 use super::helpers::*;
 use super::{ParseError, StyleSink};
 
@@ -28,7 +32,7 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         let val = decode_tailwind_arbitrary_str(inner);
-        style.set_text_str(TextStrSlot::FontFeatureSettings, &val);
+        style.push_base(PropValue::FontFeatures(parse_font_feature_list(&val)));
         return Ok(true);
     }
 
@@ -48,7 +52,7 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         let fam = decode_font_family_arbitrary(inner);
-        style.set_text_str(TextStrSlot::FontFamilyCustom, &fam);
+        style.push_base(PropValue::FontFamily(parse_font_family_stack(&fam)));
         return Ok(true);
     }
 
@@ -69,7 +73,8 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         let val = decode_tailwind_arbitrary_str(inner);
-        style.set_text_str(TextStrSlot::ListStyleImage, &val);
+        let img = parse_list_style_image_spec(&val);
+        style.push_base(PropValue::ListStyleImage(img));
         return Ok(true);
     }
 
@@ -82,7 +87,7 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         let val = decode_tailwind_arbitrary_str(inner);
-        style.set_text_str(TextStrSlot::ListStyleTypeCustom, &val);
+        style.push_base(PropValue::ListStyleType(parse_list_style_type_spec(&val)));
         return Ok(true);
     }
 
@@ -125,11 +130,7 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
         .and_then(|s| s.strip_suffix(']'))
     {
         let val = decode_quoted_content(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
-        if val.is_empty() {
-            style.push_op(StyleOp::ContentValue(ContentValue::Text));
-        } else {
-            style.set_text_str(TextStrSlot::Content, &val);
-        }
+        style.push_base(PropValue::Content(ContentSpec::Text(Arc::from(val))));
         return Ok(true);
     }
 

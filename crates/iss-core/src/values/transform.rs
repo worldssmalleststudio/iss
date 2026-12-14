@@ -59,12 +59,15 @@ pub struct TransformSlots<S: Storage> {
     pub translate_x: Option<LengthExpr<S>>,
     pub translate_y: Option<LengthExpr<S>>,
     pub translate_z: Option<LengthExpr<S>>,
+    pub translate_resets_prior: bool,
     pub scale_x: Option<f32>,
     pub scale_y: Option<f32>,
     pub scale_z: Option<f32>,
+    pub scale_resets_prior: bool,
     pub rotate_x_deg: Option<f32>,
     pub rotate_y_deg: Option<f32>,
     pub rotate_z_deg: Option<f32>,
+    pub rotate_resets_prior: bool,
     pub skew_x_deg: Option<f32>,
     pub skew_y_deg: Option<f32>,
 }
@@ -77,12 +80,15 @@ impl<S: Storage> TransformSlots<S> {
             translate_x: None,
             translate_y: None,
             translate_z: None,
+            translate_resets_prior: false,
             scale_x: None,
             scale_y: None,
             scale_z: None,
+            scale_resets_prior: false,
             rotate_x_deg: None,
             rotate_y_deg: None,
             rotate_z_deg: None,
+            rotate_resets_prior: false,
             skew_x_deg: None,
             skew_y_deg: None,
         }
@@ -93,12 +99,15 @@ impl<S: Storage> TransformSlots<S> {
             translate_x: self.translate_x.as_ref().map(LengthExpr::to_owned_expr),
             translate_y: self.translate_y.as_ref().map(LengthExpr::to_owned_expr),
             translate_z: self.translate_z.as_ref().map(LengthExpr::to_owned_expr),
+            translate_resets_prior: self.translate_resets_prior,
             scale_x: self.scale_x,
             scale_y: self.scale_y,
             scale_z: self.scale_z,
+            scale_resets_prior: self.scale_resets_prior,
             rotate_x_deg: self.rotate_x_deg,
             rotate_y_deg: self.rotate_y_deg,
             rotate_z_deg: self.rotate_z_deg,
+            rotate_resets_prior: self.rotate_resets_prior,
             skew_x_deg: self.skew_x_deg,
             skew_y_deg: self.skew_y_deg,
         }
@@ -106,18 +115,57 @@ impl<S: Storage> TransformSlots<S> {
 }
 
 impl TransformSlots<OwnedStorage> {
-    /// Right-biased per-channel overlay (`other` overrides `self` where `Some`).
+    /// Right-biased per-channel overlay with per-channel Reset-Barrier (`translate-none`,
+    /// `scale-none`, `rotate-none`), preserving strict monoid associativity and idempotency.
     pub fn overlay(&self, other: &Self) -> Self {
+        let (tx, ty, tz, t_reset) = if other.translate_resets_prior {
+            (
+                other.translate_x.clone(),
+                other.translate_y.clone(),
+                other.translate_z.clone(),
+                true,
+            )
+        } else {
+            (
+                other.translate_x.clone().or_else(|| self.translate_x.clone()),
+                other.translate_y.clone().or_else(|| self.translate_y.clone()),
+                other.translate_z.clone().or_else(|| self.translate_z.clone()),
+                self.translate_resets_prior,
+            )
+        };
+        let (sx, sy, sz, s_reset) = if other.scale_resets_prior {
+            (other.scale_x, other.scale_y, other.scale_z, true)
+        } else {
+            (
+                other.scale_x.or(self.scale_x),
+                other.scale_y.or(self.scale_y),
+                other.scale_z.or(self.scale_z),
+                self.scale_resets_prior,
+            )
+        };
+        let (rx, ry, rz, r_reset) = if other.rotate_resets_prior {
+            (other.rotate_x_deg, other.rotate_y_deg, other.rotate_z_deg, true)
+        } else {
+            (
+                other.rotate_x_deg.or(self.rotate_x_deg),
+                other.rotate_y_deg.or(self.rotate_y_deg),
+                other.rotate_z_deg.or(self.rotate_z_deg),
+                self.rotate_resets_prior,
+            )
+        };
         Self {
-            translate_x: other.translate_x.clone().or_else(|| self.translate_x.clone()),
-            translate_y: other.translate_y.clone().or_else(|| self.translate_y.clone()),
-            translate_z: other.translate_z.clone().or_else(|| self.translate_z.clone()),
-            scale_x: other.scale_x.or(self.scale_x),
-            scale_y: other.scale_y.or(self.scale_y),
-            scale_z: other.scale_z.or(self.scale_z),
-            rotate_x_deg: other.rotate_x_deg.or(self.rotate_x_deg),
-            rotate_y_deg: other.rotate_y_deg.or(self.rotate_y_deg),
-            rotate_z_deg: other.rotate_z_deg.or(self.rotate_z_deg),
+            translate_x: tx,
+            translate_y: ty,
+            translate_z: tz,
+            translate_resets_prior: t_reset,
+            scale_x: sx,
+            scale_y: sy,
+            scale_z: sz,
+            scale_resets_prior: s_reset,
+            rotate_x_deg: rx,
+            rotate_y_deg: ry,
+            rotate_z_deg: rz,
+            rotate_resets_prior: r_reset,
             skew_x_deg: other.skew_x_deg.or(self.skew_x_deg),
             skew_y_deg: other.skew_y_deg.or(self.skew_y_deg),
         }

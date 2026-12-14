@@ -94,6 +94,11 @@ impl<'a> ParseCursor<'a> {
     }
 
     #[inline]
+    pub(super) fn rest(&self) -> &'a str {
+        core::str::from_utf8(&self.bytes[self.pos..]).unwrap_or("")
+    }
+
+    #[inline]
     pub(super) fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
             self.pos += 1;

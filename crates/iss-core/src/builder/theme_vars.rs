@@ -1,7 +1,7 @@
 //! Typed Rust builder methods for Tailwind CSS v4 live theme variables (`(--var)`,
 //! `(--var)/alpha`, `[var(--var, fallback)]`) on both [`IssStyle`] and [`VariantBuilder`].
 
-use crate::parser::StyleSink;
+use super::BuilderStyleSink;
 use crate::style::{InlineStr, IssStyle, OptF32, ThemeVarBinding, ThemeVarTarget};
 use super::VariantBuilder;
 

@@ -17,7 +17,10 @@ use crate::style::spec::{
 };
 use crate::style::PropertyOrder;
 use crate::token::{TokenExpr, TokenId, TokenRef};
-use crate::values::{BgImageDecl, BoxShadowDecl, FilterDecl, MaskImageDecl, TransformDecl};
+use crate::values::{
+    BgImageDecl, BoxShadowDecl, FilterDecl, MaskImageDecl, ScrollbarColorsSpec,
+    TransformDecl,
+};
 
 /// Reset-Barrier binary operator `▷` on [`FilterDecl`] (shared by `filter` and `backdrop-filter`).
 pub fn compose_filter_decl(
@@ -246,6 +249,25 @@ pub fn compose_prop_values(
         (PropValue::TextShadow(a), PropValue::TextShadow(b)) => {
             PropValue::TextShadow(compose_box_shadow_decl(a, b))
         }
+        (PropValue::Ring(a), PropValue::Ring(b)) => PropValue::Ring(a.overlay(b)),
+        (PropValue::ScrollbarColor(a), PropValue::ScrollbarColor(b)) => {
+            PropValue::ScrollbarColor(match (a, b) {
+                (_, ScrollbarColorsSpec::Auto) => ScrollbarColorsSpec::Auto,
+                (ScrollbarColorsSpec::Auto, ScrollbarColorsSpec::Custom { thumb, track }) => {
+                    ScrollbarColorsSpec::Custom {
+                        thumb: thumb.clone(),
+                        track: track.clone(),
+                    }
+                }
+                (
+                    ScrollbarColorsSpec::Custom { thumb: t1, track: k1 },
+                    ScrollbarColorsSpec::Custom { thumb: t2, track: k2 },
+                ) => ScrollbarColorsSpec::Custom {
+                    thumb: t2.clone().or_else(|| t1.clone()),
+                    track: k2.clone().or_else(|| k1.clone()),
+                },
+            })
+        }
         (_, r) => r.clone(),
     }
 }
@@ -464,6 +486,8 @@ pub fn canonicalize_intra_tw(
         })
         .collect();
 
+    let mut raw_tokens = raw_tokens;
+    raw_tokens.sort_by_key(|t| t.tier);
     let canonical_rules = merge_rules(&[], &ordered_rules);
     let canonical_tokens = merge_tokens(&[], &raw_tokens);
     OwnedStyleSpec::from_canonical(canonical_rules, canonical_tokens, markers)

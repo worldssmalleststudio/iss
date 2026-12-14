@@ -50,7 +50,9 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
             }
             if !neg_offset && trimmed.contains(',') {
                 let css_grad = format!("linear-gradient({trimmed})");
-                style.set_text_str(TextStrSlot::MaskImageCustom, &css_grad);
+                let decl = super::spec_ast::parse_mask_image_decl_str(&css_grad)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_mask_image_decl(decl);
                 return Ok(true);
             }
             return Err(ParseError::unknown(raw_token));
@@ -83,7 +85,9 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
             }
             if !neg_offset && trimmed.contains(',') {
                 let css_grad = format!("conic-gradient({trimmed})");
-                style.set_text_str(TextStrSlot::MaskImageCustom, &css_grad);
+                let decl = super::spec_ast::parse_mask_image_decl_str(&css_grad)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_mask_image_decl(decl);
                 return Ok(true);
             }
             return Err(ParseError::unknown(raw_token));
@@ -146,7 +150,9 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
             }
             if trimmed.contains(',') {
                 let css_grad = format!("radial-gradient({trimmed})");
-                style.set_text_str(TextStrSlot::MaskImageCustom, &css_grad);
+                let decl = super::spec_ast::parse_mask_image_decl_str(&css_grad)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_mask_image_decl(decl);
                 return Ok(true);
             }
             if let Some((w, h)) = parse_bg_size_arbitrary(inner) {
@@ -232,7 +238,9 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
                 return Ok(true);
             }
             let decoded = decode_tailwind_arbitrary_str(inner);
-            style.set_text_str(TextStrSlot::MaskImageCustom, &decoded);
+            let decl = super::spec_ast::parse_mask_image_decl_str(&decoded)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_mask_image_decl(decl);
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -350,7 +358,9 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
             }
             if let Some(img_inner) = inner.strip_prefix("image:") {
                 let decoded = decode_tailwind_arbitrary_str(img_inner);
-                style.set_bg_image_str(&decoded);
+                let decl = super::spec_ast::parse_bg_image_decl_str(&decoded)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_bg_image_decl(decl);
                 return Ok(true);
             }
             if inner.starts_with("url(")
@@ -362,7 +372,9 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
                 || inner.starts_with("repeating-conic-gradient(")
             {
                 let decoded = decode_tailwind_arbitrary_str(inner);
-                style.set_bg_image_str(&decoded);
+                let decl = super::spec_ast::parse_bg_image_decl_str(&decoded)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_bg_image_decl(decl);
                 return Ok(true);
             }
         }

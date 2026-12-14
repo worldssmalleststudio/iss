@@ -752,12 +752,12 @@ pub fn evaluate(style: &StyleRef<'_>, ctx: &EvalCtx<'_>) -> IssStyle {
         IssStyle {
             hot: *style.hot(),
             cold: match style {
-                StyleRef::Static(c) => TwStyle(c).to_style().cold,
+                StyleRef::Static(c) => c.to_style().cold,
                 StyleRef::Borrowed(s) => s.cold.clone(),
                 StyleRef::Owned(s) => s.cold.clone(),
             },
             typo: match style {
-                StyleRef::Static(c) => TwStyle(c).to_style().typo,
+                StyleRef::Static(c) => c.to_style().typo,
                 StyleRef::Borrowed(s) => s.typo.clone(),
                 StyleRef::Owned(s) => s.typo.clone(),
             },

@@ -312,172 +312,12 @@ impl CompiledStyle {
     pub const fn has_direct_child_combinator(&self) -> bool {
         (self.decl_flags & Decl::FLAG_HAS_DIRECT_CHILD_COMBINATOR) != 0
     }
-}
-
-/// Zero-overhead 8-byte `Copy` handle to a pre-baked `.rodata` [`CompiledStyle`] emitted by `tw!("...")`.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy)]
-pub struct TwStyle(pub &'static CompiledStyle);
-
-impl TwStyle {
-    pub const EMPTY: Self = Self(&CompiledStyle::EMPTY);
-
+    /// Converts this static compiled style into an owned [`IssStyle`] without allocating.
     #[inline]
-    pub const fn compiled(self) -> &'static CompiledStyle {
-        self.0
-    }
-
-    #[inline]
-    pub const fn hot(self) -> &'static HotStyle {
-        &self.0.hot
-    }
-
-    #[inline]
-    pub const fn cold(self) -> Option<&'static ColdLayout> {
-        self.0.cold.layout()
-    }
-
-    #[inline]
-    pub const fn cold_grid(self) -> Option<&'static ColdGrid> {
-        self.0.cold.grid()
-    }
-
-    #[inline]
-    pub const fn cold_bg(self) -> Option<&'static ColdBackground> {
-        self.0.cold.bg()
-    }
-
-    #[inline]
-    pub const fn cold_border(self) -> Option<&'static ColdBorderOutline> {
-        self.0.cold.border()
-    }
-
-    #[inline]
-    pub const fn cold_effects(self) -> Option<&'static ColdEffects> {
-        self.0.cold.effects()
-    }
-
-    #[inline]
-    pub const fn cold_filters(self) -> Option<&'static ColdFilters> {
-        self.0.cold.filters()
-    }
-
-    #[inline]
-    pub const fn cold_transforms(self) -> Option<&'static ColdTransforms> {
-        self.0.cold.transforms()
-    }
-
-    #[inline]
-    pub const fn cold_motion(self) -> Option<&'static ColdMotionSvg> {
-        self.0.cold.motion()
-    }
-
-    #[inline]
-    pub const fn cold_interactivity(self) -> Option<&'static ColdInteractivity> {
-        self.0.cold.interactivity()
-    }
-
-    #[inline]
-    pub const fn typo(self) -> Option<&'static ColdTypography> {
-        self.0.typo.typo()
-    }
-
-    #[inline]
-    pub const fn text_strings(self) -> Option<&'static ColdTextStrings> {
-        self.0.typo.strings()
-    }
-
-    #[inline]
-    pub const fn decls(self) -> &'static [Decl] {
-        self.0.decls
-    }
-
-    #[inline]
-    pub const fn chains(self) -> &'static [SelectorChain] {
-        match self.0.ext {
-            Some(ext) => ext.chains,
-            None => &[],
-        }
-    }
-
-    #[inline]
-    pub const fn theme_vars(self) -> &'static [ThemeVarPayload] {
-        match self.0.ext {
-            Some(ext) => ext.theme_vars,
-            None => &[],
-        }
-    }
-
-    /// Compatibility accessor returning non-base standard variants (plus base `!important`)
-    /// reconstructed from the unified `Decl` stream.
-    pub fn variants(self) -> Vec<VariantEntry> {
-        self.as_style_ref().variants()
-    }
-
-    /// Compatibility accessor returning extended selector variants reconstructed from `decls`.
-    pub fn extended_variants(self) -> Vec<ExtendedVariantEntry> {
-        self.as_style_ref().extended_variants()
-    }
-
-    #[inline]
-    pub const fn selector_markers(self) -> &'static SelectorMarkers {
-        match self.0.ext {
-            Some(ext) => &ext.markers,
-            None => &SelectorMarkers::EMPTY,
-        }
-    }
-
-    #[inline]
-    pub const fn features(self) -> FeatureFlags {
-        self.0.features
-    }
-
-    #[inline]
-    pub const fn variant_key_union(self) -> u16 {
-        self.0.variant_key_union
-    }
-
-    #[inline]
-    pub const fn decl_flags(self) -> u8 {
-        self.0.decl_flags
-    }
-
-    #[inline]
-    pub const fn has_selector_chains(self) -> bool {
-        self.0.has_selector_chains()
-    }
-
-    #[inline]
-    pub const fn has_has_selector(self) -> bool {
-        self.0.has_has_selector()
-    }
-
-    #[inline]
-    pub const fn has_has_attr_selector(self) -> bool {
-        self.0.has_has_attr_selector()
-    }
-
-    #[inline]
-    pub const fn has_descendant_combinator(self) -> bool {
-        self.0.has_descendant_combinator()
-    }
-
-    #[inline]
-    pub const fn has_direct_child_combinator(self) -> bool {
-        self.0.has_direct_child_combinator()
-    }
-
-    #[inline]
-    pub const fn as_style_ref(self) -> StyleRef<'static> {
-        StyleRef::Static(self.0)
-    }
-
-    /// Converts into an owned [`IssStyle`] without allocating (cold, typo, and decls stay static pointers).
-    #[inline]
-    pub const fn to_style(self) -> IssStyle {
+    pub const fn to_style(&'static self) -> IssStyle {
         IssStyle {
-            hot: self.0.hot,
-            cold: match self.0.cold {
+            hot: self.hot,
+            cold: match self.cold {
                 StaticCold::None => ColdStorage::None,
                 StaticCold::Layout(c) => ColdStorage::Static(c),
                 StaticCold::Grid(g) => ColdStorage::StaticGrid(g),
@@ -490,101 +330,17 @@ impl TwStyle {
                 StaticCold::Interactivity(ia) => ColdStorage::StaticInteractivity(ia),
                 StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
-            typo: match self.0.typo {
+            typo: match self.typo {
                 StaticTypo::None => ColdTypoStorage::None,
                 StaticTypo::Basic(t) => ColdTypoStorage::Static(t),
                 StaticTypo::WithStrings(w) => ColdTypoStorage::StaticWithStrings(w),
             },
-            decls: if self.0.decls.is_empty() && self.0.ext.is_none() {
+            decls: if self.decls.is_empty() && self.ext.is_none() {
                 DeclStorage::None
             } else {
-                DeclStorage::Static(self.0)
+                DeclStorage::Static(self)
             },
         }
-    }
-
-    /// Resolves responsive breakpoints and `dark:` mode in **0 ns** when no responsive/dark variants exist.
-    #[inline]
-    pub fn resolve(self, viewport_width: f32, is_dark: bool) -> StyleRef<'static> {
-        StyleRef::Static(self.0).resolve(viewport_width, is_dark)
-    }
-
-    /// Resolves responsive breakpoints, `dark:` mode, and active interactive states (`hover`, `focus`, `focus-visible`, `active`, `disabled`).
-    #[inline]
-    pub fn resolve_with_states(
-        self,
-        viewport_width: f32,
-        is_dark: bool,
-        active_states: VariantKey,
-    ) -> StyleRef<'static> {
-        StyleRef::Static(self.0).resolve_with_states(viewport_width, is_dark, active_states)
-    }
-
-    /// Resolves responsive breakpoints only (`base -> sm -> md -> lg -> xl -> 2xl`).
-    #[inline]
-    pub fn resolve_for_width(self, viewport_width: f32) -> StyleRef<'static> {
-        StyleRef::Static(self.0).resolve_for_width(viewport_width)
-    }
-
-    /// Resolves `dark:` overrides only.
-    #[inline]
-    pub fn resolve_dark(self, is_dark: bool) -> StyleRef<'static> {
-        StyleRef::Static(self.0).resolve_dark(is_dark)
-    }
-
-    /// Overlays `other` on top of this static style, returning a composed [`IssStyle`].
-    #[inline]
-    pub fn mix<'a>(self, other: impl Into<StyleRef<'a>>) -> IssStyle {
-        self.to_style().mix(other)
-    }
-
-    /// Alias for [`Self::mix`].
-    #[inline]
-    pub fn merge<'a>(self, other: impl Into<StyleRef<'a>>) -> IssStyle {
-        self.mix(other)
-    }
-
-    /// Emits exact Tailwind CSS v4 inline declarations.
-    #[inline]
-    pub fn to_inline_css(self) -> String {
-        self.as_style_ref().to_inline_css()
-    }
-
-    /// Emits exact CSS stylesheet rules for conditional variants scoped to `scope_selector`.
-    #[inline]
-    pub fn to_css_rules(self, scope_selector: &str) -> Vec<String> {
-        self.as_style_ref().to_css_rules(scope_selector)
-    }
-
-    /// Emits exact CSS stylesheet rules using the requested [`IssThemeMode`] for `dark:*` variants.
-    #[inline]
-    pub fn to_css_rules_with_theme_mode(
-        self,
-        scope_selector: &str,
-        theme_mode: IssThemeMode,
-    ) -> Vec<String> {
-        self.as_style_ref()
-            .to_css_rules_with_theme_mode(scope_selector, theme_mode)
-    }
-
-    #[inline]
-    pub const fn pad_top(self) -> Option<f32> {
-        self.0.hot.pad[0].get()
-    }
-
-    #[inline]
-    pub const fn width(self) -> Option<IssLength> {
-        self.0.hot.width
-    }
-
-    #[inline]
-    pub const fn height(self) -> Option<IssLength> {
-        self.0.hot.height
-    }
-
-    #[inline]
-    pub const fn bg(self) -> Option<IssColor> {
-        self.0.hot.bg_opt()
     }
 }
 
@@ -594,20 +350,6 @@ pub enum StyleRef<'a> {
     Static(&'static CompiledStyle),
     Borrowed(&'a IssStyle),
     Owned(IssStyle),
-}
-
-impl<'a> From<TwStyle> for StyleRef<'a> {
-    #[inline]
-    fn from(tw: TwStyle) -> Self {
-        Self::Static(tw.0)
-    }
-}
-
-impl<'a> From<&TwStyle> for StyleRef<'a> {
-    #[inline]
-    fn from(tw: &TwStyle) -> Self {
-        Self::Static(tw.0)
-    }
 }
 
 impl<'a> From<IssStyle> for StyleRef<'a> {
@@ -640,20 +382,6 @@ impl Default for IssStyle {
     #[inline]
     fn default() -> Self {
         Self::EMPTY
-    }
-}
-
-impl From<TwStyle> for IssStyle {
-    #[inline]
-    fn from(tw: TwStyle) -> Self {
-        tw.to_style()
-    }
-}
-
-impl From<&TwStyle> for IssStyle {
-    #[inline]
-    fn from(tw: &TwStyle) -> Self {
-        tw.to_style()
     }
 }
 
@@ -842,7 +570,7 @@ fn theme_bindings_semantically_equal(a: &[ThemeVarBinding], b: &[ThemeVarBinding
     true
 }
 
-fn styles_semantically_equal(a: &StyleRef<'_>, b: &StyleRef<'_>) -> bool {
+pub(super) fn styles_semantically_equal(a: &StyleRef<'_>, b: &StyleRef<'_>) -> bool {
     if !snapshots_equal(a, b) {
         return false;
     }
@@ -891,35 +619,8 @@ impl PartialEq for IssStyle {
     }
 }
 
-impl PartialEq for TwStyle {
-    fn eq(&self, other: &Self) -> bool {
-        if core::ptr::eq(self.0, other.0) {
-            return true;
-        }
-        styles_semantically_equal(&self.as_style_ref(), &other.as_style_ref())
-    }
-}
-
-impl PartialEq<IssStyle> for TwStyle {
-    fn eq(&self, other: &IssStyle) -> bool {
-        styles_semantically_equal(&self.as_style_ref(), &other.as_style_ref())
-    }
-}
-
-impl PartialEq<TwStyle> for IssStyle {
-    fn eq(&self, other: &TwStyle) -> bool {
-        other == self
-    }
-}
-
 impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
     fn eq(&self, other: &IssStyle) -> bool {
-        styles_semantically_equal(self, &other.as_style_ref())
-    }
-}
-
-impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
-    fn eq(&self, other: &TwStyle) -> bool {
         styles_semantically_equal(self, &other.as_style_ref())
     }
 }
@@ -1317,7 +1018,7 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn into_owned(self) -> IssStyle {
         match self {
-            Self::Static(c) => TwStyle(c).to_style(),
+            Self::Static(c) => c.to_style(),
             Self::Borrowed(s) => s.clone(),
             Self::Owned(s) => s,
         }

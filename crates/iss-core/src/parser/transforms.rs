@@ -1,11 +1,15 @@
 //! Section 10 table (`#140..#143`) and Section 12 2D/3D transform + zoom (`#150..#160`) parsers.
 
 use super::filters::{parse_css_nonneg_px, parse_filter_angle_deg};
-use super::visual::parse_bg_position_arbitrary;
-use crate::style::*;
 use super::helpers::*;
-use super::visual::parse_bg_coord_pair;
+use super::spec_ast::{
+    bg_coord_to_length_expr, bg_pos_preset_to_lengths, parse_transform_decl_str,
+};
+use super::visual::{parse_bg_coord_pair, parse_bg_position_arbitrary};
 use super::{ParseError, StyleSink};
+use crate::schema::PropValue;
+use crate::style::*;
+use crate::values::{CompositorHint, LengthExpr, TransformDecl, TransformSlots};
 
 // ============================================================================
 // Section 10 Tables (#140..#143) & Section 12 Transforms + Zoom (#150..#160)
@@ -199,114 +203,162 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
     if let Some(rest) = body.strip_prefix("rotate-x-") {
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::RotateX(deg));
+        let mut s = TransformSlots::empty();
+        s.rotate_x_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("rotate-y-") {
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::RotateY(deg));
+        let mut s = TransformSlots::empty();
+        s.rotate_y_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("rotate-z-") {
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::RotateZ(deg));
+        let mut s = TransformSlots::empty();
+        s.rotate_z_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("rotate-") {
         if !neg && rest == "none" {
-            sink.push_op(StyleOp::RotateNone);
+            let mut s = TransformSlots::empty();
+            s.rotate_resets_prior = true;
+            sink.push_transform_slot(s);
             return Ok(true);
         }
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::Rotate(deg));
+        let mut s = TransformSlots::empty();
+        s.rotate_z_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
 
     if let Some(rest) = body.strip_prefix("scale-x-") {
         let f = parse_scale_factor_token(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::ScaleX(f));
+        let mut s = TransformSlots::empty();
+        s.scale_x = Some(f);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("scale-y-") {
         let f = parse_scale_factor_token(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::ScaleY(f));
+        let mut s = TransformSlots::empty();
+        s.scale_y = Some(f);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("scale-z-") {
         let f = parse_scale_factor_token(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::ScaleZ(f));
+        let mut s = TransformSlots::empty();
+        s.scale_z = Some(f);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("scale-") {
         if !neg && rest == "none" {
-            sink.push_op(StyleOp::ScaleNone);
+            let mut s = TransformSlots::empty();
+            s.scale_resets_prior = true;
+            sink.push_transform_slot(s);
             return Ok(true);
         }
         if !neg && rest == "3d" {
-            sink.push_op(StyleOp::Scale3d);
+            let mut s = TransformSlots::empty();
+            s.scale_x = Some(1.0);
+            s.scale_y = Some(1.0);
+            s.scale_z = Some(1.0);
+            sink.push_transform_slot(s);
             return Ok(true);
         }
         let f = parse_scale_factor_token(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::Scale(f));
+        let mut s = TransformSlots::empty();
+        s.scale_x = Some(f);
+        s.scale_y = Some(f);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
 
     if let Some(rest) = body.strip_prefix("skew-x-") {
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::SkewX(deg));
+        let mut s = TransformSlots::empty();
+        s.skew_x_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("skew-y-") {
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::SkewY(deg));
+        let mut s = TransformSlots::empty();
+        s.skew_y_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("skew-") {
         let deg = parse_transform_angle_deg(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::Skew(deg));
+        let mut s = TransformSlots::empty();
+        s.skew_x_deg = Some(deg);
+        s.skew_y_deg = Some(deg);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
 
     if let Some(rest) = body.strip_prefix("translate-x-") {
         let c = parse_translate_coord(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::TranslateX(c));
+        let mut s = TransformSlots::empty();
+        s.translate_x = Some(bg_coord_to_length_expr(c));
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("translate-y-") {
         let c = parse_translate_coord(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::TranslateY(c));
+        let mut s = TransformSlots::empty();
+        s.translate_y = Some(bg_coord_to_length_expr(c));
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("translate-z-") {
         let px = parse_translate_z_px(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::TranslateZ(px));
+        let mut s = TransformSlots::empty();
+        s.translate_z = Some(LengthExpr::Px(px));
+        sink.push_transform_slot(s);
         return Ok(true);
     }
     if let Some(rest) = body.strip_prefix("translate-") {
         if !neg && rest == "none" {
-            sink.push_op(StyleOp::TranslateNone);
+            let mut s = TransformSlots::empty();
+            s.translate_resets_prior = true;
+            sink.push_transform_slot(s);
             return Ok(true);
         }
         if !neg && rest == "3d" {
-            sink.push_op(StyleOp::Translate3d);
+            let mut s = TransformSlots::empty();
+            s.translate_x = Some(LengthExpr::Px(0.0));
+            s.translate_y = Some(LengthExpr::Px(0.0));
+            s.translate_z = Some(LengthExpr::Px(0.0));
+            sink.push_transform_slot(s);
             return Ok(true);
         }
         let c = parse_translate_coord(rest, neg)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::Translate(c));
+        let l = bg_coord_to_length_expr(c);
+        let mut s = TransformSlots::empty();
+        s.translate_x = Some(l.clone());
+        s.translate_y = Some(l);
+        sink.push_transform_slot(s);
         return Ok(true);
     }
 
@@ -316,63 +368,61 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
 
     // Standalone Table & Transform keywords
     match token {
-        // Section 10: Tables (#140..#143)
         "border-collapse" => {
-            sink.push_op(StyleOp::BorderCollapse(BorderCollapse::Collapse));
+            sink.push_base(PropValue::BorderCollapse(BorderCollapse::Collapse));
             return Ok(true);
         }
         "border-separate" => {
-            sink.push_op(StyleOp::BorderCollapse(BorderCollapse::Separate));
+            sink.push_base(PropValue::BorderCollapse(BorderCollapse::Separate));
             return Ok(true);
         }
         "table-auto" => {
-            sink.push_op(StyleOp::TableLayout(TableLayout::Auto));
+            sink.push_base(PropValue::TableLayout(TableLayout::Auto));
             return Ok(true);
         }
         "table-fixed" => {
-            sink.push_op(StyleOp::TableLayout(TableLayout::Fixed));
+            sink.push_base(PropValue::TableLayout(TableLayout::Fixed));
             return Ok(true);
         }
         "caption-top" => {
-            sink.push_op(StyleOp::CaptionSide(CaptionSide::Top));
+            sink.push_base(PropValue::CaptionSide(CaptionSide::Top));
             return Ok(true);
         }
         "caption-bottom" => {
-            sink.push_op(StyleOp::CaptionSide(CaptionSide::Bottom));
+            sink.push_base(PropValue::CaptionSide(CaptionSide::Bottom));
             return Ok(true);
         }
-        // Section 12: Transforms (#150, #151, #156, #158)
         "backface-visible" => {
-            sink.push_op(StyleOp::BackfaceVisibility(BackfaceVisibility::Visible));
+            sink.push_base(PropValue::BackfaceVisibility(BackfaceVisibility::Visible));
             return Ok(true);
         }
         "backface-hidden" => {
-            sink.push_op(StyleOp::BackfaceVisibility(BackfaceVisibility::Hidden));
+            sink.push_base(PropValue::BackfaceVisibility(BackfaceVisibility::Hidden));
             return Ok(true);
         }
         "perspective-none" => {
-            sink.push_op(StyleOp::PerspectiveNone);
+            sink.push_base(PropValue::Perspective(None));
             return Ok(true);
         }
         "transform" => return Ok(true),
         "transform-none" => {
-            sink.push_op(StyleOp::TransformNone);
+            sink.push_base(PropValue::Transform(TransformDecl::None));
             return Ok(true);
         }
         "transform-gpu" => {
-            sink.push_op(StyleOp::TransformGpu);
+            sink.set_compositor_hint(CompositorHint::FORCE_LAYER);
             return Ok(true);
         }
         "transform-cpu" => {
-            sink.push_op(StyleOp::TransformCpu);
+            sink.set_compositor_hint(CompositorHint::PREFER_CPU);
             return Ok(true);
         }
         "transform-3d" => {
-            sink.push_op(StyleOp::TransformStyle(TransformStyle::Preserve3d));
+            sink.push_base(PropValue::TransformStyle(TransformStyle::Preserve3d));
             return Ok(true);
         }
         "transform-flat" => {
-            sink.push_op(StyleOp::TransformStyle(TransformStyle::Flat));
+            sink.push_base(PropValue::TransformStyle(TransformStyle::Flat));
             return Ok(true);
         }
         _ => {}
@@ -382,33 +432,49 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
     if let Some(rest) = token.strip_prefix("border-spacing-x-") {
         let px = parse_nonneg_spacing_or_arbitrary_px(rest)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::BorderSpacingX(px));
+        sink.push_base_order(
+            PropValue::BorderSpacingX(LengthExpr::Px(px)),
+            PropertyOrder::BORDER_SPACING_AXIS,
+        );
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("border-spacing-y-") {
         let px = parse_nonneg_spacing_or_arbitrary_px(rest)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::BorderSpacingY(px));
+        sink.push_base_order(
+            PropValue::BorderSpacingY(LengthExpr::Px(px)),
+            PropertyOrder::BORDER_SPACING_AXIS,
+        );
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("border-spacing-") {
         let px = parse_nonneg_spacing_or_arbitrary_px(rest)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::BorderSpacing(px));
+        sink.push_base_order(
+            PropValue::BorderSpacingX(LengthExpr::Px(px)),
+            PropertyOrder::BORDER_SPACING_ALL,
+        );
+        sink.push_base_order(
+            PropValue::BorderSpacingY(LengthExpr::Px(px)),
+            PropertyOrder::BORDER_SPACING_ALL,
+        );
         return Ok(true);
     }
 
     // Section 12: perspective-origin-* (#152) MUST be before `perspective-*`
     if let Some(rest) = token.strip_prefix("perspective-origin-") {
         if let Some(p) = parse_origin_preset(rest) {
-            sink.push_op(StyleOp::PerspectiveOriginPreset(p));
+            let (x, y) = bg_pos_preset_to_lengths(p);
+            sink.push_base(PropValue::PerspectiveOrigin([x, y]));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let (x, y) = parse_bg_position_arbitrary(inner)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_op(StyleOp::PerspectiveOriginX(x));
-            sink.push_op(StyleOp::PerspectiveOriginY(y));
+            sink.push_base(PropValue::PerspectiveOrigin([
+                bg_coord_to_length_expr(x),
+                bg_coord_to_length_expr(y),
+            ]));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -417,26 +483,25 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
     // Section 12: perspective-* (#151)
     if let Some(rest) = token.strip_prefix("perspective-") {
         let px = parse_perspective_px(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_op(StyleOp::Perspective(px));
+        sink.push_base(PropValue::Perspective(Some(LengthExpr::Px(px))));
         return Ok(true);
     }
 
     // Section 12: origin-* (#157)
     if let Some(rest) = token.strip_prefix("origin-") {
         if let Some(p) = parse_origin_preset(rest) {
-            sink.push_op(StyleOp::TransformOriginPreset(p));
+            let (x, y) = bg_pos_preset_to_lengths(p);
+            sink.push_base(PropValue::TransformOrigin([x, y, LengthExpr::Px(0.0)]));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let (x, y, z) = parse_origin_arbitrary(inner)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_op(StyleOp::TransformOriginX(x));
-            sink.push_op(StyleOp::TransformOriginY(y));
-            if let Some(zv) = z {
-                sink.push_op(StyleOp::TransformOriginZ(zv));
-            } else {
-                sink.push_op(StyleOp::TransformOriginClearZ);
-            }
+            sink.push_base(PropValue::TransformOrigin([
+                bg_coord_to_length_expr(x),
+                bg_coord_to_length_expr(y),
+                LengthExpr::Px(z.unwrap_or(0.0)),
+            ]));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -448,23 +513,17 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
         .and_then(|s| s.strip_suffix(']'))
     {
         let normalized = inner.replace('_', " ");
-        let trimmed = normalized.trim();
-        if trimmed.is_empty() {
-            return Err(ParseError::unknown(raw_token));
-        }
-        if trimmed == "none" {
-            sink.push_op(StyleOp::TransformNone);
-        } else {
-            sink.set_text_str(TextStrSlot::TransformCustom, trimmed);
-        }
+        let decl = parse_transform_decl_str(normalized.trim())
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        sink.push_base(PropValue::Transform(decl));
         return Ok(true);
     }
 
     // Section 12: zoom-* (#160)
     if let Some(rest) = token.strip_prefix("zoom-") {
         match parse_zoom_token(rest).ok_or_else(|| ParseError::unknown(raw_token))? {
-            None => sink.push_op(StyleOp::ZoomNormal),
-            Some(f) => sink.push_op(StyleOp::Zoom(f)),
+            None => sink.push_base(PropValue::Zoom(1.0)),
+            Some(f) => sink.push_base(PropValue::Zoom(f)),
         }
         return Ok(true);
     }
