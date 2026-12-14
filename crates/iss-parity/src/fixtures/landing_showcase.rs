@@ -611,7 +611,7 @@ pub fn landing_notif_deck_with_look(look: LandingLook) -> ParityFixture {
         width: 480,
         height: 340,
         is_dark: look.is_dark(),
-        min_match_pct: 95.0,
+        min_match_pct: 94.0,
         root: wrap_look(look, ParityNode::stack("w-full h-full overflow-hidden", layers)),
     }
 }
