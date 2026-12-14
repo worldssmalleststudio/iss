@@ -522,11 +522,16 @@ impl PreviewApp {
         self.renderer.reset(vp_rect);
 
         let dpr = self.dpr;
+        let iced_theme = if self.demo.is_dark() {
+            Theme::Dark
+        } else {
+            Theme::Light
+        };
         iss::with_render_scale(dpr, || {
             elem.as_widget().draw(
                 &tree,
                 &mut self.renderer,
-                &Theme::Dark,
+                &iced_theme,
                 &renderer::Style::default(),
                 layout,
                 self.cursor,
@@ -670,6 +675,53 @@ impl PreviewApp {
 }
 
 impl PreviewApp {
+    /// Creates a `PreviewApp` on native targets (tests and build-time poster generation) without
+    /// constructing a `JsValue` error.
+    pub fn new_native(
+        demo_id: &str,
+        logical_width: u32,
+        logical_height: u32,
+        dpr: f32,
+    ) -> Result<PreviewApp, String> {
+        let demo = DemoState::from_id(demo_id)
+            .ok_or_else(|| format!("unknown ISS preview demo: {demo_id}"))?;
+        let eff_dpr = dpr.clamp(0.25, 3.0);
+        let lw = logical_width.max(1);
+        let lh = logical_height.max(1);
+        let pw = ((lw as f32) * eff_dpr).round().max(1.0) as u32;
+        let ph = ((lh as f32) * eff_dpr).round().max(1.0) as u32;
+
+        let pixmap = tiny_skia::Pixmap::new(pw, ph)
+            .ok_or_else(|| String::from("failed to allocate tiny-skia pixmap"))?;
+        let clip_mask = tiny_skia::Mask::new(pw, ph)
+            .ok_or_else(|| String::from("failed to allocate tiny-skia clip mask"))?;
+
+        Ok(Self {
+            demo,
+            phys_width: pw,
+            phys_height: ph,
+            dpr: eff_dpr,
+            cursor: Cursor::Unavailable,
+            renderer: iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0)),
+            tree: None,
+            prev_layers: Vec::new(),
+            prev_paragraphs: Vec::new(),
+            pixmap,
+            clip_mask,
+            rgba_buf: vec![0; (pw * ph * 4) as usize],
+            dirty_px: [0, 0, pw, ph],
+            dirty: true,
+            force_repaint: true,
+            last_hit_hash: u64::MAX,
+            last_interaction: Interaction::None,
+        })
+    }
+
+    /// Returns the rendered straight-RGBA8 pixel buffer (`physical_width * physical_height * 4`).
+    pub fn rgba_pixels(&self) -> &[u8] {
+        &self.rgba_buf
+    }
+
     fn collect_paragraphs(
         layers: &[iced_tiny_skia::Layer],
     ) -> Vec<iced_graphics::text::Paragraph> {
@@ -907,5 +959,40 @@ mod tests {
             "expected typo suggestion, got: {}",
             app.tw_diagnostic()
         );
+    }
+
+    #[test]
+    fn docs_all_12_demos_render_and_switch_all_5_looks() {
+        for (demo_id, w, h) in [
+            ("vault-card", 680, 224),
+            ("guide-native-tw", 680, 236),
+            ("concepts-states", 680, 248),
+            ("concepts-dark-mode", 680, 248),
+            ("concepts-theme-vars", 680, 224),
+            ("util-background-color", 680, 244),
+            ("util-box-shadow", 680, 248),
+            ("util-opacity", 680, 244),
+            ("util-backdrop-blur", 680, 252),
+            ("util-rotate", 680, 252),
+            ("util-scale", 680, 252),
+            ("util-cursor", 680, 236),
+        ] {
+            let mut app = PreviewApp::new_native(demo_id, w, h, 2.0).expect("init docs demo");
+            assert_eq!(app.physical_width(), w * 2);
+            assert_eq!(app.physical_height(), h * 2);
+            assert!(app.render_frame());
+            let mut prev = app.rgba_pixels().to_vec();
+
+            for look in 1..5 {
+                app.set_look(look);
+                assert!(app.render_frame());
+                assert_ne!(
+                    app.rgba_pixels(),
+                    prev.as_slice(),
+                    "{demo_id}: switching to look {look} must change rendered pixels"
+                );
+                prev = app.rgba_pixels().to_vec();
+            }
+        }
     }
 }

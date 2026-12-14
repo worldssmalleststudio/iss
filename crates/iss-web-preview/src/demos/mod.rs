@@ -5,12 +5,127 @@ pub mod guides;
 pub mod landing;
 pub mod utilities;
 
+use std::sync::Arc;
+
 use iced::{Element, Theme};
-use iss::IssColor;
+use iss::{dark_scope, light_scope, theme, theme_provider, IssColor, IssTheme};
+
+pub use landing::LandingLook;
 
 pub type UiElement<'a> = Element<'a, Msg, Theme, iced_tiny_skia::Renderer>;
 
-pub const STAGE_BG: IssColor = IssColor::from_hex_u32(0x111018);
+/// Daylight docs stage canvas (`#F1F5F9`).
+pub const DOCS_STAGE_DAYLIGHT: IssColor = IssColor::from_hex_u32(0xF1F5F9);
+/// Obsidian docs stage canvas (`#10131A`).
+pub const DOCS_STAGE_OBSIDIAN: IssColor = IssColor::from_hex_u32(0x10131A);
+
+/// Returns the docs stage canvas background color matching `--iss-stage-bg` for each of the 5 looks.
+pub fn docs_stage_bg(look: LandingLook) -> IssColor {
+    match look {
+        LandingLook::Daylight => DOCS_STAGE_DAYLIGHT,
+        LandingLook::Midnight => DOCS_STAGE_OBSIDIAN,
+        LandingLook::Carbon => IssColor::from_hex_u32(0x111113),
+        LandingLook::Swiss => IssColor::from_hex_u32(0xFFFFFF),
+        LandingLook::Paper => IssColor::from_hex_u32(0xEEE8DB),
+    }
+}
+
+/// Returns the `@theme` CSS token set for docs WASM demos across all 5 looks.
+pub fn docs_look_theme(look: LandingLook) -> Arc<IssTheme> {
+    let t = match look {
+        LandingLook::Daylight => theme!(
+            r#"@theme {
+                --color-stage: #f1f5f9;
+                --color-card: #ffffff;
+                --color-surface: #f6f8fb;
+                --color-subtle: #eef2f7;
+                --color-ink: #111622;
+                --color-ink-2: #475166;
+                --color-mono: #5b667d;
+                --color-accent: #1e78b8;
+                --color-accent-hi: #1e78b8;
+                --color-on-accent: #ffffff;
+                --color-warm: #b4620e;
+                --color-line: #111622;
+            }"#
+        ),
+        LandingLook::Midnight => theme!(
+            r#"@theme {
+                --color-stage: #10131a;
+                --color-card: #171b24;
+                --color-surface: #1f2430;
+                --color-subtle: #232938;
+                --color-ink: #f0f3f9;
+                --color-ink-2: #9aa5ba;
+                --color-mono: #8893a8;
+                --color-accent: #2580c2;
+                --color-accent-hi: #6cb8eb;
+                --color-on-accent: #ffffff;
+                --color-warm: #e5a85c;
+                --color-line: #ffffff;
+            }"#
+        ),
+        LandingLook::Carbon => theme!(
+            r#"@theme {
+                --color-stage: #111113;
+                --color-card: #18181b;
+                --color-surface: #222227;
+                --color-subtle: #29292f;
+                --color-ink: #f4f4f6;
+                --color-ink-2: #b4b4bc;
+                --color-mono: #858590;
+                --color-accent: #f5e027;
+                --color-accent-hi: #f5e027;
+                --color-on-accent: #111113;
+                --color-warm: #e5a85c;
+                --color-line: #ffffff;
+            }"#
+        ),
+        LandingLook::Swiss => theme!(
+            r#"@theme {
+                --color-stage: #ffffff;
+                --color-card: #fafafa;
+                --color-surface: #f2f2f0;
+                --color-subtle: #ebebea;
+                --color-ink: #111111;
+                --color-ink-2: #444444;
+                --color-mono: #666666;
+                --color-accent: #d63a24;
+                --color-accent-hi: #d63a24;
+                --color-on-accent: #ffffff;
+                --color-warm: #b4620e;
+                --color-line: #111111;
+            }"#
+        ),
+        LandingLook::Paper => theme!(
+            r#"@theme {
+                --color-stage: #eee8db;
+                --color-card: #faf6ec;
+                --color-surface: #f2ead9;
+                --color-subtle: #e6ddcb;
+                --color-ink: #261e16;
+                --color-ink-2: #544638;
+                --color-mono: #7d6d5c;
+                --color-accent: #b45309;
+                --color-accent-hi: #b45309;
+                --color-on-accent: #fff9f0;
+                --color-warm: #1e78b8;
+                --color-line: #261e16;
+            }"#
+        ),
+    };
+    Arc::new(t)
+}
+
+/// Wraps a docs demo subtree in the active look's `@theme` provider and dark/light scope.
+pub fn wrap_docs_look<'a>(look: LandingLook, child: UiElement<'a>) -> UiElement<'a> {
+    let themed = theme_provider(docs_look_theme(look), child);
+    if look.is_dark() {
+        dark_scope(themed)
+    } else {
+        light_scope(themed)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -47,19 +162,19 @@ pub enum DemoState {
     LandingGlassPass(landing::GlassPassDemo),
     LandingReleasesPanel(landing::ReleasesPanelDemo),
     LandingKibbyReview(landing::KibbyReviewDemo),
-    // 12 active docs demos
+    // 12 active docs demos (all wired to live set_look(0..=4))
     VaultCard(guides::VaultState),
     NativeTw(guides::NativeTwState),
     ConceptsStates(concepts::StatesDemo),
     ConceptsDarkMode(concepts::DarkModeDemo),
     ConceptsThemeVars(concepts::ThemeVarsDemo),
-    UtilCursor,
-    UtilOpacity(usize),
-    UtilBackdropBlur(usize),
-    UtilBoxShadow(usize),
-    UtilScale(usize),
-    UtilRotate(usize),
-    UtilBgColor(usize),
+    UtilCursor(LandingLook),
+    UtilOpacity(usize, LandingLook),
+    UtilBackdropBlur(usize, LandingLook),
+    UtilBoxShadow(usize, LandingLook),
+    UtilScale(usize, LandingLook),
+    UtilRotate(usize, LandingLook),
+    UtilBgColor(usize, LandingLook),
 }
 
 impl DemoState {
@@ -81,14 +196,36 @@ impl DemoState {
             "concepts-theme-vars" => {
                 Some(Self::ConceptsThemeVars(concepts::ThemeVarsDemo::default()))
             }
-            "util-cursor" => Some(Self::UtilCursor),
-            "util-opacity" => Some(Self::UtilOpacity(3)),
-            "util-backdrop-blur" => Some(Self::UtilBackdropBlur(3)),
-            "util-box-shadow" => Some(Self::UtilBoxShadow(2)),
-            "util-scale" => Some(Self::UtilScale(2)),
-            "util-rotate" => Some(Self::UtilRotate(1)),
-            "util-background-color" => Some(Self::UtilBgColor(0)),
+            "util-cursor" => Some(Self::UtilCursor(LandingLook::default())),
+            "util-opacity" => Some(Self::UtilOpacity(3, LandingLook::default())),
+            "util-backdrop-blur" => Some(Self::UtilBackdropBlur(3, LandingLook::default())),
+            "util-box-shadow" => Some(Self::UtilBoxShadow(2, LandingLook::default())),
+            "util-scale" => Some(Self::UtilScale(2, LandingLook::default())),
+            "util-rotate" => Some(Self::UtilRotate(1, LandingLook::default())),
+            "util-background-color" => Some(Self::UtilBgColor(0, LandingLook::default())),
             _ => None,
+        }
+    }
+
+    pub fn is_dark(&self) -> bool {
+        match self {
+            Self::LandingSoftStatic(s) => s.look.is_dark(),
+            Self::LandingNotifDeck(s) => s.look.is_dark(),
+            Self::LandingGlassPass(s) => s.look.is_dark(),
+            Self::LandingReleasesPanel(s) => s.look.is_dark(),
+            Self::LandingKibbyReview(s) => s.look.is_dark(),
+            Self::VaultCard(s) => s.look.is_dark(),
+            Self::NativeTw(s) => s.look.is_dark(),
+            Self::ConceptsStates(s) => s.look.is_dark(),
+            Self::ConceptsDarkMode(s) => s.look.is_dark(),
+            Self::ConceptsThemeVars(s) => s.look.is_dark(),
+            Self::UtilCursor(l)
+            | Self::UtilOpacity(_, l)
+            | Self::UtilBackdropBlur(_, l)
+            | Self::UtilBoxShadow(_, l)
+            | Self::UtilScale(_, l)
+            | Self::UtilRotate(_, l)
+            | Self::UtilBgColor(_, l) => l.is_dark(),
         }
     }
 
@@ -99,35 +236,48 @@ impl DemoState {
             Self::LandingGlassPass(s) => s.look.ground_color(),
             Self::LandingReleasesPanel(s) => s.look.ground_color(),
             Self::LandingKibbyReview(s) => s.look.ground_color(),
-            _ => STAGE_BG,
+            Self::VaultCard(s) => docs_stage_bg(s.look),
+            Self::NativeTw(s) => docs_stage_bg(s.look),
+            Self::ConceptsStates(s) => docs_stage_bg(s.look),
+            Self::ConceptsDarkMode(s) => docs_stage_bg(s.look),
+            Self::ConceptsThemeVars(s) => docs_stage_bg(s.look),
+            Self::UtilCursor(l)
+            | Self::UtilOpacity(_, l)
+            | Self::UtilBackdropBlur(_, l)
+            | Self::UtilBoxShadow(_, l)
+            | Self::UtilScale(_, l)
+            | Self::UtilRotate(_, l)
+            | Self::UtilBgColor(_, l) => docs_stage_bg(*l),
         }
     }
 
     /// Switches the live look (`0..=4`: Daylight Glass, Midnight, WSS Carbon, Swiss Vermilion, Archival Paper).
     pub fn set_look(&mut self, look_idx: u32) -> bool {
-        let next = landing::LandingLook::from_index(look_idx);
-        match self {
-            Self::LandingSoftStatic(s) if s.look != next => {
-                s.look = next;
-                true
-            }
-            Self::LandingNotifDeck(s) if s.look != next => {
-                s.look = next;
-                true
-            }
-            Self::LandingGlassPass(s) if s.look != next => {
-                s.look = next;
-                true
-            }
-            Self::LandingReleasesPanel(s) if s.look != next => {
-                s.look = next;
-                true
-            }
-            Self::LandingKibbyReview(s) if s.look != next => {
-                s.look = next;
-                true
-            }
-            _ => false,
+        let next = LandingLook::from_index(look_idx);
+        let slot = match self {
+            Self::LandingSoftStatic(s) => &mut s.look,
+            Self::LandingNotifDeck(s) => &mut s.look,
+            Self::LandingGlassPass(s) => &mut s.look,
+            Self::LandingReleasesPanel(s) => &mut s.look,
+            Self::LandingKibbyReview(s) => &mut s.look,
+            Self::VaultCard(s) => &mut s.look,
+            Self::NativeTw(s) => &mut s.look,
+            Self::ConceptsStates(s) => &mut s.look,
+            Self::ConceptsDarkMode(s) => &mut s.look,
+            Self::ConceptsThemeVars(s) => &mut s.look,
+            Self::UtilCursor(l)
+            | Self::UtilOpacity(_, l)
+            | Self::UtilBackdropBlur(_, l)
+            | Self::UtilBoxShadow(_, l)
+            | Self::UtilScale(_, l)
+            | Self::UtilRotate(_, l)
+            | Self::UtilBgColor(_, l) => l,
+        };
+        if *slot != next {
+            *slot = next;
+            true
+        } else {
+            false
         }
     }
 
@@ -178,7 +328,18 @@ impl DemoState {
             Self::LandingGlassPass(s) => s.blur_px,
             Self::LandingReleasesPanel(s) => s.state_mask(),
             Self::LandingKibbyReview(s) => s.state_mask(),
-            _ => 0,
+            Self::VaultCard(s) => u32::from(s.unlocked),
+            Self::NativeTw(s) => (s.clicks & 0xff) | if s.checked { 1 << 8 } else { 0 },
+            Self::ConceptsStates(s) => (s.clicks & 0xff) | if s.focused { 1 << 8 } else { 0 },
+            Self::ConceptsDarkMode(s) => u32::from(s.swapped),
+            Self::ConceptsThemeVars(s) => s.swatch as u32,
+            Self::UtilCursor(_) => 0,
+            Self::UtilOpacity(idx, _)
+            | Self::UtilBackdropBlur(idx, _)
+            | Self::UtilBoxShadow(idx, _)
+            | Self::UtilScale(idx, _)
+            | Self::UtilRotate(idx, _)
+            | Self::UtilBgColor(idx, _) => *idx as u32,
         }
     }
 
@@ -190,7 +351,7 @@ impl DemoState {
                 s.toggle_mask = next;
                 s.custom_style = None;
                 let changed_look = if b > 0 {
-                    let look = landing::LandingLook::from_index(b - 1);
+                    let look = LandingLook::from_index(b - 1);
                     let diff = s.look != look;
                     s.look = look;
                     diff
@@ -226,7 +387,7 @@ impl DemoState {
                 }
             }
             Self::LandingKibbyReview(s) => {
-                let look = landing::LandingLook::from_index(a);
+                let look = LandingLook::from_index(a);
                 if s.look != look {
                     s.look = look;
                     true
@@ -265,13 +426,13 @@ impl DemoState {
             Self::ConceptsStates(s) => s.update(msg),
             Self::ConceptsDarkMode(s) => s.update(msg),
             Self::ConceptsThemeVars(s) => s.update(msg),
-            Self::UtilCursor => {}
-            Self::UtilOpacity(idx)
-            | Self::UtilBackdropBlur(idx)
-            | Self::UtilBoxShadow(idx)
-            | Self::UtilScale(idx)
-            | Self::UtilRotate(idx)
-            | Self::UtilBgColor(idx) => {
+            Self::UtilCursor(_) => {}
+            Self::UtilOpacity(idx, _)
+            | Self::UtilBackdropBlur(idx, _)
+            | Self::UtilBoxShadow(idx, _)
+            | Self::UtilScale(idx, _)
+            | Self::UtilRotate(idx, _)
+            | Self::UtilBgColor(idx, _) => {
                 if let Msg::SelectUtilPreset(n) = msg {
                     *idx = n;
                 }
@@ -291,13 +452,13 @@ impl DemoState {
             Self::ConceptsStates(s) => s.view(),
             Self::ConceptsDarkMode(s) => s.view(),
             Self::ConceptsThemeVars(s) => s.view(),
-            Self::UtilCursor => utilities::view_cursor(),
-            Self::UtilOpacity(idx) => utilities::view_opacity(*idx),
-            Self::UtilBackdropBlur(idx) => utilities::view_backdrop_blur(*idx),
-            Self::UtilBoxShadow(idx) => utilities::view_box_shadow(*idx),
-            Self::UtilScale(idx) => utilities::view_scale(*idx),
-            Self::UtilRotate(idx) => utilities::view_rotate(*idx),
-            Self::UtilBgColor(idx) => utilities::view_bg_color(*idx),
+            Self::UtilCursor(look) => utilities::view_cursor(*look),
+            Self::UtilOpacity(idx, look) => utilities::view_opacity(*idx, *look),
+            Self::UtilBackdropBlur(idx, look) => utilities::view_backdrop_blur(*idx, *look),
+            Self::UtilBoxShadow(idx, look) => utilities::view_box_shadow(*idx, *look),
+            Self::UtilScale(idx, look) => utilities::view_scale(*idx, *look),
+            Self::UtilRotate(idx, look) => utilities::view_rotate(*idx, *look),
+            Self::UtilBgColor(idx, look) => utilities::view_bg_color(*idx, *look),
         }
     }
 }
