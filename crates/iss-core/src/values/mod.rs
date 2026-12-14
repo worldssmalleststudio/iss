@@ -1,0 +1,261 @@
+//! Typed CSS value ASTs for ISS v0.4 (zero raw-string escape hatches).
+//!
+//! All authored ASTs are parameterized by [`crate::storage::Storage`] so `StaticStorage`
+//! instantiations live cleanly in `.rodata` (`!core::mem::needs_drop()`).
+
+pub mod background;
+pub mod clip;
+pub mod filter;
+pub mod length;
+pub mod transform;
+
+pub use background::{
+    BackgroundStack, BgImageDecl, BgLayerSpec, ComputedBgLayer, ComputedMaskLayer,
+    ConcreteGradient, GradientKind, GradientSpec, GradientStopSpec, ImageFormat, ImageSource,
+    LinearDirection, MaskImageDecl, MaskLayerSpec, MaskStack, PaintImage, PaintImageSpec,
+    RadialSizeSpec, ResolvedGradientKind, ResolvedGradientStop, ResolvedImageSource,
+};
+pub use clip::{
+    parse_svg_path_verbs, ClipBoxRef, ClipFillRule, ClipRadius, ClipRadiusSpec, ClipShape,
+    ClipShapeSpec, PathVerb, ResolvedClipGeometry,
+};
+pub use filter::{
+    compile_filter_passes, BackdropFilterDecl, ColorFilterOp, DropShadowOp, FilterChain,
+    FilterChainSpec, FilterDecl, FilterOp, FilterOpSpec, FilterPass, FilterSlots,
+};
+pub use length::{
+    CalcOp, ContainerUnit, LengthExpr, ResolvedCalcOp, ResolvedLength, ViewportUnit,
+};
+pub use transform::{
+    CompositorHint, TransformDecl, TransformList, TransformOp, TransformOpSpec, TransformSlots,
+};
+
+use crate::color::IssColor;
+use crate::storage::{CowStr, SmallCopyCow, SmallCow, StaticStorage, Storage};
+use crate::token::TokenRef;
+use crate::{
+    Cursor, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, Hyphens,
+    IssDirection, OverflowWrap, PointerEvents, TextAlign, TextTransform, Visibility, WhiteSpace,
+    WordBreak,
+};
+
+/// Alpha modifier attached to an authored color expression (`/80`, `/[0.37]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AlphaMod {
+    Fixed(f32),
+}
+
+/// Authored color expression inside `StyleSpecData<S>`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ColorExpr<S: Storage> {
+    Solid(IssColor),
+    CurrentColor { alpha: Option<AlphaMod> },
+    Inherit,
+    Token {
+        token: TokenRef<S>,
+        alpha: Option<AlphaMod>,
+        fallback: Option<IssColor>,
+    },
+}
+
+impl Copy for ColorExpr<StaticStorage> {}
+
+impl<S: Storage> ColorExpr<S> {
+    /// Resolves a static concrete color when no token table is needed.
+    #[inline]
+    pub fn resolve_concrete(&self, current_color: IssColor) -> Option<IssColor> {
+        match self {
+            Self::Solid(c) => Some(*c),
+            Self::CurrentColor { alpha } => Some(match alpha {
+                Some(AlphaMod::Fixed(a)) => current_color.with_opacity(*a),
+                None => current_color,
+            }),
+            Self::Inherit => Some(current_color),
+            Self::Token { fallback, alpha, .. } => fallback.map(|c| match alpha {
+                Some(AlphaMod::Fixed(a)) => c.with_opacity(*a),
+                None => c,
+            }),
+        }
+    }
+}
+
+/// Typed OpenType feature tag (`*b"tnum"`, `*b"ss01"`, `*b"cv02"`, `*b"liga"`, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct FontFeatureTag {
+    pub tag: [u8; 4],
+    pub value: u32,
+}
+
+impl FontFeatureTag {
+    #[inline]
+    pub const fn new(tag: [u8; 4], value: u32) -> Self {
+        Self { tag, value }
+    }
+
+    /// Parses CSS `font-feature-settings` string into typed [`FontFeatureTag`] entries.
+    pub fn parse_css_list(raw: &str) -> SmallCopyCow<Self, 4> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("normal") {
+            return SmallCopyCow::EMPTY;
+        }
+        let mut out = Vec::new();
+        for part in trimmed.split(',') {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            let bytes = p.as_bytes();
+            let (tag_str, rest) = if bytes[0] == b'"' || bytes[0] == b'\'' {
+                let q = bytes[0];
+                let Some(end) = p[1..].find(q as char) else {
+                    continue;
+                };
+                (&p[1..1 + end], p[2 + end..].trim())
+            } else {
+                let mut sp = p.split_whitespace();
+                let Some(first) = sp.next() else {
+                    continue;
+                };
+                (first, sp.next().unwrap_or(""))
+            };
+            let tb = tag_str.as_bytes();
+            if tb.len() != 4 || !tb.iter().all(|b| b.is_ascii_graphic()) {
+                continue;
+            }
+            let tag = [tb[0], tb[1], tb[2], tb[3]];
+            let value = if rest.is_empty() || rest.eq_ignore_ascii_case("on") {
+                1
+            } else if rest.eq_ignore_ascii_case("off") {
+                0
+            } else if let Ok(n) = rest.parse::<u32>() {
+                n
+            } else {
+                continue;
+            };
+            if let Some(existing) = out.iter_mut().find(|f: &&mut FontFeatureTag| f.tag == tag) {
+                existing.value = value;
+            } else {
+                out.push(Self { tag, value });
+            }
+        }
+        SmallCopyCow::from_vec(out)
+    }
+}
+
+/// Resolved font family stack entry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FontFamilyEntry {
+    Sans,
+    Serif,
+    Mono,
+    Named(CowStr),
+}
+
+/// Resolved CSS `line-height` stored in [`TextEnv`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ResolvedLineHeight {
+    Relative(f32),
+    AbsolutePx(f32),
+}
+
+impl ResolvedLineHeight {
+    #[inline]
+    pub fn to_abs_px(self, font_size_px: f32) -> f32 {
+        match self {
+            Self::Relative(r) => font_size_px * r,
+            Self::AbsolutePx(px) => px,
+        }
+    }
+}
+
+/// Non-text inherited interaction properties separated from `Arc<TextEnv>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InheritedInteraction {
+    pub visibility: Visibility,
+    pub pointer_events: PointerEvents,
+    pub cursor: Cursor,
+}
+
+impl InheritedInteraction {
+    pub const ROOT: Self = Self {
+        visibility: Visibility::Visible,
+        pointer_events: PointerEvents::Auto,
+        cursor: Cursor::Auto,
+    };
+}
+
+/// Pure inherited typographic environment matching Tailwind CSS v4 Preflight (`@layer base`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextEnv {
+    pub color: IssColor,
+    pub font_size_px: f32,
+    pub line_height: ResolvedLineHeight,
+    /// CSS computed `letter-spacing` in px (`em` already resolved against `font_size_px`).
+    pub letter_spacing_px: f32,
+    pub word_spacing_px: f32,
+    pub font_family: SmallCow<FontFamilyEntry, 2>,
+    pub font_weight: FontWeight,
+    pub font_style: FontStyle,
+    pub font_stretch: FontStretch,
+    pub font_variant_numeric: FontVariantNumeric,
+    pub font_features: SmallCopyCow<FontFeatureTag, 4>,
+    pub font_smoothing: Option<FontSmoothing>,
+    pub text_align: TextAlign,
+    pub text_transform: TextTransform,
+    pub white_space: WhiteSpace,
+    pub word_break: WordBreak,
+    pub overflow_wrap: OverflowWrap,
+    pub hyphens: Hyphens,
+    pub text_indent_px: f32,
+    pub tab_size: u8,
+    pub direction: IssDirection,
+}
+
+impl TextEnv {
+    /// Tailwind CSS v4 Preflight baseline (`html, :host { line-height: 1.5; font-size: 16px; }`).
+    pub const TAILWIND_PREFLIGHT: Self = Self {
+        color: IssColor::BLACK,
+        font_size_px: 16.0,
+        line_height: ResolvedLineHeight::Relative(1.5),
+        letter_spacing_px: 0.0,
+        word_spacing_px: 0.0,
+        font_family: SmallCow::Static(&[FontFamilyEntry::Sans]),
+        font_weight: FontWeight::Normal,
+        font_style: FontStyle::Normal,
+        font_stretch: FontStretch::Normal,
+        font_variant_numeric: FontVariantNumeric::NORMAL,
+        font_features: SmallCopyCow::EMPTY,
+        font_smoothing: None,
+        text_align: TextAlign::Start,
+        text_transform: TextTransform::None,
+        white_space: WhiteSpace::Normal,
+        word_break: WordBreak::Normal,
+        overflow_wrap: OverflowWrap::Normal,
+        hyphens: Hyphens::None,
+        text_indent_px: 0.0,
+        tab_size: 4,
+        direction: IssDirection::Ltr,
+    };
+}
+
+impl Default for TextEnv {
+    #[inline]
+    fn default() -> Self {
+        Self::TAILWIND_PREFLIGHT
+    }
+}
+
+// Compile-time `.rodata` promotion invariants across all value ASTs.
+const _: () = assert!(!core::mem::needs_drop::<ColorExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<LengthExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<CalcOp<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<FilterDecl<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<FilterChainSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<FilterOpSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<BgImageDecl<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<MaskImageDecl<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<PaintImageSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<GradientSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<ClipShapeSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<TransformDecl<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<TransformOpSpec<StaticStorage>>());

@@ -44,7 +44,7 @@ pub enum ColorScheme {
 }
 
 /// CSS `cursor` (`#165`: all 36 Tailwind v4 named cursor utilities + arbitrary `cursor-[...]`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Cursor {
     Auto = 1,
@@ -184,7 +184,7 @@ pub enum FieldSizing {
 }
 
 /// CSS `pointer-events` (`#167`: `pointer-events-none`, `pointer-events-auto`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PointerEvents {
     None = 1,

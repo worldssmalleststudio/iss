@@ -381,7 +381,7 @@ pub enum Display {
 }
 
 /// CSS visibility mode (`visible`, `invisible`, `collapse`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Visibility {
     Visible = 1,
