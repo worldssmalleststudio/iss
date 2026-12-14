@@ -29,8 +29,8 @@ const WIPE_EDGE: Record<LookId, string> = {
   cream: '#7CC4FA',
   roki: '#C46C88',
   carbon: '#F5E027',
-  porcelain: '#C5D8EB',
-  paper: '#B86B14',
+  swiss: '#D63A24',
+  paper: '#B45309',
 };
 
 function bayer(size: number): Float32Array {

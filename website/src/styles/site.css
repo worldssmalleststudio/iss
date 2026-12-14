@@ -254,106 +254,106 @@ html[data-look='carbon'] {
   --color-on-brand: #111113;
 }
 
-/* 4. Porcelain (Crisp Monochrome Architectural Light) */
-html[data-look='porcelain'] {
+/* 4. Swiss Vermilion (Stark Gallery White + International Swiss Red) */
+html[data-look='swiss'] {
   --ground: #ffffff;
   --ground-veil:
-    radial-gradient(64% 38% at 50% -12%, rgba(206, 220, 236, 0.34) 0%, transparent 74%);
-  --surface: rgba(255, 255, 255, 0.84);
+    radial-gradient(58% 36% at 50% -12%, rgba(214, 58, 36, 0.10) 0%, transparent 72%);
+  --surface: rgba(255, 255, 255, 0.92);
   --surface-solid: #ffffff;
-  --surface-subtle: #f3f5f9;
-  --code-bg: #f8fafc;
-  --nav-bg: rgba(255, 255, 255, 0.82);
+  --surface-subtle: #f5f5f5;
+  --code-bg: #fafafa;
+  --nav-bg: rgba(255, 255, 255, 0.88);
 
-  --ink: #141926;
-  --ink-2: #485266;
-  --muted: #6c778c;
-  --line: rgba(20, 25, 38, 0.085);
-  --line-hi: rgba(20, 25, 38, 0.16);
-  --spec: rgba(255, 255, 255, 0.94);
+  --ink: #111111;
+  --ink-2: #444444;
+  --muted: #717171;
+  --line: rgba(17, 17, 17, 0.11);
+  --line-hi: rgba(17, 17, 17, 0.22);
+  --spec: rgba(255, 255, 255, 0.96);
 
-  --accent: #141926;
-  --accent-soft: rgba(20, 25, 38, 0.07);
-  --accent-deep: #141926;
-  --warm-soft: rgba(180, 120, 56, 0.10);
-  --warm-deep: #6b4114;
-  --rose-soft: rgba(196, 76, 98, 0.10);
-  --rose-deep: #872338;
-  --err: #b83248;
+  --accent: #d63a24;
+  --accent-soft: rgba(214, 58, 36, 0.11);
+  --accent-deep: #9c2212;
+  --warm-soft: rgba(214, 58, 36, 0.10);
+  --warm-deep: #9c2212;
+  --rose-soft: rgba(17, 17, 17, 0.08);
+  --rose-deep: #111111;
+  --err: #c22714;
 
-  --btn: #141926;
-  --btn-hover: #242c40;
+  --btn: #d63a24;
+  --btn-hover: #bc2f1b;
   --btn-ink: #ffffff;
 
   --stage-bg:
-    radial-gradient(56% 64% at 22% 24%, rgba(204, 222, 240, 0.62) 0%, transparent 66%),
-    radial-gradient(54% 64% at 82% 76%, rgba(232, 236, 244, 0.72) 0%, transparent 66%),
-    linear-gradient(160deg, #eef3f8 0%, #f7f9fc 100%);
+    radial-gradient(54% 64% at 20% 22%, rgba(235, 92, 68, 0.38) 0%, transparent 66%),
+    radial-gradient(52% 62% at 84% 78%, rgba(250, 198, 176, 0.56) 0%, transparent 66%),
+    linear-gradient(160deg, #faf0ee 0%, #f7f4f3 55%, #f4ecea 100%);
   --cta-bg:
-    radial-gradient(52% 90% at 86% 24%, rgba(204, 222, 240, 0.42) 0%, transparent 72%),
-    linear-gradient(135deg, #f6f8fb 0%, #eef3f8 100%);
+    radial-gradient(52% 90% at 88% 20%, rgba(235, 92, 68, 0.18) 0%, transparent 72%),
+    linear-gradient(135deg, #ffffff 0%, #fbf3f1 100%);
 
-  --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 16px rgba(15, 23, 42, 0.04);
-  --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(15, 23, 42, 0.045), 0 18px 42px rgba(15, 23, 42, 0.07);
-  --shadow-lg: inset 0 1px 0 var(--spec), 0 4px 12px rgba(15, 23, 42, 0.05), 0 28px 64px rgba(15, 23, 42, 0.095);
+  --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.04);
+  --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(0, 0, 0, 0.06), 0 14px 32px rgba(0, 0, 0, 0.07);
+  --shadow-lg: inset 0 1px 0 var(--spec), 0 4px 12px rgba(0, 0, 0, 0.06), 0 24px 52px rgba(0, 0, 0, 0.09);
 
-  --t-kw: #9b3850;
-  --t-fn: #1d5d96;
-  --t-str: #754e0c;
-  --t-mac: #9b3850;
-  --t-ty: #1d5d96;
-  --t-num: #914716;
-  --t-com: #7d8699;
-  --t-var: #914716;
+  --t-kw: #b82916;
+  --t-fn: #111111;
+  --t-str: #8f3b0c;
+  --t-mac: #b82916;
+  --t-ty: #333333;
+  --t-num: #b82916;
+  --t-com: #767676;
+  --t-var: #b82916;
 
   --color-card: #ffffff;
-  --color-ink: #141926;
-  --color-brand: #141926;
+  --color-ink: #111111;
+  --color-brand: #d63a24;
   --color-on-brand: #ffffff;
 }
 
-/* 5. Archival Paper (SANROKstudio warm rag paper + amber) */
+/* 5. Archival Paper (Warm Rag Linen + Espresso Ink + Burnt Ochre) */
 html[data-look='paper'] {
-  --ground: #f4f2ec;
+  --ground: #eee8db;
   --ground-veil:
-    radial-gradient(64% 40% at 50% -10%, rgba(238, 212, 168, 0.36) 0%, transparent 74%);
-  --surface: rgba(252, 251, 248, 0.82);
-  --surface-solid: #fcfbf8;
-  --surface-subtle: #ebe6dc;
-  --code-bg: #faf8f3;
-  --nav-bg: rgba(244, 242, 236, 0.82);
+    radial-gradient(66% 42% at 50% -10%, rgba(212, 148, 72, 0.24) 0%, transparent 74%);
+  --surface: rgba(250, 246, 236, 0.86);
+  --surface-solid: #faf6ec;
+  --surface-subtle: #e4dccb;
+  --code-bg: #f6f0e2;
+  --nav-bg: rgba(238, 232, 219, 0.86);
 
-  --ink: #1e1b18;
-  --ink-2: #4f4840;
-  --muted: #786f66;
-  --line: rgba(30, 27, 24, 0.095);
-  --line-hi: rgba(30, 27, 24, 0.17);
-  --spec: rgba(255, 253, 249, 0.92);
+  --ink: #261e16;
+  --ink-2: #544638;
+  --muted: #7d6d5c;
+  --line: rgba(38, 30, 22, 0.12);
+  --line-hi: rgba(38, 30, 22, 0.22);
+  --spec: rgba(255, 252, 244, 0.88);
 
-  --accent: #b86b14;
-  --accent-soft: rgba(184, 107, 20, 0.11);
-  --accent-deep: #6e3d06;
-  --warm-soft: rgba(184, 107, 20, 0.12);
-  --warm-deep: #6e3d06;
-  --rose-soft: rgba(188, 76, 68, 0.12);
-  --rose-deep: #822923;
+  --accent: #b45309;
+  --accent-soft: rgba(180, 83, 9, 0.14);
+  --accent-deep: #78350f;
+  --warm-soft: rgba(180, 83, 9, 0.14);
+  --warm-deep: #78350f;
+  --rose-soft: rgba(176, 62, 54, 0.13);
+  --rose-deep: #80231d;
   --err: #b53a30;
 
-  --btn: #1e1b18;
-  --btn-hover: #312c27;
-  --btn-ink: #fcfbf8;
+  --btn: #261e16;
+  --btn-hover: #3d3124;
+  --btn-ink: #faf6ec;
 
   --stage-bg:
-    radial-gradient(56% 64% at 22% 24%, rgba(242, 212, 162, 0.56) 0%, transparent 66%),
-    radial-gradient(54% 64% at 82% 76%, rgba(226, 204, 184, 0.52) 0%, transparent 66%),
-    linear-gradient(160deg, #efe8dc 0%, #f6f1e7 100%);
+    radial-gradient(58% 66% at 22% 24%, rgba(232, 178, 108, 0.62) 0%, transparent 66%),
+    radial-gradient(54% 64% at 82% 76%, rgba(206, 162, 126, 0.56) 0%, transparent 66%),
+    linear-gradient(160deg, #e7dbc7 0%, #f1e8d6 100%);
   --cta-bg:
-    radial-gradient(56% 90% at 16% 20%, rgba(242, 214, 168, 0.62) 0%, transparent 72%),
-    linear-gradient(135deg, #f8f3e8 0%, #f1eadc 100%);
+    radial-gradient(56% 90% at 16% 20%, rgba(226, 174, 104, 0.56) 0%, transparent 72%),
+    linear-gradient(135deg, #f3ead7 0%, #e8dec9 100%);
 
-  --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(30, 27, 24, 0.045), 0 6px 18px rgba(30, 27, 24, 0.045);
-  --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(30, 27, 24, 0.05), 0 18px 42px rgba(30, 27, 24, 0.08);
-  --shadow-lg: inset 0 1px 0 var(--spec), 0 4px 12px rgba(30, 27, 24, 0.055), 0 28px 64px rgba(30, 27, 24, 0.105);
+  --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(38, 30, 22, 0.06), 0 6px 18px rgba(38, 30, 22, 0.06);
+  --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(38, 30, 22, 0.07), 0 18px 42px rgba(38, 30, 22, 0.10);
+  --shadow-lg: inset 0 1px 0 var(--spec), 0 4px 12px rgba(38, 30, 22, 0.08), 0 28px 64px rgba(38, 30, 22, 0.12);
 
   --t-kw: #9e4028;
   --t-fn: #265b82;
@@ -364,10 +364,10 @@ html[data-look='paper'] {
   --t-com: #857a6f;
   --t-var: #9e4028;
 
-  --color-card: #fcfbf8;
-  --color-ink: #1e1b18;
-  --color-brand: #b86b14;
-  --color-on-brand: #fff9f2;
+  --color-card: #faf6ec;
+  --color-ink: #261e16;
+  --color-brand: #b45309;
+  --color-on-brand: #fff9f0;
 }
 
 /* ==================== BASE ==================== */
@@ -1002,6 +1002,20 @@ html[data-look='carbon'] .bcard {
 html[data-theme='dark'] .atmo-sky { background: rgba(88, 156, 218, 0.26); }
 html[data-theme='dark'] .atmo-sun { background: rgba(186, 102, 128, 0.28); }
 html[data-theme='dark'] .atmo-horizon { background: rgba(226, 176, 114, 0.14); }
+html[data-look='swiss'] .atmo-sky,
+html[data-look='swiss'] .satmo-a { background: rgba(214, 58, 36, 0.34); }
+html[data-look='swiss'] .atmo-sun,
+html[data-look='swiss'] .satmo-b { background: rgba(248, 168, 138, 0.42); }
+html[data-look='swiss'] .atmo-horizon { background: rgba(17, 17, 17, 0.08); }
+html[data-look='paper'] .atmo-sky,
+html[data-look='paper'] .satmo-a { background: rgba(212, 148, 72, 0.40); }
+html[data-look='paper'] .atmo-sun,
+html[data-look='paper'] .satmo-b { background: rgba(196, 122, 82, 0.36); }
+html[data-look='paper'] .atmo-horizon { background: rgba(168, 132, 92, 0.26); }
+html[data-look='carbon'] .atmo-sky,
+html[data-look='carbon'] .satmo-a { background: rgba(245, 224, 39, 0.20); }
+html[data-look='carbon'] .atmo-sun,
+html[data-look='carbon'] .satmo-b { background: rgba(255, 255, 255, 0.10); }
 
 /* 1. Live frosted player card styled directly by tw!() */
 .np {

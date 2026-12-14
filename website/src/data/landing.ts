@@ -120,7 +120,7 @@ export const rawIcedLines = rawIcedCode.split('\n').length;
 
 /* ---------------- Moment 3: looks and the tw! sandbox ---------------- */
 
-export type LookId = 'cream' | 'roki' | 'carbon' | 'porcelain' | 'paper';
+export type LookId = 'cream' | 'roki' | 'carbon' | 'swiss' | 'paper';
 
 export interface Look {
   id: LookId;
@@ -160,20 +160,20 @@ export const looks: Look[] = [
     ground: '#111113',
   },
   {
-    id: 'porcelain',
-    name: 'Porcelain',
+    id: 'swiss',
+    name: 'Swiss Vermilion',
     scheme: 'light',
-    tokens: { card: '#FFFFFF', ink: '#141926', brand: '#141926', onBrand: '#FFFFFF' },
-    swatch: ['#FFFFFF', '#141926', '#C5D8EB'],
+    tokens: { card: '#FFFFFF', ink: '#141414', brand: '#D63A24', onBrand: '#FFFFFF' },
+    swatch: ['#FFFFFF', '#D63A24', '#141414'],
     ground: '#FFFFFF',
   },
   {
     id: 'paper',
     name: 'Archival Paper',
     scheme: 'light',
-    tokens: { card: '#FCFBF8', ink: '#1E1B18', brand: '#B86B14', onBrand: '#FFF9F2' },
-    swatch: ['#F4F2EC', '#B86B14', '#1E1B18'],
-    ground: '#F4F2EC',
+    tokens: { card: '#FAF6EC', ink: '#261E16', brand: '#B45309', onBrand: '#FFF9F0' },
+    swatch: ['#EEE8DB', '#B45309', '#261E16'],
+    ground: '#EEE8DB',
   },
 ];
 
