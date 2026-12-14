@@ -1,7 +1,8 @@
 ---
 // Seamless full-document monochrome ordered-Bayer-dithered architectural backdrop.
-// Single coarse-pixel canvas (14px desktop / 10px mobile, 4x4 Bayer matrix, 0% idle CPU, zero rAF)
-// spanning continuously behind every section so zero section boundary ever slices a shape.
+// Single coarse-pixel canvas (14px desktop / 12px tablet / 10px mobile, 4x4 Bayer matrix,
+// 0% idle CPU, zero rAF) with every geometric shape anchored flush to the real outer
+// document edges and corners so zero floating shapes or horizontal section cuts ever appear.
 ---
 
 <div class="dither-layer" data-dither-backdrop aria-hidden="true">
@@ -43,16 +44,15 @@
 
 <script>
   type LookId = 'cream' | 'roki' | 'carbon' | 'swiss' | 'paper';
-  type Pt = [number, number];
 
-  // Single monochrome ink per active look with carefully balanced alpha (0.12 - 0.20)
-  // so frosted cards and body typography stay razor-readable over big chunky pixels.
+  // Single monochrome ink per active look at balanced alpha so frosted cards
+  // and body copy remain crystal-readable over chunky architectural pixels.
   const LOOK_INK: Record<LookId, { rgb: [number, number, number]; alpha: number }> = {
-    cream: { rgb: [0x1e, 0x78, 0xb8], alpha: 0.16 },
-    roki: { rgb: [0x9f, 0xb4, 0xd6], alpha: 0.15 },
-    carbon: { rgb: [0xf5, 0xe0, 0x27], alpha: 0.13 },
-    swiss: { rgb: [0xd6, 0x3a, 0x24], alpha: 0.14 },
-    paper: { rgb: [0xb4, 0x53, 0x09], alpha: 0.15 },
+    cream: { rgb: [0x1e, 0x78, 0xb8], alpha: 0.18 },
+    roki: { rgb: [0x9f, 0xb4, 0xd6], alpha: 0.17 },
+    carbon: { rgb: [0xf5, 0xe0, 0x27], alpha: 0.14 },
+    swiss: { rgb: [0xd6, 0x3a, 0x24], alpha: 0.16 },
+    paper: { rgb: [0xb4, 0x53, 0x09], alpha: 0.17 },
   };
 
   // Standard 4x4 ordered Bayer threshold matrix (16 discrete tonal steps).
@@ -63,244 +63,154 @@
     15, 7, 13, 5,
   ]);
 
-  function clamp01(v: number): number {
-    return v < 0 ? 0 : v > 1 ? 1 : v;
-  }
-
-  function smoothstep(e0: number, e1: number, x: number): number {
-    const t = clamp01((x - e0) / (e1 - e0));
-    return t * t * (3 - 2 * t);
-  }
-
-  function pointInPoly(u: number, v: number, poly: Pt[]): boolean {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const xi = poly[i][0];
-      const yi = poly[i][1];
-      const xj = poly[j][0];
-      const yj = poly[j][1];
-      const hit = yi > v !== yj > v && u < ((xj - xi) * (v - yi)) / (yj - yi) + xi;
-      if (hit) inside = !inside;
-    }
-    return inside;
-  }
-
-  // Minimum distance from point (u, v) to a polygon's edges, in normalized space.
-  function polyInteriorDepth(u: number, v: number, poly: Pt[], yScale: number): number {
-    let minD = Infinity;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const ax = poly[j][0];
-      const ay = poly[j][1] * yScale;
-      const bx = poly[i][0];
-      const by = poly[i][1] * yScale;
-      const px = u;
-      const py = v * yScale;
-      const dx = bx - ax;
-      const dy = by - ay;
-      const lenSq = dx * dx + dy * dy;
-      const t = lenSq > 1e-9 ? clamp01(((px - ax) * dx + (py - ay) * dy) / lenSq) : 0;
-      const cx = ax + t * dx;
-      const cy = ay + t * dy;
-      const d = Math.hypot(px - cx, py - cy);
-      if (d < minD) minD = d;
-    }
-    return minD;
-  }
-
-  interface PolyShape {
-    kind: 'poly';
-    poly: Pt[];
-    // Direction vector (gradFrom -> gradTo) where density rises toward gradTo.
-    gradFrom: Pt;
-    gradTo: Pt;
+  interface TopRightTriangle {
+    kind: 'top-right';
+    // Flush to x = width (u = 1) and y = 0 (v = 0).
+    // Diagonal hypotenuse runs from (u0, 0) to (1, v0).
+    u0: number;
+    v0: number;
     base: number;
     peak: number;
-    edgeSoftness: number;
+    gamma: number;
   }
 
-  interface ArcShape {
-    kind: 'arc';
-    cx: number;
-    cy: number;
-    rx: number;
-    ry: number;
-    // Diagonal clip line: keep points where (u - ax)*nx + (v - ay)*ny >= 0
-    clipA: Pt;
-    clipN: Pt;
+  interface LeftEdgeWedge {
+    kind: 'left-edge';
+    // Flush to x = 0 (u = 0) between (0, vTop) and (0, vBot),
+    // tapering inward along two slanted diagonals to apex (uTip, vTip).
+    vTop: number;
+    vBot: number;
+    uTip: number;
+    vTip: number;
     base: number;
     peak: number;
+    gamma: number;
   }
 
-  type Shape = PolyShape | ArcShape;
+  interface BottomRightTriangle {
+    kind: 'bottom-right';
+    // Flush to x = width (u = 1) and y = docHeight (v = 1).
+    // Diagonal hypotenuse runs from (u0, 1) to (1, v0).
+    u0: number;
+    v0: number;
+    base: number;
+    peak: number;
+    gamma: number;
+  }
 
-  // Massive sweeping architectural geometric shapes spanning 45%-70% of document width
-  // diagonally across the entire page, bleeding smoothly across every section transition.
-  // Every edge is a true architectural diagonal or sweeping arc (zero vertical or horizontal
-  // box edges), and density tapers naturally to 0 well inside all four canvas bounds.
-  const SHAPES: Shape[] = [
-    // 1. Hero upper-right sweeping diagonal architectural diamond (width ~54%, bleeds into Compare)
+  type EdgeShape = TopRightTriangle | LeftEdgeWedge | BottomRightTriangle;
+
+  // Every shape is anchored flush against a real outer edge or corner of the full-document canvas
+  // (x = 0, x = width, y = 0, or y = docHeight) with purely diagonal interior edges so zero
+  // floating polygons and zero horizontal section-cut lines exist anywhere on the page.
+  const SHAPES: EdgeShape[] = [
+    // (1) TOP-RIGHT CORNER & RIGHT EDGE (flush to x = width and y = 0):
+    // Two massive overlapping diagonal Bayer triangles sweeping 42%-52% inward across the right
+    // side and tapering diagonally downward across the hero-to-compare/themes transition.
     {
-      kind: 'poly',
-      poly: [
-        [0.54, 0.035],
-        [0.95, 0.135],
-        [0.72, 0.275],
-        [0.42, 0.175],
-      ],
-      gradFrom: [0.44, 0.16],
-      gradTo: [0.89, 0.14],
-      base: 0.10,
-      peak: 0.44,
-      edgeSoftness: 0.06,
+      kind: 'top-right',
+      u0: 0.50,
+      v0: 0.26,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
     },
-    // 2. Hero-to-Compare overlapping sweeping triangle (width ~62%, overprints #1 behind bento -> Compare)
     {
-      kind: 'poly',
-      poly: [
-        [0.30, 0.245],
-        [0.92, 0.120],
-        [0.66, 0.395],
-      ],
-      gradFrom: [0.34, 0.25],
-      gradTo: [0.80, 0.21],
-      base: 0.09,
-      peak: 0.43,
-      edgeSoftness: 0.06,
+      kind: 'top-right',
+      u0: 0.58,
+      v0: 0.46,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
     },
-    // 3. Compare-to-Themes left sweeping architectural arc-wedge (width ~58%, crosses Compare -> Themes)
+
+    // (2) MID-PAGE LEFT EDGE (flush to x = 0):
+    // Two overlapping sweeping wedges emerging straight out of the left browser border across
+    // the compare/themes transition, with slanted top and bottom edges tapering 37%-44% inward.
     {
-      kind: 'arc',
-      cx: 0.20,
-      cy: 0.415,
-      rx: 0.46,
-      ry: 0.150,
-      clipA: [0.04, 0.285],
-      clipN: [0.34, 0.94],
-      base: 0.10,
-      peak: 0.43,
+      kind: 'left-edge',
+      vTop: 0.33,
+      vBot: 0.67,
+      uTip: 0.44,
+      vTip: 0.52,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.82,
     },
-    // 4. Mid-page diagonal architectural shard overlapping #3 across Compare -> Themes workbench (width ~64%)
     {
-      kind: 'poly',
-      poly: [
-        [0.05, 0.435],
-        [0.34, 0.340],
-        [0.69, 0.525],
-        [0.36, 0.615],
-      ],
-      gradFrom: [0.64, 0.52],
-      gradTo: [0.16, 0.43],
-      base: 0.09,
-      peak: 0.43,
-      edgeSoftness: 0.06,
+      kind: 'left-edge',
+      vTop: 0.44,
+      vBot: 0.78,
+      uTip: 0.37,
+      vTip: 0.64,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.82,
     },
-    // 5. Themes-to-Proof right massive skewed diamond plane (width ~60%, bleeds behind workbench into Proof)
+
+    // (3) BOTTOM-RIGHT CORNER OF THE ENTIRE PAGE (flush to x = width and y = docHeight):
+    // Two large overlapping diagonal Bayer triangles emerging straight out of the true
+    // bottom-right corner and sweeping generously up and left across the footer and lower band.
     {
-      kind: 'poly',
-      poly: [
-        [0.36, 0.645],
-        [0.74, 0.510],
-        [0.96, 0.670],
-        [0.56, 0.795],
-      ],
-      gradFrom: [0.39, 0.65],
-      gradTo: [0.86, 0.63],
-      base: 0.10,
-      peak: 0.44,
-      edgeSoftness: 0.06,
+      kind: 'bottom-right',
+      u0: 0.44,
+      v0: 0.79,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
     },
-    // 6. Themes-to-Proof overlapping steep diagonal triangle (width ~54%, overprints #5)
     {
-      kind: 'poly',
-      poly: [
-        [0.42, 0.725],
-        [0.95, 0.615],
-        [0.74, 0.875],
-      ],
-      gradFrom: [0.46, 0.72],
-      gradTo: [0.84, 0.71],
-      base: 0.10,
-      peak: 0.42,
-      edgeSoftness: 0.055,
-    },
-    // 7a. Proof-to-Footer left-to-center sweeping diagonal diamond (width ~62%)
-    {
-      kind: 'poly',
-      poly: [
-        [0.05, 0.845],
-        [0.38, 0.755],
-        [0.67, 0.910],
-        [0.26, 0.972],
-      ],
-      gradFrom: [0.62, 0.90],
-      gradTo: [0.18, 0.85],
-      base: 0.10,
-      peak: 0.43,
-      edgeSoftness: 0.055,
-    },
-    // 7b. Proof-to-Footer overlapping lower diagonal triangle (width ~58%, overprints #7a behind CTA & Footer)
-    {
-      kind: 'poly',
-      poly: [
-        [0.24, 0.895],
-        [0.82, 0.805],
-        [0.64, 0.974],
-      ],
-      gradFrom: [0.28, 0.89],
-      gradTo: [0.70, 0.88],
-      base: 0.09,
-      peak: 0.42,
-      edgeSoftness: 0.055,
+      kind: 'bottom-right',
+      u0: 0.60,
+      v0: 0.67,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
     },
   ];
 
-  function evalShape(shape: Shape, u: number, v: number, yScale: number): number {
-    if (shape.kind === 'arc') {
-      const dx = (u - shape.cx) / shape.rx;
-      const dy = (v - shape.cy) / shape.ry;
-      const rSq = dx * dx + dy * dy;
-      if (rSq >= 1.0) return 0;
-      const clipDot = (u - shape.clipA[0]) * shape.clipN[0] + (v - shape.clipA[1]) * shape.clipN[1];
-      if (clipDot <= 0) return 0;
-      const r = Math.sqrt(rSq);
-      const radialFalloff = smoothstep(1.0, 0.22, r);
-      const clipSoft = smoothstep(0.0, 0.032, clipDot);
-      const core = Math.pow(1 - r, 0.72);
-      return (shape.base + (shape.peak - shape.base) * core) * radialFalloff * clipSoft;
+  function evalShape(shape: EdgeShape, u: number, v: number): number {
+    if (shape.kind === 'top-right') {
+      // Exact linear progress from 0 along diagonal (u0, 0) -> (1, v0) to 1 at corner (1, 0).
+      const t = (u - shape.u0) / (1 - shape.u0) - v / shape.v0;
+      if (t <= 0) return 0;
+      const clamped = t > 1 ? 1 : t;
+      return shape.base + (shape.peak - shape.base) * Math.pow(clamped, shape.gamma);
     }
 
-    if (!pointInPoly(u, v, shape.poly)) return 0;
-    const vx = shape.gradTo[0] - shape.gradFrom[0];
-    const vy = shape.gradTo[1] - shape.gradFrom[1];
-    const lenSq = vx * vx + vy * vy;
-    const proj = lenSq > 1e-9 ? clamp01(((u - shape.gradFrom[0]) * vx + (v - shape.gradFrom[1]) * vy) / lenSq) : 0.5;
-    const depth = polyInteriorDepth(u, v, shape.poly, yScale);
-    // Keep crisp architectural diagonals while dissolving smoothly at the far tapered tips.
-    const edgeEnv = smoothstep(0.0, shape.edgeSoftness, depth);
-    const directional = shape.base + (shape.peak - shape.base) * Math.pow(proj, 0.88);
-    return directional * (0.48 + 0.52 * edgeEnv);
+    if (shape.kind === 'bottom-right') {
+      // Exact linear progress from 0 along diagonal (u0, 1) -> (1, v0) to 1 at corner (1, 1).
+      const t = (u - shape.u0) / (1 - shape.u0) - (1 - v) / (1 - shape.v0);
+      if (t <= 0) return 0;
+      const clamped = t > 1 ? 1 : t;
+      return shape.base + (shape.peak - shape.base) * Math.pow(clamped, shape.gamma);
+    }
+
+    // Left-edge triangle with vertices T = (0, vTop), B = (0, vBot), P = (uTip, vTip).
+    // Barycentric coordinates guarantee flush coverage along u = 0 and crisp diagonal edges.
+    if (u >= shape.uTip) return 0;
+    const lP = u / shape.uTip;
+    const span = shape.vBot - shape.vTop;
+    const lB = ((v - shape.vTop) - lP * (shape.vTip - shape.vTop)) / span;
+    const lT = 1 - lP - lB;
+    if (lB <= 0 || lT <= 0) return 0;
+    const t = Math.min(1, 2 * Math.sqrt(lT * lB));
+    return shape.base + (shape.peak - shape.base) * Math.pow(t, shape.gamma);
   }
 
-  function sampleField(u: number, v: number, yScale: number): number {
-    // Soft global canvas boundary envelope guarantees 0 density well inside all 4 canvas edges.
-    const boundX = smoothstep(0.018, 0.10, u) * smoothstep(0.018, 0.10, 1 - u);
-    const boundY = smoothstep(0.010, 0.038, v) * smoothstep(0.010, 0.038, 1 - v);
-    const bound = boundX * boundY;
-    if (bound <= 0.001) return 0;
-
+  function sampleField(u: number, v: number): number {
     let sum = 0;
     let hits = 0;
     for (let i = 0; i < SHAPES.length; i++) {
-      const d = evalShape(SHAPES[i], u, v, yScale);
-      if (d > 0.002) {
+      const d = evalShape(SHAPES[i], u, v);
+      if (d > 0) {
         sum += d;
         hits++;
       }
     }
     if (hits === 0) return 0;
-    // Overlapping regions step up cleanly in Bayer density for a layered architectural print feel.
-    const layered = hits > 1 ? Math.min(0.92, sum + 0.16 * (hits - 1)) : sum;
-    return layered * bound;
+    // Overlapping zones step up cleanly in Bayer density for a two-pass architectural print feel.
+    return hits > 1 ? Math.min(0.94, sum + 0.16 * (hits - 1)) : sum;
   }
 
   function initDitherBackdrop() {
@@ -320,13 +230,13 @@
 
     const render = (force = false) => {
       const look = getLook();
-      const docW = Math.max(320, document.documentElement.clientWidth);
+      const docW = Math.max(320, layer.clientWidth || document.documentElement.clientWidth);
       const docH = Math.max(
-        window.innerHeight,
+        layer.clientHeight,
         document.body.scrollHeight,
         document.documentElement.scrollHeight,
       );
-      const cell = docW <= 768 ? 10 : 14;
+      const cell = docW <= 768 ? 10 : docW <= 1120 ? 12 : 14;
       const cols = Math.ceil(docW / cell);
       const rows = Math.ceil(docH / cell);
 
@@ -352,13 +262,17 @@
       const aByte = Math.round(alpha * 255);
       const img = ctx.createImageData(cols, rows);
       const data = img.data;
-      const yScale = docH / docW;
 
       for (let y = 0; y < rows; y++) {
-        const v = (y + 0.5) / rows;
+        // Map cell center into exact document coordinates clamped to [0, 1] so outer
+        // edge/corner rows stay 100% flush with y = 0 and y = docH even when docH % cell != 0.
+        const vRaw = ((y + 0.5) * cell) / docH;
+        const v = vRaw < 0 ? 0 : vRaw > 1 ? 1 : vRaw;
         const rowOff = (y & 3) * 4;
         for (let x = 0; x < cols; x++) {
-          const density = sampleField((x + 0.5) / cols, v, yScale);
+          const uRaw = ((x + 0.5) * cell) / docW;
+          const u = uRaw < 0 ? 0 : uRaw > 1 ? 1 : uRaw;
+          const density = sampleField(u, v);
           if (density <= 0) continue;
           const threshold = (BAYER4[rowOff + (x & 3)] + 0.5) / 16;
           if (density > threshold) {
