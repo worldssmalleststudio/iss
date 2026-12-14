@@ -1318,13 +1318,14 @@ fn invariant_13_text_derived_key_updates_tracking_and_caches_paragraphs() {
         "font-bold change must invalidate cached native paragraph"
     );
 
-    // 13c. `tabular-nums` caches `compute_max_digit_width` even when numeric content changes!
+    // 13c. `tabular-nums` shapes directly through cosmic-text 0.15 `tnum` with zero software
+    // digit-width measurement loops, while caching shaped buffers by TextStyleKey!
     let mut d1: TestElem = text_tw("1234.56", tw!("text-sm tabular-nums")).into();
     let mut dtree = Tree::new(&d1);
     let _ = d1.as_widget_mut().layout(&mut dtree, &renderer, &limits);
     let _ = d1.as_widget_mut().layout(&mut dtree, &renderer, &limits);
     assert_eq!(iss::__testing::iss_text_shape_count::<P>(&dtree), 1);
-    assert_eq!(iss::__testing::iss_text_digit_measure_count::<P>(&dtree), 1);
+    assert_eq!(iss::__testing::iss_text_digit_measure_count::<P>(&dtree), 0);
 
     let mut d2: TestElem = text_tw("9876.54", tw!("text-sm tabular-nums")).into();
     dtree.diff(&d2);
@@ -1332,8 +1333,8 @@ fn invariant_13_text_derived_key_updates_tracking_and_caches_paragraphs() {
     assert_eq!(iss::__testing::iss_text_shape_count::<P>(&dtree), 2);
     assert_eq!(
         iss::__testing::iss_text_digit_measure_count::<P>(&dtree),
-        1,
-        "tabular-nums must reuse cached max_digit_w across dynamic content updates"
+        0,
+        "tabular-nums must use native cosmic-text tnum with zero software digit measuring"
     );
 }
 

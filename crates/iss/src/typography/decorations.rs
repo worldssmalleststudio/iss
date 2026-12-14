@@ -28,7 +28,7 @@ use super::features::{
     apply_font_smoothing_color, draw_fraction_bar, draw_slashed_zero_overlay, ParsedFontFeatures,
 };
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-use super::features::try_draw_raw_text;
+use super::shaper::draw_raw_text;
 use super::{
     apply_text_transform_cow, current_list_inside_indent, normalize_whitespace_cow,
     resolve_fast_wrapping, resolve_horizontal_align_dir, FontOverride,
@@ -417,7 +417,7 @@ fn draw_text_config<Theme, Renderer>(
             }
         }
         let raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
-        if try_draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
+        if draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
             return;
         }
     }
@@ -576,12 +576,26 @@ fn draw_text_config<Theme, Renderer>(
                         &text_shadows,
                     );
                 }
-                renderer.fill_paragraph(
-                    &span.para,
-                    Point::new(lx + span.x_offset, ty + span.y_offset),
-                    span_color,
-                    clip,
-                );
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let drew_raw = span.raw_buf.as_ref().is_some_and(|raw| {
+                    draw_raw_text(
+                        renderer,
+                        raw,
+                        Point::new(lx + span.x_offset, ty + span.y_offset),
+                        span_color,
+                        clip,
+                    )
+                });
+                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+                let drew_raw = false;
+                if !drew_raw {
+                    renderer.fill_paragraph(
+                        &span.para,
+                        Point::new(lx + span.x_offset, ty + span.y_offset),
+                        span_color,
+                        clip,
+                    );
+                }
                 match span.extra {
                     SpanExtra::None => {}
                     SpanExtra::SlashedZero { glyph_w } => {

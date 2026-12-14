@@ -1,28 +1,13 @@
 //! CSS `font-feature-settings` (`#65`), `font-variant-numeric` (`#64`), and `font-smoothing`
-//! (`#60`) OpenType shaping + universal typographic span engine for BOTH `wgpu` and `tiny-skia`.
-//!
-//! - Uses `iced_graphics::text::cosmic_text` (`cosmic-text 0.15` + `harfrust` + `swash`) via
-//!   `iced_graphics::text::Renderer::fill_raw` (zero `unsafe`) to pass real 4-character OpenType
-//!   feature tags (`FeatureTag`) and `CacheKeyFlags::DISABLE_HINTING` (`antialiased` vs hinted
-//!   `subpixel-antialiased`) directly into both `iced_wgpu` and `iced_tiny_skia`.
-//! - Also provides deterministic typographic span shaping (`smcp`, `c2sc`, `sups`, `subs`, `zero`,
-//!   `frac`, `afrc`, `ordn`, `tnum`) so standard typographic features render visibly and identically
-//!   across all fonts on both backends.
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-use std::any::Any;
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-use std::sync::Arc;
+//! (`#60`) typed OpenType feature table and fallback typographic span shaping.
 
 use iced::advanced::text::{self as adv_text, Paragraph};
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-use iced::alignment;
 use iced::border::Border;
 use iced::font::Font;
 use iced::{Background, Color, Pixels, Rectangle, Shadow};
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-use iced::{Point, Size};
 
+use iss_core::storage::SmallCopyCow;
+use iss_core::values::FontFeatureTag;
 use iss_core::{FontSmoothing, FontVariantNumeric};
 
 use super::extended::{PlacedSpan, SpanExtra};
@@ -31,7 +16,7 @@ use super::wrap::measure_str_plain;
 /// Parsed CSS `font-feature-settings` + `font-variant-numeric` OpenType feature table.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(super) struct ParsedFontFeatures {
-    tags: Vec<([u8; 4], u32)>,
+    tags: SmallCopyCow<FontFeatureTag, 4>,
 }
 
 impl ParsedFontFeatures {
@@ -40,63 +25,59 @@ impl ParsedFontFeatures {
     /// Per CSS Fonts 4, `font-variant-numeric` establishes baseline tags which explicit
     /// `font-feature-settings` declarations override.
     pub(super) fn parse(raw: Option<&str>, fvn: FontVariantNumeric) -> Self {
-        let mut out = Self { tags: Vec::new() };
+        let mut tags: Vec<FontFeatureTag> = Vec::new();
+        let mut set_tag = |tag: [u8; 4], value: u32| {
+            if let Some(existing) = tags.iter_mut().find(|f| f.tag == tag) {
+                existing.value = value;
+            } else {
+                tags.push(FontFeatureTag::new(tag, value));
+            }
+        };
 
         // 1. Seed OpenType tags from `font-variant-numeric` (`#64`), unless `normal-nums`.
         if !fvn.is_empty() && !fvn.contains(FontVariantNumeric::NORMAL) {
             if fvn.contains(FontVariantNumeric::ORDINAL) {
-                out.set_tag(*b"ordn", 1);
+                set_tag(*b"ordn", 1);
             }
             if fvn.contains(FontVariantNumeric::SLASHED_ZERO) {
-                out.set_tag(*b"zero", 1);
+                set_tag(*b"zero", 1);
             }
             if fvn.contains(FontVariantNumeric::LINING_NUMS) {
-                out.set_tag(*b"lnum", 1);
+                set_tag(*b"lnum", 1);
             }
             if fvn.contains(FontVariantNumeric::OLDSTYLE_NUMS) {
-                out.set_tag(*b"onum", 1);
+                set_tag(*b"onum", 1);
             }
             if fvn.contains(FontVariantNumeric::PROPORTIONAL_NUMS) {
-                out.set_tag(*b"pnum", 1);
+                set_tag(*b"pnum", 1);
             }
             if fvn.contains(FontVariantNumeric::TABULAR_NUMS) {
-                out.set_tag(*b"tnum", 1);
+                set_tag(*b"tnum", 1);
             }
             if fvn.contains(FontVariantNumeric::DIAGONAL_FRACTIONS) {
-                out.set_tag(*b"frac", 1);
+                set_tag(*b"frac", 1);
             }
             if fvn.contains(FontVariantNumeric::STACKED_FRACTIONS) {
-                out.set_tag(*b"afrc", 1);
+                set_tag(*b"afrc", 1);
             }
         }
 
-        // 2. Parse comma-separated CSS `font-feature-settings` declarations (`"tag" [on|off|N]`).
+        // 2. Parse comma-separated CSS `font-feature-settings` declarations via typed `FontFeatureTag`.
         if let Some(raw_str) = raw {
             let trimmed = raw_str.trim();
             if trimmed.eq_ignore_ascii_case("normal") {
-                out.tags.clear();
-                return out;
+                return Self {
+                    tags: SmallCopyCow::EMPTY,
+                };
             }
-            for item in trimmed.split(',') {
-                let item = item.trim();
-                if item.is_empty() {
-                    continue;
-                }
-                if let Some((tag, val)) = parse_single_feature_entry(item) {
-                    out.set_tag(tag, val);
-                }
+            let parsed = FontFeatureTag::parse_css_list(trimmed);
+            for feat in parsed.as_slice() {
+                set_tag(feat.tag, feat.value);
             }
         }
 
-        out
-    }
-
-    #[inline]
-    fn set_tag(&mut self, tag: [u8; 4], val: u32) {
-        if let Some(existing) = self.tags.iter_mut().find(|(t, _)| *t == tag) {
-            existing.1 = val;
-        } else {
-            self.tags.push((tag, val));
+        Self {
+            tags: SmallCopyCow::from_vec(tags),
         }
     }
 
@@ -105,15 +86,18 @@ impl ParsedFontFeatures {
         self.tags.is_empty()
     }
 
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     #[inline]
-    pub(super) fn tags(&self) -> &[([u8; 4], u32)] {
-        &self.tags
+    pub(super) fn tags(&self) -> &[FontFeatureTag] {
+        self.tags.as_slice()
     }
 
     #[inline]
     pub(super) fn tag_value(&self, tag: [u8; 4]) -> Option<u32> {
-        self.tags.iter().find(|(t, _)| *t == tag).map(|(_, v)| *v)
+        self.tags
+            .as_slice()
+            .iter()
+            .find(|f| f.tag == tag)
+            .map(|f| f.value)
     }
 
     #[inline]
@@ -185,35 +169,6 @@ impl ParsedFontFeatures {
             || self.stacked_fractions()
             || self.ordinal()
     }
-}
-
-fn parse_single_feature_entry(item: &str) -> Option<([u8; 4], u32)> {
-    let bytes = item.as_bytes();
-    let (tag_str, rest) = if bytes.first() == Some(&b'"') || bytes.first() == Some(&b'\'') {
-        let quote = bytes[0] as char;
-        let inner = &item[1..];
-        let end = inner.find(quote)?;
-        (&inner[..end], inner[end + 1..].trim())
-    } else {
-        let mut parts = item.split_whitespace();
-        let first = parts.next()?;
-        let rem = parts.next().unwrap_or("");
-        (first, rem)
-    };
-
-    let tb = tag_str.as_bytes();
-    if tb.len() != 4 || !tb.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
-        return None;
-    }
-    let tag = [tb[0], tb[1], tb[2], tb[3]];
-    let val = if rest.is_empty() || rest.eq_ignore_ascii_case("on") {
-        1
-    } else if rest.eq_ignore_ascii_case("off") {
-        0
-    } else {
-        rest.parse::<u32>().ok()?
-    };
-    Some((tag, val))
 }
 
 /// Applies optical stem softening for CSS `-webkit-font-smoothing: antialiased` (`#60`) while
@@ -390,7 +345,6 @@ fn tokenize_feature_chunks(line: &str, features: &ParsedFontFeatures) -> Vec<Sty
     };
 
     while i < n {
-        // 1. Fractions: `<digits>/<digits>`
         if (want_diag || want_stacked) && chars[i].is_ascii_digit() {
             let mut j = i;
             while j < n && chars[j].is_ascii_digit() {
@@ -430,7 +384,6 @@ fn tokenize_feature_chunks(line: &str, features: &ParsedFontFeatures) -> Vec<Sty
             }
         }
 
-        // 2. Ordinals: `<digits>(st|nd|rd|th)` not immediately followed by another letter.
         if want_ord && chars[i].is_ascii_digit() {
             let mut j = i;
             while j < n && chars[j].is_ascii_digit() {
@@ -500,6 +453,8 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
                     x_offset: cursor_x,
                     y_offset: y_off,
                     para,
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    raw_buf: None,
                     color_override: None,
                     bg_box: None,
                     extra,
@@ -518,6 +473,8 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
                     x_offset: num_x,
                     y_offset: -font_sz * 0.10,
                     para: npara,
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    raw_buf: None,
                     color_override: None,
                     bg_box: None,
                     extra: SpanExtra::FractionBar {
@@ -530,6 +487,8 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
                     x_offset: den_x,
                     y_offset: line_h_px * 0.44,
                     para: dpara,
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    raw_buf: None,
                     color_override: None,
                     bg_box: None,
                     extra: SpanExtra::None,
@@ -539,215 +498,4 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
         }
     }
     (spans, cursor_x.max(0.0))
-}
-
-// ============================================================================
-// Native `cosmic-text 0.15` (`harfrust` + `swash`) Buffer Bridge for `wgpu` + `tiny-skia`
-// ============================================================================
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-#[derive(Clone)]
-pub(super) struct RawTextBuffer {
-    pub(super) buffer: Arc<iced_graphics::text::cosmic_text::Buffer>,
-    pub(super) min_bounds: Size,
-    pub(super) align_x: adv_text::Alignment,
-    pub(super) align_y: alignment::Vertical,
-}
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-#[derive(Clone, PartialEq, Eq)]
-struct RawTextCacheKey {
-    content: String,
-    font: Font,
-    font_size_bits: u32,
-    abs_lh_bits: u32,
-    bounds_w_bits: u32,
-    bounds_h_bits: u32,
-    wrapping: u8,
-    align_x: u8,
-    align_y: u8,
-    smoothing: u8,
-    features_sig: u64,
-}
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-const MAX_RAW_TEXT_CACHE: usize = 256;
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-thread_local! {
-    static RAW_TEXT_CACHE: std::cell::RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-static RAW_TEXT_SHAPE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-static RAW_TEXT_SHAPE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-pub fn _raw_text_shape_stats() -> (u64, u64) {
-    (
-        RAW_TEXT_SHAPE_CALLS.load(std::sync::atomic::Ordering::Relaxed),
-        RAW_TEXT_SHAPE_US.load(std::sync::atomic::Ordering::Relaxed),
-    )
-}
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-pub fn _reset_raw_text_shape_stats() {
-    RAW_TEXT_SHAPE_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
-    RAW_TEXT_SHAPE_US.store(0, std::sync::atomic::Ordering::Relaxed);
-}
-
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn shape_raw_text_buffer(
-    content: &str,
-    font: Font,
-    font_size: f32,
-    line_height: adv_text::LineHeight,
-    bounds: Size,
-    wrapping: adv_text::Wrapping,
-    align_x: adv_text::Alignment,
-    align_y: alignment::Vertical,
-    smoothing: Option<FontSmoothing>,
-    features: &ParsedFontFeatures,
-) -> RawTextBuffer {
-    use iced_graphics::text as gtext;
-    use iced_graphics::text::cosmic_text as ct;
-
-    let abs_lh: f32 = line_height.to_absolute(Pixels(font_size)).into();
-    let wrap_tag = match wrapping {
-        adv_text::Wrapping::None => 0u8,
-        adv_text::Wrapping::Word => 1,
-        adv_text::Wrapping::Glyph => 2,
-        adv_text::Wrapping::WordOrGlyph => 3,
-    };
-    let ax_tag = match align_x {
-        adv_text::Alignment::Default => 0u8,
-        adv_text::Alignment::Left => 1,
-        adv_text::Alignment::Center => 2,
-        adv_text::Alignment::Right => 3,
-        adv_text::Alignment::Justified => 4,
-    };
-    let ay_tag = match align_y {
-        alignment::Vertical::Top => 0u8,
-        alignment::Vertical::Center => 1,
-        alignment::Vertical::Bottom => 2,
-    };
-    let sm_tag = match smoothing {
-        None => 0u8,
-        Some(FontSmoothing::Antialiased) => 1,
-        Some(FontSmoothing::Subpixel) => 2,
-    };
-    let mut features_sig: u64 = 0xcbf2_9ce4_8422_2325;
-    for &(tag, val) in features.tags() {
-        features_sig ^= u64::from(u32::from_le_bytes(tag));
-        features_sig = features_sig.wrapping_mul(0x0100_0000_01b3);
-        features_sig ^= u64::from(val);
-        features_sig = features_sig.wrapping_mul(0x0100_0000_01b3);
-    }
-    let key = RawTextCacheKey {
-        content: content.to_owned(),
-        font,
-        font_size_bits: font_size.to_bits(),
-        abs_lh_bits: abs_lh.to_bits(),
-        bounds_w_bits: bounds.width.to_bits(),
-        bounds_h_bits: bounds.height.to_bits(),
-        wrapping: wrap_tag,
-        align_x: ax_tag,
-        align_y: ay_tag,
-        smoothing: sm_tag,
-        features_sig,
-    };
-    if let Some(hit) = RAW_TEXT_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        let pos = cache.iter().position(|(k, _)| *k == key)?;
-        let entry = cache.remove(pos);
-        let out = entry.1.clone();
-        cache.push(entry);
-        Some(out)
-    }) {
-        return hit;
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let t0 = std::time::Instant::now();
-    let mut font_system = gtext::font_system().write().expect("Write font system");
-    let mut buffer = ct::Buffer::new(font_system.raw(), ct::Metrics::new(font_size, abs_lh));
-    buffer.set_size(font_system.raw(), Some(bounds.width), Some(bounds.height));
-    buffer.set_wrap(font_system.raw(), gtext::to_wrap(wrapping));
-
-    let mut attrs = gtext::to_attributes(font);
-    if smoothing == Some(FontSmoothing::Antialiased) {
-        attrs = attrs.cache_key_flags(ct::CacheKeyFlags::DISABLE_HINTING);
-    }
-    if !features.is_empty() {
-        let mut ff = ct::FontFeatures::new();
-        for &(tag, val) in features.tags() {
-            ff.set(ct::FeatureTag::new(&tag), val);
-        }
-        attrs = attrs.font_features(ff);
-    }
-
-    let shaping = ct::Shaping::Advanced;
-    buffer.set_text(font_system.raw(), content, &attrs, shaping, None);
-    let min_bounds = gtext::align(&mut buffer, font_system.raw(), align_x);
-    RAW_TEXT_SHAPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(target_arch = "wasm32"))]
-    RAW_TEXT_SHAPE_US.fetch_add(
-        t0.elapsed().as_micros() as u64,
-        std::sync::atomic::Ordering::Relaxed,
-    );
-
-    let out = RawTextBuffer {
-        buffer: Arc::new(buffer),
-        min_bounds,
-        align_x,
-        align_y,
-    };
-    RAW_TEXT_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.len() >= MAX_RAW_TEXT_CACHE {
-            cache.remove(0);
-        }
-        cache.push((key, out.clone()));
-    });
-    out
-}
-
-/// Zero-`unsafe` dispatch to `iced_graphics::text::Renderer::fill_raw` across `iced::Renderer`,
-/// `iced_wgpu::Renderer`, and `iced_tiny_skia::Renderer`.
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-pub(super) fn try_draw_raw_text<R: 'static>(
-    renderer: &mut R,
-    raw: &RawTextBuffer,
-    position: Point,
-    color: Color,
-    clip_bounds: Rectangle,
-) -> bool {
-    use iced_graphics::text::{Raw, Renderer as GTextRenderer};
-
-    let make_raw = || Raw {
-        buffer: Arc::downgrade(&raw.buffer),
-        position,
-        color,
-        clip_bounds,
-    };
-
-    let any = renderer as &mut dyn Any;
-    if let Some(r) = any.downcast_mut::<iced::Renderer>() {
-        GTextRenderer::fill_raw(r, make_raw());
-        return true;
-    }
-    #[cfg(feature = "wgpu")]
-    if let Some(r) = any.downcast_mut::<iced_wgpu::Renderer>() {
-        GTextRenderer::fill_raw(r, make_raw());
-        return true;
-    }
-    #[cfg(feature = "tiny-skia")]
-    if let Some(r) = any.downcast_mut::<iced_tiny_skia::Renderer>() {
-        GTextRenderer::fill_raw(r, make_raw());
-        return true;
-    }
-    false
 }

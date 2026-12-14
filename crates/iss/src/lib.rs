@@ -381,7 +381,7 @@ pub mod __testing {
         };
     }
     pub use crate::typography::{
-        iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count,
+        end_text_frame, iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count,
     };
     pub use crate::widgets::{
         box_tw_force_iss_box, col_tw_force_iss_box, row_tw_force_iss_box, text_tw_force_extended,

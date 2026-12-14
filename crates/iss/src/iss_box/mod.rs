@@ -156,11 +156,10 @@ impl IssItemMeta {
             let baseline_hint = style.font_size().map(|sz| {
                 let [pt, _, pb, _] = style.resolved_padding();
                 let [bt, _, bb, _] = style.resolved_border_widths();
-                let lh = match style.resolved_line_height() {
-                    Some(iss_core::LineHeight::Absolute(px)) => px,
-                    Some(iss_core::LineHeight::Relative(r)) => (sz * r).round(),
-                    None => (sz * 1.3).round(),
-                };
+                let lh = crate::typography::shaper::resolve_line_height_px(
+                    style.resolved_line_height(),
+                    sz,
+                );
                 let content_offset = match (style.align_items(), style.effective_height()) {
                     (Some(AlignItems::Center), Some(IssLength::Px(h))) => {
                         ((h - bt - bb - pt - pb - lh) * 0.5).max(0.0)
@@ -1134,6 +1133,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) border_radius: AuthoredCorners,
     pub(crate) shadow: Shadow,
     pub(crate) text_color: Option<Color>,
+    pub(crate) line_height: Option<iss_core::LineHeight>,
 
     // Outline (`outline-*` / `outline-offset-*`), `None` color means `currentColor`
     pub(crate) outline: Option<(f32, OutlineStyle, Option<Color>, f32)>,

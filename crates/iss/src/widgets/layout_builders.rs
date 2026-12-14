@@ -774,11 +774,8 @@ where
         .box_decoration_break()
         .unwrap_or(BoxDecorationBreak::Slice);
     let font_sz = style.font_size().unwrap_or(16.0);
-    let line_h = match style.resolved_line_height() {
-        Some(LineHeight::Absolute(px)) => px,
-        Some(LineHeight::Relative(r)) => (font_sz * r).round(),
-        None => (font_sz * 1.3).round(),
-    };
+    let line_h =
+        crate::typography::shaper::resolve_line_height_px(style.resolved_line_height(), font_sz);
     let content_h = (font_sz * 1.21).round();
 
     let mut line_style = style.clone().into_owned();
@@ -882,6 +879,7 @@ where
         border_radius: iss_core::AuthoredCorners::ZERO,
         shadow: Shadow::default(),
         text_color: None,
+        line_height: style.resolved_line_height(),
         outline: None,
         is_scrollable: false,
         is_clipped: false,

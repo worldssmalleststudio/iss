@@ -260,13 +260,7 @@ where
     ) -> layout::Node {
         let font = self.font.unwrap_or_else(|| renderer.default_font());
         let size = self.font_size.unwrap_or_else(|| renderer.default_size().0);
-        let lh = match self.line_height {
-            Some(LineHeight::Absolute(px)) => adv_text::LineHeight::Absolute(Pixels(px)),
-            Some(LineHeight::Relative(r)) => {
-                adv_text::LineHeight::Absolute(Pixels((size * r).round()))
-            }
-            None => adv_text::LineHeight::Absolute(Pixels((size * 1.3).round())),
-        };
+        let lh = crate::typography::shaper::resolve_iced_line_height(self.line_height, size);
         let bounds = limits.max();
         let para = Renderer::Paragraph::with_text(adv_text::Text {
             content: &self.content,

@@ -516,6 +516,7 @@ where
             (_, Some(c)) => &c.cfg,
             _ => unreachable!(),
         };
+        let _lh_guard = crate::typography::shaper::TextEnvLineHeightGuard::push(cfg_ref.line_height);
         let inflow_pseudos = cached_rc.as_deref().and_then(|c| c.inflow_pseudos.as_ref());
         let abs_pseudos = cached_rc.as_deref().and_then(|c| c.abs_pseudos.as_ref());
 

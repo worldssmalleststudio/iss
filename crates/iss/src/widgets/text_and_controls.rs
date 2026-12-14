@@ -121,11 +121,8 @@ where
         .unwrap_or(ListStylePosition::Outside);
     let font = resolve_iced_font(&style).unwrap_or(Font::DEFAULT);
     let font_size = style.font_size().unwrap_or(14.0);
-    let line_height = match style.resolved_line_height() {
-        Some(LineHeight::Absolute(px)) => px,
-        Some(LineHeight::Relative(r)) => (font_size * r).round(),
-        None => (font_size * 1.4).round(),
-    };
+    let line_height =
+        crate::typography::shaper::resolve_line_height_px(style.resolved_line_height(), font_size);
     let mut marker_color = style.resolved_text_color(None).map(to_iced_color);
     let mut marker_font = font;
     let mut marker_font_size = font_size;
@@ -1608,11 +1605,10 @@ pub(crate) fn compute_input_padding_inner(style: &StyleRef<'_>, exclude_border: 
     };
     if let Some(IssLength::Px(target_h)) = style.effective_height() {
         let font_sz = style.font_size().unwrap_or(16.0);
-        let line_h = match style.resolved_line_height() {
-            Some(LineHeight::Absolute(px)) => px,
-            Some(LineHeight::Relative(r)) => font_sz * r,
-            None => font_sz * 1.3,
-        };
+        let line_h = crate::typography::shaper::resolve_line_height_px(
+            style.resolved_line_height(),
+            font_sz,
+        );
         let target_v = (target_h - line_h).max(0.0);
         if style.pad_top().is_none() && style.pad_bottom().is_none() {
             pad.top = target_v * 0.5;

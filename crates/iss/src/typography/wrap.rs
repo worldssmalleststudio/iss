@@ -1,6 +1,5 @@
-//! Paragraph measurement, word/character wrapping, ellipsis truncation, and tracked/tabular spans.
+//! Paragraph measurement, word/character wrapping, ellipsis truncation, and unified cosmic-text spans.
 
-use std::any::TypeId;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -9,12 +8,17 @@ use iced::alignment;
 use iced::font::Font;
 use iced::{Pixels, Size};
 
-type DigitWidthCacheKey = (TypeId, Font, u32, u8, u32);
+use iss_core::storage::SmallCopyCow;
+use iss_core::values::FontFeatureTag;
+use iss_core::{FontSmoothing, TextAlign};
+
+use super::extended::{PlacedSpan, SpanExtra};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use super::shaper::shape_raw_text_buffer;
+
 type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32);
 
 thread_local! {
-    static MAX_DIGIT_WIDTH_CACHE: RefCell<Vec<(DigitWidthCacheKey, f32)>> =
-        const { RefCell::new(Vec::new()) };
     static MEASURE_WIDTH_CACHE: RefCell<HashMap<u64, MeasureWidthEntry>> =
         RefCell::new(HashMap::new());
 }
@@ -53,13 +57,9 @@ fn hash_measure_key(
     h.finish()
 }
 
-use iss_core::TextAlign;
-
-use super::extended::{PlacedSpan, SpanExtra};
-
 /// Bundled line-wrapping and glyph-measurement parameters for [`wrap_paragraph`],
 /// [`truncate_line_with_ellipsis`], and [`measure_str_width`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct WrapConfig {
     pub(super) allow_wrap: bool,
     pub(super) break_all: bool,
@@ -72,7 +72,18 @@ pub(super) struct WrapConfig {
     pub(super) line_height: adv_text::LineHeight,
     pub(super) tracking_px: f32,
     pub(super) tabular_nums: bool,
-    pub(super) max_digit_w: f32,
+    pub(super) smoothing: Option<FontSmoothing>,
+    pub(super) features: SmallCopyCow<FontFeatureTag, 4>,
+}
+
+impl WrapConfig {
+    #[inline]
+    fn needs_raw_shaper(&self) -> bool {
+        self.tracking_px.abs() >= 1e-4
+            || self.tabular_nums
+            || self.smoothing.is_some()
+            || !self.features.is_empty()
+    }
 }
 
 pub(super) fn measure_str_plain<P: Paragraph<Font = Font>>(
@@ -145,76 +156,33 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
     if s.is_empty() {
         return 0.0;
     }
-    if !cfg.tabular_nums && cfg.tracking_px.abs() < 1e-4 {
-        return measure_str_plain_width::<P>(s, cfg.font, cfg.size, cfg.line_height);
-    }
-    if cfg.tabular_nums {
-        let mut w = 0.0_f32;
-        let mut char_count = 0usize;
-        let mut run = String::new();
-        for ch in s.chars() {
-            char_count += 1;
-            if ch.is_ascii_digit() {
-                if !run.is_empty() {
-                    w += measure_str_plain_width::<P>(&run, cfg.font, cfg.size, cfg.line_height);
-                    run.clear();
-                }
-                w += cfg.max_digit_w;
-            } else {
-                run.push(ch);
-            }
-        }
-        if !run.is_empty() {
-            w += measure_str_plain_width::<P>(&run, cfg.font, cfg.size, cfg.line_height);
-        }
-        if cfg.tracking_px.abs() >= 1e-4 && char_count > 1 {
-            w += cfg.tracking_px * ((char_count - 1) as f32);
-        }
-        return w.max(0.0);
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    if cfg.needs_raw_shaper() {
+        let raw = shape_raw_text_buffer(
+            s,
+            cfg.font,
+            cfg.size,
+            cfg.line_height,
+            cfg.tracking_px,
+            Size::new(f32::INFINITY, f32::INFINITY),
+            adv_text::Wrapping::None,
+            adv_text::Alignment::Left,
+            alignment::Vertical::Top,
+            cfg.smoothing,
+            cfg.features.as_slice(),
+        );
+        return raw.min_bounds.width;
     }
     let base_w = measure_str_plain_width::<P>(s, cfg.font, cfg.size, cfg.line_height);
+    if cfg.tracking_px.abs() < 1e-4 {
+        return base_w;
+    }
     let n = s.chars().count();
     if n > 1 {
         (base_w + cfg.tracking_px * ((n - 1) as f32)).max(0.0)
     } else {
         base_w
     }
-}
-
-pub(super) fn compute_max_digit_width<P: Paragraph<Font = Font> + 'static>(
-    font: Font,
-    size: f32,
-    line_height: adv_text::LineHeight,
-) -> f32 {
-    let (lh_tag, lh_bits) = match line_height {
-        adv_text::LineHeight::Relative(r) => (0u8, r.to_bits()),
-        adv_text::LineHeight::Absolute(px) => (1u8, px.0.to_bits()),
-    };
-    let key = (TypeId::of::<P>(), font, size.to_bits(), lh_tag, lh_bits);
-    if let Some(hit) = MAX_DIGIT_WIDTH_CACHE.with(|c| {
-        c.borrow()
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|&(_, w)| w)
-    }) {
-        return hit;
-    }
-    let mut max_w = 0.0_f32;
-    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    for d in digits {
-        let (w, _) = measure_str_plain::<P>(d, font, size, line_height);
-        if w > max_w {
-            max_w = w;
-        }
-    }
-    MAX_DIGIT_WIDTH_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.len() >= 64 {
-            cache.remove(0);
-        }
-        cache.push((key, max_w));
-    });
-    max_w
 }
 
 fn strip_soft_hyphens(s: &str) -> String {
@@ -241,8 +209,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
         return vec![(clean, w, first_indent)];
     }
 
-    // Single-line O(1) fast path: when the whole paragraph fits inside line 0, skip O(T^2)
-    // token-prefix measurement completely!
     {
         let avail0 = (max_w - first_indent).max(1.0);
         let clean_all = strip_soft_hyphens(raw);
@@ -293,7 +259,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
         return out;
     }
 
-    // Tokenize into alternating borrowed word and space slices (zero per-word `String` allocs).
     let mut tokens: Vec<&str> = Vec::new();
     let mut tok_start: Option<usize> = None;
     let mut in_space = false;
@@ -361,8 +326,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                 continue;
             }
             if cfg.break_spaces {
-                // CSS `white-space: break-spaces`: fit as many spaces as possible on the current
-                // line and wrap remaining preserved spaces onto subsequent lines without deleting them.
                 let mut rem = tok;
                 while !rem.is_empty() {
                     let cur_avail = avail_for(line_idx);
@@ -396,7 +359,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                 }
                 continue;
             }
-            // In `pre-wrap`, flush current line; preserve leading indentation if `cur_line` was empty.
             if !cur_line.is_empty() {
                 let w = measure(&cur_line);
                 let ind = if line_idx == 0 { first_indent } else { 0.0 };
@@ -412,7 +374,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             continue;
         }
 
-        // Try manual soft-hyphen breaking before pushing to next line!
         if cfg.hyphens_manual && tok.contains('\u{00AD}') {
             let mut best_split: Option<usize> = None;
             let mut prev_seg_start = 0usize;
@@ -448,7 +409,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             }
         }
 
-        // Flush current line if non-empty, then retry token on fresh line without Vec::insert shift.
         if !cur_line.is_empty() {
             let flushed = if cfg.preserve_spaces {
                 let s = cur_line.clone();
@@ -471,7 +431,6 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             continue;
         }
 
-        // Token itself is wider than an empty line.
         if cfg.break_word {
             for part in tok.split('\u{00AD}') {
                 for ch in part.chars() {
@@ -547,42 +506,34 @@ pub(super) fn truncate_line_with_ellipsis<P: Paragraph<Font = Font>>(
     (final_s, w)
 }
 
-fn push_tracked_spans<P: Paragraph<Font = Font>>(
-    segment: &str,
+/// Splits a line into per-character spans strictly for `bg-clip-text` gradient sampling.
+fn build_gradient_char_spans<P: Paragraph<Font = Font>>(
+    line_text: &str,
     cfg: &WrapConfig,
-    cx: &mut f32,
-    out: &mut Vec<PlacedSpan<P>>,
-) {
-    let mut prev_prefix_w = 0.0_f32;
-    let mut byte_end = 0usize;
-    let total_chars = segment.chars().count();
-    for (idx, ch) in segment.chars().enumerate() {
-        byte_end += ch.len_utf8();
-        let (prefix_w, prefix_para) =
-            measure_str_plain::<P>(&segment[..byte_end], cfg.font, cfg.size, cfg.line_height);
-        let adv = (prefix_w - prev_prefix_w).max(0.0);
-        prev_prefix_w = prefix_w;
-
-        let char_para = if idx == 0 {
-            prefix_para
-        } else {
-            let mut buf = [0u8; 4];
-            let cs = ch.encode_utf8(&mut buf);
-            measure_str_plain::<P>(cs, cfg.font, cfg.size, cfg.line_height).1
-        };
-        out.push(PlacedSpan {
-            x_offset: *cx,
+) -> Vec<PlacedSpan<P>> {
+    let mut spans = Vec::with_capacity(line_text.chars().count());
+    let mut cx = 0.0_f32;
+    let total = line_text.chars().count();
+    for (idx, ch) in line_text.chars().enumerate() {
+        let mut buf = [0u8; 4];
+        let cs = ch.encode_utf8(&mut buf);
+        let (cw, cp) = measure_str_plain::<P>(cs, cfg.font, cfg.size, cfg.line_height);
+        spans.push(PlacedSpan {
+            x_offset: cx,
             y_offset: 0.0,
-            para: char_para,
+            para: cp,
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            raw_buf: None,
             color_override: None,
             bg_box: None,
             extra: SpanExtra::None,
         });
-        *cx += adv;
-        if idx + 1 < total_chars {
-            *cx += cfg.tracking_px;
+        cx += cw;
+        if idx + 1 < total {
+            cx += cfg.tracking_px;
         }
     }
+    spans
 }
 
 pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
@@ -597,30 +548,58 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
         return Vec::new();
     }
 
-    // 1. Justified multi-word non-final line (each word pre-shaped once during layout)
-    if text_align == TextAlign::Justify
-        && !is_last_in_paragraph
-        && cfg.tracking_px.abs() < 1e-4
-        && !cfg.tabular_nums
-        && !per_char
-    {
+    // 1. Per-character spans only for `bg-clip-text` gradient text sampling.
+    if per_char {
+        return build_gradient_char_spans::<P>(line_text, cfg);
+    }
+
+    // 2. Justified multi-word non-final line.
+    if text_align == TextAlign::Justify && !is_last_in_paragraph {
         let words: Vec<&str> = line_text.split_whitespace().collect();
         if words.len() >= 2 {
-            let mut shaped: Vec<(f32, P)> = Vec::with_capacity(words.len());
             let mut sum_w = 0.0_f32;
+            let mut shaped_words = Vec::with_capacity(words.len());
             for w_str in &words {
-                let (ww, wp) = measure_str_plain::<P>(w_str, cfg.font, cfg.size, cfg.line_height);
+                let ww = measure_str_width::<P>(w_str, cfg);
+                let (_, wp) = measure_str_plain::<P>(w_str, cfg.font, cfg.size, cfg.line_height);
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let raw_buf = cfg.needs_raw_shaper().then(|| {
+                    shape_raw_text_buffer(
+                        w_str,
+                        cfg.font,
+                        cfg.size,
+                        cfg.line_height,
+                        cfg.tracking_px,
+                        Size::new(f32::INFINITY, f32::INFINITY),
+                        adv_text::Wrapping::None,
+                        adv_text::Alignment::Left,
+                        alignment::Vertical::Top,
+                        cfg.smoothing,
+                        cfg.features.as_slice(),
+                    )
+                });
                 sum_w += ww;
-                shaped.push((ww, wp));
+                shaped_words.push((
+                    ww,
+                    wp,
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    raw_buf,
+                ));
             }
             let gap = ((avail_w - sum_w) / ((words.len() - 1) as f32)).max(0.0);
-            let mut spans = Vec::with_capacity(shaped.len());
+            let mut spans = Vec::with_capacity(shaped_words.len());
             let mut cx = 0.0_f32;
-            for (ww, wp) in shaped {
+            for item in shaped_words {
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let (ww, wp, raw_buf) = item;
+                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+                let (ww, wp) = item;
                 spans.push(PlacedSpan {
                     x_offset: cx,
                     y_offset: 0.0,
                     para: wp,
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    raw_buf,
                     color_override: None,
                     bg_box: None,
                     extra: SpanExtra::None,
@@ -631,76 +610,33 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
         }
     }
 
-    // 2. Fast single-paragraph line (decorations, clamp, transform, whitespace, indent, etc.)
-    if !cfg.tabular_nums && cfg.tracking_px.abs() < 1e-4 && !per_char {
-        let (_, p) = measure_str_plain::<P>(line_text, cfg.font, cfg.size, cfg.line_height);
-        return vec![PlacedSpan {
-            x_offset: 0.0,
-            y_offset: 0.0,
-            para: p,
-            color_override: None,
-            bg_box: None,
-            extra: SpanExtra::None,
-        }];
-    }
-
-    // 3. Tabular numerals (fixed-width digit cells + optional tracking, pre-shaped once)
-    if cfg.tabular_nums {
-        let mut spans: Vec<PlacedSpan<P>> = Vec::new();
-        let mut cx = 0.0_f32;
-        let mut run = String::new();
-        let flush_run = |run: &mut String, cx: &mut f32, spans: &mut Vec<PlacedSpan<P>>| {
-            if run.is_empty() {
-                return;
-            }
-            if cfg.tracking_px.abs() < 1e-4 && !per_char {
-                let (rw, rp) = measure_str_plain::<P>(run, cfg.font, cfg.size, cfg.line_height);
-                spans.push(PlacedSpan {
-                    x_offset: *cx,
-                    y_offset: 0.0,
-                    para: rp,
-                    color_override: None,
-                    bg_box: None,
-                    extra: SpanExtra::None,
-                });
-                *cx += rw;
-            } else {
-                push_tracked_spans::<P>(run, cfg, cx, spans);
-            }
-            run.clear();
-        };
-
-        let chars: Vec<char> = line_text.chars().collect();
-        for (idx, &ch) in chars.iter().enumerate() {
-            if ch.is_ascii_digit() {
-                flush_run(&mut run, &mut cx, &mut spans);
-                let mut buf = [0u8; 4];
-                let ds = ch.encode_utf8(&mut buf);
-                let (dw, dp) = measure_str_plain::<P>(ds, cfg.font, cfg.size, cfg.line_height);
-                let dx = ((cfg.max_digit_w - dw) * 0.5).max(0.0);
-                spans.push(PlacedSpan {
-                    x_offset: cx + dx,
-                    y_offset: 0.0,
-                    para: dp,
-                    color_override: None,
-                    bg_box: None,
-                    extra: SpanExtra::None,
-                });
-                cx += cfg.max_digit_w;
-                if idx + 1 < chars.len() {
-                    cx += cfg.tracking_px;
-                }
-            } else {
-                run.push(ch);
-            }
-        }
-        flush_run(&mut run, &mut cx, &mut spans);
-        return spans;
-    }
-
-    // 4. Letter-spacing (tracking) per-grapheme pre-shaped spans preserving kerning advances
-    let mut spans = Vec::with_capacity(line_text.chars().count());
-    let mut cx = 0.0_f32;
-    push_tracked_spans::<P>(line_text, cfg, &mut cx, &mut spans);
-    spans
+    // 3. Unified single-span line shaped directly by `cosmic-text 0.15` (preserving GPOS kerning,
+    //    `Attrs::letter_spacing`, and OpenType `tnum` / font features with zero software loops).
+    let (_, p) = measure_str_plain::<P>(line_text, cfg.font, cfg.size, cfg.line_height);
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    let raw_buf = cfg.needs_raw_shaper().then(|| {
+        shape_raw_text_buffer(
+            line_text,
+            cfg.font,
+            cfg.size,
+            cfg.line_height,
+            cfg.tracking_px,
+            Size::new(f32::INFINITY, f32::INFINITY),
+            adv_text::Wrapping::None,
+            adv_text::Alignment::Left,
+            alignment::Vertical::Top,
+            cfg.smoothing,
+            cfg.features.as_slice(),
+        )
+    });
+    vec![PlacedSpan {
+        x_offset: 0.0,
+        y_offset: 0.0,
+        para: p,
+        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+        raw_buf,
+        color_override: None,
+        bg_box: None,
+        extra: SpanExtra::None,
+    }]
 }
