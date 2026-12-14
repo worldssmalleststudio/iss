@@ -2497,6 +2497,12 @@ impl StyleSpec {
     }
 
     #[inline]
+    pub fn overflow_clip_margin(&self) -> Option<f32> {
+        self.base_len(PropId::OverflowClipMargin)
+            .map(|px| px.max(0.0))
+    }
+
+    #[inline]
     pub fn is_clipped(&self) -> bool {
         matches!(self.overflow_x(), Some(Overflow::Hidden | Overflow::Clip))
             || matches!(self.overflow_y(), Some(Overflow::Hidden | Overflow::Clip))
@@ -4130,6 +4136,7 @@ fn extract_len_px<S: Storage>(pv: &PropValue<S>) -> Option<f32> {
         | PropValue::SpaceY(v)
         | PropValue::GapX(v)
         | PropValue::GapY(v)
+        | PropValue::OverflowClipMargin(v)
         | PropValue::BorderTopWidth(v)
         | PropValue::BorderRightWidth(v)
         | PropValue::BorderBottomWidth(v)
@@ -4224,6 +4231,7 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::SpaceY(v)
         | PropValue::GapX(v)
         | PropValue::GapY(v)
+        | PropValue::OverflowClipMargin(v)
         | PropValue::BorderTopWidth(v)
         | PropValue::BorderRightWidth(v)
         | PropValue::BorderBottomWidth(v)
@@ -5931,6 +5939,15 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn list_style_type_custom(&self) -> Option<&str> { self.inner.get_list_style_type_custom() }
     #[inline] pub fn list_style_image(&self) -> Option<crate::style::ListStyleImage> { self.inner.get_list_style_image() }
     #[inline] pub fn list_style_image_custom(&self) -> Option<&str> { self.inner.get_list_style_image_custom() }
+    #[inline] pub fn overflow_clip_margin(&self) -> Option<f32> { self.inner.overflow_clip_margin() }
+    #[inline]
+    pub fn creates_stacking_context(&self) -> bool {
+        if !self.inner.prop_mask().intersects(crate::schema::PropBitSet::AFFECTS_STACKING) {
+            return false;
+        }
+        self.inner.compute_default().creates_stacking_context()
+    }
+
     #[inline]
     pub fn clip_path(&self) -> Option<crate::values::ClipShape> {
         if !self.inner.prop_mask().contains(PropId::ClipPath) {

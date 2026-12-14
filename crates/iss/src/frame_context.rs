@@ -52,6 +52,10 @@ pub(crate) struct FrameContext {
     pub(crate) rounded_clip_stack: RefCell<Vec<RoundedClipRect>>,
     pub(crate) rounded_surface_stack: RefCell<Vec<RoundedClipRect>>,
     pub(crate) child_clamp_radius: Cell<Option<ResolvedCorners>>,
+    pub(crate) layout_cb_stack: RefCell<Vec<iced::Size>>,
+    pub(crate) draw_has_abs_cb: Cell<bool>,
+    pub(crate) draw_in_static_clip: Cell<bool>,
+    pub(crate) draw_abs_escape_cb: Cell<Option<Rectangle>>,
 
     // 2. Render scale, fallback opacity, and overlay draw scopes
     pub(crate) render_scale: Cell<f32>,
@@ -88,6 +92,7 @@ pub(crate) struct FrameContext {
     // 4. Typography environment, shaping cache, and L1 Weak<ct::Buffer> pin pools
     pub(crate) list_inside_first_line_indent: Cell<f32>,
     pub(crate) text_env_lh_stack: RefCell<Vec<ResolvedLineHeight>>,
+    pub(crate) bg_clip_text_stack: RefCell<Vec<crate::backgrounds::BgClipTextCtx>>,
     pub(crate) raw_text_cache: RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>>,
     pub(crate) frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
     pub(crate) prev_frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
@@ -117,6 +122,10 @@ impl FrameContext {
             rounded_clip_stack: RefCell::new(Vec::new()),
             rounded_surface_stack: RefCell::new(Vec::new()),
             child_clamp_radius: Cell::new(None),
+            layout_cb_stack: RefCell::new(Vec::new()),
+            draw_has_abs_cb: Cell::new(false),
+            draw_in_static_clip: Cell::new(false),
+            draw_abs_escape_cb: Cell::new(None),
             render_scale: Cell::new(1.0),
             inherited_fallback_opacity: Cell::new(1.0),
             force_fallback_opacity: Cell::new(false),
@@ -152,6 +161,7 @@ impl FrameContext {
             perspective_stack: RefCell::new(Vec::new()),
             list_inside_first_line_indent: Cell::new(0.0),
             text_env_lh_stack: RefCell::new(Vec::new()),
+            bg_clip_text_stack: RefCell::new(Vec::new()),
             raw_text_cache: RefCell::new(Vec::new()),
             frame_pinned_buffers: RefCell::new(Vec::new()),
             prev_frame_pinned_buffers: RefCell::new(Vec::new()),

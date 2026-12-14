@@ -508,8 +508,8 @@ where
         Length::Shrink
     };
 
-    let isolated = style.isolation() == Some(Isolation::Isolate)
-        || matches!(style.z_index(), Some(ZIndex::Value(_)));
+    let isolated =
+        style.creates_stacking_context() || matches!(style.z_index(), Some(ZIndex::Value(_)));
     let stack = IssStack::new(layers_vec, user_padding(&style), inner_w, inner_h, isolated);
     wrap_in_styled_container_with_state(
         stack.into(),
@@ -892,6 +892,7 @@ where
         clip_x: false,
         clip_y: false,
         clip_rounded: false,
+        clip_margin: 0.0,
         allow_overflow_x: false,
         allow_overflow_y: false,
         overscroll_x: None,
@@ -939,6 +940,9 @@ where
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,
             is_relative: false,
+            is_abs_cb: matches!(pos_mode, PosMode::Absolute | PosMode::Fixed),
+            is_absolute: matches!(pos_mode, PosMode::Absolute | PosMode::Fixed),
+            has_transform: false,
             z_index,
             z_explicit,
             isolated: false,

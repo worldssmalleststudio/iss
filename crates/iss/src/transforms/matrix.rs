@@ -498,6 +498,43 @@ pub(crate) fn child_perspective_update(
     None
 }
 
+/// Computes the screen-space axis-aligned bounding box of `bounds` after applying `eff`'s active
+/// 2D/3D transform (unioned with `bounds` as a safe minimum).
+pub(crate) fn transformed_screen_aabb(eff: &ComputedEffects, bounds: Rectangle) -> Rectangle {
+    if eff.transforms.is_empty() {
+        return bounds;
+    }
+    let parent_persp = current_perspective();
+    let (m, _) = compose_screen_matrix(eff, bounds, parent_persp);
+    let h = m.planar_homography();
+    let corners = [
+        (bounds.x, bounds.y),
+        (bounds.x + bounds.width, bounds.y),
+        (bounds.x + bounds.width, bounds.y + bounds.height),
+        (bounds.x, bounds.y + bounds.height),
+    ];
+    let mut min_x = bounds.x;
+    let mut min_y = bounds.y;
+    let mut max_x = bounds.x + bounds.width;
+    let mut max_y = bounds.y + bounds.height;
+    for (cx, cy) in corners {
+        if let Some((px, py, _)) = h.project(cx, cy) {
+            if px.is_finite() && py.is_finite() {
+                min_x = min_x.min(px);
+                min_y = min_y.min(py);
+                max_x = max_x.max(px);
+                max_y = max_y.max(py);
+            }
+        }
+    }
+    Rectangle {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x).max(0.0),
+        height: (max_y - min_y).max(0.0),
+    }
+}
+
 /// Inverse-maps `(cursor, viewport)` through this box's active 2D/3D transform (including
 /// ancestor perspective and `backface-hidden` culling) and CSS `zoom` into child unzoomed
 /// layout space.

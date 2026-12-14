@@ -28,7 +28,23 @@ use iss_core::{
 use crate::decorators::corners_to_radius;
 use crate::effects::{f32_q, fnv1a_u64};
 use color_interp::scale_unit_gradient;
-use raster::{rasterize_concrete_gradient_rgba, resolve_tile_layout};
+use raster::{
+    eval_prepared_bg_stack_at, rasterize_composited_bg_stack_rgba,
+    rasterize_concrete_gradient_rgba, resolve_tile_layout, PreparedBgLayer, PreparedBgSource,
+};
+
+/// Scoped background surface inherited by descendant `text-transparent` nodes inside a
+/// container with `bg-clip-text` (`background-clip: text`).
+#[derive(Clone)]
+pub(crate) struct BgClipTextCtx {
+    pub(crate) bounds: Rectangle,
+    pub(crate) border_widths: [f32; 4],
+    pub(crate) user_pad: Padding,
+    pub(crate) eff_radius: ResolvedCorners,
+    pub(crate) bg_color: Option<Color>,
+    pub(crate) layers: BackgroundStack,
+    pub(crate) opacity: f32,
+}
 
 const MAX_BG_CACHE_ENTRIES: usize = 64;
 const MAX_BG_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -230,7 +246,12 @@ pub(crate) fn draw_background<Renderer>(
         .map(|l| l.blend)
         .filter(|&m| m != BgBlendMode::Normal);
     let has_layers = !layers.is_empty();
-    let blend_solid_with_layer = blend_mode.is_some() && bg_color.is_some() && has_layers;
+    let has_multi_blend =
+        layers.len() >= 2 && layers.iter().any(|l| l.blend != BgBlendMode::Normal);
+    let has_image_layer = layers.iter().any(|l| matches!(l.source, PaintImage::Image(_)));
+    let use_unified_stack = has_multi_blend || has_image_layer;
+    let blend_solid_with_layer =
+        use_unified_stack || (blend_mode.is_some() && bg_color.is_some() && has_layers);
 
     if has_shadow {
         let paint_solid_together =
@@ -304,6 +325,24 @@ pub(crate) fn draw_background<Renderer>(
     }
 
     if layers.is_empty() {
+        return;
+    }
+
+    if use_unified_stack {
+        draw_composited_background_stack(
+            renderer,
+            bounds,
+            viewport,
+            own_scroll,
+            border_widths,
+            user_pad,
+            eff_radius,
+            clip_rect,
+            clip_radii,
+            bg_color,
+            layers,
+            opacity,
+        );
         return;
     }
 
@@ -672,4 +711,549 @@ fn get_or_rasterize_concrete_bg(
         });
         Some(handle)
     })
+}
+
+struct BgPrepareGeometry {
+    bounds: Rectangle,
+    viewport: Rectangle,
+    own_scroll: Option<crate::snap_scroll::ScrollContext>,
+    border_widths: [f32; 4],
+    user_pad: Padding,
+    eff_radius: ResolvedCorners,
+    clip_rect: Rectangle,
+}
+
+fn prepare_bg_layers_back_to_front(
+    geom: &BgPrepareGeometry,
+    layers: &BackgroundStack,
+    scale: f32,
+) -> Vec<PreparedBgLayer> {
+    let bounds = geom.bounds;
+    let viewport = geom.viewport;
+    let own_scroll = geom.own_scroll;
+    let border_widths = geom.border_widths;
+    let user_pad = geom.user_pad;
+    let eff_radius = geom.eff_radius;
+    let clip_rect = geom.clip_rect;
+    let mut prepared = Vec::with_capacity(layers.len());
+    for layer in layers.iter().rev() {
+        let (mut origin_rect, _) = box_for_area(
+            bounds,
+            eff_radius,
+            border_widths,
+            user_pad,
+            layer.origin == BgOrigin::Padding,
+            layer.origin == BgOrigin::Content,
+        );
+        match layer.attachment {
+            BgAttachment::Scroll => {}
+            BgAttachment::Local => {
+                if let Some(sc) = own_scroll {
+                    origin_rect.x -= sc.scroll_offset.x;
+                    origin_rect.y -= sc.scroll_offset.y;
+                    if sc.content_bounds.width > origin_rect.width {
+                        origin_rect.width = sc.content_bounds.width;
+                    }
+                    if sc.content_bounds.height > origin_rect.height {
+                        origin_rect.height = sc.content_bounds.height;
+                    }
+                }
+            }
+            BgAttachment::Fixed => {
+                if let Some(ambient) = crate::snap_scroll::current_scroll_context() {
+                    let vp = if ambient.viewport.width > 0.0 && ambient.viewport.height > 0.0 {
+                        ambient.viewport
+                    } else {
+                        viewport
+                    };
+                    origin_rect = Rectangle {
+                        x: vp.x + ambient.scroll_offset.x,
+                        y: vp.y + ambient.scroll_offset.y,
+                        width: vp.width.max(1.0),
+                        height: vp.height.max(1.0),
+                    };
+                } else if viewport.width > 0.0 && viewport.height > 0.0 {
+                    origin_rect = viewport;
+                }
+            }
+        }
+        let origin_off_x = origin_rect.x - clip_rect.x;
+        let origin_off_y = origin_rect.y - clip_rect.y;
+        let ow = origin_rect.width.max(1.0);
+        let oh = origin_rect.height.max(1.0);
+
+        match &layer.source {
+            PaintImage::Gradient(unit_grad) => {
+                let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat) =
+                    resolve_tile_layout(layer, origin_off_x, origin_off_y, ow, oh);
+                let grad = scale_concrete_gradient(&scale_unit_gradient(unit_grad, tw, th), scale);
+                prepared.push(PreparedBgLayer {
+                    source: PreparedBgSource::Gradient {
+                        grad,
+                        tw: tw * scale,
+                        th: th * scale,
+                        anchor_x: anchor_x * scale,
+                        anchor_y: anchor_y * scale,
+                        stride_x: stride_x * scale,
+                        stride_y: stride_y * scale,
+                        repeat,
+                    },
+                    blend: layer.blend,
+                });
+            }
+            PaintImage::Image(src) => {
+                if let Some(img) = url_image::load_resolved_image_cached(src) {
+                    let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat_x, repeat_y) =
+                        url_image::resolve_image_tile_layout(
+                            &img,
+                            layer,
+                            origin_off_x,
+                            origin_off_y,
+                            ow,
+                            oh,
+                        );
+                    prepared.push(PreparedBgLayer {
+                        source: PreparedBgSource::Image {
+                            img,
+                            tw: tw * scale,
+                            th: th * scale,
+                            anchor_x: anchor_x * scale,
+                            anchor_y: anchor_y * scale,
+                            stride_x: stride_x * scale,
+                            stride_y: stride_y * scale,
+                            repeat_x,
+                            repeat_y,
+                        },
+                        blend: layer.blend,
+                    });
+                }
+            }
+        }
+    }
+    prepared
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_composited_background_stack<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    viewport: Rectangle,
+    own_scroll: Option<crate::snap_scroll::ScrollContext>,
+    border_widths: [f32; 4],
+    user_pad: Padding,
+    eff_radius: ResolvedCorners,
+    clip_rect: Rectangle,
+    clip_radii: ResolvedCorners,
+    bg_color: Option<Color>,
+    layers: &BackgroundStack,
+    opacity: f32,
+) where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    if !clip_rect.width.is_finite()
+        || !clip_rect.height.is_finite()
+        || clip_rect.width <= 0.0
+        || clip_rect.height <= 0.0
+    {
+        return;
+    }
+    let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
+    let scale_q = (s * 64.0).round() as u32;
+    let w = (clip_rect.width * s)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let h = (clip_rect.height * s)
+        .round()
+        .clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    if (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .is_none()
+    {
+        return;
+    }
+
+    let mut spec_hash = hash_bg_stack(layers);
+    fnv1a_u64(&mut spec_hash, b"MULTI_STACK_V1");
+    if let Some(bc) = bg_color {
+        fnv1a_u64(&mut spec_hash, &[1]);
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.g).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.b).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.a).to_le_bytes());
+    } else {
+        fnv1a_u64(&mut spec_hash, &[0]);
+    }
+    for bw in border_widths {
+        fnv1a_u64(&mut spec_hash, &f32_q(bw).to_le_bytes());
+    }
+    for p in [user_pad.top, user_pad.right, user_pad.bottom, user_pad.left] {
+        fnv1a_u64(&mut spec_hash, &f32_q(p).to_le_bytes());
+    }
+    if let Some(sc) = own_scroll {
+        fnv1a_u64(&mut spec_hash, &f32_q(sc.scroll_offset.x).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(sc.scroll_offset.y).to_le_bytes());
+    }
+
+    let clip_radii_phys = clip_radii.scale(s);
+    let clip_radii_arr = clip_radii_phys.to_array();
+    let key = BgCacheKey {
+        w,
+        h,
+        scale_q,
+        clip_radii_bits: [
+            f32_q(clip_radii_arr[0]),
+            f32_q(clip_radii_arr[1]),
+            f32_q(clip_radii_arr[2]),
+            f32_q(clip_radii_arr[3]),
+        ],
+        origin_off_x_bits: f32_q((bounds.x - clip_rect.x) * s),
+        origin_off_y_bits: f32_q((bounds.y - clip_rect.y) * s),
+        origin_w_bits: f32_q(bounds.width * s),
+        origin_h_bits: f32_q(bounds.height * s),
+        opacity_bits: f32_q(opacity),
+        spec_hash,
+    };
+
+    let handle_opt = crate::frame_context::FrameContext::with(|ctx| {
+        {
+            let mut cache = ctx.bg_raster_cache.borrow_mut();
+            if let Some(handle) = cache.get(key) {
+                return Some(handle);
+            }
+        }
+        let prepared = prepare_bg_layers_back_to_front(
+            &BgPrepareGeometry {
+                bounds,
+                viewport,
+                own_scroll,
+                border_widths,
+                user_pad,
+                eff_radius,
+                clip_rect,
+            },
+            layers,
+            s,
+        );
+        let pixels = rasterize_composited_bg_stack_rgba(
+            w,
+            h,
+            clip_radii_phys,
+            bg_color,
+            &prepared,
+            opacity,
+        );
+        let byte_size = pixels.len();
+        let handle = widget_image::Handle::from_rgba(w, h, pixels);
+        let mut cache = ctx.bg_raster_cache.borrow_mut();
+        cache.insert(CachedBgEntry {
+            key,
+            handle: handle.clone(),
+            byte_size,
+        });
+        Some(handle)
+    });
+    let Some(handle) = handle_opt else {
+        return;
+    };
+    let (draw_rect, filter, snap) = if s > 1.05 {
+        let inv_s = 1.0 / s;
+        let sx = (clip_rect.x * s).round() * inv_s;
+        let sy = (clip_rect.y * s).round() * inv_s;
+        let sw = ((clip_rect.x + clip_rect.width) * s).round() * inv_s - sx;
+        let sh = ((clip_rect.y + clip_rect.height) * s).round() * inv_s - sy;
+        (
+            Rectangle {
+                x: sx,
+                y: sy,
+                width: sw.max(inv_s),
+                height: sh.max(inv_s),
+            },
+            adv_image::FilterMethod::Linear,
+            false,
+        )
+    } else {
+        let snapped_x = clip_rect.x.round();
+        let snapped_y = clip_rect.y.round();
+        let snapped_w = (clip_rect.x + clip_rect.width).round() - snapped_x;
+        let snapped_h = (clip_rect.y + clip_rect.height).round() - snapped_y;
+        (
+            Rectangle {
+                x: snapped_x,
+                y: snapped_y,
+                width: snapped_w.max(1.0),
+                height: snapped_h.max(1.0),
+            },
+            adv_image::FilterMethod::Nearest,
+            true,
+        )
+    };
+    renderer.with_layer(draw_rect, |r| {
+        r.draw_image(
+            adv_image::Image::new(handle)
+                .filter_method(filter)
+                .snap(snap),
+            draw_rect,
+            draw_rect,
+        );
+    });
+}
+
+/// Rasterizes a shaped `cosmic-text 0.15` text buffer masked against a full 2D `bg-clip-text`
+/// background stack (supporting vertical/diagonal/radial/conic/repeating gradients, URL images,
+/// multi-layer `bg-blend-*`, and container-inherited `bg-clip-text`) with native HarfBuzz kerning.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rasterize_bg_clip_text_handle(
+    buffer: &iced_graphics::text::cosmic_text::Buffer,
+    text_origin: iced::Point,
+    text_bounds: Rectangle,
+    text_hash: u64,
+    base_color: Color,
+    bg_ctx: &BgClipTextCtx,
+    viewport: Rectangle,
+) -> Option<(widget_image::Handle, Rectangle)> {
+    use iced_graphics::text::cosmic_text as ct;
+
+    if !text_bounds.width.is_finite()
+        || !text_bounds.height.is_finite()
+        || text_bounds.width <= 0.0
+        || text_bounds.height <= 0.0
+    {
+        return None;
+    }
+
+    let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
+    let pad_px = 4.0_f32;
+    let x0 = (text_bounds.x - pad_px).floor();
+    let y0 = (text_bounds.y - pad_px).floor();
+    let x1 = (text_bounds.x + text_bounds.width + pad_px).ceil();
+    let y1 = (text_bounds.y + text_bounds.height + pad_px).ceil();
+    let log_w = (x1 - x0).max(1.0);
+    let log_h = (y1 - y0).max(1.0);
+    let phys_w = (log_w * s).round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let phys_h = (log_h * s).round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
+    let _ = (phys_w as usize).checked_mul(phys_h as usize)?.checked_mul(4)?;
+
+    let scale_q = (s * 64.0).round() as u32;
+    let mut spec_hash = hash_bg_stack(&bg_ctx.layers);
+    fnv1a_u64(&mut spec_hash, b"BG_CLIP_TEXT_V1");
+    fnv1a_u64(&mut spec_hash, &text_hash.to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(text_origin.x - x0).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(text_origin.y - y0).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(bg_ctx.bounds.x - x0).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(bg_ctx.bounds.y - y0).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(base_color.r).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(base_color.g).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(base_color.b).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(base_color.a).to_le_bytes());
+    if let Some(bc) = bg_ctx.bg_color {
+        fnv1a_u64(&mut spec_hash, &[1]);
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.g).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.b).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.a).to_le_bytes());
+    }
+
+    let key = BgCacheKey {
+        w: phys_w,
+        h: phys_h,
+        scale_q,
+        clip_radii_bits: [0; 4],
+        origin_off_x_bits: f32_q(bg_ctx.bounds.x - x0),
+        origin_off_y_bits: f32_q(bg_ctx.bounds.y - y0),
+        origin_w_bits: f32_q(bg_ctx.bounds.width),
+        origin_h_bits: f32_q(bg_ctx.bounds.height),
+        opacity_bits: f32_q(bg_ctx.opacity),
+        spec_hash,
+    };
+
+    let dst_rect = Rectangle {
+        x: x0,
+        y: y0,
+        width: log_w,
+        height: log_h,
+    };
+
+    let handle = crate::frame_context::FrameContext::with(|ctx| {
+        {
+            let mut cache = ctx.bg_raster_cache.borrow_mut();
+            if let Some(h) = cache.get(key) {
+                return Some(h);
+            }
+        }
+        // Rasterize exact glyph alpha mask via cosmic-text + swash at physical scale.
+        let mut alpha_mask = vec![0u8; (phys_w * phys_h) as usize];
+        let mut any_cov = false;
+        let ox_rel = text_origin.x - x0;
+        let oy_rel = text_origin.y - y0;
+        {
+            let mut fs_guard = iced_graphics::text::font_system().write().ok()?;
+            let fs = fs_guard.raw();
+            let mut swash_cache = ct::SwashCache::new();
+            for run in buffer.layout_runs() {
+                for glyph in run.glyphs {
+                    let phys_glyph = glyph.physical((ox_rel, oy_rel + run.line_y), s);
+                    let Some(image) = swash_cache.get_image(fs, phys_glyph.cache_key) else {
+                        continue;
+                    };
+                    let gw = image.placement.width as i32;
+                    let gh = image.placement.height as i32;
+                    if gw <= 0 || gh <= 0 {
+                        continue;
+                    }
+                    let gx0 = phys_glyph.x + image.placement.left;
+                    let gy0 = phys_glyph.y - image.placement.top;
+                    match image.content {
+                        ct::SwashContent::Mask => {
+                            for sy in 0..gh {
+                                let dy = gy0 + sy;
+                                if dy < 0 || dy >= phys_h as i32 {
+                                    continue;
+                                }
+                                let src_row = (sy * gw) as usize;
+                                let dst_row = (dy as u32 * phys_w) as usize;
+                                for sx in 0..gw {
+                                    let dx = gx0 + sx;
+                                    if dx < 0 || dx >= phys_w as i32 {
+                                        continue;
+                                    }
+                                    let a = image.data[src_row + sx as usize];
+                                    if a > 0 {
+                                        let slot = &mut alpha_mask[dst_row + dx as usize];
+                                        // Screen-like alpha union for overlapping glyph bounds
+                                        let cur = *slot as u32;
+                                        let add = a as u32;
+                                        *slot = (cur + add - (cur * add + 127) / 255).min(255) as u8;
+                                        any_cov = true;
+                                    }
+                                }
+                            }
+                        }
+                        ct::SwashContent::SubpixelMask => {
+                            for sy in 0..gh {
+                                let dy = gy0 + sy;
+                                if dy < 0 || dy >= phys_h as i32 {
+                                    continue;
+                                }
+                                let src_row = (sy * gw * 4) as usize;
+                                let dst_row = (dy as u32 * phys_w) as usize;
+                                for sx in 0..gw {
+                                    let dx = gx0 + sx;
+                                    if dx < 0 || dx >= phys_w as i32 {
+                                        continue;
+                                    }
+                                    let base = src_row + (sx as usize) * 4;
+                                    let a = ((u32::from(image.data[base])
+                                        + u32::from(image.data[base + 1])
+                                        + u32::from(image.data[base + 2]))
+                                        / 3) as u8;
+                                    if a > 0 {
+                                        let slot = &mut alpha_mask[dst_row + dx as usize];
+                                        let cur = *slot as u32;
+                                        let add = a as u32;
+                                        *slot = (cur + add - (cur * add + 127) / 255).min(255) as u8;
+                                        any_cov = true;
+                                    }
+                                }
+                            }
+                        }
+                        ct::SwashContent::Color => {
+                            for sy in 0..gh {
+                                let dy = gy0 + sy;
+                                if dy < 0 || dy >= phys_h as i32 {
+                                    continue;
+                                }
+                                let src_row = (sy * gw * 4) as usize;
+                                let dst_row = (dy as u32 * phys_w) as usize;
+                                for sx in 0..gw {
+                                    let dx = gx0 + sx;
+                                    if dx < 0 || dx >= phys_w as i32 {
+                                        continue;
+                                    }
+                                    let a = image.data[src_row + (sx as usize) * 4 + 3];
+                                    if a > 0 {
+                                        let slot = &mut alpha_mask[dst_row + dx as usize];
+                                        let cur = *slot as u32;
+                                        let add = a as u32;
+                                        *slot = (cur + add - (cur * add + 127) / 255).min(255) as u8;
+                                        any_cov = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !any_cov {
+            return None;
+        }
+
+        let prepared = prepare_bg_layers_back_to_front(
+            &BgPrepareGeometry {
+                bounds: bg_ctx.bounds,
+                viewport,
+                own_scroll: None,
+                border_widths: bg_ctx.border_widths,
+                user_pad: bg_ctx.user_pad,
+                eff_radius: bg_ctx.eff_radius,
+                clip_rect: bg_ctx.bounds,
+            },
+            &bg_ctx.layers,
+            1.0,
+        );
+        let mut pixels = vec![0u8; (phys_w * phys_h * 4) as usize];
+        let inv_s = 1.0 / s;
+        for py in 0..phys_h {
+            let row = (py * phys_w) as usize;
+            let sy_local = (y0 + (py as f32 + 0.5) * inv_s) - bg_ctx.bounds.y;
+            for px in 0..phys_w {
+                let cov_u8 = alpha_mask[row + px as usize];
+                if cov_u8 == 0 {
+                    continue;
+                }
+                let cov = f32::from(cov_u8) / 255.0;
+                let sx_local = (x0 + (px as f32 + 0.5) * inv_s) - bg_ctx.bounds.x;
+                let mut bg = eval_prepared_bg_stack_at(bg_ctx.bg_color, &prepared, sx_local, sy_local);
+                bg[3] = (bg[3] * bg_ctx.opacity).clamp(0.0, 1.0);
+                // Composite any semi-transparent text color over the clipped background per CSS.
+                let final_col = if base_color.a <= 0.001 {
+                    bg
+                } else {
+                    let inv = 1.0 - base_color.a;
+                    let out_a = (base_color.a + bg[3] * inv).clamp(0.0, 1.0);
+                    if out_a <= 1e-6 {
+                        [0.0; 4]
+                    } else {
+                        [
+                            (base_color.r * base_color.a + bg[0] * bg[3] * inv) / out_a,
+                            (base_color.g * base_color.a + bg[1] * bg[3] * inv) / out_a,
+                            (base_color.b * base_color.a + bg[2] * bg[3] * inv) / out_a,
+                            out_a,
+                        ]
+                    }
+                };
+                let out_a = (final_col[3] * cov).clamp(0.0, 1.0);
+                if out_a <= 1e-6 {
+                    continue;
+                }
+                let off = (row + px as usize) * 4;
+                pixels[off] = (final_col[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                pixels[off + 1] = (final_col[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                pixels[off + 2] = (final_col[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                pixels[off + 3] = (out_a * 255.0).round() as u8;
+            }
+        }
+        let byte_size = pixels.len();
+        let handle = widget_image::Handle::from_rgba(phys_w, phys_h, pixels);
+        let mut cache = ctx.bg_raster_cache.borrow_mut();
+        cache.insert(CachedBgEntry {
+            key,
+            handle: handle.clone(),
+            byte_size,
+        });
+        Some(handle)
+    })?;
+    Some((handle, dst_rect))
 }

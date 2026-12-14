@@ -402,6 +402,145 @@ fn resolve_pos_offset(len: &ResolvedLength, container: f32, tile: f32) -> f32 {
     }
 }
 
+/// Computes tile geometry `(tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat_x, repeat_y)`
+/// in `clip_rect`-local coordinates for a resolved [`CachedUrlImage`] background layer.
+pub(super) fn resolve_image_tile_layout(
+    img: &CachedUrlImage,
+    layer: &ComputedBgLayer,
+    origin_off_x: f32,
+    origin_off_y: f32,
+    origin_w: f32,
+    origin_h: f32,
+) -> (f32, f32, f32, f32, f32, f32, bool, bool) {
+    let ow = origin_w.max(1.0);
+    let oh = origin_h.max(1.0);
+    let (raw_tw, raw_th) = resolve_bg_image_tile_size(
+        Some(layer.size),
+        img.width as f32,
+        img.height as f32,
+        ow,
+        oh,
+    );
+    let repeat = layer.repeat;
+    let (tw, th, gap_x, gap_y) = match repeat {
+        BgRepeat::Round => {
+            let nx = (ow / raw_tw).round().max(1.0);
+            let ny = (oh / raw_th).round().max(1.0);
+            (ow / nx, oh / ny, 0.0, 0.0)
+        }
+        BgRepeat::Space => {
+            let nx = (ow / raw_tw).floor();
+            let ny = (oh / raw_th).floor();
+            let gx = if nx >= 2.0 { (ow - nx * raw_tw) / (nx - 1.0) } else { 0.0 };
+            let gy = if ny >= 2.0 { (oh - ny * raw_th) / (ny - 1.0) } else { 0.0 };
+            (raw_tw, raw_th, gx, gy)
+        }
+        _ => (raw_tw, raw_th, 0.0, 0.0),
+    };
+    let pos_x = resolve_pos_offset(&layer.position.0, ow, tw);
+    let pos_y = resolve_pos_offset(&layer.position.1, oh, th);
+    let anchor_x = origin_off_x + pos_x;
+    let anchor_y = origin_off_y + pos_y;
+    let stride_x = (tw + gap_x).max(1.0);
+    let stride_y = (th + gap_y).max(1.0);
+    let repeat_x = matches!(
+        repeat,
+        BgRepeat::Repeat | BgRepeat::RepeatX | BgRepeat::Space | BgRepeat::Round
+    );
+    let repeat_y = matches!(
+        repeat,
+        BgRepeat::Repeat | BgRepeat::RepeatY | BgRepeat::Space | BgRepeat::Round
+    );
+    (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat_x, repeat_y)
+}
+
+/// Samples a tiled/positioned [`CachedUrlImage`] at `clip_rect`-local point `(px, py)` into
+/// straight RGBA `[r, g, b, a]` in `0.0..=1.0`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sample_cached_image_at(
+    img: &CachedUrlImage,
+    px: f32,
+    py: f32,
+    tw: f32,
+    th: f32,
+    anchor_x: f32,
+    anchor_y: f32,
+    stride_x: f32,
+    stride_y: f32,
+    repeat_x: bool,
+    repeat_y: bool,
+) -> [f32; 4] {
+    if img.width == 0 || img.height == 0 || tw <= 0.0 || th <= 0.0 {
+        return [0.0; 4];
+    }
+    let dx = px - anchor_x;
+    let dy = py - anchor_y;
+    let lx = if repeat_x {
+        dx.rem_euclid(stride_x)
+    } else {
+        dx
+    };
+    let ly = if repeat_y {
+        dy.rem_euclid(stride_y)
+    } else {
+        dy
+    };
+    if lx < 0.0 || lx >= tw || ly < 0.0 || ly >= th {
+        return [0.0; 4];
+    }
+    let iw = img.width as f32;
+    let ih = img.height as f32;
+    let u = ((lx / tw) * iw - 0.5).clamp(0.0, (iw - 1.0).max(0.0));
+    let v = ((ly / th) * ih - 0.5).clamp(0.0, (ih - 1.0).max(0.0));
+    let x0 = (u.floor() as u32).min(img.width - 1);
+    let y0 = (v.floor() as u32).min(img.height - 1);
+    let x1 = (x0 + 1).min(img.width - 1);
+    let y1 = (y0 + 1).min(img.height - 1);
+    let fx = (u - u.floor()).clamp(0.0, 1.0);
+    let fy = (v - v.floor()).clamp(0.0, 1.0);
+
+    let read_px = |x: u32, y: u32| -> [f32; 4] {
+        let i = ((y * img.width + x) * 4) as usize;
+        [
+            f32::from(img.rgba[i]) / 255.0,
+            f32::from(img.rgba[i + 1]) / 255.0,
+            f32::from(img.rgba[i + 2]) / 255.0,
+            f32::from(img.rgba[i + 3]) / 255.0,
+        ]
+    };
+    let c00 = read_px(x0, y0);
+    let c10 = read_px(x1, y0);
+    let c01 = read_px(x0, y1);
+    let c11 = read_px(x1, y1);
+    let w00 = (1.0 - fx) * (1.0 - fy);
+    let w10 = fx * (1.0 - fy);
+    let w01 = (1.0 - fx) * fy;
+    let w11 = fx * fy;
+    // Premultiplied bilinear filtering avoids dark fringes around transparent pixels.
+    let a = c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11;
+    if a <= 1e-6 {
+        return [0.0; 4];
+    }
+    let pr = c00[0] * c00[3] * w00
+        + c10[0] * c10[3] * w10
+        + c01[0] * c01[3] * w01
+        + c11[0] * c11[3] * w11;
+    let pg = c00[1] * c00[3] * w00
+        + c10[1] * c10[3] * w10
+        + c01[1] * c01[3] * w01
+        + c11[1] * c11[3] * w11;
+    let pb = c00[2] * c00[3] * w00
+        + c10[2] * c10[3] * w10
+        + c01[2] * c01[3] * w01
+        + c11[2] * c11[3] * w11;
+    [
+        (pr / a).clamp(0.0, 1.0),
+        (pg / a).clamp(0.0, 1.0),
+        (pb / a).clamp(0.0, 1.0),
+        a.clamp(0.0, 1.0),
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_cached_image_layer<Renderer>(
     renderer: &mut Renderer,
@@ -564,41 +703,45 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
             }
         }
     }
-    let mut drawn = 0usize;
-    'outer: for iy in iy_min..iy_max {
-        let ty = anchor_y + (iy as f32) * stride_y;
-        if ty + th <= clip_rect.y || ty >= clip_rect.y + clip_rect.height {
-            continue;
-        }
-        for ix in ix_min..ix_max {
-            let tx = anchor_x + (ix as f32) * stride_x;
-            if tx + tw <= clip_rect.x || tx >= clip_rect.x + clip_rect.width {
+    // Wrap the tile loop in an explicit `with_layer(clip_rect)` because `iced_tiny_skia` ignores
+    // per-image `clip_bounds`, which otherwise blasts repeated tiles outside `clip_rect`.
+    renderer.with_layer(clip_rect, |r| {
+        let mut drawn = 0usize;
+        'outer: for iy in iy_min..iy_max {
+            let ty = anchor_y + (iy as f32) * stride_y;
+            if ty + th <= clip_rect.y || ty >= clip_rect.y + clip_rect.height {
                 continue;
             }
-            let tile_rect = Rectangle {
-                x: tx,
-                y: ty,
-                width: tw,
-                height: th,
-            };
-            renderer.draw_image(
-                adv_image::Image {
-                    handle: draw_handle.clone(),
-                    filter_method: adv_image::FilterMethod::Linear,
-                    rotation: iced::Radians(0.0),
-                    border_radius: radius,
-                    opacity: opacity.clamp(0.0, 1.0),
-                    snap: false,
-                },
-                tile_rect,
-                clip_rect,
-            );
-            drawn += 1;
-            if drawn >= MAX_TILES_PER_DRAW {
-                break 'outer;
+            for ix in ix_min..ix_max {
+                let tx = anchor_x + (ix as f32) * stride_x;
+                if tx + tw <= clip_rect.x || tx >= clip_rect.x + clip_rect.width {
+                    continue;
+                }
+                let tile_rect = Rectangle {
+                    x: tx,
+                    y: ty,
+                    width: tw,
+                    height: th,
+                };
+                r.draw_image(
+                    adv_image::Image {
+                        handle: draw_handle.clone(),
+                        filter_method: adv_image::FilterMethod::Linear,
+                        rotation: iced::Radians(0.0),
+                        border_radius: radius,
+                        opacity: opacity.clamp(0.0, 1.0),
+                        snap: false,
+                    },
+                    tile_rect,
+                    clip_rect,
+                );
+                drawn += 1;
+                if drawn >= MAX_TILES_PER_DRAW {
+                    break 'outer;
+                }
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]

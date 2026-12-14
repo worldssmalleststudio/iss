@@ -740,7 +740,12 @@ impl<'a> ResolveCtx<'a> {
                     origin: slots.origin.unwrap_or(BgOrigin::Padding),
                     clip: slots.clip.unwrap_or(BgClip::Border),
                     attachment: slots.attachment.unwrap_or(BgAttachment::Scroll),
-                    blend: slots.blend.unwrap_or(BgBlendMode::Normal),
+                    blend: slots
+                        .blend_list
+                        .as_ref()
+                        .and_then(|v| v.as_ref().first().copied())
+                        .or(slots.blend)
+                        .unwrap_or(BgBlendMode::Normal),
                 }])
             }
         }
@@ -1502,6 +1507,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::AlignSelf(v) => layout.align_self = *v,
                 PropValue::OverflowX(v) => layout.overflow_x = *v,
                 PropValue::OverflowY(v) => layout.overflow_y = *v,
+                PropValue::OverflowClipMargin(v) => layout.overflow_clip_margin = ctx.length(v),
                 PropValue::OverscrollX(v) => layout.overscroll_x = *v,
                 PropValue::OverscrollY(v) => layout.overscroll_y = *v,
                 PropValue::Float(v) => layout.float = *v,

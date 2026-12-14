@@ -279,6 +279,13 @@ impl LayoutStyleSink for LayoutInputBuilder {
         self.layout.overflow_y = *v;
         Handled::prove(runtime_witness())
     }
+    fn overflow_clip_margin(
+        &mut self,
+        v: &ResolvedLength,
+    ) -> Handled<prop_tags::OverflowClipMargin> {
+        self.layout.overflow_clip_margin = v.clone();
+        Handled::prove(runtime_witness())
+    }
     fn overscroll_x(&mut self, v: &OverscrollBehavior) -> Handled<prop_tags::OverscrollX> {
         self.layout.overscroll_x = *v;
         Handled::prove(runtime_witness())
@@ -1372,6 +1379,12 @@ impl LayoutStyleSink for IssRuntime {
     }
     fn overflow_y(&mut self, v: &Overflow) -> Handled<prop_tags::OverflowY> {
         self.layout.overflow_y(v)
+    }
+    fn overflow_clip_margin(
+        &mut self,
+        v: &ResolvedLength,
+    ) -> Handled<prop_tags::OverflowClipMargin> {
+        self.layout.overflow_clip_margin(v)
     }
     fn overscroll_x(&mut self, v: &OverscrollBehavior) -> Handled<prop_tags::OverscrollX> {
         self.layout.overscroll_x(v)

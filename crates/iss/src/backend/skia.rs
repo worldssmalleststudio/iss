@@ -333,22 +333,35 @@ impl CompositorBackend for SkiaBackend<'_> {
                 opacity,
                 linear_filter,
             } => {
-                self.target.as_skia_mut().draw_image(
-                    adv_image::Image {
-                        handle: handle.clone(),
-                        filter_method: if *linear_filter {
-                            adv_image::FilterMethod::Linear
-                        } else {
-                            adv_image::FilterMethod::Nearest
-                        },
-                        rotation: iced::Radians(0.0),
-                        opacity: *opacity,
-                        snap: true,
-                        border_radius: iced::border::Radius::default(),
+                let img = adv_image::Image {
+                    handle: handle.clone(),
+                    filter_method: if *linear_filter {
+                        adv_image::FilterMethod::Linear
+                    } else {
+                        adv_image::FilterMethod::Nearest
                     },
-                    *bounds,
-                    *clip_bounds,
-                );
+                    rotation: iced::Radians(0.0),
+                    opacity: *opacity,
+                    snap: true,
+                    border_radius: iced::border::Radius::default(),
+                };
+                // `iced_tiny_skia` ignores `Image::Raster.clip_bounds`, so enforce clipping via
+                // an explicit layer whenever `clip_bounds` is tighter than `bounds`.
+                let needs_clip = clip_bounds.x > bounds.x + 0.25
+                    || clip_bounds.y > bounds.y + 0.25
+                    || clip_bounds.x + clip_bounds.width < bounds.x + bounds.width - 0.25
+                    || clip_bounds.y + clip_bounds.height < bounds.y + bounds.height - 0.25;
+                if needs_clip {
+                    let skia = self.target.as_skia_mut();
+                    let _bclip = SkiaBackdropClipGuard::push(*clip_bounds);
+                    skia.with_layer(*clip_bounds, |r| {
+                        r.draw_image(img, *bounds, *clip_bounds);
+                    });
+                } else {
+                    self.target
+                        .as_skia_mut()
+                        .draw_image(img, *bounds, *clip_bounds);
+                }
             }
         }
     }

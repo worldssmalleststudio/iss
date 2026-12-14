@@ -24,6 +24,8 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "animation",
     "backdrop-filter",
     "background",
+    "background-blend-mode",
+    "background-clip",
     "background-color",
     "background-image",
     "border-color",
@@ -52,6 +54,10 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "min-height",
     "min-width",
     "opacity",
+    "overflow",
+    "overflow-clip-margin",
+    "overflow-x",
+    "overflow-y",
     "padding",
     "pointer-events",
     "scrollbar-color",
@@ -78,9 +84,6 @@ fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
         "justify-content" => Some("use 'justify-start', 'justify-center', 'justify-between', or 'justify-end'"),
         "align-items" => Some("use 'items-start', 'items-center', 'items-end', or 'items-stretch'"),
         "position" => Some("use 'relative', 'absolute', 'fixed', 'sticky', or 'static'"),
-        "overflow" | "overflow-x" | "overflow-y" => {
-            Some("use 'overflow-hidden', 'overflow-clip', 'overflow-auto', or 'overflow-scroll'")
-        }
         "font-size" => Some("use 'text-sm', 'text-base', or arbitrary 'text-[14px]'"),
         "font-weight" => Some("use 'font-medium', 'font-semibold', 'font-bold', or 'font-[600]'"),
         "font-family" => Some("use 'font-sans', 'font-mono', or arbitrary 'font-[Inter]'"),
@@ -689,6 +692,219 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     "a non-negative finite number",
                 ));
             }
+        }
+        "overflow" => {
+            let parts: Vec<&str> = val.split_whitespace().collect();
+            let parse_ov = |s: &str| match s {
+                "visible" => Some(Overflow::Visible),
+                "hidden" => Some(Overflow::Hidden),
+                "clip" => Some(Overflow::Clip),
+                "scroll" => Some(Overflow::Scroll),
+                "auto" => Some(Overflow::Auto),
+                _ => None,
+            };
+            match parts.as_slice() {
+                [single] => {
+                    let Some(ov) = parse_ov(single) else {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'visible', 'hidden', 'clip', 'scroll', or 'auto'",
+                        ));
+                    };
+                    sink.push_base_order(PropValue::OverflowX(ov), PropertyOrder::OVERFLOW_ALL);
+                    sink.push_base_order(PropValue::OverflowY(ov), PropertyOrder::OVERFLOW_ALL);
+                }
+                [ox, oy] => {
+                    let (Some(vx), Some(vy)) = (parse_ov(ox), parse_ov(oy)) else {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "one or two of 'visible', 'hidden', 'clip', 'scroll', 'auto'",
+                        ));
+                    };
+                    sink.push_base_order(PropValue::OverflowX(vx), PropertyOrder::OVERFLOW_ALL);
+                    sink.push_base_order(PropValue::OverflowY(vy), PropertyOrder::OVERFLOW_ALL);
+                }
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "one or two of 'visible', 'hidden', 'clip', 'scroll', 'auto'",
+                    ));
+                }
+            }
+        }
+        "overflow-x" => match val {
+            "visible" => sink.push_base(PropValue::OverflowX(Overflow::Visible)),
+            "hidden" => sink.push_base(PropValue::OverflowX(Overflow::Hidden)),
+            "clip" => sink.push_base(PropValue::OverflowX(Overflow::Clip)),
+            "scroll" => sink.push_base(PropValue::OverflowX(Overflow::Scroll)),
+            "auto" => sink.push_base(PropValue::OverflowX(Overflow::Auto)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'visible', 'hidden', 'clip', 'scroll', or 'auto'",
+                ));
+            }
+        },
+        "overflow-y" => match val {
+            "visible" => sink.push_base(PropValue::OverflowY(Overflow::Visible)),
+            "hidden" => sink.push_base(PropValue::OverflowY(Overflow::Hidden)),
+            "clip" => sink.push_base(PropValue::OverflowY(Overflow::Clip)),
+            "scroll" => sink.push_base(PropValue::OverflowY(Overflow::Scroll)),
+            "auto" => sink.push_base(PropValue::OverflowY(Overflow::Auto)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'visible', 'hidden', 'clip', 'scroll', or 'auto'",
+                ));
+            }
+        },
+        "overflow-clip-margin" => {
+            // CSS Overflow L3: `<visual-box>? <length [0,∞]>?`
+            let mut len_part: Option<&str> = None;
+            for part in val.split_whitespace() {
+                match part {
+                    "padding-box" | "content-box" | "border-box" => {}
+                    other => {
+                        if len_part.is_some() {
+                            return Err(invalid_arbitrary_val_error(
+                                raw_token,
+                                prop,
+                                val,
+                                "a non-negative CSS length like '10px' or 'padding-box 8px'",
+                            ));
+                        }
+                        len_part = Some(other);
+                    }
+                }
+            }
+            let expr = match len_part {
+                Some(s) => {
+                    let Some(l) = parse_css_length_expr(s) else {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "a non-negative CSS length like '10px' or '0.5rem'",
+                        ));
+                    };
+                    if let LengthExpr::Px(px) = l {
+                        if px < 0.0 || !px.is_finite() {
+                            return Err(invalid_arbitrary_val_error(
+                                raw_token,
+                                prop,
+                                val,
+                                "a non-negative CSS length",
+                            ));
+                        }
+                    }
+                    l
+                }
+                None => LengthExpr::Px(0.0),
+            };
+            sink.push_base(PropValue::OverflowClipMargin(expr));
+        }
+        "background-clip" => {
+            let parse_clip = |s: &str| match s.trim() {
+                "border-box" => Some(BgClip::Border),
+                "padding-box" => Some(BgClip::Padding),
+                "content-box" => Some(BgClip::Content),
+                "text" => Some(BgClip::Text),
+                _ => None,
+            };
+            let mut clips = Vec::new();
+            for part in val.split(',') {
+                let Some(c) = parse_clip(part) else {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'border-box', 'padding-box', 'content-box', or 'text'",
+                    ));
+                };
+                clips.push(c);
+            }
+            if clips.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box', 'padding-box', 'content-box', or 'text'",
+                ));
+            }
+            let mut s = crate::values::BgGradientSlots::empty();
+            s.clip = Some(clips[0]);
+            sink.push_base_order(
+                PropValue::BackgroundImage(crate::values::BgImageDecl::Slots {
+                    slots: Arc::new(s),
+                    resets_prior: false,
+                }),
+                PropertyOrder::BG_MISC,
+            );
+        }
+        "background-blend-mode" => {
+            let parse_bm = |s: &str| match s.trim() {
+                "normal" => Some(BgBlendMode::Normal),
+                "multiply" => Some(BgBlendMode::Multiply),
+                "screen" => Some(BgBlendMode::Screen),
+                "overlay" => Some(BgBlendMode::Overlay),
+                "darken" => Some(BgBlendMode::Darken),
+                "lighten" => Some(BgBlendMode::Lighten),
+                "color-dodge" => Some(BgBlendMode::ColorDodge),
+                "color-burn" => Some(BgBlendMode::ColorBurn),
+                "hard-light" => Some(BgBlendMode::HardLight),
+                "soft-light" => Some(BgBlendMode::SoftLight),
+                "difference" => Some(BgBlendMode::Difference),
+                "exclusion" => Some(BgBlendMode::Exclusion),
+                "hue" => Some(BgBlendMode::Hue),
+                "saturation" => Some(BgBlendMode::Saturation),
+                "color" => Some(BgBlendMode::Color),
+                "luminosity" => Some(BgBlendMode::Luminosity),
+                _ => None,
+            };
+            let mut modes = Vec::new();
+            for part in val.split(',') {
+                let Some(bm) = parse_bm(part) else {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "a CSS blend mode such as 'multiply', 'screen', 'overlay', or 'color-dodge'",
+                    ));
+                };
+                modes.push(bm);
+            }
+            if modes.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS blend mode",
+                ));
+            }
+            let mut s = crate::values::BgGradientSlots::empty();
+            if modes.len() == 1 {
+                s.blend = Some(modes[0]);
+            } else {
+                s.blend = Some(modes[0]);
+                s.blend_list = Some(Arc::from(modes));
+            }
+            sink.push_base_order(
+                PropValue::BackgroundImage(crate::values::BgImageDecl::Slots {
+                    slots: Arc::new(s),
+                    resets_prior: false,
+                }),
+                PropertyOrder::BG_MISC,
+            );
         }
         "color-scheme" => match val {
             "normal" => sink.push_base(PropValue::ColorScheme(ColorScheme::Normal)),

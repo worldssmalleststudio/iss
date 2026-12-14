@@ -1453,7 +1453,26 @@ where
                     (snode.move_to(Point::new(pos.x + dx, pos.y + dy)), outer_size)
                 }
                 PosMode::Absolute | PosMode::Fixed => {
-                    let stack_size = limits.max();
+                    let raw_max = limits.max();
+                    let cb_fallback = crate::frame_context::FrameContext::with(|fc| {
+                        fc.layout_cb_stack
+                            .borrow()
+                            .last()
+                            .copied()
+                            .unwrap_or(Size::ZERO)
+                    });
+                    let stack_size = Size::new(
+                        if raw_max.width.is_finite() {
+                            raw_max.width.max(0.0)
+                        } else {
+                            cb_fallback.width.max(0.0)
+                        },
+                        if raw_max.height.is_finite() {
+                            raw_max.height.max(0.0)
+                        } else {
+                            cb_fallback.height.max(0.0)
+                        },
+                    );
                     let child_hint = Self::box_size_hint(cfg_ref);
                     let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
                     let right_px = cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));

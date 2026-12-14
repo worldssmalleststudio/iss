@@ -983,6 +983,9 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
         )),
         PropValue::OverflowX(v) => out.push(format!("overflow-x: {}{imp}", fmt_overflow(*v))),
         PropValue::OverflowY(v) => out.push(format!("overflow-y: {}{imp}", fmt_overflow(*v))),
+        PropValue::OverflowClipMargin(v) => {
+            out.push(format!("overflow-clip-margin: {}{imp}", fmt_length_expr(v)))
+        }
         PropValue::OverscrollX(v) => {
             out.push(format!("overscroll-behavior-x: {}{imp}", fmt_overscroll(*v)))
         }
@@ -2717,7 +2720,17 @@ fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Ve
                     }
                 ));
             }
-            if let Some(b) = slots.blend {
+            if let Some(ref bls) = slots.blend_list {
+                if !bls.as_ref().is_empty() {
+                    let joined = bls
+                        .as_ref()
+                        .iter()
+                        .map(|b| fmt_bg_blend(*b))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    out.push(format!("background-blend-mode: {joined}{imp}"));
+                }
+            } else if let Some(b) = slots.blend {
                 out.push(format!("background-blend-mode: {}{imp}", fmt_bg_blend(b)));
             }
         }

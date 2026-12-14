@@ -419,6 +419,43 @@ fn draw_text_config<Theme, Renderer>(
         }
         let mut raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
         raw_anchor.y += raw.blink_y_offset;
+        if forced_pal.is_none() && color.a < 0.999 {
+            let active_bg_clip_ctx = if let Some(ref layers) = cfg.bg_clip_gradient {
+                Some(crate::backgrounds::BgClipTextCtx {
+                    bounds,
+                    border_widths: [0.0; 4],
+                    user_pad: iced::Padding::ZERO,
+                    eff_radius: iss_core::ResolvedCorners::ZERO,
+                    bg_color: None,
+                    layers: layers.clone(),
+                    opacity: eff_opacity,
+                })
+            } else {
+                crate::frame_context::FrameContext::with(|fc| {
+                    fc.bg_clip_text_stack.borrow().last().cloned()
+                })
+            };
+            if let Some(bg_ctx) = active_bg_clip_ctx {
+                if let Some((handle, dst_rect)) = crate::backgrounds::rasterize_bg_clip_text_handle(
+                    &raw.buffer,
+                    raw_anchor,
+                    bounds,
+                    state.cached_hash,
+                    color,
+                    &bg_ctx,
+                    *viewport,
+                ) {
+                    let drew = crate::frame_context::FrameContext::with(|fc| {
+                        crate::backend::draw_raster_image(
+                            renderer, handle, dst_rect, *viewport, 1.0, false, fc,
+                        )
+                    });
+                    if drew {
+                        return;
+                    }
+                }
+            }
+        }
         if draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
             return;
         }
@@ -1136,6 +1173,9 @@ where
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        if crate::frame_context::FrameContext::with(|fc| fc.draw_abs_escape_cb.get().is_some()) {
+            return;
+        }
         let bounds = layout.bounds();
         match &self.source {
             TextSource::Hidden => {}

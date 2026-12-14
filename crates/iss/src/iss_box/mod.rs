@@ -60,6 +60,9 @@ use crate::selector_ctx::{
 pub(crate) struct IssItemMeta {
     pub(crate) has_position: bool,
     pub(crate) is_relative: bool,
+    pub(crate) is_abs_cb: bool,
+    pub(crate) is_absolute: bool,
+    pub(crate) has_transform: bool,
     pub(crate) z_index: i16,
     pub(crate) z_explicit: bool,
     pub(crate) isolated: bool,
@@ -237,12 +240,34 @@ impl IssItemMeta {
         let block_auto_width = block_auto_width_candidate
             && matches!(style.effective_width(), None | Some(IssLength::Auto))
             && style.display() != Some(iss_core::Display::InlineFlex);
+        let is_abs_cb = matches!(
+            style.position(),
+            Some(
+                iss_core::Position::Relative
+                    | iss_core::Position::Absolute
+                    | iss_core::Position::Fixed
+                    | iss_core::Position::Sticky
+            )
+        ) || computed.effects.as_deref().is_some_and(|e| {
+            !e.transforms.is_empty()
+                || e.perspective_px.is_some()
+                || !e.filters.is_empty()
+                || !e.backdrop_filters.is_empty()
+        });
+        let is_absolute = matches!(pos_mode, PosMode::Absolute | PosMode::Fixed);
+        let has_transform = computed
+            .effects
+            .as_deref()
+            .is_some_and(|e| !e.transforms.is_empty());
         Self {
             has_position,
             is_relative,
+            is_abs_cb,
+            is_absolute,
+            has_transform,
             z_index,
             z_explicit,
-            isolated: style.isolation() == Some(iss_core::Isolation::Isolate),
+            isolated: computed.creates_stacking_context(),
             has_mix_blend,
             has_backdrop_filter,
             opaque_surface: is_opaque_box_surface(
@@ -291,6 +316,7 @@ impl SubtreeFlags {
     pub(crate) const HAS_SINGLE_PASS_HAZARD: u8 = 1 << 4;
     pub(crate) const HAS_CONDITIONAL_LAYOUT: u8 = 1 << 5;
     pub(crate) const HAS_IN_HOVER_DESC: u8 = 1 << 6;
+    pub(crate) const HAS_ESCAPING_ABS: u8 = 1 << 7;
 
     #[inline]
     pub(crate) const fn is_populated(self) -> bool {
@@ -331,6 +357,11 @@ impl SubtreeFlags {
     #[inline]
     pub(crate) const fn has_in_hover_desc(self) -> bool {
         (self.0 & Self::HAS_IN_HOVER_DESC) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_escaping_abs(self) -> bool {
+        (self.0 & Self::HAS_ESCAPING_ABS) != 0
     }
 
     #[inline]
@@ -400,6 +431,9 @@ pub(crate) fn read_subtree_flags(tree: &Tree) -> SubtreeFlags {
         }
         if (st.cond_flags & COND_IN_HOVER) != 0 {
             bits |= SubtreeFlags::HAS_IN_HOVER_DESC;
+        }
+        if st.meta.is_absolute {
+            bits |= SubtreeFlags::HAS_ESCAPING_ABS;
         }
         if st
             .selector
@@ -640,6 +674,9 @@ impl IssBoxTreeState {
         }
         if (self.cond_flags & COND_IN_HOVER) != 0 {
             bits |= SubtreeFlags::HAS_IN_HOVER_DESC;
+        }
+        if self.meta.is_absolute {
+            bits |= SubtreeFlags::HAS_ESCAPING_ABS;
         }
         if self
             .selector
@@ -1014,6 +1051,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) clip_x: bool,
     pub(crate) clip_y: bool,
     pub(crate) clip_rounded: bool,
+    pub(crate) clip_margin: f32,
     pub(crate) allow_overflow_x: bool,
     pub(crate) allow_overflow_y: bool,
     pub(crate) overscroll_x: Option<OverscrollBehavior>,
@@ -1239,6 +1277,7 @@ impl IssBoxConfig {
                 | (u64::from(self.clip_rounded) << 3)
                 | (u64::from(self.meta.isolated) << 4),
         );
+        h.f32(self.clip_margin);
         if let Some(fca) = self.forced_color_adjust {
             h.u64(fca as u64 + 1);
         }

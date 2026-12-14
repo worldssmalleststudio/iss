@@ -653,6 +653,19 @@ where
             };
 
             base_main[i] = base.max(0.0);
+            if !is_row && min_m_opt.is_none() && !explicit_m && m.flex_basis.is_none() {
+                let item_clipped = crate::iss_box::downcast_box_tree_state(
+                    crate::iss_box::unwrap_transparent_scopes(&tree.children[i]),
+                )
+                .is_some_and(|st| st.meta.is_clipped);
+                if !item_clipped {
+                    // CSS Flexbox Level 1 §4.5: automatic minimum main size for non-clipped
+                    // `flex-col` items with `height: auto` and `min-height: auto` is their
+                    // intrinsic content height (`base_main[i]`).
+                    item_min_main[i] = item_min_main[i].max(base_main[i]);
+                    item_max_main[i] = item_max_main[i].max(item_min_main[i]);
+                }
+            }
             hypo_main[i] = base_main[i].clamp(item_min_main[i], item_max_main[i]);
         }
 

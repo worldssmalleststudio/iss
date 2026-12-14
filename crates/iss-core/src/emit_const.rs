@@ -1768,6 +1768,8 @@ impl EmitConst for BgGradientSlots<OwnedStorage> {
         self.attachment.emit_const(out, root);
         out.push_str(", blend: ");
         self.blend.emit_const(out, root);
+        out.push_str(", blend_list: ");
+        self.blend_list.emit_const(out, root);
         out.push_str(" }");
     }
 }

@@ -943,10 +943,10 @@ fn parse_opacity(token: &str) -> Option<f32> {
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         if let Some(pct_str) = inner.strip_suffix('%') {
             let v: f32 = pct_str.parse().ok()?;
-            return (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v / 100.0);
+            return (v.is_finite() && v >= 0.0).then_some((v / 100.0).clamp(0.0, 1.0));
         }
         let v: f32 = inner.parse().ok()?;
-        return (v.is_finite() && (0.0..=1.0).contains(&v)).then_some(v);
+        return (v.is_finite() && v >= 0.0).then_some(v.clamp(0.0, 1.0));
     }
     let v = parse_nonneg_decimal_token(token)?;
     (v <= 100.0).then_some(v / 100.0)

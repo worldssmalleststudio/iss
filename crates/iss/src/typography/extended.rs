@@ -464,7 +464,6 @@ impl<'a> TextConfig<'a> {
             && !matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
             && matches!(self.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
             && !self.clip_overflow
-            && self.bg_clip_gradient.is_none()
             && self.first_pseudo.is_none()
             && self.before_run.is_none()
             && self.after_run.is_none()
@@ -555,6 +554,8 @@ impl<'a> TextConfig<'a> {
                     || !self.font_features.is_empty()
                     || tracking_px.abs() > 1e-4
                     || self.tabular_nums
+                    || self.bg_clip_gradient.is_some()
+                    || self.color.is_some_and(|c| c.a < 0.999)
                 {
                     Some(shape_raw_text_buffer(
                         &self.content,

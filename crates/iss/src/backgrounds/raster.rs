@@ -258,3 +258,172 @@ pub(super) fn rasterize_concrete_gradient_rgba(
     }
     out
 }
+
+/// Prepared background layer (gradient or tiled/positioned raster image) ready for fast
+/// per-pixel sampling in `clip_rect`-local coordinates (used by both the unified multi-layer
+/// `background-blend-mode` / rounded-clipped image compositor and 2D `bg-clip-text`).
+pub(super) enum PreparedBgSource {
+    Gradient {
+        grad: ConcreteGradient,
+        tw: f32,
+        th: f32,
+        anchor_x: f32,
+        anchor_y: f32,
+        stride_x: f32,
+        stride_y: f32,
+        repeat: BgRepeat,
+    },
+    Image {
+        img: super::CachedUrlImage,
+        tw: f32,
+        th: f32,
+        anchor_x: f32,
+        anchor_y: f32,
+        stride_x: f32,
+        stride_y: f32,
+        repeat_x: bool,
+        repeat_y: bool,
+    },
+}
+
+pub(super) struct PreparedBgLayer {
+    pub(super) source: PreparedBgSource,
+    pub(super) blend: BgBlendMode,
+}
+
+#[inline]
+pub(super) fn sample_prepared_bg_layer(layer: &PreparedBgLayer, x: f32, y: f32) -> [f32; 4] {
+    match &layer.source {
+        PreparedBgSource::Gradient {
+            grad,
+            tw,
+            th,
+            anchor_x,
+            anchor_y,
+            stride_x,
+            stride_y,
+            repeat,
+        } => {
+            let rx = x - anchor_x;
+            let ry = y - anchor_y;
+            let space_gap_x = (stride_x - tw).max(0.0);
+            let space_gap_y = (stride_y - th).max(0.0);
+            let tx_opt = match repeat {
+                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatX => Some(rx.rem_euclid(*tw)),
+                BgRepeat::NoRepeat | BgRepeat::RepeatY => (rx >= 0.0 && rx < *tw).then_some(rx),
+                BgRepeat::Space => {
+                    if space_gap_x > 0.0 {
+                        let m = rx.rem_euclid(*stride_x);
+                        (m < *tw).then_some(m)
+                    } else {
+                        (rx >= 0.0 && rx < *tw).then_some(rx)
+                    }
+                }
+            };
+            let ty_opt = match repeat {
+                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatY => Some(ry.rem_euclid(*th)),
+                BgRepeat::NoRepeat | BgRepeat::RepeatX => (ry >= 0.0 && ry < *th).then_some(ry),
+                BgRepeat::Space => {
+                    if space_gap_y > 0.0 {
+                        let m = ry.rem_euclid(*stride_y);
+                        (m < *th).then_some(m)
+                    } else {
+                        (ry >= 0.0 && ry < *th).then_some(ry)
+                    }
+                }
+            };
+            let (Some(tx), Some(ty)) = (tx_opt, ty_opt) else {
+                return [0.0; 4];
+            };
+            let t = eval_concrete_gradient_t(grad, tx, ty);
+            eval_concrete_gradient_stops(grad, t)
+        }
+        PreparedBgSource::Image {
+            img,
+            tw,
+            th,
+            anchor_x,
+            anchor_y,
+            stride_x,
+            stride_y,
+            repeat_x,
+            repeat_y,
+        } => super::url_image::sample_cached_image_at(
+            img, x, y, *tw, *th, *anchor_x, *anchor_y, *stride_x, *stride_y, *repeat_x, *repeat_y,
+        ),
+    }
+}
+
+/// Evaluates `bg_color` + all `layers` back-to-front at `clip_rect`-local point `(x, y)` using
+/// exact W3C `background-blend-mode` compositing.
+#[inline]
+pub(super) fn eval_prepared_bg_stack_at(
+    bg_color: Option<Color>,
+    layers_back_to_front: &[PreparedBgLayer],
+    x: f32,
+    y: f32,
+) -> [f32; 4] {
+    let mut acc = match bg_color {
+        Some(c) if c.a > 0.0 => [c.r, c.g, c.b, c.a],
+        _ => [0.0; 4],
+    };
+    for layer in layers_back_to_front {
+        let src = sample_prepared_bg_layer(layer, x, y);
+        if src[3] <= 1e-6 {
+            continue;
+        }
+        acc = crate::effects::blend_rgba(crate::effects::bg_to_mix_blend(layer.blend), acc, src);
+    }
+    acc
+}
+
+/// Rasterizes a full multi-layer background stack (`bg_color` + gradients + tiled/positioned
+/// URL images + per-layer `background-blend-mode`) into ONE straight-RGBA8 buffer clipped
+/// analytically to `clip_radii` SDF, guaranteeing zero tile bleed and identical rounded corners
+/// across both `wgpu` and `tiny-skia`.
+pub(super) fn rasterize_composited_bg_stack_rgba(
+    w: u32,
+    h: u32,
+    clip_radii: ResolvedCorners,
+    bg_color: Option<Color>,
+    layers_back_to_front: &[PreparedBgLayer],
+    opacity: f32,
+) -> Vec<u8> {
+    let wf = w as f32;
+    let hf = h as f32;
+    let has_radii = !clip_radii.is_zero();
+    let radii_arr = clip_radii.to_array();
+    let max_top_r = radii_arr[0].max(radii_arr[1]) + 1.5;
+    let max_bot_r = radii_arr[2].max(radii_arr[3]) + 1.5;
+    let max_left_r = radii_arr[0].max(radii_arr[3]) + 1.5;
+    let max_right_r = radii_arr[1].max(radii_arr[2]) + 1.5;
+
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for py in 0..h {
+        let y = py as f32 + 0.5;
+        let near_y_corner = has_radii && (y < max_top_r || y > (hf - max_bot_r));
+        let row_base = (py * w * 4) as usize;
+        for px in 0..w {
+            let x = px as f32 + 0.5;
+            let cov = if near_y_corner && (x < max_left_r || x > (wf - max_right_r)) {
+                (0.5 - rounded_rect_sdf(x, y, wf, hf, clip_radii)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            if cov <= 0.0 {
+                continue;
+            }
+            let acc = eval_prepared_bg_stack_at(bg_color, layers_back_to_front, x, y);
+            let a = (acc[3] * cov * opacity).clamp(0.0, 1.0);
+            if a <= 1e-6 {
+                continue;
+            }
+            let off = row_base + (px * 4) as usize;
+            out[off] = (acc[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+            out[off + 1] = (acc[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+            out[off + 2] = (acc[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+            out[off + 3] = (a * 255.0).round() as u8;
+        }
+    }
+    out
+}

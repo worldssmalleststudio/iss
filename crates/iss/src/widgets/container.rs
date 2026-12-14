@@ -1303,6 +1303,13 @@ pub(crate) fn build_iss_box_config_and_inner(
     } else {
         (false, false, false)
     };
+    let clip_margin = if matches!(style.overflow_x(), Some(Overflow::Clip))
+        || matches!(style.overflow_y(), Some(Overflow::Clip))
+    {
+        style.overflow_clip_margin().unwrap_or(0.0).max(0.0)
+    } else {
+        0.0
+    };
     let pos = style.position();
     let abs_stretch_x = is_out_of_flow_position(pos)
         && style.pos_left().is_some_and(IssOffset::is_definite)
@@ -1426,6 +1433,19 @@ pub(crate) fn build_iss_box_config_and_inner(
         has_mix_blend,
         has_backdrop_filter,
     );
+    let is_abs_cb = matches!(
+        pos,
+        Some(Position::Relative | Position::Absolute | Position::Fixed | Position::Sticky)
+    ) || computed.effects.as_deref().is_some_and(|e| {
+        !e.transforms.is_empty()
+            || e.perspective_px.is_some()
+            || !e.filters.is_empty()
+            || !e.backdrop_filters.is_empty()
+    });
+    let has_transform = computed
+        .effects
+        .as_deref()
+        .is_some_and(|e| !e.transforms.is_empty());
     let margin = style.resolved_margin();
     IssBoxConfig {
         source_spec: style.clone().into_owned(),
@@ -1469,11 +1489,12 @@ pub(crate) fn build_iss_box_config_and_inner(
         clip_x,
         clip_y,
         clip_rounded,
+        clip_margin,
         allow_overflow_x: !is_scrollable
-            && !is_clipped
+            && !clip_x
             && matches!(style.overflow_x(), Some(Overflow::Visible)),
         allow_overflow_y: !is_scrollable
-            && !is_clipped
+            && !clip_y
             && matches!(style.overflow_y(), Some(Overflow::Visible)),
         overscroll_x: style.overscroll_x(),
         overscroll_y: style.overscroll_y(),
@@ -1520,9 +1541,12 @@ pub(crate) fn build_iss_box_config_and_inner(
         meta: IssItemMeta {
             has_position,
             is_relative,
+            is_abs_cb,
+            is_absolute: matches!(pos_mode, PosMode::Absolute | PosMode::Fixed),
+            has_transform,
             z_index,
             z_explicit,
-            isolated: style.isolation() == Some(Isolation::Isolate),
+            isolated: style.creates_stacking_context(),
             has_mix_blend,
             has_backdrop_filter,
             opaque_surface,

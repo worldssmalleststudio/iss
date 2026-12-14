@@ -292,6 +292,7 @@ pub struct BgGradientSlots<S: Storage> {
     pub clip: Option<BgClip>,
     pub attachment: Option<BgAttachment>,
     pub blend: Option<BgBlendMode>,
+    pub blend_list: Option<S::Slice<BgBlendMode>>,
 }
 
 impl Copy for BgGradientSlots<StaticStorage> {}
@@ -317,6 +318,7 @@ impl<S: Storage> BgGradientSlots<S> {
             clip: None,
             attachment: None,
             blend: None,
+            blend_list: None,
         }
     }
 
@@ -346,6 +348,7 @@ impl<S: Storage> BgGradientSlots<S> {
             clip: self.clip,
             attachment: self.attachment,
             blend: self.blend,
+            blend_list: self.blend_list.as_ref().map(|s| Arc::from(s.as_ref())),
         }
     }
 }
@@ -371,7 +374,18 @@ impl BgGradientSlots<OwnedStorage> {
             origin: other.origin.or(self.origin),
             clip: other.clip.or(self.clip),
             attachment: other.attachment.or(self.attachment),
-            blend: other.blend.or(self.blend),
+            blend: if other.blend_list.is_some() {
+                other.blend_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.blend.or(self.blend)
+            },
+            blend_list: if other.blend_list.is_some() {
+                other.blend_list.clone()
+            } else if other.blend.is_some() {
+                None
+            } else {
+                self.blend_list.clone()
+            },
         }
     }
 }

@@ -673,6 +673,153 @@ pub(crate) fn draw_raw_text<R: 'static>(
     drew
 }
 
+/// Dispatches a rasterized image handle through a pooled [`PaintPlan`] onto the active
+/// [`CompositorBackend`] (`WgpuBackend` / `SkiaBackend`), returning `false` only for unknown
+/// mock renderers that do not support raster images.
+pub(crate) fn draw_raster_image<R: 'static>(
+    renderer: &mut R,
+    handle: widget_image::Handle,
+    bounds: Rectangle,
+    clip_bounds: Rectangle,
+    opacity: f32,
+    linear_filter: bool,
+    ctx: &FrameContext,
+) -> bool {
+    struct NoopDrawer;
+    impl SubtreeDrawer for NoopDrawer {
+        #[cfg(feature = "wgpu")]
+        fn draw_into_wgpu(&mut self, _slot: ChildSlot, _target: &mut iced_wgpu::Renderer) {}
+        #[cfg(feature = "tiny-skia")]
+        fn draw_into_skia(&mut self, _slot: ChildSlot, _target: &mut iced_tiny_skia::Renderer) {}
+        #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+        fn draw_into_fallback(&mut self, _slot: ChildSlot, _target: &mut iced::Renderer) {}
+    }
+
+    let mut builder = crate::paint_plan::PaintPlanBuilder::from_plan(ctx.take_paint_plan());
+    builder.draw_svg(SvgPaintOp::RasterImage {
+        handle,
+        bounds,
+        clip_bounds,
+        opacity,
+        linear_filter,
+    });
+    let plan = builder.finish();
+    let mut drawer = NoopDrawer;
+    let drew = match resolve_backend(renderer) {
+        #[cfg(feature = "wgpu")]
+        Some(BackendHandle::Wgpu(target)) => {
+            let mut backend = wgpu::WgpuBackend::new(target);
+            replay_plan(&mut backend, &plan, &mut drawer, ctx);
+            true
+        }
+        #[cfg(feature = "tiny-skia")]
+        Some(BackendHandle::Skia(target)) => {
+            let mut backend = skia::SkiaBackend::new(target);
+            replay_plan(&mut backend, &plan, &mut drawer, ctx);
+            true
+        }
+        None => false,
+    };
+    ctx.recycle_paint_plan(plan);
+    drew
+}
+
+/// Draws an `object-fit` raster image inside `clip`, preserving exact subpixel positioning on
+/// `tiny-skia` (working around `iced_tiny_skia`'s integer `(bounds.x / width_scale) as i32`
+/// truncation on scaled/cropped `object-cover` images).
+pub(crate) fn draw_object_fit_image<R>(
+    renderer: &mut R,
+    img: adv_image::Image,
+    draw_rect: Rectangle,
+    clip: Rectangle,
+) where
+    R: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    #[cfg(feature = "tiny-skia")]
+    if downcast_skia_mut(renderer).is_some() {
+        match &img.handle {
+            widget_image::Handle::Rgba {
+                id: _,
+                width: src_w,
+                height: src_h,
+                pixels,
+            } if *src_w > 0
+                && *src_h > 0
+                && pixels.len() >= (*src_w as usize) * (*src_h as usize) * 4
+                && ((draw_rect.width - *src_w as f32).abs() > 0.5
+                    || (draw_rect.height - *src_h as f32).abs() > 0.5) =>
+            {
+                let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
+                let out_w = (clip.width * s).round().clamp(1.0, 4096.0) as u32;
+                let out_h = (clip.height * s).round().clamp(1.0, 4096.0) as u32;
+                let sw = *src_w as f32;
+                let sh = *src_h as f32;
+                let inv_dw = sw / draw_rect.width.max(1e-4);
+                let inv_dh = sh / draw_rect.height.max(1e-4);
+                let inv_s = 1.0 / s;
+                let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
+                for py in 0..out_h {
+                    let ly = clip.y + (py as f32 + 0.5) * inv_s;
+                    let v = (ly - draw_rect.y) * inv_dh - 0.5;
+                    if v < -0.5 || v >= sh - 0.5 {
+                        continue;
+                    }
+                    let y0 = (v.floor() as i32).clamp(0, *src_h as i32 - 1) as u32;
+                    let y1 = (y0 + 1).min(*src_h - 1);
+                    let fy = (v - v.floor()).clamp(0.0, 1.0);
+                    let row = (py as usize) * (out_w as usize) * 4;
+                    for px in 0..out_w {
+                        let lx = clip.x + (px as f32 + 0.5) * inv_s;
+                        let u = (lx - draw_rect.x) * inv_dw - 0.5;
+                        if u < -0.5 || u >= sw - 0.5 {
+                            continue;
+                        }
+                        let x0 = (u.floor() as i32).clamp(0, *src_w as i32 - 1) as u32;
+                        let x1 = (x0 + 1).min(*src_w - 1);
+                        let fx = (u - u.floor()).clamp(0.0, 1.0);
+                        let i00 = ((y0 * *src_w + x0) * 4) as usize;
+                        let i10 = ((y0 * *src_w + x1) * 4) as usize;
+                        let i01 = ((y1 * *src_w + x0) * 4) as usize;
+                        let i11 = ((y1 * *src_w + x1) * 4) as usize;
+                        let w00 = (1.0 - fx) * (1.0 - fy);
+                        let w10 = fx * (1.0 - fy);
+                        let w01 = (1.0 - fx) * fy;
+                        let w11 = fx * fy;
+                        let dst = row + (px as usize) * 4;
+                        for ch in 0..4 {
+                            let val = f32::from(pixels[i00 + ch]) * w00
+                                + f32::from(pixels[i10 + ch]) * w10
+                                + f32::from(pixels[i01 + ch]) * w01
+                                + f32::from(pixels[i11 + ch]) * w11;
+                            out[dst + ch] = val.round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+                let resampled = widget_image::Handle::from_rgba(out_w, out_h, out);
+                let mut exact_img = adv_image::Image::new(resampled)
+                    .opacity(img.opacity)
+                    .filter_method(if s > 1.05 {
+                        adv_image::FilterMethod::Linear
+                    } else {
+                        adv_image::FilterMethod::Nearest
+                    });
+                exact_img.border_radius = img.border_radius;
+                renderer.with_layer(clip, |r| {
+                    r.draw_image(exact_img, clip, clip);
+                });
+                return;
+            }
+            widget_image::Handle::Rgba { .. }
+            | widget_image::Handle::Path(_, _)
+            | widget_image::Handle::Bytes(_, _) => {}
+        }
+    }
+
+    renderer.with_layer(clip, |r| {
+        r.draw_image(img, draw_rect, clip);
+    });
+}
+
 /// Minimal fallback player for unknown custom/mock `iced::advanced::Renderer` implementations
 /// (e.g. unit-test mock renderers that are neither `iced_wgpu` nor `iced_tiny_skia`).
 fn replay_minimal_core_fallback<R, F>(

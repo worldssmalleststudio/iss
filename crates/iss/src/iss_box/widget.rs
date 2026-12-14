@@ -638,7 +638,26 @@ where
                             (shifted, outer_size)
                         }
                         PosMode::Absolute | PosMode::Fixed => {
-                            let stack_size = limits.max();
+                            let raw_max = limits.max();
+                            let cb_fallback = crate::frame_context::FrameContext::with(|fc| {
+                                fc.layout_cb_stack
+                                    .borrow()
+                                    .last()
+                                    .copied()
+                                    .unwrap_or(Size::ZERO)
+                            });
+                            let stack_size = Size::new(
+                                if raw_max.width.is_finite() {
+                                    raw_max.width.max(0.0)
+                                } else {
+                                    cb_fallback.width.max(0.0)
+                                },
+                                if raw_max.height.is_finite() {
+                                    raw_max.height.max(0.0)
+                                } else {
+                                    cb_fallback.height.max(0.0)
+                                },
+                            );
                             let child_hint = Self::box_size_hint(cfg_ref);
                             let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
                             let right_px =
@@ -687,6 +706,8 @@ where
                                 (None, Some(b)) => stack_size.height - b - box_size.height,
                                 (None, None) => 0.0,
                             };
+                            let x = if x.is_finite() { x } else { 0.0 };
+                            let y = if y.is_finite() { y } else { 0.0 };
                             let pos = snode.bounds().position();
                             let shifted = snode.move_to(Point::new(pos.x + x, pos.y + y));
                             (shifted, stack_size)
@@ -1819,6 +1840,104 @@ where
                 eff_cursor,
                 viewport,
             );
+        }
+
+        // Escaping `position: absolute` pass initiated by an enclosing containing block
+        // so absolute children inside `position: static` `overflow-hidden`/`overflow-clip`
+        // wrappers anchor to their true containing block and paint unclipped.
+        if let Some(cb_rect) =
+            crate::frame_context::FrameContext::with(|fc| fc.draw_abs_escape_cb.get())
+        {
+            if cfg.meta.is_absolute {
+                struct EscapeClearGuard {
+                    prev_cb: Option<Rectangle>,
+                    prev_static: bool,
+                }
+                impl Drop for EscapeClearGuard {
+                    fn drop(&mut self) {
+                        let _ = crate::frame_context::FrameContext::try_with(|fc| {
+                            fc.draw_abs_escape_cb.set(self.prev_cb);
+                            fc.draw_in_static_clip.set(self.prev_static);
+                        });
+                    }
+                }
+                let _guard = crate::frame_context::FrameContext::with(|fc| {
+                    let prev_cb = fc.draw_abs_escape_cb.replace(None);
+                    let prev_static = fc.draw_in_static_clip.replace(false);
+                    EscapeClearGuard {
+                        prev_cb,
+                        prev_static,
+                    }
+                });
+                let left_px = cfg.pos_left.and_then(|o| o.resolve(cb_rect.width));
+                let right_px = cfg.pos_right.and_then(|o| o.resolve(cb_rect.width));
+                let top_px = cfg.pos_top.and_then(|o| o.resolve(cb_rect.height));
+                let bottom_px = cfg.pos_bottom.and_then(|o| o.resolve(cb_rect.height));
+                let target_x = match (left_px, right_px) {
+                    (Some(l), _) => cb_rect.x + l,
+                    (None, Some(r)) => cb_rect.x + cb_rect.width - r - surface_bounds.width,
+                    (None, None) => surface_bounds.x,
+                };
+                let target_y = match (top_px, bottom_px) {
+                    (Some(t), _) => cb_rect.y + t,
+                    (None, Some(b)) => cb_rect.y + cb_rect.height - b - surface_bounds.height,
+                    (None, None) => surface_bounds.y,
+                };
+                let dx = if target_x.is_finite() {
+                    target_x - surface_bounds.x
+                } else {
+                    0.0
+                };
+                let dy = if target_y.is_finite() {
+                    target_y - surface_bounds.y
+                } else {
+                    0.0
+                };
+                let shift = Vector::new(dx, dy);
+                let shifted_vp = shift_viewport(viewport, shift);
+                renderer.with_translation(shift, |renderer| {
+                    self.draw_surface_and_ring(
+                        cfg,
+                        tree,
+                        inflow,
+                        renderer,
+                        theme,
+                        style,
+                        surface_layout,
+                        child_draw_cursor,
+                        &hit_vp,
+                        &shifted_vp,
+                    );
+                });
+                return;
+            }
+            if cfg.meta.is_abs_cb {
+                return;
+            }
+            if let (Some(child_tree), Some(content_layout)) =
+                (tree.children.first(), surface_layout.children().next())
+            {
+                if super::read_subtree_flags(child_tree).has_escaping_abs() {
+                    let child_style = renderer::Style {
+                        text_color: cfg.text_color.unwrap_or(style.text_color),
+                    };
+                    self.content.as_widget().draw(
+                        child_tree,
+                        renderer,
+                        theme,
+                        &child_style,
+                        content_layout,
+                        child_draw_cursor,
+                        viewport,
+                    );
+                }
+            }
+            return;
+        }
+        if cfg.meta.is_absolute
+            && crate::frame_context::FrameContext::with(|fc| fc.draw_in_static_clip.get())
+        {
+            return;
         }
 
         if let Some(target_z) = current_z_pass() {

@@ -937,7 +937,7 @@ struct IssImageTreeTag;
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssImage
 where
-    Renderer: iced_image::Renderer<Handle = iced_image::Handle>,
+    Renderer: iced_image::Renderer<Handle = iced_image::Handle> + 'static,
 {
     fn tag(&self) -> iced::advanced::widget::tree::Tag {
         iced::advanced::widget::tree::Tag::of::<IssImageTreeTag>()
@@ -998,9 +998,7 @@ where
         img.border_radius = crate::decorators::corners_to_radius(eff_r);
 
         if let Some(clip) = bounds.intersection(viewport) {
-            renderer.with_layer(clip, |renderer| {
-                renderer.draw_image(img, draw_rect, clip);
-            });
+            crate::backend::draw_object_fit_image(renderer, img, draw_rect, clip);
         }
     }
 }
@@ -1009,7 +1007,7 @@ impl<'a, Message, Theme, Renderer> From<IssImage> for Element<'a, Message, Theme
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: iced_image::Renderer<Handle = iced_image::Handle> + 'a,
+    Renderer: iced_image::Renderer<Handle = iced_image::Handle> + 'static,
 {
     fn from(image: IssImage) -> Self {
         Element::new(image)

@@ -179,6 +179,7 @@ pub struct ComputedLayout {
     pub align_self: AlignSelf,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
+    pub overflow_clip_margin: ResolvedLength,
     pub overscroll_x: OverscrollBehavior,
     pub overscroll_y: OverscrollBehavior,
     pub float: Float,
@@ -261,6 +262,7 @@ impl Default for ComputedLayout {
             align_self: AlignSelf::Auto,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
+            overflow_clip_margin: ResolvedLength::ZERO,
             overscroll_x: OverscrollBehavior::Auto,
             overscroll_y: OverscrollBehavior::Auto,
             float: Float::None,
@@ -531,6 +533,32 @@ pub struct ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// Returns `true` when this element establishes an independent CSS stacking context
+    /// per CSS 2.2 Appendix E, CSS Compositing Level 1, Transforms, and Filter Effects.
+    #[inline]
+    pub fn creates_stacking_context(&self) -> bool {
+        if matches!(self.layout.z_index, ZIndex::Value(_))
+            && self.layout.position != Position::Static
+        {
+            return true;
+        }
+        if let Some(eff) = self.effects.as_deref() {
+            if eff.isolation == Isolation::Isolate
+                || eff.opacity < 1.0
+                || !eff.transforms.is_empty()
+                || eff.perspective_px.is_some()
+                || !eff.filters.is_empty()
+                || !eff.backdrop_filters.is_empty()
+                || eff.mix_blend_mode != MixBlendMode::Normal
+                || !matches!(eff.clip_path, ClipShape::None)
+                || !eff.mask.is_empty()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Constructs the child [`InheritedEnv`] in O(1) (at most 2 `Arc::clone`s, 0 allocations).
     #[inline]
     pub fn child_inherited_env(&self) -> InheritedEnv {

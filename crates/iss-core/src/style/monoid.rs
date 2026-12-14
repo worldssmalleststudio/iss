@@ -136,7 +136,8 @@ pub fn compose_bg_image_decl(
         ) if bg_slots_is_modifier_only(slots) => {
             let updated: Vec<crate::values::BgLayerSpec<OwnedStorage>> = layers
                 .iter()
-                .map(|l| {
+                .enumerate()
+                .map(|(idx, l)| {
                     let mut n = l.clone();
                     if let Some(sz) = slots.size {
                         n.size = sz;
@@ -156,7 +157,11 @@ pub fn compose_bg_image_decl(
                     if let Some(att) = slots.attachment {
                         n.attachment = att;
                     }
-                    if let Some(bl) = slots.blend {
+                    if let Some(ref bls) = slots.blend_list {
+                        if !bls.is_empty() {
+                            n.blend = bls[idx % bls.len()];
+                        }
+                    } else if let Some(bl) = slots.blend {
                         n.blend = bl;
                     }
                     n

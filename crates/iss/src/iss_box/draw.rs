@@ -27,10 +27,8 @@ use crate::pseudo::{
     build_pseudo_box, pseudo_z_index, try_draw_rounded_clipped_solid_pseudo,
 };
 
-#[cfg(feature = "wgpu")]
-use super::downcast_box_tree_state;
 use super::{
-    scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend,
+    downcast_box_tree_state, scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend,
     AbsPseudos, InflowPseudos, IssBox, IssBoxConfig,
 };
 
@@ -105,7 +103,7 @@ fn subtree_safe_for_single_pass_backdrop(
                 .as_deref()
                 .is_some_and(|sel| sel.has_single_pass_hazard);
             if meta.has_mix_blend
-                || meta.isolated
+                || (meta.isolated && node.children.iter().any(subtree_has_backdrop_or_hazard))
                 || has_hazard
                 || (meta.z_explicit && meta.z_index != 0)
                 || node.children.len() > 1
@@ -958,7 +956,7 @@ where
                     ))
                 });
                 if crate::transforms::draw_subtree_with_zoom(r, bounds, z, vp, |zr, zvp| {
-                    self.draw_surface_with_blend(
+                    self.draw_surface_layered(
                         cfg,
                         tree,
                         inflow,
@@ -976,7 +974,7 @@ where
                 }
             }
 
-            self.draw_surface_with_blend(
+            self.draw_surface_layered(
                 cfg,
                 tree,
                 inflow,
@@ -991,100 +989,74 @@ where
             );
         };
 
-        if has_transform {
-            let eff = eff_opt.expect("checked");
-            #[cfg(feature = "wgpu")]
-            let _cache_guard = crate::gpu::is_wgpu_renderer(renderer).then(|| {
-                crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
-                    cfg,
-                    tree,
-                    inflow,
-                    surface_layout,
-                    bounds,
-                    eff_cursor,
-                    hit_viewport,
-                    style,
-                    false,
-                    !fold_opacity_in_transform,
-                    true,
-                    1,
-                ))
-            });
-            let transform_op = if fold_opacity_in_transform {
-                eff_opacity_top
+        let draw_transformed_surface = |r: &mut Renderer, vp: &Rectangle| {
+            if has_transform {
+                let eff = eff_opt.expect("checked");
+                #[cfg(feature = "wgpu")]
+                let _cache_guard = crate::gpu::is_wgpu_renderer(r).then(|| {
+                    crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
+                        cfg,
+                        tree,
+                        inflow,
+                        surface_layout,
+                        bounds,
+                        eff_cursor,
+                        hit_viewport,
+                        style,
+                        false,
+                        !fold_opacity_in_transform,
+                        true,
+                        1,
+                    ))
+                });
+                let transform_op = if fold_opacity_in_transform {
+                    eff_opacity_top
+                } else {
+                    1.0
+                };
+                let capture_pad = cfg.transform_capture_pad();
+                if crate::transforms::draw_subtree_with_transform(
+                    r,
+                    eff_bounds,
+                    eff,
+                    vp,
+                    transform_op,
+                    capture_pad,
+                    |tr, tvp| draw_with_zoom_and_effects(tr, tvp, fold_opacity_in_transform),
+                ) {
+                    return;
+                }
+            }
+
+            draw_with_zoom_and_effects(r, vp, false);
+        };
+
+        // Per W3C Compositing & Blending Level 1, `mix-blend-mode` is ALWAYS the outermost
+        // compositing step: the element's local transform/zoom/opacity/mask/filter produce the
+        // screen-space source surface FIRST, and `mix-blend-mode` composites it onto the active
+        // backdrop group AFTER. This also guarantees `draw_with_mix_blend` never runs inside an
+        // offscreen transform capture.
+        let mix_blend = eff_opt
+            .map(|e| e.mix_blend_mode)
+            .filter(|&m| m != MixBlendMode::Normal);
+        if let Some(mode) = mix_blend {
+            let blend_bounds = if has_transform {
+                crate::transforms::transformed_screen_aabb(eff_opt.expect("checked"), eff_bounds)
             } else {
-                1.0
+                eff_bounds
             };
-            let capture_pad = cfg.transform_capture_pad();
-            if crate::transforms::draw_subtree_with_transform(
+            if crate::effects::draw_with_mix_blend(
                 renderer,
-                eff_bounds,
-                eff,
+                blend_bounds,
+                mode,
                 viewport,
-                transform_op,
-                capture_pad,
-                |r, vp| draw_with_zoom_and_effects(r, vp, fold_opacity_in_transform),
+                draw_transformed_surface,
             ) {
                 return;
             }
         }
 
-        draw_with_zoom_and_effects(renderer, viewport, false);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_surface_with_blend(
-        &self,
-        cfg: &IssBoxConfig,
-        tree: &Tree,
-        inflow: Option<&InflowPseudos>,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        surface_layout: Layout<'_>,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        opacity_folded: bool,
-    ) {
-        let mix_blend = cfg
-            .effects()
-            .map(|e| e.mix_blend_mode)
-            .filter(|&m| m != MixBlendMode::Normal);
-
-        if let Some(mode) = mix_blend {
-            if crate::effects::draw_with_mix_blend(renderer, bounds, mode, viewport, |r, vp| {
-                self.draw_surface_layered(
-                    cfg,
-                    tree,
-                    inflow,
-                    r,
-                    theme,
-                    style,
-                    surface_layout,
-                    bounds,
-                    cursor,
-                    vp,
-                    opacity_folded,
-                );
-            }) {
-                return;
-            }
-        }
-
-        self.draw_surface_layered(
-            cfg,
-            tree,
-            inflow,
-            renderer,
-            theme,
-            style,
-            surface_layout,
-            bounds,
-            cursor,
-            viewport,
-            opacity_folded,
-        );
+        draw_transformed_surface(renderer, viewport);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1165,8 +1137,14 @@ where
                     3,
                 ))
             });
+            let child_overflow_pad = if !cfg.is_clipped && !cfg.is_scrollable {
+                subtree_overflow_bleed_pad(surface_layout, bounds)
+            } else {
+                0.0
+            };
             let extra_outer_pad =
-                crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow);
+                crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow)
+                    .max(child_overflow_pad);
             if crate::filters::draw_subtree_with_filters_with_pad(
                 renderer,
                 bounds,
@@ -1217,8 +1195,14 @@ where
                     4,
                 ))
             });
+            let child_overflow_pad = if !cfg.is_clipped && !cfg.is_scrollable {
+                subtree_overflow_bleed_pad(surface_layout, bounds)
+            } else {
+                0.0
+            };
             let extra_outer_pad =
-                crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow);
+                crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow)
+                    .max(child_overflow_pad);
             if crate::effects::draw_subtree_with_opacity_and_mask_with_pad(
                 renderer,
                 bounds,
@@ -1648,41 +1632,70 @@ where
             || (uniform_solid_border.is_none() && eff_border_widths.iter().any(|&w| w > 0.0));
         let has_outline = cfg.outline.is_some();
 
+        let clip_rect_inner = if cfg.clip_margin > 0.0 {
+            Rectangle {
+                x: inner_bounds.x - cfg.clip_margin,
+                y: inner_bounds.y - cfg.clip_margin,
+                width: inner_bounds.width + cfg.clip_margin * 2.0,
+                height: inner_bounds.height + cfg.clip_margin * 2.0,
+            }
+        } else {
+            inner_bounds
+        };
+        let clip_radius_inner = if cfg.clip_margin > 0.0 {
+            let [tl, tr, br, bl] = inner_radius.to_array();
+            let m = cfg.clip_margin;
+            ResolvedCorners::from_px([
+                if tl > 0.0 { tl + m } else { 0.0 },
+                if tr > 0.0 { tr + m } else { 0.0 },
+                if br > 0.0 { br + m } else { 0.0 },
+                if bl > 0.0 { bl + m } else { 0.0 },
+            ])
+        } else {
+            inner_radius
+        };
         let rounded_clip_bounds = if cfg.clip_rounded {
-            inner_bounds.intersection(viewport)
+            clip_rect_inner.intersection(viewport)
         } else {
             None
         };
         let axis_clip_bounds = if !cfg.clip_rounded && (cfg.clip_x || cfg.clip_y) {
-            Self::axis_clip_bounds(cfg, inner_bounds, viewport)
+            Self::axis_clip_bounds(cfg, clip_rect_inner, viewport)
         } else {
             None
         };
         let corners_clear = if cfg.clip_rounded && rounded_clip_bounds.is_some() {
-            // Non-scrollable corner-clearance fast path: when padding and child layout bounds
-            // sit strictly inside the 4 corner arc chord clearances (`r * (1 - 1/sqrt(2))` <= `0.30 * r`),
-            // no child pixel can intersect a rounded corner, so skip offscreen capture completely.
-            !cfg.is_scrollable && {
-                let [itl, itr, ibr, ibl] = inner_radius.to_array();
+            // Non-scrollable corner-clearance fast path: verify EVERY descendant layout node
+            // (not just direct children!) sits strictly inside the 4 corner arc chord clearances
+            // (`r * (1 - 1/sqrt(2))` <= `0.30 * r`) and no descendant applies a transform.
+            !cfg.is_scrollable && !subtree_has_transform(child_tree) && {
+                let [itl, itr, ibr, ibl] = clip_radius_inner.to_array();
                 let top_clr = itl.max(itr) * 0.30;
                 let bot_clr = ibr.max(ibl) * 0.30;
                 let left_clr = itl.max(ibl) * 0.30;
                 let right_clr = itr.max(ibr) * 0.30;
-                cfg.user_pad.top >= top_clr
-                    && cfg.user_pad.bottom >= bot_clr
-                    && cfg.user_pad.left >= left_clr
-                    && cfg.user_pad.right >= right_clr
+                (cfg.user_pad.top + cfg.clip_margin) >= top_clr
+                    && (cfg.user_pad.bottom + cfg.clip_margin) >= bot_clr
+                    && (cfg.user_pad.left + cfg.clip_margin) >= left_clr
+                    && (cfg.user_pad.right + cfg.clip_margin) >= right_clr
                     && surface_layout.children().all(|cl| {
-                        let cb = cl.bounds();
-                        cb.x >= inner_bounds.x + left_clr - 0.5
-                            && cb.y >= inner_bounds.y + top_clr - 0.5
-                            && cb.x + cb.width <= inner_bounds.x + inner_bounds.width - right_clr + 0.5
-                            && cb.y + cb.height <= inner_bounds.y + inner_bounds.height - bot_clr + 0.5
+                        layout_subtree_clears_corners(
+                            cl,
+                            clip_rect_inner,
+                            left_clr,
+                            top_clr,
+                            right_clr,
+                            bot_clr,
+                        )
                     })
             }
         } else {
             false
         };
+
+        let needs_escaping_abs_pass = cfg.meta.is_abs_cb
+            && super::read_subtree_flags(child_tree).has_escaping_abs()
+            && subtree_has_escaping_abs_in_static_clip(child_tree, false);
 
         const SLOT_OUTER_SHADOW: ChildSlot = ChildSlot(0);
         const SLOT_CUSTOM_BG: ChildSlot = ChildSlot(1);
@@ -1693,8 +1706,73 @@ where
         const SLOT_CONTENT_ROUNDED_OFFSCREEN: ChildSlot = ChildSlot(6);
         const SLOT_STYLED_BORDER: ChildSlot = ChildSlot(7);
         const SLOT_OUTLINE: ChildSlot = ChildSlot(8);
+        const SLOT_ESCAPING_ABS: ChildSlot = ChildSlot(9);
 
         let draw_content = |renderer: &mut Renderer, vp: &Rectangle| {
+            struct AbsCbScopeGuard {
+                prev_has_cb: bool,
+                prev_static_clip: bool,
+            }
+            impl Drop for AbsCbScopeGuard {
+                fn drop(&mut self) {
+                    let _ = crate::frame_context::FrameContext::try_with(|fc| {
+                        fc.draw_has_abs_cb.set(self.prev_has_cb);
+                        fc.draw_in_static_clip.set(self.prev_static_clip);
+                    });
+                }
+            }
+            let _abs_scope_guard = crate::frame_context::FrameContext::with(|fc| {
+                let prev_has_cb = fc.draw_has_abs_cb.get();
+                let prev_static_clip = fc.draw_in_static_clip.get();
+                if cfg.meta.is_abs_cb {
+                    fc.draw_has_abs_cb.set(true);
+                    fc.draw_in_static_clip.set(false);
+                } else if (cfg.clip_rounded || cfg.clip_x || cfg.clip_y) && prev_has_cb {
+                    fc.draw_in_static_clip.set(true);
+                }
+                AbsCbScopeGuard {
+                    prev_has_cb,
+                    prev_static_clip,
+                }
+            });
+            let _bg_clip_text_guard = {
+                let is_bg_clip_text = cfg.computed.surface.background_clip == iss_core::BgClip::Text
+                    || cfg
+                        .computed
+                        .surface
+                        .background_layers
+                        .get(0)
+                        .is_some_and(|l| l.clip == iss_core::BgClip::Text);
+                if is_bg_clip_text
+                    && (!cfg.computed.surface.background_layers.is_empty()
+                        || bg_color.is_some_and(|c| c.a > 0.0))
+                {
+                    struct BgClipTextGuard;
+                    impl Drop for BgClipTextGuard {
+                        fn drop(&mut self) {
+                            let _ = crate::frame_context::FrameContext::try_with(|fc| {
+                                fc.bg_clip_text_stack.borrow_mut().pop();
+                            });
+                        }
+                    }
+                    crate::frame_context::FrameContext::with(|fc| {
+                        fc.bg_clip_text_stack.borrow_mut().push(
+                            crate::backgrounds::BgClipTextCtx {
+                                bounds,
+                                border_widths: eff_border_widths,
+                                user_pad: cfg.user_pad,
+                                eff_radius,
+                                bg_color,
+                                layers: cfg.computed.surface.background_layers.clone(),
+                                opacity: fallback_opacity,
+                            },
+                        );
+                    });
+                    Some(BgClipTextGuard)
+                } else {
+                    None
+                }
+            };
             let _surf_r = if !inner_radius.is_zero() {
                 Some(crate::decorators::RoundedSurfaceGuard::push(
                     RoundedClipRect {
@@ -1835,6 +1913,23 @@ where
             }
 
             // 4. Clip & 5. Children
+            // When `overflow-clip-margin > 0`, CSS paints the element's border BEFORE its
+            // children so content protruding into the clip margin paints over the border.
+            let border_before_children = cfg.clip_margin > 0.0 && has_any_border;
+            if border_before_children {
+                if let Some((bw, bcol)) = uniform_solid_border {
+                    if bw > 0.0 && bcol.a > 0.0 {
+                        builder.draw_border(BorderPaintOp::UniformSolid {
+                            bounds,
+                            width: bw,
+                            color: bcol,
+                            radius: eff_radius,
+                        });
+                    }
+                } else {
+                    builder.draw_border(BorderPaintOp::StyledSlot(SLOT_STYLED_BORDER));
+                }
+            }
             let mut flushed_custom_bg_for_backdrop = false;
             if cfg.clip_rounded {
                 if let Some(clip_bounds) = rounded_clip_bounds {
@@ -1943,8 +2038,17 @@ where
                 builder.pop_layer();
             }
 
+            // 5b. Escaping `position: absolute` descendants that sat inside a `position: static`
+            // `overflow-hidden`/`overflow-clip` wrapper: paint them anchored to this containing
+            // block (`inner_bounds`) and unclipped by the intermediate static box.
+            if needs_escaping_abs_pass {
+                builder.draw_child(SLOT_ESCAPING_ABS);
+            }
+
             // 6. Border & 7. CSS outline
-            let needs_border_layer = has_bg_or_inset && (has_any_border || has_outline);
+            let draw_post_border = !border_before_children && has_any_border;
+            let needs_border_layer = (has_bg_or_inset || crate::effects::has_active_backdrop())
+                && (draw_post_border || has_outline);
             if needs_border_layer {
                 builder.push_layer(
                     bounds,
@@ -1962,17 +2066,19 @@ where
                     },
                 );
             }
-            if let Some((bw, bcol)) = uniform_solid_border {
-                if bw > 0.0 && bcol.a > 0.0 {
-                    builder.draw_border(BorderPaintOp::UniformSolid {
-                        bounds,
-                        width: bw,
-                        color: bcol,
-                        radius: eff_radius,
-                    });
+            if draw_post_border {
+                if let Some((bw, bcol)) = uniform_solid_border {
+                    if bw > 0.0 && bcol.a > 0.0 {
+                        builder.draw_border(BorderPaintOp::UniformSolid {
+                            bounds,
+                            width: bw,
+                            color: bcol,
+                            radius: eff_radius,
+                        });
+                    }
+                } else {
+                    builder.draw_border(BorderPaintOp::StyledSlot(SLOT_STYLED_BORDER));
                 }
-            } else if has_any_border {
-                builder.draw_border(BorderPaintOp::StyledSlot(SLOT_STYLED_BORDER));
             }
             if has_outline {
                 builder.draw_border(BorderPaintOp::StyledSlot(SLOT_OUTLINE));
@@ -2091,8 +2197,8 @@ where
                 SLOT_CONTENT_ROUNDED_GUARDED => {
                     if let Some(clip_bounds) = rounded_clip_bounds {
                         let _guard = RoundedClipGuard::push(RoundedClipRect {
-                            bounds: inner_bounds,
-                            radius: inner_radius,
+                            bounds: clip_rect_inner,
+                            radius: clip_radius_inner,
                         });
                         draw_content(r, &clip_bounds);
                     }
@@ -2100,8 +2206,8 @@ where
                 SLOT_CONTENT_ROUNDED_OFFSCREEN => {
                     if let Some(clip_bounds) = rounded_clip_bounds {
                         let _guard = RoundedClipGuard::push(RoundedClipRect {
-                            bounds: inner_bounds,
-                            radius: inner_radius,
+                            bounds: clip_rect_inner,
+                            radius: clip_radius_inner,
                         });
                         #[cfg(feature = "wgpu")]
                         let _cache_guard = crate::backend::is_wgpu_renderer(r).then(|| {
@@ -2124,8 +2230,8 @@ where
                         });
                         if !crate::effects::draw_subtree_rounded_clip(
                             r,
-                            inner_bounds,
-                            inner_radius,
+                            clip_rect_inner,
+                            clip_radius_inner,
                             clip_bounds,
                             |r2, vp| draw_content(r2, vp),
                         ) {
@@ -2169,6 +2275,28 @@ where
                             viewport,
                         );
                     }
+                }
+                SLOT_ESCAPING_ABS => {
+                    struct EscapePassGuard(Option<Rectangle>);
+                    impl Drop for EscapePassGuard {
+                        fn drop(&mut self) {
+                            let _ = crate::frame_context::FrameContext::try_with(|fc| {
+                                fc.draw_abs_escape_cb.set(self.0);
+                            });
+                        }
+                    }
+                    let _esc_guard = crate::frame_context::FrameContext::with(|fc| {
+                        EscapePassGuard(fc.draw_abs_escape_cb.replace(Some(inner_bounds)))
+                    });
+                    self.content.as_widget().draw(
+                        child_tree,
+                        r,
+                        theme,
+                        &child_style,
+                        content_layout,
+                        cursor,
+                        viewport,
+                    );
                 }
                 _ => {}
             });
@@ -2322,5 +2450,107 @@ where
                 }
             }
         }
+    }
+}
+
+/// Recursively verifies that every layout node in `layout` sits strictly inside the 4 corner arc
+/// chord clearances of `clip_rect` so the `corners_clear` fast path never leaks square corners
+/// from negatively-margined or oversized grandchildren.
+fn layout_subtree_clears_corners(
+    layout: Layout<'_>,
+    clip_rect: Rectangle,
+    left_clr: f32,
+    top_clr: f32,
+    right_clr: f32,
+    bot_clr: f32,
+) -> bool {
+    let cb = layout.bounds();
+    if cb.width > 0.0
+        && cb.height > 0.0
+        && (cb.x < clip_rect.x + left_clr - 0.5
+            || cb.y < clip_rect.y + top_clr - 0.5
+            || cb.x + cb.width > clip_rect.x + clip_rect.width - right_clr + 0.5
+            || cb.y + cb.height > clip_rect.y + clip_rect.height - bot_clr + 0.5)
+    {
+        return false;
+    }
+    for child in layout.children() {
+        if !layout_subtree_clears_corners(child, clip_rect, left_clr, top_clr, right_clr, bot_clr) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Returns `true` if any box in `tree` applies a CSS transform (whose warped ink can extend
+/// beyond its unwarped layout bounds into rounded-clip corners).
+fn subtree_has_transform(tree: &Tree) -> bool {
+    let inner = super::unwrap_transparent_scopes(tree);
+    if let Some(st) = downcast_box_tree_state(inner) {
+        if st.meta.has_transform {
+            return true;
+        }
+    }
+    inner.children.iter().any(subtree_has_transform)
+}
+
+/// Returns `true` if `tree` contains any `position: absolute` box nested inside a `position: static`
+/// clipped box before encountering a nested containing block (`is_abs_cb`).
+fn subtree_has_escaping_abs_in_static_clip(tree: &Tree, in_static_clip: bool) -> bool {
+    if !super::read_subtree_flags(tree).has_escaping_abs() {
+        return false;
+    }
+    let inner = super::unwrap_transparent_scopes(tree);
+    let mut next_in_static = in_static_clip;
+    if let Some(st) = downcast_box_tree_state(inner) {
+        if st.meta.is_absolute {
+            return in_static_clip;
+        }
+        if st.meta.is_abs_cb {
+            return false;
+        }
+        if st.meta.is_clipped {
+            next_in_static = true;
+        }
+    }
+    inner
+        .children
+        .iter()
+        .any(|c| subtree_has_escaping_abs_in_static_clip(c, next_in_static))
+}
+
+/// Computes the maximum outward protrusion of descendant layout bounds beyond `host_bounds`
+/// so unclipped offscreen layers (`opacity < 1`, `filter`) never guillotine overflowing children.
+fn subtree_overflow_bleed_pad(layout: Layout<'_>, host_bounds: Rectangle) -> f32 {
+    fn walk(l: Layout<'_>, host: Rectangle, max_bleed: &mut f32) {
+        let cb = l.bounds();
+        if cb.x.is_finite()
+            && cb.y.is_finite()
+            && cb.width.is_finite()
+            && cb.height.is_finite()
+            && cb.width > 0.0
+            && cb.height > 0.0
+        {
+            let bleed_l = (host.x - cb.x).max(0.0);
+            let bleed_t = (host.y - cb.y).max(0.0);
+            let bleed_r = ((cb.x + cb.width) - (host.x + host.width)).max(0.0);
+            let bleed_b = ((cb.y + cb.height) - (host.y + host.height)).max(0.0);
+            let local = bleed_l.max(bleed_t).max(bleed_r).max(bleed_b);
+            if local > *max_bleed {
+                *max_bleed = local;
+            }
+        }
+        for c in l.children() {
+            walk(c, host, max_bleed);
+        }
+    }
+    let mut max_bleed = 0.0_f32;
+    for child in layout.children() {
+        walk(child, host_bounds, &mut max_bleed);
+    }
+    if max_bleed > 0.0 {
+        (max_bleed + 4.0).min(220.0)
+    } else {
+        0.0
     }
 }

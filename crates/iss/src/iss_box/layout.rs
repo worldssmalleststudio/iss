@@ -668,6 +668,34 @@ where
             && !cfg.is_explicit_row_flex
             && super::is_block_auto_width_child(&child_trees[0]);
 
+        let _cb_guard = if cfg.meta.is_abs_cb {
+            let b_h = b_pad.left + b_pad.right;
+            let b_v = b_pad.top + b_pad.bottom;
+            let cb_w = (limits.max().width - b_h).max(0.0);
+            let cb_h = (limits.max().height - b_v).max(0.0);
+            if cb_w.is_finite() || cb_h.is_finite() {
+                struct LayoutCbGuard;
+                impl Drop for LayoutCbGuard {
+                    fn drop(&mut self) {
+                        let _ = crate::frame_context::FrameContext::try_with(|fc| {
+                            fc.layout_cb_stack.borrow_mut().pop();
+                        });
+                    }
+                }
+                crate::frame_context::FrameContext::with(|fc| {
+                    let prev = fc.layout_cb_stack.borrow().last().copied().unwrap_or(Size::ZERO);
+                    let w = if cb_w.is_finite() { cb_w } else { prev.width };
+                    let h = if cb_h.is_finite() { cb_h } else { prev.height };
+                    fc.layout_cb_stack.borrow_mut().push(Size::new(w, h));
+                });
+                Some(LayoutCbGuard)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         if cfg.is_clipped || cfg.is_scrollable {
             let b_h = b_pad.left + b_pad.right;
             let b_v = b_pad.top + b_pad.bottom;
