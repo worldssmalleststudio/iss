@@ -1,0 +1,970 @@
+//! Typed CSS value ASTs closing all 22 legacy `TextStrSlot` escape hatches.
+//!
+//! Every authored AST type here is parameterized by [`crate::storage::Storage`] and
+//! implements `Copy` + `!needs_drop` for [`crate::storage::StaticStorage`].
+
+use std::sync::Arc;
+
+use crate::color::IssColor;
+use crate::schema::PropId;
+use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, StaticStorage, Storage};
+use crate::values::{
+    ColorExpr, FontFamilyEntry, ImageSource, LengthExpr, ResolvedImageSource, ResolvedLength,
+};
+use crate::{Cursor, OutlineStyle, ShadowPreset, StepPosition, SvgPaint};
+
+// ============================================================================
+// Box & Text Shadows (Reset-Barrier Monoid)
+// ============================================================================
+
+/// Single authored box-shadow or text-shadow item inside `StyleSpecData<S>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoxShadowItemSpec<S: Storage> {
+    pub inset: bool,
+    pub offset_x: LengthExpr<S>,
+    pub offset_y: LengthExpr<S>,
+    pub blur: LengthExpr<S>,
+    pub spread: LengthExpr<S>,
+    pub color: ColorExpr<S>,
+}
+
+impl Copy for BoxShadowItemSpec<StaticStorage> {}
+
+impl<S: Storage> BoxShadowItemSpec<S> {
+    pub fn to_owned_spec(&self) -> BoxShadowItemSpec<OwnedStorage> {
+        BoxShadowItemSpec {
+            inset: self.inset,
+            offset_x: self.offset_x.to_owned_expr(),
+            offset_y: self.offset_y.to_owned_expr(),
+            blur: self.blur.to_owned_expr(),
+            spread: self.spread.to_owned_expr(),
+            color: self.color.to_owned_expr(),
+        }
+    }
+}
+
+/// Composable Tailwind v4 box-shadow utility slots (`shadow-md`, `shadow-red-500/50`, `inset-shadow-sm`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoxShadowSlots<S: Storage> {
+    pub outer_preset: Option<ShadowPreset>,
+    pub outer_color: Option<ColorExpr<S>>,
+    pub outer_alpha: Option<f32>,
+    pub inset_preset: Option<ShadowPreset>,
+    pub inset_color: Option<ColorExpr<S>>,
+    pub inset_alpha: Option<f32>,
+}
+
+impl Copy for BoxShadowSlots<StaticStorage> {}
+
+impl<S: Storage> BoxShadowSlots<S> {
+    pub const fn empty() -> Self {
+        Self {
+            outer_preset: None,
+            outer_color: None,
+            outer_alpha: None,
+            inset_preset: None,
+            inset_color: None,
+            inset_alpha: None,
+        }
+    }
+
+    pub fn to_owned_slots(&self) -> BoxShadowSlots<OwnedStorage> {
+        BoxShadowSlots {
+            outer_preset: self.outer_preset,
+            outer_color: self.outer_color.as_ref().map(ColorExpr::to_owned_expr),
+            outer_alpha: self.outer_alpha,
+            inset_preset: self.inset_preset,
+            inset_color: self.inset_color.as_ref().map(ColorExpr::to_owned_expr),
+            inset_alpha: self.inset_alpha,
+        }
+    }
+}
+
+impl BoxShadowSlots<OwnedStorage> {
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
+            outer_preset: other.outer_preset.or(self.outer_preset),
+            outer_color: other.outer_color.clone().or_else(|| self.outer_color.clone()),
+            outer_alpha: other.outer_alpha.or(self.outer_alpha),
+            inset_preset: other.inset_preset.or(self.inset_preset),
+            inset_color: other.inset_color.clone().or_else(|| self.inset_color.clone()),
+            inset_alpha: other.inset_alpha.or(self.inset_alpha),
+        }
+    }
+}
+
+/// Authored box-shadow / text-shadow declaration (Reset-Barrier Monoid).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BoxShadowDecl<S: Storage> {
+    None,
+    Explicit(S::Slice<BoxShadowItemSpec<S>>),
+    Slots {
+        slots: S::Ref<BoxShadowSlots<S>>,
+        resets_prior: bool,
+    },
+}
+
+impl Copy for BoxShadowDecl<StaticStorage> {}
+
+impl<S: Storage> BoxShadowDecl<S> {
+    pub fn to_owned_decl(&self) -> BoxShadowDecl<OwnedStorage> {
+        match self {
+            Self::None => BoxShadowDecl::None,
+            Self::Explicit(items) => {
+                let owned: Vec<BoxShadowItemSpec<OwnedStorage>> = items
+                    .as_ref()
+                    .iter()
+                    .map(BoxShadowItemSpec::to_owned_spec)
+                    .collect();
+                BoxShadowDecl::Explicit(Arc::from(owned))
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => BoxShadowDecl::Slots {
+                slots: Arc::new(slots.to_owned_slots()),
+                resets_prior: *resets_prior,
+            },
+        }
+    }
+}
+
+/// Resolved concrete box-shadow or text-shadow layer stored in `ComputedSurface` / `ComputedTextReset`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedBoxShadow {
+    pub inset: bool,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: IssColor,
+}
+
+impl Default for ResolvedBoxShadow {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            inset: false,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            blur: 0.0,
+            spread: 0.0,
+            color: IssColor::TRANSPARENT,
+        }
+    }
+}
+
+/// Resolved ordered shadow list (zero allocs for static `.rodata` or `<= 4` layers).
+pub type BoxShadowList = SmallCopyCow<ResolvedBoxShadow, 4>;
+
+// ============================================================================
+// Sizing & Offset Expressions
+// ============================================================================
+
+/// Authored CSS box sizing value (`width`, `height`, `min-*`, `max-*`, `flex-basis`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SizeExpr<S: Storage> {
+    Auto,
+    None,
+    Length(LengthExpr<S>),
+    MinContent,
+    MaxContent,
+    FitContent,
+    Ch(f32),
+}
+
+impl Copy for SizeExpr<StaticStorage> {}
+
+impl<S: Storage> SizeExpr<S> {
+    pub fn to_owned_expr(&self) -> SizeExpr<OwnedStorage> {
+        match self {
+            Self::Auto => SizeExpr::Auto,
+            Self::None => SizeExpr::None,
+            Self::Length(l) => SizeExpr::Length(l.to_owned_expr()),
+            Self::MinContent => SizeExpr::MinContent,
+            Self::MaxContent => SizeExpr::MaxContent,
+            Self::FitContent => SizeExpr::FitContent,
+            Self::Ch(v) => SizeExpr::Ch(*v),
+        }
+    }
+}
+
+/// Resolved CSS box sizing value in `ComputedLayout`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedSize {
+    #[default]
+    Auto,
+    None,
+    Length(ResolvedLength),
+    MinContent,
+    MaxContent,
+    FitContent,
+    Ch(f32),
+}
+
+/// Authored CSS offset / margin value (`auto` or [`LengthExpr`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum OffsetExpr<S: Storage> {
+    Auto,
+    Length(LengthExpr<S>),
+}
+
+impl Copy for OffsetExpr<StaticStorage> {}
+
+impl<S: Storage> OffsetExpr<S> {
+    pub fn to_owned_expr(&self) -> OffsetExpr<OwnedStorage> {
+        match self {
+            Self::Auto => OffsetExpr::Auto,
+            Self::Length(l) => OffsetExpr::Length(l.to_owned_expr()),
+        }
+    }
+}
+
+/// Resolved CSS offset / margin value in `ComputedLayout`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedOffset {
+    #[default]
+    Auto,
+    Length(ResolvedLength),
+}
+
+// ============================================================================
+// Typography Expressions
+// ============================================================================
+
+/// Authored CSS `line-height` expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LineHeightExpr<S: Storage> {
+    Normal,
+    Relative(f32),
+    Length(LengthExpr<S>),
+}
+
+impl Copy for LineHeightExpr<StaticStorage> {}
+
+impl<S: Storage> LineHeightExpr<S> {
+    pub fn to_owned_expr(&self) -> LineHeightExpr<OwnedStorage> {
+        match self {
+            Self::Normal => LineHeightExpr::Normal,
+            Self::Relative(r) => LineHeightExpr::Relative(*r),
+            Self::Length(l) => LineHeightExpr::Length(l.to_owned_expr()),
+        }
+    }
+}
+
+/// Authored CSS `letter-spacing` expression (`normal`, `tracking-*`, `tracking-[...]`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum LetterSpacingExpr<S: Storage> {
+    Normal,
+    Length(LengthExpr<S>),
+}
+
+impl Copy for LetterSpacingExpr<StaticStorage> {}
+
+impl<S: Storage> LetterSpacingExpr<S> {
+    pub fn to_owned_expr(&self) -> LetterSpacingExpr<OwnedStorage> {
+        match self {
+            Self::Normal => LetterSpacingExpr::Normal,
+            Self::Length(l) => LetterSpacingExpr::Length(l.to_owned_expr()),
+        }
+    }
+}
+
+/// Authored font-family entry (replaces `TextStrSlot::FontFamilyCustom`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FontFamilyEntrySpec<S: Storage> {
+    Sans,
+    Serif,
+    Mono,
+    Named(S::Str),
+}
+
+impl Copy for FontFamilyEntrySpec<StaticStorage> {}
+
+impl<S: Storage> FontFamilyEntrySpec<S> {
+    pub fn to_owned_spec(&self) -> FontFamilyEntrySpec<OwnedStorage> {
+        match self {
+            Self::Sans => FontFamilyEntrySpec::Sans,
+            Self::Serif => FontFamilyEntrySpec::Serif,
+            Self::Mono => FontFamilyEntrySpec::Mono,
+            Self::Named(s) => FontFamilyEntrySpec::Named(Arc::from(s.as_ref())),
+        }
+    }
+
+    pub fn resolve(&self) -> FontFamilyEntry {
+        match self {
+            Self::Sans => FontFamilyEntry::Sans,
+            Self::Serif => FontFamilyEntry::Serif,
+            Self::Mono => FontFamilyEntry::Mono,
+            Self::Named(s) => FontFamilyEntry::Named(S::to_cow_str(s)),
+        }
+    }
+}
+
+/// Authored CSS `content` property (replaces `TextStrSlot::Content`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ContentSpec<S: Storage> {
+    Normal,
+    None,
+    Text(S::Str),
+    OpenQuote,
+    CloseQuote,
+}
+
+impl Copy for ContentSpec<StaticStorage> {}
+
+impl<S: Storage> ContentSpec<S> {
+    pub fn to_owned_spec(&self) -> ContentSpec<OwnedStorage> {
+        match self {
+            Self::Normal => ContentSpec::Normal,
+            Self::None => ContentSpec::None,
+            Self::Text(s) => ContentSpec::Text(Arc::from(s.as_ref())),
+            Self::OpenQuote => ContentSpec::OpenQuote,
+            Self::CloseQuote => ContentSpec::CloseQuote,
+        }
+    }
+
+    pub fn resolve(&self) -> ResolvedContent {
+        match self {
+            Self::Normal => ResolvedContent::Normal,
+            Self::None => ResolvedContent::None,
+            Self::Text(s) => ResolvedContent::Text(S::to_cow_str(s)),
+            Self::OpenQuote => ResolvedContent::OpenQuote,
+            Self::CloseQuote => ResolvedContent::CloseQuote,
+        }
+    }
+}
+
+/// Resolved CSS `content` value stored in `ComputedTextReset`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub enum ResolvedContent {
+    #[default]
+    Normal,
+    None,
+    Text(CowStr),
+    OpenQuote,
+    CloseQuote,
+}
+
+/// Authored CSS `list-style-type` (replaces `TextStrSlot::ListStyleTypeCustom`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ListStyleTypeSpec<S: Storage> {
+    None,
+    Disc,
+    Decimal,
+    CounterName(S::Str),
+    Literal(S::Str),
+}
+
+impl Copy for ListStyleTypeSpec<StaticStorage> {}
+
+impl<S: Storage> ListStyleTypeSpec<S> {
+    pub fn to_owned_spec(&self) -> ListStyleTypeSpec<OwnedStorage> {
+        match self {
+            Self::None => ListStyleTypeSpec::None,
+            Self::Disc => ListStyleTypeSpec::Disc,
+            Self::Decimal => ListStyleTypeSpec::Decimal,
+            Self::CounterName(s) => ListStyleTypeSpec::CounterName(Arc::from(s.as_ref())),
+            Self::Literal(s) => ListStyleTypeSpec::Literal(Arc::from(s.as_ref())),
+        }
+    }
+
+    pub fn resolve(&self) -> ResolvedListStyleType {
+        match self {
+            Self::None => ResolvedListStyleType::None,
+            Self::Disc => ResolvedListStyleType::Disc,
+            Self::Decimal => ResolvedListStyleType::Decimal,
+            Self::CounterName(s) => ResolvedListStyleType::CounterName(S::to_cow_str(s)),
+            Self::Literal(s) => ResolvedListStyleType::Literal(S::to_cow_str(s)),
+        }
+    }
+}
+
+/// Resolved CSS `list-style-type` stored in `TextEnv` / `ComputedText`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub enum ResolvedListStyleType {
+    #[default]
+    None,
+    Disc,
+    Decimal,
+    CounterName(CowStr),
+    Literal(CowStr),
+}
+
+// ============================================================================
+// Interactivity & Motion Expressions (zero TextStrSlot)
+// ============================================================================
+
+/// Authored CSS `cursor` value (replaces `TextStrSlot::CursorCustom`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CursorSpec<S: Storage> {
+    Keyword(Cursor),
+    Url {
+        src: ImageSource<S>,
+        hotspot: Option<(f32, f32)>,
+        fallback: Cursor,
+    },
+}
+
+impl Copy for CursorSpec<StaticStorage> {}
+
+impl<S: Storage> CursorSpec<S> {
+    pub fn to_owned_spec(&self) -> CursorSpec<OwnedStorage> {
+        match self {
+            Self::Keyword(c) => CursorSpec::Keyword(*c),
+            Self::Url {
+                src,
+                hotspot,
+                fallback,
+            } => CursorSpec::Url {
+                src: src.to_owned_source(),
+                hotspot: *hotspot,
+                fallback: *fallback,
+            },
+        }
+    }
+
+    pub fn resolve(&self) -> ResolvedCursor {
+        match self {
+            Self::Keyword(c) => ResolvedCursor::Keyword(*c),
+            Self::Url {
+                src,
+                hotspot,
+                fallback,
+            } => ResolvedCursor::Url {
+                src: crate::values::resolve_image_source(src),
+                hotspot: *hotspot,
+                fallback: *fallback,
+            },
+        }
+    }
+}
+
+/// Resolved CSS `cursor` stored in `ComputedInteraction`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResolvedCursor {
+    Keyword(Cursor),
+    Url {
+        src: ResolvedImageSource,
+        hotspot: Option<(f32, f32)>,
+        fallback: Cursor,
+    },
+}
+
+impl Default for ResolvedCursor {
+    #[inline]
+    fn default() -> Self {
+        Self::Keyword(Cursor::Auto)
+    }
+}
+
+impl ResolvedCursor {
+    #[inline]
+    pub const fn fallback_keyword(&self) -> Cursor {
+        match self {
+            Self::Keyword(c) => *c,
+            Self::Url { fallback, .. } => *fallback,
+        }
+    }
+}
+
+/// Authored CSS `scrollbar-color` (replaces `TextStrSlot::ScrollbarColorCustom`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScrollbarColorsSpec<S: Storage> {
+    Auto,
+    Custom {
+        thumb: ColorExpr<S>,
+        track: ColorExpr<S>,
+    },
+}
+
+impl Copy for ScrollbarColorsSpec<StaticStorage> {}
+
+impl<S: Storage> ScrollbarColorsSpec<S> {
+    pub fn to_owned_spec(&self) -> ScrollbarColorsSpec<OwnedStorage> {
+        match self {
+            Self::Auto => ScrollbarColorsSpec::Auto,
+            Self::Custom { thumb, track } => ScrollbarColorsSpec::Custom {
+                thumb: thumb.to_owned_expr(),
+                track: track.to_owned_expr(),
+            },
+        }
+    }
+}
+
+/// Resolved CSS `scrollbar-color` stored in `ComputedInteraction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResolvedScrollbarColors {
+    #[default]
+    Auto,
+    Custom {
+        thumb: IssColor,
+        track: IssColor,
+    },
+}
+
+/// Authored CSS color or `auto` keyword (`accent-color`, `caret-color`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ColorOrAuto<S: Storage> {
+    Auto,
+    Color(ColorExpr<S>),
+}
+
+impl Copy for ColorOrAuto<StaticStorage> {}
+
+impl<S: Storage> ColorOrAuto<S> {
+    pub fn to_owned_expr(&self) -> ColorOrAuto<OwnedStorage> {
+        match self {
+            Self::Auto => ColorOrAuto::Auto,
+            Self::Color(c) => ColorOrAuto::Color(c.to_owned_expr()),
+        }
+    }
+}
+
+/// Typed CSS timing function (replaces `TextStrSlot::EaseCustom`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum EasingSpec {
+    #[default]
+    Initial,
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    CubicBezier([f32; 4]),
+    Steps {
+        count: u16,
+        pos: StepPosition,
+    },
+}
+
+impl EasingSpec {
+    #[inline]
+    pub const fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+        Self::CubicBezier([x1, y1, x2, y2])
+    }
+}
+
+/// Authored CSS `transition-property` target (replaces `TextStrSlot::TransitionPropertyCustom`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TransitionTargetSpec<S: Storage> {
+    None,
+    Default,
+    All,
+    Colors,
+    Opacity,
+    Shadow,
+    Transform,
+    Props(S::Slice<PropId>),
+}
+
+impl Copy for TransitionTargetSpec<StaticStorage> {}
+
+impl<S: Storage> TransitionTargetSpec<S> {
+    pub fn to_owned_spec(&self) -> TransitionTargetSpec<OwnedStorage> {
+        match self {
+            Self::None => TransitionTargetSpec::None,
+            Self::Default => TransitionTargetSpec::Default,
+            Self::All => TransitionTargetSpec::All,
+            Self::Colors => TransitionTargetSpec::Colors,
+            Self::Opacity => TransitionTargetSpec::Opacity,
+            Self::Shadow => TransitionTargetSpec::Shadow,
+            Self::Transform => TransitionTargetSpec::Transform,
+            Self::Props(props) => TransitionTargetSpec::Props(Arc::from(props.as_ref())),
+        }
+    }
+
+    pub fn resolve(&self) -> ResolvedTransitionTarget {
+        match self {
+            Self::None => ResolvedTransitionTarget::None,
+            Self::Default => ResolvedTransitionTarget::Default,
+            Self::All => ResolvedTransitionTarget::All,
+            Self::Colors => ResolvedTransitionTarget::Colors,
+            Self::Opacity => ResolvedTransitionTarget::Opacity,
+            Self::Shadow => ResolvedTransitionTarget::Shadow,
+            Self::Transform => ResolvedTransitionTarget::Transform,
+            Self::Props(props) => ResolvedTransitionTarget::Props(S::to_small_copy_cow(props)),
+        }
+    }
+}
+
+/// Resolved CSS `transition-property` target stored in `ComputedAnimation`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedTransitionTarget {
+    #[default]
+    None,
+    Default,
+    All,
+    Colors,
+    Opacity,
+    Shadow,
+    Transform,
+    Props(SmallCopyCow<PropId, 4>),
+}
+
+/// Authored CSS `animation` specification (replaces `TextStrSlot::AnimationCustom`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnimationSpec<S: Storage> {
+    None,
+    Spin,
+    Ping,
+    Pulse,
+    Bounce,
+    Custom {
+        name: S::Str,
+        duration_ms: f32,
+        delay_ms: f32,
+        timing: EasingSpec,
+        iterations: f32,
+    },
+}
+
+impl Copy for AnimationSpec<StaticStorage> {}
+
+impl<S: Storage> AnimationSpec<S> {
+    pub fn to_owned_spec(&self) -> AnimationSpec<OwnedStorage> {
+        match self {
+            Self::None => AnimationSpec::None,
+            Self::Spin => AnimationSpec::Spin,
+            Self::Ping => AnimationSpec::Ping,
+            Self::Pulse => AnimationSpec::Pulse,
+            Self::Bounce => AnimationSpec::Bounce,
+            Self::Custom {
+                name,
+                duration_ms,
+                delay_ms,
+                timing,
+                iterations,
+            } => AnimationSpec::Custom {
+                name: Arc::from(name.as_ref()),
+                duration_ms: *duration_ms,
+                delay_ms: *delay_ms,
+                timing: *timing,
+                iterations: *iterations,
+            },
+        }
+    }
+
+    pub fn resolve(&self) -> ResolvedAnimationSpec {
+        match self {
+            Self::None => ResolvedAnimationSpec::None,
+            Self::Spin => ResolvedAnimationSpec::Spin,
+            Self::Ping => ResolvedAnimationSpec::Ping,
+            Self::Pulse => ResolvedAnimationSpec::Pulse,
+            Self::Bounce => ResolvedAnimationSpec::Bounce,
+            Self::Custom {
+                name,
+                duration_ms,
+                delay_ms,
+                timing,
+                iterations,
+            } => ResolvedAnimationSpec::Custom {
+                name: S::to_cow_str(name),
+                duration_ms: *duration_ms,
+                delay_ms: *delay_ms,
+                timing: *timing,
+                iterations: *iterations,
+            },
+        }
+    }
+}
+
+/// Resolved CSS `animation` specification stored in `ComputedAnimation`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedAnimationSpec {
+    #[default]
+    None,
+    Spin,
+    Ping,
+    Pulse,
+    Bounce,
+    Custom {
+        name: CowStr,
+        duration_ms: f32,
+        delay_ms: f32,
+        timing: EasingSpec,
+        iterations: f32,
+    },
+}
+
+// ============================================================================
+// Grid, Ring, Outline & SVG Paint Specs
+// ============================================================================
+
+/// Non-recursive CSS Grid track bound used inside `minmax(min, max)` and track sizing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GridTrackBoundSpec<S: Storage> {
+    Auto,
+    MinContent,
+    MaxContent,
+    Fr(f32),
+    Length(LengthExpr<S>),
+}
+
+impl Copy for GridTrackBoundSpec<StaticStorage> {}
+
+impl<S: Storage> GridTrackBoundSpec<S> {
+    pub fn to_owned_spec(&self) -> GridTrackBoundSpec<OwnedStorage> {
+        match self {
+            Self::Auto => GridTrackBoundSpec::Auto,
+            Self::MinContent => GridTrackBoundSpec::MinContent,
+            Self::MaxContent => GridTrackBoundSpec::MaxContent,
+            Self::Fr(f) => GridTrackBoundSpec::Fr(*f),
+            Self::Length(l) => GridTrackBoundSpec::Length(l.to_owned_expr()),
+        }
+    }
+}
+
+/// Resolved non-recursive CSS Grid track bound.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedGridTrackBound {
+    #[default]
+    Auto,
+    MinContent,
+    MaxContent,
+    Fr(f32),
+    Length(ResolvedLength),
+}
+
+/// Authored CSS Grid track sizing specification.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GridTrackSpec<S: Storage> {
+    Auto,
+    MinContent,
+    MaxContent,
+    Fr(f32),
+    Length(LengthExpr<S>),
+    MinMax {
+        min: GridTrackBoundSpec<S>,
+        max: GridTrackBoundSpec<S>,
+    },
+}
+
+impl Copy for GridTrackSpec<StaticStorage> {}
+
+impl<S: Storage> GridTrackSpec<S> {
+    pub fn to_owned_spec(&self) -> GridTrackSpec<OwnedStorage> {
+        match self {
+            Self::Auto => GridTrackSpec::Auto,
+            Self::MinContent => GridTrackSpec::MinContent,
+            Self::MaxContent => GridTrackSpec::MaxContent,
+            Self::Fr(f) => GridTrackSpec::Fr(*f),
+            Self::Length(l) => GridTrackSpec::Length(l.to_owned_expr()),
+            Self::MinMax { min, max } => GridTrackSpec::MinMax {
+                min: min.to_owned_spec(),
+                max: max.to_owned_spec(),
+            },
+        }
+    }
+}
+
+/// Resolved CSS Grid track stored in `ComputedLayout`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedGridTrack {
+    #[default]
+    Auto,
+    MinContent,
+    MaxContent,
+    Fr(f32),
+    Length(ResolvedLength),
+    MinMax {
+        min: ResolvedGridTrackBound,
+        max: ResolvedGridTrackBound,
+    },
+}
+
+/// Newtype wrapper for authored `container-name` (`Option<S::Str>`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct ContainerNameSpec<S: Storage>(pub Option<S::Str>);
+
+impl Copy for ContainerNameSpec<StaticStorage> {}
+
+impl<S: Storage> ContainerNameSpec<S> {
+    pub fn to_owned_spec(&self) -> ContainerNameSpec<OwnedStorage> {
+        ContainerNameSpec(self.0.as_ref().map(|s| Arc::from(s.as_ref())))
+    }
+
+    pub fn resolve(&self) -> Option<CowStr> {
+        self.0.as_ref().map(S::to_cow_str)
+    }
+}
+
+/// Newtype wrapper for out-of-line authored `clip-path` (`S::Ref<ClipShapeSpec<S>>`).
+#[derive(Debug, Clone, PartialEq)]
+#[repr(transparent)]
+pub struct ClipPathSpec<S: Storage>(pub S::Ref<crate::values::ClipShapeSpec<S>>);
+
+impl Copy for ClipPathSpec<StaticStorage> {}
+
+impl<S: Storage> ClipPathSpec<S> {
+    pub fn to_owned_spec(&self) -> ClipPathSpec<OwnedStorage> {
+        ClipPathSpec(Arc::new((*self.0).to_owned_spec()))
+    }
+}
+
+/// Newtype wrapper for authored `font-family` stack (`S::Slice<FontFamilyEntrySpec<S>>`).
+#[derive(Debug, Clone, PartialEq)]
+#[repr(transparent)]
+pub struct FontFamilyStackSpec<S: Storage>(pub S::Slice<FontFamilyEntrySpec<S>>);
+
+impl Copy for FontFamilyStackSpec<StaticStorage> {}
+
+impl<S: Storage> FontFamilyStackSpec<S> {
+    pub fn to_owned_spec(&self) -> FontFamilyStackSpec<OwnedStorage> {
+        let owned: Vec<FontFamilyEntrySpec<OwnedStorage>> = self
+            .0
+            .as_ref()
+            .iter()
+            .map(FontFamilyEntrySpec::to_owned_spec)
+            .collect();
+        FontFamilyStackSpec(Arc::from(owned))
+    }
+}
+
+/// Newtype wrapper for authored `font-feature-settings` (`S::Slice<FontFeatureTag>`).
+#[derive(Debug, Clone, PartialEq)]
+#[repr(transparent)]
+pub struct FontFeatureListSpec<S: Storage>(pub S::Slice<crate::values::FontFeatureTag>);
+
+impl Copy for FontFeatureListSpec<StaticStorage> {}
+
+impl<S: Storage> FontFeatureListSpec<S> {
+    pub fn to_owned_spec(&self) -> FontFeatureListSpec<OwnedStorage> {
+        FontFeatureListSpec(Arc::from(self.0.as_ref()))
+    }
+}
+
+/// Authored CSS `grid-template-columns` / `grid-template-rows`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GridTemplateSpec<S: Storage> {
+    None,
+    Subgrid,
+    RepeatEqual(u16),
+    Tracks(S::Slice<GridTrackSpec<S>>),
+}
+
+impl Copy for GridTemplateSpec<StaticStorage> {}
+
+impl<S: Storage> GridTemplateSpec<S> {
+    pub fn to_owned_spec(&self) -> GridTemplateSpec<OwnedStorage> {
+        match self {
+            Self::None => GridTemplateSpec::None,
+            Self::Subgrid => GridTemplateSpec::Subgrid,
+            Self::RepeatEqual(n) => GridTemplateSpec::RepeatEqual(*n),
+            Self::Tracks(ts) => {
+                let owned: Vec<GridTrackSpec<OwnedStorage>> =
+                    ts.as_ref().iter().map(GridTrackSpec::to_owned_spec).collect();
+                GridTemplateSpec::Tracks(Arc::from(owned))
+            }
+        }
+    }
+}
+
+/// Resolved CSS `grid-template-columns` / `grid-template-rows`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum ResolvedGridTemplate {
+    #[default]
+    None,
+    Subgrid,
+    RepeatEqual(u16),
+    Tracks(crate::storage::SmallCow<ResolvedGridTrack, 4>),
+}
+
+/// Authored Tailwind v4 `ring-*` declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RingDecl<S: Storage> {
+    pub width: LengthExpr<S>,
+    pub color: Option<ColorExpr<S>>,
+    pub inset: bool,
+}
+
+impl Copy for RingDecl<StaticStorage> {}
+
+impl<S: Storage> RingDecl<S> {
+    pub fn to_owned_decl(&self) -> RingDecl<OwnedStorage> {
+        RingDecl {
+            width: self.width.to_owned_expr(),
+            color: self.color.as_ref().map(ColorExpr::to_owned_expr),
+            inset: self.inset,
+        }
+    }
+}
+
+/// Resolved outline stored in `ComputedSurface`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedOutline {
+    pub width_px: f32,
+    pub style: OutlineStyle,
+    pub color: IssColor,
+    pub offset_px: f32,
+}
+
+/// Resolved ring stored in `ComputedSurface`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedRing {
+    pub width_px: f32,
+    pub color: IssColor,
+    pub inset: bool,
+}
+
+/// Authored SVG `fill` / `stroke` paint expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SvgPaintSpec<S: Storage> {
+    Unset,
+    None,
+    Inherit,
+    Current,
+    Color(ColorExpr<S>),
+}
+
+impl Copy for SvgPaintSpec<StaticStorage> {}
+
+impl<S: Storage> SvgPaintSpec<S> {
+    pub fn to_owned_spec(&self) -> SvgPaintSpec<OwnedStorage> {
+        match self {
+            Self::Unset => SvgPaintSpec::Unset,
+            Self::None => SvgPaintSpec::None,
+            Self::Inherit => SvgPaintSpec::Inherit,
+            Self::Current => SvgPaintSpec::Current,
+            Self::Color(c) => SvgPaintSpec::Color(c.to_owned_expr()),
+        }
+    }
+
+    pub fn resolve_with_tokens<F>(
+        &self,
+        current_color: IssColor,
+        lookup_token: F,
+    ) -> Option<SvgPaint>
+    where
+        F: Fn(crate::token::TokenId) -> Option<IssColor>,
+    {
+        match self {
+            Self::Unset => None,
+            Self::None => Some(SvgPaint::None),
+            Self::Inherit => Some(SvgPaint::Inherit),
+            Self::Current => Some(SvgPaint::Current),
+            Self::Color(c) => c
+                .resolve_with_tokens(current_color, current_color, lookup_token)
+                .map(SvgPaint::Color),
+        }
+    }
+}
+
+// Compile-time `.rodata` promotion invariants for all schema value types.
+const _: () = assert!(!core::mem::needs_drop::<BoxShadowDecl<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<SizeExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<OffsetExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<LineHeightExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<LetterSpacingExpr<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<FontFamilyEntrySpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<ContentSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<ListStyleTypeSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<CursorSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<ScrollbarColorsSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<ColorOrAuto<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<EasingSpec>());
+const _: () = assert!(!core::mem::needs_drop::<TransitionTargetSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<AnimationSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<GridTemplateSpec<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<RingDecl<StaticStorage>>());
+const _: () = assert!(!core::mem::needs_drop::<SvgPaintSpec<StaticStorage>>());

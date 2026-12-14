@@ -1,0 +1,2212 @@
+//! Compile-time `.rodata` Rust token emission (`EmitConst`) gated behind `feature = "macro-emit"`.
+//!
+//! Enabled ONLY by `iss-macros`; disabled in `iss` runtime and `wasm32` builds so zero
+//! codegen strings ship in production binaries.
+
+use core::fmt::Write as _;
+use std::sync::Arc;
+
+use crate::color::IssColor;
+use crate::schema::{PropBitSet, PropId};
+use crate::storage::OwnedStorage;
+use crate::token::{TokenExpr, TokenId, TokenRef};
+use crate::values::{
+    AlphaMod, AnimationSpec, BgGradientSlots, BgImageDecl, BgLayerSpec, BoxShadowDecl,
+    BoxShadowItemSpec, BoxShadowSlots, CalcOp, ClipBoxRef, ClipFillRule, ClipPathSpec,
+    ClipRadiusSpec, ClipShapeSpec, ColorExpr, ColorOrAuto, CompositorHint, ContainerNameSpec,
+    ContainerUnit, ContentSpec, CursorSpec, DropShadowOp, EasingSpec, FilterChainSpec, FilterDecl,
+    FilterOp, FilterOpSpec, FilterSlots, FontFamilyEntrySpec, FontFamilyStackSpec,
+    FontFeatureListSpec, FontFeatureTag, GradientKind, GradientSpec, GradientStopSpec,
+    GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
+    LetterSpacingExpr, LineHeightExpr, LinearDirection, ListStyleTypeSpec, MaskGradientSlots,
+    MaskImageDecl, MaskLayerSpec, OffsetExpr, PaintImageSpec, PathVerb, RadialSizeSpec, RingDecl,
+    ScrollbarColorsSpec, SizeExpr, SvgPaintSpec, TransformDecl, TransformOpSpec, TransformSlots,
+    TransitionTargetSpec, ViaSlot, ViewportUnit,
+};
+use crate::{
+    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility,
+    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderCollapse,
+    BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, CaptionSide, Clear,
+    ColorScheme, Columns, ContainerType, Cursor, Display, FieldSizing, FlexDirection, FlexWrap,
+    Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, Hyphens,
+    Isolation, IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp,
+    ListStylePosition, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MixBlendMode,
+    ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
+    PointerEvents, Position, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
+    ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
+    ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
+    TouchAction, TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
+    WhiteSpace, WordBreak, ZIndex,
+};
+
+/// Appends valid Rust `const` expression tokens constructing the [`crate::storage::StaticStorage`]
+/// equivalent of `self`, prefixed by `root` (e.g. `"_i"`).
+///
+/// Adding any new AST payload type to [`crate::schema::PropValue`] fails `cargo check` with
+/// `E0277` under `--features macro-emit` unless `EmitConst` is implemented for it.
+pub trait EmitConst {
+    fn emit_const(&self, out: &mut String, root: &str);
+}
+
+#[inline]
+fn emit_f32(v: f32, out: &mut String) {
+    if v.is_nan() {
+        out.push_str("f32::NAN");
+    } else if v.is_infinite() {
+        if v.is_sign_positive() {
+            out.push_str("f32::INFINITY");
+        } else {
+            out.push_str("f32::NEG_INFINITY");
+        }
+    } else {
+        let _ = write!(out, "{v:?}_f32");
+    }
+}
+
+impl EmitConst for bool {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        out.push_str(if *self { "true" } else { "false" });
+    }
+}
+
+impl EmitConst for u8 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self}_u8");
+    }
+}
+
+impl EmitConst for u16 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self}_u16");
+    }
+}
+
+impl EmitConst for u32 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self}_u32");
+    }
+}
+
+impl EmitConst for u64 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self:#018x}_u64");
+    }
+}
+
+impl EmitConst for i16 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self}_i16");
+    }
+}
+
+impl EmitConst for i32 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self}_i32");
+    }
+}
+
+impl EmitConst for f32 {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        emit_f32(*self, out);
+    }
+}
+
+impl EmitConst for str {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{self:?}");
+    }
+}
+
+impl EmitConst for Arc<str> {
+    #[inline]
+    fn emit_const(&self, out: &mut String, _root: &str) {
+        let _ = write!(out, "{:?}", self.as_ref());
+    }
+}
+
+impl<T: EmitConst> EmitConst for Option<T> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            None => out.push_str("None"),
+            Some(v) => {
+                out.push_str("Some(");
+                v.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl<T: EmitConst> EmitConst for Arc<T> {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        out.push('&');
+        (**self).emit_const(out, root);
+    }
+}
+
+impl<T: EmitConst> EmitConst for Arc<[T]> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        out.push_str("&[");
+        for (i, item) in self.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            item.emit_const(out, root);
+        }
+        out.push(']');
+    }
+}
+
+impl<T: EmitConst, const N: usize> EmitConst for [T; N] {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        out.push('[');
+        for (i, item) in self.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            item.emit_const(out, root);
+        }
+        out.push(']');
+    }
+}
+
+impl<A: EmitConst, B: EmitConst> EmitConst for (A, B) {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        out.push('(');
+        self.0.emit_const(out, root);
+        out.push_str(", ");
+        self.1.emit_const(out, root);
+        out.push(')');
+    }
+}
+
+impl EmitConst for IssColor {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::IssColor::rgba({}_u8, {}_u8, {}_u8, {}_u8)",
+            self.r, self.g, self.b, self.a
+        );
+    }
+}
+
+impl EmitConst for PropId {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::schema::PropId::{self:?}");
+    }
+}
+
+impl EmitConst for PropBitSet {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::schema::PropBitSet(");
+        self.0.emit_const(out, root);
+        out.push(')');
+    }
+}
+
+impl EmitConst for TokenId {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::token::TokenId({:#018x}_u64)", self.0);
+    }
+}
+
+impl EmitConst for TokenRef<OwnedStorage> {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::token::TokenRef::<{root}::storage::StaticStorage> {{ id: "
+        );
+        self.id.emit_const(out, root);
+        out.push_str(", name: ");
+        self.name.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for TokenExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let prefix = format!("{root}::token::TokenExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Color(c) => {
+                let _ = write!(out, "{prefix}::Color(");
+                c.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{prefix}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Number(n) => {
+                let _ = write!(out, "{prefix}::Number(");
+                n.emit_const(out, root);
+                out.push(')');
+            }
+            Self::FontStack(s) => {
+                let _ = write!(out, "{prefix}::FontStack(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Shadow(s) => {
+                let _ = write!(out, "{prefix}::Shadow(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Easing(e) => {
+                let _ = write!(out, "{prefix}::Easing(");
+                e.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Image(i) => {
+                let _ = write!(out, "{prefix}::Image(");
+                i.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Filter(f) => {
+                let _ = write!(out, "{prefix}::Filter(");
+                f.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Alias { chain } => {
+                let _ = write!(out, "{prefix}::Alias {{ chain: ");
+                chain.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+macro_rules! impl_emit_const_unit_enum {
+    ($($ty:ident => $path:literal),* $(,)?) => {
+        $(
+            impl EmitConst for $ty {
+                #[inline]
+                fn emit_const(&self, out: &mut String, root: &str) {
+                    let _ = write!(out, "{root}::{}::{self:?}", $path);
+                }
+            }
+        )*
+    };
+}
+
+macro_rules! impl_emit_const_newtype_bits {
+    ($($ty:ident => $path:literal),* $(,)?) => {
+        $(
+            impl EmitConst for $ty {
+                #[inline]
+                fn emit_const(&self, out: &mut String, root: &str) {
+                    let _ = write!(out, "{root}::{}({})", $path, self.0);
+                }
+            }
+        )*
+    };
+}
+
+impl_emit_const_unit_enum!(
+    Display => "Display",
+    BoxSizing => "BoxSizing",
+    Position => "Position",
+    FlexDirection => "FlexDirection",
+    FlexWrap => "FlexWrap",
+    GridAutoFlow => "GridAutoFlow",
+    JustifyContent => "JustifyContent",
+    JustifyItems => "JustifyItems",
+    JustifySelf => "JustifySelf",
+    AlignContent => "AlignContent",
+    AlignItems => "AlignItems",
+    AlignSelf => "AlignSelf",
+    Overflow => "Overflow",
+    OverscrollBehavior => "OverscrollBehavior",
+    Float => "Float",
+    Clear => "Clear",
+    ObjectFit => "ObjectFit",
+    ObjectPosition => "ObjectPosition",
+    BreakEdge => "BreakEdge",
+    BreakInside => "BreakInside",
+    BoxDecorationBreak => "BoxDecorationBreak",
+    BorderCollapse => "BorderCollapse",
+    TableLayout => "TableLayout",
+    CaptionSide => "CaptionSide",
+    ContainerType => "ContainerType",
+    BorderStyle => "BorderStyle",
+    OutlineStyle => "OutlineStyle",
+    MixBlendMode => "MixBlendMode",
+    Isolation => "Isolation",
+    TransformStyle => "TransformStyle",
+    BackfaceVisibility => "BackfaceVisibility",
+    TransitionBehavior => "TransitionBehavior",
+    TextDecorationStyle => "TextDecorationStyle",
+    TextOverflow => "TextOverflow",
+    IssDirection => "IssDirection",
+    FontStyle => "FontStyle",
+    FontSmoothing => "FontSmoothing",
+    TextAlign => "TextAlign",
+    TextTransform => "TextTransform",
+    TextWrap => "TextWrap",
+    WhiteSpace => "WhiteSpace",
+    WordBreak => "WordBreak",
+    OverflowWrap => "OverflowWrap",
+    Hyphens => "Hyphens",
+    ListStylePosition => "ListStylePosition",
+    Visibility => "Visibility",
+    PointerEvents => "PointerEvents",
+    Cursor => "Cursor",
+    UserSelect => "UserSelect",
+    ColorScheme => "ColorScheme",
+    ForcedColorAdjust => "ForcedColorAdjust",
+    Appearance => "Appearance",
+    FieldSizing => "FieldSizing",
+    Resize => "Resize",
+    ScrollBehavior => "ScrollBehavior",
+    ScrollbarWidth => "ScrollbarWidth",
+    ScrollbarGutter => "ScrollbarGutter",
+    ScrollSnapAlign => "ScrollSnapAlign",
+    ScrollSnapStop => "ScrollSnapStop",
+    ScrollSnapType => "ScrollSnapType",
+    ScrollSnapStrictness => "ScrollSnapStrictness",
+    ShadowPreset => "ShadowPreset",
+    StepPosition => "StepPosition",
+    GradientDirection => "GradientDirection",
+    RadialShape => "RadialShape",
+    RadialExtent => "RadialExtent",
+    GradientInterp => "GradientInterp",
+    BgRepeat => "BgRepeat",
+    BgOrigin => "BgOrigin",
+    BgClip => "BgClip",
+    BgAttachment => "BgAttachment",
+    BgBlendMode => "BgBlendMode",
+    MaskMode => "MaskMode",
+    MaskComposite => "MaskComposite",
+    MaskRepeat => "MaskRepeat",
+    MaskOrigin => "MaskOrigin",
+    MaskClip => "MaskClip",
+    ViewportUnit => "values::ViewportUnit",
+    ContainerUnit => "values::ContainerUnit",
+    ImageFormat => "values::ImageFormat",
+    ClipFillRule => "values::ClipFillRule",
+    ClipBoxRef => "values::ClipBoxRef",
+);
+
+impl_emit_const_newtype_bits!(
+    CompositorHint => "values::CompositorHint",
+    TextDecorationLine => "TextDecorationLine",
+    FontVariantNumeric => "FontVariantNumeric",
+    TouchAction => "TouchAction",
+);
+
+impl EmitConst for ZIndex {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::ZIndex::Auto");
+            }
+            Self::Value(v) => {
+                let _ = write!(out, "{root}::ZIndex::Value({v}_i16)");
+            }
+        }
+    }
+}
+
+impl EmitConst for AspectRatio {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::AspectRatio::Auto");
+            }
+            Self::Ratio(w, h) => {
+                let _ = write!(out, "{root}::AspectRatio::Ratio(");
+                emit_f32(*w, out);
+                out.push_str(", ");
+                emit_f32(*h, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for Columns {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::Columns::Auto");
+            }
+            Self::Count(n) => {
+                let _ = write!(out, "{root}::Columns::Count({n}_u16)");
+            }
+            Self::Width(w) => {
+                let _ = write!(out, "{root}::Columns::Width(");
+                emit_f32(*w, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for GridLine {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::GridLine::Auto");
+            }
+            Self::Line(n) => {
+                let _ = write!(out, "{root}::GridLine::Line({n}_i16)");
+            }
+            Self::Span(n) => {
+                let _ = write!(out, "{root}::GridLine::Span({n}_u16)");
+            }
+        }
+    }
+}
+
+impl EmitConst for FontWeight {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Custom(w) => {
+                let _ = write!(out, "{root}::FontWeight::Custom({w}_u16)");
+            }
+            other => {
+                let _ = write!(out, "{root}::FontWeight::{other:?}");
+            }
+        }
+    }
+}
+
+impl EmitConst for FontStretch {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Percent(p) => {
+                let _ = write!(out, "{root}::FontStretch::Percent({p}_u16)");
+            }
+            other => {
+                let _ = write!(out, "{root}::FontStretch::{other:?}");
+            }
+        }
+    }
+}
+
+impl EmitConst for LineClamp {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::None => {
+                let _ = write!(out, "{root}::LineClamp::None");
+            }
+            Self::Lines(n) => {
+                let _ = write!(out, "{root}::LineClamp::Lines({n}_u16)");
+            }
+        }
+    }
+}
+
+impl EmitConst for TextDecorationThickness {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::TextDecorationThickness::Auto");
+            }
+            Self::FromFont => {
+                let _ = write!(out, "{root}::TextDecorationThickness::FromFont");
+            }
+            Self::Px(v) => {
+                let _ = write!(out, "{root}::TextDecorationThickness::Px(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for TextUnderlineOffset {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::TextUnderlineOffset::Auto");
+            }
+            Self::Px(v) => {
+                let _ = write!(out, "{root}::TextUnderlineOffset::Px(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for VerticalAlign {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Px(v) => {
+                let _ = write!(out, "{root}::VerticalAlign::Px(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            other => {
+                let _ = write!(out, "{root}::VerticalAlign::{other:?}");
+            }
+        }
+    }
+}
+
+impl EmitConst for BgSizeDim {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::BgSizeDim::Auto");
+            }
+            Self::Percent(v) => {
+                let _ = write!(out, "{root}::BgSizeDim::Percent(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Px(v) => {
+                let _ = write!(out, "{root}::BgSizeDim::Px(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for BgSize {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{root}::BgSize::Auto");
+            }
+            Self::Cover => {
+                let _ = write!(out, "{root}::BgSize::Cover");
+            }
+            Self::Contain => {
+                let _ = write!(out, "{root}::BgSize::Contain");
+            }
+            Self::Custom(w, h) => {
+                let _ = write!(out, "{root}::BgSize::Custom(");
+                w.emit_const(out, root);
+                out.push_str(", ");
+                h.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for AlphaMod {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Fixed(a) => {
+                let _ = write!(out, "{root}::values::AlphaMod::Fixed(");
+                emit_f32(*a, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for ColorExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ColorExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Solid(c) => {
+                let _ = write!(out, "{p}::Solid(");
+                c.emit_const(out, root);
+                out.push(')');
+            }
+            Self::CurrentColor { alpha } => {
+                let _ = write!(out, "{p}::CurrentColor {{ alpha: ");
+                alpha.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Inherit => {
+                let _ = write!(out, "{p}::Inherit");
+            }
+            Self::Token {
+                token,
+                alpha,
+                fallback,
+            } => {
+                let _ = write!(out, "{p}::Token {{ token: ");
+                token.emit_const(out, root);
+                out.push_str(", alpha: ");
+                alpha.emit_const(out, root);
+                out.push_str(", fallback: ");
+                fallback.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for ColorOrAuto<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ColorOrAuto::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+            Self::Color(c) => {
+                let _ = write!(out, "{p}::Color(");
+                c.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for CalcOp<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::CalcOp::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Px(v) => {
+                let _ = write!(out, "{p}::Px(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Rem(v) => {
+                let _ = write!(out, "{p}::Rem(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Em(v) => {
+                let _ = write!(out, "{p}::Em(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Lh(v) => {
+                let _ = write!(out, "{p}::Lh(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Percent(v) => {
+                let _ = write!(out, "{p}::Percent(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Viewport(u, v) => {
+                let _ = write!(out, "{p}::Viewport(");
+                u.emit_const(out, root);
+                out.push_str(", ");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Container(u, v) => {
+                let _ = write!(out, "{p}::Container(");
+                u.emit_const(out, root);
+                out.push_str(", ");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Token(t) => {
+                let _ = write!(out, "{p}::Token(");
+                t.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Fallback => {
+                let _ = write!(out, "{p}::Fallback");
+            }
+            Self::Add => {
+                let _ = write!(out, "{p}::Add");
+            }
+            Self::Sub => {
+                let _ = write!(out, "{p}::Sub");
+            }
+            Self::Mul(k) => {
+                let _ = write!(out, "{p}::Mul(");
+                emit_f32(*k, out);
+                out.push(')');
+            }
+            Self::Div(k) => {
+                let _ = write!(out, "{p}::Div(");
+                emit_f32(*k, out);
+                out.push(')');
+            }
+            Self::Min => {
+                let _ = write!(out, "{p}::Min");
+            }
+            Self::Max => {
+                let _ = write!(out, "{p}::Max");
+            }
+            Self::Clamp => {
+                let _ = write!(out, "{p}::Clamp");
+            }
+        }
+    }
+}
+
+impl EmitConst for LengthExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::LengthExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Px(v) => {
+                let _ = write!(out, "{p}::Px(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Rem(v) => {
+                let _ = write!(out, "{p}::Rem(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Em(v) => {
+                let _ = write!(out, "{p}::Em(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Lh(v) => {
+                let _ = write!(out, "{p}::Lh(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Percent(v) => {
+                let _ = write!(out, "{p}::Percent(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Viewport(u, v) => {
+                let _ = write!(out, "{p}::Viewport(");
+                u.emit_const(out, root);
+                out.push_str(", ");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Container(u, v) => {
+                let _ = write!(out, "{p}::Container(");
+                u.emit_const(out, root);
+                out.push_str(", ");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Linear { pct, px } => {
+                let _ = write!(out, "{p}::Linear {{ pct: ");
+                emit_f32(*pct, out);
+                out.push_str(", px: ");
+                emit_f32(*px, out);
+                out.push_str(" }");
+            }
+            Self::Token { token, fallback_px } => {
+                let _ = write!(out, "{p}::Token {{ token: ");
+                token.emit_const(out, root);
+                out.push_str(", fallback_px: ");
+                fallback_px.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Calc(ops) => {
+                let _ = write!(out, "{p}::Calc(");
+                ops.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for SizeExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::SizeExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::MinContent => {
+                let _ = write!(out, "{p}::MinContent");
+            }
+            Self::MaxContent => {
+                let _ = write!(out, "{p}::MaxContent");
+            }
+            Self::FitContent => {
+                let _ = write!(out, "{p}::FitContent");
+            }
+            Self::Ch(v) => {
+                let _ = write!(out, "{p}::Ch(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for OffsetExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::OffsetExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for LineHeightExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::LineHeightExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Normal => {
+                let _ = write!(out, "{p}::Normal");
+            }
+            Self::Relative(r) => {
+                let _ = write!(out, "{p}::Relative(");
+                emit_f32(*r, out);
+                out.push(')');
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for LetterSpacingExpr<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::LetterSpacingExpr::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Normal => {
+                let _ = write!(out, "{p}::Normal");
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for FontFeatureTag {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::FontFeatureTag {{ tag: [{}_u8, {}_u8, {}_u8, {}_u8], value: {}_u32 }}",
+            self.tag[0], self.tag[1], self.tag[2], self.tag[3], self.value
+        );
+    }
+}
+
+impl EmitConst for FontFamilyEntrySpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::FontFamilyEntrySpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Sans => {
+                let _ = write!(out, "{p}::Sans");
+            }
+            Self::Serif => {
+                let _ = write!(out, "{p}::Serif");
+            }
+            Self::Mono => {
+                let _ = write!(out, "{p}::Mono");
+            }
+            Self::Named(s) => {
+                let _ = write!(out, "{p}::Named(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for ContentSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ContentSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Normal => {
+                let _ = write!(out, "{p}::Normal");
+            }
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Text(s) => {
+                let _ = write!(out, "{p}::Text(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+            Self::OpenQuote => {
+                let _ = write!(out, "{p}::OpenQuote");
+            }
+            Self::CloseQuote => {
+                let _ = write!(out, "{p}::CloseQuote");
+            }
+        }
+    }
+}
+
+impl EmitConst for ListStyleTypeSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ListStyleTypeSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Disc => {
+                let _ = write!(out, "{p}::Disc");
+            }
+            Self::Decimal => {
+                let _ = write!(out, "{p}::Decimal");
+            }
+            Self::CounterName(s) => {
+                let _ = write!(out, "{p}::CounterName(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Literal(s) => {
+                let _ = write!(out, "{p}::Literal(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for ImageSource<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ImageSource::<{root}::storage::StaticStorage>");
+        match self {
+            Self::LocalFile { path, format } => {
+                let _ = write!(out, "{p}::LocalFile {{ path: ");
+                path.emit_const(out, root);
+                out.push_str(", format: ");
+                format.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::InlineBytes { bytes, format } => {
+                let _ = write!(out, "{p}::InlineBytes {{ bytes: ");
+                bytes.emit_const(out, root);
+                out.push_str(", format: ");
+                format.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::InlineSvg { data } => {
+                let _ = write!(out, "{p}::InlineSvg {{ data: ");
+                data.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for CursorSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::CursorSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Keyword(c) => {
+                let _ = write!(out, "{p}::Keyword(");
+                c.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Url {
+                src,
+                hotspot,
+                fallback,
+            } => {
+                let _ = write!(out, "{p}::Url {{ src: ");
+                src.emit_const(out, root);
+                out.push_str(", hotspot: ");
+                hotspot.emit_const(out, root);
+                out.push_str(", fallback: ");
+                fallback.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for ScrollbarColorsSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ScrollbarColorsSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+            Self::Custom { thumb, track } => {
+                let _ = write!(out, "{p}::Custom {{ thumb: ");
+                thumb.emit_const(out, root);
+                out.push_str(", track: ");
+                track.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for EasingSpec {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::EasingSpec");
+        match self {
+            Self::Initial => {
+                let _ = write!(out, "{p}::Initial");
+            }
+            Self::Linear => {
+                let _ = write!(out, "{p}::Linear");
+            }
+            Self::EaseIn => {
+                let _ = write!(out, "{p}::EaseIn");
+            }
+            Self::EaseOut => {
+                let _ = write!(out, "{p}::EaseOut");
+            }
+            Self::EaseInOut => {
+                let _ = write!(out, "{p}::EaseInOut");
+            }
+            Self::CubicBezier(pts) => {
+                let _ = write!(out, "{p}::CubicBezier(");
+                pts.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Steps { count, pos } => {
+                let _ = write!(out, "{p}::Steps {{ count: {count}_u16, pos: ");
+                pos.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for TransitionTargetSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::TransitionTargetSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Default => {
+                let _ = write!(out, "{p}::Default");
+            }
+            Self::All => {
+                let _ = write!(out, "{p}::All");
+            }
+            Self::Colors => {
+                let _ = write!(out, "{p}::Colors");
+            }
+            Self::Opacity => {
+                let _ = write!(out, "{p}::Opacity");
+            }
+            Self::Shadow => {
+                let _ = write!(out, "{p}::Shadow");
+            }
+            Self::Transform => {
+                let _ = write!(out, "{p}::Transform");
+            }
+            Self::Props(props) => {
+                let _ = write!(out, "{p}::Props(");
+                props.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for AnimationSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::AnimationSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Spin => {
+                let _ = write!(out, "{p}::Spin");
+            }
+            Self::Ping => {
+                let _ = write!(out, "{p}::Ping");
+            }
+            Self::Pulse => {
+                let _ = write!(out, "{p}::Pulse");
+            }
+            Self::Bounce => {
+                let _ = write!(out, "{p}::Bounce");
+            }
+            Self::Custom {
+                name,
+                duration_ms,
+                delay_ms,
+                timing,
+                iterations,
+            } => {
+                let _ = write!(out, "{p}::Custom {{ name: ");
+                name.emit_const(out, root);
+                out.push_str(", duration_ms: ");
+                emit_f32(*duration_ms, out);
+                out.push_str(", delay_ms: ");
+                emit_f32(*delay_ms, out);
+                out.push_str(", timing: ");
+                timing.emit_const(out, root);
+                out.push_str(", iterations: ");
+                emit_f32(*iterations, out);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for GridTrackBoundSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::GridTrackBoundSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+            Self::MinContent => {
+                let _ = write!(out, "{p}::MinContent");
+            }
+            Self::MaxContent => {
+                let _ = write!(out, "{p}::MaxContent");
+            }
+            Self::Fr(v) => {
+                let _ = write!(out, "{p}::Fr(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for ContainerNameSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::ContainerNameSpec::<{root}::storage::StaticStorage>("
+        );
+        self.0.emit_const(out, root);
+        out.push(')');
+    }
+}
+
+impl EmitConst for ClipPathSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::ClipPathSpec::<{root}::storage::StaticStorage>("
+        );
+        self.0.emit_const(out, root);
+        out.push(')');
+    }
+}
+
+impl EmitConst for FontFamilyStackSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::FontFamilyStackSpec::<{root}::storage::StaticStorage>("
+        );
+        self.0.emit_const(out, root);
+        out.push(')');
+    }
+}
+
+impl EmitConst for FontFeatureListSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::FontFeatureListSpec::<{root}::storage::StaticStorage>("
+        );
+        self.0.emit_const(out, root);
+        out.push(')');
+    }
+}
+
+impl EmitConst for GridTrackSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::GridTrackSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Auto => {
+                let _ = write!(out, "{p}::Auto");
+            }
+            Self::MinContent => {
+                let _ = write!(out, "{p}::MinContent");
+            }
+            Self::MaxContent => {
+                let _ = write!(out, "{p}::MaxContent");
+            }
+            Self::Fr(v) => {
+                let _ = write!(out, "{p}::Fr(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::MinMax { min, max } => {
+                let _ = write!(out, "{p}::MinMax {{ min: ");
+                min.emit_const(out, root);
+                out.push_str(", max: ");
+                max.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for GridTemplateSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::GridTemplateSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Subgrid => {
+                let _ = write!(out, "{p}::Subgrid");
+            }
+            Self::RepeatEqual(n) => {
+                let _ = write!(out, "{p}::RepeatEqual({n}_u16)");
+            }
+            Self::Tracks(ts) => {
+                let _ = write!(out, "{p}::Tracks(");
+                ts.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for DropShadowOp {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::values::DropShadowOp {{ offset_x: ");
+        emit_f32(self.offset_x, out);
+        out.push_str(", offset_y: ");
+        emit_f32(self.offset_y, out);
+        out.push_str(", blur_sigma: ");
+        emit_f32(self.blur_sigma, out);
+        out.push_str(", color: ");
+        self.color.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for FilterOp {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::FilterOp");
+        match self {
+            Self::Blur(v) => {
+                let _ = write!(out, "{p}::Blur(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Brightness(v) => {
+                let _ = write!(out, "{p}::Brightness(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Contrast(v) => {
+                let _ = write!(out, "{p}::Contrast(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Grayscale(v) => {
+                let _ = write!(out, "{p}::Grayscale(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::HueRotateDeg(v) => {
+                let _ = write!(out, "{p}::HueRotateDeg(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Invert(v) => {
+                let _ = write!(out, "{p}::Invert(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Opacity(v) => {
+                let _ = write!(out, "{p}::Opacity(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Saturate(v) => {
+                let _ = write!(out, "{p}::Saturate(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Sepia(v) => {
+                let _ = write!(out, "{p}::Sepia(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::DropShadow(ds) => {
+                let _ = write!(out, "{p}::DropShadow(");
+                ds.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for FilterOpSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::FilterOpSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Blur(l) => {
+                let _ = write!(out, "{p}::Blur(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Brightness(v) => {
+                let _ = write!(out, "{p}::Brightness(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Contrast(v) => {
+                let _ = write!(out, "{p}::Contrast(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Grayscale(v) => {
+                let _ = write!(out, "{p}::Grayscale(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::HueRotateDeg(v) => {
+                let _ = write!(out, "{p}::HueRotateDeg(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Invert(v) => {
+                let _ = write!(out, "{p}::Invert(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Opacity(v) => {
+                let _ = write!(out, "{p}::Opacity(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Saturate(v) => {
+                let _ = write!(out, "{p}::Saturate(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::Sepia(v) => {
+                let _ = write!(out, "{p}::Sepia(");
+                emit_f32(*v, out);
+                out.push(')');
+            }
+            Self::DropShadow {
+                offset_x,
+                offset_y,
+                blur_sigma,
+                color,
+            } => {
+                let _ = write!(out, "{p}::DropShadow {{ offset_x: ");
+                offset_x.emit_const(out, root);
+                out.push_str(", offset_y: ");
+                offset_y.emit_const(out, root);
+                out.push_str(", blur_sigma: ");
+                blur_sigma.emit_const(out, root);
+                out.push_str(", color: ");
+                color.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for FilterSlots<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::FilterSlots::<{root}::storage::StaticStorage> {{ blur: "
+        );
+        self.blur.emit_const(out, root);
+        out.push_str(", brightness: ");
+        self.brightness.emit_const(out, root);
+        out.push_str(", contrast: ");
+        self.contrast.emit_const(out, root);
+        out.push_str(", grayscale: ");
+        self.grayscale.emit_const(out, root);
+        out.push_str(", hue_rotate_deg: ");
+        self.hue_rotate_deg.emit_const(out, root);
+        out.push_str(", invert: ");
+        self.invert.emit_const(out, root);
+        out.push_str(", opacity: ");
+        self.opacity.emit_const(out, root);
+        out.push_str(", saturate: ");
+        self.saturate.emit_const(out, root);
+        out.push_str(", sepia: ");
+        self.sepia.emit_const(out, root);
+        out.push_str(", drop_shadow: ");
+        self.drop_shadow.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for FilterChainSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::FilterChainSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Concrete(ops) => {
+                let _ = write!(out, "{p}::Concrete(");
+                ops.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Expr(ops) => {
+                let _ = write!(out, "{p}::Expr(");
+                ops.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for FilterDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::FilterDecl::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Explicit(chain) => {
+                let _ = write!(out, "{p}::Explicit(");
+                chain.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let _ = write!(out, "{p}::Slots {{ slots: ");
+                slots.emit_const(out, root);
+                out.push_str(", resets_prior: ");
+                resets_prior.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for LinearDirection {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::AngleDeg(d) => {
+                let _ = write!(out, "{root}::values::LinearDirection::AngleDeg(");
+                emit_f32(*d, out);
+                out.push(')');
+            }
+            Self::SideOrCorner(dir) => {
+                let _ = write!(out, "{root}::values::LinearDirection::SideOrCorner(");
+                dir.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for RadialSizeSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::RadialSizeSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Extent(e) => {
+                let _ = write!(out, "{p}::Extent(");
+                e.emit_const(out, root);
+                out.push(')');
+            }
+            Self::ExplicitCircle(r) => {
+                let _ = write!(out, "{p}::ExplicitCircle(");
+                r.emit_const(out, root);
+                out.push(')');
+            }
+            Self::ExplicitEllipse(rx, ry) => {
+                let _ = write!(out, "{p}::ExplicitEllipse(");
+                rx.emit_const(out, root);
+                out.push_str(", ");
+                ry.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for GradientKind<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::GradientKind::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Linear { direction } => {
+                let _ = write!(out, "{p}::Linear {{ direction: ");
+                direction.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Radial {
+                shape,
+                size,
+                center,
+            } => {
+                let _ = write!(out, "{p}::Radial {{ shape: ");
+                shape.emit_const(out, root);
+                out.push_str(", size: ");
+                size.emit_const(out, root);
+                out.push_str(", center: ");
+                center.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Conic {
+                from_angle_deg,
+                center,
+            } => {
+                let _ = write!(out, "{p}::Conic {{ from_angle_deg: ");
+                emit_f32(*from_angle_deg, out);
+                out.push_str(", center: ");
+                center.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for GradientStopSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::GradientStopSpec::<{root}::storage::StaticStorage> {{ color: "
+        );
+        self.color.emit_const(out, root);
+        out.push_str(", position: ");
+        self.position.emit_const(out, root);
+        out.push_str(", position_end: ");
+        self.position_end.emit_const(out, root);
+        out.push_str(", hint: ");
+        self.hint.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for GradientSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::GradientSpec::<{root}::storage::StaticStorage> {{ kind: "
+        );
+        self.kind.emit_const(out, root);
+        out.push_str(", repeating: ");
+        self.repeating.emit_const(out, root);
+        out.push_str(", interp: ");
+        self.interp.emit_const(out, root);
+        out.push_str(", stops: ");
+        self.stops.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for PaintImageSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::PaintImageSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Gradient(g) => {
+                let _ = write!(out, "{p}::Gradient(");
+                g.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Image(i) => {
+                let _ = write!(out, "{p}::Image(");
+                i.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for BgLayerSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BgLayerSpec::<{root}::storage::StaticStorage> {{ source: "
+        );
+        self.source.emit_const(out, root);
+        out.push_str(", size: ");
+        self.size.emit_const(out, root);
+        out.push_str(", position: ");
+        self.position.emit_const(out, root);
+        out.push_str(", repeat: ");
+        self.repeat.emit_const(out, root);
+        out.push_str(", origin: ");
+        self.origin.emit_const(out, root);
+        out.push_str(", clip: ");
+        self.clip.emit_const(out, root);
+        out.push_str(", attachment: ");
+        self.attachment.emit_const(out, root);
+        out.push_str(", blend: ");
+        self.blend.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for ViaSlot<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ViaSlot::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Unset => {
+                let _ = write!(out, "{p}::Unset");
+            }
+            Self::Cleared => {
+                let _ = write!(out, "{p}::Cleared");
+            }
+            Self::Set(s) => {
+                let _ = write!(out, "{p}::Set(");
+                s.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for BgGradientSlots<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BgGradientSlots::<{root}::storage::StaticStorage> {{ kind: "
+        );
+        self.kind.emit_const(out, root);
+        out.push_str(", interp: ");
+        self.interp.emit_const(out, root);
+        out.push_str(", from: ");
+        self.from.emit_const(out, root);
+        out.push_str(", via: ");
+        self.via.emit_const(out, root);
+        out.push_str(", to: ");
+        self.to.emit_const(out, root);
+        out.push_str(", size: ");
+        self.size.emit_const(out, root);
+        out.push_str(", position: ");
+        self.position.emit_const(out, root);
+        out.push_str(", repeat: ");
+        self.repeat.emit_const(out, root);
+        out.push_str(", origin: ");
+        self.origin.emit_const(out, root);
+        out.push_str(", clip: ");
+        self.clip.emit_const(out, root);
+        out.push_str(", attachment: ");
+        self.attachment.emit_const(out, root);
+        out.push_str(", blend: ");
+        self.blend.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for BgImageDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::BgImageDecl::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Explicit(layers) => {
+                let _ = write!(out, "{p}::Explicit(");
+                layers.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let _ = write!(out, "{p}::Slots {{ slots: ");
+                slots.emit_const(out, root);
+                out.push_str(", resets_prior: ");
+                resets_prior.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for MaskLayerSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::MaskLayerSpec::<{root}::storage::StaticStorage> {{ source: "
+        );
+        self.source.emit_const(out, root);
+        out.push_str(", mode: ");
+        self.mode.emit_const(out, root);
+        out.push_str(", composite: ");
+        self.composite.emit_const(out, root);
+        out.push_str(", size: ");
+        self.size.emit_const(out, root);
+        out.push_str(", position: ");
+        self.position.emit_const(out, root);
+        out.push_str(", repeat: ");
+        self.repeat.emit_const(out, root);
+        out.push_str(", origin: ");
+        self.origin.emit_const(out, root);
+        out.push_str(", clip: ");
+        self.clip.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for MaskGradientSlots<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::MaskGradientSlots::<{root}::storage::StaticStorage> {{ kind: "
+        );
+        self.kind.emit_const(out, root);
+        out.push_str(", from: ");
+        self.from.emit_const(out, root);
+        out.push_str(", to: ");
+        self.to.emit_const(out, root);
+        out.push_str(", mode: ");
+        self.mode.emit_const(out, root);
+        out.push_str(", composite: ");
+        self.composite.emit_const(out, root);
+        out.push_str(", size: ");
+        self.size.emit_const(out, root);
+        out.push_str(", position: ");
+        self.position.emit_const(out, root);
+        out.push_str(", repeat: ");
+        self.repeat.emit_const(out, root);
+        out.push_str(", origin: ");
+        self.origin.emit_const(out, root);
+        out.push_str(", clip: ");
+        self.clip.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for MaskImageDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::MaskImageDecl::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Explicit(layers) => {
+                let _ = write!(out, "{p}::Explicit(");
+                layers.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let _ = write!(out, "{p}::Slots {{ slots: ");
+                slots.emit_const(out, root);
+                out.push_str(", resets_prior: ");
+                resets_prior.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for PathVerb {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::PathVerb");
+        match self {
+            Self::MoveTo(x, y) => {
+                let _ = write!(out, "{p}::MoveTo(");
+                emit_f32(*x, out);
+                out.push_str(", ");
+                emit_f32(*y, out);
+                out.push(')');
+            }
+            Self::LineTo(x, y) => {
+                let _ = write!(out, "{p}::LineTo(");
+                emit_f32(*x, out);
+                out.push_str(", ");
+                emit_f32(*y, out);
+                out.push(')');
+            }
+            Self::QuadTo(x1, y1, x2, y2) => {
+                let _ = write!(out, "{p}::QuadTo(");
+                emit_f32(*x1, out);
+                out.push_str(", ");
+                emit_f32(*y1, out);
+                out.push_str(", ");
+                emit_f32(*x2, out);
+                out.push_str(", ");
+                emit_f32(*y2, out);
+                out.push(')');
+            }
+            Self::CubicTo(x1, y1, x2, y2, x3, y3) => {
+                let _ = write!(out, "{p}::CubicTo(");
+                emit_f32(*x1, out);
+                out.push_str(", ");
+                emit_f32(*y1, out);
+                out.push_str(", ");
+                emit_f32(*x2, out);
+                out.push_str(", ");
+                emit_f32(*y2, out);
+                out.push_str(", ");
+                emit_f32(*x3, out);
+                out.push_str(", ");
+                emit_f32(*y3, out);
+                out.push(')');
+            }
+            Self::Close => {
+                let _ = write!(out, "{p}::Close");
+            }
+        }
+    }
+}
+
+impl EmitConst for ClipRadiusSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ClipRadiusSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Length(l) => {
+                let _ = write!(out, "{p}::Length(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::ClosestSide => {
+                let _ = write!(out, "{p}::ClosestSide");
+            }
+            Self::FarthestSide => {
+                let _ = write!(out, "{p}::FarthestSide");
+            }
+        }
+    }
+}
+
+impl EmitConst for ClipShapeSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::ClipShapeSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Inset {
+                top,
+                right,
+                bottom,
+                left,
+                radius,
+                ref_box,
+            } => {
+                let _ = write!(out, "{p}::Inset {{ top: ");
+                top.emit_const(out, root);
+                out.push_str(", right: ");
+                right.emit_const(out, root);
+                out.push_str(", bottom: ");
+                bottom.emit_const(out, root);
+                out.push_str(", left: ");
+                left.emit_const(out, root);
+                out.push_str(", radius: ");
+                radius.emit_const(out, root);
+                out.push_str(", ref_box: ");
+                ref_box.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Circle {
+                radius,
+                center,
+                ref_box,
+            } => {
+                let _ = write!(out, "{p}::Circle {{ radius: ");
+                radius.emit_const(out, root);
+                out.push_str(", center: ");
+                center.emit_const(out, root);
+                out.push_str(", ref_box: ");
+                ref_box.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Ellipse {
+                rx,
+                ry,
+                center,
+                ref_box,
+            } => {
+                let _ = write!(out, "{p}::Ellipse {{ rx: ");
+                rx.emit_const(out, root);
+                out.push_str(", ry: ");
+                ry.emit_const(out, root);
+                out.push_str(", center: ");
+                center.emit_const(out, root);
+                out.push_str(", ref_box: ");
+                ref_box.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Polygon {
+                fill_rule,
+                points,
+                ref_box,
+            } => {
+                let _ = write!(out, "{p}::Polygon {{ fill_rule: ");
+                fill_rule.emit_const(out, root);
+                out.push_str(", points: ");
+                points.emit_const(out, root);
+                out.push_str(", ref_box: ");
+                ref_box.emit_const(out, root);
+                out.push_str(" }");
+            }
+            Self::Path {
+                fill_rule,
+                verbs,
+                ref_box,
+            } => {
+                let _ = write!(out, "{p}::Path {{ fill_rule: ");
+                fill_rule.emit_const(out, root);
+                out.push_str(", verbs: ");
+                verbs.emit_const(out, root);
+                out.push_str(", ref_box: ");
+                ref_box.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for TransformOpSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::TransformOpSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Translate3d(x, y, z) => {
+                let _ = write!(out, "{p}::Translate3d(");
+                x.emit_const(out, root);
+                out.push_str(", ");
+                y.emit_const(out, root);
+                out.push_str(", ");
+                z.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Scale3d(x, y, z) => {
+                let _ = write!(out, "{p}::Scale3d(");
+                emit_f32(*x, out);
+                out.push_str(", ");
+                emit_f32(*y, out);
+                out.push_str(", ");
+                emit_f32(*z, out);
+                out.push(')');
+            }
+            Self::Rotate3d(x, y, z, deg) => {
+                let _ = write!(out, "{p}::Rotate3d(");
+                emit_f32(*x, out);
+                out.push_str(", ");
+                emit_f32(*y, out);
+                out.push_str(", ");
+                emit_f32(*z, out);
+                out.push_str(", ");
+                emit_f32(*deg, out);
+                out.push(')');
+            }
+            Self::Skew(x, y) => {
+                let _ = write!(out, "{p}::Skew(");
+                emit_f32(*x, out);
+                out.push_str(", ");
+                emit_f32(*y, out);
+                out.push(')');
+            }
+            Self::Perspective(l) => {
+                let _ = write!(out, "{p}::Perspective(");
+                l.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Matrix3d(m) => {
+                let _ = write!(out, "{p}::Matrix3d(");
+                m.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for TransformSlots<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::TransformSlots::<{root}::storage::StaticStorage> {{ translate_x: "
+        );
+        self.translate_x.emit_const(out, root);
+        out.push_str(", translate_y: ");
+        self.translate_y.emit_const(out, root);
+        out.push_str(", translate_z: ");
+        self.translate_z.emit_const(out, root);
+        out.push_str(", scale_x: ");
+        self.scale_x.emit_const(out, root);
+        out.push_str(", scale_y: ");
+        self.scale_y.emit_const(out, root);
+        out.push_str(", scale_z: ");
+        self.scale_z.emit_const(out, root);
+        out.push_str(", rotate_x_deg: ");
+        self.rotate_x_deg.emit_const(out, root);
+        out.push_str(", rotate_y_deg: ");
+        self.rotate_y_deg.emit_const(out, root);
+        out.push_str(", rotate_z_deg: ");
+        self.rotate_z_deg.emit_const(out, root);
+        out.push_str(", skew_x_deg: ");
+        self.skew_x_deg.emit_const(out, root);
+        out.push_str(", skew_y_deg: ");
+        self.skew_y_deg.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for TransformDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::TransformDecl::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Explicit(ops) => {
+                let _ = write!(out, "{p}::Explicit(");
+                ops.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let _ = write!(out, "{p}::Slots {{ slots: ");
+                slots.emit_const(out, root);
+                out.push_str(", resets_prior: ");
+                resets_prior.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for BoxShadowItemSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BoxShadowItemSpec::<{root}::storage::StaticStorage> {{ inset: "
+        );
+        self.inset.emit_const(out, root);
+        out.push_str(", offset_x: ");
+        self.offset_x.emit_const(out, root);
+        out.push_str(", offset_y: ");
+        self.offset_y.emit_const(out, root);
+        out.push_str(", blur: ");
+        self.blur.emit_const(out, root);
+        out.push_str(", spread: ");
+        self.spread.emit_const(out, root);
+        out.push_str(", color: ");
+        self.color.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for BoxShadowSlots<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BoxShadowSlots::<{root}::storage::StaticStorage> {{ outer_preset: "
+        );
+        self.outer_preset.emit_const(out, root);
+        out.push_str(", outer_color: ");
+        self.outer_color.emit_const(out, root);
+        out.push_str(", outer_alpha: ");
+        self.outer_alpha.emit_const(out, root);
+        out.push_str(", inset_preset: ");
+        self.inset_preset.emit_const(out, root);
+        out.push_str(", inset_color: ");
+        self.inset_color.emit_const(out, root);
+        out.push_str(", inset_alpha: ");
+        self.inset_alpha.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for BoxShadowDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::BoxShadowDecl::<{root}::storage::StaticStorage>");
+        match self {
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Explicit(items) => {
+                let _ = write!(out, "{p}::Explicit(");
+                items.emit_const(out, root);
+                out.push(')');
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => {
+                let _ = write!(out, "{p}::Slots {{ slots: ");
+                slots.emit_const(out, root);
+                out.push_str(", resets_prior: ");
+                resets_prior.emit_const(out, root);
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+impl EmitConst for RingDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::RingDecl::<{root}::storage::StaticStorage> {{ width: "
+        );
+        self.width.emit_const(out, root);
+        out.push_str(", color: ");
+        self.color.emit_const(out, root);
+        out.push_str(", inset: ");
+        self.inset.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for SvgPaintSpec<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let p = format!("{root}::values::SvgPaintSpec::<{root}::storage::StaticStorage>");
+        match self {
+            Self::Unset => {
+                let _ = write!(out, "{p}::Unset");
+            }
+            Self::None => {
+                let _ = write!(out, "{p}::None");
+            }
+            Self::Inherit => {
+                let _ = write!(out, "{p}::Inherit");
+            }
+            Self::Current => {
+                let _ = write!(out, "{p}::Current");
+            }
+            Self::Color(c) => {
+                let _ = write!(out, "{p}::Color(");
+                c.emit_const(out, root);
+                out.push(')');
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::PropValue;
+
+    #[test]
+    fn emit_const_formats_prop_value_and_token_ref() {
+        let val = PropValue::<OwnedStorage>::BackgroundColor(ColorExpr::Token {
+            token: TokenRef::from_owned_name("--brand"),
+            alpha: Some(AlphaMod::Fixed(0.8)),
+            fallback: None,
+        });
+        let mut out = String::new();
+        val.emit_const(&mut out, "_i");
+        assert!(out.contains("_i::schema::PropValue::<_i::storage::StaticStorage>::BackgroundColor("));
+        assert!(out.contains("\"--brand\""));
+        assert!(out.contains("AlphaMod::Fixed(0.8_f32)"));
+    }
+}

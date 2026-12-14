@@ -1,7 +1,9 @@
 //! Typed CSS length and flat RPN `calc()` ASTs (`LengthExpr<S>`, `CalcOp<S>`, `ResolvedLength`).
 
-use crate::storage::{SmallCopyCow, StaticStorage, Storage};
-use crate::token::TokenRef;
+use std::sync::Arc;
+
+use crate::storage::{OwnedStorage, SmallCopyCow, StaticStorage, Storage};
+use crate::token::{TokenId, TokenRef};
 
 /// Viewport-relative CSS length units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +56,29 @@ pub enum CalcOp<S: Storage> {
 
 impl Copy for CalcOp<StaticStorage> {}
 
+impl<S: Storage> CalcOp<S> {
+    pub fn to_owned_op(&self) -> CalcOp<OwnedStorage> {
+        match self {
+            Self::Px(v) => CalcOp::Px(*v),
+            Self::Rem(v) => CalcOp::Rem(*v),
+            Self::Em(v) => CalcOp::Em(*v),
+            Self::Lh(v) => CalcOp::Lh(*v),
+            Self::Percent(p) => CalcOp::Percent(*p),
+            Self::Viewport(u, v) => CalcOp::Viewport(*u, *v),
+            Self::Container(u, v) => CalcOp::Container(*u, *v),
+            Self::Token(t) => CalcOp::Token(t.to_owned_ref()),
+            Self::Fallback => CalcOp::Fallback,
+            Self::Add => CalcOp::Add,
+            Self::Sub => CalcOp::Sub,
+            Self::Mul(k) => CalcOp::Mul(*k),
+            Self::Div(k) => CalcOp::Div(*k),
+            Self::Min => CalcOp::Min,
+            Self::Max => CalcOp::Max,
+            Self::Clamp => CalcOp::Clamp,
+        }
+    }
+}
+
 /// Authored length AST inside `StyleSpecData<S>`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LengthExpr<S: Storage> {
@@ -82,6 +107,28 @@ impl LengthExpr<StaticStorage> {
 }
 
 impl<S: Storage> LengthExpr<S> {
+    pub fn to_owned_expr(&self) -> LengthExpr<OwnedStorage> {
+        match self {
+            Self::Px(v) => LengthExpr::Px(*v),
+            Self::Rem(v) => LengthExpr::Rem(*v),
+            Self::Em(v) => LengthExpr::Em(*v),
+            Self::Lh(v) => LengthExpr::Lh(*v),
+            Self::Percent(p) => LengthExpr::Percent(*p),
+            Self::Viewport(u, v) => LengthExpr::Viewport(*u, *v),
+            Self::Container(u, v) => LengthExpr::Container(*u, *v),
+            Self::Linear { pct, px } => LengthExpr::Linear { pct: *pct, px: *px },
+            Self::Token { token, fallback_px } => LengthExpr::Token {
+                token: token.to_owned_ref(),
+                fallback_px: *fallback_px,
+            },
+            Self::Calc(ops) => {
+                let owned: Vec<CalcOp<OwnedStorage>> =
+                    ops.as_ref().iter().map(CalcOp::to_owned_op).collect();
+                LengthExpr::Calc(Arc::from(owned))
+            }
+        }
+    }
+
     /// Resolves font/root-relative units into a box-size-independent [`ResolvedLength`].
     pub fn resolve_to_length(
         &self,
@@ -93,6 +140,35 @@ impl<S: Storage> LengthExpr<S> {
         cq_w: f32,
         cq_h: f32,
     ) -> ResolvedLength {
+        self.resolve_with_tokens(
+            root_font_px,
+            font_px,
+            lh_px,
+            vp_w,
+            vp_h,
+            cq_w,
+            cq_h,
+            |_| None,
+        )
+    }
+
+    /// Resolves font/root/viewport/container units AND typed design tokens into a
+    /// box-size-independent [`ResolvedLength`], folding linear `calc()` tapes when possible.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_with_tokens<F>(
+        &self,
+        root_font_px: f32,
+        font_px: f32,
+        lh_px: f32,
+        vp_w: f32,
+        vp_h: f32,
+        cq_w: f32,
+        cq_h: f32,
+        lookup_token: F,
+    ) -> ResolvedLength
+    where
+        F: Fn(TokenId) -> Option<ResolvedLength>,
+    {
         match self {
             Self::Px(v) => ResolvedLength::Px(*v),
             Self::Rem(v) => ResolvedLength::Px(*v * root_font_px),
@@ -102,37 +178,247 @@ impl<S: Storage> LengthExpr<S> {
             Self::Viewport(u, v) => ResolvedLength::Px(resolve_viewport(*u, *v, vp_w, vp_h)),
             Self::Container(u, v) => ResolvedLength::Px(resolve_container(*u, *v, cq_w, cq_h)),
             Self::Linear { pct, px } => ResolvedLength::Linear { pct: *pct, px: *px },
-            Self::Token { fallback_px, .. } => ResolvedLength::Px(fallback_px.unwrap_or(0.0)),
+            Self::Token { token, fallback_px } => lookup_token(token.id)
+                .unwrap_or_else(|| ResolvedLength::Px(fallback_px.unwrap_or(0.0))),
             Self::Calc(ops) => {
-                let mut resolved = Vec::with_capacity(ops.as_ref().len());
-                for op in ops.as_ref() {
-                    match op {
-                        CalcOp::Px(v) => resolved.push(ResolvedCalcOp::Px(*v)),
-                        CalcOp::Rem(v) => resolved.push(ResolvedCalcOp::Px(*v * root_font_px)),
-                        CalcOp::Em(v) => resolved.push(ResolvedCalcOp::Px(*v * font_px)),
-                        CalcOp::Lh(v) => resolved.push(ResolvedCalcOp::Px(*v * lh_px)),
-                        CalcOp::Percent(p) => resolved.push(ResolvedCalcOp::Percent(*p)),
-                        CalcOp::Viewport(u, v) => {
-                            resolved.push(ResolvedCalcOp::Px(resolve_viewport(*u, *v, vp_w, vp_h)))
+                // Track an operand-level stack of resolved sub-tapes so `CalcOp::Fallback`
+                // cleanly selects between `primary` (bound vs unbound) and `fallback` without
+                // leaving NaN sentinels in the output tape.
+                #[derive(Clone)]
+                enum StackItem {
+                    Unbound,
+                    Linear { pct: f32, px: f32 },
+                    Tape(Vec<ResolvedCalcOp>),
+                }
+
+                impl StackItem {
+                    fn into_tape(self) -> Vec<ResolvedCalcOp> {
+                        match self {
+                            Self::Unbound => vec![ResolvedCalcOp::Px(0.0)],
+                            Self::Linear { pct, px } => {
+                                if pct == 0.0 {
+                                    vec![ResolvedCalcOp::Px(px)]
+                                } else if px == 0.0 {
+                                    vec![ResolvedCalcOp::Percent(pct)]
+                                } else {
+                                    vec![
+                                        ResolvedCalcOp::Percent(pct),
+                                        ResolvedCalcOp::Px(px),
+                                        ResolvedCalcOp::Add,
+                                    ]
+                                }
+                            }
+                            Self::Tape(t) => t,
                         }
-                        CalcOp::Container(u, v) => {
-                            resolved.push(ResolvedCalcOp::Px(resolve_container(*u, *v, cq_w, cq_h)))
+                    }
+
+                    fn from_resolved(r: ResolvedLength) -> Self {
+                        match r {
+                            ResolvedLength::Px(px) => Self::Linear { pct: 0.0, px },
+                            ResolvedLength::Percent(pct) => Self::Linear { pct, px: 0.0 },
+                            ResolvedLength::Linear { pct, px } => Self::Linear { pct, px },
+                            ResolvedLength::Calc(c) => Self::Tape(c.as_slice().to_vec()),
                         }
-                        CalcOp::Token(_) => resolved.push(ResolvedCalcOp::Px(f32::NAN)),
-                        CalcOp::Fallback => {
-                            // Unbound token fallback is folded when resolving with TokenTable.
-                            resolved.push(ResolvedCalcOp::Max);
-                        }
-                        CalcOp::Add => resolved.push(ResolvedCalcOp::Add),
-                        CalcOp::Sub => resolved.push(ResolvedCalcOp::Sub),
-                        CalcOp::Mul(k) => resolved.push(ResolvedCalcOp::Mul(*k)),
-                        CalcOp::Div(k) => resolved.push(ResolvedCalcOp::Div(*k)),
-                        CalcOp::Min => resolved.push(ResolvedCalcOp::Min),
-                        CalcOp::Max => resolved.push(ResolvedCalcOp::Max),
-                        CalcOp::Clamp => resolved.push(ResolvedCalcOp::Clamp),
                     }
                 }
-                ResolvedLength::Calc(SmallCopyCow::from_vec(resolved))
+
+                let mut stack: Vec<StackItem> = Vec::with_capacity(8);
+                for op in ops.as_ref() {
+                    match op {
+                        CalcOp::Px(v) => stack.push(StackItem::Linear { pct: 0.0, px: *v }),
+                        CalcOp::Rem(v) => {
+                            stack.push(StackItem::Linear { pct: 0.0, px: *v * root_font_px })
+                        }
+                        CalcOp::Em(v) => {
+                            stack.push(StackItem::Linear { pct: 0.0, px: *v * font_px })
+                        }
+                        CalcOp::Lh(v) => {
+                            stack.push(StackItem::Linear { pct: 0.0, px: *v * lh_px })
+                        }
+                        CalcOp::Percent(p) => stack.push(StackItem::Linear { pct: *p, px: 0.0 }),
+                        CalcOp::Viewport(u, v) => stack.push(StackItem::Linear {
+                            pct: 0.0,
+                            px: resolve_viewport(*u, *v, vp_w, vp_h),
+                        }),
+                        CalcOp::Container(u, v) => stack.push(StackItem::Linear {
+                            pct: 0.0,
+                            px: resolve_container(*u, *v, cq_w, cq_h),
+                        }),
+                        CalcOp::Token(t) => match lookup_token(t.id) {
+                            Some(resolved) => stack.push(StackItem::from_resolved(resolved)),
+                            None => stack.push(StackItem::Unbound),
+                        },
+                        CalcOp::Fallback => {
+                            if stack.len() >= 2 {
+                                let fallback = stack.pop().unwrap();
+                                let primary = stack.pop().unwrap();
+                                match primary {
+                                    StackItem::Unbound => stack.push(fallback),
+                                    other => stack.push(other),
+                                }
+                            }
+                        }
+                        CalcOp::Add => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: rp, px: rx },
+                                    ) => stack.push(StackItem::Linear {
+                                        pct: lp + rp,
+                                        px: lx + rx,
+                                    }),
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::Add);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Sub => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: rp, px: rx },
+                                    ) => stack.push(StackItem::Linear {
+                                        pct: lp - rp,
+                                        px: lx - rx,
+                                    }),
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::Sub);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Mul(k) => {
+                            if let Some(top) = stack.pop() {
+                                match top {
+                                    StackItem::Linear { pct, px } => stack.push(StackItem::Linear {
+                                        pct: pct * *k,
+                                        px: px * *k,
+                                    }),
+                                    other => {
+                                        let mut t = other.into_tape();
+                                        t.push(ResolvedCalcOp::Mul(*k));
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Div(k) => {
+                            if let Some(top) = stack.pop() {
+                                if k.abs() > 1e-12 {
+                                    match top {
+                                        StackItem::Linear { pct, px } => {
+                                            stack.push(StackItem::Linear {
+                                                pct: pct / *k,
+                                                px: px / *k,
+                                            })
+                                        }
+                                        other => {
+                                            let mut t = other.into_tape();
+                                            t.push(ResolvedCalcOp::Div(*k));
+                                            stack.push(StackItem::Tape(t));
+                                        }
+                                    }
+                                } else {
+                                    stack.push(top);
+                                }
+                            }
+                        }
+                        CalcOp::Min => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: rp, px: rx },
+                                    ) if lp == 0.0 && rp == 0.0 => stack.push(StackItem::Linear {
+                                        pct: 0.0,
+                                        px: lx.min(rx),
+                                    }),
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::Min);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Max => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: rp, px: rx },
+                                    ) if lp == 0.0 && rp == 0.0 => stack.push(StackItem::Linear {
+                                        pct: 0.0,
+                                        px: lx.max(rx),
+                                    }),
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::Max);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Clamp => {
+                            if stack.len() >= 3 {
+                                let hi = stack.pop().unwrap();
+                                let val = stack.pop().unwrap();
+                                let lo = stack.pop().unwrap();
+                                match (lo, val, hi) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: vp, px: vx },
+                                        StackItem::Linear { pct: hp, px: hx },
+                                    ) if lp == 0.0 && vp == 0.0 && hp == 0.0 => {
+                                        stack.push(StackItem::Linear {
+                                            pct: 0.0,
+                                            px: vx.max(lx).min(hx),
+                                        })
+                                    }
+                                    (l, v, h) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(v.into_tape());
+                                        t.extend(h.into_tape());
+                                        t.push(ResolvedCalcOp::Clamp);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                match stack.pop() {
+                    Some(StackItem::Linear { pct, px }) => {
+                        if pct == 0.0 {
+                            ResolvedLength::Px(px)
+                        } else if px == 0.0 {
+                            ResolvedLength::Percent(pct)
+                        } else {
+                            ResolvedLength::Linear { pct, px }
+                        }
+                    }
+                    Some(StackItem::Tape(t)) => ResolvedLength::Calc(SmallCopyCow::from_vec(t)),
+                    Some(StackItem::Unbound) | None => ResolvedLength::ZERO,
+                }
             }
         }
     }

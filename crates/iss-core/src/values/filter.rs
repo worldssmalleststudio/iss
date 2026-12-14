@@ -3,8 +3,10 @@
 //! Preserves exact authored non-commutative order (e.g. `invert -> sepia -> hue-rotate -> blur`)
 //! and compiles consecutive color ops into ordered `ColorSequence` passes (up to 8 ops/pass).
 
+use std::sync::Arc;
+
 use crate::color::IssColor;
-use crate::storage::{SmallCopyCow, SmallCow, StaticStorage, Storage};
+use crate::storage::{OwnedStorage, SmallCopyCow, SmallCow, StaticStorage, Storage};
 use crate::values::{ColorExpr, LengthExpr};
 
 /// Authored CSS filter function inside `StyleSpecData<S>`.
@@ -28,6 +30,33 @@ pub enum FilterOpSpec<S: Storage> {
 }
 
 impl Copy for FilterOpSpec<StaticStorage> {}
+
+impl<S: Storage> FilterOpSpec<S> {
+    pub fn to_owned_spec(&self) -> FilterOpSpec<OwnedStorage> {
+        match self {
+            Self::Blur(l) => FilterOpSpec::Blur(l.to_owned_expr()),
+            Self::Brightness(v) => FilterOpSpec::Brightness(*v),
+            Self::Contrast(v) => FilterOpSpec::Contrast(*v),
+            Self::Grayscale(v) => FilterOpSpec::Grayscale(*v),
+            Self::HueRotateDeg(v) => FilterOpSpec::HueRotateDeg(*v),
+            Self::Invert(v) => FilterOpSpec::Invert(*v),
+            Self::Opacity(v) => FilterOpSpec::Opacity(*v),
+            Self::Saturate(v) => FilterOpSpec::Saturate(*v),
+            Self::Sepia(v) => FilterOpSpec::Sepia(*v),
+            Self::DropShadow {
+                offset_x,
+                offset_y,
+                blur_sigma,
+                color,
+            } => FilterOpSpec::DropShadow {
+                offset_x: offset_x.to_owned_expr(),
+                offset_y: offset_y.to_owned_expr(),
+                blur_sigma: blur_sigma.to_owned_expr(),
+                color: color.to_owned_expr(),
+            },
+        }
+    }
+}
 
 /// Composable Tailwind v4 utility filter slots (emitted in canonical TW v4 order).
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +90,39 @@ impl<S: Storage> FilterSlots<S> {
             drop_shadow: None,
         }
     }
+
+    pub fn to_owned_slots(&self) -> FilterSlots<OwnedStorage> {
+        FilterSlots {
+            blur: self.blur.as_ref().map(LengthExpr::to_owned_expr),
+            brightness: self.brightness,
+            contrast: self.contrast,
+            grayscale: self.grayscale,
+            hue_rotate_deg: self.hue_rotate_deg,
+            invert: self.invert,
+            opacity: self.opacity,
+            saturate: self.saturate,
+            sepia: self.sepia,
+            drop_shadow: self.drop_shadow,
+        }
+    }
+}
+
+impl FilterSlots<OwnedStorage> {
+    /// Right-biased per-slot overlay (`other` overrides `self` where `Some`).
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
+            blur: other.blur.clone().or_else(|| self.blur.clone()),
+            brightness: other.brightness.or(self.brightness),
+            contrast: other.contrast.or(self.contrast),
+            grayscale: other.grayscale.or(self.grayscale),
+            hue_rotate_deg: other.hue_rotate_deg.or(self.hue_rotate_deg),
+            invert: other.invert.or(self.invert),
+            opacity: other.opacity.or(self.opacity),
+            saturate: other.saturate.or(self.saturate),
+            sepia: other.sepia.or(self.sepia),
+            drop_shadow: other.drop_shadow.or(self.drop_shadow),
+        }
+    }
 }
 
 /// Authored explicit ordered filter chain (`Concrete` fast-path borrows `.rodata` with 0 allocs).
@@ -71,6 +133,19 @@ pub enum FilterChainSpec<S: Storage> {
 }
 
 impl Copy for FilterChainSpec<StaticStorage> {}
+
+impl<S: Storage> FilterChainSpec<S> {
+    pub fn to_owned_spec(&self) -> FilterChainSpec<OwnedStorage> {
+        match self {
+            Self::Concrete(ops) => FilterChainSpec::Concrete(Arc::from(ops.as_ref())),
+            Self::Expr(ops) => {
+                let owned: Vec<FilterOpSpec<OwnedStorage>> =
+                    ops.as_ref().iter().map(FilterOpSpec::to_owned_spec).collect();
+                FilterChainSpec::Expr(Arc::from(owned))
+            }
+        }
+    }
+}
 
 /// Authored filter declaration following the Reset-Barrier Monoid (RFC-00 R1, R8).
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +160,21 @@ pub enum FilterDecl<S: Storage> {
 }
 
 impl Copy for FilterDecl<StaticStorage> {}
+
+impl<S: Storage> FilterDecl<S> {
+    pub fn to_owned_decl(&self) -> FilterDecl<OwnedStorage> {
+        match self {
+            Self::Explicit(chain) => FilterDecl::Explicit(chain.to_owned_spec()),
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => FilterDecl::Slots {
+                slots: Arc::new(slots.to_owned_slots()),
+                resets_prior: *resets_prior,
+            },
+        }
+    }
+}
 
 /// Authored backdrop-filter declaration (shares `FilterDecl<S>`).
 pub type BackdropFilterDecl<S> = FilterDecl<S>;

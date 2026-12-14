@@ -1,7 +1,9 @@
 //! First-class CSS `clip-path` geometry ASTs (`ClipShapeSpec<S>`, `ClipShape`, `ResolvedClipGeometry`)
 //! and exact geometric pointer hit-testing (`contains_point`).
 
-use crate::storage::{SmallCopyCow, StaticStorage, Storage};
+use std::sync::Arc;
+
+use crate::storage::{OwnedStorage, SmallCopyCow, StaticStorage, Storage};
 use crate::values::{LengthExpr, ResolvedLength};
 use crate::ResolvedCorners;
 
@@ -50,6 +52,16 @@ pub enum ClipRadiusSpec<S: Storage> {
 
 impl Copy for ClipRadiusSpec<StaticStorage> {}
 
+impl<S: Storage> ClipRadiusSpec<S> {
+    pub fn to_owned_spec(&self) -> ClipRadiusSpec<OwnedStorage> {
+        match self {
+            Self::Length(l) => ClipRadiusSpec::Length(l.to_owned_expr()),
+            Self::ClosestSide => ClipRadiusSpec::ClosestSide,
+            Self::FarthestSide => ClipRadiusSpec::FarthestSide,
+        }
+    }
+}
+
 /// Resolved radius specification stored in [`ClipShape`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClipRadius {
@@ -94,6 +106,79 @@ pub enum ClipShapeSpec<S: Storage> {
 }
 
 impl Copy for ClipShapeSpec<StaticStorage> {}
+
+impl<S: Storage> ClipShapeSpec<S> {
+    pub fn to_owned_spec(&self) -> ClipShapeSpec<OwnedStorage> {
+        match self {
+            Self::None => ClipShapeSpec::None,
+            Self::Inset {
+                top,
+                right,
+                bottom,
+                left,
+                radius,
+                ref_box,
+            } => ClipShapeSpec::Inset {
+                top: top.to_owned_expr(),
+                right: right.to_owned_expr(),
+                bottom: bottom.to_owned_expr(),
+                left: left.to_owned_expr(),
+                radius: [
+                    radius[0].to_owned_expr(),
+                    radius[1].to_owned_expr(),
+                    radius[2].to_owned_expr(),
+                    radius[3].to_owned_expr(),
+                ],
+                ref_box: *ref_box,
+            },
+            Self::Circle {
+                radius,
+                center,
+                ref_box,
+            } => ClipShapeSpec::Circle {
+                radius: radius.to_owned_spec(),
+                center: (center.0.to_owned_expr(), center.1.to_owned_expr()),
+                ref_box: *ref_box,
+            },
+            Self::Ellipse {
+                rx,
+                ry,
+                center,
+                ref_box,
+            } => ClipShapeSpec::Ellipse {
+                rx: rx.to_owned_spec(),
+                ry: ry.to_owned_spec(),
+                center: (center.0.to_owned_expr(), center.1.to_owned_expr()),
+                ref_box: *ref_box,
+            },
+            Self::Polygon {
+                fill_rule,
+                points,
+                ref_box,
+            } => {
+                let owned: Vec<(LengthExpr<OwnedStorage>, LengthExpr<OwnedStorage>)> = points
+                    .as_ref()
+                    .iter()
+                    .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr()))
+                    .collect();
+                ClipShapeSpec::Polygon {
+                    fill_rule: *fill_rule,
+                    points: Arc::from(owned),
+                    ref_box: *ref_box,
+                }
+            }
+            Self::Path {
+                fill_rule,
+                verbs,
+                ref_box,
+            } => ClipShapeSpec::Path {
+                fill_rule: *fill_rule,
+                verbs: Arc::from(verbs.as_ref()),
+                ref_box: *ref_box,
+            },
+        }
+    }
+}
 
 /// Box-size-independent resolved `clip-path` stored in `ComputedEffects`.
 #[derive(Debug, Clone, PartialEq, Default)]

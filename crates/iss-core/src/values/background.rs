@@ -34,6 +34,24 @@ pub enum ImageSource<S: Storage> {
 
 impl Copy for ImageSource<StaticStorage> {}
 
+impl<S: Storage> ImageSource<S> {
+    pub fn to_owned_source(&self) -> ImageSource<OwnedStorage> {
+        match self {
+            Self::LocalFile { path, format } => ImageSource::LocalFile {
+                path: Arc::from(path.as_ref()),
+                format: *format,
+            },
+            Self::InlineBytes { bytes, format } => ImageSource::InlineBytes {
+                bytes: Arc::from(bytes.as_ref()),
+                format: *format,
+            },
+            Self::InlineSvg { data } => ImageSource::InlineSvg {
+                data: Arc::from(data.as_ref()),
+            },
+        }
+    }
+}
+
 /// Resolved image source carried in `ComputedStyle` and `PaintPlan`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResolvedImageSource {
@@ -58,6 +76,18 @@ pub enum RadialSizeSpec<S: Storage> {
 }
 
 impl Copy for RadialSizeSpec<StaticStorage> {}
+
+impl<S: Storage> RadialSizeSpec<S> {
+    pub fn to_owned_spec(&self) -> RadialSizeSpec<OwnedStorage> {
+        match self {
+            Self::Extent(e) => RadialSizeSpec::Extent(*e),
+            Self::ExplicitCircle(r) => RadialSizeSpec::ExplicitCircle(r.to_owned_expr()),
+            Self::ExplicitEllipse(rx, ry) => {
+                RadialSizeSpec::ExplicitEllipse(rx.to_owned_expr(), ry.to_owned_expr())
+            }
+        }
+    }
+}
 
 /// Resolved radial gradient size.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +116,32 @@ pub enum GradientKind<S: Storage> {
 
 impl Copy for GradientKind<StaticStorage> {}
 
+impl<S: Storage> GradientKind<S> {
+    pub fn to_owned_spec(&self) -> GradientKind<OwnedStorage> {
+        match self {
+            Self::Linear { direction } => GradientKind::Linear {
+                direction: *direction,
+            },
+            Self::Radial {
+                shape,
+                size,
+                center,
+            } => GradientKind::Radial {
+                shape: *shape,
+                size: size.to_owned_spec(),
+                center: (center.0.to_owned_expr(), center.1.to_owned_expr()),
+            },
+            Self::Conic {
+                from_angle_deg,
+                center,
+            } => GradientKind::Conic {
+                from_angle_deg: *from_angle_deg,
+                center: (center.0.to_owned_expr(), center.1.to_owned_expr()),
+            },
+        }
+    }
+}
+
 /// Authored gradient color stop (supports double-position stops and midpoint hints).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientStopSpec<S: Storage> {
@@ -96,6 +152,17 @@ pub struct GradientStopSpec<S: Storage> {
 }
 
 impl Copy for GradientStopSpec<StaticStorage> {}
+
+impl<S: Storage> GradientStopSpec<S> {
+    pub fn to_owned_spec(&self) -> GradientStopSpec<OwnedStorage> {
+        GradientStopSpec {
+            color: self.color.to_owned_expr(),
+            position: self.position.as_ref().map(LengthExpr::to_owned_expr),
+            position_end: self.position_end.as_ref().map(LengthExpr::to_owned_expr),
+            hint: self.hint.as_ref().map(LengthExpr::to_owned_expr),
+        }
+    }
+}
 
 /// Authored gradient AST (arbitrary N stops, repeating or non-repeating).
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +175,23 @@ pub struct GradientSpec<S: Storage> {
 
 impl Copy for GradientSpec<StaticStorage> {}
 
+impl<S: Storage> GradientSpec<S> {
+    pub fn to_owned_spec(&self) -> GradientSpec<OwnedStorage> {
+        let stops: Vec<GradientStopSpec<OwnedStorage>> = self
+            .stops
+            .as_ref()
+            .iter()
+            .map(GradientStopSpec::to_owned_spec)
+            .collect();
+        GradientSpec {
+            kind: self.kind.to_owned_spec(),
+            repeating: self.repeating,
+            interp: self.interp,
+            stops: Arc::from(stops),
+        }
+    }
+}
+
 /// Shared paintable image AST for both `background-image` and `mask-image`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaintImageSpec<S: Storage> {
@@ -116,6 +200,15 @@ pub enum PaintImageSpec<S: Storage> {
 }
 
 impl Copy for PaintImageSpec<StaticStorage> {}
+
+impl<S: Storage> PaintImageSpec<S> {
+    pub fn to_owned_spec(&self) -> PaintImageSpec<OwnedStorage> {
+        match self {
+            Self::Gradient(g) => PaintImageSpec::Gradient(g.to_owned_spec()),
+            Self::Image(i) => PaintImageSpec::Image(i.to_owned_source()),
+        }
+    }
+}
 
 /// Authored background layer inside `StyleSpecData<S>`.
 #[derive(Debug, Clone, PartialEq)]
@@ -132,14 +225,162 @@ pub struct BgLayerSpec<S: Storage> {
 
 impl Copy for BgLayerSpec<StaticStorage> {}
 
+impl<S: Storage> BgLayerSpec<S> {
+    pub fn to_owned_spec(&self) -> BgLayerSpec<OwnedStorage> {
+        BgLayerSpec {
+            source: self.source.to_owned_spec(),
+            size: self.size,
+            position: (self.position.0.to_owned_expr(), self.position.1.to_owned_expr()),
+            repeat: self.repeat,
+            origin: self.origin,
+            clip: self.clip,
+            attachment: self.attachment,
+            blend: self.blend,
+        }
+    }
+}
+
+/// Algebraic `via-*` / `via-none` slot state (closes dead `via_cleared` flag cleanly).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViaSlot<S: Storage> {
+    Unset,
+    Cleared,
+    Set(GradientStopSpec<S>),
+}
+
+impl Copy for ViaSlot<StaticStorage> {}
+
+impl<S: Storage> ViaSlot<S> {
+    pub fn to_owned_slot(&self) -> ViaSlot<OwnedStorage> {
+        match self {
+            Self::Unset => ViaSlot::Unset,
+            Self::Cleared => ViaSlot::Cleared,
+            Self::Set(stop) => ViaSlot::Set(stop.to_owned_spec()),
+        }
+    }
+}
+
+impl ViaSlot<OwnedStorage> {
+    #[inline]
+    pub fn overlay(&self, other: &Self) -> Self {
+        match other {
+            Self::Unset => self.clone(),
+            Self::Cleared => Self::Cleared,
+            Self::Set(s) => Self::Set(s.clone()),
+        }
+    }
+}
+
+/// Composable Tailwind v4 background gradient utility slots (`bg-linear-to-r`, `from-*`, `via-*`, `to-*`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BgGradientSlots<S: Storage> {
+    pub kind: Option<GradientKind<S>>,
+    pub interp: Option<GradientInterp>,
+    pub from: Option<GradientStopSpec<S>>,
+    pub via: ViaSlot<S>,
+    pub to: Option<GradientStopSpec<S>>,
+    pub size: Option<BgSize>,
+    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub repeat: Option<BgRepeat>,
+    pub origin: Option<BgOrigin>,
+    pub clip: Option<BgClip>,
+    pub attachment: Option<BgAttachment>,
+    pub blend: Option<BgBlendMode>,
+}
+
+impl Copy for BgGradientSlots<StaticStorage> {}
+
+impl<S: Storage> BgGradientSlots<S> {
+    pub const fn empty() -> Self {
+        Self {
+            kind: None,
+            interp: None,
+            from: None,
+            via: ViaSlot::Unset,
+            to: None,
+            size: None,
+            position: None,
+            repeat: None,
+            origin: None,
+            clip: None,
+            attachment: None,
+            blend: None,
+        }
+    }
+
+    pub fn to_owned_slots(&self) -> BgGradientSlots<OwnedStorage> {
+        BgGradientSlots {
+            kind: self.kind.as_ref().map(GradientKind::to_owned_spec),
+            interp: self.interp,
+            from: self.from.as_ref().map(GradientStopSpec::to_owned_spec),
+            via: self.via.to_owned_slot(),
+            to: self.to.as_ref().map(GradientStopSpec::to_owned_spec),
+            size: self.size,
+            position: self
+                .position
+                .as_ref()
+                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            repeat: self.repeat,
+            origin: self.origin,
+            clip: self.clip,
+            attachment: self.attachment,
+            blend: self.blend,
+        }
+    }
+}
+
+impl BgGradientSlots<OwnedStorage> {
+    /// Right-biased per-slot overlay preserving `via-none` (`ViaSlot::Cleared`).
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
+            kind: other.kind.clone().or_else(|| self.kind.clone()),
+            interp: other.interp.or(self.interp),
+            from: other.from.clone().or_else(|| self.from.clone()),
+            via: self.via.overlay(&other.via),
+            to: other.to.clone().or_else(|| self.to.clone()),
+            size: other.size.or(self.size),
+            position: other.position.clone().or_else(|| self.position.clone()),
+            repeat: other.repeat.or(self.repeat),
+            origin: other.origin.or(self.origin),
+            clip: other.clip.or(self.clip),
+            attachment: other.attachment.or(self.attachment),
+            blend: other.blend.or(self.blend),
+        }
+    }
+}
+
 /// Authored background-image declaration (Reset-Barrier Monoid).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BgImageDecl<S: Storage> {
     None,
     Explicit(S::Slice<BgLayerSpec<S>>),
+    Slots {
+        slots: S::Ref<BgGradientSlots<S>>,
+        resets_prior: bool,
+    },
 }
 
 impl Copy for BgImageDecl<StaticStorage> {}
+
+impl<S: Storage> BgImageDecl<S> {
+    pub fn to_owned_decl(&self) -> BgImageDecl<OwnedStorage> {
+        match self {
+            Self::None => BgImageDecl::None,
+            Self::Explicit(layers) => {
+                let owned: Vec<BgLayerSpec<OwnedStorage>> =
+                    layers.as_ref().iter().map(BgLayerSpec::to_owned_spec).collect();
+                BgImageDecl::Explicit(Arc::from(owned))
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => BgImageDecl::Slots {
+                slots: Arc::new(slots.to_owned_slots()),
+                resets_prior: *resets_prior,
+            },
+        }
+    }
+}
 
 /// Authored mask layer sharing [`PaintImageSpec`] with backgrounds.
 #[derive(Debug, Clone, PartialEq)]
@@ -156,14 +397,122 @@ pub struct MaskLayerSpec<S: Storage> {
 
 impl Copy for MaskLayerSpec<StaticStorage> {}
 
-/// Authored mask-image declaration.
+impl<S: Storage> MaskLayerSpec<S> {
+    pub fn to_owned_spec(&self) -> MaskLayerSpec<OwnedStorage> {
+        MaskLayerSpec {
+            source: self.source.to_owned_spec(),
+            mode: self.mode,
+            composite: self.composite,
+            size: self.size,
+            position: (self.position.0.to_owned_expr(), self.position.1.to_owned_expr()),
+            repeat: self.repeat,
+            origin: self.origin,
+            clip: self.clip,
+        }
+    }
+}
+
+/// Composable Tailwind v4 mask utility slots (`mask-linear-*`, `mask-t-from-*`, `mask-alpha`, etc.).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskGradientSlots<S: Storage> {
+    pub kind: Option<GradientKind<S>>,
+    pub from: Option<GradientStopSpec<S>>,
+    pub to: Option<GradientStopSpec<S>>,
+    pub mode: Option<MaskMode>,
+    pub composite: Option<MaskComposite>,
+    pub size: Option<BgSize>,
+    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub repeat: Option<MaskRepeat>,
+    pub origin: Option<MaskOrigin>,
+    pub clip: Option<MaskClip>,
+}
+
+impl Copy for MaskGradientSlots<StaticStorage> {}
+
+impl<S: Storage> MaskGradientSlots<S> {
+    pub const fn empty() -> Self {
+        Self {
+            kind: None,
+            from: None,
+            to: None,
+            mode: None,
+            composite: None,
+            size: None,
+            position: None,
+            repeat: None,
+            origin: None,
+            clip: None,
+        }
+    }
+
+    pub fn to_owned_slots(&self) -> MaskGradientSlots<OwnedStorage> {
+        MaskGradientSlots {
+            kind: self.kind.as_ref().map(GradientKind::to_owned_spec),
+            from: self.from.as_ref().map(GradientStopSpec::to_owned_spec),
+            to: self.to.as_ref().map(GradientStopSpec::to_owned_spec),
+            mode: self.mode,
+            composite: self.composite,
+            size: self.size,
+            position: self
+                .position
+                .as_ref()
+                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            repeat: self.repeat,
+            origin: self.origin,
+            clip: self.clip,
+        }
+    }
+}
+
+impl MaskGradientSlots<OwnedStorage> {
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
+            kind: other.kind.clone().or_else(|| self.kind.clone()),
+            from: other.from.clone().or_else(|| self.from.clone()),
+            to: other.to.clone().or_else(|| self.to.clone()),
+            mode: other.mode.or(self.mode),
+            composite: other.composite.or(self.composite),
+            size: other.size.or(self.size),
+            position: other.position.clone().or_else(|| self.position.clone()),
+            repeat: other.repeat.or(self.repeat),
+            origin: other.origin.or(self.origin),
+            clip: other.clip.or(self.clip),
+        }
+    }
+}
+
+/// Authored mask-image declaration (Reset-Barrier Monoid).
 #[derive(Debug, Clone, PartialEq)]
 pub enum MaskImageDecl<S: Storage> {
     None,
     Explicit(S::Slice<MaskLayerSpec<S>>),
+    Slots {
+        slots: S::Ref<MaskGradientSlots<S>>,
+        resets_prior: bool,
+    },
 }
 
 impl Copy for MaskImageDecl<StaticStorage> {}
+
+impl<S: Storage> MaskImageDecl<S> {
+    pub fn to_owned_decl(&self) -> MaskImageDecl<OwnedStorage> {
+        match self {
+            Self::None => MaskImageDecl::None,
+            Self::Explicit(layers) => {
+                let owned: Vec<MaskLayerSpec<OwnedStorage>> =
+                    layers.as_ref().iter().map(MaskLayerSpec::to_owned_spec).collect();
+                MaskImageDecl::Explicit(Arc::from(owned))
+            }
+            Self::Slots {
+                slots,
+                resets_prior,
+            } => MaskImageDecl::Slots {
+                slots: Arc::new(slots.to_owned_slots()),
+                resets_prior: *resets_prior,
+            },
+        }
+    }
+}
 
 // --- Resolved forms in ComputedStyle & PaintPlan ---
 
@@ -1057,19 +1406,19 @@ pub fn parse_css_paint_image_list(raw: &str) -> Option<Vec<PaintImageSpec<OwnedS
     Some(out)
 }
 
-/// Converts an authored [`ImageSource<OwnedStorage>`] into a [`ResolvedImageSource`].
-pub fn resolve_image_source(src: &ImageSource<OwnedStorage>) -> ResolvedImageSource {
+/// Converts an authored [`ImageSource<S>`] into a [`ResolvedImageSource`].
+pub fn resolve_image_source<S: Storage>(src: &ImageSource<S>) -> ResolvedImageSource {
     match src {
         ImageSource::LocalFile { path, format } => ResolvedImageSource::LocalFile {
-            path: CowStr::Shared(Arc::clone(path)),
+            path: S::to_cow_str(path),
             format: *format,
         },
         ImageSource::InlineBytes { bytes, format } => ResolvedImageSource::InlineBytes {
-            bytes: Arc::clone(bytes),
+            bytes: Arc::from(bytes.as_ref()),
             format: *format,
         },
         ImageSource::InlineSvg { data } => ResolvedImageSource::InlineSvg {
-            data: CowStr::Shared(Arc::clone(data)),
+            data: S::to_cow_str(data),
         },
     }
 }

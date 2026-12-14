@@ -141,6 +141,7 @@ impl PropertyOrder {
     pub const FILTER: Self = Self(320);
     pub const DROP_SHADOW: Self = Self(321);
     pub const BACKDROP_FILTER: Self = Self(325);
+    pub const CLIP_PATH: Self = Self(327);
 
     // 22. Typography
     pub const FONT_SIZE: Self = Self(340);

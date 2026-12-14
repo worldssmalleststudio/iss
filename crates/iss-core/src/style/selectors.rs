@@ -25,7 +25,7 @@ pub const fn px_from_le_bytes(bytes: [u8; 4]) -> f32 {
 }
 
 /// W3C Selectors Level 4 `An+B` microsyntax value (`a * n + b`, `n >= 0`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnPlusB {
     pub a: i16,
     pub b: i16,
@@ -136,7 +136,7 @@ impl AnPlusB {
 }
 
 /// Compact 32-bit bitmask of live or simulated interactive/form/structural states on a node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(transparent)]
 pub struct NodeStateFlags(pub u32);
 
@@ -220,7 +220,7 @@ impl NodeStateFlags {
 
 /// Named pseudo-class state used by standalone form states, `group-*`, `peer-*`, structural,
 /// `has-*`, `not-*`, and `in-*`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum SimpleState {
     Hover = 1,
@@ -417,7 +417,7 @@ impl SimpleState {
 }
 
 /// W3C CSS Pseudo-Elements Level 4 targets supported by Tailwind CSS v4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum PseudoElement {
     Before = 1,
@@ -463,7 +463,7 @@ impl PseudoElement {
 }
 
 /// Tailwind CSS v4 directionality and media/feature query variants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum MediaPref {
     Rtl = 1,
@@ -537,7 +537,7 @@ impl MediaPref {
 }
 
 /// Attribute namespace for `aria-*` and `data-*` selector predicates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum AttrKind {
     Aria = 1,
@@ -555,7 +555,7 @@ impl AttrKind {
 }
 
 /// Relational scope of an `aria-*` / `data-*` attribute predicate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum AttrTarget {
     SelfNode = 1,

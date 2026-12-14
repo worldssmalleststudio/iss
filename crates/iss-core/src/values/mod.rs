@@ -7,15 +7,16 @@ pub mod background;
 pub mod clip;
 pub mod filter;
 pub mod length;
+pub mod schema_types;
 pub mod transform;
 
 pub use background::{
     decode_base64_bytes, parse_css_paint_image_list, resolve_cold_bg_gradient_to_concrete,
-    resolve_gradient_to_concrete, resolve_image_source, BackgroundStack, BgImageDecl, BgLayerSpec,
-    ComputedBgLayer, ComputedMaskLayer, ConcreteGradient, GradientKind, GradientSpec,
-    GradientStopSpec, ImageFormat, ImageSource, LinearDirection, MaskImageDecl, MaskLayerSpec,
-    MaskStack, PaintImage, PaintImageSpec, RadialSizeSpec, ResolvedGradientKind,
-    ResolvedGradientStop, ResolvedImageSource,
+    resolve_gradient_to_concrete, resolve_image_source, BackgroundStack, BgGradientSlots,
+    BgImageDecl, BgLayerSpec, ComputedBgLayer, ComputedMaskLayer, ConcreteGradient, GradientKind,
+    GradientSpec, GradientStopSpec, ImageFormat, ImageSource, LinearDirection, MaskGradientSlots,
+    MaskImageDecl, MaskLayerSpec, MaskStack, PaintImage, PaintImageSpec, RadialSizeSpec,
+    ResolvedGradientKind, ResolvedGradientStop, ResolvedImageSource, ViaSlot,
 };
 pub use clip::{
     flatten_path_to_subpaths, parse_css_clip_path, parse_svg_path_verbs, rounded_rect_sdf_local,
@@ -29,13 +30,23 @@ pub use filter::{
 pub use length::{
     CalcOp, ContainerUnit, LengthExpr, ResolvedCalcOp, ResolvedLength, ViewportUnit,
 };
+pub use schema_types::{
+    AnimationSpec, BoxShadowDecl, BoxShadowItemSpec, BoxShadowList, BoxShadowSlots, ClipPathSpec,
+    ColorOrAuto, ContainerNameSpec, ContentSpec, CursorSpec, EasingSpec, FontFamilyEntrySpec,
+    FontFamilyStackSpec, FontFeatureListSpec, GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec,
+    LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, OffsetExpr, ResolvedAnimationSpec,
+    ResolvedBoxShadow, ResolvedContent, ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack,
+    ResolvedGridTrackBound, ResolvedListStyleType, ResolvedOffset, ResolvedOutline, ResolvedRing,
+    ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, RingDecl, ScrollbarColorsSpec,
+    SizeExpr, SvgPaintSpec, TransitionTargetSpec,
+};
 pub use transform::{
     CompositorHint, TransformDecl, TransformList, TransformOp, TransformOpSpec, TransformSlots,
 };
 
 use crate::color::IssColor;
-use crate::storage::{CowStr, SmallCopyCow, SmallCow, StaticStorage, Storage};
-use crate::token::TokenRef;
+use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage, Storage};
+use crate::token::{TokenId, TokenRef};
 use crate::{
     Cursor, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, Hyphens,
     IssDirection, OverflowWrap, PointerEvents, TextAlign, TextTransform, Visibility, WhiteSpace,
@@ -64,17 +75,52 @@ pub enum ColorExpr<S: Storage> {
 impl Copy for ColorExpr<StaticStorage> {}
 
 impl<S: Storage> ColorExpr<S> {
+    pub fn to_owned_expr(&self) -> ColorExpr<OwnedStorage> {
+        match self {
+            Self::Solid(c) => ColorExpr::Solid(*c),
+            Self::CurrentColor { alpha } => ColorExpr::CurrentColor { alpha: *alpha },
+            Self::Inherit => ColorExpr::Inherit,
+            Self::Token {
+                token,
+                alpha,
+                fallback,
+            } => ColorExpr::Token {
+                token: token.to_owned_ref(),
+                alpha: *alpha,
+                fallback: *fallback,
+            },
+        }
+    }
+
     /// Resolves a static concrete color when no token table is needed.
     #[inline]
     pub fn resolve_concrete(&self, current_color: IssColor) -> Option<IssColor> {
+        self.resolve_with_tokens(current_color, current_color, |_| None)
+    }
+
+    /// Resolves a color expression against `current_color`, `inherited_color`, and a token lookup.
+    #[inline]
+    pub fn resolve_with_tokens<F>(
+        &self,
+        current_color: IssColor,
+        inherited_color: IssColor,
+        lookup_token: F,
+    ) -> Option<IssColor>
+    where
+        F: Fn(TokenId) -> Option<IssColor>,
+    {
         match self {
             Self::Solid(c) => Some(*c),
             Self::CurrentColor { alpha } => Some(match alpha {
                 Some(AlphaMod::Fixed(a)) => current_color.with_opacity(*a),
                 None => current_color,
             }),
-            Self::Inherit => Some(current_color),
-            Self::Token { fallback, alpha, .. } => fallback.map(|c| match alpha {
+            Self::Inherit => Some(inherited_color),
+            Self::Token {
+                token,
+                alpha,
+                fallback,
+            } => lookup_token(token.id).or(*fallback).map(|c| match alpha {
                 Some(AlphaMod::Fixed(a)) => c.with_opacity(*a),
                 None => c,
             }),

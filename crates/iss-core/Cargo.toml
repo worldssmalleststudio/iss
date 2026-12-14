@@ -12,4 +12,8 @@ description = "Zero-dependency Tailwind CSS v4 utility parser, color palette, an
 keywords = ["iced", "tailwind", "css", "styling", "gui"]
 categories = ["gui", "rendering"]
 
+[features]
+default = []
+macro-emit = []
+
 [dependencies]

@@ -13,8 +13,11 @@
 pub mod builder;
 pub mod color;
 pub mod css;
+#[cfg(feature = "macro-emit")]
+pub mod emit_const;
 pub mod palette;
 pub mod parser;
+pub mod schema;
 pub mod storage;
 pub mod style;
 pub mod theme;
