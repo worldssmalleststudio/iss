@@ -165,7 +165,7 @@ impl<T: EmitConst> EmitConst for Arc<[T]> {
             }
             item.emit_const(out, root);
         }
-        out.push(']');
+        out.push_str("] as &[_]");
     }
 }
 

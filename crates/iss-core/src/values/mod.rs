@@ -49,8 +49,8 @@ use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage
 use crate::token::{TokenId, TokenRef};
 use crate::{
     Cursor, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, Hyphens,
-    IssDirection, OverflowWrap, PointerEvents, TextAlign, TextTransform, Visibility, WhiteSpace,
-    WordBreak,
+    IssDirection, ListStylePosition, OverflowWrap, PointerEvents, TextAlign, TextTransform,
+    TextWrap, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Alpha modifier attached to an authored color expression (`/80`, `/[0.37]`).
@@ -251,12 +251,16 @@ pub struct TextEnv {
     pub font_smoothing: Option<FontSmoothing>,
     pub text_align: TextAlign,
     pub text_transform: TextTransform,
+    pub text_wrap: TextWrap,
     pub white_space: WhiteSpace,
     pub word_break: WordBreak,
     pub overflow_wrap: OverflowWrap,
     pub hyphens: Hyphens,
     pub text_indent_px: f32,
     pub tab_size: u8,
+    pub list_style_type: ResolvedListStyleType,
+    pub list_style_position: ListStylePosition,
+    pub list_style_image: Option<ResolvedImageSource>,
     pub direction: IssDirection,
 }
 
@@ -277,12 +281,16 @@ impl TextEnv {
         font_smoothing: None,
         text_align: TextAlign::Start,
         text_transform: TextTransform::None,
+        text_wrap: TextWrap::Wrap,
         white_space: WhiteSpace::Normal,
         word_break: WordBreak::Normal,
         overflow_wrap: OverflowWrap::Normal,
         hyphens: Hyphens::None,
         text_indent_px: 0.0,
         tab_size: 4,
+        list_style_type: ResolvedListStyleType::None,
+        list_style_position: ListStylePosition::Outside,
+        list_style_image: None,
         direction: IssDirection::Ltr,
     };
 }

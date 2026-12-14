@@ -1,0 +1,1621 @@
+//! Ladybird-inspired 3-phase [`StyleSpec::compute`] engine (Gate (b): exhaustive match on
+//! every [`PropValue<S>`] variant with zero wildcards).
+//!
+//! - **Phase 0 (Token Cascade):** resolves matching `TokenRule<S>` entries (including conditional
+//!   breakpoints and `Alias` chains with cycle detection) into structurally shared `Arc<TokenTable>`.
+//! - **Phase 1 (Inherited Font, Direction & Color):** fast-skips in O(1) when no inherited text
+//!   properties are present; otherwise resolves `direction`, `font-size`, `line-height`, `color`.
+//! - **Phase 2 (All Remaining Longhands):** resolves active rules in active direction, folding
+//!   `rem`/`em`/`lh`/viewport/container units, `TokenTable` lookups, flat RPN `calc()`, and
+//!   all 6 Reset-Barrier slot families into flat, structurally shared [`ComputedStyle`].
+
+#![deny(clippy::wildcard_enum_match_arm, unreachable_patterns)]
+
+use std::sync::Arc;
+
+use crate::color::IssColor;
+use crate::schema::{PropBitSet, PropId, PropValue};
+use crate::storage::{SmallCopyCow, SmallCow, Storage};
+use crate::style::computed::{
+    ComputedAnimation, ComputedEffects, ComputedInteraction, ComputedLayout, ComputedStyle,
+    ComputedSurface, ComputedText, ComputedTextReset, EvalEnv, InheritedEnv,
+};
+use crate::style::spec::{MediaFlags, Predicate, Rule, StyleSpec, StyleSpecData, TokenRule};
+use crate::style::{
+    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, GradientInterp, IssDirection,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, OutlineStyle, ShadowPreset,
+};
+use crate::token::{TokenExpr, TokenId, TokenTable, TokenValue};
+use crate::values::{
+    resolve_image_source, BackgroundStack, BgImageDecl, BoxShadowDecl, BoxShadowList, ClipRadius,
+    ClipRadiusSpec, ClipShape, ClipShapeSpec, ColorExpr, ColorOrAuto, ComputedBgLayer,
+    ComputedMaskLayer, ConcreteGradient, DropShadowOp, FilterChain, FilterChainSpec, FilterDecl,
+    FilterOp, FilterOpSpec, FontFamilyEntry, GradientKind, GradientSpec, GradientStopSpec,
+    GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, LengthExpr, LetterSpacingExpr,
+    LineHeightExpr, LinearDirection, MaskImageDecl, MaskStack, OffsetExpr, PaintImage,
+    PaintImageSpec, ResolvedBoxShadow, ResolvedGradientKind, ResolvedGradientStop,
+    ResolvedGridTemplate, ResolvedGridTrack, ResolvedGridTrackBound, ResolvedLength,
+    ResolvedLineHeight, ResolvedOffset, ResolvedOutline, ResolvedRing, ResolvedScrollbarColors,
+    ResolvedSize, RingDecl, ScrollbarColorsSpec, SizeExpr, TransformDecl, TransformList,
+    TransformOp, TransformOpSpec, ViaSlot,
+};
+use crate::DEFAULT_RING_COLOR;
+
+impl<S: Storage> Predicate<S> {
+    /// Returns `true` when this predicate matches the live evaluation environment `env`.
+    #[inline]
+    pub fn matches(&self, env: &EvalEnv) -> bool {
+        if self.vp_min_q != 0 {
+            let min_px = f32::from(self.vp_min_q) * 0.5;
+            if env.viewport_w_px < min_px {
+                return false;
+            }
+        }
+        if self.vp_max_q != 0 {
+            let max_px = f32::from(u16::MAX.saturating_sub(self.vp_max_q)) * 0.5;
+            if env.viewport_w_px >= max_px {
+                return false;
+            }
+        }
+        if self.cq_min_q != 0 {
+            let min_px = f32::from(self.cq_min_q) * 0.5;
+            if env.container_w_px < min_px {
+                return false;
+            }
+        }
+        if self.cq_max_q != 0 {
+            let max_px = f32::from(u16::MAX.saturating_sub(self.cq_max_q)) * 0.5;
+            if env.container_w_px >= max_px {
+                return false;
+            }
+        }
+        if self.media_flags != MediaFlags::NONE {
+            if (self.media_flags & MediaFlags::DARK) != 0 && !env.dark {
+                return false;
+            }
+            if (self.media_flags & MediaFlags::MOTION_REDUCE) != 0 && !env.reduced_motion {
+                return false;
+            }
+            if (self.media_flags & MediaFlags::MOTION_SAFE) != 0 && env.reduced_motion {
+                return false;
+            }
+            if (self.media_flags & MediaFlags::CONTRAST_MORE) != 0 && !env.contrast_more {
+                return false;
+            }
+            if (self.media_flags & MediaFlags::CONTRAST_LESS) != 0 && !env.contrast_less {
+                return false;
+            }
+            if (self.media_flags & MediaFlags::FORCED_COLORS) != 0 && !env.forced_colors {
+                return false;
+            }
+        }
+        if !self.state_mask.is_empty() && !env.states.contains(self.state_mask) {
+            return false;
+        }
+        true
+    }
+}
+
+struct ResolveCtx<'a> {
+    env: &'a EvalEnv,
+    tokens: &'a TokenTable,
+    font_size_px: f32,
+    line_height_px: f32,
+    current_color: IssColor,
+    inherited_color: IssColor,
+}
+
+impl<'a> ResolveCtx<'a> {
+    #[inline]
+    fn length<S: Storage>(&self, expr: &LengthExpr<S>) -> ResolvedLength {
+        expr.resolve_with_tokens(
+            self.env.root_font_size_px,
+            self.font_size_px,
+            self.line_height_px,
+            self.env.viewport_w_px,
+            self.env.viewport_h_px,
+            self.env.container_w_px,
+            self.env.container_h_px,
+            |id| self.tokens.get_length(id),
+        )
+    }
+
+    #[inline]
+    fn length_px<S: Storage>(&self, expr: &LengthExpr<S>) -> f32 {
+        self.length(expr).resolve_px(0.0)
+    }
+
+    #[inline]
+    fn color<S: Storage>(&self, expr: &ColorExpr<S>) -> Option<IssColor> {
+        expr.resolve_with_tokens(self.current_color, self.inherited_color, |id| {
+            self.tokens.get_color(id)
+        })
+    }
+
+    #[inline]
+    fn size<S: Storage>(&self, expr: &SizeExpr<S>) -> ResolvedSize {
+        match expr {
+            SizeExpr::Auto => ResolvedSize::Auto,
+            SizeExpr::None => ResolvedSize::None,
+            SizeExpr::Length(l) => ResolvedSize::Length(self.length(l)),
+            SizeExpr::MinContent => ResolvedSize::MinContent,
+            SizeExpr::MaxContent => ResolvedSize::MaxContent,
+            SizeExpr::FitContent => ResolvedSize::FitContent,
+            SizeExpr::Ch(v) => ResolvedSize::Ch(*v),
+        }
+    }
+
+    #[inline]
+    fn offset<S: Storage>(&self, expr: &OffsetExpr<S>) -> ResolvedOffset {
+        match expr {
+            OffsetExpr::Auto => ResolvedOffset::Auto,
+            OffsetExpr::Length(l) => ResolvedOffset::Length(self.length(l)),
+        }
+    }
+
+    fn grid_track_bound<S: Storage>(&self, b: &GridTrackBoundSpec<S>) -> ResolvedGridTrackBound {
+        match b {
+            GridTrackBoundSpec::Auto => ResolvedGridTrackBound::Auto,
+            GridTrackBoundSpec::MinContent => ResolvedGridTrackBound::MinContent,
+            GridTrackBoundSpec::MaxContent => ResolvedGridTrackBound::MaxContent,
+            GridTrackBoundSpec::Fr(v) => ResolvedGridTrackBound::Fr(*v),
+            GridTrackBoundSpec::Length(l) => ResolvedGridTrackBound::Length(self.length(l)),
+        }
+    }
+
+    fn grid_track<S: Storage>(&self, t: &GridTrackSpec<S>) -> ResolvedGridTrack {
+        match t {
+            GridTrackSpec::Auto => ResolvedGridTrack::Auto,
+            GridTrackSpec::MinContent => ResolvedGridTrack::MinContent,
+            GridTrackSpec::MaxContent => ResolvedGridTrack::MaxContent,
+            GridTrackSpec::Fr(v) => ResolvedGridTrack::Fr(*v),
+            GridTrackSpec::Length(l) => ResolvedGridTrack::Length(self.length(l)),
+            GridTrackSpec::MinMax { min, max } => ResolvedGridTrack::MinMax {
+                min: self.grid_track_bound(min),
+                max: self.grid_track_bound(max),
+            },
+        }
+    }
+
+    fn grid_template<S: Storage>(&self, tpl: &GridTemplateSpec<S>) -> ResolvedGridTemplate {
+        match tpl {
+            GridTemplateSpec::None => ResolvedGridTemplate::None,
+            GridTemplateSpec::Subgrid => ResolvedGridTemplate::Subgrid,
+            GridTemplateSpec::RepeatEqual(n) => ResolvedGridTemplate::RepeatEqual(*n),
+            GridTemplateSpec::Tracks(ts) => {
+                let resolved: Vec<ResolvedGridTrack> =
+                    ts.as_ref().iter().map(|t| self.grid_track(t)).collect();
+                ResolvedGridTemplate::Tracks(SmallCow::from_vec(resolved))
+            }
+        }
+    }
+
+    fn filter_decl<S: Storage>(&self, decl: &FilterDecl<S>) -> FilterChain {
+        match decl {
+            FilterDecl::Explicit(FilterChainSpec::Concrete(ops)) => S::to_small_copy_cow(ops),
+            FilterDecl::Explicit(FilterChainSpec::Expr(ops)) => {
+                let resolved: Vec<FilterOp> = ops
+                    .as_ref()
+                    .iter()
+                    .map(|op| match op {
+                        FilterOpSpec::Blur(l) => FilterOp::Blur(self.length_px(l).max(0.0)),
+                        FilterOpSpec::Brightness(v) => FilterOp::Brightness(*v),
+                        FilterOpSpec::Contrast(v) => FilterOp::Contrast(*v),
+                        FilterOpSpec::Grayscale(v) => FilterOp::Grayscale(*v),
+                        FilterOpSpec::HueRotateDeg(v) => FilterOp::HueRotateDeg(*v),
+                        FilterOpSpec::Invert(v) => FilterOp::Invert(*v),
+                        FilterOpSpec::Opacity(v) => FilterOp::Opacity(*v),
+                        FilterOpSpec::Saturate(v) => FilterOp::Saturate(*v),
+                        FilterOpSpec::Sepia(v) => FilterOp::Sepia(*v),
+                        FilterOpSpec::DropShadow {
+                            offset_x,
+                            offset_y,
+                            blur_sigma,
+                            color,
+                        } => FilterOp::DropShadow(DropShadowOp {
+                            offset_x: self.length_px(offset_x),
+                            offset_y: self.length_px(offset_y),
+                            blur_sigma: self.length_px(blur_sigma).max(0.0),
+                            color: self.color(color).unwrap_or(self.current_color),
+                        }),
+                    })
+                    .collect();
+                SmallCopyCow::from_vec(resolved)
+            }
+            FilterDecl::Slots { slots, .. } => {
+                // Canonical Tailwind CSS v4 filter utility evaluation order.
+                let mut ops = Vec::with_capacity(4);
+                if let Some(ref b) = slots.blur {
+                    ops.push(FilterOp::Blur(self.length_px(b).max(0.0)));
+                }
+                if let Some(v) = slots.brightness {
+                    ops.push(FilterOp::Brightness(v));
+                }
+                if let Some(v) = slots.contrast {
+                    ops.push(FilterOp::Contrast(v));
+                }
+                if let Some(v) = slots.grayscale {
+                    ops.push(FilterOp::Grayscale(v));
+                }
+                if let Some(v) = slots.hue_rotate_deg {
+                    ops.push(FilterOp::HueRotateDeg(v));
+                }
+                if let Some(v) = slots.invert {
+                    ops.push(FilterOp::Invert(v));
+                }
+                if let Some(v) = slots.opacity {
+                    ops.push(FilterOp::Opacity(v));
+                }
+                if let Some(v) = slots.saturate {
+                    ops.push(FilterOp::Saturate(v));
+                }
+                if let Some(v) = slots.sepia {
+                    ops.push(FilterOp::Sepia(v));
+                }
+                if let Some(ds) = slots.drop_shadow {
+                    ops.push(FilterOp::DropShadow(ds));
+                }
+                SmallCopyCow::from_vec(ops)
+            }
+        }
+    }
+
+    fn transform_decl<S: Storage>(&self, decl: &TransformDecl<S>) -> TransformList {
+        match decl {
+            TransformDecl::None => TransformList::EMPTY,
+            TransformDecl::Explicit(ops) => {
+                let resolved: Vec<TransformOp> = ops
+                    .as_ref()
+                    .iter()
+                    .map(|op| match op {
+                        TransformOpSpec::Translate3d(x, y, z) => TransformOp::Translate3d(
+                            self.length_px(x),
+                            self.length_px(y),
+                            self.length_px(z),
+                        ),
+                        TransformOpSpec::Scale3d(x, y, z) => TransformOp::Scale3d(*x, *y, *z),
+                        TransformOpSpec::Rotate3d(x, y, z, deg) => {
+                            TransformOp::Rotate3d(*x, *y, *z, *deg)
+                        }
+                        TransformOpSpec::Skew(x, y) => TransformOp::Skew(*x, *y),
+                        TransformOpSpec::Perspective(l) => {
+                            TransformOp::Perspective(self.length_px(l))
+                        }
+                        TransformOpSpec::Matrix3d(m) => TransformOp::Matrix3d(*m),
+                    })
+                    .collect();
+                SmallCopyCow::from_vec(resolved)
+            }
+            TransformDecl::Slots { slots, .. } => {
+                let mut ops = Vec::with_capacity(4);
+                if slots.translate_x.is_some()
+                    || slots.translate_y.is_some()
+                    || slots.translate_z.is_some()
+                {
+                    let tx = slots
+                        .translate_x
+                        .as_ref()
+                        .map_or(0.0, |l| self.length_px(l));
+                    let ty = slots
+                        .translate_y
+                        .as_ref()
+                        .map_or(0.0, |l| self.length_px(l));
+                    let tz = slots
+                        .translate_z
+                        .as_ref()
+                        .map_or(0.0, |l| self.length_px(l));
+                    ops.push(TransformOp::Translate3d(tx, ty, tz));
+                }
+                if let Some(rx) = slots.rotate_x_deg {
+                    ops.push(TransformOp::Rotate3d(1.0, 0.0, 0.0, rx));
+                }
+                if let Some(ry) = slots.rotate_y_deg {
+                    ops.push(TransformOp::Rotate3d(0.0, 1.0, 0.0, ry));
+                }
+                if let Some(rz) = slots.rotate_z_deg {
+                    ops.push(TransformOp::Rotate3d(0.0, 0.0, 1.0, rz));
+                }
+                if slots.skew_x_deg.is_some() || slots.skew_y_deg.is_some() {
+                    ops.push(TransformOp::Skew(
+                        slots.skew_x_deg.unwrap_or(0.0),
+                        slots.skew_y_deg.unwrap_or(0.0),
+                    ));
+                }
+                if slots.scale_x.is_some() || slots.scale_y.is_some() || slots.scale_z.is_some() {
+                    ops.push(TransformOp::Scale3d(
+                        slots.scale_x.unwrap_or(1.0),
+                        slots.scale_y.unwrap_or(1.0),
+                        slots.scale_z.unwrap_or(1.0),
+                    ));
+                }
+                SmallCopyCow::from_vec(ops)
+            }
+        }
+    }
+
+    fn box_shadow_decl<S: Storage>(&self, decl: &BoxShadowDecl<S>) -> BoxShadowList {
+        match decl {
+            BoxShadowDecl::None => BoxShadowList::EMPTY,
+            BoxShadowDecl::Explicit(items) => {
+                let resolved: Vec<ResolvedBoxShadow> = items
+                    .as_ref()
+                    .iter()
+                    .map(|item| ResolvedBoxShadow {
+                        inset: item.inset,
+                        offset_x: self.length_px(&item.offset_x),
+                        offset_y: self.length_px(&item.offset_y),
+                        blur: self.length_px(&item.blur).max(0.0),
+                        spread: self.length_px(&item.spread),
+                        color: self.color(&item.color).unwrap_or(self.current_color),
+                    })
+                    .collect();
+                SmallCopyCow::from_vec(resolved)
+            }
+            BoxShadowDecl::Slots { slots, .. } => {
+                let mut out = Vec::new();
+                if let Some(preset) = slots.outer_preset {
+                    if !matches!(preset, ShadowPreset::None | ShadowPreset::Custom) {
+                        let base_color = slots
+                            .outer_color
+                            .as_ref()
+                            .and_then(|c| self.color(c));
+                        for &(ox, oy, blur, spread, default_alpha) in preset.layers() {
+                            let color = match base_color {
+                                Some(c) => match slots.outer_alpha {
+                                    Some(a) => c.with_opacity(a),
+                                    None => c,
+                                },
+                                None => IssColor::BLACK
+                                    .with_opacity(slots.outer_alpha.unwrap_or(default_alpha)),
+                            };
+                            out.push(ResolvedBoxShadow {
+                                inset: false,
+                                offset_x: ox,
+                                offset_y: oy,
+                                blur,
+                                spread,
+                                color,
+                            });
+                        }
+                    }
+                }
+                if let Some(preset) = slots.inset_preset {
+                    if !matches!(preset, ShadowPreset::None | ShadowPreset::Custom) {
+                        let base_color = slots
+                            .inset_color
+                            .as_ref()
+                            .and_then(|c| self.color(c));
+                        for &(ox, oy, blur, spread, default_alpha) in preset.layers() {
+                            let color = match base_color {
+                                Some(c) => match slots.inset_alpha {
+                                    Some(a) => c.with_opacity(a),
+                                    None => c,
+                                },
+                                None => IssColor::BLACK
+                                    .with_opacity(slots.inset_alpha.unwrap_or(default_alpha)),
+                            };
+                            out.push(ResolvedBoxShadow {
+                                inset: true,
+                                offset_x: ox,
+                                offset_y: oy,
+                                blur,
+                                spread,
+                                color,
+                            });
+                        }
+                    }
+                }
+                SmallCopyCow::from_vec(out)
+            }
+        }
+    }
+
+    fn gradient_spec<S: Storage>(&self, spec: &GradientSpec<S>) -> ConcreteGradient {
+        let kind = match &spec.kind {
+            GradientKind::Linear { direction } => {
+                let deg = match direction {
+                    LinearDirection::AngleDeg(d) => *d,
+                    LinearDirection::SideOrCorner(dir) => dir.angle_deg(),
+                };
+                let rad = deg.to_radians();
+                let dx = rad.sin();
+                let dy = -rad.cos();
+                ResolvedGradientKind::Linear {
+                    p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
+                    p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
+                }
+            }
+            GradientKind::Radial { center, .. } => ResolvedGradientKind::Radial {
+                center: [
+                    self.length(&center.0).resolve_px(1.0),
+                    self.length(&center.1).resolve_px(1.0),
+                ],
+                rx: 0.5,
+                ry: 0.5,
+            },
+            GradientKind::Conic {
+                from_angle_deg,
+                center,
+            } => ResolvedGradientKind::Conic {
+                center: [
+                    self.length(&center.0).resolve_px(1.0),
+                    self.length(&center.1).resolve_px(1.0),
+                ],
+                from_angle_rad: from_angle_deg.to_radians(),
+            },
+        };
+
+        let raw_stops = spec.stops.as_ref();
+        let count = raw_stops.len();
+        let mut stops = Vec::with_capacity(count);
+        for (i, st) in raw_stops.iter().enumerate() {
+            let color = self.color(&st.color).unwrap_or(IssColor::TRANSPARENT);
+            let default_t = if count <= 1 {
+                0.0
+            } else {
+                i as f32 / (count - 1) as f32
+            };
+            let t = st
+                .position
+                .as_ref()
+                .map_or(default_t, |p| self.length(p).resolve_px(100.0) * 0.01);
+            stops.push(ResolvedGradientStop {
+                color,
+                t,
+                hint_ratio: 0.5,
+            });
+            if let Some(ref end_pos) = st.position_end {
+                stops.push(ResolvedGradientStop {
+                    color,
+                    t: self.length(end_pos).resolve_px(100.0) * 0.01,
+                    hint_ratio: 0.5,
+                });
+            }
+        }
+        let repeat_start = stops.first().map_or(0.0, |s| s.t);
+        let repeat_end = stops.last().map_or(1.0, |s| s.t);
+        let repeat_span = (repeat_end - repeat_start).max(1e-4);
+        ConcreteGradient {
+            kind,
+            repeating: spec.repeating,
+            interp: spec.interp,
+            repeat_start,
+            repeat_span,
+            stops: SmallCopyCow::from_vec(stops),
+        }
+    }
+
+    fn paint_image<S: Storage>(&self, img: &PaintImageSpec<S>) -> PaintImage {
+        match img {
+            PaintImageSpec::Gradient(g) => PaintImage::Gradient(self.gradient_spec(g)),
+            PaintImageSpec::Image(src) => PaintImage::Image(resolve_image_source(src)),
+        }
+    }
+
+    fn resolve_stop_spec<S: Storage>(
+        &self,
+        st: &GradientStopSpec<S>,
+        default_t: f32,
+    ) -> ResolvedGradientStop {
+        let color = self.color(&st.color).unwrap_or(IssColor::TRANSPARENT);
+        let t = st
+            .position
+            .as_ref()
+            .map_or(default_t, |p| self.length(p).resolve_px(100.0) * 0.01);
+        ResolvedGradientStop {
+            color,
+            t,
+            hint_ratio: 0.5,
+        }
+    }
+
+    fn bg_image_decl<S: Storage>(&self, decl: &BgImageDecl<S>) -> BackgroundStack {
+        match decl {
+            BgImageDecl::None => BackgroundStack::EMPTY,
+            BgImageDecl::Explicit(layers) => {
+                let resolved: Vec<ComputedBgLayer> = layers
+                    .as_ref()
+                    .iter()
+                    .map(|l| ComputedBgLayer {
+                        source: self.paint_image(&l.source),
+                        size: l.size,
+                        position: (self.length(&l.position.0), self.length(&l.position.1)),
+                        repeat: l.repeat,
+                        origin: l.origin,
+                        clip: l.clip,
+                        attachment: l.attachment,
+                        blend: l.blend,
+                    })
+                    .collect();
+                SmallCow::from_vec(resolved)
+            }
+            BgImageDecl::Slots { slots, .. } => {
+                let Some(ref kind) = slots.kind else {
+                    return BackgroundStack::EMPTY;
+                };
+                let mut stops = Vec::with_capacity(3);
+                if let Some(ref from) = slots.from {
+                    stops.push(self.resolve_stop_spec(from, 0.0));
+                }
+                match &slots.via {
+                    ViaSlot::Set(via) => stops.push(self.resolve_stop_spec(via, 0.5)),
+                    ViaSlot::Unset | ViaSlot::Cleared => {}
+                }
+                if let Some(ref to) = slots.to {
+                    stops.push(self.resolve_stop_spec(to, 1.0));
+                }
+                let grad_kind = match kind {
+                    GradientKind::Linear { direction } => {
+                        let deg = match direction {
+                            LinearDirection::AngleDeg(d) => *d,
+                            LinearDirection::SideOrCorner(dir) => dir.angle_deg(),
+                        };
+                        let rad = deg.to_radians();
+                        let dx = rad.sin();
+                        let dy = -rad.cos();
+                        ResolvedGradientKind::Linear {
+                            p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
+                            p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
+                        }
+                    }
+                    GradientKind::Radial { center, .. } => ResolvedGradientKind::Radial {
+                        center: [
+                            self.length(&center.0).resolve_px(1.0),
+                            self.length(&center.1).resolve_px(1.0),
+                        ],
+                        rx: 0.5,
+                        ry: 0.5,
+                    },
+                    GradientKind::Conic {
+                        from_angle_deg,
+                        center,
+                    } => ResolvedGradientKind::Conic {
+                        center: [
+                            self.length(&center.0).resolve_px(1.0),
+                            self.length(&center.1).resolve_px(1.0),
+                        ],
+                        from_angle_rad: from_angle_deg.to_radians(),
+                    },
+                };
+                let grad = ConcreteGradient {
+                    kind: grad_kind,
+                    repeating: false,
+                    interp: slots.interp.unwrap_or(GradientInterp::Oklab),
+                    repeat_start: 0.0,
+                    repeat_span: 1.0,
+                    stops: SmallCopyCow::from_vec(stops),
+                };
+                let pos = slots
+                    .position
+                    .as_ref()
+                    .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
+                        (self.length(x), self.length(y))
+                    });
+                SmallCow::from_vec(vec![ComputedBgLayer {
+                    source: PaintImage::Gradient(grad),
+                    size: slots.size.unwrap_or(BgSize::Auto),
+                    position: pos,
+                    repeat: slots.repeat.unwrap_or(BgRepeat::Repeat),
+                    origin: slots.origin.unwrap_or(BgOrigin::Padding),
+                    clip: slots.clip.unwrap_or(BgClip::Border),
+                    attachment: slots.attachment.unwrap_or(BgAttachment::Scroll),
+                    blend: slots.blend.unwrap_or(BgBlendMode::Normal),
+                }])
+            }
+        }
+    }
+
+    fn mask_image_decl<S: Storage>(&self, decl: &MaskImageDecl<S>) -> MaskStack {
+        match decl {
+            MaskImageDecl::None => MaskStack::EMPTY,
+            MaskImageDecl::Explicit(layers) => {
+                let resolved: Vec<ComputedMaskLayer> = layers
+                    .as_ref()
+                    .iter()
+                    .map(|l| ComputedMaskLayer {
+                        source: self.paint_image(&l.source),
+                        mode: l.mode,
+                        composite: l.composite,
+                        size: l.size,
+                        position: (self.length(&l.position.0), self.length(&l.position.1)),
+                        repeat: l.repeat,
+                        origin: l.origin,
+                        clip: l.clip,
+                    })
+                    .collect();
+                SmallCow::from_vec(resolved)
+            }
+            MaskImageDecl::Slots { slots, .. } => {
+                let Some(ref kind) = slots.kind else {
+                    return MaskStack::EMPTY;
+                };
+                let mut stops = Vec::with_capacity(2);
+                if let Some(ref from) = slots.from {
+                    stops.push(self.resolve_stop_spec(from, 0.0));
+                }
+                if let Some(ref to) = slots.to {
+                    stops.push(self.resolve_stop_spec(to, 1.0));
+                }
+                let grad_kind = match kind {
+                    GradientKind::Linear { direction } => {
+                        let deg = match direction {
+                            LinearDirection::AngleDeg(d) => *d,
+                            LinearDirection::SideOrCorner(dir) => dir.angle_deg(),
+                        };
+                        let rad = deg.to_radians();
+                        let dx = rad.sin();
+                        let dy = -rad.cos();
+                        ResolvedGradientKind::Linear {
+                            p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
+                            p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
+                        }
+                    }
+                    GradientKind::Radial { center, .. } => ResolvedGradientKind::Radial {
+                        center: [
+                            self.length(&center.0).resolve_px(1.0),
+                            self.length(&center.1).resolve_px(1.0),
+                        ],
+                        rx: 0.5,
+                        ry: 0.5,
+                    },
+                    GradientKind::Conic {
+                        from_angle_deg,
+                        center,
+                    } => ResolvedGradientKind::Conic {
+                        center: [
+                            self.length(&center.0).resolve_px(1.0),
+                            self.length(&center.1).resolve_px(1.0),
+                        ],
+                        from_angle_rad: from_angle_deg.to_radians(),
+                    },
+                };
+                let grad = ConcreteGradient {
+                    kind: grad_kind,
+                    repeating: false,
+                    interp: GradientInterp::Srgb,
+                    repeat_start: 0.0,
+                    repeat_span: 1.0,
+                    stops: SmallCopyCow::from_vec(stops),
+                };
+                let pos = slots
+                    .position
+                    .as_ref()
+                    .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
+                        (self.length(x), self.length(y))
+                    });
+                SmallCow::from_vec(vec![ComputedMaskLayer {
+                    source: PaintImage::Gradient(grad),
+                    mode: slots.mode.unwrap_or(MaskMode::MatchSource),
+                    composite: slots.composite.unwrap_or(MaskComposite::Add),
+                    size: slots.size.unwrap_or(BgSize::Auto),
+                    position: pos,
+                    repeat: slots.repeat.unwrap_or(MaskRepeat::Repeat),
+                    origin: slots.origin.unwrap_or(MaskOrigin::Border),
+                    clip: slots.clip.unwrap_or(MaskClip::Border),
+                }])
+            }
+        }
+    }
+
+    fn clip_radius<S: Storage>(&self, r: &ClipRadiusSpec<S>) -> ClipRadius {
+        match r {
+            ClipRadiusSpec::Length(l) => ClipRadius::Length(self.length(l)),
+            ClipRadiusSpec::ClosestSide => ClipRadius::ClosestSide,
+            ClipRadiusSpec::FarthestSide => ClipRadius::FarthestSide,
+        }
+    }
+
+    fn clip_shape<S: Storage>(&self, spec: &ClipShapeSpec<S>) -> ClipShape {
+        match spec {
+            ClipShapeSpec::None => ClipShape::None,
+            ClipShapeSpec::Inset {
+                top,
+                right,
+                bottom,
+                left,
+                radius,
+                ref_box,
+            } => ClipShape::Inset {
+                top: self.length(top),
+                right: self.length(right),
+                bottom: self.length(bottom),
+                left: self.length(left),
+                radius: [
+                    self.length(&radius[0]),
+                    self.length(&radius[1]),
+                    self.length(&radius[2]),
+                    self.length(&radius[3]),
+                ],
+                ref_box: *ref_box,
+            },
+            ClipShapeSpec::Circle {
+                radius,
+                center,
+                ref_box,
+            } => ClipShape::Circle {
+                radius: self.clip_radius(radius),
+                center: (self.length(&center.0), self.length(&center.1)),
+                ref_box: *ref_box,
+            },
+            ClipShapeSpec::Ellipse {
+                rx,
+                ry,
+                center,
+                ref_box,
+            } => ClipShape::Ellipse {
+                rx: self.clip_radius(rx),
+                ry: self.clip_radius(ry),
+                center: (self.length(&center.0), self.length(&center.1)),
+                ref_box: *ref_box,
+            },
+            ClipShapeSpec::Polygon {
+                fill_rule,
+                points,
+                ref_box,
+            } => {
+                let resolved: Vec<(ResolvedLength, ResolvedLength)> = points
+                    .as_ref()
+                    .iter()
+                    .map(|(x, y)| (self.length(x), self.length(y)))
+                    .collect();
+                ClipShape::Polygon {
+                    fill_rule: *fill_rule,
+                    points: SmallCow::from_vec(resolved),
+                    ref_box: *ref_box,
+                }
+            }
+            ClipShapeSpec::Path {
+                fill_rule,
+                verbs,
+                ref_box,
+            } => ClipShape::Path {
+                fill_rule: *fill_rule,
+                verbs: S::to_small_copy_cow(verbs),
+                ref_box: *ref_box,
+            },
+        }
+    }
+
+    fn ring_decl<S: Storage>(&self, decl: &RingDecl<S>) -> Option<ResolvedRing> {
+        let width_px = self.length_px(&decl.width).max(0.0);
+        if width_px <= 0.0 {
+            return None;
+        }
+        let color = decl
+            .color
+            .as_ref()
+            .and_then(|c| self.color(c))
+            .unwrap_or(DEFAULT_RING_COLOR);
+        Some(ResolvedRing {
+            width_px,
+            color,
+            inset: decl.inset,
+        })
+    }
+}
+
+/// Phase 0: Resolves matching scoped [`TokenRule<S>`] bindings into an inherited [`TokenTable`].
+fn compute_phase_0_tokens<S: Storage>(
+    rules: &[TokenRule<S>],
+    parent: &InheritedEnv,
+    env: &EvalEnv,
+    active_dir: IssDirection,
+) -> Arc<TokenTable> {
+    if rules.is_empty() {
+        return Arc::clone(&parent.tokens);
+    }
+
+    // Select winning rule per TokenId by highest `(tier, predicate)`.
+    let mut winners: Vec<(TokenId, &TokenRule<S>)> = Vec::new();
+    for rule in rules {
+        if !rule.dir.matches(active_dir) || !rule.predicate.matches(env) {
+            continue;
+        }
+        match winners.binary_search_by_key(&rule.token.id, |(id, _)| *id) {
+            Ok(idx) => {
+                let prev = winners[idx].1;
+                if (rule.tier, &rule.predicate) >= (prev.tier, &prev.predicate) {
+                    winners[idx].1 = rule;
+                }
+            }
+            Err(idx) => winners.insert(idx, (rule.token.id, rule)),
+        }
+    }
+
+    if winners.is_empty() {
+        return Arc::clone(&parent.tokens);
+    }
+
+    let base_lh = parent
+        .text
+        .line_height
+        .to_abs_px(parent.text.font_size_px);
+    let mut resolved_pairs: Vec<(TokenId, TokenValue)> = Vec::with_capacity(winners.len());
+
+    // Pass 1: resolve non-alias token expressions against parent table.
+    let mut aliases: Vec<(TokenId, &TokenRule<S>)> = Vec::new();
+    {
+        let ctx = ResolveCtx {
+            env,
+            tokens: &parent.tokens,
+            font_size_px: parent.text.font_size_px,
+            line_height_px: base_lh,
+            current_color: parent.text.color,
+            inherited_color: parent.text.color,
+        };
+        for &(id, rule) in &winners {
+            match &rule.value {
+                TokenExpr::Color(c) => {
+                    if let Some(col) = ctx.color(c) {
+                        resolved_pairs.push((id, TokenValue::Color(col)));
+                    }
+                }
+                TokenExpr::Length(l) => {
+                    resolved_pairs.push((id, TokenValue::Length(ctx.length(l))));
+                }
+                TokenExpr::Number(n) => {
+                    resolved_pairs.push((id, TokenValue::Number(*n)));
+                }
+                TokenExpr::FontStack(fs) => {
+                    let entries: Vec<FontFamilyEntry> =
+                        fs.as_ref().iter().map(|e| e.resolve()).collect();
+                    resolved_pairs.push((id, TokenValue::FontStack(SmallCow::from_vec(entries))));
+                }
+                TokenExpr::Shadow(s) => {
+                    resolved_pairs.push((id, TokenValue::Shadow(ctx.box_shadow_decl(s))));
+                }
+                TokenExpr::Easing(e) => {
+                    resolved_pairs.push((id, TokenValue::Easing(*e)));
+                }
+                TokenExpr::Image(img) => {
+                    resolved_pairs.push((id, TokenValue::Image(ctx.paint_image(img))));
+                }
+                TokenExpr::Filter(f) => {
+                    resolved_pairs.push((id, TokenValue::Filter(ctx.filter_decl(f))));
+                }
+                TokenExpr::Alias { .. } => {
+                    aliases.push((id, rule));
+                }
+            }
+        }
+    }
+
+    // Pass 2: resolve alias chains (`var(--a, var(--b))`) with cycle detection.
+    if !aliases.is_empty() {
+        let mut table = TokenTable::extend(&parent.tokens, &resolved_pairs);
+        let mut alias_pairs: Vec<(TokenId, TokenValue)> = Vec::new();
+        for &(id, rule) in &aliases {
+            if let TokenExpr::Alias { chain } = &rule.value {
+                let mut visited = vec![id];
+                let mut found: Option<TokenValue> = None;
+                for target in chain.as_ref() {
+                    if visited.contains(&target.id) {
+                        continue;
+                    }
+                    visited.push(target.id);
+                    if let Some(v) = table.get(target.id) {
+                        found = Some(v.clone());
+                        break;
+                    }
+                }
+                if let Some(val) = found {
+                    alias_pairs.push((id, val));
+                }
+            }
+        }
+        if !alias_pairs.is_empty() {
+            table = TokenTable::extend(&table, &alias_pairs);
+        }
+        return table;
+    }
+
+    TokenTable::extend(&parent.tokens, &resolved_pairs)
+}
+
+/// Finds the winning matching rule for a single `PropId` in `active_dir`.
+fn find_winner<'a, S: Storage>(
+    rules: &'a [Rule<S>],
+    prop: PropId,
+    active_dir: IssDirection,
+    env: &EvalEnv,
+) -> Option<&'a Rule<S>> {
+    let mut best: Option<&'a Rule<S>> = None;
+    for r in rules {
+        if r.prop != prop || !r.dir.matches(active_dir) || !r.predicate.matches(env) {
+            continue;
+        }
+        match best {
+            None => best = Some(r),
+            Some(prev) => {
+                if (r.tier, &r.predicate) >= (prev.tier, &prev.predicate) {
+                    best = Some(r);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Executes Ladybird's 3-phase computation pipeline generic over [`Storage`].
+pub fn compute_data<S: Storage>(
+    data: &StyleSpecData<S>,
+    parent: &InheritedEnv,
+    env: &EvalEnv,
+) -> ComputedStyle {
+    let rules = data.rules.as_ref();
+
+    // Determine effective writing direction first (needed for DirMask filtering in Phase 0 and 2).
+    let active_dir = if data.present_mask.contains(PropId::Direction) {
+        match find_winner(rules, PropId::Direction, parent.text.direction, env) {
+            Some(Rule {
+                value: PropValue::Direction(d),
+                ..
+            }) => *d,
+            _ => parent.text.direction,
+        }
+    } else {
+        parent.text.direction
+    };
+
+    // === Phase 0: Token Cascade ===
+    let tokens = compute_phase_0_tokens(data.tokens.as_ref(), parent, env, active_dir);
+
+    // === Phase 1: Inherited Font, Direction & Color ===
+    let mut text_env_arc = Arc::clone(&parent.text);
+    let has_inherited_text = data.present_mask.intersects(PropBitSet::INHERITED_TEXT);
+    if has_inherited_text {
+        let mut dir_changed = active_dir != parent.text.direction;
+        let w_font_size = if data.present_mask.contains(PropId::FontSize) {
+            find_winner(rules, PropId::FontSize, active_dir, env)
+        } else {
+            None
+        };
+        let w_line_height = if data.present_mask.contains(PropId::LineHeight) {
+            find_winner(rules, PropId::LineHeight, active_dir, env)
+        } else {
+            None
+        };
+        let w_color = if data.present_mask.contains(PropId::Color) {
+            find_winner(rules, PropId::Color, active_dir, env)
+        } else {
+            None
+        };
+
+        if dir_changed || w_font_size.is_some() || w_line_height.is_some() || w_color.is_some() {
+            let mut t = (*parent.text).clone();
+            if dir_changed {
+                t.direction = active_dir;
+                dir_changed = false;
+                let _ = dir_changed;
+            }
+            let parent_lh_px = parent
+                .text
+                .line_height
+                .to_abs_px(parent.text.font_size_px);
+            if let Some(Rule {
+                value: PropValue::FontSize(expr),
+                ..
+            }) = w_font_size
+            {
+                let resolved = expr.resolve_with_tokens(
+                    env.root_font_size_px,
+                    parent.text.font_size_px,
+                    parent_lh_px,
+                    env.viewport_w_px,
+                    env.viewport_h_px,
+                    env.container_w_px,
+                    env.container_h_px,
+                    |id| tokens.get_length(id),
+                );
+                t.font_size_px = resolved.resolve_px(parent.text.font_size_px).max(0.0);
+            }
+            if let Some(Rule {
+                value: PropValue::LineHeight(expr),
+                ..
+            }) = w_line_height
+            {
+                t.line_height = match expr {
+                    LineHeightExpr::Normal => ResolvedLineHeight::Relative(1.5),
+                    LineHeightExpr::Relative(r) => ResolvedLineHeight::Relative(*r),
+                    LineHeightExpr::Length(l) => {
+                        let resolved = l.resolve_with_tokens(
+                            env.root_font_size_px,
+                            t.font_size_px,
+                            parent_lh_px,
+                            env.viewport_w_px,
+                            env.viewport_h_px,
+                            env.container_w_px,
+                            env.container_h_px,
+                            |id| tokens.get_length(id),
+                        );
+                        ResolvedLineHeight::AbsolutePx(resolved.resolve_px(t.font_size_px).max(0.0))
+                    }
+                };
+            }
+            if let Some(Rule {
+                value: PropValue::Color(expr),
+                ..
+            }) = w_color
+            {
+                if let Some(col) =
+                    expr.resolve_with_tokens(parent.text.color, parent.text.color, |id| {
+                        tokens.get_color(id)
+                    })
+                {
+                    t.color = col;
+                }
+            }
+            text_env_arc = Arc::new(t);
+        }
+    }
+
+    // === Phase 2: All Remaining Longhands ===
+    let mut layout = ComputedLayout::default();
+    let mut surface = ComputedSurface::initial(text_env_arc.color);
+    let mut interaction = ComputedInteraction::from_inherited(parent);
+    let mut effects: Option<ComputedEffects> = None;
+    let mut text_reset: Option<ComputedTextReset> = None;
+    let mut animation: Option<ComputedAnimation> = None;
+
+    // Outline longhands accumulate and materialize into `surface.outline` if active.
+    let mut outline_width_px = 0.0_f32;
+    let mut outline_style = OutlineStyle::None;
+    let mut outline_color = text_env_arc.color;
+    let mut outline_offset_px = 0.0_f32;
+    let mut outline_touched = false;
+
+    if !rules.is_empty() {
+        // Select winning rule per PropId in ONE linear pass over sorted `rules`.
+        let mut winning_rules: Vec<&Rule<S>> = Vec::with_capacity(rules.len().min(32));
+        for rule in rules {
+            if !rule.dir.matches(active_dir) || !rule.predicate.matches(env) {
+                continue;
+            }
+            match winning_rules.binary_search_by_key(&rule.prop, |r| r.prop) {
+                Ok(idx) => {
+                    let prev = winning_rules[idx];
+                    if (rule.tier, &rule.predicate) >= (prev.tier, &prev.predicate) {
+                        winning_rules[idx] = rule;
+                    }
+                }
+                Err(idx) => winning_rules.insert(idx, rule),
+            }
+        }
+
+        let ctx = ResolveCtx {
+            env,
+            tokens: &tokens,
+            font_size_px: text_env_arc.font_size_px,
+            line_height_px: text_env_arc
+                .line_height
+                .to_abs_px(text_env_arc.font_size_px),
+            current_color: text_env_arc.color,
+            inherited_color: parent.text.color,
+        };
+
+        let mut text_env_mut: Option<crate::values::TextEnv> = None;
+        fn get_text_env<'a>(
+            slot: &'a mut Option<crate::values::TextEnv>,
+            base: &Arc<crate::values::TextEnv>,
+        ) -> &'a mut crate::values::TextEnv {
+            slot.get_or_insert_with(|| (**base).clone())
+        }
+
+        for rule in winning_rules {
+            match &rule.value {
+                // Phase 1 properties already resolved above.
+                PropValue::Direction(_)
+                | PropValue::FontSize(_)
+                | PropValue::LineHeight(_)
+                | PropValue::Color(_) => {}
+
+                // === Band 1: Layout ===
+                PropValue::Display(v) => layout.display = *v,
+                PropValue::BoxSizing(v) => layout.box_sizing = *v,
+                PropValue::Position(v) => layout.position = *v,
+                PropValue::InsetTop(v) => layout.inset.top = ctx.offset(v),
+                PropValue::InsetRight(v) => layout.inset.right = ctx.offset(v),
+                PropValue::InsetBottom(v) => layout.inset.bottom = ctx.offset(v),
+                PropValue::InsetLeft(v) => layout.inset.left = ctx.offset(v),
+                PropValue::ZIndex(v) => layout.z_index = *v,
+                PropValue::PaddingTop(v) => layout.padding.top = ctx.length(v),
+                PropValue::PaddingRight(v) => layout.padding.right = ctx.length(v),
+                PropValue::PaddingBottom(v) => layout.padding.bottom = ctx.length(v),
+                PropValue::PaddingLeft(v) => layout.padding.left = ctx.length(v),
+                PropValue::MarginTop(v) => layout.margin.top = ctx.offset(v),
+                PropValue::MarginRight(v) => layout.margin.right = ctx.offset(v),
+                PropValue::MarginBottom(v) => layout.margin.bottom = ctx.offset(v),
+                PropValue::MarginLeft(v) => layout.margin.left = ctx.offset(v),
+                PropValue::SpaceX(v) => layout.space_x = ctx.length(v),
+                PropValue::SpaceY(v) => layout.space_y = ctx.length(v),
+                PropValue::SpaceXReverse(v) => layout.space_x_reverse = *v,
+                PropValue::SpaceYReverse(v) => layout.space_y_reverse = *v,
+                PropValue::Width(v) => layout.width = ctx.size(v),
+                PropValue::Height(v) => layout.height = ctx.size(v),
+                PropValue::MinWidth(v) => layout.min_width = ctx.size(v),
+                PropValue::MaxWidth(v) => layout.max_width = ctx.size(v),
+                PropValue::MinHeight(v) => layout.min_height = ctx.size(v),
+                PropValue::MaxHeight(v) => layout.max_height = ctx.size(v),
+                PropValue::AspectRatio(v) => layout.aspect_ratio = *v,
+                PropValue::GapX(v) => layout.gap_x = ctx.length(v),
+                PropValue::GapY(v) => layout.gap_y = ctx.length(v),
+                PropValue::FlexDirection(v) => layout.flex_direction = *v,
+                PropValue::FlexWrap(v) => layout.flex_wrap = *v,
+                PropValue::FlexBasis(v) => layout.flex_basis = ctx.size(v),
+                PropValue::FlexGrow(v) => layout.flex_grow = *v,
+                PropValue::FlexShrink(v) => layout.flex_shrink = *v,
+                PropValue::Order(v) => layout.order = *v,
+                PropValue::GridTemplateColumns(v) => {
+                    layout.grid_template_columns = ctx.grid_template(v);
+                }
+                PropValue::GridTemplateRows(v) => {
+                    layout.grid_template_rows = ctx.grid_template(v);
+                }
+                PropValue::GridColumnStart(v) => layout.grid_column_start = *v,
+                PropValue::GridColumnEnd(v) => layout.grid_column_end = *v,
+                PropValue::GridRowStart(v) => layout.grid_row_start = *v,
+                PropValue::GridRowEnd(v) => layout.grid_row_end = *v,
+                PropValue::GridAutoFlow(v) => layout.grid_auto_flow = *v,
+                PropValue::GridAutoColumns(v) => layout.grid_auto_columns = ctx.grid_track(v),
+                PropValue::GridAutoRows(v) => layout.grid_auto_rows = ctx.grid_track(v),
+                PropValue::JustifyContent(v) => layout.justify_content = *v,
+                PropValue::JustifyItems(v) => layout.justify_items = *v,
+                PropValue::JustifySelf(v) => layout.justify_self = *v,
+                PropValue::AlignContent(v) => layout.align_content = *v,
+                PropValue::AlignItems(v) => layout.align_items = *v,
+                PropValue::AlignSelf(v) => layout.align_self = *v,
+                PropValue::OverflowX(v) => layout.overflow_x = *v,
+                PropValue::OverflowY(v) => layout.overflow_y = *v,
+                PropValue::OverscrollX(v) => layout.overscroll_x = *v,
+                PropValue::OverscrollY(v) => layout.overscroll_y = *v,
+                PropValue::Float(v) => layout.float = *v,
+                PropValue::Clear(v) => layout.clear = *v,
+                PropValue::ObjectFit(v) => layout.object_fit = *v,
+                PropValue::ObjectPosition(v) => layout.object_position = *v,
+                PropValue::Columns(v) => layout.columns = *v,
+                PropValue::BreakBefore(v) => layout.break_before = *v,
+                PropValue::BreakAfter(v) => layout.break_after = *v,
+                PropValue::BreakInside(v) => layout.break_inside = *v,
+                PropValue::BoxDecorationBreak(v) => layout.box_decoration_break = *v,
+                PropValue::BorderCollapse(v) => layout.border_collapse = *v,
+                PropValue::BorderSpacingX(v) => layout.border_spacing_x = ctx.length(v),
+                PropValue::BorderSpacingY(v) => layout.border_spacing_y = ctx.length(v),
+                PropValue::TableLayout(v) => layout.table_layout = *v,
+                PropValue::CaptionSide(v) => layout.caption_side = *v,
+                PropValue::ContainerType(v) => layout.container_type = *v,
+                PropValue::ContainerName(v) => layout.container_name = v.resolve(),
+                PropValue::Zoom(v) => layout.zoom = *v,
+
+                // === Band 2: Paint (Surface) ===
+                PropValue::BackgroundColor(v) => surface.background_color = ctx.color(v),
+                PropValue::BackgroundImage(v) => surface.background_layers = ctx.bg_image_decl(v),
+                PropValue::BorderTopWidth(v) => surface.border_widths.top = ctx.length_px(v).max(0.0),
+                PropValue::BorderRightWidth(v) => {
+                    surface.border_widths.right = ctx.length_px(v).max(0.0);
+                }
+                PropValue::BorderBottomWidth(v) => {
+                    surface.border_widths.bottom = ctx.length_px(v).max(0.0);
+                }
+                PropValue::BorderLeftWidth(v) => {
+                    surface.border_widths.left = ctx.length_px(v).max(0.0);
+                }
+                PropValue::BorderTopColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        surface.border_colors.top = c;
+                    }
+                }
+                PropValue::BorderRightColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        surface.border_colors.right = c;
+                    }
+                }
+                PropValue::BorderBottomColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        surface.border_colors.bottom = c;
+                    }
+                }
+                PropValue::BorderLeftColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        surface.border_colors.left = c;
+                    }
+                }
+                PropValue::BorderStyle(v) => surface.border_style = *v,
+                PropValue::BorderTopLeftRadius(v) => surface.border_radius.top_left = ctx.length(v),
+                PropValue::BorderTopRightRadius(v) => {
+                    surface.border_radius.top_right = ctx.length(v);
+                }
+                PropValue::BorderBottomRightRadius(v) => {
+                    surface.border_radius.bottom_right = ctx.length(v);
+                }
+                PropValue::BorderBottomLeftRadius(v) => {
+                    surface.border_radius.bottom_left = ctx.length(v);
+                }
+                PropValue::BoxShadow(v) => surface.box_shadows = ctx.box_shadow_decl(v),
+                PropValue::OutlineWidth(v) => {
+                    outline_width_px = ctx.length_px(v).max(0.0);
+                    outline_touched = true;
+                }
+                PropValue::OutlineStyle(v) => {
+                    outline_style = *v;
+                    outline_touched = true;
+                }
+                PropValue::OutlineColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        outline_color = c;
+                    }
+                    outline_touched = true;
+                }
+                PropValue::OutlineOffset(v) => {
+                    outline_offset_px = ctx.length_px(v);
+                    outline_touched = true;
+                }
+                PropValue::Ring(v) => surface.ring = ctx.ring_decl(v),
+                PropValue::DivideX(v) => {
+                    surface.divide_x = v.as_ref().map(|l| ctx.length_px(l).max(0.0));
+                }
+                PropValue::DivideY(v) => {
+                    surface.divide_y = v.as_ref().map(|l| ctx.length_px(l).max(0.0));
+                }
+                PropValue::DivideColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        surface.divide_color = c;
+                    }
+                }
+                PropValue::DivideStyle(v) => surface.divide_style = *v,
+                PropValue::DivideXReverse(v) => surface.divide_x_reverse = *v,
+                PropValue::DivideYReverse(v) => surface.divide_y_reverse = *v,
+                PropValue::SvgFill(v) => {
+                    surface.svg_fill =
+                        v.resolve_with_tokens(ctx.current_color, |id| tokens.get_color(id));
+                }
+                PropValue::SvgStroke(v) => {
+                    surface.svg_stroke =
+                        v.resolve_with_tokens(ctx.current_color, |id| tokens.get_color(id));
+                }
+                PropValue::SvgStrokeWidth(v) => {
+                    surface.svg_stroke_width = v.as_ref().map(|l| ctx.length_px(l).max(0.0));
+                }
+
+                // === Band 2: Paint (Effects) ===
+                PropValue::Opacity(v) => {
+                    effects.get_or_insert_with(ComputedEffects::default).opacity =
+                        v.clamp(0.0, 1.0);
+                }
+                PropValue::MixBlendMode(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .mix_blend_mode = *v;
+                }
+                PropValue::Isolation(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .isolation = *v;
+                }
+                PropValue::Filter(v) => {
+                    effects.get_or_insert_with(ComputedEffects::default).filters =
+                        ctx.filter_decl(v);
+                }
+                PropValue::BackdropFilter(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .backdrop_filters = ctx.filter_decl(v);
+                }
+                PropValue::ClipPath(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .clip_path = ctx.clip_shape(&v.0);
+                }
+                PropValue::MaskImage(v) => {
+                    effects.get_or_insert_with(ComputedEffects::default).mask =
+                        ctx.mask_image_decl(v);
+                }
+                PropValue::Transform(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .transforms = ctx.transform_decl(v);
+                }
+                PropValue::TransformOrigin(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .transform_origin = [ctx.length(&v[0]), ctx.length(&v[1]), ctx.length(&v[2])];
+                }
+                PropValue::Perspective(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .perspective_px = v.as_ref().map(|l| ctx.length_px(l).max(0.0));
+                }
+                PropValue::PerspectiveOrigin(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .perspective_origin = [ctx.length(&v[0]), ctx.length(&v[1])];
+                }
+                PropValue::TransformStyle(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .transform_style = *v;
+                }
+                PropValue::BackfaceVisibility(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .backface_visibility = *v;
+                }
+                PropValue::CompositorHint(v) => {
+                    effects
+                        .get_or_insert_with(ComputedEffects::default)
+                        .compositor_hint = *v;
+                }
+
+                // === Band 3: Animation ===
+                PropValue::TransitionProperty(v) => {
+                    animation
+                        .get_or_insert_with(ComputedAnimation::default)
+                        .transition_property = v.resolve();
+                }
+                PropValue::TransitionBehavior(v) => {
+                    animation
+                        .get_or_insert_with(ComputedAnimation::default)
+                        .transition_behavior = *v;
+                }
+                PropValue::TransitionDuration(v) => {
+                    animation
+                        .get_or_insert_with(ComputedAnimation::default)
+                        .transition_duration_ms = v.max(0.0);
+                }
+                PropValue::TransitionDelay(v) => {
+                    animation
+                        .get_or_insert_with(ComputedAnimation::default)
+                        .transition_delay_ms = *v;
+                }
+                PropValue::TransitionTiming(v) => {
+                    animation
+                        .get_or_insert_with(ComputedAnimation::default)
+                        .transition_timing = *v;
+                }
+                PropValue::Animation(v) => {
+                    animation
+                        .get_or_insert_with(ComputedAnimation::default)
+                        .animation = v.resolve();
+                }
+
+                // === Band 4: Text (Reset) ===
+                PropValue::TextDecorationLine(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .decoration_line = *v;
+                }
+                PropValue::TextDecorationStyle(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .decoration_style = *v;
+                }
+                PropValue::TextDecorationColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        text_reset
+                            .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                            .decoration_color = c;
+                    }
+                }
+                PropValue::TextDecorationThickness(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .decoration_thickness = *v;
+                }
+                PropValue::TextUnderlineOffset(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .underline_offset = *v;
+                }
+                PropValue::TextOverflow(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .text_overflow = *v;
+                }
+                PropValue::LineClamp(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .line_clamp = *v;
+                }
+                PropValue::TextShadow(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .text_shadows = ctx.box_shadow_decl(v);
+                }
+                PropValue::VerticalAlign(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .vertical_align = *v;
+                }
+                PropValue::Content(v) => {
+                    text_reset
+                        .get_or_insert_with(|| ComputedTextReset::initial(ctx.current_color))
+                        .content = v.resolve();
+                }
+
+                // === Band 4: Text (Inherited, Phase 2) ===
+                PropValue::LetterSpacing(v) => {
+                    let px = match v {
+                        LetterSpacingExpr::Normal => 0.0,
+                        LetterSpacingExpr::Length(l) => ctx.length_px(l),
+                    };
+                    get_text_env(&mut text_env_mut, &text_env_arc).letter_spacing_px = px;
+                }
+                PropValue::WordSpacing(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).word_spacing_px =
+                        ctx.length_px(v);
+                }
+                PropValue::FontFamily(v) => {
+                    let entries: Vec<FontFamilyEntry> =
+                        v.0.as_ref().iter().map(|e| e.resolve()).collect();
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_family =
+                        SmallCow::from_vec(entries);
+                }
+                PropValue::FontWeight(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_weight = *v;
+                }
+                PropValue::FontStyle(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_style = *v;
+                }
+                PropValue::FontStretch(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_stretch = *v;
+                }
+                PropValue::FontVariantNumeric(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_variant_numeric = *v;
+                }
+                PropValue::FontFeatures(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_features =
+                        S::to_small_copy_cow(&v.0);
+                }
+                PropValue::FontSmoothing(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).font_smoothing = *v;
+                }
+                PropValue::TextAlign(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).text_align = *v;
+                }
+                PropValue::TextTransform(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).text_transform = *v;
+                }
+                PropValue::TextWrap(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).text_wrap = *v;
+                }
+                PropValue::WhiteSpace(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).white_space = *v;
+                }
+                PropValue::WordBreak(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).word_break = *v;
+                }
+                PropValue::OverflowWrap(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).overflow_wrap = *v;
+                }
+                PropValue::Hyphens(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).hyphens = *v;
+                }
+                PropValue::TextIndent(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).text_indent_px =
+                        ctx.length_px(v);
+                }
+                PropValue::TabSize(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).tab_size = *v;
+                }
+                PropValue::ListStyleType(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).list_style_type = v.resolve();
+                }
+                PropValue::ListStylePosition(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).list_style_position = *v;
+                }
+                PropValue::ListStyleImage(v) => {
+                    get_text_env(&mut text_env_mut, &text_env_arc).list_style_image =
+                        v.as_ref().map(resolve_image_source);
+                }
+
+                // === Band 5: Interaction (Inherited) ===
+                PropValue::Visibility(v) => interaction.inherited.visibility = *v,
+                PropValue::PointerEvents(v) => interaction.inherited.pointer_events = *v,
+                PropValue::Cursor(v) => {
+                    let resolved = v.resolve();
+                    interaction.inherited.cursor = resolved.fallback_keyword();
+                    interaction.cursor = resolved;
+                }
+                PropValue::UserSelect(v) => interaction.user_select = *v,
+                PropValue::ColorScheme(v) => interaction.color_scheme = *v,
+                PropValue::AccentColor(v) => {
+                    interaction.accent_color = match v {
+                        ColorOrAuto::Auto => None,
+                        ColorOrAuto::Color(c) => ctx.color(c),
+                    };
+                }
+                PropValue::CaretColor(v) => {
+                    interaction.caret_color = match v {
+                        ColorOrAuto::Auto => None,
+                        ColorOrAuto::Color(c) => ctx.color(c),
+                    };
+                }
+                PropValue::ForcedColorAdjust(v) => interaction.forced_color_adjust = *v,
+
+                // === Band 5: Interaction (Reset) ===
+                PropValue::Appearance(v) => interaction.appearance = *v,
+                PropValue::FieldSizing(v) => interaction.field_sizing = *v,
+                PropValue::Resize(v) => interaction.resize = *v,
+                PropValue::ScrollBehavior(v) => interaction.scroll_behavior = *v,
+                PropValue::ScrollbarColor(v) => {
+                    interaction.scrollbar_color = match v {
+                        ScrollbarColorsSpec::Auto => ResolvedScrollbarColors::Auto,
+                        ScrollbarColorsSpec::Custom { thumb, track } => {
+                            ResolvedScrollbarColors::Custom {
+                                thumb: ctx.color(thumb).unwrap_or(ctx.current_color),
+                                track: ctx.color(track).unwrap_or(IssColor::TRANSPARENT),
+                            }
+                        }
+                    };
+                }
+                PropValue::ScrollbarWidth(v) => interaction.scrollbar_width = *v,
+                PropValue::ScrollbarGutter(v) => interaction.scrollbar_gutter = *v,
+                PropValue::ScrollMarginTop(v) => interaction.scroll_margin.top = ctx.length(v),
+                PropValue::ScrollMarginRight(v) => interaction.scroll_margin.right = ctx.length(v),
+                PropValue::ScrollMarginBottom(v) => {
+                    interaction.scroll_margin.bottom = ctx.length(v);
+                }
+                PropValue::ScrollMarginLeft(v) => interaction.scroll_margin.left = ctx.length(v),
+                PropValue::ScrollPaddingTop(v) => interaction.scroll_padding.top = ctx.length(v),
+                PropValue::ScrollPaddingRight(v) => {
+                    interaction.scroll_padding.right = ctx.length(v);
+                }
+                PropValue::ScrollPaddingBottom(v) => {
+                    interaction.scroll_padding.bottom = ctx.length(v);
+                }
+                PropValue::ScrollPaddingLeft(v) => interaction.scroll_padding.left = ctx.length(v),
+                PropValue::ScrollSnapAlign(v) => interaction.scroll_snap_align = *v,
+                PropValue::ScrollSnapStop(v) => interaction.scroll_snap_stop = *v,
+                PropValue::ScrollSnapType(v) => interaction.scroll_snap_type = *v,
+                PropValue::ScrollSnapStrictness(v) => interaction.scroll_snap_strictness = *v,
+                PropValue::TouchAction(v) => interaction.touch_action = *v,
+                PropValue::SrOnly(v) => interaction.sr_only = *v,
+            }
+        }
+
+        if let Some(updated_text) = text_env_mut {
+            text_env_arc = Arc::new(updated_text);
+        }
+    }
+
+    if outline_touched && !matches!(outline_style, OutlineStyle::None) && outline_width_px > 0.0 {
+        surface.outline = Some(ResolvedOutline {
+            width_px: outline_width_px,
+            style: outline_style,
+            color: outline_color,
+            offset_px: outline_offset_px,
+        });
+    }
+
+    ComputedStyle {
+        layout,
+        surface,
+        effects: effects.map(Arc::new),
+        text: ComputedText {
+            env: text_env_arc,
+            reset: text_reset.map(Arc::new),
+        },
+        interaction,
+        animation: animation.map(Arc::new),
+        tokens,
+    }
+}
+
+impl StyleSpec {
+    /// Resolves this authored [`StyleSpec`] into an immutable, flat, structurally shared
+    /// [`ComputedStyle`] using Ladybird's 3-phase computation order.
+    pub fn compute(&self, parent: &InheritedEnv, env: &EvalEnv) -> ComputedStyle {
+        match self {
+            Self::Static(s) => compute_data(s, parent, env),
+            Self::Owned(o) => compute_data(o, parent, env),
+        }
+    }
+}
+
+impl crate::style::spec::TwStyle {
+    /// Resolves this `.rodata` [`TwStyle`] directly into a [`ComputedStyle`] with zero
+    /// intermediate heap copies for static concrete ASTs.
+    #[inline]
+    pub fn compute(self, parent: &InheritedEnv, env: &EvalEnv) -> ComputedStyle {
+        compute_data(self.0, parent, env)
+    }
+}

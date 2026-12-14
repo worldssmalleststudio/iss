@@ -166,6 +166,20 @@ impl GradientDirection {
             Self::ToTl => "to top left",
         }
     }
+
+    #[inline]
+    pub const fn angle_deg(self) -> f32 {
+        match self {
+            Self::ToT => 0.0,
+            Self::ToTr => 45.0,
+            Self::ToR => 90.0,
+            Self::ToBr => 135.0,
+            Self::ToB => 180.0,
+            Self::ToBl => 225.0,
+            Self::ToL => 270.0,
+            Self::ToTl => 315.0,
+        }
+    }
 }
 
 /// Radial gradient shape (`ellipse` default, or `circle`).

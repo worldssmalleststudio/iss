@@ -5,6 +5,11 @@
 //! - Single-schema [`StyleOp`] (`<= 16 B`) + sparse [`VariantEntry`] storage
 //! - 8-byte `Copy` [`TwStyle`] handle backed by `.rodata` [`CompiledStyle`] and zero-copy [`StyleRef`]
 
+pub mod compute;
+pub mod computed;
+pub mod monoid;
+pub mod spec;
+
 mod accessors;
 mod apply;
 mod apply_cold;
@@ -31,6 +36,22 @@ mod theme_resolve;
 mod theme_vars;
 mod types;
 
+pub use compute::compute_data;
+pub use computed::{
+    ComputedAnimation, ComputedEffects, ComputedInteraction, ComputedLayout, ComputedStyle,
+    ComputedSurface, ComputedText, ComputedTextReset, EvalEnv, InheritedEnv, InheritedInteraction,
+    ResolvedLineHeight, TextEnv,
+};
+pub use monoid::{
+    canonicalize_intra_tw, canonicalize_rules, compose_bg_image_decl, compose_box_shadow_decl,
+    compose_filter_decl, compose_mask_image_decl, compose_prop_values, compose_transform_decl,
+    RawTwRule,
+};
+pub use spec::{
+    DirMask, IntraTier, MediaFlags, OwnedStyleSpec, Predicate, PredicateFlags, Rule,
+    SelectorAtom as SpecSelectorAtom, SelectorMarkers as SpecSelectorMarkers, StaticStyleSpec,
+    StyleSpec, StyleSpecData, TokenRule, TwStyle as SpecTwStyle,
+};
 pub use breakpoints::*;
 pub use cold_effects::*;
 pub use cold_filters::*;
