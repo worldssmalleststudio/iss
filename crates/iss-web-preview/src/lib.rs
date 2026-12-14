@@ -6,6 +6,8 @@
 //! Zero `winit` / `wgpu` overhead, zero scroll hijacking, zero per-frame 1.5 MB copies,
 //! and zero redundant rasterization when hover/widget state has not changed.
 
+#![forbid(unsafe_code)]
+
 pub mod demos;
 
 use std::borrow::Cow;
@@ -261,13 +263,49 @@ impl PreviewApp {
         self.demo.needs_tick()
     }
 
-    /// Lightweight bitmask describing live interactive widget states (hover/active/focus/group
-    /// for Band 1, glass flags for Band 2, palette/enabled for Band 3).
+    /// Lightweight bitmask describing live interactive widget states.
     pub fn state_mask(&self) -> u32 {
         self.demo.state_mask()
     }
 
-    /// Updates demo-specific runtime parameters (glass utility flags, palette index, focus target).
+    /// Switches the active landing look (`0..=4`: Daylight Glass, Midnight, WSS Carbon,
+    /// Swiss Vermilion, Archival Paper) without rebuilding the canvas.
+    pub fn set_look(&mut self, look_idx: u32) {
+        if self.demo.set_look(look_idx) {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+        }
+    }
+
+    /// Applies a live `tw!()` class override to `landing-soft-static` or `landing-kibby-review`.
+    /// Returns `true` when all classes parse cleanly, or `false` when a diagnostic is recorded
+    /// (readable via `tw_diagnostic()`).
+    pub fn set_tw_classes(&mut self, classes: &str) -> bool {
+        let (ok, changed) = self.demo.set_tw_classes(classes);
+        if changed {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+        }
+        ok
+    }
+
+    /// Returns the most recent `iss::parse_classes` diagnostic message (empty string when valid).
+    pub fn tw_diagnostic(&self) -> String {
+        self.demo.tw_diagnostic().to_owned()
+    }
+
+    /// Updates the live backdrop blur radius (`0..=32` px) on `landing-glass-pass`.
+    pub fn set_blur_px(&mut self, blur_px: u32) {
+        if self.demo.set_blur_px(blur_px) {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+        }
+    }
+
+    /// Updates demo-specific runtime parameters (hero toggle mask, blur radius, deck state).
     pub fn set_params(&mut self, a: u32, b: u32) {
         if self.demo.set_params(a, b) {
             self.dirty = true;
@@ -717,103 +755,157 @@ impl PreviewApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::demos::landing::{
-        FX_BLUR, FX_DEFAULT, FX_RAD, FX_TINT, STATE_BIT_ACTIVE, STATE_BIT_FOCUS, STATE_BIT_GROUP,
-        STATE_BIT_HOVER,
-    };
+    use crate::demos::landing::{HERO_TOK_ALL, HERO_TOK_BLUR, HERO_TOK_RADIUS, HERO_TOK_SCALE};
 
     #[test]
-    fn landing_states_reports_live_variant_bitmask_and_paints() {
-        let mut app = PreviewApp::new("landing-states", 460, 236, 1.0).expect("init landing-states");
-        assert!(app.render_frame());
-        assert_eq!(app.state_mask(), 0);
-
-        // Hover the group row (upper half of stage)
-        app.pointer_move(200.0, 82.0);
-        app.render_frame();
-        assert_ne!(
-            app.state_mask() & STATE_BIT_GROUP,
-            0,
-            "hovering Shader Pipeline row must set STATE_BIT_GROUP"
-        );
-
-        // Hover and press the primary button (lower left of stage)
-        app.pointer_move(110.0, 152.0);
-        app.render_frame();
-        assert_ne!(
-            app.state_mask() & STATE_BIT_HOVER,
-            0,
-            "hovering primary button must set STATE_BIT_HOVER"
-        );
-
-        app.pointer_down(110.0, 152.0, 0);
-        app.render_frame();
-        assert_ne!(
-            app.state_mask() & STATE_BIT_ACTIVE,
-            0,
-            "pressing primary button must set STATE_BIT_ACTIVE"
-        );
-
-        app.pointer_up(110.0, 152.0, 0);
-        app.render_frame();
-        assert_eq!(
-            app.state_mask() & STATE_BIT_ACTIVE,
-            0,
-            "releasing primary button must clear STATE_BIT_ACTIVE"
-        );
-
-        // Tab focus must set STATE_BIT_FOCUS
-        app.key_down("Tab", "", false, false, false, false);
-        app.render_frame();
-        assert_ne!(
-            app.state_mask() & STATE_BIT_FOCUS,
-            0,
-            "Tab focus must set STATE_BIT_FOCUS"
-        );
-    }
-
-    #[test]
-    fn landing_glass_toggles_change_rendered_pixels() {
-        let mut app = PreviewApp::new("landing-glass", 1024, 320, 2.0).expect("init landing-glass");
-        assert_eq!(app.physical_width(), 2048);
-        assert_eq!(app.physical_height(), 640);
-        // Verify fractional 1.25x exact physical resizing too
-        app.resize_physical(1280, 400, 1.25);
-        assert_eq!(app.physical_width(), 1280);
-        assert_eq!(app.physical_height(), 400);
-        assert!(app.render_frame());
-        let base_rgba = app.rgba_buf.clone();
-
-        // Toggle backdrop-blur-xl off
-        app.set_params(FX_DEFAULT & !FX_BLUR, 0);
-        assert!(app.render_frame());
-        assert_ne!(app.rgba_buf, base_rgba, "toggling backdrop-blur-xl must change pixels");
-
-        // Toggle bg-violet-600/20 on and rounded-2xl off
-        let no_blur = app.rgba_buf.clone();
-        app.set_params((FX_DEFAULT & !FX_RAD) | FX_TINT, 0);
-        assert!(app.render_frame());
-        assert_ne!(app.rgba_buf, no_blur, "toggling tint & radius must change pixels");
-    }
-
-    #[test]
-    fn landing_theme_dark_and_light_sync_palettes() {
-        for demo_id in ["landing-theme-dark", "landing-theme-light"] {
-            let mut app = PreviewApp::new(demo_id, 504, 196, 2.0).expect("init landing theme");
-            assert_eq!(app.physical_width(), 1008);
-            assert_eq!(app.physical_height(), 392);
+    fn landing_all_5_demos_render_and_switch_all_5_looks() {
+        for (demo_id, w, h) in [
+            ("landing-soft-static", 480, 320),
+            ("landing-notif-deck", 480, 340),
+            ("landing-glass-pass", 480, 320),
+            ("landing-releases-panel", 480, 360),
+            ("landing-kibby-review", 480, 320),
+        ] {
+            let mut app = PreviewApp::new(demo_id, w, h, 2.0).expect("init landing demo");
+            assert_eq!(app.physical_width(), w * 2);
+            assert_eq!(app.physical_height(), h * 2);
             assert!(app.render_frame());
-            let mut prev_rgba = app.rgba_buf.clone();
+            let mut prev = app.rgba_buf.clone();
 
-            for pal in 1..4 {
-                app.set_params(pal, 0);
+            for look in 1..5 {
+                app.set_look(look);
                 assert!(app.render_frame());
                 assert_ne!(
-                    app.rgba_buf, prev_rgba,
-                    "{demo_id}: switching palette to {pal} must change rendered pixels"
+                    app.rgba_buf, prev,
+                    "{demo_id}: switching to look {look} must change rendered pixels"
                 );
-                prev_rgba = app.rgba_buf.clone();
+                prev = app.rgba_buf.clone();
             }
         }
+    }
+
+    #[test]
+    fn landing_soft_static_toggles_and_class_override_change_pixels() {
+        let mut app = PreviewApp::new("landing-soft-static", 480, 320, 1.0)
+            .expect("init landing-soft-static");
+        assert!(app.render_frame());
+        let base = app.rgba_buf.clone();
+
+        // Toggle backdrop-blur-xl and scale-105 off via bitmask
+        app.set_params(HERO_TOK_ALL & !HERO_TOK_BLUR & !HERO_TOK_SCALE, 0);
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, base, "toggling blur & scale must change pixels");
+
+        // Toggle rounded-3xl off
+        let step1 = app.rgba_buf.clone();
+        app.set_params(HERO_TOK_ALL & !HERO_TOK_RADIUS, 0);
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, step1, "toggling radius must change pixels");
+
+        // Live tw!() class override with valid classes and typo diagnostic
+        assert!(app.set_tw_classes(
+            "w-full p-6 rounded-none bg-(--color-card)/90 shadow-none text-(--color-ink)"
+        ));
+        assert!(app.tw_diagnostic().is_empty());
+        assert!(app.render_frame());
+
+        assert!(!app.set_tw_classes("w-full roundd-xl"));
+        assert!(
+            app.tw_diagnostic().contains("rounded-xl"),
+            "expected typo suggestion in diagnostic, got: {}",
+            app.tw_diagnostic()
+        );
+    }
+
+    #[test]
+    fn landing_glass_pass_live_blur_radius_changes_pixels() {
+        let mut app = PreviewApp::new("landing-glass-pass", 480, 320, 1.0)
+            .expect("init landing-glass-pass");
+        assert!(app.render_frame());
+        let blur_24 = app.rgba_buf.clone();
+
+        app.set_blur_px(0);
+        assert_eq!(app.state_mask(), 0);
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, blur_24, "setting blur to 0px must change pixels");
+
+        let blur_0 = app.rgba_buf.clone();
+        app.set_blur_px(12);
+        assert_eq!(app.state_mask(), 12);
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, blur_0, "setting blur to 12px must change pixels");
+    }
+
+    #[test]
+    fn landing_notif_deck_interactive_click_shuffle_and_expand() {
+        let mut app = PreviewApp::new("landing-notif-deck", 480, 340, 1.0)
+            .expect("init landing-notif-deck");
+        assert!(app.render_frame());
+        assert_eq!(app.state_mask(), 0);
+        let initial = app.rgba_buf.clone();
+
+        // Click "Expand deck" pill at top-right (x=420, y=28)
+        app.pointer_move(420.0, 28.0);
+        app.pointer_down(420.0, 28.0, 0);
+        app.pointer_up(420.0, 28.0, 0);
+        assert!(app.render_frame());
+        assert_ne!(
+            app.state_mask() & (1 << 4),
+            0,
+            "clicking Expand deck must toggle expanded bit"
+        );
+        assert_ne!(app.rgba_buf, initial, "expanding deck must change pixels");
+
+        // Click top notification card (x=240, y=80) to shuffle front card
+        let expanded_px = app.rgba_buf.clone();
+        app.pointer_move(240.0, 80.0);
+        app.pointer_down(240.0, 80.0, 0);
+        app.pointer_up(240.0, 80.0, 0);
+        assert!(app.render_frame());
+        assert_eq!(
+            app.state_mask() & 0x3,
+            1,
+            "clicking top card must advance front_idx from 0 to 1"
+        );
+        assert_ne!(app.rgba_buf, expanded_px, "shuffling deck must change pixels");
+    }
+
+    #[test]
+    fn landing_kibby_review_live_tw_override_and_dead_v2_pruned() {
+        // Verify all 7 dead v2 landing demos are pruned (check DemoState directly on native host
+        // since JsValue::from_str is wasm32-only).
+        for dead in [
+            "now-playing",
+            "command-bar",
+            "audio-mixer",
+            "landing-states",
+            "landing-glass",
+            "landing-theme-dark",
+            "landing-theme-light",
+        ] {
+            assert!(
+                DemoState::from_id(dead).is_none(),
+                "dead v2 demo `{dead}` must be pruned"
+            );
+        }
+
+        let mut app = PreviewApp::new("landing-kibby-review", 480, 320, 1.0)
+            .expect("init landing-kibby-review");
+        assert!(app.render_frame());
+        let base = app.rgba_buf.clone();
+
+        assert!(app.set_tw_classes(
+            "w-[340px] p-10 rounded-none bg-(--color-card)/90 text-(--color-ink) shadow-none"
+        ));
+        assert!(app.tw_diagnostic().is_empty());
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, base, "live tw!() override must repaint Kibby review card");
+
+        assert!(!app.set_tw_classes("bg-znc-900"));
+        assert!(
+            app.tw_diagnostic().contains("bg-zinc-900"),
+            "expected typo suggestion, got: {}",
+            app.tw_diagnostic()
+        );
     }
 }
