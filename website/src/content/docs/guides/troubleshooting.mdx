@@ -1,11 +1,11 @@
 ---
-title: Troubleshooting & Compiler Errors
+title: Troubleshooting & compiler errors
 description: Understand tw!() compile-time diagnostics, Tailwind v3 to v4 renames, rounded overflow clipping, Cargo features, and dynamic themes.
 ---
 
 Because `tw!()` validates every utility class during compilation, most styling bugs show up immediately in `cargo check` instead of at runtime.
 
-## 1. Mistyped Classes & `did you mean` Suggestions
+## 1. Mistyped classes & `did you mean` suggestions
 
 When you mistype a utility name, color family, shade, or variant prefix inside `tw!("...")`, the compiler stops on that exact token and prints the closest valid match:
 
@@ -26,11 +26,11 @@ error: tw! error: unknown Tailwind class 'bg-violet-550' (hint: valid Tailwind c
 
 Note that `tw!()` expects a **single string literal** (`tw!("p-4 bg-zinc-900")`). If you want to split a long style across variables or compose conditional classes, use [`.mix()`](/guides/reusable-styles/).
 
-## 2. Common Tailwind v3 to v4 Renames
+## 2. Common Tailwind v3 to v4 renames
 
 ISS targets **Tailwind CSS v4**. Several v3 utility names were renamed or replaced in v4:
 
-| Tailwind v3 | Tailwind v4 (Use in ISS) | What ISS Does |
+| Tailwind v3 | Tailwind v4 (use in ISS) | What ISS does |
 | --- | --- | --- |
 | `bg-opacity-50` / `text-opacity-75` | `bg-violet-500/50` / `text-white/75` | Compile error with `/alpha` migration hint |
 | `flex-shrink-0` / `flex-shrink` | `shrink-0` / `shrink` | Compile error suggesting `shrink-0` / `shrink` |
@@ -39,7 +39,7 @@ ISS targets **Tailwind CSS v4**. Several v3 utility names were renamed or replac
 | `bg-gradient-to-r` | `bg-linear-to-r` | Prefer `bg-linear-to-*` in v4 (v3 alias also parses) |
 | `shadow` / `rounded` | `shadow-sm` / `rounded-sm` | Prefer explicit v4 size suffixes (`shadow-sm`, `rounded-sm`) |
 
-## 3. Common Iced Gotchas
+## 3. Common Iced gotchas
 
 ### Child headers or buttons poke past `rounded-*` corners
 

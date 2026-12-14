@@ -42,9 +42,9 @@ let style = IssStyle::new().p(5).bg(palette::WHITE).dark(|s| s.bg(palette::ZINC_
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `bg-<color>-<shade>` | `background-color: <palette>;` | `.bg(palette::ZINC_900)` |
 | `bg-blue-600/20` | `Alpha-modified background color;` | `.bg(palette::BLUE_600.alpha(0.2))` |
@@ -52,6 +52,6 @@ let style = IssStyle::new().p(5).bg(palette::WHITE).dark(|s| s.bg(palette::ZINC_
 | `bg-[#0d0f14]` | `Arbitrary hex/rgb/hsl/oklch color;` | `.bg(IssColor::hex(0x0D0F14))` |
 | `bg-(--color-surface)` | `background-color: var(--color-surface);` | `.bg_var("--color-surface")` |
 
-## Related Utilities
+## Related utilities
 
 [background-image](/utilities/background-image/) · [color](/utilities/color/) · [opacity](/utilities/opacity/)

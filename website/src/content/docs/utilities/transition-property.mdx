@@ -41,9 +41,9 @@ let style = IssStyle::new().transition_colors().duration_200().ease_out();
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `transition` | `Default color, opacity, shadow, transform transition (150ms);` | `.transition()` |
 | `transition-all` | `transition-property: all;` | `.transition_all()` |
@@ -51,10 +51,10 @@ let style = IssStyle::new().transition_colors().duration_200().ease_out();
 | `transition-none` | `transition-property: none;` | `.transition_none()` |
 | `transition-[width,background-color]` | `Custom property list;` | `.transition_property_custom("width,background-color")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Drive animated transitions in Iced subscriptions with `interpolate_styles(from, to, elapsed_ms)`.
 
-## Related Utilities
+## Related utilities
 
 [transition-duration](/utilities/transition-duration/) · [transition-timing-function](/utilities/transition-timing-function/) · [transition-delay](/utilities/transition-delay/) · [animation](/utilities/animation/)

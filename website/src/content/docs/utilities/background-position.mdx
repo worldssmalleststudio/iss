@@ -39,19 +39,19 @@ let style = IssStyle::new().bg_radial().bg_top_right().p(5);
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `bg-center / bg-top / bg-bottom` | `background-position: center / top / bottom;` | `.bg_center() / .bg_top()` |
 | `bg-left / bg-right` | `background-position: left / right;` | `.bg_left() / .bg_right()` |
 | `bg-top-left .. bg-bottom-right` | `Corner background positions;` | `.bg_top_left()` |
 | `bg-[position:20%_40%]` | `Arbitrary background position;` | `.bg_position(BgCoord::Pct(20.0), BgCoord::Pct(40.0))` |
 
-## Behavior Notes
+## Behavior notes
 
 - Use `bg-[position:...]` for arbitrary offsets so ISS disambiguates them from arbitrary colors.
 
-## Related Utilities
+## Related utilities
 
 [background-size](/utilities/background-size/) · [background-repeat](/utilities/background-repeat/) · [background-origin](/utilities/background-origin/)

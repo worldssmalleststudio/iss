@@ -39,9 +39,9 @@ let style = IssStyle::new().h(64).overflow_hidden().mask_b_from_pct(70.0).mask_b
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `mask-none` | `mask-image: none;` | `.mask_none()` |
 | `mask-t/r/b/l/x/y-from-60% / to-100%` | `Tailwind v4 edge fade masks;` | `.mask_b_from_pct(60.0).mask_b_to_pct(100.0)` |
@@ -50,10 +50,10 @@ let style = IssStyle::new().h(64).overflow_hidden().mask_b_from_pct(70.0).mask_b
 | `mask-conic-90` | `Conic sweep masks;` | `.mask_conic_deg(90.0)` |
 | `mask-[linear-gradient(...)]` | `Arbitrary CSS mask expression;` | `.mask_image_raw("linear-gradient(black, transparent)")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Requires the default `tiny-skia` Cargo feature.
 
-## Related Utilities
+## Related utilities
 
 [mask-composite](/utilities/mask-composite/) · [mask-mode](/utilities/mask-mode/) · [mask-size](/utilities/mask-size/) · [opacity](/utilities/opacity/)

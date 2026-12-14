@@ -1,5 +1,5 @@
 ---
-title: Dark Mode
+title: Dark mode
 description: Global dark mode with IssViewport::with_theme plus nested dark_scope, light_scope, and theme_scope islands.
 ---
 
@@ -17,7 +17,7 @@ ISS supports both global viewport dark mode and arbitrarily nested dark/light su
   caption="Click Switch to Light / Switch to Dark to toggle live dark_scope resolution inside Rust Iced"
 />
 
-## 1. Global Dark Mode via `IssViewport`
+## 1. Global dark mode via `IssViewport`
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
@@ -61,15 +61,15 @@ let card = container(text("Settings").tw(vp.tw(label_style))).tw(vp.tw(card_styl
   </TabItem>
 </Tabs>
 
-## 2. Strategy Selection (`IssThemeMode`)
+## 2. Strategy selection (`IssThemeMode`)
 
-| Mode | Viewport Helper | CSS Equivalent |
+| Mode | Viewport helper | CSS equivalent |
 | --- | --- | --- |
 | `IssThemeMode::System` | Default (`IssViewport::with_theme`) | `@media (prefers-color-scheme: dark)` |
 | `IssThemeMode::Class` | `vp.with_class_dark_mode()` | `@custom-variant dark (&:where(.dark, .dark *));` |
 | `IssThemeMode::DataAttribute` | `vp.with_data_theme_dark_mode()` | `@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));` |
 
-## 3. Scoped Subtrees: `dark_scope` & `light_scope`
+## 3. Scoped subtrees: `dark_scope` & `light_scope`
 
 Wrap any subtree in `dark_scope(...)`, `light_scope(...)`, or `theme_scope(is_dark, child)`. Descendants read the nearest enclosing scope during layout and draw without needing `vp.tw(...)` on every leaf.
 

@@ -39,9 +39,9 @@ let style = IssStyle::new().size(6).animate_spin().motion_reduce(|s| s.animate_n
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `animate-none` | `animation: none;` | `.animate_none()` |
 | `animate-spin` | `1s linear infinite 360deg rotation;` | `.animate_spin()` |
@@ -50,10 +50,10 @@ let style = IssStyle::new().size(6).animate_spin().motion_reduce(|s| s.animate_n
 | `animate-bounce` | `1s infinite vertical bounce;` | `.animate_bounce()` |
 | `animate-[spin_2s_linear_infinite]` | `Arbitrary keyframe string;` | `.animate_custom("spin 2s linear infinite")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Pair with `motion-reduce:animate-none` to respect reduced-motion preferences, and sample keyframes with `eval_animation(style, secs)`.
 
-## Related Utilities
+## Related utilities
 
 [transition-property](/utilities/transition-property/) · [rotate](/utilities/rotate/) · [scale](/utilities/scale/) · [opacity](/utilities/opacity/)

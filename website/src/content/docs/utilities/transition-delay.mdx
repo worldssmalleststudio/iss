@@ -39,18 +39,18 @@ let style = IssStyle::new().transition_opacity().duration(200).delay(150);
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `delay-0 / 75 / 100 / 150 / 200 / 300 / 500 / 700 / 1000` | `transition-delay: <n>ms;` | `.delay_150()` |
 | `delay-<ms>` | `Dynamic millisecond delay;` | `.delay(250)` |
 | `delay-[120ms]` | `Arbitrary transition delay;` | `.delay_custom("120ms")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Honored automatically by `interpolate_styles(from, to, elapsed_ms)`.
 
-## Related Utilities
+## Related utilities
 
 [transition-duration](/utilities/transition-duration/) · [transition-property](/utilities/transition-property/)

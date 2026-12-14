@@ -39,19 +39,19 @@ let style = IssStyle::new().w_full().min_h(48).p(5);
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `min-h-<n>` | `min-height: calc(var(--spacing) * <n>);` | `.min_h(16)` |
 | `min-h-0 / min-h-full / min-h-screen` | `min-height: 0px / 100% / 100vh;` | `.min_h(0) / .min_h_full() / .min_h_screen()` |
 | `min-h-dvh / min-h-fit` | `Viewport and intrinsic min-height;` | `.min_h_fit()` |
 | `min-h-[120px]` | `min-height: 120px;` | `.min_h_px(120)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Add `min-h-0` inside nested flex columns so scrollable children shrink instead of overflowing.
 
-## Related Utilities
+## Related utilities
 
 [height](/utilities/height/) · [max-height](/utilities/max-height/) · [min-block-size](/utilities/min-block-size/)

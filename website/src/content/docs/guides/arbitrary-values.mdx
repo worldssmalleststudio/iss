@@ -1,5 +1,5 @@
 ---
-title: Arbitrary Values & Escape Hatches
+title: Arbitrary values & escape hatches
 description: Use exact pixel sizes, hex colors, custom grid tracks, opacity modifiers, negative offsets, calc(), theme variables, and raw Iced overrides.
 ---
 
@@ -7,7 +7,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 When design tokens or standard spacing steps are not exact enough, ISS supports Tailwind CSS v4 arbitrary bracket syntax, opacity modifiers, negative values, `!important`, `calc()`, CSS variables, and direct escape hatches back to raw Iced widget methods.
 
-## 1. Square-Bracket Arbitrary Values
+## 1. Square-bracket arbitrary values
 
 Use `[...]` anywhere you need an exact pixel size, percentage, color, grid track list, or custom box shadow. Underscores (`_`) inside brackets represent spaces, just like Tailwind CSS.
 
@@ -35,7 +35,7 @@ let layout = grid_tw(
 );
 ```
 
-## 2. Opacity Modifiers, Negatives, and `!important`
+## 2. Opacity modifiers, negatives, and `!important`
 
 - **Opacity modifiers:** Append `/60` (percentage) or `/[0.42]` (arbitrary alpha) to any palette color, arbitrary hex color, or theme variable: `bg-violet-500/60`, `bg-[#120f1d]/[0.42]`, `border-white/15`.
 - **Negative values:** Prefix margin, inset, translate, rotate, skew, or z-index utilities with `-`: `-mt-2`, `-mx-4`, `-translate-x-1/2`, `-rotate-3`, `-z-10`.
@@ -49,7 +49,7 @@ let badge = container(text("LIVE").tw(tw!("text-xs font-bold text-rose-200")))
     .tw(tw!("-mt-2 -rotate-3 px-2.5 py-1 bg-rose-500/[0.42] border border-rose-400/60 rounded-full p-2!"));
 ```
 
-## 3. `calc()` and Custom Properties (`var(--token)`)
+## 3. `calc()` and custom properties (`var(--token)`)
 
 Fold arithmetic expressions at compile time with `calc(...)` (such as `w-[calc(100px+2rem)]`, `w-[calc(50%+25%)]`, or `p-[calc(1rem+4px)]`), or reference live `theme_provider` design tokens with Tailwind v4 shorthand `(--token)` or standard `var(--token, fallback)`.
 
@@ -81,7 +81,7 @@ let card = container(text("Adaptive width").tw(IssStyle::new().text_sm().text_co
   </TabItem>
 </Tabs>
 
-## 4. Escaping Back to Raw Iced
+## 4. Escaping back to raw Iced
 
 Because `.tw(...)` works on standard Iced widgets and returns an `iced::Element`, you can always drop back to raw Iced methods before `.tw(...)`, or skip ISS entirely for a custom widget or canvas:
 

@@ -49,19 +49,19 @@ let style = IssStyle::new()
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `backdrop-blur-none` | `backdrop-filter: blur(0);` | `.backdrop_blur_none()` |
 | `backdrop-blur-xs / sm / md / lg` | `backdrop-filter: blur(4px / 8px / 12px / 16px);` | `.backdrop_blur_md()` |
 | `backdrop-blur-xl / 2xl / 3xl` | `backdrop-filter: blur(24px / 40px / 64px);` | `.backdrop_blur_xl()` |
 | `backdrop-blur-[10px]` | `backdrop-filter: blur(10px);` | `.backdrop_blur_px(10)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Pair with a translucent fill like `bg-zinc-900/60` so the blurred backdrop shows through; requires the default `tiny-skia` Cargo feature.
 
-## Related Utilities
+## Related utilities
 
 [backdrop-filter](/utilities/backdrop-filter/) · [backdrop-saturate](/utilities/backdrop-filter-saturate/) · [backdrop-brightness](/utilities/backdrop-filter-brightness/) · [blur](/utilities/filter-blur/)

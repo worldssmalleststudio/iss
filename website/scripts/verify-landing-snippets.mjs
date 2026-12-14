@@ -128,7 +128,15 @@ const cargo = (args, input) =>
     maxBuffer: 64 * 1024 * 1024,
   });
 
-const build = cargo(['build', '--quiet', '--release', '--bins']);
+// ISS_TWCHECK_BIN=<path> reuses an iss-landing-twcheck binary built earlier from the same
+// crates/iss-core, so the parse checks run without cargo. The typed builder compile check
+// needs cargo and is skipped in that mode.
+const prebuilt = process.env.ISS_TWCHECK_BIN;
+if (prebuilt && !fs.existsSync(prebuilt)) {
+  console.error(`FAIL: ISS_TWCHECK_BIN does not exist: ${prebuilt}`);
+  process.exit(1);
+}
+const build = prebuilt ? { status: 0 } : cargo(['build', '--quiet', '--release', '--bins']);
 if (build.status !== 0) {
   const errs = (build.stderr.match(/^error(\[E\d+\])?: .*$/gm) ?? []).slice(0, 40);
   const where = (build.stderr.match(/^\s+--> src\/bin\/typed\.rs:\d+.*$/gm) ?? []).slice(0, 40);
@@ -146,7 +154,10 @@ if (build.status !== 0) {
 } else {
   const presetInputs = presets.filter((p) => p.message).map((p) => p.tw);
   const inputs = [...classes.keys(), ...samples, ...presetInputs, ...probes];
-  const run = cargo(['run', '--quiet', '--release', '--bin', 'iss-landing-twcheck'], inputs.join('\n') + '\n');
+  const input = inputs.join('\n') + '\n';
+  const run = prebuilt
+    ? spawnSync(prebuilt, [], { input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    : cargo(['run', '--quiet', '--release', '--bin', 'iss-landing-twcheck'], input);
   if (run.status !== 0) {
     console.error(run.stderr);
     console.error('FAIL: could not run the iss_core checker');
@@ -184,5 +195,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `PASS: ${paletteCount} palette colors match, ${classes.size} page class strings and ${samples.length} grammar samples parse with iss_core, ${typedLines.length} typed builder calls compile, ${presets.filter((p) => p.message).length} typo messages and ${probes.length} probe tokens match the hint port.`,
+  `PASS: ${paletteCount} palette colors match, ${classes.size} page class strings and ${samples.length} grammar samples parse with iss_core, ${typedLines.length} typed builder calls ${prebuilt ? 'map (compile check skipped: no cargo)' : 'compile'}, ${presets.filter((p) => p.message).length} typo messages and ${probes.length} probe tokens match the hint port.`,
 );

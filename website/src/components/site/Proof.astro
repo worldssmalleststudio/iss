@@ -11,7 +11,8 @@ import { stats } from '../../data/landing';
           <li class="num">
             <span class="num-v">
               {s.lead && <span class="num-lead">{s.lead}</span>}
-              {s.value}
+              <span>{s.value}</span>
+              {s.unit && <span class="num-unit">{s.unit}</span>}
             </span>
             <span class="num-l">{s.label}</span>
           </li>

@@ -39,9 +39,9 @@ let style = IssStyle::new().text_color(palette::ZINC_900).dark(|s| s.text_color(
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `text-<color>-<shade>` | `color: <palette>;` | `.text_color(palette::SKY_400)` |
 | `text-white / text-black` | `color: #ffffff / #000000;` | `.text_color(palette::WHITE)` |
@@ -50,6 +50,6 @@ let style = IssStyle::new().text_color(palette::ZINC_900).dark(|s| s.text_color(
 | `text-[#38bdf8]` | `Arbitrary hex/rgb color;` | `.text_color(IssColor::hex(0x38BDF8))` |
 | `text-(--color-fg)` | `color: var(--color-fg);` | `.text_color_var("--color-fg")` |
 
-## Related Utilities
+## Related utilities
 
 [background-color](/utilities/background-color/) · [text-decoration-color](/utilities/text-decoration-color/) · [caret-color](/utilities/caret-color/)

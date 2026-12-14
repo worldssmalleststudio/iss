@@ -38,9 +38,9 @@ let style = IssStyle::new().p(5).bg(palette::ZINC_900).rounded_2xl().border();
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `rounded-none / xs / sm / md / lg` | `border-radius: 0 .. 0.5rem;` | `.rounded_md() / .rounded_lg()` |
 | `rounded-xl .. rounded-4xl / full` | `border-radius: 0.75rem .. 9999px;` | `.rounded_xl() / .rounded_full()` |
@@ -49,11 +49,11 @@ let style = IssStyle::new().p(5).bg(palette::ZINC_900).rounded_2xl().border();
 | `rounded-[14px]` | `border-radius: 14px;` | `.rounded_px(14)` |
 | `rounded-(--radius-card)` | `border-radius: var(--radius-card);` | `.rounded_var("--radius-card")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Logical `rounded-s/e/ss/se/ee/es-*` flip automatically inside `dir_rtl(...)`.
 - Add `overflow-hidden` when flush child backgrounds or buttons touch the rounded edges.
 
-## Related Utilities
+## Related utilities
 
 [border-width](/utilities/border-width/) · [overflow](/utilities/overflow/) · [outline-width](/utilities/outline-width/)

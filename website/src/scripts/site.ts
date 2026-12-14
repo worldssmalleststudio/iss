@@ -2,13 +2,13 @@
 // every snippet from the same string, so the code and the preview can never disagree.
 //
 //   looks     five @theme looks, switched with an ordered-dither wipe (shared with the docs)
-//   peel      the hero's class stickers take their class off the card and put it back
+//   toggles   the hero's class pills turn their class off on the card and back on
 //   curtain   drag between raw Iced and ISS; hover a widget to read its tw! string
 //   sandbox   type classes; typos get iss_core's own diagnostic and a one-click fix
 
 import { heroClasses, looks, presets, sandboxAccept, themeBlock, type Look, type LookId } from '../data/landing';
 import { twCss, supports, splitVariant, decl } from '../lib/tw-preview';
-import { receiptHtml, classSpans } from '../lib/receipt';
+import { classSpans } from '../lib/receipt';
 import { highlightRust } from '../lib/highlight-rust';
 import { typedChain } from '../lib/typed-builder';
 import { suggestClassFix, unknownDiagnostic, suggestedFix } from '../lib/iss-suggest';
@@ -271,32 +271,20 @@ function initCopy() {
   });
 }
 
-/* ---------------- Moment 1: peel ---------------- */
+/* ---------------- Moment 1: class toggles ---------------- */
 
-function initPeel() {
+function initTokens() {
   const style = $('style[data-tw-style="hero"]');
-  const code = $('[data-hero-code]');
-  if (!style || !code) return;
-  const peeled = new Set<string>();
-  $$<HTMLButtonElement>('[data-peel-token]').forEach((b) =>
+  if (!style) return;
+  const off = new Set<string>();
+  $$<HTMLButtonElement>('[data-tok]').forEach((b) =>
     b.addEventListener('click', () => {
-      const tw = b.dataset.peelToken!;
-      const peeling = !peeled.has(tw);
-      if (peeling) peeled.add(tw);
-      else peeled.delete(tw);
-      b.setAttribute('aria-pressed', peeling ? 'false' : 'true');
-      if (!reduced()) {
-        // A quick lift before the spring settles it: off the card, or back onto it.
-        b.animate(
-          peeling
-            ? [{ transform: 'none' }, { transform: 'translateY(-18px) rotate(-9deg) scale(1.1)', offset: 0.35 }, { transform: 'none' }]
-            : [{ transform: 'translateY(-16px) scale(1.14)' }, { transform: 'none' }],
-          { duration: peeling ? 560 : 440, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' },
-        );
-      }
-      const classes = heroClasses(peeled);
-      style.textContent = twCss('[data-tw-id="hero-card"]', classes);
-      code.innerHTML = receiptHtml('container(player)', classes);
+      const tw = b.dataset.tok!;
+      const turningOff = !off.has(tw);
+      if (turningOff) off.add(tw);
+      else off.delete(tw);
+      b.setAttribute('aria-pressed', turningOff ? 'false' : 'true');
+      style.textContent = twCss('[data-tw-id="hero-card"]', heroClasses(off));
     }),
   );
 }
@@ -602,7 +590,7 @@ export function boot() {
   initRadioKeys();
   initPlain();
   initCopy();
-  initPeel();
+  initTokens();
   initCurtain();
   initSandbox();
   initCta();

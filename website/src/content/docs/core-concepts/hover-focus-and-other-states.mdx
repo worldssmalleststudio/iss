@@ -1,5 +1,5 @@
 ---
-title: Hover, Focus & States
+title: Hover, focus & states
 description: Interactive states, named group/<name> and peer/<name>, nth-* structural selectors, rendered pseudo-elements, ARIA, data-*, and RTL.
 ---
 
@@ -17,11 +17,11 @@ ISS implements Tailwind CSS v4's full selector engine in Iced: interactive state
   caption="Hover, press, and click controls below to trigger live ISS state variants in Rust Iced"
 />
 
-## Interactive & Form States
+## Interactive & form states
 
 Stack variants in any order (for example `dark:hover:bg-zinc-800` or `disabled:opacity-50`). Supported states include `hover:`, `focus:`, `focus-visible:`, `focus-within:`, `active:`, `disabled:`, `enabled:`, `checked:`, `indeterminate:`, `required:`, `valid:`, `invalid:`, `in-range:`, `out-of-range:`, `placeholder-shown:`, `autofill:`, `read-only:`, `open:`, `inert:`, `visited:`, and `target:`.
 
-## `group`, `peer`, and Relational Selectors
+## `group`, `peer`, and relational selectors
 
 Mark an ancestor with `group` (or isolated `group/card`) and style descendants with `group-hover:*` or `group-hover/card:*`. Mark a preceding sibling with `peer` to drive `peer-checked:*` or `peer-invalid:*` styles. ISS also supports `has-*`, `not-*`, and `in-*`.
 
@@ -70,7 +70,7 @@ let card = col_tw([text("Project Alpha").tw(title_style)], card_style);
   </TabItem>
 </Tabs>
 
-## Structural Selectors & Rendered Pseudo-Elements
+## Structural selectors & rendered pseudo-elements
 
 Inside `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `list_tw`, ISS evaluates `first:`, `last:`, `only:`, `odd:`, `even:`, `nth-*`, `empty:`, direct-child `*:*`, and descendant `**:*`. Pseudo-element prefixes (`before:`, `after:`, `placeholder:`, `marker:`, `first-line:`, and `first-letter:`) render directly alongside your widget.
 
@@ -84,9 +84,9 @@ let callout = container(text("Verified build").tw(tw!("text-sm text-zinc-100")))
     ));
 ```
 
-## ARIA, Data Attributes, RTL & Media Preferences
+## ARIA, data attributes, RTL & media preferences
 
-| Category | Supported Prefixes | Runtime Source |
+| Category | Supported prefixes | Runtime source |
 | --- | --- | --- |
 | ARIA attributes | `aria-expanded:`, `aria-selected:`, `aria-checked:`, `aria-[sort=ascending]:` | `IssNodeState::with_aria` / `SelectorEvalContext` |
 | Data attributes | `data-active:`, `data-[state=open]:`, `group-data-[...]:`, `peer-data-[...]:` | `IssNodeState::with_data` |

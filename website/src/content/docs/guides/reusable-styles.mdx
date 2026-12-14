@@ -1,5 +1,5 @@
 ---
-title: Reusable Styles & .mix()
+title: Reusable styles & .mix()
 description: Organize real Iced apps with shared const TwStyle definitions, .mix() variant overrides, dynamic runtime styles, and reusable widget helpers.
 ---
 
@@ -7,7 +7,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 As an Iced app grows, repeating long utility strings across every `view()` function gets noisy. ISS lets you extract shared `const` styles, compose variants with `.mix(...)`, and wrap recurring patterns in small Rust helper functions.
 
-## 1. Shared `const` Styles
+## 1. Shared `const` styles
 
 Every `tw!("...")` call evaluates to a `Copy` `TwStyle` value that you can store in `const` items and reuse across modules.
 
@@ -37,7 +37,7 @@ fn panel<'a>(on_save: Message) -> iced::Element<'a, Message> {
 }
 ```
 
-## 2. Composing Variants with `.mix(...)`
+## 2. Composing variants with `.mix(...)`
 
 Both `TwStyle` and `IssStyle` implement `.mix(other)` (also aliased as `.merge(other)`). Properties in `other` override matching properties in the base style using last-write-wins precedence while preserving everything else (padding, radius, cursor, borders).
 
@@ -118,7 +118,7 @@ if is_full_width {
 }
 ```
 
-## 3. Mixing `tw!()` with Dynamic Runtime Values
+## 3. Mixing `tw!()` with dynamic runtime values
 
 Static `tw!()` styles compose directly with dynamic `IssStyle` values computed from application state (such as a live progress bar percentage or a user-picked color).
 
@@ -137,7 +137,7 @@ fn progress_bar<'a, M: 'a>(progress: f32, accent: IssColor) -> iced::Element<'a,
 }
 ```
 
-## 4. Reusable Styled Helper Functions
+## 4. Reusable styled helper functions
 
 Wrap recurring UI primitives into plain Rust functions instead of duplicating widget trees:
 

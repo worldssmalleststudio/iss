@@ -39,9 +39,9 @@ let style = IssStyle::new().flex_1().min_w(0);
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `min-w-<n>` | `min-width: calc(var(--spacing) * <n>);` | `.min_w(48)` |
 | `min-w-0 / min-w-full` | `min-width: 0px / 100%;` | `.min_w(0) / .min_w_full()` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().flex_1().min_w(0);
 | `min-w-3xs .. min-w-7xl` | `Container scale minimum widths;` | `.min_w_px(384)` |
 | `min-w-[200px]` | `min-width: 200px;` | `.min_w_px(200)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Add `min-w-0` to flex children with `truncate` text so they shrink inside narrow panes.
 
-## Related Utilities
+## Related utilities
 
 [width](/utilities/width/) · [max-width](/utilities/max-width/) · [min-inline-size](/utilities/min-inline-size/)

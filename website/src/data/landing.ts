@@ -2,30 +2,32 @@
 // parser (iss_core::parse_classes), the preview mapping and the typed builder by
 // scripts/verify-landing-snippets.mjs.
 
-/* ---------------- Moment 1: the peelable class stickers ---------------- */
+/* ---------------- Moment 1: the class toggle bar ---------------- */
 
-export interface HeroSticker {
+export interface HeroToggle {
   tw: string;
-  /** Resting tilt in degrees. */
-  tilt: number;
-  /** Where the sticker sits around the card on wide screens. */
-  spot: 'tl' | 'tr' | 'ml' | 'mr' | 'bl' | 'br';
+  /** Pill colour by kind: sky for layout and size, peach for colour, butter for effects. */
   tone: 'a1' | 'a2' | 'a3';
 }
 
-/** The card's class string, in order. Stickers can be peeled off; the rest stays. */
+/** The card's class string, in order. Toggles can turn a class off; the rest stays. */
 export const heroOrder = ['w-[360px]', 'p-6', 'rounded-3xl', 'bg-white/75', 'backdrop-blur-xl', 'shadow-xl', 'scale-105', 'text-zinc-950'];
 
-export const heroStickers: HeroSticker[] = [
-  { tw: 'backdrop-blur-xl', tilt: -2, spot: 'tl', tone: 'a1' },
-  { tw: 'rounded-3xl', tilt: 1.5, spot: 'tr', tone: 'a3' },
-  { tw: 'p-6', tilt: 2.5, spot: 'ml', tone: 'a3' },
-  { tw: 'shadow-xl', tilt: -1.5, spot: 'mr', tone: 'a2' },
-  { tw: 'bg-white/75', tilt: 1.5, spot: 'bl', tone: 'a2' },
-  { tw: 'scale-105', tilt: -2.5, spot: 'br', tone: 'a1' },
+export const heroToggles: HeroToggle[] = [
+  { tw: 'p-6', tone: 'a1' },
+  { tw: 'rounded-3xl', tone: 'a1' },
+  { tw: 'bg-white/75', tone: 'a2' },
+  { tw: 'backdrop-blur-xl', tone: 'a3' },
+  { tw: 'shadow-xl', tone: 'a3' },
+  { tw: 'scale-105', tone: 'a1' },
 ];
 
-export const heroClasses = (peeled: Set<string> = new Set()) => heroOrder.filter((t) => !peeled.has(t)).join(' ');
+const toggleable = new Set(heroToggles.map((t) => t.tw));
+
+/** Each class of the card in order, and whether a visitor can turn it off. */
+export const heroTokens = heroOrder.map((tw) => ({ tw, toggle: toggleable.has(tw), tone: heroToggles.find((t) => t.tw === tw)?.tone }));
+
+export const heroClasses = (off: Set<string> = new Set()) => heroOrder.filter((t) => !off.has(t)).join(' ');
 
 /* ---------------- Moment 2: raw Iced versus ISS ---------------- */
 
@@ -205,15 +207,17 @@ export const presets: Preset[] = [
 
 export interface Stat {
   value: string;
-  /** Small text set before the value, e.g. "Iced". */
+  /** Small text set before the value on the same baseline, e.g. "Iced". */
   lead?: string;
+  /** Small unit after the value on the same baseline, e.g. "%". */
+  unit?: string;
   label: string;
 }
 
 // Figures from the project README (Benchmarks and parity) and its no-unsafe note.
 export const stats: Stat[] = [
   { value: '184', label: 'of 184 Tailwind CSS v4 utility pages covered' },
-  { value: '98.92%', label: 'mean pixel match with headless Chromium, over 63 runs' },
+  { value: '98.92', unit: '%', label: 'mean pixel match with headless Chromium, over 63 runs' },
   { value: '0', label: 'lines of unsafe Rust in the workspace' },
   { value: '0.14', lead: 'Iced', label: 'supported by ISS 0.2, MIT licensed' },
 ];
@@ -222,7 +226,11 @@ export const stats: Stat[] = [
 export function allClassStrings(): Map<string, string> {
   const out = new Map<string, string>();
   out.set(heroClasses(), 'hero card (all stickers on)');
-  for (const s of heroStickers) out.set(heroClasses(new Set([s.tw])), `hero card without ${s.tw}`);
+  // Every on and off combination of the six toggles.
+  for (let mask = 1; mask < 1 << heroToggles.length; mask++) {
+    const off = new Set(heroToggles.filter((_, i) => mask & (1 << i)).map((t) => t.tw));
+    out.set(heroClasses(off), `hero card without ${[...off].join(', ')}`);
+  }
   for (const x of xray) out.set(x.tw, `curtain ${x.id}`);
   out.set(sandboxStart, 'sandbox start');
   out.set(sandboxAccept, 'sandbox accept button');

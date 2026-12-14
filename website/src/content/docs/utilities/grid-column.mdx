@@ -39,9 +39,9 @@ let style = IssStyle::new().col_span(2).p(4).rounded_xl();
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `col-span-1 .. col-span-12` | `grid-column: span <n> / span <n>;` | `.col_span(2)` |
 | `col-span-full` | `grid-column: 1 / -1;` | `.col_span_full()` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().col_span(2).p(4).rounded_xl();
 | `col-end-<n> / col-end-auto` | `grid-column-end: <n> / auto;` | `.col_end(4)` |
 | `col-auto` | `grid-column: auto;` | `.col_auto()` |
 
-## Behavior Notes
+## Behavior notes
 
 - Applies to direct children of `grid_tw`, including negative end lines such as `col-end-[-1]`.
 
-## Related Utilities
+## Related utilities
 
 [grid-template-columns](/utilities/grid-template-columns/) · [grid-row](/utilities/grid-row/) · [grid-auto-flow](/utilities/grid-auto-flow/)

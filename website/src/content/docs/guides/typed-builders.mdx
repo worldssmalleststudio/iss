@@ -1,5 +1,5 @@
 ---
-title: Typed Rust Builders
+title: Typed Rust builders
 description: Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::* for IDE autocomplete and compile-time type checking.
 ---
 
@@ -44,7 +44,7 @@ let card = container(body).tw(
   </TabItem>
 </Tabs>
 
-## Concise Builder with `iss::short::*`
+## Concise builder with `iss::short::*`
 
 ```rust
 use iced::widget::text;
@@ -61,11 +61,11 @@ let pill = text("Active").tw(
 );
 ```
 
-## Units: `TwUnit` vs Exact Pixels (`_px`)
+## Units: `TwUnit` vs exact pixels (`_px`)
 
 Spacing and sizing methods follow Tailwind's `1 unit = 4px` scale via `TwUnit`, accepting integers and decimals (`.p(4)` = `16px`, `.py(1.5)` = `6px`). Append `_px` for exact pixels (`.p_px(14)`, `.w_px(280)`).
 
-## State Builders, `.mix()`, and Mixing with `tw!()`
+## State builders, `.mix()`, and mixing with `tw!()`
 
 Chain state closures (`.hover(...)`, `.focus(...)`, `.active(...)`, `.disabled(...)`, `.dark(...)`), compose styles with `.mix(...)`, and freely mix typed builders with `tw!()` strings:
 

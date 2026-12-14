@@ -37,9 +37,9 @@ let actions = row_tw([cancel_btn, save_btn], IssStyle::new().items_center().gap(
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `gap-<n>` | `gap: calc(var(--spacing) * <n>);` | `.gap(4)` |
 | `gap-x-<n>` | `column-gap: calc(var(--spacing) * <n>);` | `.gap_x(3)` |
@@ -47,10 +47,10 @@ let actions = row_tw([cancel_btn, save_btn], IssStyle::new().items_center().gap(
 | `gap-[14px]` | `gap: 14px;` | `.gap_px(14)` |
 | `gap-(--spacing-gap)` | `gap: var(--spacing-gap);` | `.gap_var("--spacing-gap")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Use with `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, or `columns_tw` (native Iced `Row`/`Column` children are private).
 
-## Related Utilities
+## Related utilities
 
 [padding](/utilities/padding/) · [margin](/utilities/margin/) · [flex-direction](/utilities/flex-direction/) · [grid-template-columns](/utilities/grid-template-columns/)

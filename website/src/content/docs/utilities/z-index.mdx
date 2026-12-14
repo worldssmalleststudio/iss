@@ -39,19 +39,19 @@ let style = IssStyle::new().absolute().z_40().rounded_xl().shadow_xl();
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `z-0 .. z-50` | `z-index: 0 .. 50;` | `.z_0() .. .z_50()` |
 | `-z-10` | `z-index: -10;` | `.z(-10)` |
 | `z-auto` | `z-index: auto;` | `.z_auto()` |
 | `z-[100]` | `z-index: 100;` | `.z(100)` |
 
-## Behavior Notes
+## Behavior notes
 
 - `stack_tw` sorts overlapping children by `z-index` with stable document-order tie-breaking; wrap in `isolate` when using negative `-z-*` layers.
 
-## Related Utilities
+## Related utilities
 
 [position](/utilities/position/) · [isolation](/utilities/isolation/) · [top / right / bottom / left](/utilities/top-right-bottom-left/)

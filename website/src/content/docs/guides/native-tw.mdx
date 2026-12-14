@@ -1,5 +1,5 @@
 ---
-title: Styling Native Widgets
+title: Styling native widgets
 description: Practical cheat sheet for styling built-in Iced widgets with .tw() and composing multi-child layouts with row_tw, col_tw, flex_tw, and grid_tw.
 ---
 
@@ -17,11 +17,11 @@ Call `.tw(...)` on any native Iced widget after importing `TwExt`, and use ISS l
   caption="Type in the input, toggle the checkbox, and click Save"
 />
 
-## Native Widget Cheat Sheet
+## Native widget cheat sheet
 
 Every widget below accepts compile-time `tw!("...")`, typed `IssStyle` builders, or viewport-resolved `vp.tw(...)`.
 
-| Iced Widget | Common Classes | Notes |
+| Iced widget | Common classes | Notes |
 | --- | --- | --- |
 | `container(...)` | `p-*`, `w-*`, `h-*`, `bg-*`, `bg-linear-to-*`, `border`, `rounded-*`, `shadow-*`, `backdrop-blur-*`, `overflow-hidden` | Add `overflow-hidden` when flush children touch `rounded-*` corners |
 | `button(...)` | `px-*`, `py-*`, `bg-*`, `hover:*`, `active:*`, `disabled:*`, `border`, `rounded-*`, `cursor-pointer` | Hover/active overrides automatically inherit base `rounded-*`, `border`, and `shadow-*` |
@@ -31,7 +31,7 @@ Every widget below accepts compile-time `tw!("...")`, typed `IssStyle` builders,
 | `scrollable(...)` | `overflow-y-auto`, `scrollbar-thin`, `scrollbar-none`, `scrollbar-thumb-*`, `scrollbar-track-*` | Pair with `max-h-*` or `min-h-0` inside flex columns |
 | `svg(...)` | `w-*`, `h-*`, `opacity-*` | Use `svg_tw` / `svg_handle_tw` for CSS `fill-*` and `stroke-*` |
 
-## Controlled State Styling with `.tw_state(...)`
+## Controlled state styling with `.tw_state(...)`
 
 Pass an explicit `IssNodeState` when a state comes from your app model (such as form validation or selection).
 
@@ -88,7 +88,7 @@ let save_btn = button(text("Save").tw(IssStyle::new().text_sm().font_medium().te
   </TabItem>
 </Tabs>
 
-## Multi-Child Layouts: `row_tw`, `col_tw`, `flex_tw`, `grid_tw`
+## Multi-child layouts: `row_tw`, `col_tw`, `flex_tw`, `grid_tw`
 
 Iced keeps the children inside `Row` and `Column` private, so ISS provides layout helpers that handle `gap-*`, `justify-*`, `items-*`, wrapping, 2D grids, `divide-*`, and structural child selectors (`first:*`, `odd:*`, `peer-*`).
 

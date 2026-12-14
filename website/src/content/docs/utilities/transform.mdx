@@ -39,19 +39,19 @@ let style = IssStyle::new().translate_y(1).hover(|s| s.transform_none());
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `transform-none` | `transform: none;` | `.transform_none()` |
 | `transform-gpu` | `GPU-accelerated transform hint;` | `.transform_gpu()` |
 | `transform-cpu` | `CPU transform hint;` | `.transform_cpu()` |
 | `transform-[translateX(12px)_rotate(6deg)]` | `Raw CSS transform chain;` | `.transform_raw("translateX(12px) rotate(6deg)")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Individual utilities compose in standard CSS order: `translate -> rotate -> scale -> transform`.
 
-## Related Utilities
+## Related utilities
 
 [translate](/utilities/translate/) · [rotate](/utilities/rotate/) · [scale](/utilities/scale/) · [transform-origin](/utilities/transform-origin/)

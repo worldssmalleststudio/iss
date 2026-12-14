@@ -109,53 +109,53 @@ export default defineConfig({
     "collapsed": false,
     "items": [
       {
-        "label": "Getting Started",
+        "label": "Getting started",
         "slug": "guides/getting-started"
       },
       {
-        "label": "Styling Native Widgets",
+        "label": "Styling native widgets",
         "slug": "guides/native-tw"
       },
       {
-        "label": "Reusable Styles & .mix()",
+        "label": "Reusable styles & .mix()",
         "slug": "guides/reusable-styles"
       },
       {
-        "label": "Arbitrary Values & Escape Hatches",
+        "label": "Arbitrary values & escape hatches",
         "slug": "guides/arbitrary-values"
       },
       {
-        "label": "Typed Rust Builders",
+        "label": "Typed Rust builders",
         "slug": "guides/typed-builders"
       },
       {
-        "label": "Troubleshooting & Compiler Errors",
+        "label": "Troubleshooting & compiler errors",
         "slug": "guides/troubleshooting"
       }
     ]
   },
   {
-    "label": "Core Concepts",
+    "label": "Core concepts",
     "collapsed": false,
     "items": [
       {
-        "label": "Styling with Utilities",
+        "label": "Styling with utilities",
         "slug": "core-concepts/styling-with-utilities"
       },
       {
-        "label": "Hover, Focus & States",
+        "label": "Hover, focus & states",
         "slug": "core-concepts/hover-focus-and-other-states"
       },
       {
-        "label": "Responsive & Container Queries",
+        "label": "Responsive & container queries",
         "slug": "core-concepts/responsive-design"
       },
       {
-        "label": "Dark Mode",
+        "label": "Dark mode",
         "slug": "core-concepts/dark-mode"
       },
       {
-        "label": "Theme Variables",
+        "label": "Theme variables",
         "slug": "core-concepts/theme-variables"
       }
     ]
@@ -251,7 +251,7 @@ export default defineConfig({
         ]
       },
       {
-        "label": "Flexbox & Grid",
+        "label": "Flexbox & grid",
         "collapsed": false,
         "items": [
           {
@@ -801,7 +801,7 @@ export default defineConfig({
         ]
       },
       {
-        "label": "Transitions & Animation",
+        "label": "Transitions & animation",
         "collapsed": false,
         "items": [
           {

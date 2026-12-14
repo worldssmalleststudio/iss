@@ -1,5 +1,5 @@
 ---
-title: Getting Started
+title: Getting started
 description: Install ISS in a Rust Iced app, configure Cargo features, and style your first interactive widget with tw!() or iss::typed.
 ---
 
@@ -22,11 +22,11 @@ iss = "0.2"
 If your project is still on Iced 0.13, use `iss = "0.1"` (`v0.1.0` stays on crates.io for Iced 0.13).
 :::
 
-### Cargo Features
+### Cargo features
 
 Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass (`backdrop-blur-*`), masks, and filters work out of the box.
 
-| Feature | Included by Default | What It Enables |
+| Feature | Included by default | What it enables |
 | --- | --- | --- |
 | `default` (`wgpu` + `tiny-skia`) | Yes | GPU rendering plus frosted glass (`backdrop-blur-*`), blur filters, blend modes, CSS masks, and rounded child clipping |
 | `wgpu` | Yes | Minimal GPU-only build (`default-features = false, features = ["wgpu"]`) if your app does not need blur or masks |
@@ -36,7 +36,7 @@ Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass 
 To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#120f1d]/62 backdrop-blur-xl`.
 :::
 
-## 2. Style Your First Widget
+## 2. Style your first widget
 
 Import `TwExt` and call `.tw(...)` directly on built-in Iced widgets (`container`, `text`, `button`, `text_input`, `checkbox`, `scrollable`). Hover and click **Unlock** below to test the live Iced widget in your browser.
 
@@ -163,7 +163,7 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
   </TabItem>
 </Tabs>
 
-## 3. Compile-Time Validation
+## 3. Compile-time validation
 
 `tw!()` parses and validates every class name at compile time, so typos fail during `cargo check` with closest-match suggestions instead of failing silently at runtime.
 
@@ -176,26 +176,26 @@ const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl sha
 // let bad = tw!("p-4 bg-banana-500");
 ```
 
-## Next Steps
+## Next steps
 
 <CardGrid>
   <LinkCard
-    title="Styling Native Widgets"
+    title="Styling native widgets"
     description="Cheat sheet for container, button, text, text_input, checkbox, scrollable, svg, and multi-child layouts."
     href="/guides/native-tw/"
   />
   <LinkCard
-    title="Reusable Styles & .mix()"
+    title="Reusable styles & .mix()"
     description="Share const styles, compose button variants with .mix(), and build clean widget helpers."
     href="/guides/reusable-styles/"
   />
   <LinkCard
-    title="Arbitrary Values & Escape Hatches"
+    title="Arbitrary values & escape hatches"
     description="Use exact pixels, hex colors, calc(), opacity modifiers, and raw Iced overrides."
     href="/guides/arbitrary-values/"
   />
   <LinkCard
-    title="Browse Utilities"
+    title="Browse utilities"
     description="Look up any Tailwind CSS v4 utility class and its iss::typed equivalent."
     href="/utilities/"
   />

@@ -38,9 +38,9 @@ let style = IssStyle::new().text_2xl().leading(8).font_bold().text_color(palette
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `text-xs / text-sm / text-base` | `font-size: 0.75rem / 0.875rem / 1rem;` | `.text_xs() / .text_sm() / .text_base()` |
 | `text-lg .. text-9xl` | `font-size: 1.125rem .. 8rem;` | `.text_lg() / .text_2xl()` |
@@ -48,10 +48,10 @@ let style = IssStyle::new().text_2xl().leading(8).font_bold().text_color(palette
 | `text-[15px]` | `font-size: 15px;` | `.text_px(15)` |
 | `text-(--text-title)` | `font-size: var(--text-title);` | `.text_size_var("--text-title")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Named size classes (`text-xs`..`text-9xl`) also set Tailwind v4's paired default line-height unless overridden with `leading-*` or `text-sm/6`.
 
-## Related Utilities
+## Related utilities
 
 [line-height](/utilities/line-height/) · [font-weight](/utilities/font-weight/) · [letter-spacing](/utilities/letter-spacing/)

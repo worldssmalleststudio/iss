@@ -1,16 +1,15 @@
 ---
 import Wordmark from './Wordmark.astro';
 import Ico from './Ico.astro';
-import { heroStickers, heroClasses } from '../../data/landing';
+import { heroTokens, heroClasses } from '../../data/landing';
 import { twCss } from '../../lib/tw-preview';
-import { receiptHtml } from '../../lib/receipt';
 
 const classes = heroClasses();
 const css = twCss('[data-tw-id="hero-card"]', classes);
 ---
 
 <section class="hero" id="top" aria-labelledby="hero-title">
-  <div class="wrap hero-head" data-enter>
+  <div class="wrap hero-head">
     <div class="hero-mark">
       <Wordmark variant="sticker" class="hero-sticker when-sticker" label="ISS" />
       <Wordmark variant="wordmark" class="hero-plain when-plain" label="ISS" />
@@ -19,7 +18,7 @@ const css = twCss('[data-tw-id="hero-card"]', classes);
     <h1 id="hero-title" class="display">Tailwind for <span class="hl">Rust.</span></h1>
     <p class="lede">Style native Iced apps with the classes you already know, checked before your app compiles.</p>
     <div class="hero-actions">
-      <a class="btn btn-ink" href="/guides/getting-started/">Get started <Ico name="arrow" size={18} /></a>
+      <a class="btn btn-ink" href="/guides/getting-started/">Read the setup guide <Ico name="arrow" size={18} /></a>
       <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
         <code>cargo add iced iss</code>
         <span class="cmd-icons" aria-hidden="true">
@@ -27,19 +26,19 @@ const css = twCss('[data-tw-id="hero-card"]', classes);
           <Ico name="check" size={16} class="ico-done" />
         </span>
       </button>
-      <a class="text-link" href="/utilities/">184 utilities <Ico name="arrow" size={16} /></a>
+      <a class="text-link" href="/utilities/">Browse 184 utilities <Ico name="arrow" size={16} /></a>
     </div>
   </div>
 
-  <div class="wrap peel" data-peel>
-    <div class="peel-stage">
-      <div class="shapes" aria-hidden="true">
-        <span class="shape shape-disc"></span>
-        <span class="shape shape-slab"></span>
-        <span class="shape shape-dot"></span>
+  <div class="wrap show">
+    <!-- One flat scene (sky, sun, ground) gives the frosted glass something to blur. -->
+    <div class="show-stage">
+      <div class="show-scene" aria-hidden="true">
+        <span class="scene-sun"></span>
+        <span class="scene-ground"></span>
       </div>
 
-      <article class="np" data-tw-id="hero-card" aria-label="Now playing card, styled by the classes on the stickers">
+      <article class="np" data-tw-id="hero-card" aria-label="Now playing card, styled by the class string below">
         <div class="np-top">
           <span class="np-art" aria-hidden="true">
             <svg viewBox="0 0 64 64">
@@ -64,28 +63,24 @@ const css = twCss('[data-tw-id="hero-card"]', classes);
         </div>
       </article>
       <style data-tw-style="hero" set:html={css}></style>
-
-      <ul class="stickers" aria-label="Classes on the card">
-        {
-          heroStickers.map((s) => (
-            <li class={`spot spot-${s.spot}`}>
-              <button
-                type="button"
-                class="tw-sticker"
-                data-tone={s.tone}
-                data-peel-token={s.tw}
-                aria-pressed="true"
-                style={`--tilt:${s.tilt}deg`}
-              >
-                {s.tw}
-              </button>
-            </li>
-          ))
-        }
-      </ul>
     </div>
 
-    <p class="peel-hint"><span class="hint-dot" aria-hidden="true"></span>Peel a sticker to take its class off the card. Stick it back to restore it.</p>
-    <p class="receipt"><code data-hero-code set:html={receiptHtml('container(player)', classes)} /></p>
+    <!-- The card's own class string, docked to the stage. Each pill turns its class off and on. -->
+    <div class="tokbar" role="group" aria-label="Classes on the card. Turn one off to see the card without it.">
+      <span class="tok-mac" aria-hidden="true">tw!("</span>
+      {
+        heroTokens.map((t) =>
+          t.toggle ? (
+            <button type="button" class="tok" data-tone={t.tone} data-tok={t.tw} aria-pressed="true">
+              {t.tw}
+            </button>
+          ) : (
+            <span class="tok-fixed">{t.tw}</span>
+          ),
+        )
+      }
+      <span class="tok-mac" aria-hidden="true">")</span>
+    </div>
+    <p class="show-note">Turn a class off and the card drops it. <code class="ic">tw!</code> checks this exact string when you build.</p>
   </div>
 </section>

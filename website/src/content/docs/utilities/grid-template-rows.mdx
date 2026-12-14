@@ -41,19 +41,19 @@ let shell = grid_tw(panes, IssStyle::new().h_full().grid_rows(3).gap(3));
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `grid-rows-1 .. grid-rows-12` | `grid-template-rows: repeat(<n>, minmax(0, 1fr));` | `.grid_rows(3)` |
 | `grid-rows-none` | `grid-template-rows: none;` | `.grid_rows_none()` |
 | `grid-rows-subgrid` | `grid-template-rows: subgrid;` | `.grid_rows_subgrid()` |
 | `grid-rows-[auto_1fr_auto]` | `grid-template-rows: auto 1fr auto;` | `.grid_rows_tracks(&[...])` |
 
-## Behavior Notes
+## Behavior notes
 
 - Use on `grid_tw` for multi-row shells like `grid-rows-[auto_1fr_auto]`.
 
-## Related Utilities
+## Related utilities
 
 [grid-row](/utilities/grid-row/) · [grid-template-columns](/utilities/grid-template-columns/) · [grid-auto-rows](/utilities/grid-auto-rows/)

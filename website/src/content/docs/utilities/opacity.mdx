@@ -42,17 +42,17 @@ let style = IssStyle::new().disabled(|s| s.opacity(50));
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `opacity-0 .. opacity-100` | `opacity: 0 .. 1 (dynamic integer %);` | `.opacity(50)` |
 | `opacity-[0.85]` | `opacity: 0.85;` | `.opacity_f32(0.85)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Composites the entire subtree at the target opacity so overlapping children do not double-blend.
 
-## Related Utilities
+## Related utilities
 
 [visibility](/utilities/visibility/) · [background-color](/utilities/background-color/) · [backdrop-opacity](/utilities/backdrop-filter-opacity/)

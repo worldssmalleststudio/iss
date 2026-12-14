@@ -19,6 +19,14 @@
   --ease-io: cubic-bezier(0.77, 0, 0.175, 1);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
+  /* Layered soft shadows, tinted with each look's own ink (--sh-rgb) and scaled for dark grounds (--sh-k). */
+  --sh-rgb: 30 32 40;
+  --sh-k: 1;
+  --sh-1: 0 1px 2px rgb(var(--sh-rgb) / calc(0.06 * var(--sh-k))), 0 3px 8px rgb(var(--sh-rgb) / calc(0.06 * var(--sh-k)));
+  --sh-2:
+    0 1px 2px rgb(var(--sh-rgb) / calc(0.05 * var(--sh-k))), 0 8px 18px rgb(var(--sh-rgb) / calc(0.07 * var(--sh-k))),
+    0 24px 48px rgb(var(--sh-rgb) / calc(0.07 * var(--sh-k)));
+
   --maxw: 1440px;
   --gutter: clamp(20px, 4.5vw, 64px);
   --err: #d8453b;
@@ -27,6 +35,16 @@
 /* ---------- Looks ---------- */
 
 html[data-look='cream'] {
+  --a1-soft: #dcefff;
+  --a1-deep: #12446b;
+  --a2-soft: #fde3e7;
+  --a2-deep: #7a2636;
+  --a3-soft: #fcefc8;
+  --a3-deep: #634500;
+  --cta-ink: #3d2b03;
+  --cta-ink-2: #5a4413;
+  --sh-rgb: 30 32 40;
+  --sh-k: 1;
   --ground: #faf6ee;
   --ground-2: #f2ebdf;
   --ink: #1e2028;
@@ -38,11 +56,11 @@ html[data-look='cream'] {
   --diecut: #ffffff;
   --card: #fffdf9;
   --a1: #7cc4fa;
-  --a1-ink: #1e2028;
+  --a1-ink: #123e63;
   --a2: #f5a3ae;
-  --a2-ink: #1e2028;
+  --a2-ink: #6b2232;
   --a3: #f7d37a;
-  --a3-ink: #1e2028;
+  --a3-ink: #573d00;
   --btn: #1e2028;
   --btn-ink: #fffdf9;
   --plane: #7cc4fa;
@@ -55,7 +73,7 @@ html[data-look='cream'] {
   --code-bg: #fffdf9;
   --r-sticker: 10px;
   --r-btn: 16px;
-  --hard: 4px;
+  --hard: 2px;
   --t-kw: #b0405a;
   --t-fn: #1f6fae;
   --t-str: #7f5300;
@@ -71,6 +89,16 @@ html[data-look='cream'] {
 }
 
 html[data-look='roki'] {
+  --a1-soft: #3a2530;
+  --a1-deep: #f2c4d1;
+  --a2-soft: #3a2b31;
+  --a2-deep: #f1d2db;
+  --a3-soft: #35302a;
+  --a3-deep: #efe0cd;
+  --cta-ink: #3a2b1d;
+  --cta-ink-2: #5a4734;
+  --sh-rgb: 5 5 9;
+  --sh-k: 3;
   --ground: #14151c;
   --ground-2: #1b1c24;
   --ink: #f1ebe7;
@@ -78,7 +106,7 @@ html[data-look='roki'] {
   --muted: #a39c98;
   --line: rgb(241 235 231 / 0.12);
   --edge: #07070b;
-  --lip: #000000;
+  --lip: #050508;
   --diecut: #f1ebe7;
   --card: #1f2029;
   --a1: #8e4a60;
@@ -99,12 +127,12 @@ html[data-look='roki'] {
   --code-bg: #1b1c24;
   --r-sticker: 10px;
   --r-btn: 16px;
-  --hard: 4px;
+  --hard: 2px;
   --t-kw: #f0a9bb;
-  --t-fn: #9dd2fb;
+  --t-fn: #a9c9e2;
   --t-str: #efd29a;
   --t-mac: #f0a9bb;
-  --t-ty: #9dd2fb;
+  --t-ty: #a9c9e2;
   --t-num: #f2b58d;
   --t-com: #8e8a8f;
   --t-var: #f2b58d;
@@ -115,14 +143,24 @@ html[data-look='roki'] {
 }
 
 html[data-look='carbon'] {
+  --a1-soft: #34310f;
+  --a1-deep: #efe08a;
+  --a2-soft: #29292c;
+  --a2-deep: #e4e4df;
+  --a3-soft: #34310f;
+  --a3-deep: #efe08a;
+  --cta-ink: #2f2a00;
+  --cta-ink-2: #4a4300;
+  --sh-rgb: 4 4 6;
+  --sh-k: 3;
   --ground: #111113;
   --ground-2: #18181b;
   --ink: #f2f2ee;
   --ink-2: #cfcfca;
   --muted: #94948f;
   --line: rgb(242 242 238 / 0.12);
-  --edge: #000000;
-  --lip: #000000;
+  --edge: #060607;
+  --lip: #060607;
   --diecut: #f2f2ee;
   --card: #1c1c1f;
   --a1: #f5e027;
@@ -143,15 +181,15 @@ html[data-look='carbon'] {
   --code-bg: #18181b;
   --r-sticker: 3px;
   --r-btn: 6px;
-  --hard: 4px;
-  --t-kw: #f5e027;
+  --hard: 2px;
+  --t-kw: #e6d76e;
   --t-fn: #f2f2ee;
-  --t-str: #f5e027;
-  --t-mac: #f5e027;
+  --t-str: #e6d76e;
+  --t-mac: #e6d76e;
   --t-ty: #cfcfca;
-  --t-num: #f5e027;
+  --t-num: #e6d76e;
   --t-com: #7a7a76;
-  --t-var: #f5e027;
+  --t-var: #e6d76e;
   --color-card: #1c1c1f;
   --color-ink: #f2f2ee;
   --color-brand: #f5e027;
@@ -159,6 +197,16 @@ html[data-look='carbon'] {
 }
 
 html[data-look='porcelain'] {
+  --a1-soft: #e6f0f9;
+  --a1-deep: #1f4a72;
+  --a2-soft: #eef0f4;
+  --a2-deep: #394254;
+  --a3-soft: #f8ece2;
+  --a3-deep: #6b3f1d;
+  --cta-ink: #173a5c;
+  --cta-ink-2: #2f5274;
+  --sh-rgb: 28 35 48;
+  --sh-k: 1;
   --ground: #ffffff;
   --ground-2: #f4f6f9;
   --ink: #1c2330;
@@ -187,7 +235,7 @@ html[data-look='porcelain'] {
   --code-bg: #f7f9fb;
   --r-sticker: 8px;
   --r-btn: 12px;
-  --hard: 3px;
+  --hard: 2px;
   --t-kw: #a23d55;
   --t-fn: #22619c;
   --t-str: #6e5310;
@@ -203,6 +251,16 @@ html[data-look='porcelain'] {
 }
 
 html[data-look='paper'] {
+  --a1-soft: #f5dccf;
+  --a1-deep: #7d2e14;
+  --a2-soft: #f5e1d3;
+  --a2-deep: #6d3519;
+  --a3-soft: #f6ead0;
+  --a3-deep: #6a4b10;
+  --cta-ink: #5a2a12;
+  --cta-ink-2: #6f3d22;
+  --sh-rgb: 42 33 28;
+  --sh-k: 1.1;
   --ground: #f5efe6;
   --ground-2: #ece3d5;
   --ink: #2a211c;
@@ -231,7 +289,7 @@ html[data-look='paper'] {
   --code-bg: #fbf8f2;
   --r-sticker: 3px;
   --r-btn: 10px;
-  --hard: 3px;
+  --hard: 2px;
   --t-kw: #a7442a;
   --t-fn: #2f5f86;
   --t-str: #79520e;
@@ -264,6 +322,7 @@ body {
   background: var(--ground);
   color: var(--ink-2);
   font: 400 17px/1.6 var(--body);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   transition: background-color 200ms ease;
@@ -440,7 +499,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   font-family: var(--display);
   font-weight: 600;
   font-size: clamp(3.2rem, 6.8vw, 6rem);
-  line-height: 1;
+  line-height: 1.1;
   letter-spacing: -0.02em;
   color: var(--ink);
   isolation: isolate;
@@ -468,7 +527,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   font-family: var(--display);
   font-weight: 600;
   font-size: clamp(2.5rem, 4.8vw, 4.4rem);
-  line-height: 1.02;
+  line-height: 1.1;
   letter-spacing: -0.015em;
   color: var(--ink);
   text-wrap: balance;
@@ -483,7 +542,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   column-gap: clamp(32px, 5vw, 96px);
   align-items: end;
-  margin-bottom: clamp(40px, 5vw, 72px);
+  margin-bottom: clamp(36px, 4vw, 56px);
 }
 
 .sec-head .tag {
@@ -496,7 +555,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   margin: 0;
   max-width: 46ch;
   font-size: 18px;
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--ink-2);
 }
 
@@ -511,12 +570,12 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
 /* A small die-cut sticker label, built like the logo: ink, white ring, ink. */
 .tag {
   display: inline-block;
-  padding: 7px 14px 8px;
+  padding: 7px 15px 8px;
   border-radius: 999px;
   border: 2px solid var(--edge);
   background: var(--a1);
   color: var(--a1-ink);
-  font: 700 14.5px/1.1 var(--body);
+  font: 600 14.5px/1.1 var(--body);
   rotate: -2deg;
   box-shadow:
     0 0 0 4px var(--diecut),
@@ -536,7 +595,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   padding: 0 24px;
   border-radius: var(--r-btn);
   border: 2px solid var(--edge);
-  font: 700 17px/1 var(--body);
+  font: 600 17px/1 var(--body);
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
@@ -549,13 +608,13 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
 .btn-ink {
   background: var(--btn);
   color: var(--btn-ink);
-  box-shadow: 0 var(--hard) 0 var(--lip);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-1);
 }
 
 .btn-paper {
   background: var(--card);
   color: var(--ink);
-  box-shadow: 0 var(--hard) 0 var(--lip);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-1);
 }
 
 .btn:active,
@@ -634,7 +693,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font: 700 17px/1 var(--body);
+  font: 600 17px/1 var(--body);
   color: var(--ink);
   text-decoration: none;
   padding-block: 6px;
@@ -644,7 +703,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
 
 .code {
   margin: 0;
-  padding: 20px 22px;
+  padding: 18px 24px;
   border-radius: 18px;
   border: 2px solid var(--edge);
   background: var(--code-bg);
@@ -661,7 +720,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   .snap:hover,
   .theme-btn:hover {
     transform: translateY(-2px);
-    box-shadow: 0 calc(var(--hard) + 2px) 0 var(--lip);
+    box-shadow: 0 calc(var(--hard) + 2px) 0 var(--lip), var(--sh-2);
   }
   .btn:active,
   .cmd:active,
@@ -743,7 +802,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   align-items: center;
   gap: 8px;
   padding-block: 6px;
-  font: 650 16.5px/1 var(--body);
+  font: 500 16.5px/1 var(--body);
   color: var(--ink);
   text-decoration: none;
   background: linear-gradient(currentColor, currentColor) 0 100% / 0 2px no-repeat;
@@ -766,7 +825,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c {
   border: 2px solid var(--edge);
   background: var(--card);
   color: var(--ink);
-  box-shadow: 0 3px 0 var(--lip);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-1);
   cursor: pointer;
   transition:
     transform 160ms var(--ease-out),
@@ -778,10 +837,11 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   display: none;
 }
 
-/* ---------- Moment 1: poster hero and peelable stickers ---------- */
+/* ---------- Moment 1: centred poster hero and the class toggle bar ---------- */
 
 .hero {
-  padding-top: clamp(24px, 4vw, 56px);
+  padding-top: clamp(20px, 3vw, 44px);
+  padding-bottom: clamp(8px, 2vw, 24px);
 }
 
 .hero-head {
@@ -789,13 +849,13 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 22px;
+  gap: 20px;
 }
 
 .hero-mark {
   position: relative;
-  width: clamp(150px, 15vw, 224px);
-  margin-bottom: 6px;
+  width: clamp(140px, 13vw, 196px);
+  margin-bottom: 8px;
 }
 
 .hero-sticker,
@@ -817,11 +877,12 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   border-radius: 999px;
   border: 2px solid #1e2028;
   background: #f7d37a;
-  color: #1e2028;
-  font: 700 15px/1 var(--display);
+  color: #573d00;
+  font: 600 15px/1 var(--display);
+  font-variant-numeric: tabular-nums;
   rotate: 12deg;
   box-shadow:
-    0 0 0 3px #ffffff,
+    0 0 0 3px #fffdf9,
     0 0 0 5px #1e2028;
 }
 
@@ -829,7 +890,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   margin: 0;
   max-width: 34ch;
   font-size: clamp(1.125rem, 1.45vw, 1.375rem);
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink-2);
   text-wrap: balance;
 }
@@ -839,48 +900,70 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 16px 22px;
-  margin-top: 10px;
+  gap: 16px 24px;
+  margin-top: 12px;
 }
 
-.peel {
-  margin-top: clamp(36px, 5vw, 72px);
+.show {
+  margin-top: clamp(48px, 5.5vw, 84px);
 }
 
-.peel-stage {
+/* The stage: one flat scene, edge to edge, framed like the curtain below it. */
+.show-stage {
   position: relative;
-  height: clamp(520px, 42vw, 600px);
+  container-type: size;
+  height: clamp(380px, 31vw, 440px);
+  padding-bottom: clamp(28px, 3vw, 44px);
   display: grid;
+  /* A bounded track: an auto one grows to the card's 360px on phones and pushes it off-centre. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
+  border-radius: clamp(24px, 2.6vw, 36px);
+  border: 2.5px solid var(--edge);
+  background: var(--plane);
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow: 0 3px 0 var(--lip), var(--sh-2);
+  transition: background-color 200ms ease;
 }
 
-.peel .shape-disc {
-  width: clamp(230px, 23vw, 330px);
+.show-scene {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The sun rises from the horizon, so its arc crosses behind the card's top corners and the
+   frosted glass has an ink edge to blur. */
+.scene-sun {
+  position: absolute;
+  left: 50%;
+  top: 66%;
+  width: 120cqh;
   aspect-ratio: 1;
-  left: calc(50% - clamp(250px, 24vw, 340px));
-  top: 7%;
+  translate: -50% -50%;
+  border-radius: 50%;
+  border: 2.5px solid var(--edge);
+  background: var(--shape-1);
+  transition: background-color 200ms ease;
 }
 
-.peel .shape-slab {
-  width: clamp(270px, 27vw, 400px);
-  height: clamp(150px, 14vw, 210px);
-  left: calc(50% - 10px);
-  top: 50%;
-  rotate: -8deg;
-}
-
-.peel .shape-dot {
-  width: clamp(86px, 8vw, 118px);
-  aspect-ratio: 1;
-  left: calc(50% + clamp(110px, 11vw, 170px));
-  top: 3%;
+.scene-ground {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  border-top: 2.5px solid var(--edge);
+  background: var(--shape-2);
+  transition: background-color 200ms ease;
 }
 
 /* The card's own look comes from its class string (style[data-tw-style="hero"]). */
 .np {
   position: relative;
   z-index: 2;
-  max-width: calc(100vw - 2 * var(--gutter));
+  max-width: calc(100% - 48px);
   font-family: var(--body);
   transition:
     padding 320ms var(--ease-out),
@@ -986,144 +1069,98 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   color: #fffdf9;
 }
 
-.stickers {
-  position: absolute;
-  inset: 0;
+/* The card's class string, docked on the stage's bottom edge. */
+.tokbar {
+  position: relative;
   z-index: 3;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  pointer-events: none;
-}
-
-.spot {
-  position: absolute;
-  pointer-events: auto;
-}
-
-.spot-tl {
-  left: calc(50% - 400px);
-  top: 13%;
-}
-.spot-tr {
-  left: calc(50% + 232px);
-  top: 9%;
-}
-.spot-ml {
-  left: calc(50% - 400px);
-  top: 46%;
-}
-.spot-mr {
-  left: calc(50% + 268px);
-  top: 42%;
-}
-.spot-bl {
-  left: calc(50% - 368px);
-  top: 77%;
-}
-.spot-br {
-  left: calc(50% + 222px);
-  top: 79%;
-}
-
-.tw-sticker {
-  --tone: var(--a1);
-  --tone-ink: var(--a1-ink);
-  display: block;
-  padding: 11px 15px 12px;
-  border-radius: var(--r-sticker);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: calc(100% - 2 * clamp(12px, 3vw, 40px));
+  margin: -32px auto 0;
+  padding: 9px 14px 9px 22px;
+  border-radius: calc(var(--r-btn) * 2);
   border: 2px solid var(--edge);
-  background: var(--tone);
-  color: var(--tone-ink);
-  font: 600 16px/1 var(--mono);
+  background: var(--card);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-2);
+  font: 500 15px/1 var(--mono);
   font-variant-ligatures: none;
+  color: var(--t-str);
+}
+
+.tok-mac {
+  font-weight: 600;
+  color: var(--t-mac);
+  white-space: pre;
+}
+
+.tok-fixed {
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.tok {
+  --tone-soft: var(--a1-soft);
+  --tone-deep: var(--a1-deep);
+  height: 38px;
+  padding: 0 14px;
+  border-radius: calc(var(--r-sticker) + 2px);
+  border: 1.5px solid color-mix(in srgb, var(--tone-deep) 30%, transparent);
+  background: var(--tone-soft);
+  color: var(--tone-deep);
+  font: inherit;
   white-space: nowrap;
   cursor: pointer;
-  rotate: var(--tilt);
-  box-shadow:
-    0 0 0 5px var(--diecut),
-    0 0 0 7px var(--edge),
-    2px 6px 0 7px var(--edge);
   transition:
-    rotate 480ms var(--spring),
-    translate 480ms var(--spring),
-    scale 180ms var(--ease-out),
-    box-shadow 260ms var(--ease-out),
-    background-color 220ms ease,
-    color 220ms ease,
-    border-color 220ms ease;
+    background-color 180ms ease,
+    color 180ms ease,
+    border-color 180ms ease,
+    scale 140ms var(--ease-out);
 }
 
-.tw-sticker[data-tone='a2'] {
-  --tone: var(--a2);
-  --tone-ink: var(--a2-ink);
+.tok[data-tone='a2'] {
+  --tone-soft: var(--a2-soft);
+  --tone-deep: var(--a2-deep);
 }
 
-.tw-sticker[data-tone='a3'] {
-  --tone: var(--a3);
-  --tone-ink: var(--a3-ink);
+.tok[data-tone='a3'] {
+  --tone-soft: var(--a3-soft);
+  --tone-deep: var(--a3-deep);
 }
 
-.tw-sticker:active {
-  scale: 0.95;
+.tok:active {
+  scale: 0.96;
 }
 
-/* Peeled: the sticker is gone and its dashed slot stays behind. */
-.tw-sticker[aria-pressed='false'] {
+/* Off: the class leaves the card and only its dashed slot stays in the string. */
+.tok[aria-pressed='false'] {
   background: transparent;
+  border: 1.5px dashed var(--muted);
   color: var(--muted);
-  border: 2px dashed var(--muted);
-  box-shadow:
-    0 0 0 5px transparent,
-    0 0 0 7px transparent,
-    0 0 0 7px transparent;
-  rotate: 0deg;
-  translate: 0 6px;
   text-decoration: line-through;
   text-decoration-thickness: 1.5px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .tw-sticker[aria-pressed='true']:hover {
-    translate: 0 -4px;
-    rotate: calc(var(--tilt) * 1.8);
-    box-shadow:
-      0 0 0 5px var(--diecut),
-      0 0 0 7px var(--edge),
-      4px 10px 0 7px var(--edge);
+  .tok[aria-pressed='true']:hover {
+    border-color: var(--tone-deep);
   }
-  .tw-sticker[aria-pressed='false']:hover {
+  .tok[aria-pressed='false']:hover {
     color: var(--ink);
     border-color: var(--ink);
   }
 }
 
-.peel-hint {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin: 26px 0 0;
-  font-size: 16.5px;
+.show-note {
+  margin: 22px auto 0;
+  max-width: 62ch;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.55;
   color: var(--muted);
-  text-align: center;
-}
-
-.hint-dot {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--edge);
-  background: var(--a2);
-}
-
-.receipt {
-  margin: 12px auto 0;
-  max-width: 980px;
-  text-align: center;
-  font: 500 15px/1.7 var(--mono);
-  color: var(--ink-2);
 }
 
 /* ---------- Moment 2: the curtain ---------- */
@@ -1131,14 +1168,14 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 .curtain {
   --split: 50%;
   position: relative;
-  height: clamp(540px, 46vw, 660px);
+  height: clamp(500px, 40vw, 580px);
   border-radius: clamp(24px, 2.6vw, 36px);
   border: 2.5px solid var(--edge);
   overflow: hidden;
   isolation: isolate;
   user-select: none;
   -webkit-user-select: none;
-  box-shadow: 0 6px 0 var(--lip);
+  box-shadow: 0 3px 0 var(--lip), var(--sh-2);
 }
 
 .curtain.is-snapping {
@@ -1152,6 +1189,8 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   place-items: center;
 }
 
+/* The raw side is stock Iced 0.14 on purpose: Palette::LIGHT is Color::WHITE with Color::BLACK
+   text, so this is the one place on the page with pure black. */
 .cur-raw {
   z-index: 0;
   background: #ffffff;
@@ -1266,7 +1305,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   padding: 8px 13px 9px;
   border-radius: 999px;
   border: 2px solid #1e2028;
-  font: 700 14.5px/1 var(--body);
+  font: 600 14.5px/1 var(--body);
 }
 
 .cur-label-l {
@@ -1326,7 +1365,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   border: 2.5px solid #1e2028;
   background: #f7d37a;
   color: #1e2028;
-  box-shadow: 0 4px 0 #1e2028;
+  box-shadow: 0 3px 0 #1e2028, 0 6px 14px rgb(30 32 40 / 0.16);
   cursor: grab;
   transition:
     scale 160ms var(--ease-out),
@@ -1343,7 +1382,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 .curtain.is-dragging .cur-knob {
   scale: 1.08;
   cursor: grabbing;
-  box-shadow: 0 6px 0 #1e2028;
+  box-shadow: 0 5px 0 #1e2028, 0 12px 24px rgb(30 32 40 / 0.18);
 }
 
 .cur-handle:focus-visible {
@@ -1366,7 +1405,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   border: 2px solid #1e2028;
   background: #fffdf9;
   color: #1e2028;
-  box-shadow: 3px 4px 0 #1e2028;
+  box-shadow: 0 2px 0 #1e2028, 0 2px 6px rgb(30 32 40 / 0.08), 0 12px 28px rgb(30 32 40 / 0.14);
   pointer-events: none;
   opacity: 0;
   scale: 0.96;
@@ -1395,7 +1434,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 .xray-widget {
   display: block;
   margin-bottom: 4px;
-  font: 600 12.5px/1.3 var(--mono);
+  font: 500 12.5px/1.3 var(--mono);
   color: #61656f;
 }
 
@@ -1426,8 +1465,8 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   border: 2px solid var(--edge);
   background: var(--card);
   color: var(--ink);
-  font: 700 15.5px/1 var(--body);
-  box-shadow: 0 3px 0 var(--lip);
+  font: 600 15.5px/1 var(--body);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-1);
   cursor: pointer;
   transition:
     transform 160ms var(--ease-out),
@@ -1451,7 +1490,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   width: fit-content;
   margin-inline: auto;
   padding: 8px 4px;
-  font: 600 16px/1.2 var(--body);
+  font: 500 16px/1.2 var(--body);
   color: var(--muted);
   cursor: pointer;
   list-style: none;
@@ -1489,7 +1528,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 
 .code-fig figcaption {
   margin-bottom: 10px;
-  font: 600 15px/1.3 var(--body);
+  font: 500 15px/1.3 var(--body);
   color: var(--muted);
 }
 
@@ -1506,14 +1545,14 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  height: 62px;
-  padding: 0 22px 0 14px;
+  height: 56px;
+  padding: 0 26px 0 18px;
   border-radius: 999px;
   border: 2px solid var(--edge);
   background: var(--card);
   color: var(--ink);
-  font: 700 17px/1 var(--body);
-  box-shadow: 0 var(--hard) 0 var(--lip);
+  font: 600 17px/1 var(--body);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-1);
   cursor: pointer;
   transition:
     transform 160ms var(--ease-out),
@@ -1525,8 +1564,8 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 .look[aria-checked='true'] {
   background: var(--btn);
   color: var(--btn-ink);
-  transform: translateY(2px);
-  box-shadow: 0 calc(var(--hard) - 2px) 0 var(--lip);
+  transform: translateY(var(--hard));
+  box-shadow: 0 0 0 var(--lip);
 }
 
 .look-sw {
@@ -1544,8 +1583,12 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   margin-left: -8px;
 }
 
+.look[aria-checked='true'] .look-sw i {
+  border-color: var(--btn-ink);
+}
+
 .sandbox {
-  margin-top: clamp(48px, 6vw, 96px);
+  margin-top: clamp(40px, 4.4vw, 64px);
 }
 
 .sb-stage {
@@ -1566,7 +1609,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 
 .sb-scene {
   position: relative;
-  height: 470px;
+  height: 420px;
   display: grid;
   place-items: center;
 }
@@ -1661,14 +1704,14 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 
 .sb-bar-wrap {
   max-width: 1320px;
-  margin: clamp(28px, 4vw, 56px) auto 0;
+  margin: clamp(24px, 3vw, 44px) auto 0;
 }
 
 .sb-label {
   display: block;
   margin-bottom: 16px;
   text-align: center;
-  font: 600 16.5px/1.4 var(--body);
+  font: 500 16.5px/1.4 var(--body);
   color: var(--muted);
 }
 
@@ -1681,7 +1724,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   border-radius: 999px;
   border: 2.5px solid var(--edge);
   background: var(--card);
-  box-shadow: 0 6px 0 var(--lip);
+  box-shadow: 0 3px 0 var(--lip), var(--sh-2);
   font: 500 clamp(15px, 1.3vw, 19px)/1 var(--mono);
   font-variant-ligatures: none;
   transition: outline-color 160ms ease;
@@ -1752,12 +1795,12 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   width: fit-content;
   max-width: 100%;
   margin: 24px auto 0;
-  padding: 12px 16px;
+  padding: 12px 18px;
   border-radius: 16px;
   border: 2px solid var(--edge);
   background: var(--card);
   color: var(--ink);
-  box-shadow: 0 4px 0 var(--lip);
+  box-shadow: 0 var(--hard) 0 var(--lip), var(--sh-1);
   transition:
     border-color 160ms ease,
     background-color 160ms ease;
@@ -1790,11 +1833,11 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 
 .diag-badge {
   flex: none;
-  padding: 6px 9px;
+  padding: 6px 10px;
   border-radius: 8px;
   background: var(--a1);
   color: var(--a1-ink);
-  font: 700 13px/1 var(--mono);
+  font: 600 13px/1 var(--body);
 }
 
 .sb-diag[data-state='error'] .diag-badge {
@@ -1832,7 +1875,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   border: 2px solid var(--edge);
   background: var(--a3);
   color: var(--a3-ink);
-  font: 700 14px/1 var(--body);
+  font: 600 14px/1 var(--body);
   cursor: pointer;
   transition: scale 140ms var(--ease-out);
 }
@@ -1858,7 +1901,7 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 
 .chip {
   height: 40px;
-  padding: 0 14px;
+  padding: 0 17px;
   border-radius: 999px;
   border: 2px solid var(--edge);
   background: var(--card);
@@ -1911,12 +1954,12 @@ html[data-theme='dark'] .theme-btn .ico-moon {
   align-items: center;
   gap: 8px;
   height: 44px;
-  padding: 0 18px;
+  padding: 0 20px;
   border-radius: 999px;
   border: 2px solid var(--edge);
   background: transparent;
   color: var(--ink);
-  font: 700 15px/1 var(--body);
+  font: 600 15px/1 var(--body);
   cursor: pointer;
   transition:
     transform 160ms var(--ease-out),
@@ -1934,9 +1977,12 @@ html[data-theme='dark'] .theme-btn .ico-moon {
 
 /* ---------- Moment 4: proof and the closing card ---------- */
 
+.proof-sec {
+  padding-bottom: clamp(40px, 4vw, 64px);
+}
+
 .proof-title {
-  max-width: 14ch;
-  margin-bottom: clamp(48px, 6vw, 96px);
+  margin-bottom: clamp(40px, 4.4vw, 64px);
 }
 
 .nums {
@@ -1962,21 +2008,28 @@ html[data-theme='dark'] .num {
   border-left-color: var(--line);
 }
 
+/* Value, lead and unit share one baseline. */
 .num-v {
-  display: block;
-  font: 600 clamp(3rem, 5.2vw, 5.2rem) / 0.95 var(--display);
+  display: flex;
+  align-items: baseline;
+  font: 600 clamp(3rem, 5.2vw, 5.2rem) / 1 var(--display);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   color: var(--ink);
   white-space: nowrap;
 }
 
 .num-lead {
-  position: relative;
-  top: -0.9em;
-  margin-right: 0.12em;
-  font-size: 0.34em;
+  margin-right: 0.2em;
+  font: 500 0.32em/1 var(--body);
   letter-spacing: 0;
   color: var(--muted);
+}
+
+.num-unit {
+  margin-left: 0.03em;
+  font-size: 0.56em;
+  letter-spacing: 0;
 }
 
 .num-l {
@@ -1989,7 +2042,7 @@ html[data-theme='dark'] .num {
 }
 
 .cta-sec {
-  padding-top: clamp(150px, 14vw, 220px);
+  padding-top: clamp(150px, 12vw, 180px);
   padding-bottom: clamp(64px, 7vw, 112px);
 }
 
@@ -2002,18 +2055,21 @@ html[data-theme='dark'] .num {
   --btn-ink: #fffdf9;
   --a3: #fffdf9;
   --a3-ink: #1e2028;
-  --hard: 4px;
+  --hard: 2px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   align-items: center;
   gap: 36px clamp(32px, 5vw, 80px);
-  padding: clamp(40px, 5.4vw, 88px);
+  padding: clamp(36px, 3.8vw, 60px) clamp(44px, 6vw, 100px);
   border-radius: clamp(28px, 3.4vw, 52px);
   border: 3px solid #1e2028;
   background: var(--cta);
-  color: #1e2028;
-  box-shadow: 10px 12px 0 var(--cta-shadow);
+  color: var(--cta-ink);
+  box-shadow:
+    6px 7px 0 var(--cta-shadow),
+    0 18px 40px rgb(var(--sh-rgb) / calc(0.1 * var(--sh-k))),
+    0 40px 80px rgb(var(--sh-rgb) / calc(0.08 * var(--sh-k)));
 }
 
 .cta-cat {
@@ -2054,9 +2110,9 @@ html[data-theme='dark'] .num {
 
 .cta-title {
   margin: 0 0 16px;
-  font: 600 clamp(2.5rem, 4.6vw, 4.2rem) / 1.02 var(--display);
+  font: 600 clamp(2.5rem, 4.6vw, 4.2rem) / 1.1 var(--display);
   letter-spacing: -0.015em;
-  color: #1e2028;
+  color: var(--cta-ink);
   text-wrap: balance;
 }
 
@@ -2065,7 +2121,7 @@ html[data-theme='dark'] .num {
   max-width: 34ch;
   font-size: 19px;
   line-height: 1.55;
-  color: #2c2f3a;
+  color: var(--cta-ink-2);
 }
 
 .cta-actions {
@@ -2122,7 +2178,7 @@ html[data-theme='dark'] .num {
 }
 
 .foot-links a {
-  font: 650 15.5px/1 var(--body);
+  font: 500 15.5px/1 var(--body);
   color: var(--ink-2);
   text-decoration: none;
   padding-block: 8px;
@@ -2134,7 +2190,7 @@ html[data-theme='dark'] .num {
   text-underline-offset: 4px;
 }
 
-/* ---------- Entrance: the hero arrives once, the stickers stick on ---------- */
+/* ---------- Entrance: the hero arrives once ---------- */
 
 @keyframes rise {
   from {
@@ -2143,18 +2199,10 @@ html[data-theme='dark'] .num {
   }
 }
 
-@keyframes stick {
-  from {
-    opacity: 0;
-    scale: 1.25;
-    translate: 0 -18px;
-  }
-  60% {
-    opacity: 1;
-  }
-}
-
-.hero-head > * {
+.hero-head > *,
+.show-stage,
+.tokbar,
+.show-note {
   animation: rise 700ms var(--ease-out) backwards;
 }
 .hero-head > :nth-child(2) {
@@ -2166,55 +2214,19 @@ html[data-theme='dark'] .num {
 .hero-head > :nth-child(4) {
   animation-delay: 170ms;
 }
-
-.spot .tw-sticker {
-  animation: stick 520ms var(--spring) backwards;
+.show-stage {
+  animation-delay: 230ms;
 }
-.spot:nth-child(1) .tw-sticker {
-  animation-delay: 380ms;
+.tokbar {
+  animation-delay: 300ms;
 }
-.spot:nth-child(2) .tw-sticker {
-  animation-delay: 450ms;
-}
-.spot:nth-child(3) .tw-sticker {
-  animation-delay: 500ms;
-}
-.spot:nth-child(4) .tw-sticker {
-  animation-delay: 570ms;
-}
-.spot:nth-child(5) .tw-sticker {
-  animation-delay: 610ms;
-}
-.spot:nth-child(6) .tw-sticker {
-  animation-delay: 680ms;
+.show-note {
+  animation-delay: 360ms;
 }
 
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1080px) {
-  .peel-stage {
-    height: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding-top: 56px;
-  }
-  .peel .shapes {
-    height: 440px;
-  }
-  .stickers {
-    position: static;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 22px 18px;
-    margin-top: 56px;
-    pointer-events: auto;
-    max-width: 640px;
-  }
-  .spot {
-    position: static;
-  }
   .sb-stage {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2284,27 +2296,18 @@ html[data-theme='dark'] .num {
   .stamp-ver {
     right: -22%;
   }
-  .peel .shape-disc {
-    left: -6%;
-    top: 4%;
-    width: 220px;
-  }
-  .peel .shape-slab {
-    left: 38%;
-    top: 46%;
-    width: 240px;
-    height: 140px;
-  }
-  .peel .shape-dot {
-    left: auto;
-    right: -4%;
-    top: 0;
-  }
   .np {
-    max-width: calc(100vw - 2 * var(--gutter) - 12px);
+    max-width: calc(100% - 40px);
   }
-  .receipt {
-    font-size: 13.5px;
+  .tokbar {
+    margin-top: -26px;
+    padding: 10px 12px;
+    border-radius: 22px;
+    font-size: 14px;
+  }
+  .tok {
+    height: 36px;
+    padding: 0 12px;
   }
   .curtain {
     height: 460px;
@@ -2358,7 +2361,10 @@ html[data-theme='dark'] .num {
     border-top: 0;
   }
   .cta {
-    box-shadow: 6px 8px 0 var(--cta-shadow);
+    padding: 28px 30px;
+    box-shadow:
+      4px 5px 0 var(--cta-shadow),
+      0 14px 30px rgb(var(--sh-rgb) / calc(0.1 * var(--sh-k)));
   }
   .cta-links .btn {
     flex: 1 1 100%;

@@ -1,6 +1,6 @@
 /*
  * ISS docs chrome, matched to the home page: Sticker Cream in light mode and Roki Midnight
- * in dark, ink edges with hard offset shadows, Fredoka headings and the pastel
+ * in dark, ink edges with a crisp lip over soft layered shadows, Fredoka headings and the pastel
  * trio (sky, peach, butter) from the sticker logo. ThemeProvider.astro applies the saved
  * theme before first paint, and ThemeToggle.astro switches it from the header. Both share
  * the 'starlight-theme' key with the home page.
@@ -15,6 +15,8 @@
   --sl-sidebar-width: 17.5rem;
   --sl-content-width: 64rem;
   --sl-content-pad-x: 2.25rem;
+  --sl-line-height: 1.6;
+  --sl-line-height-headings: 1.15;
 
   /* Starlight asides and badges: note and tip in sky, success in cyan, never violet or green. */
   --sl-hue-blue: 205;
@@ -73,9 +75,10 @@
   --iss-muted: #555a69;
   --iss-head: #fffdf9;
   --iss-accent-soft: #eaf5ff;
-  --iss-shadow: 0 3px 0 #1e2028;
+  --iss-shadow: 0 2px 0 #1e2028, 0 2px 6px rgb(30 32 40 / 0.06), 0 10px 24px rgb(30 32 40 / 0.06);
+  --iss-shadow-hi: 0 3px 0 #1e2028, 0 4px 10px rgb(30 32 40 / 0.07), 0 16px 32px rgb(30 32 40 / 0.08);
   --iss-current-bg: #7cc4fa;
-  --iss-current-ink: #1e2028;
+  --iss-current-ink: #12446b;
 }
 
 /* ---------- Dark: Roki Midnight, obsidian with a muted wine accent, never #000 ---------- */
@@ -119,14 +122,33 @@
   --iss-muted: #a39c98;
   --iss-head: #1b1c24;
   --iss-accent-soft: rgb(142 74 96 / 0.18);
-  --iss-shadow: 0 3px 0 #07070b;
+  --iss-shadow: 0 2px 0 #07070b, 0 4px 10px rgb(5 5 9 / 0.28), 0 14px 30px rgb(5 5 9 / 0.28);
+  --iss-shadow-hi: 0 3px 0 #07070b, 0 6px 14px rgb(5 5 9 / 0.32), 0 20px 40px rgb(5 5 9 / 0.32);
   --iss-current-bg: #8e4a60;
   --iss-current-ink: #fff1f5;
+
+}
+
+/* Dark only: asides and badges at a calmer saturation, so nothing vibrates on the dark ground.
+   (The block above also matches a bare :root, so these must not live there or light mode gets them.) */
+:root[data-theme='dark'],
+[data-theme='dark'] ::backdrop {
+  --sl-color-blue: hsl(205 50% 68%);
+  --sl-color-blue-high: hsl(205 55% 86%);
+  --sl-color-purple: hsl(205 50% 68%);
+  --sl-color-purple-high: hsl(205 55% 86%);
+  --sl-color-green: hsl(190 38% 62%);
+  --sl-color-green-high: hsl(190 45% 86%);
+  --sl-color-orange: hsl(34 68% 64%);
+  --sl-color-orange-high: hsl(34 70% 86%);
+  --sl-color-red: hsl(352 62% 68%);
+  --sl-color-red-high: hsl(352 66% 88%);
 }
 
 /* ---------- Ground ---------- */
 body {
   background: var(--sl-color-bg);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   /* Plus Jakarta Sans sets tight word spaces; open them a touch for body copy. */
@@ -197,7 +219,7 @@ header.header {
   margin-block: -4px -6px;
 }
 
-/* Typography */
+/* Typography: tight headings with more room above than below, so each one leads its own section */
 .sl-markdown-content h1,
 .sl-markdown-content h2,
 .sl-markdown-content h3,
@@ -205,7 +227,20 @@ h1#_top {
   font-family: var(--iss-display);
   letter-spacing: -0.005em;
   font-weight: 600;
+  line-height: 1.15;
   color: var(--iss-ink);
+}
+
+.sl-markdown-content :not(h1, h2, h3, h4, h5, h6) + h2:not(:where(.not-content *)) {
+  margin-top: 2.4em;
+}
+
+.sl-markdown-content :not(h1, h2, h3, h4, h5, h6) + h3:not(:where(.not-content *)) {
+  margin-top: 2em;
+}
+
+.sl-markdown-content :is(h2, h3) + :not(h1, h2, h3, h4, h5, h6, :where(.not-content *)) {
+  margin-top: 0.6rem;
 }
 
 .sl-markdown-content code:not(pre code) {
@@ -236,7 +271,7 @@ h1#_top {
 .sl-markdown-content thead th {
   background: var(--iss-head);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--sl-color-gray-3);
   border-bottom: var(--iss-bw) solid var(--iss-line);
   padding: 0.7rem 0.9rem;
@@ -274,8 +309,8 @@ starlight-tabs [role='tablist'] {
 
 starlight-tabs [role='tab'] {
   font-size: 0.84rem;
-  font-weight: 650;
-  padding: 0.38rem 0.95rem !important;
+  font-weight: 500;
+  padding: 0.38rem 1rem !important;
   border: var(--iss-bw) solid var(--iss-line) !important;
   border-radius: 999px;
   margin-bottom: 0.5rem !important;
@@ -285,10 +320,11 @@ starlight-tabs [role='tab'][aria-selected='true'] {
   color: var(--iss-current-ink);
   background: var(--iss-current-bg);
   border-color: var(--iss-ink-fixed) !important;
+  font-weight: 600;
   box-shadow: 0 2px 0 var(--iss-ink-fixed);
 }
 
-/* Code frames: ink edge with a hard offset shadow */
+/* Code frames: ink edge, crisp lip, soft layered shadow */
 .expressive-code .frame {
   border-radius: 14px !important;
   border: var(--iss-bw) solid var(--iss-edge) !important;
@@ -319,7 +355,7 @@ starlight-tabs [role='tab'][aria-selected='true'] {
 @media (hover: hover) and (pointer: fine) {
   .sl-link-card:hover {
     transform: translateY(-1px);
-    box-shadow: 0 4px 0 var(--iss-lip);
+    box-shadow: var(--iss-shadow-hi);
   }
 }
 
@@ -338,7 +374,7 @@ html:root .iss-live-card {
 nav.sidebar a[aria-current='page'] {
   background: var(--iss-current-bg) !important;
   color: var(--iss-current-ink) !important;
-  font-weight: 700;
+  font-weight: 600;
   border-radius: 999px;
   box-shadow: inset 0 0 0 var(--iss-bw) var(--iss-ink-fixed);
 }
@@ -360,10 +396,10 @@ nav.sidebar a:not([aria-current='page']):hover {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.28rem 0.7rem;
+  padding: 0.28rem 0.75rem;
   border-radius: 999px;
   font-size: 0.76rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--sl-color-gray-2);
   background: var(--iss-surface);
   border: var(--iss-bw) solid var(--iss-line);
@@ -376,13 +412,14 @@ nav.sidebar a:not([aria-current='page']):hover {
 }
 
 .iss-pill-accent {
-  color: var(--iss-ink-fixed);
+  font-weight: 600;
+  color: #573d00;
   background: var(--iss-butter);
   border-color: var(--iss-ink-fixed);
 }
 
 .iss-pill-accent:hover {
-  color: var(--iss-ink-fixed);
+  color: #573d00;
 }
 
 @media (max-width: 720px) {

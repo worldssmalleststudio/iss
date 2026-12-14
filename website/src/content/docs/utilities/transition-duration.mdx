@@ -39,19 +39,19 @@ let style = IssStyle::new().transition_all().duration(300).ease_in_out();
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `duration-0 / 75 / 100 / 150 / 200 / 300 / 500 / 700 / 1000` | `transition-duration: <n>ms;` | `.duration_200() / .duration_300()` |
 | `duration-<ms>` | `Dynamic Tailwind v4 millisecond scale;` | `.duration(400)` |
 | `duration-initial` | `transition-duration: initial;` | `.duration_initial()` |
 | `duration-[250ms]` | `Arbitrary duration;` | `.duration_custom("250ms")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Read automatically by `interpolate_styles(from, to, elapsed_ms)`.
 
-## Related Utilities
+## Related utilities
 
 [transition-property](/utilities/transition-property/) · [transition-delay](/utilities/transition-delay/) · [transition-timing-function](/utilities/transition-timing-function/)

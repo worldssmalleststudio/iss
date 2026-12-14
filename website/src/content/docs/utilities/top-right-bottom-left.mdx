@@ -39,9 +39,9 @@ let style = IssStyle::new().absolute().inset_0().bg(palette::BLACK.alpha(0.6));
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `inset-0 / inset-auto` | `inset: 0px / auto;` | `.inset_0() / .inset_auto()` |
 | `inset-<n> / inset-x-<n> / inset-y-<n>` | `inset / inset-inline / inset-block;` | `.inset(4) / .inset_x(2)` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().absolute().inset_0().bg(palette::BLACK.alpha(0.6));
 | `start-<n> / end-<n>` | `inset-inline-start / inset-inline-end;` | `.start(4) / .end(4)` |
 | `top-1/2 / -left-2 / top-[14px]` | `Fractions, negatives, and arbitrary lengths;` | `.top_frac(1, 2) / .left_px(14)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Logical `start-*` and `end-*` offsets flip automatically inside `dir_rtl(...)`.
 
-## Related Utilities
+## Related utilities
 
 [position](/utilities/position/) · [z-index](/utilities/z-index/) · [translate](/utilities/translate/)
