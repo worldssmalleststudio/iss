@@ -394,6 +394,9 @@ button {
   font: inherit;
   color: inherit;
 }
+button:not(:disabled) {
+  cursor: pointer;
+}
 
 code,
 pre,
@@ -3186,8 +3189,33 @@ html[data-theme='dark'] .ed-pane {
 .sb-ghost {
   font-size: 13.5px;
   font-weight: 500;
-  opacity: 0.7;
-  padding: 6px 10px;
+  opacity: 0.78;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms var(--ease-out), opacity 140ms var(--ease-out), transform 130ms var(--ease-out);
+}
+.sb-ghost:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+.sb-ghost:active {
+  transform: scale(0.96);
+}
+.sb-accept {
+  border: 0;
+  cursor: pointer;
+  user-select: none;
+  transition: filter 140ms var(--ease-out), transform 130ms var(--ease-out);
+}
+.sb-accept:hover {
+  filter: brightness(1.08);
+}
+.sb-accept:active {
+  transform: scale(0.96);
 }
 
 /* ==================== MOMENT 4: PROOF & CLOSING CTA ==================== */

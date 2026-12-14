@@ -975,6 +975,29 @@ function initSandbox() {
     render();
   });
 
+  const laterBtn = $<HTMLButtonElement>('[data-sb-later]', box);
+  const reviewBtn = $<HTMLButtonElement>('[data-sb-review]', box);
+  if (laterBtn) {
+    let t = 0;
+    laterBtn.addEventListener('click', () => {
+      laterBtn.textContent = 'Snoozed';
+      clearTimeout(t);
+      t = window.setTimeout(() => {
+        laterBtn.textContent = 'Later';
+      }, 1500);
+    });
+  }
+  if (reviewBtn) {
+    let t = 0;
+    reviewBtn.addEventListener('click', () => {
+      reviewBtn.textContent = 'Reviewed';
+      clearTimeout(t);
+      t = window.setTimeout(() => {
+        reviewBtn.textContent = 'Review';
+      }, 1500);
+    });
+  }
+
   if (copyBtn) {
     let copyTimer = 0;
     copyBtn.addEventListener('click', () => {

@@ -144,8 +144,8 @@ const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
             </div>
             <p class="sb-msg">Three widgets changed in settings.rs. Want a second look before you ship?</p>
             <div class="sb-acts">
-              <span class="sb-ghost">Later</span>
-              <span data-tw-id="sb-accept">Review</span>
+              <button type="button" class="sb-ghost" data-sb-later>Later</button>
+              <button type="button" class="sb-accept" data-tw-id="sb-accept" data-sb-review>Review</button>
             </div>
           </article>
           <style data-tw-style="sandbox" set:html={css}></style>
