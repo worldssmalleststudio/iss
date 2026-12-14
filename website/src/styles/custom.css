@@ -68,48 +68,162 @@
   --iss-current-ink: #124c78;
 }
 
-/* ---------- Dark: Roki Midnight ---------- */
+/* ---------- Dark: Midnight (neutral monochrome obsidian, matched 1:1 with Home) ---------- */
 :root,
 :root[data-theme='dark'],
 [data-theme='dark'] ::backdrop {
   color-scheme: dark;
-  --sl-color-white: #f0f3f9;
-  --sl-color-gray-1: #dce2ee;
-  --sl-color-gray-2: #a8b3c8;
-  --sl-color-gray-3: #7f8ba4;
-  --sl-color-gray-4: #5a657d;
-  --sl-color-gray-5: rgba(226, 234, 248, 0.08);
-  --sl-color-gray-6: #161c2a;
-  --sl-color-gray-7: #0b0e16;
-  --sl-color-black: #0b0e16;
+  --sl-color-white: #f3f4f6;
+  --sl-color-gray-1: #e5e7eb;
+  --sl-color-gray-2: #a3a8b4;
+  --sl-color-gray-3: #6e7482;
+  --sl-color-gray-4: #4b505d;
+  --sl-color-gray-5: rgba(255, 255, 255, 0.08);
+  --sl-color-gray-6: #1c1f26;
+  --sl-color-gray-7: #0d0e12;
+  --sl-color-black: #0d0e12;
 
-  --sl-color-accent-low: rgba(115, 188, 233, 0.13);
-  --sl-color-accent: #73bce9;
-  --sl-color-accent-high: #c2e4fa;
+  --sl-color-accent-low: rgba(255, 255, 255, 0.10);
+  --sl-color-accent: #e5e7eb;
+  --sl-color-accent-high: #f3f4f6;
 
-  --sl-color-text: #c2cbe0;
-  --sl-color-text-accent: #73bce9;
-  --sl-color-text-invert: #0b0e16;
-  --sl-color-bg: #0b0e16;
-  --sl-color-bg-nav: rgba(11, 14, 22, 0.80);
-  --sl-color-bg-sidebar: #0b0e16;
-  --sl-color-bg-inline-code: #171d2c;
-  --sl-color-hairline-light: rgba(226, 234, 248, 0.05);
-  --sl-color-hairline: rgba(226, 234, 248, 0.08);
-  --sl-color-hairline-shade: rgba(226, 234, 248, 0.13);
-  --sl-color-backdrop-overlay: rgba(11, 14, 22, 0.74);
+  --sl-color-text: #c6cbd6;
+  --sl-color-text-accent: #f3f4f6;
+  --sl-color-text-invert: #0d0e12;
+  --sl-color-bg: #0d0e12;
+  --sl-color-bg-nav: rgba(13, 14, 18, 0.84);
+  --sl-color-bg-sidebar: #0d0e12;
+  --sl-color-bg-inline-code: #1c1f26;
+  --sl-color-hairline-light: rgba(255, 255, 255, 0.05);
+  --sl-color-hairline: rgba(255, 255, 255, 0.08);
+  --sl-color-hairline-shade: rgba(255, 255, 255, 0.14);
+  --sl-color-backdrop-overlay: rgba(13, 14, 18, 0.78);
 
-  --iss-surface: #131824;
-  --iss-code-bg: #111622;
-  --iss-line: rgba(226, 234, 248, 0.08);
-  --iss-line-hi: rgba(226, 234, 248, 0.15);
-  --iss-ink: #f0f3f9;
-  --iss-ink-2: #a8b3c8;
-  --iss-head: #171d2c;
-  --iss-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 28px rgba(0, 0, 0, 0.32);
-  --iss-shadow-hi: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 16px 38px rgba(0, 0, 0, 0.42);
-  --iss-current-bg: rgba(115, 188, 233, 0.14);
-  --iss-current-ink: #c2e4fa;
+  --iss-surface: #14161b;
+  --iss-code-bg: #161922;
+  --iss-line: rgba(255, 255, 255, 0.08);
+  --iss-line-hi: rgba(255, 255, 255, 0.15);
+  --iss-ink: #f3f4f6;
+  --iss-ink-2: #a3a8b4;
+  --iss-head: #1c1f26;
+  --iss-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 28px rgba(0, 0, 0, 0.36);
+  --iss-shadow-hi: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 16px 38px rgba(0, 0, 0, 0.48);
+  --iss-current-bg: rgba(255, 255, 255, 0.10);
+  --iss-current-ink: #ffffff;
+}
+
+/* ---------- Dark: WSS Carbon (Matte Carbon + Signal Yellow) ---------- */
+:root[data-look='carbon'],
+[data-look='carbon'] ::backdrop {
+  --sl-color-white: #f4f4f6;
+  --sl-color-gray-1: #e4e4e7;
+  --sl-color-gray-2: #b4b4bc;
+  --sl-color-gray-3: #7f7f89;
+  --sl-color-gray-4: #52525b;
+  --sl-color-gray-5: rgba(255, 255, 255, 0.08);
+  --sl-color-gray-6: #222227;
+  --sl-color-gray-7: #111113;
+  --sl-color-black: #111113;
+
+  --sl-color-accent-low: rgba(245, 224, 39, 0.14);
+  --sl-color-accent: #f5e027;
+  --sl-color-accent-high: #f7e96d;
+
+  --sl-color-text: #d4d4dc;
+  --sl-color-text-accent: #f5e027;
+  --sl-color-text-invert: #111113;
+  --sl-color-bg: #111113;
+  --sl-color-bg-nav: rgba(17, 17, 19, 0.86);
+  --sl-color-bg-sidebar: #111113;
+  --sl-color-bg-inline-code: #222227;
+
+  --iss-surface: #18181b;
+  --iss-code-bg: #16161a;
+  --iss-ink: #f4f4f6;
+  --iss-ink-2: #b4b4bc;
+  --iss-head: #222227;
+  --iss-current-bg: rgba(245, 224, 39, 0.14);
+  --iss-current-ink: #f7e96d;
+}
+
+/* ---------- Light: Swiss Vermilion ---------- */
+:root[data-look='swiss'],
+[data-look='swiss'] ::backdrop {
+  --sl-color-white: #111111;
+  --sl-color-gray-1: #222222;
+  --sl-color-gray-2: #444444;
+  --sl-color-gray-3: #717171;
+  --sl-color-gray-4: #a3a3a3;
+  --sl-color-gray-5: rgba(17, 17, 17, 0.10);
+  --sl-color-gray-6: #f5f5f5;
+  --sl-color-gray-7: #ffffff;
+  --sl-color-black: #ffffff;
+
+  --sl-color-accent-low: rgba(214, 58, 36, 0.10);
+  --sl-color-accent: #d63a24;
+  --sl-color-accent-high: #9c2212;
+
+  --sl-color-text: #333333;
+  --sl-color-text-accent: #d63a24;
+  --sl-color-text-invert: #ffffff;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: rgba(255, 255, 255, 0.88);
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-bg-inline-code: #f5f5f5;
+  --sl-color-hairline-light: rgba(17, 17, 17, 0.06);
+  --sl-color-hairline: rgba(17, 17, 17, 0.11);
+  --sl-color-hairline-shade: rgba(17, 17, 17, 0.20);
+
+  --iss-surface: #ffffff;
+  --iss-code-bg: #fafafa;
+  --iss-line: rgba(17, 17, 17, 0.11);
+  --iss-line-hi: rgba(17, 17, 17, 0.22);
+  --iss-ink: #111111;
+  --iss-ink-2: #444444;
+  --iss-head: #fafafa;
+  --iss-current-bg: rgba(214, 58, 36, 0.10);
+  --iss-current-ink: #9c2212;
+}
+
+/* ---------- Light: Archival Paper ---------- */
+:root[data-look='paper'],
+[data-look='paper'] ::backdrop {
+  --sl-color-white: #261e16;
+  --sl-color-gray-1: #3b2f24;
+  --sl-color-gray-2: #544638;
+  --sl-color-gray-3: #7d6d5c;
+  --sl-color-gray-4: #a89886;
+  --sl-color-gray-5: rgba(38, 30, 22, 0.12);
+  --sl-color-gray-6: #e4dccb;
+  --sl-color-gray-7: #eee8db;
+  --sl-color-black: #faf6ec;
+
+  --sl-color-accent-low: rgba(180, 83, 9, 0.14);
+  --sl-color-accent: #b45309;
+  --sl-color-accent-high: #78350f;
+
+  --sl-color-text: #463a2e;
+  --sl-color-text-accent: #b45309;
+  --sl-color-text-invert: #fff9f0;
+  --sl-color-bg: #eee8db;
+  --sl-color-bg-nav: rgba(238, 232, 219, 0.88);
+  --sl-color-bg-sidebar: #eee8db;
+  --sl-color-bg-inline-code: #e4dccb;
+  --sl-color-hairline-light: rgba(38, 30, 22, 0.08);
+  --sl-color-hairline: rgba(38, 30, 22, 0.12);
+  --sl-color-hairline-shade: rgba(38, 30, 22, 0.22);
+
+  --iss-surface: #faf6ec;
+  --iss-code-bg: #f6f0e2;
+  --iss-line: rgba(38, 30, 22, 0.12);
+  --iss-line-hi: rgba(38, 30, 22, 0.22);
+  --iss-ink: #261e16;
+  --iss-ink-2: #544638;
+  --iss-head: #f2ead9;
+  --iss-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.88), 0 1px 2px rgba(38, 30, 22, 0.06), 0 8px 20px rgba(38, 30, 22, 0.06);
+  --iss-shadow-hi: inset 0 1px 0 rgba(255, 252, 244, 0.92), 0 2px 6px rgba(38, 30, 22, 0.08), 0 14px 32px rgba(38, 30, 22, 0.10);
+  --iss-current-bg: rgba(180, 83, 9, 0.14);
+  --iss-current-ink: #78350f;
 }
 
 :root[data-theme='dark'],
@@ -136,14 +250,14 @@ body {
 }
 
 ::selection {
-  background: rgba(30, 120, 184, 0.22);
+  background: color-mix(in srgb, var(--sl-color-accent) 24%, transparent);
   color: var(--iss-ink);
 }
 
 :root[data-theme='dark'] ::selection,
 :root[data-theme='dark'] .expressive-code ::selection,
 :root[data-theme='dark'] pre ::selection {
-  background: rgba(115, 188, 233, 0.34);
+  background: #2b4c7e;
   color: #ffffff;
 }
 

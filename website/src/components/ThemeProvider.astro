@@ -1,23 +1,42 @@
 ---
-// Applies the saved light or dark theme before first paint. Light is the default.
-// The home page saves the same 'starlight-theme' key, so a theme picked there carries into the docs.
+// Applies the saved 5-look theme ('iss-look') and light/dark scheme ('starlight-theme')
+// before first paint so any look picked on the home page carries 1:1 into every docs page.
 ---
 
 <script is:inline>
 	window.StarlightThemeProvider = (() => {
+		const LOOKS = {
+			cream: 'light',
+			roki: 'dark',
+			carbon: 'dark',
+			swiss: 'light',
+			paper: 'light',
+		};
 		const root = document.documentElement;
-		let theme = 'light';
+		const params = new URLSearchParams(location.search);
+		let look = params.get('look');
 		try {
-			const saved = localStorage.getItem('starlight-theme');
-			if (saved === 'light' || saved === 'dark') theme = saved;
-		} catch {}
+			const savedLook = localStorage.getItem('iss-look');
+			const savedTheme = localStorage.getItem('starlight-theme');
+			if (!look || !LOOKS[look]) {
+				if (savedLook && LOOKS[savedLook]) {
+					look = savedLook;
+				} else if (savedTheme === 'dark') {
+					look = 'roki';
+				} else {
+					look = 'cream';
+				}
+			}
+		} catch {
+			if (!look || !LOOKS[look]) look = 'cream';
+		}
+		const theme = LOOKS[look] || 'light';
+		root.dataset.look = look;
 		root.dataset.theme = theme;
+		root.style.colorScheme = theme;
 		return {
 			updatePickers() {
-				document.querySelectorAll('iss-theme-toggle button').forEach((b) => {
-					const dark = root.dataset.theme === 'dark';
-					b.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
-				});
+				document.dispatchEvent(new CustomEvent('iss-look-sync'));
 			},
 		};
 	})();
