@@ -8,7 +8,10 @@
 use iss::{IssNodeState, IssThemeMode, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
 
 use super::media_html::{filter_token_for_synthetic_scope, SyntheticScope, PINNED_FONTS_CSS};
-use super::{test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use super::{
+    studio_pattern_data_url, test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT,
+    VIEWPORT_WIDTH,
+};
 use crate::tailwind_v4::compile_tailwind_v4;
 
 struct HtmlEmitCtx {
@@ -613,6 +616,18 @@ impl ParityNode {
                 ctx.record_classes(&tokens);
                 let class_attr = format_class_attr(&tokens);
                 let data_url = test_pattern_data_url();
+                format!(r#"<img src="{data_url}" {class_attr} />"#)
+            }
+            Self::FuzzStudioImage { classes } => {
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
+                }
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                let data_url = studio_pattern_data_url();
                 format!(r#"<img src="{data_url}" {class_attr} />"#)
             }
             Self::Text { content, classes } | Self::NativeText { content, classes } => {

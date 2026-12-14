@@ -86,6 +86,10 @@ pub enum ParityNode {
     StudioImage {
         classes: &'static str,
     },
+    /// Warm studio calibration card (`144x96`, 3:2) used by the MDN CSS parity fuzzer.
+    FuzzStudioImage {
+        classes: &'static str,
+    },
     /// Styled text (`text_tw`).
     Text {
         content: &'static str,
@@ -284,6 +288,10 @@ impl ParityNode {
 
     pub fn studio_image(classes: &'static str) -> Self {
         Self::StudioImage { classes }
+    }
+
+    pub fn fuzz_studio_image(classes: &'static str) -> Self {
+        Self::FuzzStudioImage { classes }
     }
 
     pub fn text(content: &'static str, classes: &'static str) -> Self {
@@ -620,6 +628,10 @@ impl ParityNode {
             Self::StudioImage { classes } => {
                 let style = resolve(classes);
                 image_tw(studio_specimen_handle(), style)
+            }
+            Self::FuzzStudioImage { classes } => {
+                let style = resolve(classes);
+                image_tw(studio_pattern_handle(), style)
             }
             Self::Text { content, classes } => {
                 let style = resolve(classes);
@@ -1083,6 +1095,99 @@ pub fn test_pattern_data_url() -> &'static str {
                 encoder.set_depth(png::BitDepth::Eight);
                 let mut writer = encoder.write_header().expect("encode test PNG header");
                 writer.write_image_data(&rgba).expect("encode test PNG data");
+            }
+            format!("data:image/png;base64,{}", encode_base64(&png_bytes))
+        })
+        .as_str()
+}
+
+fn generate_studio_pattern_rgba() -> Vec<u8> {
+    let mut pixels = vec![0u8; (TEST_PATTERN_W * TEST_PATTERN_H * 4) as usize];
+    for y in 0..TEST_PATTERN_H {
+        for x in 0..TEST_PATTERN_W {
+            let mut rgb = match (x < TEST_PATTERN_W / 2, y < TEST_PATTERN_H / 2) {
+                (true, true) => {
+                    if x < 24 && y < 24 {
+                        [0x03, 0x69, 0xa1] // sky-700
+                    } else {
+                        [0x0e, 0xa5, 0xe9] // sky-500
+                    }
+                }
+                (false, true) => {
+                    if x >= TEST_PATTERN_W - 24 && y < 24 {
+                        [0xb4, 0x53, 0x09] // amber-700
+                    } else {
+                        [0xf5, 0x9e, 0x0b] // amber-500
+                    }
+                }
+                (true, false) => {
+                    if x < 24 && y >= TEST_PATTERN_H - 24 {
+                        [0x57, 0x53, 0x4e] // stone-600
+                    } else {
+                        [0xd6, 0xd3, 0xd1] // stone-300
+                    }
+                }
+                (false, false) => {
+                    if x >= TEST_PATTERN_W - 24 && y >= TEST_PATTERN_H - 24 {
+                        [0x99, 0x1b, 0x1b] // red-800
+                    } else {
+                        [0xdc, 0x26, 0x26] // red-600
+                    }
+                }
+            };
+
+            // Crisp 6px white center crosshair
+            if (69..75).contains(&x) || (45..51).contains(&y) {
+                rgb = [0xff, 0xff, 0xff];
+            }
+            // Crisp 24x24 zinc-950 center reticle with amber inner dot
+            if (60..84).contains(&x) && (36..60).contains(&y) {
+                rgb = if (68..76).contains(&x) && (44..52).contains(&y) {
+                    [0xf5, 0x9e, 0x0b]
+                } else {
+                    [0x09, 0x09, 0x0b]
+                };
+            }
+
+            let idx = ((y * TEST_PATTERN_W + x) * 4) as usize;
+            pixels[idx] = rgb[0];
+            pixels[idx + 1] = rgb[1];
+            pixels[idx + 2] = rgb[2];
+            pixels[idx + 3] = 255;
+        }
+    }
+    pixels
+}
+
+/// Shared Iced image handle for the warm studio calibration card (144x96, 3:2, no green/purple).
+pub fn studio_pattern_handle() -> iced_image::Handle {
+    static HANDLE: OnceLock<iced_image::Handle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            iced_image::Handle::from_rgba(
+                TEST_PATTERN_W,
+                TEST_PATTERN_H,
+                generate_studio_pattern_rgba(),
+            )
+        })
+        .clone()
+}
+
+/// Shared PNG `data:image/png;base64,...` URL for the warm studio calibration card.
+pub fn studio_pattern_data_url() -> &'static str {
+    static DATA_URL: OnceLock<String> = OnceLock::new();
+    DATA_URL
+        .get_or_init(|| {
+            let rgba = generate_studio_pattern_rgba();
+            let mut png_bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png_bytes, TEST_PATTERN_W, TEST_PATTERN_H);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().expect("encode studio PNG header");
+                writer
+                    .write_image_data(&rgba)
+                    .expect("encode studio PNG data");
             }
             format!("data:image/png;base64,{}", encode_base64(&png_bytes))
         })

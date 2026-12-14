@@ -21,9 +21,9 @@ pub use effects_filters::*;
 pub use landing_showcase::*;
 pub use layout_flex_grid::*;
 pub use node::{
-    test_pattern_data_url, test_pattern_handle, ParityElement, ParityFixture, ParityNode,
-    ParityTableCell, ParityTableRow, ParityWgpuElement, CANVAS_BG, TEST_PATTERN_H, TEST_PATTERN_W,
-    VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
+    studio_pattern_data_url, studio_pattern_handle, test_pattern_data_url, test_pattern_handle,
+    ParityElement, ParityFixture, ParityNode, ParityTableCell, ParityTableRow, ParityWgpuElement,
+    CANVAS_BG, TEST_PATTERN_H, TEST_PATTERN_W, VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
 };
 pub use phase1_regressions::*;
 pub use responsive_dark::*;

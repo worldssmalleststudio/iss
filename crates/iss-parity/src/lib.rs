@@ -3,6 +3,7 @@
 pub mod docs_previews;
 pub mod fixtures;
 pub mod harness;
+pub mod mdn_fuzzer;
 pub mod tailwind_v4;
 
 #[cfg(test)]

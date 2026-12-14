@@ -1,0 +1,4272 @@
+//! Continuous MDN CSS -> ISS v0.4 Visual Parity Fuzzer scenes and dual-backend runner helpers.
+//!
+//! Each [`FuzzScene`] pairs a real MDN CSS Reference property page with a creative, non-trivial
+//! mini-UI scene authored once in canonical Tailwind CSS v4 classes. The fuzzer compiles the
+//! exact unmodified classes through official `tailwindcss@4.x` for headless Chromium, checks
+//! `iss_core::parse_classes` token-by-token to record exact parse rejections, and renders the
+//! valid ISS subset on BOTH `iced_wgpu` and `iced_tiny_skia` for honest visual diff reporting.
+
+use iced::widget::{image as iced_image, Space};
+use iced::{Element, Font, Theme};
+use iss::{box_tw, col_tw, grid_tw, image_tw, row_tw, stack_tw, text_tw, IssViewport};
+
+use crate::fixtures::{
+    studio_pattern_handle, test_pattern_handle, ParityElement, ParityNode, ParityWgpuElement,
+};
+use crate::harness::RgbaImage;
+
+/// Default fuzzer viewport (`520x360` at `1x`).
+pub const FUZZ_WIDTH: u32 = 520;
+pub const FUZZ_HEIGHT: u32 = 360;
+
+/// Pass threshold for visual parity (`>= 97.0%` within `+/-16` per RGB channel and `MAE <= 6.0`).
+pub const PASS_MIN_TOL16_PCT: f64 = 97.0;
+pub const PASS_MAX_MAE: f64 = 6.0;
+
+/// Declarative mini-UI node tree lowered to both real Tailwind v4 HTML and ISS Iced widgets.
+#[derive(Clone)]
+pub enum FuzzNode {
+    Box {
+        classes: &'static str,
+        child: Option<Box<FuzzNode>>,
+    },
+    Row {
+        classes: &'static str,
+        children: Vec<FuzzNode>,
+    },
+    Col {
+        classes: &'static str,
+        children: Vec<FuzzNode>,
+    },
+    Grid {
+        classes: &'static str,
+        children: Vec<FuzzNode>,
+    },
+    Stack {
+        classes: &'static str,
+        children: Vec<FuzzNode>,
+    },
+    Text {
+        content: &'static str,
+        classes: &'static str,
+    },
+    TestImage {
+        classes: &'static str,
+    },
+    StudioImage {
+        classes: &'static str,
+    },
+}
+
+impl FuzzNode {
+    pub fn empty_box(classes: &'static str) -> Self {
+        Self::Box {
+            classes,
+            child: None,
+        }
+    }
+
+    pub fn box_with(classes: &'static str, child: FuzzNode) -> Self {
+        Self::Box {
+            classes,
+            child: Some(Box::new(child)),
+        }
+    }
+
+    pub fn row(classes: &'static str, children: Vec<FuzzNode>) -> Self {
+        Self::Row { classes, children }
+    }
+
+    pub fn col(classes: &'static str, children: Vec<FuzzNode>) -> Self {
+        Self::Col { classes, children }
+    }
+
+    pub fn grid(classes: &'static str, children: Vec<FuzzNode>) -> Self {
+        Self::Grid { classes, children }
+    }
+
+    pub fn stack(classes: &'static str, children: Vec<FuzzNode>) -> Self {
+        Self::Stack { classes, children }
+    }
+
+    pub fn text(content: &'static str, classes: &'static str) -> Self {
+        Self::Text { content, classes }
+    }
+
+    pub fn test_image(classes: &'static str) -> Self {
+        Self::TestImage { classes }
+    }
+
+    pub fn studio_image(classes: &'static str) -> Self {
+        Self::StudioImage { classes }
+    }
+
+    /// Lowers untouched Tailwind CSS v4 class strings into a [`ParityNode`] for Chromium HTML.
+    pub fn to_parity_node(&self) -> ParityNode {
+        match self {
+            Self::Box { classes, child } => match child {
+                Some(c) => ParityNode::box_with(classes, c.to_parity_node()),
+                None => ParityNode::empty_box(classes),
+            },
+            Self::Row { classes, children } => ParityNode::row(
+                classes,
+                children.iter().map(Self::to_parity_node).collect(),
+            ),
+            Self::Col { classes, children } => ParityNode::col(
+                classes,
+                children.iter().map(Self::to_parity_node).collect(),
+            ),
+            Self::Grid { classes, children } => ParityNode::grid(
+                classes,
+                children.iter().map(Self::to_parity_node).collect(),
+            ),
+            Self::Stack { classes, children } => ParityNode::stack(
+                classes,
+                children.iter().map(Self::to_parity_node).collect(),
+            ),
+            Self::Text { content, classes } => ParityNode::text(content, classes),
+            Self::TestImage { classes } => ParityNode::test_image(classes),
+            Self::StudioImage { classes } => ParityNode::fuzz_studio_image(classes),
+        }
+    }
+
+    /// Validates every token in this tree against `iss_core::parse_classes` and appends any
+    /// rejected `(token, error_message)` pairs.
+    pub fn collect_parse_errors(&self, out: &mut Vec<(String, String)>) {
+        let check = |classes: &str, out: &mut Vec<(String, String)>| {
+            for tok in classes.split_whitespace() {
+                if let Err(err) = iss_core::parse_classes(tok) {
+                    let msg = err.to_string();
+                    if !out.iter().any(|(t, _)| t == tok) {
+                        out.push((tok.to_owned(), msg));
+                    }
+                }
+            }
+        };
+        match self {
+            Self::Box { classes, child } => {
+                check(classes, out);
+                if let Some(c) = child {
+                    c.collect_parse_errors(out);
+                }
+            }
+            Self::Row { classes, children }
+            | Self::Col { classes, children }
+            | Self::Grid { classes, children }
+            | Self::Stack { classes, children } => {
+                check(classes, out);
+                for c in children {
+                    c.collect_parse_errors(out);
+                }
+            }
+            Self::Text { classes, .. }
+            | Self::TestImage { classes }
+            | Self::StudioImage { classes } => {
+                check(classes, out);
+            }
+        }
+    }
+
+    /// Builds a `tiny-skia` Iced widget tree, gracefully skipping only tokens that failed
+    /// `iss_core::parse_classes` so visual diffs stay honest even on unsupported CSS features.
+    pub fn to_iced_skia(&self, width: f32, is_dark: bool) -> ParityElement {
+        self.to_iced_lenient::<iced_tiny_skia::Renderer>(&IssViewport::with_theme(width, is_dark))
+    }
+
+    /// Builds a headless `wgpu` Iced widget tree with the same lenient token filtering.
+    pub fn to_iced_wgpu(&self, width: f32, is_dark: bool) -> ParityWgpuElement {
+        self.to_iced_lenient::<iss::__testing::WgpuRenderer>(&IssViewport::with_theme(
+            width, is_dark,
+        ))
+    }
+
+    fn to_iced_lenient<R>(&self, vp: &IssViewport) -> Element<'static, (), Theme, R>
+    where
+        R: iced::advanced::text::Renderer<Font = Font>
+            + iced::advanced::image::Renderer<Handle = iced_image::Handle>
+            + iced::advanced::svg::Renderer
+            + 'static,
+    {
+        let resolve_lenient = |classes: &str| {
+            let valid: Vec<&str> = classes
+                .split_whitespace()
+                .filter(|tok| iss_core::parse_classes(tok).is_ok())
+                .collect();
+            let joined = valid.join(" ");
+            let parsed = iss_core::parse_classes(&joined)
+                .expect("filtered valid tokens must parse cleanly");
+            parsed.resolve(vp.width, vp.is_dark)
+        };
+
+        match self {
+            Self::Box { classes, child } => {
+                let style = resolve_lenient(classes);
+                let inner: Element<'static, (), Theme, R> = match child {
+                    Some(c) => c.to_iced_lenient::<R>(vp),
+                    None => Space::new().into(),
+                };
+                box_tw(inner, style)
+            }
+            Self::Row { classes, children } => {
+                let style = resolve_lenient(classes);
+                let elems: Vec<Element<'static, (), Theme, R>> =
+                    children.iter().map(|c| c.to_iced_lenient::<R>(vp)).collect();
+                row_tw(elems, style)
+            }
+            Self::Col { classes, children } => {
+                let style = resolve_lenient(classes);
+                let elems: Vec<Element<'static, (), Theme, R>> =
+                    children.iter().map(|c| c.to_iced_lenient::<R>(vp)).collect();
+                col_tw(elems, style)
+            }
+            Self::Grid { classes, children } => {
+                let style = resolve_lenient(classes);
+                let elems: Vec<Element<'static, (), Theme, R>> =
+                    children.iter().map(|c| c.to_iced_lenient::<R>(vp)).collect();
+                grid_tw(elems, style)
+            }
+            Self::Stack { classes, children } => {
+                let style = resolve_lenient(classes);
+                let elems: Vec<Element<'static, (), Theme, R>> =
+                    children.iter().map(|c| c.to_iced_lenient::<R>(vp)).collect();
+                stack_tw(elems, style)
+            }
+            Self::Text { content, classes } => {
+                let style = resolve_lenient(classes);
+                text_tw(*content, style).into()
+            }
+            Self::TestImage { classes } => {
+                let style = resolve_lenient(classes);
+                image_tw(test_pattern_handle(), style)
+            }
+            Self::StudioImage { classes } => {
+                let style = resolve_lenient(classes);
+                image_tw(studio_pattern_handle(), style)
+            }
+        }
+    }
+}
+
+/// Complete MDN CSS parity fuzz case.
+#[derive(Clone)]
+pub struct FuzzScene {
+    pub id: &'static str,
+    pub wave: u32,
+    pub mdn_property: &'static str,
+    pub mdn_url: &'static str,
+    pub title: &'static str,
+    pub tested_classes: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub is_dark: bool,
+    pub root: FuzzNode,
+}
+
+/// Pixel comparison summary for one renderer backend.
+#[derive(Debug, Clone, Copy)]
+pub struct DiffStats {
+    pub tol16_pct: f64,
+    pub tol8_pct: f64,
+    pub exact_pct: f64,
+    pub mae_rgb: f64,
+    pub max_diff: u8,
+}
+
+/// Computes exact per-channel RGB parity metrics between Chromium and ISS RGBA8 images.
+pub fn compute_diff_stats(html: &RgbaImage, iss: &RgbaImage) -> DiffStats {
+    assert_eq!(html.width, iss.width, "width mismatch");
+    assert_eq!(html.height, iss.height, "height mismatch");
+
+    let total = (html.width * html.height) as usize;
+    let mut exact = 0usize;
+    let mut tol8 = 0usize;
+    let mut tol16 = 0usize;
+    let mut err_sum = 0u64;
+    let mut max_diff = 0u8;
+
+    for i in 0..total {
+        let base = i * 4;
+        let dr = html.data[base].abs_diff(iss.data[base]);
+        let dg = html.data[base + 1].abs_diff(iss.data[base + 1]);
+        let db = html.data[base + 2].abs_diff(iss.data[base + 2]);
+        let px_max = dr.max(dg).max(db);
+        err_sum += u64::from(dr) + u64::from(dg) + u64::from(db);
+        if px_max > max_diff {
+            max_diff = px_max;
+        }
+        if px_max == 0 {
+            exact += 1;
+        }
+        if px_max <= 8 {
+            tol8 += 1;
+        }
+        if px_max <= 16 {
+            tol16 += 1;
+        }
+    }
+
+    let tf = total as f64;
+    DiffStats {
+        tol16_pct: (tol16 as f64 / tf) * 100.0,
+        tol8_pct: (tol8 as f64 / tf) * 100.0,
+        exact_pct: (exact as f64 / tf) * 100.0,
+        mae_rgb: err_sum as f64 / (tf * 3.0),
+        max_diff,
+    }
+}
+
+/// Returns all registered MDN fuzzer scenes across waves.
+pub fn all_scenes() -> Vec<FuzzScene> {
+    let mut out = Vec::new();
+    out.extend(wave_1_scenes());
+    out.extend(wave_2_scenes());
+    out.extend(wave_3_scenes());
+    out.extend(wave_4_scenes());
+    out.extend(wave_5_scenes());
+    out.extend(wave_6_scenes());
+    out.extend(wave_7_scenes());
+    out.extend(wave_8_scenes());
+    out
+}
+
+/// Wave 1 scenes: `clip-path`, `backdrop-filter`, and `background-image`.
+pub fn wave_1_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_001_clip_path(),
+        scene_002_backdrop_filter(),
+        scene_003_background_image(),
+    ]
+}
+
+/// Wave 2 scenes: `mask-image`, `mix-blend-mode`, and `transform`.
+pub fn wave_2_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_004_mask_image(),
+        scene_005_mix_blend_mode(),
+        scene_006_transform(),
+    ]
+}
+
+/// Wave 3 scenes: `box-shadow`, `filter`, and `border-radius`.
+pub fn wave_3_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_007_box_shadow(),
+        scene_008_filter(),
+        scene_009_border_radius(),
+    ]
+}
+
+/// Wave 4 scenes: `border-image`, `outline`, and `position`.
+pub fn wave_4_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_010_border_image(),
+        scene_011_outline(),
+        scene_012_position(),
+    ]
+}
+
+/// Wave 5 scenes: `grid-template-columns`, `flex-wrap`, and `aspect-ratio`.
+pub fn wave_5_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_013_grid_template_columns(),
+        scene_014_flex_wrap(),
+        scene_015_aspect_ratio(),
+    ]
+}
+
+/// Wave 6 scenes: `background-clip`, `background-blend-mode`, and `text-shadow`.
+pub fn wave_6_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_016_background_clip(),
+        scene_017_background_blend_mode(),
+        scene_018_text_shadow(),
+    ]
+}
+
+/// Wave 7 scenes: `text-decoration`, `line-clamp`, and `letter-spacing`.
+pub fn wave_7_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_019_text_decoration(),
+        scene_020_line_clamp(),
+        scene_021_letter_spacing(),
+    ]
+}
+
+/// Wave 8 scenes: `overflow`, `opacity`, and `perspective`.
+pub fn wave_8_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_022_overflow(),
+        scene_023_opacity(),
+        scene_024_perspective(),
+    ]
+}
+
+/// Wave 1 / Scene 001: MDN `clip-path` (`polygon(...)` and `circle(...)` basic shapes).
+fn scene_001_clip_path() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-5",
+        FuzzNode::stack(
+            "relative w-full h-full rounded-2xl bg-stone-900 border border-stone-700 overflow-hidden shadow-2xl",
+            vec![
+                // Right-side telemetry metrics exposed by the diagonal clip-path on the hero slab
+                FuzzNode::col(
+                    "absolute right-5 top-6 w-[176px] gap-4",
+                    vec![
+                        FuzzNode::col(
+                            "border-l-2 border-amber-500 pl-3 gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "ALTITUDE",
+                                    "text-[10px] font-semibold tracking-widest text-stone-400",
+                                ),
+                                FuzzNode::text(
+                                    "4,280 M",
+                                    "text-lg font-bold text-stone-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "border-l-2 border-orange-500 pl-3 gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "WIND VECTOR",
+                                    "text-[10px] font-semibold tracking-widest text-stone-400",
+                                ),
+                                FuzzNode::text(
+                                    "18 KT NW",
+                                    "text-lg font-bold text-stone-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "border-l-2 border-sky-400 pl-3 gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "ARRAY SYNC",
+                                    "text-[10px] font-semibold tracking-widest text-stone-400",
+                                ),
+                                FuzzNode::text(
+                                    "LOCKED",
+                                    "text-lg font-bold text-amber-300",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Left/full-width hero banner clipped with a diagonal polygon edge
+                FuzzNode::col(
+                    "absolute inset-0 p-6 justify-between bg-linear-135 from-amber-500 via-orange-600 to-red-700 [clip-path:polygon(0_0,68%_0,46%_100%,0_100%)]",
+                    vec![
+                        FuzzNode::box_with(
+                            "self-start rounded-full bg-zinc-950/75 border border-amber-200/35 px-3 py-1",
+                            FuzzNode::text(
+                                "SECTOR 04 / LIVE",
+                                "text-[11px] font-semibold tracking-wider text-amber-200",
+                            ),
+                        ),
+                        FuzzNode::col(
+                            "gap-1.5 w-[240px]",
+                            vec![
+                                FuzzNode::text(
+                                    "FIELD DISPATCH",
+                                    "text-2xl font-bold tracking-tight text-white",
+                                ),
+                                FuzzNode::text(
+                                    "Diagonal polygon clip reveals telemetry deck underneath.",
+                                    "text-xs leading-5 text-amber-50/90",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::text(
+                            "UTC 06:55 / RIDGE STATION",
+                            "text-[11px] font-medium tracking-wide text-amber-100/85",
+                        ),
+                    ],
+                ),
+                // Circular clipped seal badge in bottom-right corner
+                FuzzNode::box_with(
+                    "absolute right-6 bottom-5 w-16 h-16 bg-amber-400 flex items-center justify-center [clip-path:circle(50%_at_50%_50%)]",
+                    FuzzNode::text("04", "text-lg font-bold text-zinc-950"),
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "001-clip-path-editorial-banner",
+        wave: 1,
+        mdn_property: "clip-path",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/clip-path",
+        title: "Clipped Editorial Banner (polygon + circle)",
+        tested_classes: "[clip-path:polygon(0_0,68%_0,46%_100%,0_100%)] [clip-path:circle(50%_at_50%_50%)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 1 / Scene 002: MDN `backdrop-filter` (ordered non-commutative filter list + glass cards).
+fn scene_002_backdrop_filter() -> FuzzScene {
+    let root = FuzzNode::stack(
+        "relative w-[520px] h-[360px] bg-zinc-950 overflow-hidden",
+        vec![
+            // High-contrast architectural color stripes behind the frosted glass HUD
+            FuzzNode::row(
+                "absolute inset-0 w-full h-full",
+                vec![
+                    FuzzNode::empty_box("w-[104px] h-full bg-amber-500"),
+                    FuzzNode::empty_box("w-[104px] h-full bg-orange-700"),
+                    FuzzNode::empty_box("w-[104px] h-full bg-sky-600"),
+                    FuzzNode::empty_box("w-[104px] h-full bg-slate-900"),
+                    FuzzNode::empty_box("w-[104px] h-full bg-stone-200"),
+                ],
+            ),
+            // Geometric texture strip & giant numeral so backdrop warp/color order is unmistakable
+            FuzzNode::row(
+                "absolute left-6 top-6 right-6 items-center justify-between",
+                vec![
+                    FuzzNode::test_image("w-[140px] h-[96px] rounded-xl border border-white/30 object-cover"),
+                    FuzzNode::text(
+                        "09",
+                        "text-[84px] font-bold leading-none tracking-tighter text-zinc-950/85",
+                    ),
+                ],
+            ),
+            // Primary frosted HUD card using non-commutative MDN filter list order:
+            // invert(90%) -> sepia(85%) -> hue-rotate(150deg) -> blur(4px)
+            FuzzNode::col(
+                "absolute left-7 top-[88px] w-[328px] p-5 gap-3 rounded-2xl bg-white/15 border border-white/35 shadow-2xl backdrop-filter-[invert(90%)_sepia(85%)_hue-rotate(150deg)_blur(4px)]",
+                vec![
+                    FuzzNode::row(
+                        "items-center justify-between",
+                        vec![
+                            FuzzNode::text(
+                                "OPTICS CHANNEL B",
+                                "text-[11px] font-bold tracking-widest text-white",
+                            ),
+                            FuzzNode::box_with(
+                                "rounded-full bg-zinc-950/70 px-2.5 py-0.5 border border-white/25",
+                                FuzzNode::text(
+                                    "INVERT > SEPIA > HUE",
+                                    "text-[10px] font-semibold text-amber-200",
+                                ),
+                            ),
+                        ],
+                    ),
+                    FuzzNode::text(
+                        "Ordered Backdrop Pipeline",
+                        "text-xl font-bold text-white",
+                    ),
+                    FuzzNode::text(
+                        "CSS applies filter functions strictly left-to-right.",
+                        "text-xs leading-4 text-white/90",
+                    ),
+                ],
+            ),
+            // Secondary glass pill via `[backdrop-filter:...]` arbitrary property syntax
+            FuzzNode::row(
+                "absolute right-6 bottom-6 w-[256px] px-4 py-3 items-center justify-between rounded-xl bg-zinc-950/35 border border-amber-300/45 shadow-lg [backdrop-filter:brightness(145%)_contrast(160%)_saturate(200%)_blur(6px)]",
+                vec![
+                    FuzzNode::col(
+                        "gap-0.5",
+                        vec![
+                            FuzzNode::text(
+                                "TELEMETRY GAIN",
+                                "text-[10px] font-semibold tracking-wider text-amber-200",
+                            ),
+                            FuzzNode::text(
+                                "145% / 160% / 200%",
+                                "text-sm font-bold text-white",
+                            ),
+                        ],
+                    ),
+                    FuzzNode::box_with(
+                        "rounded-lg bg-amber-400 px-2.5 py-1",
+                        FuzzNode::text("LIVE", "text-[11px] font-bold text-zinc-950"),
+                    ),
+                ],
+            ),
+        ],
+    );
+
+    FuzzScene {
+        id: "002-backdrop-filter-order-glass-hud",
+        wave: 1,
+        mdn_property: "backdrop-filter",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/backdrop-filter",
+        title: "Frosted Glass HUD (Ordered Multi-Filter Chain)",
+        tested_classes: "backdrop-filter-[invert(90%)_sepia(85%)_hue-rotate(150deg)_blur(4px)] [backdrop-filter:brightness(145%)_contrast(160%)_saturate(200%)_blur(6px)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 1 / Scene 003: MDN `background-image` (comma-separated multi-layer gradients + repeating-linear-gradient).
+fn scene_003_background_image() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-6 flex items-center justify-center",
+        FuzzNode::col(
+            "w-[464px] h-[304px] rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl overflow-hidden justify-between",
+            vec![
+                // Top hero band: multi-layer CSS background-image stack (radial spotlight OVER linear gradient)
+                FuzzNode::col(
+                    "w-full h-[182px] p-5 justify-between bg-[radial-gradient(circle_at_82%_28%,rgba(251,191,36,0.92)_0%,rgba(234,88,12,0.55)_32%,transparent_64%),linear-gradient(125deg,#1c1917_0%,#7c2d12_52%,#b45309_100%)]",
+                    vec![
+                        FuzzNode::row(
+                            "items-center justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "BOARDING PASS / GATE C14",
+                                    "text-[11px] font-semibold tracking-widest text-amber-100/90",
+                                ),
+                                FuzzNode::box_with(
+                                    "-rotate-3 rounded-md border-2 border-amber-200/85 bg-zinc-950/60 px-2.5 py-0.5",
+                                    FuzzNode::text(
+                                        "PRIORITY",
+                                        "text-[11px] font-bold tracking-widest text-amber-200",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "gap-1",
+                            vec![
+                                FuzzNode::text(
+                                    "DEL -> HND",
+                                    "text-3xl font-bold tracking-tight text-white",
+                                ),
+                                FuzzNode::text(
+                                    "Multi-layer radial spotlight over diagonal linear gradient.",
+                                    "text-xs text-amber-100/90",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Dashed ticket tear line
+                FuzzNode::empty_box("w-full border-t-2 border-dashed border-stone-700"),
+                // Bottom ticket stub with repeating-linear-gradient barcode strip
+                FuzzNode::row(
+                    "w-full flex-1 px-5 py-4 bg-stone-900 items-center justify-between",
+                    vec![
+                        FuzzNode::row(
+                            "gap-6",
+                            vec![
+                                FuzzNode::col(
+                                    "gap-0.5",
+                                    vec![
+                                        FuzzNode::text(
+                                            "SEAT",
+                                            "text-[10px] font-semibold tracking-wider text-stone-400",
+                                        ),
+                                        FuzzNode::text(
+                                            "14A",
+                                            "text-lg font-bold text-stone-100",
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::col(
+                                    "gap-0.5",
+                                    vec![
+                                        FuzzNode::text(
+                                            "BOARDING",
+                                            "text-[10px] font-semibold tracking-wider text-stone-400",
+                                        ),
+                                        FuzzNode::text(
+                                            "06:40",
+                                            "text-lg font-bold text-amber-300",
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::col(
+                                    "gap-0.5",
+                                    vec![
+                                        FuzzNode::text(
+                                            "CABIN",
+                                            "text-[10px] font-semibold tracking-wider text-stone-400",
+                                        ),
+                                        FuzzNode::text(
+                                            "FIRST",
+                                            "text-lg font-bold text-stone-100",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Barcode strip via repeating-linear-gradient
+                        FuzzNode::empty_box(
+                            "w-[112px] h-[44px] rounded-md border border-stone-600 bg-[repeating-linear-gradient(90deg,#f5f5f4_0px,#f5f5f4_4px,transparent_4px,transparent_8px)]",
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "003-background-image-multilayer-pass",
+        wave: 1,
+        mdn_property: "background-image",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/background-image",
+        title: "Boarding Pass (Multi-Layer + Repeating Gradients)",
+        tested_classes: "bg-[radial-gradient(...),linear-gradient(...)] bg-[repeating-linear-gradient(90deg,#f5f5f4_0px,#f5f5f4_4px,transparent_4px,transparent_8px)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 2 / Scene 004: MDN `mask-image` (positioned 3-stop radial spotlight, 4-stop symmetric linear fade,
+/// repeating diagonal louver mask, and native Tailwind v4 multi-edge directional masks).
+fn scene_004_mask_image() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-5",
+        FuzzNode::row(
+            "w-full h-full rounded-2xl bg-stone-900 border border-stone-700 overflow-hidden p-4 gap-4 shadow-2xl",
+            vec![
+                // Left column: positioned 3-stop radial spotlight mask over architectural texture + duotone wash
+                FuzzNode::stack(
+                    "relative w-[198px] h-full rounded-xl bg-stone-950 border border-stone-800 overflow-hidden",
+                    vec![
+                        FuzzNode::stack(
+                            "absolute inset-0 w-full h-full mask-[radial-gradient(circle_at_30%_38%,black_0%,black_44%,transparent_78%)]",
+                            vec![
+                                FuzzNode::test_image("w-full h-full object-cover"),
+                                FuzzNode::empty_box(
+                                    "absolute inset-0 bg-linear-135 from-amber-500/45 via-orange-600/30 to-sky-500/35",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "absolute left-3.5 right-3.5 bottom-3.5 gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "RADIAL SPOTLIGHT",
+                                    "text-[10px] font-bold tracking-widest text-amber-300",
+                                ),
+                                FuzzNode::text(
+                                    "at 30% 38% / 3-stop",
+                                    "text-xs font-medium text-stone-200",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Right column: 3 distinct mask-image bands
+                FuzzNode::col(
+                    "flex-1 h-full justify-between gap-3",
+                    vec![
+                        // 1. 4-stop symmetric linear edge fade (marquee/carousel reveal)
+                        FuzzNode::col(
+                            "rounded-xl bg-stone-950 border border-stone-800 p-3 gap-2",
+                            vec![
+                                FuzzNode::row(
+                                    "items-center justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "SYMMETRIC EDGE FADE",
+                                            "text-[10px] font-bold tracking-widest text-stone-300",
+                                        ),
+                                        FuzzNode::text(
+                                            "4 STOPS",
+                                            "text-[10px] font-semibold text-amber-300",
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-[50px] rounded-lg bg-linear-90 from-amber-400 via-orange-500 to-red-600 flex items-center justify-center mask-[linear-gradient(90deg,transparent_0%,black_24%,black_76%,transparent_100%)]",
+                                    FuzzNode::text(
+                                        "ARCHIVE ISSUE 04",
+                                        "text-base font-bold tracking-wider text-zinc-950",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        // 2. Repeating diagonal louver mask
+                        FuzzNode::col(
+                            "rounded-xl bg-stone-950 border border-stone-800 p-3 gap-2",
+                            vec![
+                                FuzzNode::row(
+                                    "items-center justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "DIAGONAL LOUVER MASK",
+                                            "text-[10px] font-bold tracking-widest text-stone-300",
+                                        ),
+                                        FuzzNode::text(
+                                            "REPEATING",
+                                            "text-[10px] font-semibold text-sky-300",
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::empty_box(
+                                    "w-full h-[50px] rounded-lg bg-linear-90 from-sky-400 via-amber-400 to-orange-600 mask-[repeating-linear-gradient(125deg,black_0px,black_9px,transparent_9px,transparent_15px)]",
+                                ),
+                            ],
+                        ),
+                        // 3. Native Tailwind v4 multi-edge composite mask
+                        FuzzNode::col(
+                            "rounded-xl bg-stone-950 border border-stone-800 p-3 gap-2",
+                            vec![
+                                FuzzNode::row(
+                                    "items-center justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "TW V4 MULTI-EDGE",
+                                            "text-[10px] font-bold tracking-widest text-stone-300",
+                                        ),
+                                        FuzzNode::text(
+                                            "mask-r + mask-b",
+                                            "text-[10px] font-semibold text-stone-400",
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::empty_box(
+                                    "w-full h-[46px] rounded-lg bg-linear-135 from-amber-300 via-orange-500 to-red-700 mask-r-from-45% mask-r-to-95% mask-b-from-40% mask-b-to-95%",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "004-mask-image-editorial-reveal",
+        wave: 2,
+        mdn_property: "mask-image",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/mask-image",
+        title: "Editorial Spotlight & Louver Mask Reveal",
+        tested_classes: "mask-[radial-gradient(circle_at_30%_38%,black_0%,black_44%,transparent_78%)] mask-[linear-gradient(90deg,transparent_0%,black_24%,black_76%,transparent_100%)] mask-[repeating-linear-gradient(125deg,black_0px,black_9px,transparent_9px,transparent_15px)] mask-r-from-45% mask-b-from-40%",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 2 / Scene 005: MDN `mix-blend-mode` (Risograph overprint, blend + transform composition,
+/// implicit `z-10` stacking-context isolation vs explicit `isolate`, and separable/non-separable modes).
+fn scene_005_mix_blend_mode() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-5",
+        FuzzNode::stack(
+            "relative w-full h-full rounded-2xl border border-stone-700 overflow-hidden shadow-2xl",
+            vec![
+                // Split paper (left) and dark slate (right) proof sheet backdrop
+                FuzzNode::row(
+                    "absolute inset-0 w-full h-full",
+                    vec![
+                        FuzzNode::empty_box("w-[240px] h-full bg-amber-100"),
+                        FuzzNode::empty_box("flex-1 h-full bg-slate-900"),
+                    ],
+                ),
+                // Left header caption
+                FuzzNode::text(
+                    "RISO OVERPRINT / MULTIPLY + ROTATE",
+                    "absolute left-4 top-3.5 text-[10px] font-bold tracking-widest text-stone-700",
+                ),
+                // Left overprint discs: orange base + sky multiply overlap
+                FuzzNode::empty_box(
+                    "absolute left-6 top-11 w-[112px] h-[112px] rounded-full bg-orange-600",
+                ),
+                FuzzNode::empty_box(
+                    "absolute left-[94px] top-[66px] w-[112px] h-[112px] rounded-full bg-sky-500 mix-blend-multiply",
+                ),
+                // Left rotated mix-blend-difference stamp crossing both discs and paper ground
+                FuzzNode::box_with(
+                    "absolute left-7 bottom-7 w-[184px] h-[56px] rounded-xl bg-amber-400 border-2 border-zinc-950 flex items-center justify-center -rotate-6 mix-blend-difference",
+                    FuzzNode::text(
+                        "PROOF 05 / DIFF",
+                        "text-sm font-bold tracking-widest text-zinc-950",
+                    ),
+                ),
+                // Right top card: positioned `z-10` creates an implicit CSS stacking context
+                // that MUST isolate `mix-blend-difference` from the outer slate-900 backdrop.
+                FuzzNode::col(
+                    "absolute right-5 top-5 w-[204px] h-[130px] rounded-xl bg-sky-500/20 border border-sky-300/40 p-3 justify-between z-10",
+                    vec![
+                        FuzzNode::text(
+                            "Z-10 STACKING CONTEXT",
+                            "text-[10px] font-bold tracking-widest text-sky-200",
+                        ),
+                        FuzzNode::box_with(
+                            "w-full h-[64px] rounded-lg bg-amber-400 flex items-center justify-center mix-blend-difference",
+                            FuzzNode::text(
+                                "ISOLATED BY Z-10",
+                                "text-xs font-bold tracking-wider text-zinc-950",
+                            ),
+                        ),
+                    ],
+                ),
+                // Right bottom card: explicit `isolate` with `mix-blend-screen` + `mix-blend-overlay`
+                FuzzNode::stack(
+                    "absolute right-5 bottom-5 w-[204px] h-[136px] rounded-xl bg-stone-800 border border-stone-600 overflow-hidden isolate",
+                    vec![
+                        FuzzNode::text(
+                            "EXPLICIT ISOLATE",
+                            "absolute left-3 top-2.5 text-[10px] font-bold tracking-widest text-stone-300",
+                        ),
+                        FuzzNode::empty_box(
+                            "absolute left-4 bottom-4 w-[84px] h-[78px] rounded-lg bg-red-600",
+                        ),
+                        FuzzNode::empty_box(
+                            "absolute left-[64px] bottom-3 w-[84px] h-[84px] rounded-full bg-sky-400 mix-blend-screen",
+                        ),
+                        FuzzNode::empty_box(
+                            "absolute right-4 bottom-6 w-[76px] h-[54px] rounded-lg bg-amber-300/90 mix-blend-overlay",
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "005-mix-blend-mode-risograph-proof",
+        wave: 2,
+        mdn_property: "mix-blend-mode",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/mix-blend-mode",
+        title: "Risograph Overprint Proof (Blend + Stacking Contexts)",
+        tested_classes: "mix-blend-multiply mix-blend-difference -rotate-6 z-10 isolate mix-blend-screen mix-blend-overlay",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 2 / Scene 006: MDN `transform` (W3C `skew(ax, ay)` + `scale(%)`, non-commutative `[transform:...]`,
+/// `origin-top-left`, 3D `perspective-near` + `rotate-y-*` / `-rotate-x-*`, and `rotate3d(...)`).
+fn scene_006_transform() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-slate-950 p-5",
+        FuzzNode::stack(
+            "relative w-full h-full rounded-2xl bg-slate-900 border border-slate-700 overflow-hidden shadow-2xl",
+            vec![
+                // Drafting header
+                FuzzNode::row(
+                    "absolute left-5 right-5 top-3.5 items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "PLATE 06 / TRANSFORM MATRIX",
+                            "text-[10px] font-bold tracking-widest text-slate-300",
+                        ),
+                        FuzzNode::text(
+                            "2D SKEW + ORDER + 3D",
+                            "text-[10px] font-semibold tracking-wider text-amber-300",
+                        ),
+                    ],
+                ),
+                // 1. Top-left: reference ghost + W3C `skew(20deg, 10deg) scale(105%)`
+                FuzzNode::empty_box(
+                    "absolute left-8 top-12 w-[156px] h-[90px] rounded-xl border border-dashed border-slate-600/80",
+                ),
+                FuzzNode::col(
+                    "absolute left-8 top-12 w-[156px] h-[90px] rounded-xl bg-linear-135 from-amber-500 to-orange-700 border border-amber-200/60 p-3 justify-between shadow-lg transform-[skew(20deg,10deg)_scale(105%)]",
+                    vec![
+                        FuzzNode::text(
+                            "SKEW(20, 10)",
+                            "text-xs font-bold tracking-wider text-zinc-950",
+                        ),
+                        FuzzNode::text(
+                            "scale(105%) matrix",
+                            "text-[11px] font-semibold text-amber-100",
+                        ),
+                    ],
+                ),
+                // 2. Bottom-left: reference ghost + non-commutative `[transform:rotate(-16deg)_translateX(28px)_scale(0.92)]` with `origin-top-left`
+                FuzzNode::empty_box(
+                    "absolute left-8 bottom-7 w-[162px] h-[88px] rounded-xl border border-dashed border-slate-600/80",
+                ),
+                FuzzNode::col(
+                    "absolute left-8 bottom-7 w-[162px] h-[88px] rounded-xl bg-stone-100 border-2 border-sky-500 p-3 justify-between shadow-lg origin-top-left [transform:rotate(-16deg)_translateX(28px)_scale(0.92)]",
+                    vec![
+                        FuzzNode::text(
+                            "ORIGIN TOP-LEFT",
+                            "text-[10px] font-bold tracking-widest text-sky-700",
+                        ),
+                        FuzzNode::text(
+                            "rot(-16) > tx(28)",
+                            "text-xs font-bold text-slate-900",
+                        ),
+                    ],
+                ),
+                // 3. Top-right: 3D perspective stage with native Tailwind v4 `rotate-y-30 -rotate-x-15`
+                FuzzNode::box_with(
+                    "absolute right-5 top-10 w-[204px] h-[112px] flex items-center justify-center perspective-near perspective-origin-center",
+                    FuzzNode::col(
+                        "w-[168px] h-[88px] rounded-xl bg-linear-135 from-sky-500 to-slate-800 border border-sky-200/50 p-3 justify-between shadow-xl rotate-y-30 -rotate-x-15",
+                        vec![
+                            FuzzNode::text(
+                                "3D PERSPECTIVE",
+                                "text-[10px] font-bold tracking-widest text-sky-100",
+                            ),
+                            FuzzNode::text(
+                                "rotY 30 / rotX -15",
+                                "text-xs font-bold text-white",
+                            ),
+                        ],
+                    ),
+                ),
+                // 4. Bottom-right: 3D perspective stage with arbitrary `transform-[rotate3d(1,1,0,38deg)]`
+                FuzzNode::box_with(
+                    "absolute right-5 bottom-5 w-[204px] h-[116px] flex items-center justify-center perspective-normal perspective-origin-center",
+                    FuzzNode::col(
+                        "w-[168px] h-[88px] rounded-xl bg-stone-800 border-2 border-amber-400 p-3 justify-between shadow-xl transform-[rotate3d(1,1,0,38deg)]",
+                        vec![
+                            FuzzNode::text(
+                                "ROTATE3D(1,1,0)",
+                                "text-[10px] font-bold tracking-widest text-amber-300",
+                            ),
+                            FuzzNode::text(
+                                "38deg axis tilt",
+                                "text-xs font-bold text-stone-100",
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "006-transform-isometric-drafting-board",
+        wave: 2,
+        mdn_property: "transform",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/transform",
+        title: "Isometric Drafting Board (2D Skew/Order + 3D Perspective)",
+        tested_classes: "transform-[skew(20deg,10deg)_scale(105%)] origin-top-left [transform:rotate(-16deg)_translateX(28px)_scale(0.92)] perspective-near rotate-y-30 -rotate-x-15 transform-[rotate3d(1,1,0,38deg)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 3 / Scene 007: MDN `box-shadow` (multi-layer offset shadows, mixed inset + outer stack,
+/// positive spread cubic corner radius rule, and native Tailwind v4 composed shadow/inset/ring).
+fn scene_007_box_shadow() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-5",
+        FuzzNode::stack(
+            "relative w-full h-full rounded-2xl bg-stone-900 border border-stone-700 overflow-hidden",
+            vec![
+                FuzzNode::row(
+                    "absolute left-5 right-5 top-3.5 items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "DECK 07 / SHADOW SYNTH",
+                            "text-[10px] leading-4 font-bold tracking-widest text-stone-300",
+                        ),
+                        FuzzNode::text(
+                            "MULTI + INSET + SPREAD",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-amber-300",
+                        ),
+                    ],
+                ),
+                // 1. Top-left: crisp 2-layer offset shadow stack via Tailwind `shadow-[...]`
+                FuzzNode::col(
+                    "absolute left-6 top-11 w-[196px] h-[104px] rounded-xl bg-stone-100 border-2 border-zinc-950 p-3 justify-between shadow-[5px_5px_0px_0px_#f59e0b,10px_10px_0px_0px_#0ea5e9]",
+                    vec![
+                        FuzzNode::text(
+                            "NEOBRUTAL STACK",
+                            "text-[10px] leading-4 font-bold tracking-widest text-zinc-950",
+                        ),
+                        FuzzNode::col(
+                            "gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "2-LAYER OFFSET",
+                                    "text-sm leading-5 font-bold text-zinc-950",
+                                ),
+                                FuzzNode::text(
+                                    "5px amber + 10px sky",
+                                    "text-[11px] leading-4 font-medium text-stone-600",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // 2. Top-right: mixed 2x inset + outer shadow via `[box-shadow:...]`
+                FuzzNode::col(
+                    "absolute right-6 top-11 w-[204px] h-[104px] rounded-xl bg-slate-900 border border-slate-700 p-3 justify-between [box-shadow:inset_0_3px_10px_rgba(0,0,0,0.85),inset_0_-2px_0_rgba(251,191,36,0.55),0_10px_22px_-4px_rgba(14,165,233,0.45)]",
+                    vec![
+                        FuzzNode::text(
+                            "BEVELED WELL",
+                            "text-[10px] leading-4 font-bold tracking-widest text-amber-300",
+                        ),
+                        FuzzNode::col(
+                            "gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "2X INSET + OUTER",
+                                    "text-sm leading-5 font-bold text-stone-100",
+                                ),
+                                FuzzNode::text(
+                                    "top recess / amber rim",
+                                    "text-[11px] leading-4 font-medium text-slate-300",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // 3. Bottom-left: small radius (3px) with large positive spread (12px) + negative-spread drop shadow
+                FuzzNode::col(
+                    "absolute left-8 bottom-8 w-[184px] h-[94px] rounded-[3px] bg-zinc-900 border border-amber-300/60 p-3 justify-between shadow-[0_0_0_12px_rgba(245,158,11,0.35),0_14px_24px_-6px_rgba(234,88,12,0.7)]",
+                    vec![
+                        FuzzNode::text(
+                            "SPREAD HALO",
+                            "text-[10px] leading-4 font-bold tracking-widest text-amber-300",
+                        ),
+                        FuzzNode::col(
+                            "gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "R=3 / SPREAD=12",
+                                    "text-sm leading-5 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "cubic corner + glow",
+                                    "text-[11px] leading-4 font-medium text-stone-300",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // 4. Bottom-right: native Tailwind v4 composed shadow + inset-shadow + ring
+                FuzzNode::col(
+                    "absolute right-6 bottom-7 w-[204px] h-[100px] rounded-xl bg-stone-800 p-3 justify-between shadow-xl shadow-sky-500/40 inset-shadow-sm inset-shadow-amber-300/60 ring-2 ring-amber-400/80",
+                    vec![
+                        FuzzNode::text(
+                            "TW V4 COMPOSED",
+                            "text-[10px] leading-4 font-bold tracking-widest text-sky-300",
+                        ),
+                        FuzzNode::col(
+                            "gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "NATIVE STACK",
+                                    "text-sm leading-5 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "shadow-xl + inset + ring",
+                                    "text-[11px] leading-4 font-medium text-stone-300",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "007-box-shadow-layered-hardware-deck",
+        wave: 3,
+        mdn_property: "box-shadow",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/box-shadow",
+        title: "Studio Synth Hardware Deck (Stacked + Inset + Spread Shadows)",
+        tested_classes: "shadow-[5px_5px_0px_0px_#f59e0b,10px_10px_0px_0px_#0ea5e9] [box-shadow:inset_0_3px_10px_rgba(0,0,0,0.85),inset_0_-2px_0_rgba(251,191,36,0.55),0_10px_22px_-4px_rgba(14,165,233,0.45)] shadow-[0_0_0_12px_rgba(245,158,11,0.35),0_14px_24px_-6px_rgba(234,88,12,0.7)] shadow-xl inset-shadow-sm ring-2",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 3 / Scene 008: MDN `filter` (stacked drop-shadow, non-commutative drop-shadow before
+/// hue-rotate, arbitrary `[filter:opacity(...)_drop-shadow(...)]`, and contrast-before-blur order).
+fn scene_008_filter() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-950 p-5",
+        FuzzNode::stack(
+            "relative w-full h-full rounded-2xl bg-stone-900 border border-stone-700 overflow-hidden",
+            vec![
+                FuzzNode::row(
+                    "absolute left-5 right-5 top-3.5 items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "OPTICS LAB 08 / ELEMENT FILTER",
+                            "text-[10px] leading-4 font-bold tracking-widest text-stone-300",
+                        ),
+                        FuzzNode::text(
+                            "ORDER + MULTI DROP-SHADOW",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-amber-300",
+                        ),
+                    ],
+                ),
+                // 1. Top-left: stacked dual drop-shadow(...) via filter-[...]
+                FuzzNode::col(
+                    "absolute left-5 top-11 w-[212px] h-[116px] rounded-xl bg-stone-950 border border-stone-800 p-3 justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "MULTI DROP-SHADOW",
+                            "text-[10px] leading-4 font-bold tracking-widest text-stone-400",
+                        ),
+                        FuzzNode::box_with(
+                            "w-[162px] h-[54px] rounded-full bg-stone-100 flex items-center justify-center filter-[drop-shadow(5px_5px_0px_#f59e0b)_drop-shadow(10px_10px_0px_#0ea5e9)]",
+                            FuzzNode::text(
+                                "DUAL CUTOUT",
+                                "text-xs leading-4 font-bold tracking-wider text-zinc-950",
+                            ),
+                        ),
+                    ],
+                ),
+                // 2. Top-right: non-commutative drop-shadow BEFORE hue-rotate(180deg)
+                FuzzNode::col(
+                    "absolute right-5 top-11 w-[212px] h-[116px] rounded-xl bg-stone-950 border border-stone-800 p-3 justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "SHADOW > HUE-ROTATE",
+                            "text-[10px] leading-4 font-bold tracking-widest text-stone-400",
+                        ),
+                        FuzzNode::box_with(
+                            "w-[162px] h-[54px] rounded-xl bg-amber-500 flex items-center justify-center filter-[drop-shadow(8px_8px_0px_#f59e0b)_hue-rotate(180deg)]",
+                            FuzzNode::text(
+                                "HUE 180 DEG",
+                                "text-xs leading-4 font-bold tracking-wider text-zinc-950",
+                            ),
+                        ),
+                    ],
+                ),
+                // 3. Bottom-left: arbitrary `[filter:opacity(60%)_drop-shadow(...)]` over calibration stripes
+                FuzzNode::col(
+                    "absolute left-5 bottom-4 w-[212px] h-[124px] rounded-xl bg-stone-950 border border-stone-800 p-3 justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "FILTER OPACITY + SHADOW",
+                            "text-[10px] leading-4 font-bold tracking-widest text-stone-400",
+                        ),
+                        FuzzNode::stack(
+                            "relative w-full h-[76px] rounded-lg overflow-hidden bg-stone-900",
+                            vec![
+                                FuzzNode::row(
+                                    "absolute inset-0 w-full h-full",
+                                    vec![
+                                        FuzzNode::empty_box("flex-1 h-full bg-stone-800"),
+                                        FuzzNode::empty_box("flex-1 h-full bg-stone-200"),
+                                        FuzzNode::empty_box("flex-1 h-full bg-stone-800"),
+                                        FuzzNode::empty_box("flex-1 h-full bg-stone-200"),
+                                    ],
+                                ),
+                                FuzzNode::box_with(
+                                    "absolute left-3 top-2 w-[156px] h-[48px] rounded-xl bg-linear-135 from-amber-400 to-red-600 flex items-center justify-center [filter:opacity(60%)_drop-shadow(0_8px_6px_#0ea5e9)]",
+                                    FuzzNode::text(
+                                        "ALPHA 60%",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // 4. Bottom-right: non-commutative contrast > saturate > blur order
+                FuzzNode::col(
+                    "absolute right-5 bottom-4 w-[212px] h-[124px] rounded-xl bg-stone-950 border border-stone-800 p-3 justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "CONTRAST > SAT > BLUR",
+                            "text-[10px] leading-4 font-bold tracking-widest text-stone-400",
+                        ),
+                        FuzzNode::row(
+                            "w-full h-[76px] rounded-lg overflow-hidden filter-[contrast(220%)_saturate(180%)_blur(3px)]",
+                            vec![
+                                FuzzNode::test_image("w-[96px] h-full object-cover"),
+                                FuzzNode::empty_box("flex-1 h-full bg-amber-500"),
+                                FuzzNode::empty_box("flex-1 h-full bg-sky-600"),
+                                FuzzNode::empty_box("flex-1 h-full bg-stone-200"),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "008-filter-optics-lab",
+        wave: 3,
+        mdn_property: "filter",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/filter",
+        title: "Optics Calibration Lab (Ordered Chains + Multi Drop-Shadow + Opacity)",
+        tested_classes: "filter-[drop-shadow(5px_5px_0px_#f59e0b)_drop-shadow(10px_10px_0px_#0ea5e9)] filter-[drop-shadow(8px_8px_0px_#f59e0b)_hue-rotate(180deg)] [filter:opacity(60%)_drop-shadow(0_8px_6px_#0ea5e9)] filter-[contrast(220%)_saturate(180%)_blur(3px)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 3 / Scene 009: MDN `border-radius` (50% true ellipse on non-square box, elliptical
+/// slash syntax `rx/ry`, asymmetric 8-value `[border-radius:...]`, and CSS proportional overlap clamp).
+fn scene_009_border_radius() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-slate-950 p-5",
+        FuzzNode::col(
+            "w-full h-full rounded-2xl bg-slate-900 border border-slate-700 overflow-hidden p-4 justify-between gap-3",
+            vec![
+                FuzzNode::row(
+                    "items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "BLUEPRINT 09 / BORDER-RADIUS",
+                            "text-[10px] leading-4 font-bold tracking-widest text-slate-300",
+                        ),
+                        FuzzNode::text(
+                            "ELLIPSE + SLASH + CLAMP",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-amber-300",
+                        ),
+                    ],
+                ),
+                // Top row: 50% ellipse vs elliptical slash 56px/20px
+                FuzzNode::row(
+                    "w-full gap-4 justify-between",
+                    vec![
+                        FuzzNode::box_with(
+                            "w-[214px] h-[112px] rounded-[50%] bg-linear-135 from-amber-400 to-orange-600 border-2 border-amber-100/80 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "50% ELLIPSE",
+                                        "text-xs leading-4 font-bold tracking-wider text-zinc-950",
+                                    ),
+                                    FuzzNode::text(
+                                        "214 x 112 oval",
+                                        "text-[11px] leading-4 font-semibold text-amber-950",
+                                    ),
+                                ],
+                            ),
+                        ),
+                        FuzzNode::box_with(
+                            "w-[214px] h-[112px] rounded-[56px/20px] bg-sky-600 border-2 border-sky-200/80 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "SLASH 56 / 20",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "rx=56px ry=20px",
+                                        "text-[11px] leading-4 font-semibold text-sky-100",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+                // Bottom row: asymmetric 8-value elliptical leaf vs proportional overlap clamp
+                FuzzNode::row(
+                    "w-full gap-4 justify-between",
+                    vec![
+                        FuzzNode::box_with(
+                            "w-[214px] h-[116px] [border-radius:64px_12px_64px_12px/28px_12px_28px_12px] bg-stone-100 border-2 border-amber-500 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "ASYM LEAF",
+                                        "text-xs leading-4 font-bold tracking-wider text-zinc-950",
+                                    ),
+                                    FuzzNode::text(
+                                        "64 12 / 28 12",
+                                        "text-[11px] leading-4 font-semibold text-stone-600",
+                                    ),
+                                ],
+                            ),
+                        ),
+                        FuzzNode::box_with(
+                            "w-[214px] h-[116px] rounded-tl-[180px] rounded-tr-[180px] rounded-br-[24px] rounded-bl-[24px] bg-linear-90 from-red-600 to-amber-500 border-2 border-white/75 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "OVERLAP CLAMP",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "180+180 > 214",
+                                        "text-[11px] leading-4 font-semibold text-amber-100",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "009-border-radius-arch-blueprint",
+        wave: 3,
+        mdn_property: "border-radius",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/border-radius",
+        title: "Architectural Curve Spec Sheet (Elliptical, Percentage & Clamped Radii)",
+        tested_classes: "rounded-[50%] rounded-[56px/20px] [border-radius:64px_12px_64px_12px/28px_12px_28px_12px] rounded-tl-[180px] rounded-tr-[180px] rounded-br-[24px] rounded-bl-[24px]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 4 / Scene 010: MDN `border-image` (gradient & repeating border-image shorthand/longhands + asymmetric dashed border).
+fn scene_010_border_image() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-5",
+        FuzzNode::col(
+            "w-full h-full gap-3",
+            vec![
+                FuzzNode::row(
+                    "w-full items-center justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "gap-0.5",
+                            vec![
+                                FuzzNode::text(
+                                    "FRAME LAB 04",
+                                    "text-xs leading-4 font-bold tracking-widest text-amber-400",
+                                ),
+                                FuzzNode::text(
+                                    "BORDER IMAGE + STYLE SPEC",
+                                    "text-[10px] leading-4 font-semibold tracking-wider text-zinc-400",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-zinc-900 border border-zinc-700 px-2.5 py-1",
+                            FuzzNode::text(
+                                "W3C BORDERS L3",
+                                "text-[10px] leading-4 font-bold tracking-wider text-stone-300",
+                            ),
+                        ),
+                    ],
+                ),
+                // Top row: gradient border-image shorthand vs repeating-linear hazard slice
+                FuzzNode::row(
+                    "w-full gap-4 justify-between",
+                    vec![
+                        FuzzNode::box_with(
+                            "w-[232px] h-[96px] border-[6px] [border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1] bg-zinc-900 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "GRADIENT SLICE",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "linear-gradient 135deg / 1",
+                                        "text-[10px] leading-4 font-medium text-amber-200",
+                                    ),
+                                ],
+                            ),
+                        ),
+                        FuzzNode::box_with(
+                            "w-[232px] h-[96px] border-[8px] [border-image:repeating-linear-gradient(45deg,#f59e0b_0_8px,#18181b_8px_16px)_1] bg-stone-900 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "HAZARD REPEAT",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "repeating-linear 45deg / 1",
+                                        "text-[10px] leading-4 font-medium text-stone-300",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+                // Middle row: longhand border-image-source/slice vs asymmetric per-side dashed rounded border
+                FuzzNode::row(
+                    "w-full gap-4 justify-between",
+                    vec![
+                        FuzzNode::box_with(
+                            "w-[232px] h-[96px] border-[6px] [border-image-source:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8)] [border-image-slice:1] bg-zinc-900 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "LONGHAND SOURCE",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "source + slice: 1",
+                                        "text-[10px] leading-4 font-medium text-sky-200",
+                                    ),
+                                ],
+                            ),
+                        ),
+                        FuzzNode::box_with(
+                            "w-[232px] h-[96px] rounded-2xl border-t-4 border-r-2 border-b-4 border-l-8 border-t-amber-500 border-r-sky-400 border-b-red-500 border-l-stone-200 border-dashed bg-zinc-900 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "ASYM DASHED",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "t4 r2 b4 l8 rounded-2xl",
+                                        "text-[10px] leading-4 font-medium text-stone-300",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+                // Bottom control strip: native Tailwind v4 double border
+                FuzzNode::row(
+                    "w-full h-[46px] rounded-xl border-[6px] border-double border-amber-400/90 bg-zinc-900 px-4 items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "DOUBLE BORDER CONTROL",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "6PX DOUBLE / ROUNDED-XL",
+                            "text-[10px] leading-4 font-semibold text-stone-400",
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "010-border-image-spec-plaque",
+        wave: 4,
+        mdn_property: "border-image",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/border-image",
+        title: "Industrial Frame & Seal Spec Plaque (Gradient Border-Image + Asym Dashed)",
+        tested_classes: "[border-image:linear-gradient(135deg,#f59e0b,#0ea5e9)_1] [border-image:repeating-linear-gradient(45deg,#f59e0b_0_8px,#18181b_8px_16px)_1] [border-image-source:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8)] [border-image-slice:1] border-t-4 border-r-2 border-b-4 border-l-8 border-dashed border-double",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 4 / Scene 011: MDN `outline` (style-order preservation, arbitrary shorthand, negative inset double offset, ring + outline composition).
+fn scene_011_outline() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-slate-950 p-6",
+        FuzzNode::col(
+            "w-full h-full gap-5",
+            vec![
+                FuzzNode::row(
+                    "w-full items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "OPTICAL RETICLE 04",
+                            "text-xs leading-4 font-bold tracking-widest text-sky-400",
+                        ),
+                        FuzzNode::text(
+                            "OUTLINE + OFFSET + RING",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-slate-400",
+                        ),
+                    ],
+                ),
+                // Top row: implicit medium outline-dashed + opacity offscreen bleed vs arbitrary shorthand [outline:...]
+                FuzzNode::row(
+                    "w-full gap-6 justify-between",
+                    vec![
+                        FuzzNode::box_with(
+                            "w-[218px] h-[112px] rounded-2xl bg-zinc-900 border border-zinc-700 outline-dashed outline-amber-400 outline-offset-4 opacity-90 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-2.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "MEDIUM + OPACITY",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::box_with(
+                                        "rounded-full bg-zinc-800 px-3 py-1 outline-dashed outline-amber-300 outline outline-offset-2",
+                                        FuzzNode::text(
+                                            "dashed then outline",
+                                            "text-[10px] leading-4 font-semibold text-amber-200",
+                                        ),
+                                    ),
+                                ],
+                            ),
+                        ),
+                        FuzzNode::box_with(
+                            "w-[218px] h-[112px] rounded-xl bg-zinc-900 border border-zinc-700 [outline:3px_dotted_#38bdf8] [outline-offset:5px] flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "ARBITRARY SHORTHAND",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "[outline:3px dotted] +5px",
+                                        "text-[10px] leading-4 font-medium text-sky-200",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+                // Bottom row: negative inset double outline exceeding border-radius vs ring-4 + offset dashed pill
+                FuzzNode::row(
+                    "w-full gap-6 justify-between",
+                    vec![
+                        FuzzNode::box_with(
+                            "w-[218px] h-[112px] rounded-xl bg-stone-900 border-2 border-stone-600 outline-[6px] outline-double outline-amber-300 -outline-offset-[14px] flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "INSET DOUBLE",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "r=12 double -offset-14",
+                                        "text-[10px] leading-4 font-medium text-amber-200",
+                                    ),
+                                ],
+                            ),
+                        ),
+                        FuzzNode::box_with(
+                            "w-[218px] h-[112px] rounded-full bg-zinc-900 border-2 border-stone-300/80 ring-4 ring-sky-500 outline-2 outline-dashed outline-red-400 outline-offset-4 flex items-center justify-center",
+                            FuzzNode::col(
+                                "items-center gap-0.5",
+                                vec![
+                                    FuzzNode::text(
+                                        "RING + OUTLINE",
+                                        "text-xs leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                    FuzzNode::text(
+                                        "border + ring-4 + offset-4",
+                                        "text-[10px] leading-4 font-medium text-red-200",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "011-outline-reticle-panel",
+        wave: 4,
+        mdn_property: "outline",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/outline",
+        title: "Focus & Reticle Control Deck (Medium+Opacity, Shorthand, Negative Offset & Ring)",
+        tested_classes: "outline-dashed outline opacity-90 outline-[6px] outline-double outline-offset-4 -outline-offset-[14px] [outline:3px_dotted_#38bdf8] [outline-offset:5px] ring-4",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 4 / Scene 012: MDN `position` (auto-margin inset centering, absolute inside flex, flex z-index stack, relative-vs-static paint order, stacking-context trap).
+fn scene_012_position() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-3",
+            vec![
+                FuzzNode::row(
+                    "w-full items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "DISPATCH STACK 04",
+                            "text-xs leading-4 font-bold tracking-widest text-amber-400",
+                        ),
+                        FuzzNode::text(
+                            "POSITION + INSET + Z-INDEX",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Top row: inset-0 m-auto centering + negative corner tag vs absolute + z-index inside flex row
+                FuzzNode::row(
+                    "w-full gap-4 justify-between",
+                    vec![
+                        FuzzNode::stack(
+                            "relative w-[236px] h-[148px] rounded-xl bg-zinc-900 border border-zinc-700",
+                            vec![
+                                FuzzNode::box_with(
+                                    "absolute left-2.5 top-2 text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                    FuzzNode::text(
+                                        "INSET-0 M-AUTO",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "absolute inset-0 m-auto w-[132px] h-[44px] rounded-lg bg-amber-500 border border-amber-200/80 flex items-center justify-center z-20",
+                                    FuzzNode::text(
+                                        "CENTERED AUTO",
+                                        "text-[11px] leading-4 font-bold tracking-wider text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "absolute -top-2.5 -right-2.5 px-2 py-0.5 rounded bg-red-600 border border-red-300/70 z-30",
+                                    FuzzNode::text(
+                                        "LIVE",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "absolute bottom-2.5 left-2.5 right-2.5 h-[24px] rounded bg-zinc-800 border border-zinc-600 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "LEFT + RIGHT STRETCH",
+                                        "text-[10px] leading-4 font-semibold tracking-wider text-stone-300",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        FuzzNode::row(
+                            "relative w-[236px] h-[148px] rounded-xl bg-zinc-900 border border-zinc-700 items-center justify-center px-3",
+                            vec![
+                                FuzzNode::box_with(
+                                    "absolute top-2 right-2 px-2 py-0.5 rounded bg-amber-500",
+                                    FuzzNode::text(
+                                        "FLEX ABS",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "relative z-30 w-[68px] h-[68px] rounded-xl bg-amber-500 border-2 border-zinc-950 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "Z-30",
+                                        "text-xs leading-4 font-bold text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "relative z-20 -ml-4 w-[68px] h-[68px] rounded-xl bg-sky-500 border-2 border-zinc-950 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "Z-20",
+                                        "text-xs leading-4 font-bold text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "relative z-10 -ml-4 w-[68px] h-[68px] rounded-xl bg-red-600 border-2 border-zinc-950 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "Z-10",
+                                        "text-xs leading-4 font-bold text-white",
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: relative (z-auto) over static sibling vs stacking context z-10 trapping z-50 under sibling z-20
+                FuzzNode::row(
+                    "w-full gap-4 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[172px] h-[132px] rounded-xl bg-stone-900 border border-stone-700 p-3",
+                            vec![
+                                FuzzNode::text(
+                                    "REL VS STATIC",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "relative top-3 left-1 w-[104px] h-[38px] rounded-lg bg-sky-500 border border-sky-200/80 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "REL AUTO",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "-mt-3 ml-8 w-[104px] h-[38px] rounded-lg bg-zinc-700 border border-zinc-400/60 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "STATIC",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        FuzzNode::stack(
+                            "relative w-[300px] h-[132px] rounded-xl bg-stone-900 border border-stone-700",
+                            vec![
+                                FuzzNode::stack(
+                                    "relative z-10 w-[136px] h-[132px]",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "absolute left-3 top-3 w-[112px] h-[36px] rounded-lg bg-zinc-800 border border-zinc-600 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "PARENT Z-10",
+                                                "text-[10px] leading-4 font-bold tracking-wider text-zinc-300",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "absolute left-8 top-12 z-50 w-[124px] h-[48px] rounded-lg bg-amber-500 border-2 border-zinc-950 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "CHILD Z-50",
+                                                "text-[11px] leading-4 font-bold tracking-wider text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::box_with(
+                                    "absolute left-28 top-6 z-20 w-[112px] h-[74px] rounded-lg bg-sky-600 border-2 border-white/80 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "SIBLING Z-20",
+                                        "text-[11px] leading-4 font-bold tracking-wider text-white",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "absolute right-2.5 inset-y-3 w-[54px] rounded-lg bg-zinc-800 border border-amber-400/70 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "Y-FILL",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-amber-300",
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "012-position-stacking-dispatch",
+        wave: 4,
+        mdn_property: "position",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/position",
+        title: "Layered Dispatch Map & Card Stack (Auto-Margin Inset, Flex Absolute & Z-Trapping)",
+        tested_classes: "relative absolute inset-0 m-auto -top-2.5 -right-2.5 inset-y-3 z-10 z-20 z-30 z-50 -ml-4 -mt-3",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 5 / Scene 013: MDN `grid-template-columns` (`repeat(auto-fit, minmax(...))`, `min-content`, bounded `minmax(40px, 180px)`, `grid-cols-subgrid`, and 7-track arbitrary template).
+fn scene_013_grid_template_columns() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                FuzzNode::row(
+                    "w-full items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "BROADCAST MATRIX 05",
+                            "text-xs leading-4 font-bold tracking-widest text-amber-400",
+                        ),
+                        FuzzNode::text(
+                            "GRID-TEMPLATE-COLUMNS",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Panel A: repeat(auto-fit, minmax(100px, 1fr)) responsive 4-column track row
+                FuzzNode::col(
+                    "w-full h-[72px] rounded-xl bg-zinc-900 border border-zinc-700 p-2.5 gap-1.5 overflow-hidden",
+                    vec![
+                        FuzzNode::text(
+                            "AUTO-FIT MINMAX(100PX, 1FR)",
+                            "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                        ),
+                        FuzzNode::grid(
+                            "w-full grid-cols-[repeat(auto-fit,minmax(100px,1fr))] gap-2",
+                            vec![
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded-lg bg-amber-500/20 border border-amber-400/70 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "CH-01 LIVE",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-amber-300",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded-lg bg-sky-500/20 border border-sky-400/70 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "CH-02 FEED",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-sky-300",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded-lg bg-red-600/20 border border-red-400/70 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "CH-03 REC",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-red-300",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded-lg bg-stone-700/60 border border-stone-500 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "CH-04 AUX",
+                                        "text-[10px] leading-4 font-bold tracking-wider text-stone-200",
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Middle Row: Panel B (min-content + bounded minmax maximization) & Panel C (grid-cols-subgrid)
+                FuzzNode::row(
+                    "w-full gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-[130px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "MIN-CONTENT + BOUNDED MINMAX",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::grid(
+                                    "w-full grid-cols-[min-content_minmax(40px,180px)_minmax(40px,180px)] gap-1.5",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "rounded-lg bg-amber-500/20 border border-amber-400/70 p-1.5",
+                                            FuzzNode::text(
+                                                "SIGNAL RELAY",
+                                                "text-[10px] leading-4 font-bold text-amber-300",
+                                            ),
+                                        ),
+                                        FuzzNode::col(
+                                            "rounded-lg bg-sky-500/20 border border-sky-400/70 p-1.5 gap-0.5 justify-center",
+                                            vec![
+                                                FuzzNode::text(
+                                                    "TX-A",
+                                                    "text-[10px] leading-4 font-bold text-sky-200",
+                                                ),
+                                                FuzzNode::text(
+                                                    "48 kHz",
+                                                    "text-[10px] leading-4 text-zinc-300",
+                                                ),
+                                            ],
+                                        ),
+                                        FuzzNode::col(
+                                            "rounded-lg bg-red-600/20 border border-red-400/70 p-1.5 gap-0.5 justify-center",
+                                            vec![
+                                                FuzzNode::text(
+                                                    "TX-B",
+                                                    "text-[10px] leading-4 font-bold text-red-200",
+                                                ),
+                                                FuzzNode::text(
+                                                    "96 kHz",
+                                                    "text-[10px] leading-4 text-zinc-300",
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::grid(
+                                    "w-full grid-cols-[1fr_2fr] gap-1.5",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "rounded bg-zinc-800 border border-zinc-600 px-1.5 py-1",
+                                            FuzzNode::text(
+                                                "WEST LINK NODE",
+                                                "text-[10px] leading-3 font-semibold text-stone-200",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "rounded bg-amber-500/25 border border-amber-400/60 px-1.5 py-1 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "2FR MAIN BUS",
+                                                "text-[10px] leading-3 font-bold text-amber-200",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-[130px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "SUBGRID TRACK ALIGNMENT",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::grid(
+                                    "w-full grid-cols-[44px_1fr_58px] gap-1.5",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "rounded bg-zinc-800 px-1.5 py-1",
+                                            FuzzNode::text(
+                                                "ID",
+                                                "text-[10px] leading-3 font-bold text-zinc-400",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "rounded bg-zinc-800 px-1.5 py-1",
+                                            FuzzNode::text(
+                                                "ROUTE",
+                                                "text-[10px] leading-3 font-bold text-zinc-400",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "rounded bg-zinc-800 px-1.5 py-1",
+                                            FuzzNode::text(
+                                                "RATE",
+                                                "text-[10px] leading-3 font-bold text-zinc-400",
+                                            ),
+                                        ),
+                                        FuzzNode::grid(
+                                            "col-span-3 grid-cols-subgrid items-center rounded-lg bg-zinc-800/80 border border-amber-400/50 py-1",
+                                            vec![
+                                                FuzzNode::box_with(
+                                                    "px-1.5",
+                                                    FuzzNode::text(
+                                                        "A-09",
+                                                        "text-[10px] leading-4 font-bold text-amber-300",
+                                                    ),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "px-1.5",
+                                                    FuzzNode::text(
+                                                        "NORTH UPLINK",
+                                                        "text-[10px] leading-4 font-semibold text-white",
+                                                    ),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "px-1.5",
+                                                    FuzzNode::text(
+                                                        "48 MB",
+                                                        "text-[10px] leading-4 font-bold text-sky-300",
+                                                    ),
+                                                ),
+                                            ],
+                                        ),
+                                        FuzzNode::grid(
+                                            "col-span-3 grid-cols-subgrid items-center rounded-lg bg-zinc-800/80 border border-sky-400/50 py-1",
+                                            vec![
+                                                FuzzNode::box_with(
+                                                    "px-1.5",
+                                                    FuzzNode::text(
+                                                        "B-14",
+                                                        "text-[10px] leading-4 font-bold text-sky-300",
+                                                    ),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "px-1.5",
+                                                    FuzzNode::text(
+                                                        "COAST FEED",
+                                                        "text-[10px] leading-4 font-semibold text-white",
+                                                    ),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "px-1.5",
+                                                    FuzzNode::text(
+                                                        "64 MB",
+                                                        "text-[10px] leading-4 font-bold text-amber-300",
+                                                    ),
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Panel D: 7-track custom template exceeding MAX_GRID_TRACKS = 6
+                FuzzNode::col(
+                    "w-full h-[72px] rounded-xl bg-zinc-900 border border-zinc-700 p-2.5 gap-1.5 overflow-hidden",
+                    vec![
+                        FuzzNode::text(
+                            "7-TRACK SCHEDULE (52PX + REPEAT(6, MINMAX(0, 1FR)))",
+                            "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                        ),
+                        FuzzNode::grid(
+                            "w-full grid-cols-[52px_repeat(6,minmax(0,1fr))] gap-1.5",
+                            vec![
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-zinc-800 border border-zinc-600 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "UTC",
+                                        "text-[10px] leading-4 font-bold text-zinc-300",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-amber-500 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "MON",
+                                        "text-[10px] leading-4 font-bold text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-sky-500 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "TUE",
+                                        "text-[10px] leading-4 font-bold text-zinc-950",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-zinc-800 border border-zinc-600 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "WED",
+                                        "text-[10px] leading-4 font-bold text-stone-200",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-red-600 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "THU",
+                                        "text-[10px] leading-4 font-bold text-white",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-sky-600 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "FRI",
+                                        "text-[10px] leading-4 font-bold text-white",
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "h-[28px] rounded bg-amber-400 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "SAT",
+                                        "text-[10px] leading-4 font-bold text-zinc-950",
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "013-grid-template-columns-broadcast-console",
+        wave: 5,
+        mdn_property: "grid-template-columns",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/grid-template-columns",
+        title: "Broadcast Schedule & Subgrid Console (Auto-Fit, MinMax, Subgrid & 7-Track)",
+        tested_classes: "grid-cols-[repeat(auto-fit,minmax(100px,1fr))] grid-cols-[min-content_minmax(40px,180px)_minmax(40px,180px)] grid-cols-[1fr_2fr] grid-cols-subgrid col-span-3 grid-cols-[52px_repeat(6,minmax(0,1fr))]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 5 / Scene 014: MDN `flex-wrap` (`basis-[calc(...)]`, `order-*`, `flex-wrap-reverse`, `content-between`, `ml-auto`, `flex-col flex-wrap`, `min-width: auto`, and `[flex-wrap:wrap]`).
+fn scene_014_flex_wrap() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                FuzzNode::row(
+                    "w-full items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "SIGNAL PATCHBAY 05",
+                            "text-xs leading-4 font-bold tracking-widest text-amber-400",
+                        ),
+                        FuzzNode::text(
+                            "FLEX-WRAP + BASIS + ORDER",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Top row: Calc basis + order remap vs Wrap-reverse + content-between + ml-auto
+                FuzzNode::row(
+                    "w-full gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-[144px] rounded-xl bg-zinc-900 border border-zinc-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "CALC BASIS + ORDER REMAP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full flex-wrap gap-2",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "order-3 basis-[calc(50%-4px)] h-[44px] rounded-lg bg-red-600/25 border border-red-400/70 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "03 GAIN",
+                                                "text-[11px] leading-4 font-bold text-red-200",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "order-1 basis-[calc(50%-4px)] h-[44px] rounded-lg bg-amber-500/25 border border-amber-400/80 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "01 SYNC",
+                                                "text-[11px] leading-4 font-bold text-amber-200",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "order-4 basis-[calc(50%-4px)] h-[44px] rounded-lg bg-stone-700/70 border border-stone-500 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "04 LIMIT",
+                                                "text-[11px] leading-4 font-bold text-stone-200",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "order-2 basis-[calc(50%-4px)] h-[44px] rounded-lg bg-sky-500/25 border border-sky-400/80 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "02 FILTER",
+                                                "text-[11px] leading-4 font-bold text-sky-200",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-[144px] rounded-xl bg-zinc-900 border border-zinc-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "WRAP-REVERSE + ML-AUTO",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full h-[98px] flex-wrap-reverse content-between items-end gap-x-2 gap-y-1.5 rounded-lg bg-zinc-950/70 p-2 border border-zinc-800",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[56px] h-[28px] rounded bg-amber-500 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "A1",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[62px] h-[36px] rounded bg-sky-500 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "B2",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[56px] h-[24px] rounded bg-red-600 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "C3",
+                                                "text-[10px] leading-4 font-bold text-white",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[58px] h-[28px] rounded bg-stone-300 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "D4",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "ml-auto w-[58px] h-[28px] rounded bg-amber-300 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "E5 AUTO",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: Column wrap vs Min-width:auto shrink floor + arbitrary [flex-wrap:wrap]
+                FuzzNode::row(
+                    "w-full gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-[144px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "FLEX-COL FLEX-WRAP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[98px] flex-wrap content-start gap-2 rounded-lg bg-zinc-950/70 p-2 border border-zinc-800",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[88px] h-[20px] rounded bg-amber-500 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "TX-1",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[88px] h-[20px] rounded bg-sky-500 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "TX-2",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[88px] h-[20px] rounded bg-red-600 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "TX-3",
+                                                "text-[10px] leading-4 font-bold text-white",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[88px] h-[20px] rounded bg-stone-300 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "TX-4",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[88px] h-[20px] rounded bg-amber-300 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "TX-5",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-[144px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "MIN-W AUTO & [FLEX-WRAP:WRAP]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full h-[30px] flex-nowrap gap-2 overflow-hidden rounded bg-zinc-950/70 p-1 border border-zinc-800",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "px-2 rounded bg-amber-500 flex items-center",
+                                            FuzzNode::text(
+                                                "CALIBRATION",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[154px] shrink-0 rounded bg-zinc-800 border border-zinc-600 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "FIXED 154PX",
+                                                "text-[10px] leading-4 font-bold text-stone-200",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::row(
+                                    "w-full [flex-wrap:wrap] gap-1.5 rounded bg-zinc-950/70 p-1.5 border border-zinc-800",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "basis-[84px] grow h-[22px] rounded bg-sky-500 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "P1 GROW",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "basis-[84px] grow h-[22px] rounded bg-red-600 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "P2 GROW",
+                                                "text-[10px] leading-4 font-bold text-white",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "basis-[84px] grow h-[22px] rounded bg-amber-400 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "P3 FULL",
+                                                "text-[10px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "014-flex-wrap-signal-patchbay",
+        wave: 5,
+        mdn_property: "flex-wrap",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/flex-wrap",
+        title: "Signal Patchbay & Chip Rail (Calc Basis, Wrap-Reverse, Auto-Margin & Col-Wrap)",
+        tested_classes: "flex-wrap flex-wrap-reverse [flex-wrap:wrap] basis-[calc(50%-4px)] basis-[84px] grow shrink-0 order-1 order-2 order-3 order-4 content-between content-start ml-auto",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 5 / Scene 015: MDN `aspect-ratio` (arbitrary `[aspect-ratio:...]`, spaced `aspect-[4_/_3]`, transferred `max-h`/`min-h`, content-based automatic min-height, `box-content`, and replaced `<img>` intrinsic ratio + `object-cover`).
+fn scene_015_aspect_ratio() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                FuzzNode::row(
+                    "w-full items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "VIEWFINDER SHEET 05",
+                            "text-xs leading-4 font-bold tracking-widest text-amber-400",
+                        ),
+                        FuzzNode::text(
+                            "ASPECT-RATIO + OBJECT-FIT",
+                            "text-[10px] leading-4 font-semibold tracking-wider text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Top row: Arbitrary [aspect-ratio:2/1] + aspect-[4_/_3] vs Transferred max-h & min-h
+                FuzzNode::row(
+                    "w-full gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-[142px] rounded-xl bg-zinc-900 border border-zinc-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "ARBITRARY & SPACED RATIO",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full gap-3 items-start",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[116px] [aspect-ratio:2/1] rounded-lg bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "2/1 PROP",
+                                                "text-[10px] leading-4 font-bold text-amber-200",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[84px] aspect-[4_/_3] rounded-lg bg-sky-500/20 border-2 border-sky-400 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "4 / 3",
+                                                "text-[10px] leading-4 font-bold text-sky-200",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-[142px] rounded-xl bg-zinc-900 border border-zinc-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "TRANSFERRED MAX-H & MIN-H",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::col(
+                                    "w-full gap-2 items-start",
+                                    vec![
+                                        FuzzNode::studio_image(
+                                            "aspect-video max-w-[200px] max-h-[48px] object-cover rounded-lg border border-amber-400/80",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "min-h-[42px] aspect-[2/1] rounded-lg bg-red-600/25 border-2 border-red-400 px-2 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "MIN-H 2:1",
+                                                "text-[10px] leading-4 font-bold text-red-200",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: Content min-height expansion, box-content ratio, and replaced img auto + cover rounded
+                FuzzNode::row(
+                    "w-full gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[152px] h-[146px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "CONTENT MIN-H",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-[130px] aspect-[3/1] rounded-lg bg-amber-500/20 border-2 border-amber-400 p-1.5",
+                                    FuzzNode::col(
+                                        "gap-0.5",
+                                        vec![
+                                            FuzzNode::text(
+                                                "FRAME 24FPS",
+                                                "text-[10px] leading-4 font-bold text-amber-200",
+                                            ),
+                                            FuzzNode::text(
+                                                "SHUTTER 1/48",
+                                                "text-[10px] leading-4 font-semibold text-white",
+                                            ),
+                                            FuzzNode::text(
+                                                "ISO 800 LOG",
+                                                "text-[10px] leading-4 text-stone-300",
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[152px] h-[146px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "BOX-CONTENT 2:1",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "box-content w-[84px] aspect-[2/1] p-3 border-4 border-sky-400 rounded-lg bg-sky-500/20 flex items-center justify-center",
+                                    FuzzNode::text(
+                                        "84x42 +32",
+                                        "text-[10px] leading-4 font-bold text-sky-200",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[160px] h-[146px] rounded-xl bg-stone-900 border border-stone-700 p-2.5 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "IMG AUTO & COVER",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full gap-2 items-start",
+                                    vec![
+                                        FuzzNode::studio_image(
+                                            "w-[66px] rounded-lg border border-stone-400",
+                                        ),
+                                        FuzzNode::studio_image(
+                                            "w-[62px] aspect-square object-cover rounded-2xl border border-amber-400",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "015-aspect-ratio-viewfinder-sheet",
+        wave: 5,
+        mdn_property: "aspect-ratio",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/aspect-ratio",
+        title: "Cinema Frame & Viewfinder Sheet (Transferred Min/Max, Box-Content & Object-Fit)",
+        tested_classes: "[aspect-ratio:2/1] aspect-[4_/_3] aspect-video aspect-square aspect-[2/1] aspect-[3/1] max-h-[48px] min-h-[42px] box-content object-cover rounded-2xl",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 6 / Scene 016: MDN `background-clip` (vertical & radial `bg-clip-text`, container
+/// `bg-clip-text`, `bg-clip-border` vs `bg-clip-padding` vs `bg-clip-content` + `bg-origin-border`,
+/// and arbitrary `[background-clip:content-box]`).
+fn scene_016_background_clip() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[20px] items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "FOUNDRY 016 / BG-CLIP",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "BORDER / PADDING / CONTENT / TEXT",
+                            "text-[10px] leading-4 font-medium text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Top row: bg-clip-text (vertical/radial direct vs container-inherited + horizontal)
+                FuzzNode::row(
+                    "w-full h-[144px] gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "VERTICAL & RADIAL TEXT CLIP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "KINETIC",
+                                    "text-[42px] leading-none font-bold bg-linear-to-b from-amber-200 via-orange-500 to-rose-600 bg-clip-text text-transparent",
+                                ),
+                                FuzzNode::text(
+                                    "RADIAL SPECIMEN",
+                                    "text-[18px] leading-6 font-bold bg-radial from-amber-200 via-sky-400 to-rose-600 bg-clip-text text-transparent",
+                                ),
+                                FuzzNode::text(
+                                    "bg-linear-to-b + bg-radial",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "CONTAINER vs DIRECT CLIP-TEXT",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                // Standard Tailwind container bg-clip-text wrapping transparent text
+                                FuzzNode::box_with(
+                                    "bg-linear-to-r from-sky-300 via-amber-300 to-rose-500 bg-clip-text",
+                                    FuzzNode::text(
+                                        "CASCADE",
+                                        "text-[34px] leading-none font-bold text-transparent",
+                                    ),
+                                ),
+                                FuzzNode::text(
+                                    "HORIZONTAL",
+                                    "text-[22px] leading-7 font-bold bg-linear-to-r from-sky-300 via-amber-300 to-rose-500 bg-clip-text text-transparent",
+                                ),
+                                FuzzNode::text(
+                                    "parent bg-clip-text vs leaf",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: 4 box-area clip proof tiles with thick translucent dashed borders + p-3
+                FuzzNode::grid(
+                    "w-full h-[144px] grid-cols-4 gap-2.5",
+                    vec![
+                        FuzzNode::col(
+                            "h-full rounded-2xl bg-sky-600 bg-clip-border border-8 border-dashed border-amber-300/60 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "CLIP BORDER",
+                                    "text-[10px] leading-4 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "Under dashes",
+                                    "text-[10px] leading-4 text-sky-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-2xl bg-sky-600 bg-clip-padding border-8 border-dashed border-amber-300/60 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "CLIP PAD",
+                                    "text-[10px] leading-4 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "Stops inside",
+                                    "text-[10px] leading-4 text-sky-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-2xl bg-linear-to-br from-amber-400 to-rose-600 bg-origin-border bg-clip-content border-8 border-dashed border-sky-300/60 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "CLIP CONT",
+                                    "text-[10px] leading-4 font-bold text-zinc-950",
+                                ),
+                                FuzzNode::text(
+                                    "Origin border",
+                                    "text-[10px] leading-4 font-semibold text-zinc-950",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-2xl bg-rose-600 [background-clip:content-box] border-8 border-dashed border-amber-300/60 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "ARB CLIP",
+                                    "text-[10px] leading-4 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "[content-box]",
+                                    "text-[10px] leading-4 text-rose-100",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "016-background-clip-print-specimen",
+        wave: 6,
+        mdn_property: "background-clip",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/background-clip",
+        title: "Type Foundry Print Specimen (Gradient Text, Container Clip & Box Areas)",
+        tested_classes: "bg-clip-text bg-linear-to-b bg-radial bg-linear-to-r bg-clip-border bg-clip-padding bg-clip-content bg-origin-border [background-clip:content-box] border-8 border-dashed",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 6 / Scene 017: MDN `background-blend-mode` (atomic gradient blends, multi-layer comma
+/// blend stack, data-URI PNG tile blend + `rounded-2xl`, translucent alpha blend + `bg-clip-padding`,
+/// and arbitrary `[background-blend-mode:color-dodge]`).
+fn scene_017_background_blend_mode() -> FuzzScene {
+    let swatch_label = |title: &'static str, sub: &'static str| {
+        FuzzNode::col(
+            "rounded-lg bg-zinc-950/75 px-2 py-1 gap-0.5",
+            vec![
+                FuzzNode::text(title, "text-[10px] leading-3 font-bold text-white"),
+                FuzzNode::text(sub, "text-[9px] leading-3 text-stone-300"),
+            ],
+        )
+    };
+
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[20px] items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "DARKROOM 017 / BG-BLEND-MODE",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "8 EXPOSURE GELS & LAYERS",
+                            "text-[10px] leading-4 font-medium text-stone-400",
+                        ),
+                    ],
+                ),
+                // Row 1: 4 atomic bg-blend-* gel swatches
+                FuzzNode::grid(
+                    "w-full h-[144px] grid-cols-4 gap-2.5",
+                    vec![
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-amber-400 bg-linear-to-br from-sky-500 to-rose-600 bg-blend-multiply border border-stone-700 p-2 justify-end",
+                            vec![swatch_label("MULTIPLY", "amber + linear")],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-sky-700 bg-radial from-amber-300 to-zinc-950 bg-blend-screen border border-stone-700 p-2 justify-end",
+                            vec![swatch_label("SCREEN", "sky + radial")],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-rose-500 bg-conic from-amber-200 via-sky-500 to-amber-200 bg-blend-overlay border border-stone-700 p-2 justify-end",
+                            vec![swatch_label("OVERLAY", "rose + conic")],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-sky-400 bg-linear-to-r from-amber-300 to-rose-600 bg-blend-difference border border-stone-700 p-2 justify-end",
+                            vec![swatch_label("DIFFERENCE", "sky + linear")],
+                        ),
+                    ],
+                ),
+                // Row 2: Multi-layer comma blend, URL tile blend + rounded-2xl, alpha + clip-padding, arbitrary dodge
+                FuzzNode::grid(
+                    "w-full h-[144px] grid-cols-4 gap-2.5",
+                    vec![
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-stone-900 bg-[radial-gradient(circle_at_30%_35%,#f59e0b,transparent_68%),linear-gradient(135deg,#0284c7,#e11d48)] [background-blend-mode:screen,multiply] border border-stone-700 p-2 justify-end",
+                            vec![swatch_label("MULTI-LAYER", "screen,multiply")],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-2xl bg-amber-400 bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAN0lEQVR42mP4vV/lPymYb+lLkjDDqAWjFoxaMGoBERZ8sY/7Twr++vULSXjUglELRi0YtYAIDAB8O7ErMdKprgAAAABJRU5ErkJggg==')] bg-size-[24px_24px] bg-repeat bg-blend-multiply border border-stone-600 p-2 justify-end",
+                            vec![swatch_label("URL TILE", "24px + multiply")],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-amber-400/60 bg-linear-to-r from-sky-500/80 to-rose-500/80 bg-blend-hard-light bg-clip-padding border-4 border-dashed border-stone-200/50 p-2 justify-end",
+                            vec![swatch_label("ALPHA CLIP", "hard-light /60")],
+                        ),
+                        FuzzNode::col(
+                            "h-full rounded-xl bg-amber-600 bg-linear-to-tr from-zinc-900 via-sky-500 to-amber-200 [background-blend-mode:color-dodge] border border-stone-700 p-2 justify-end",
+                            vec![swatch_label("ARB DODGE", "[color-dodge]")],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "017-background-blend-mode-darkroom-proof",
+        wave: 6,
+        mdn_property: "background-blend-mode",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/background-blend-mode",
+        title: "Darkroom Exposure & Gel Proof (Gradients, Multi-Layer, URL Pattern & Alpha)",
+        tested_classes: "bg-blend-multiply bg-blend-screen bg-blend-overlay bg-blend-difference bg-blend-hard-light [background-blend-mode:screen,multiply] [background-blend-mode:color-dodge] bg-[url(data:...)] bg-size-[24px_24px]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 6 / Scene 018: MDN `text-shadow` (Tailwind v4.1 preset scale + tints, stacked multi-layer
+/// arbitrary shadow, inherited container shadow + `text-shadow-none`, omitted-color `currentColor`,
+/// arbitrary `[text-shadow:...]`, and high-blur tracked halo).
+fn scene_018_text_shadow() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[20px] items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "MARQUEE 018 / TEXT-SHADOW",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "PRESETS / MULTI-LAYER / INHERIT / BLUR",
+                            "text-[10px] leading-4 font-medium text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Row 1: Warm paper preset scale vs dark extruded multi-layer arbitrary stack
+                FuzzNode::row(
+                    "w-full h-[144px] gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-full rounded-2xl bg-stone-100 border border-stone-300 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "TW v4.1 PRESETS & TINTS",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::text(
+                                    "MATINEE",
+                                    "text-[28px] leading-8 font-bold text-stone-900 text-shadow-lg text-shadow-amber-500/80",
+                                ),
+                                FuzzNode::text(
+                                    "BALCONY ROW B",
+                                    "text-[13px] leading-5 font-bold text-stone-800 text-shadow-md text-shadow-sky-500/75",
+                                ),
+                                FuzzNode::text(
+                                    "ADMIT ONE / 1PX SHARP",
+                                    "text-[11px] leading-4 font-semibold text-stone-700 text-shadow-2xs text-shadow-stone-950/60",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "3-LAYER STACKED ARBITRARY",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "CINEMA",
+                                    "text-[36px] leading-10 font-bold text-amber-100 text-shadow-[2px_2px_0px_#d97706,4px_4px_0px_#0284c7,6px_6px_8px_rgba(0,0,0,0.85)]",
+                                ),
+                                FuzzNode::text(
+                                    "2px amber + 4px sky + 8px blur",
+                                    "text-[10px] leading-4 text-zinc-400",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Inherited container shadow, currentColor omitted color + [text-shadow:...], tracked high-blur halo
+                FuzzNode::row(
+                    "w-full h-[144px] gap-2.5 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between text-shadow-lg text-shadow-amber-400",
+                            vec![
+                                FuzzNode::text(
+                                    "INHERITED SHADOW",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400 text-shadow-none",
+                                ),
+                                FuzzNode::text(
+                                    "GRAND",
+                                    "text-[26px] leading-7 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "ORCHESTRA",
+                                    "text-[12px] leading-4 font-semibold text-amber-200",
+                                ),
+                                FuzzNode::text(
+                                    "from parent col",
+                                    "text-[10px] leading-4 text-zinc-400 text-shadow-none",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[162px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "CURRENTCOLOR + [PROP]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "EMBER",
+                                    "text-[24px] leading-7 font-bold text-amber-400 text-shadow-[0px_4px_6px]",
+                                ),
+                                FuzzNode::text(
+                                    "BEACON",
+                                    "text-[20px] leading-6 font-bold text-white [text-shadow:0_0_10px_#38bdf8,0_2px_0_#0f172a]",
+                                ),
+                                FuzzNode::text(
+                                    "omitted color vs [prop]",
+                                    "text-[10px] leading-4 text-zinc-400",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[150px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "TRACKED 14PX HALO",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "NOIR",
+                                    "text-[28px] leading-8 font-bold tracking-wider text-rose-100 text-shadow-[0_0_14px_#f43f5e]",
+                                ),
+                                FuzzNode::text(
+                                    "OPENING NIGHT",
+                                    "text-[10px] leading-4 font-semibold text-zinc-400",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "018-text-shadow-marquee-board",
+        wave: 6,
+        mdn_property: "text-shadow",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-shadow",
+        title: "Theater Marquee & Letterpress Spec (Presets, Multi-Layer, Inheritance & CurrentColor)",
+        tested_classes: "text-shadow-lg text-shadow-md text-shadow-2xs text-shadow-none text-shadow-amber-500/80 text-shadow-[2px_2px_0px_#d97706,4px_4px_0px_#0284c7,6px_6px_8px_rgba(0,0,0,0.85)] text-shadow-[0px_4px_6px] [text-shadow:0_0_10px_#38bdf8,0_2px_0_#0f172a]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 7 / Scene 019: MDN `text-decoration` (wavy/double/dotted/dashed styles, `underline-offset`,
+/// negative offset, `decoration-from-font`, descender skip-ink, `overline`, shorthand
+/// `[text-decoration:...]`, `[text-decoration-skip-ink:none]`, Tailwind v4 `line-through underline`
+/// cascade vs ISS bitflag OR, multi-line underline, and parent container decoration propagation).
+fn scene_019_text_decoration() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[20px] items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "PROOF 019 / TEXT-DECORATION",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "WAVY / DOUBLE / OFFSET / SKIP-INK / SHORTHAND",
+                            "text-[10px] leading-4 font-medium text-stone-400",
+                        ),
+                    ],
+                ),
+                // Row 1: Warm archival paper proof card vs dark ink descenders/from-font/overline card
+                FuzzNode::row(
+                    "w-full h-[146px] gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[238px] h-full rounded-2xl bg-stone-100 border border-stone-300 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "STYLE & OFFSET MATRIX",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::text(
+                                    "Spelling wavy err",
+                                    "text-[17px] leading-6 font-semibold text-stone-900 underline decoration-wavy decoration-rose-600 decoration-2 underline-offset-4",
+                                ),
+                                FuzzNode::text(
+                                    "Double archival rule",
+                                    "text-[16px] leading-6 font-semibold text-stone-900 underline decoration-double decoration-sky-700 decoration-2 underline-offset-2",
+                                ),
+                                FuzzNode::text(
+                                    "Dotted [3px] rule",
+                                    "text-[15px] leading-6 font-medium text-stone-800 underline decoration-dotted decoration-amber-600 decoration-[3px] underline-offset-4",
+                                ),
+                                FuzzNode::text(
+                                    "Revised price $48.00",
+                                    "text-[13px] leading-5 font-semibold text-stone-700 line-through decoration-dashed decoration-rose-600 decoration-2",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[238px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "SKIP-INK, FROM-FONT & OVERLINE",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "typography gjpqy",
+                                    "text-[23px] leading-8 font-bold text-white underline decoration-amber-400 decoration-from-font underline-offset-2",
+                                ),
+                                FuzzNode::text(
+                                    "OVERLINE HEADER",
+                                    "text-[14px] leading-5 font-bold tracking-wide text-sky-300 overline decoration-sky-400 decoration-2",
+                                ),
+                                FuzzNode::text(
+                                    "negative offset -2",
+                                    "text-[15px] leading-6 font-semibold text-amber-200 underline decoration-rose-500 decoration-2 -underline-offset-2",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Shorthand [text-decoration:...], cascade vs bitflag + multiline, propagated parent underline
+                FuzzNode::row(
+                    "w-full h-[142px] gap-2.5 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[158px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "SHORTHAND [PROP]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "DUAL RULE",
+                                    "text-[18px] leading-6 font-bold text-white [text-decoration:underline_overline_dotted_#38bdf8_2px]",
+                                ),
+                                FuzzNode::text(
+                                    "skip-ink:none gpy",
+                                    "text-[14px] leading-5 font-semibold text-amber-300 underline decoration-rose-500 decoration-2 [text-decoration-skip-ink:none]",
+                                ),
+                                FuzzNode::text(
+                                    "[text-decoration:...]",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[154px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "CASCADE & WRAP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "Override test",
+                                    "text-[15px] leading-5 font-semibold text-white line-through underline decoration-amber-400 decoration-2",
+                                ),
+                                FuzzNode::text(
+                                    "Wrapped two-line proof note under ink",
+                                    "text-[11px] leading-4 text-zinc-200 underline decoration-sky-400 decoration-1 underline-offset-2",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between underline decoration-amber-400 decoration-2 underline-offset-2",
+                            vec![
+                                FuzzNode::text(
+                                    "PARENT UNDERLINE",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "Propagated ink",
+                                    "text-[15px] leading-5 font-semibold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "Second descendant",
+                                    "text-[12px] leading-4 text-sky-200",
+                                ),
+                                FuzzNode::text(
+                                    "from parent col",
+                                    "text-[10px] leading-4 text-zinc-400",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "019-text-decoration-proofing-desk",
+        wave: 7,
+        mdn_property: "text-decoration",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-decoration",
+        title: "Editorial Proofing Desk (Wavy, Double, Dotted, Offset, Thickness, Shorthand & Skip-Ink)",
+        tested_classes: "underline overline line-through decoration-wavy decoration-double decoration-dotted decoration-dashed decoration-from-font decoration-[3px] underline-offset-4 -underline-offset-2 [text-decoration:underline_overline_dotted_#38bdf8_2px] [text-decoration-skip-ink:none]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 7 / Scene 020: MDN `line-clamp` (direct `line-clamp-2` & `line-clamp-[3]`, container wrapper
+/// `line-clamp-2`, `line-clamp-2 line-clamp-none` reset, centered/right-aligned clamped blocks,
+/// flex-row `flex-1 truncate` vs `flex-1 min-w-0` wrapper, `text-clip`, `text-ellipsis` without
+/// `overflow-hidden`, and arbitrary `[text-overflow:ellipsis]`).
+fn scene_020_line_clamp() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-slate-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[20px] items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "WIRE 020 / LINE-CLAMP & ELLIPSIS",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "CLAMP-2 / WRAPPER / FLEX TRUNCATE / TEXT-CLIP",
+                            "text-[10px] leading-4 font-medium text-slate-400",
+                        ),
+                    ],
+                ),
+                // Row 1: Direct clamp-2 & clamp-[3], container wrapper clamp-2 + none override, aligned/tracked clamp
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[162px] h-full rounded-2xl bg-slate-900 border border-slate-800 p-3 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "DIRECT CLAMP-2 & [3]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-slate-400",
+                                ),
+                                FuzzNode::text(
+                                    "Orbital relay telemetry stabilized across four equatorial ground stations after automated solar array recalibration.",
+                                    "text-[11px] leading-4 text-slate-100 line-clamp-2",
+                                ),
+                                FuzzNode::text(
+                                    "High-altitude weather balloons transmitted continuous barometric profiles across the Pacific corridor during the winter storm front.",
+                                    "text-[11px] leading-4 text-amber-200 line-clamp-[3]",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[158px] h-full rounded-2xl bg-stone-100 border border-stone-300 p-3 gap-2 overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "WRAPPER CLAMP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-500",
+                                ),
+                                // Classic Tailwind v4 idiom: line-clamp-2 on parent box wrapping child text
+                                FuzzNode::box_with(
+                                    "line-clamp-2",
+                                    FuzzNode::text(
+                                        "Coastal observatory sensors recorded unusual tidal harmonics along three northern stations before sunrise.",
+                                        "text-[11px] leading-4 text-stone-900",
+                                    ),
+                                ),
+                                FuzzNode::text(
+                                    "Clamp-none resets clamp-2 so all three lines remain fully visible here.",
+                                    "text-[11px] leading-4 font-medium text-sky-900 line-clamp-2 line-clamp-none",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[148px] h-full rounded-2xl bg-slate-900 border border-slate-800 p-3 justify-between overflow-hidden",
+                            vec![
+                                FuzzNode::text(
+                                    "ALIGNED & TRACKED",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-slate-400",
+                                ),
+                                FuzzNode::text(
+                                    "Maritime bulletin warns vessels near outer shoals of heavy fog and low visibility.",
+                                    "w-full text-[11px] leading-4 text-center tracking-wide text-slate-100 line-clamp-2",
+                                ),
+                                FuzzNode::text(
+                                    "Emergency backup generator online at sector nine station.",
+                                    "w-full text-[11px] leading-4 text-right text-rose-200 line-clamp-1",
+                                ),
+                                FuzzNode::text(
+                                    "center+wide / right+1",
+                                    "text-[10px] leading-4 text-slate-500",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Flex row truncate & text-clip vs overflow:visible ellipsis spec & [text-overflow:ellipsis]
+                FuzzNode::row(
+                    "w-full h-[142px] gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[258px] h-full rounded-2xl bg-slate-900 border border-slate-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "FLEX ROW TRUNCATE & TEXT-CLIP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-slate-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full gap-2 items-center",
+                                    vec![
+                                        FuzzNode::text(
+                                            "Live dispatch ticker with very long headline that must truncate cleanly",
+                                            "flex-1 truncate text-[12px] leading-4 font-semibold text-white",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "shrink-0 rounded bg-rose-600 px-1.5 py-0.5",
+                                            FuzzNode::text(
+                                                "LIVE",
+                                                "text-[10px] leading-3 font-bold text-white",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::row(
+                                    "w-full gap-2 items-center",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "flex-1 min-w-0",
+                                            FuzzNode::text(
+                                                "Wrapped inside flex-1 min-w-0 container with single-line ellipsis",
+                                                "truncate text-[12px] leading-4 text-sky-200",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "shrink-0 rounded bg-sky-700 px-1.5 py-0.5",
+                                            FuzzNode::text(
+                                                "OK",
+                                                "text-[10px] leading-3 font-bold text-white",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::text(
+                                    "Hard clipped headline without ellipsis dots using text-clip utility",
+                                    "w-full overflow-hidden whitespace-nowrap text-clip text-[12px] leading-4 text-amber-200",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[218px] h-full rounded-2xl bg-slate-900 border border-slate-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "OVERFLOW SPEC & [PROP]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-slate-400",
+                                ),
+                                // MDN text-overflow spec: overflow:visible MUST NOT ellipsize!
+                                FuzzNode::box_with(
+                                    "w-[144px] rounded border border-amber-400/50 bg-slate-950 px-2 py-1",
+                                    FuzzNode::text(
+                                        "Visible overflow must not ellipsize",
+                                        "whitespace-nowrap text-ellipsis text-[11px] leading-4 text-amber-300",
+                                    ),
+                                ),
+                                FuzzNode::text(
+                                    "Arbitrary [text-overflow:ellipsis] prop on long clipped wire copy",
+                                    "w-full overflow-hidden whitespace-nowrap [text-overflow:ellipsis] text-[11px] leading-4 text-sky-300",
+                                ),
+                                FuzzNode::text(
+                                    "visible-overflow vs [prop]",
+                                    "text-[10px] leading-4 text-slate-500",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "020-line-clamp-newsroom-feed",
+        wave: 7,
+        mdn_property: "line-clamp",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/line-clamp",
+        title: "Wire Service Newsroom Feed (Line-Clamp, Wrapper Clamp, Flex Truncate & Overflow Spec)",
+        tested_classes: "line-clamp-2 line-clamp-[3] line-clamp-1 line-clamp-none truncate flex-1 min-w-0 text-clip text-ellipsis whitespace-nowrap [text-overflow:ellipsis]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 7 / Scene 021: MDN `letter-spacing` (kerning pairs under `tracking-tight`, right/center
+/// trailing tracking width, negative arbitrary `-tracking-[0.04em]`, `tabular-nums slashed-zero`
+/// collision, `diagonal-fractions`, `ordinal` + `tracking-wider`, `[letter-spacing:...]`,
+/// `[word-spacing:...]`, `capitalize` word boundaries, and inherited container tracking/uppercase).
+fn scene_021_letter_spacing() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-4",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[20px] items-center justify-between",
+                    vec![
+                        FuzzNode::text(
+                            "METRIC 021 / LETTER-SPACING",
+                            "text-[11px] leading-4 font-bold tracking-wider text-amber-300",
+                        ),
+                        FuzzNode::text(
+                            "TRACKING / WORD-SPACING / NUMERIC",
+                            "text-[10px] leading-4 font-medium text-zinc-400",
+                        ),
+                    ],
+                ),
+                // Row 1: Kerning + trailing tracking alignment vs numeric OpenType variants + tracking
+                FuzzNode::row(
+                    "w-full h-[146px] gap-3 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[244px] h-full rounded-2xl bg-stone-100 border border-stone-300 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "KERNING & TRAILING TRACKING",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::text(
+                                    "AVATAR WAVE PATH",
+                                    "text-[18px] leading-6 font-bold tracking-tight text-stone-950",
+                                ),
+                                FuzzNode::text(
+                                    "CHRONO 09",
+                                    "w-full text-right text-[18px] leading-6 font-bold tracking-[0.22em] text-stone-900",
+                                ),
+                                FuzzNode::text(
+                                    "CENTERED SPEC",
+                                    "w-full text-center text-[13px] leading-5 font-bold tracking-[3px] text-amber-800",
+                                ),
+                                FuzzNode::text(
+                                    "TIGHT -0.04EM PAIR",
+                                    "text-[13px] leading-5 font-bold -tracking-[0.04em] text-rose-700",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[232px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "NUMERIC VARIANTS + TRACKING",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "01:48:09 / 11:00:11",
+                                    "text-[17px] leading-6 font-semibold tabular-nums slashed-zero text-amber-300",
+                                ),
+                                FuzzNode::text(
+                                    "04:08 / 1/2 3/4",
+                                    "text-[17px] leading-6 font-semibold slashed-zero diagonal-fractions text-sky-300",
+                                ),
+                                FuzzNode::text(
+                                    "00:19 / 1st 2nd",
+                                    "text-[16px] leading-6 font-semibold slashed-zero ordinal tracking-wider text-white",
+                                ),
+                                FuzzNode::text(
+                                    "tnum+zero / frac / ordn+track",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: [letter-spacing] & [word-spacing], text-transform capitalize/upper/lower, inherited tracking
+                FuzzNode::row(
+                    "w-full h-[142px] gap-2.5 justify-between",
+                    vec![
+                        FuzzNode::col(
+                            "w-[164px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "[LETTER] & [WORD]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "ARB TRACK",
+                                    "text-[14px] leading-5 font-bold text-amber-300 [letter-spacing:0.18em]",
+                                ),
+                                FuzzNode::text(
+                                    "wide word gap",
+                                    "text-[12px] leading-5 font-medium text-sky-200 [word-spacing:0.55em]",
+                                ),
+                                FuzzNode::text(
+                                    "tight word gap",
+                                    "text-[12px] leading-5 text-zinc-300 [word-spacing:-2px]",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[152px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "TEXT-TRANSFORM",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::text(
+                                    "don't stop co-op",
+                                    "text-[13px] leading-5 font-semibold capitalize text-white",
+                                ),
+                                FuzzNode::text(
+                                    "Signal 09 Beta",
+                                    "text-[11px] leading-4 font-bold uppercase tracking-widest text-amber-200",
+                                ),
+                                FuzzNode::text(
+                                    "MIXED CASE LOG",
+                                    "text-[12px] leading-4 lowercase text-zinc-300",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::col(
+                            "w-[152px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-3 justify-between tracking-widest uppercase",
+                            vec![
+                                FuzzNode::text(
+                                    "INHERITED TRACK",
+                                    "text-[10px] leading-4 font-bold text-zinc-400 tracking-normal normal-case",
+                                ),
+                                FuzzNode::text(
+                                    "altitude",
+                                    "text-[15px] leading-5 font-bold text-white",
+                                ),
+                                FuzzNode::text(
+                                    "azimuth 04",
+                                    "text-[12px] leading-5 text-sky-300",
+                                ),
+                                FuzzNode::text(
+                                    "from parent col",
+                                    "text-[10px] leading-4 text-zinc-400 tracking-normal normal-case",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "021-letter-spacing-type-metrics",
+        wave: 7,
+        mdn_property: "letter-spacing",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/letter-spacing",
+        title: "Horology & Type Metrics Board (Tracking, Kerning, Word-Spacing, Transform & Numeric Variants)",
+        tested_classes: "tracking-tight tracking-wider tracking-widest tracking-[0.22em] tracking-[3px] -tracking-[0.04em] [letter-spacing:0.18em] [word-spacing:0.55em] [word-spacing:-2px] tabular-nums slashed-zero diagonal-fractions ordinal capitalize uppercase lowercase",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 8 / Scene 022: MDN `overflow` (rounded clip padding bypass, `overflow-x-clip overflow-y-visible`,
+/// `overflow-clip-margin`, static overflow vs absolute child containing block, `overflow-x-hidden`
+/// Y-axis coercion, and custom-styled `overflow-y-scroll`).
+fn scene_022_overflow() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-3.5",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header strip
+                FuzzNode::row(
+                    "w-full items-center justify-between px-1",
+                    vec![
+                        FuzzNode::text(
+                            "APERTURE & OVERFLOW SPEC",
+                            "text-[11px] leading-4 font-bold tracking-widest text-amber-300",
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-zinc-900 border border-zinc-700 px-2.5 py-0.5",
+                            FuzzNode::text(
+                                "CLIP / HIDDEN / SCROLL",
+                                "text-[10px] leading-4 font-semibold tracking-wider text-sky-300",
+                            ),
+                        ),
+                    ],
+                ),
+                // Row 1: Rounded clip corners_clear probe, X-clip/Y-visible asymmetry, overflow-clip-margin + [overflow:hidden]
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        // Panel 1: Rounded clip with padding >= 0.30*r where a grandchild bleeds into corners
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "ROUNDED CLIP + PAD",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-[134px] h-[102px] rounded-3xl border-4 border-amber-400 bg-zinc-950 overflow-hidden p-4",
+                                    FuzzNode::box_with(
+                                        "w-full h-full bg-zinc-800",
+                                        FuzzNode::col(
+                                            "w-[150px] h-[112px] -ml-5 -mt-5 bg-linear-to-br from-sky-500 via-amber-500 to-rose-600 p-4 justify-center",
+                                            vec![
+                                                FuzzNode::text(
+                                                    "INNER ARC",
+                                                    "text-[12px] leading-4 font-bold text-zinc-950",
+                                                ),
+                                                FuzzNode::text(
+                                                    "r=24 bw=4 p=16",
+                                                    "text-[10px] leading-4 font-semibold text-zinc-900",
+                                                ),
+                                            ],
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        // Panel 2: overflow-x-clip + overflow-y-visible (X must clip, Y must protrude visibly!)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "X-CLIP / Y-VISIBLE",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full flex-1 flex items-center justify-center",
+                                    FuzzNode::box_with(
+                                        "w-[126px] h-[64px] rounded-xl border-2 border-sky-400 bg-zinc-950 overflow-x-clip overflow-y-visible p-2",
+                                        FuzzNode::col(
+                                            "w-[184px] -mt-5 gap-1.5",
+                                            vec![
+                                                FuzzNode::box_with(
+                                                    "w-[92px] h-[22px] rounded-md bg-rose-600 px-2 flex items-center",
+                                                    FuzzNode::text(
+                                                        "TOP Y BLEED",
+                                                        "text-[10px] leading-4 font-bold text-white",
+                                                    ),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "w-[180px] h-[24px] bg-amber-400 px-2 flex items-center",
+                                                    FuzzNode::text(
+                                                        "WIDE X RIBBON CLIPPED HERE",
+                                                        "text-[10px] leading-4 font-bold text-zinc-950 whitespace-nowrap",
+                                                    ),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "w-[98px] h-[22px] rounded-md bg-sky-500 px-2 flex items-center",
+                                                    FuzzNode::text(
+                                                        "BOT Y BLEED",
+                                                        "text-[10px] leading-4 font-bold text-zinc-950",
+                                                    ),
+                                                ),
+                                            ],
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        // Panel 3: overflow-clip + [overflow-clip-margin:10px] and [overflow:hidden]
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "CLIP-MARGIN + [ARB]",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-[116px] h-[48px] mx-auto rounded-lg border-2 border-rose-400 bg-zinc-950 overflow-clip [overflow-clip-margin:10px] p-1",
+                                    FuzzNode::box_with(
+                                        "w-[138px] h-[64px] -ml-3 -mt-2.5 rounded-md bg-rose-600/85 px-2.5 py-2",
+                                        FuzzNode::text(
+                                            "10PX MARGIN",
+                                            "text-[10px] leading-4 font-bold text-white",
+                                        ),
+                                    ),
+                                ),
+                                FuzzNode::box_with(
+                                    "w-[132px] h-[34px] mx-auto rounded-lg border border-amber-400/70 bg-zinc-950 [overflow:hidden] p-1.5",
+                                    FuzzNode::box_with(
+                                        "w-[180px] h-[22px] rounded bg-amber-500 px-2 flex items-center",
+                                        FuzzNode::text(
+                                            "[OVERFLOW:HIDDEN] WIDE BAR",
+                                            "text-[10px] leading-4 font-bold text-zinc-950 whitespace-nowrap",
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Static overflow-hidden vs outer relative absolute child, overflow-x-hidden coercion, custom scrollbar
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        // Panel 4: Static overflow-hidden MUST NOT clip absolute child anchored to outer relative card!
+                        FuzzNode::stack(
+                            "relative w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5",
+                            vec![
+                                FuzzNode::col(
+                                    "w-full h-full justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "STATIC CLIP VS ABS",
+                                            "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[118px] h-[82px] rounded-xl border-2 border-amber-400/80 bg-zinc-950 overflow-hidden p-2",
+                                            FuzzNode::col(
+                                                "w-full gap-1",
+                                                vec![
+                                                    FuzzNode::text(
+                                                        "Static box clips flow",
+                                                        "text-[10px] leading-4 text-zinc-300",
+                                                    ),
+                                                    FuzzNode::box_with(
+                                                        "absolute right-2 bottom-2 rounded-md bg-sky-500 px-2 py-1 border border-white",
+                                                        FuzzNode::text(
+                                                            "ESC ABS",
+                                                            "text-[10px] leading-4 font-bold text-zinc-950",
+                                                        ),
+                                                    ),
+                                                ],
+                                            ),
+                                        ),
+                                        FuzzNode::text(
+                                            "abs skips static clip",
+                                            "text-[10px] leading-4 text-zinc-500",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Panel 5: overflow-x-hidden forces overflow-y to auto (MUST clip Y too!)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "X-HIDDEN COERCE Y",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-[78px] rounded-xl border-2 border-amber-500/80 bg-zinc-950 overflow-x-hidden p-2",
+                                    FuzzNode::col(
+                                        "w-[170px] gap-1.5",
+                                        vec![
+                                            FuzzNode::box_with(
+                                                "w-[164px] h-[24px] rounded bg-sky-600 px-2 flex items-center",
+                                                FuzzNode::text(
+                                                    "ROW 01 CLIPPED RIGHT",
+                                                    "text-[10px] leading-4 font-bold text-white whitespace-nowrap",
+                                                ),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-[120px] h-[24px] rounded bg-amber-500 px-2 flex items-center",
+                                                FuzzNode::text(
+                                                    "ROW 02 VISIBLE",
+                                                    "text-[10px] leading-4 font-bold text-zinc-950",
+                                                ),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-[120px] h-[28px] rounded bg-rose-600 px-2 flex items-center",
+                                                FuzzNode::text(
+                                                    "ROW 03 MUST CLIP Y",
+                                                    "text-[10px] leading-4 font-bold text-white",
+                                                ),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                                FuzzNode::text(
+                                    "hidden X -> auto Y",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        // Panel 6: overflow-y-scroll + custom scrollbar-width / scrollbar-color
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "SCROLL + BAR STYLE",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-[96px] rounded-xl border border-sky-400/70 bg-zinc-950 overflow-y-scroll p-2 [scrollbar-width:thin] [scrollbar-color:#f59e0b_#18181b]",
+                                    FuzzNode::col(
+                                        "w-full gap-1.5",
+                                        vec![
+                                            FuzzNode::box_with(
+                                                "w-full h-[22px] rounded bg-zinc-800 px-2 flex items-center",
+                                                FuzzNode::text("FRAME 01 / 24FPS", "text-[10px] leading-4 font-semibold text-amber-200"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-full h-[22px] rounded bg-zinc-800 px-2 flex items-center",
+                                                FuzzNode::text("FRAME 02 / 24FPS", "text-[10px] leading-4 font-semibold text-zinc-200"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-full h-[22px] rounded bg-zinc-800 px-2 flex items-center",
+                                                FuzzNode::text("FRAME 03 / 24FPS", "text-[10px] leading-4 font-semibold text-zinc-200"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-full h-[22px] rounded bg-zinc-800 px-2 flex items-center",
+                                                FuzzNode::text("FRAME 04 / 24FPS", "text-[10px] leading-4 font-semibold text-sky-300"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-full h-[22px] rounded bg-zinc-800 px-2 flex items-center",
+                                                FuzzNode::text("FRAME 05 / 24FPS", "text-[10px] leading-4 font-semibold text-rose-300"),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "022-overflow-aperture-proof",
+        wave: 8,
+        mdn_property: "overflow",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/overflow",
+        title: "Print Aperture & Viewport Proof (Rounded Clip, X/Y Clip Asymmetry, Clip-Margin, Static vs Abs & Scrollbar)",
+        tested_classes: "overflow-hidden overflow-clip overflow-x-clip overflow-y-visible overflow-x-hidden overflow-y-scroll [overflow-clip-margin:10px] [overflow:hidden] [scrollbar-width:thin] [scrollbar-color:#f59e0b_#18181b]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 8 / Scene 023: MDN `opacity` (atomic group opacity vs double-blended children, overflowing
+/// child clipping on `opacity-*`, nested/arbitrary/clamped opacity, `opacity` + `rotate` folding,
+/// `opacity < 1` stacking context trapping `z-50`, and `opacity` + `backdrop-blur-md` + `shadow-xl`).
+fn scene_023_opacity() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-3.5",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header strip
+                FuzzNode::row(
+                    "w-full items-center justify-between px-1",
+                    vec![
+                        FuzzNode::text(
+                            "CELLULOID EXPOSURE & GROUP OPACITY",
+                            "text-[11px] leading-4 font-bold tracking-widest text-amber-300",
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-zinc-900 border border-zinc-700 px-2.5 py-0.5",
+                            FuzzNode::text(
+                                "GROUP ALPHA / Z-CONTEXT",
+                                "text-[10px] leading-4 font-semibold tracking-wider text-sky-300",
+                            ),
+                        ),
+                    ],
+                ),
+                // Row 1: Group opacity vs alpha, Overflowing child under opacity, Nested + Arbitrary + Clamp + Zero
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        // Card 1: Group opacity over high-contrast light plate (overlap must NOT show rose through sky!)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "GROUP OPACITY 50%",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-[102px] rounded-xl bg-stone-100 p-2 flex items-center justify-center",
+                                    FuzzNode::col(
+                                        "w-[116px] h-[82px] rounded-xl bg-zinc-900 border-4 border-amber-400 opacity-50 p-2",
+                                        vec![
+                                            FuzzNode::box_with(
+                                                "w-[64px] h-[42px] rounded-md bg-rose-600",
+                                                FuzzNode::text("A", "text-[11px] leading-4 font-bold text-white pl-1.5 pt-0.5"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-[64px] h-[42px] -mt-6 ml-8 rounded-md bg-sky-500 border-2 border-white",
+                                                FuzzNode::text("B", "text-[11px] leading-4 font-bold text-zinc-950 pl-1.5 pt-0.5"),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                        // Card 2: Overflowing badge & overhanging tab inside overflow:visible opacity-65 box
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "OPACITY + OVERFLOW",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-[102px] rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-center",
+                                    FuzzNode::stack(
+                                        "relative w-[96px] h-[54px] rounded-xl bg-amber-500 opacity-65 p-2",
+                                        vec![
+                                            FuzzNode::text(
+                                                "BASE 65%",
+                                                "text-[11px] leading-4 font-bold text-zinc-950",
+                                            ),
+                                            FuzzNode::box_with(
+                                                "absolute -top-4 -right-4 rounded-full bg-rose-600 border-2 border-white px-2 py-0.5",
+                                                FuzzNode::text(
+                                                    "OVER",
+                                                    "text-[10px] leading-4 font-bold text-white",
+                                                ),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "absolute -bottom-4 -left-3 rounded-md bg-sky-500 px-2 py-0.5",
+                                                FuzzNode::text(
+                                                    "BLEED",
+                                                    "text-[10px] leading-4 font-bold text-zinc-950",
+                                                ),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                        // Card 3: Nested multiplicative opacity + arbitrary [opacity:38%] + opacity-[1.4] clamp + opacity-0 layout
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "NESTED & ARBITRARY",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::col(
+                                    "w-full gap-1.5",
+                                    vec![
+                                        FuzzNode::row(
+                                            "w-full h-[28px] rounded-lg bg-sky-500 opacity-70 p-1 items-center justify-between",
+                                            vec![
+                                                FuzzNode::text("70%", "text-[10px] leading-4 font-bold text-zinc-950 pl-1"),
+                                                FuzzNode::box_with(
+                                                    "rounded bg-amber-400 opacity-50 px-1.5 py-0.5",
+                                                    FuzzNode::text("x50%=35", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                                ),
+                                            ],
+                                        ),
+                                        FuzzNode::row(
+                                            "w-full gap-1.5",
+                                            vec![
+                                                FuzzNode::box_with(
+                                                    "flex-1 h-[26px] rounded-lg bg-amber-400 [opacity:38%] flex items-center justify-center",
+                                                    FuzzNode::text("38%", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "flex-1 h-[26px] rounded-lg bg-rose-500 opacity-[1.4] flex items-center justify-center",
+                                                    FuzzNode::text("CLAMP 1", "text-[10px] leading-4 font-bold text-white"),
+                                                ),
+                                            ],
+                                        ),
+                                        FuzzNode::row(
+                                            "w-full h-[26px] rounded-lg bg-zinc-800 p-1 gap-1.5 items-center",
+                                            vec![
+                                                FuzzNode::box_with(
+                                                    "w-[42px] h-full rounded bg-amber-500 opacity-0",
+                                                    FuzzNode::text("X", "text-[10px] leading-4 text-black"),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "flex-1 h-full rounded bg-sky-500 opacity-[0.82] flex items-center justify-center",
+                                                    FuzzNode::text("AFTER OP-0", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Opacity + Transform (wgpu fold vs tiny-skia), Opacity stacking context z-trap, Opacity + Backdrop + Shadow
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        // Card 4: Opacity + Rotate (tests wgpu fold_opacity_in_transform vs tiny-skia dual offscreen)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "OPACITY + ROTATE",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-[102px] rounded-xl bg-stone-200 flex items-center justify-center overflow-hidden",
+                                    FuzzNode::col(
+                                        "w-[104px] h-[68px] rounded-xl bg-zinc-900 border-2 border-amber-400 rotate-6 opacity-55 p-2 justify-between",
+                                        vec![
+                                            FuzzNode::box_with(
+                                                "w-[58px] h-[26px] rounded bg-rose-500 px-1.5 flex items-center",
+                                                FuzzNode::text("FILM 1", "text-[10px] leading-4 font-bold text-white"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-[58px] h-[26px] -mt-3 ml-7 rounded bg-sky-500 px-1.5 flex items-center",
+                                                FuzzNode::text("FILM 2", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                        // Card 5: opacity < 1 creates a stacking context trapping inner z-50 below sibling z-10
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "Z-CONTEXT TRAP",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::stack(
+                                    "relative w-full h-[102px] rounded-xl bg-zinc-950 border border-zinc-800 p-2",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[92px] h-[62px] rounded-lg bg-amber-500 opacity-95 p-1.5",
+                                            FuzzNode::box_with(
+                                                "relative z-50 w-[76px] h-[36px] mt-3 ml-2 rounded-md bg-sky-500 border border-white flex items-center justify-center",
+                                                FuzzNode::text(
+                                                    "Z-50 IN OP95",
+                                                    "text-[10px] leading-4 font-bold text-zinc-950",
+                                                ),
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "absolute right-2.5 bottom-2.5 z-10 w-[86px] h-[52px] rounded-lg bg-rose-600 border-2 border-amber-200 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "SIB Z-10",
+                                                "text-[10px] leading-4 font-bold text-white",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 6: Opacity + Backdrop-Blur + Shadow on vibrant linear gradient
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "OPACITY + GLASS",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::stack(
+                                    "relative w-full h-[102px] rounded-xl bg-linear-to-r from-amber-500 via-rose-500 to-sky-500 overflow-hidden",
+                                    vec![
+                                        FuzzNode::row(
+                                            "absolute inset-0 items-center justify-around px-2",
+                                            vec![
+                                                FuzzNode::empty_box("w-5 h-[84px] rounded bg-zinc-950/80"),
+                                                FuzzNode::empty_box("w-5 h-[84px] rounded bg-white/85"),
+                                                FuzzNode::empty_box("w-5 h-[84px] rounded bg-zinc-950/80"),
+                                            ],
+                                        ),
+                                        FuzzNode::box_with(
+                                            "absolute inset-x-2.5 top-4 bottom-4 rounded-xl backdrop-blur-md bg-zinc-950/55 border border-white/50 shadow-xl opacity-70 flex items-center justify-center",
+                                            FuzzNode::text(
+                                                "GLASS 70%",
+                                                "text-[11px] leading-4 font-bold tracking-wider text-white",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "023-opacity-exposure-deck",
+        wave: 8,
+        mdn_property: "opacity",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/opacity",
+        title: "Celluloid Film & Exposure Overlay Deck (Group Alpha, Overflowing Children, Clamp, Rotate Fold, Z-Trap & Glass)",
+        tested_classes: "opacity-50 opacity-65 opacity-70 opacity-95 opacity-0 opacity-55 opacity-[0.82] opacity-[1.4] [opacity:38%] rotate-6 backdrop-blur-md shadow-xl",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
+
+/// Wave 8 / Scene 024: MDN `perspective` (`perspective-dramatic` vs `perspective-distant`,
+/// `perspective-origin-*` vanishing points, `translate-z-*` depth scaling, `transform-3d`
+/// 3D flip card with `backface-hidden`, nested `transform-3d` vs `transform-flat`, and
+/// arbitrary `[perspective:...]` / `[perspective-origin:...]` / `[transform-style:preserve-3d]`
+/// vs `transform-[perspective(...)]`).
+fn scene_024_perspective() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-3.5",
+        FuzzNode::col(
+            "w-full h-full gap-2.5",
+            vec![
+                // Header strip
+                FuzzNode::row(
+                    "w-full items-center justify-between px-1",
+                    vec![
+                        FuzzNode::text(
+                            "3D OPTICAL STAGE & PERSPECTIVE DECK",
+                            "text-[11px] leading-4 font-bold tracking-widest text-amber-300",
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-zinc-900 border border-zinc-700 px-2.5 py-0.5",
+                            FuzzNode::text(
+                                "PRESERVE-3D / BACKFACE",
+                                "text-[10px] leading-4 font-semibold tracking-wider text-sky-300",
+                            ),
+                        ),
+                    ],
+                ),
+                // Row 1: Dramatic vs Distant, Perspective-Origin shift, Translate-Z depth stack
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        // Chamber 1: perspective-dramatic (100px) vs perspective-distant (1200px)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "100PX VS 1200PX",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full flex-1 items-center justify-around",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[58px] h-[76px] perspective-dramatic flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[52px] h-[68px] rounded-lg bg-linear-to-b from-amber-400 to-rose-600 border-2 border-white rotate-y-45 flex items-center justify-center",
+                                                FuzzNode::text("100", "text-[11px] leading-4 font-bold text-zinc-950"),
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[58px] h-[76px] perspective-distant flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[52px] h-[68px] rounded-lg bg-linear-to-b from-sky-400 to-slate-700 border-2 border-white rotate-y-45 flex items-center justify-center",
+                                                FuzzNode::text("1200", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::text(
+                                    "dramatic vs distant",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        // Chamber 2: perspective-origin-top-left vs perspective-origin-[85%_85%]
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "PERSP-ORIGIN SHIFT",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full flex-1 items-center justify-around",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[60px] h-[76px] rounded-lg border border-zinc-700 bg-zinc-950 perspective-near perspective-origin-top-left flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[46px] h-[54px] rounded-md bg-amber-500 border border-amber-200 rotate-x-35 -rotate-y-25 flex items-center justify-center",
+                                                FuzzNode::text("TL", "text-[11px] leading-4 font-bold text-zinc-950"),
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[60px] h-[76px] rounded-lg border border-zinc-700 bg-zinc-950 perspective-[260px] perspective-origin-[85%_85%] flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[46px] h-[54px] rounded-md bg-sky-500 border border-sky-200 rotate-x-35 rotate-y-25 flex items-center justify-center",
+                                                FuzzNode::text("85%", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::text(
+                                    "0% 0% vs 85% 85%",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        // Chamber 3: translate-z depth scaling under parent perspective-near (300px)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "TRANSLATE-Z DEPTH",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full flex-1 rounded-lg bg-zinc-950 border border-zinc-800 perspective-near items-center justify-around px-1",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[36px] h-[52px] rounded bg-slate-500 border border-slate-300 -translate-z-16 flex items-center justify-center",
+                                            FuzzNode::text("-64", "text-[10px] leading-4 font-bold text-white"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[36px] h-[52px] rounded bg-amber-500 border border-amber-200 translate-z-0 flex items-center justify-center",
+                                            FuzzNode::text("0", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[36px] h-[52px] rounded bg-rose-500 border border-rose-200 translate-z-16 flex items-center justify-center",
+                                            FuzzNode::text("+64", "text-[10px] leading-4 font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::text(
+                                    "d=300: z -64 / 0 / +64",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Preserve-3D Flip Card Backface, Nested Preserve-3D vs Flat, [perspective:...] + fn perspective()
+                FuzzNode::row(
+                    "w-full h-[146px] gap-2.5 justify-between",
+                    vec![
+                        // Chamber 4: Canonical Tailwind 3D flip card (rotate-y-[150deg] must hide FRONT and show BACK!)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "3D FLIP BACKFACE",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full flex-1 perspective-normal flex items-center justify-center",
+                                    FuzzNode::stack(
+                                        "relative w-[104px] h-[72px] transform-3d rotate-y-[150deg]",
+                                        vec![
+                                            FuzzNode::box_with(
+                                                "absolute inset-0 rounded-xl bg-amber-500 border-2 border-amber-200 backface-hidden flex items-center justify-center",
+                                                FuzzNode::text(
+                                                    "FRONT",
+                                                    "text-[13px] leading-4 font-bold text-zinc-950",
+                                                ),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "absolute inset-0 rounded-xl bg-sky-500 border-2 border-white rotate-y-180 backface-hidden flex items-center justify-center",
+                                                FuzzNode::text(
+                                                    "BACK",
+                                                    "text-[13px] leading-4 font-bold text-zinc-950",
+                                                ),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                                FuzzNode::text(
+                                    "rotY 150 -> BACK wins",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        // Chamber 5: Nested preserve-3d vs flat (child rotateX+translateZ inside rotated parent)
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "3D VS FLAT NEST",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full flex-1 items-center justify-around",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[60px] h-[76px] perspective-near flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[50px] h-[62px] rounded-lg bg-zinc-800 border border-amber-400 transform-3d rotate-y-45 flex items-center justify-center",
+                                                FuzzNode::box_with(
+                                                    "w-[38px] h-[38px] rounded bg-amber-400 rotate-x-45 translate-z-6 flex items-center justify-center",
+                                                    FuzzNode::text("3D", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                                ),
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[60px] h-[76px] perspective-near flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[50px] h-[62px] rounded-lg bg-zinc-800 border border-sky-400 transform-flat rotate-y-45 flex items-center justify-center",
+                                                FuzzNode::box_with(
+                                                    "w-[38px] h-[38px] rounded bg-sky-400 rotate-x-45 translate-z-6 flex items-center justify-center",
+                                                    FuzzNode::text("FLAT", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::text(
+                                    "transform-3d vs flat",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                        // Chamber 6: Arbitrary CSS props [perspective:...]/[perspective-origin:...] vs transform-[perspective(...)]
+                        FuzzNode::col(
+                            "w-[156px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between",
+                            vec![
+                                FuzzNode::text(
+                                    "[ARB] & PERSP() FN",
+                                    "text-[10px] leading-4 font-bold tracking-wider text-zinc-400",
+                                ),
+                                FuzzNode::row(
+                                    "w-full flex-1 items-center justify-around",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[60px] h-[76px] [perspective:220px] [perspective-origin:20%_30%] flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[46px] h-[56px] rounded-md bg-rose-500 border border-white [transform-style:preserve-3d] [backface-visibility:hidden] rotate-y-40 flex items-center justify-center",
+                                                FuzzNode::text("ARB", "text-[10px] leading-4 font-bold text-white"),
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[60px] h-[76px] flex items-center justify-center",
+                                            FuzzNode::box_with(
+                                                "w-[46px] h-[56px] rounded-md bg-amber-400 border border-zinc-950 transform-[perspective(220px)_rotateX(30deg)_rotateY(-30deg)] flex items-center justify-center",
+                                                FuzzNode::text("FN()", "text-[10px] leading-4 font-bold text-zinc-950"),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                                FuzzNode::text(
+                                    "[prop] vs fn(220px)",
+                                    "text-[10px] leading-4 text-zinc-500",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "024-perspective-optical-stage",
+        wave: 8,
+        mdn_property: "perspective",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/perspective",
+        title: "3D Optical Stage & Card Flip Deck (Dramatic/Distant, Origin Shift, Translate-Z, Preserve-3D Flip & Arbitrary Props)",
+        tested_classes: "perspective-dramatic perspective-near perspective-normal perspective-distant perspective-[260px] perspective-origin-top-left perspective-origin-[85%_85%] transform-3d transform-flat backface-hidden rotate-x-35 rotate-y-45 rotate-y-[150deg] rotate-y-180 translate-z-16 -translate-z-16 [perspective:220px] [perspective-origin:20%_30%] [transform-style:preserve-3d] [backface-visibility:hidden] transform-[perspective(220px)_rotateX(30deg)_rotateY(-30deg)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: true,
+        root,
+    }
+}
