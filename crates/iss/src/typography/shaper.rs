@@ -71,14 +71,45 @@ pub(crate) fn current_inherited_line_height() -> ResolvedLineHeight {
 }
 
 /// Resolves CSS `line-height` into concrete logical pixels using `TextEnv::TAILWIND_PREFLIGHT` (`1.5`)
-/// when unspecified (`text-[10px]` -> `15.0px`, `text-[11px]` -> `16.5px`).
+/// when unspecified, snapped to Blink-parity integer CSS pixel line-box height (`text-[10px]` ->
+/// `15.0px`, `text-[11px]` * `1.5` = `16.5px` -> `16.0px`).
 #[inline]
 pub(crate) fn resolve_line_height_px(lh: Option<LineHeight>, font_sz: f32) -> f32 {
-    match lh {
+    let raw = match lh {
         Some(LineHeight::Absolute(px)) => px,
         Some(LineHeight::Relative(r)) => font_sz * r,
         None => current_inherited_line_height().to_abs_px(font_sz),
+    };
+    if raw.is_finite() && raw > 0.0 {
+        (raw - 1e-4).round().max(1.0)
+    } else {
+        raw
     }
+}
+
+/// Computes Blink-parity integer-rounded ascent/descent half-leading baseline Y relative to the
+/// line-box top (`SimpleFontData` integer ascent/descent + `FontHeight::AddLeading` floor half-leading).
+#[inline]
+pub(crate) fn blink_baseline_y(line_height_px: f32, ascent_px: f32, descent_px: f32) -> f32 {
+    let b_asc = ascent_px.round();
+    let b_desc = descent_px.round();
+    let leading = line_height_px - (b_asc + b_desc);
+    let half_leading = (leading * 0.5).floor();
+    b_asc + half_leading
+}
+
+/// Estimates Blink-parity baseline Y inside a single line box when only `(font_size_px, line_height_px)`
+/// are known (e.g. `FlexGridItemMeta::baseline_hint` before font shaping), using Inter / standard
+/// sans-serif ascent/descent ratios (`2728/2816` and `680/2816`) through [`blink_baseline_y`].
+#[inline]
+pub(crate) fn blink_estimated_baseline_y(font_size_px: f32, line_height_px: f32) -> f32 {
+    const SANS_ASCENT_RATIO: f32 = 2728.0 / 2816.0;
+    const SANS_DESCENT_RATIO: f32 = 680.0 / 2816.0;
+    blink_baseline_y(
+        line_height_px,
+        font_size_px * SANS_ASCENT_RATIO,
+        font_size_px * SANS_DESCENT_RATIO,
+    )
 }
 
 /// Resolves CSS `line-height` into an Iced [`adv_text::LineHeight`], inheriting
@@ -99,6 +130,9 @@ pub(super) struct RawTextBuffer {
     pub(super) min_bounds: Size,
     pub(super) align_x: adv_text::Alignment,
     pub(super) align_y: alignment::Vertical,
+    /// Delta (`blink_baseline_y - cosmic_text_line_y.round()`) aligning `cosmic-text 0.15`'s
+    /// float half-leading baseline with Blink's integer ascent/descent + floor half-leading.
+    pub(super) blink_y_offset: f32,
 }
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -314,11 +348,27 @@ pub(super) fn shape_raw_text_buffer(
         std::sync::atomic::Ordering::Relaxed,
     );
 
+    let blink_y_offset = buffer
+        .lines
+        .first()
+        .and_then(|line| line.layout_opt())
+        .and_then(|layouts| layouts.first())
+        .filter(|ll| ll.max_ascent > 0.0)
+        .map_or(0.0, |ll| {
+            let lh = ll.line_height_opt.unwrap_or(abs_lh);
+            let asc = ll.max_ascent;
+            let desc = ll.max_descent;
+            let ct_line_y = ((lh - (asc + desc)) * 0.5 + asc).round();
+            let blink_y = blink_baseline_y(lh, asc, desc);
+            blink_y - ct_line_y
+        });
+
     let out = RawTextBuffer {
         buffer: Arc::new(buffer),
         min_bounds,
         align_x,
         align_y,
+        blink_y_offset,
     };
     RAW_TEXT_CACHE.with(|c| {
         let mut cache = c.borrow_mut();
@@ -427,12 +477,17 @@ mod tests {
     #[test]
     fn tailwind_preflight_line_height_matches_1_5() {
         assert!((resolve_line_height_px(None, 10.0) - 15.0).abs() < 1e-4);
-        assert!((resolve_line_height_px(None, 11.0) - 16.5).abs() < 1e-4);
+        // 11px * 1.5 = 16.5px snaps to Blink-parity integer 16.0px line-box height.
+        assert!((resolve_line_height_px(None, 11.0) - 16.0).abs() < 1e-4);
         assert!((resolve_line_height_px(None, 16.0) - 24.0).abs() < 1e-4);
         {
             let _g = TextEnvLineHeightGuard::push(Some(LineHeight::Relative(1.25)));
             assert!((resolve_line_height_px(None, 16.0) - 20.0).abs() < 1e-4);
         }
         assert!((resolve_line_height_px(None, 16.0) - 24.0).abs() < 1e-4);
+        // Blink integer ascent/descent + floor half-leading calibration checks.
+        assert!((blink_estimated_baseline_y(11.0, 16.0) - 12.0).abs() < 1e-4);
+        assert!((blink_estimated_baseline_y(20.0, 28.0) - 21.0).abs() < 1e-4);
+        assert!((blink_estimated_baseline_y(84.0, 84.0) - 72.0).abs() < 1e-4);
     }
 }

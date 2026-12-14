@@ -902,7 +902,13 @@ where
                 let sz = node.size();
                 let cr = if is_row { sz.height } else { sz.width };
                 item_cross[i] = cr;
-                item_baseline[i] = m.baseline_hint.unwrap_or(cr);
+                item_baseline[i] = m.baseline_hint.unwrap_or_else(|| {
+                    if m.font_size > 0.0 {
+                        crate::typography::shaper::blink_estimated_baseline_y(m.font_size, cr)
+                    } else {
+                        cr
+                    }
+                });
                 nodes[i] = Some(node);
             }
         }
@@ -1055,6 +1061,12 @@ where
             } else {
                 Vec::new()
             };
+            let snap_lpos = lpos.round();
+            let snap_lc = if lc >= 1.0 && (lc - lc.round()).abs() > 1e-3 {
+                ((lpos + lc).round() - snap_lpos).max(0.0)
+            } else {
+                lc
+            };
             for &i in line {
                 cur_main += pre_extra[i];
                 let m = metas[i];
@@ -1067,19 +1079,59 @@ where
                         || matches!(self.children[i].as_widget().size().width, Length::Fixed(_))
                 };
 
+                // Edge-consistent Blink-parity integer pixel snapping (`round(start)`,
+                // `round(end) - round(start)`) so adjacent flex siblings sum exactly to the
+                // parent's integer inner dimension with zero 1px fractional fringes or gaps.
+                let raw_main_coord = if main_reverse {
+                    container_main - cur_main - final_main[i]
+                } else {
+                    cur_main
+                };
+                let is_flex_distributed = m.flex_grow.is_some_and(|g| g > 0.0)
+                    || shrunk_below_probe[i]
+                    || matches!(
+                        m.flex_basis,
+                        Some(IssLength::Percent(_) | IssLength::Fraction(_, _))
+                    );
+                let snap_start = raw_main_coord.round();
+                let snap_end = (raw_main_coord + final_main[i]).round();
+                let snap_main = (snap_end - snap_start).max(0.0);
+                let use_snapped_main = is_flex_distributed
+                    && final_main[i] >= 1.0
+                    && (snap_main - final_main[i]).abs() > 1e-3;
+                let commit_main = if use_snapped_main {
+                    snap_main
+                } else {
+                    final_main[i]
+                };
+
+                let needs_stretch = eff_align == AlignItems::Stretch && !explicit_cross;
                 let already_stretched = node_stretched_to[i]
-                    .is_some_and(|s| (s - lc).abs() < 1e-3)
-                    || (item_cross[i] - lc).abs() < 1e-3;
-                let node = if eff_align == AlignItems::Stretch && !explicit_cross && !already_stretched {
-                    let stretch_limits = if is_row {
+                    .is_some_and(|s| (s - snap_lc).abs() < 1e-3)
+                    || (item_cross[i] - snap_lc).abs() < 1e-3;
+                let node = if (needs_stretch && !already_stretched) || use_snapped_main {
+                    let target_cross = if needs_stretch { snap_lc } else { item_cross[i] };
+                    let commit_limits = if is_row {
+                        if needs_stretch {
+                            layout::Limits::new(
+                                Size::new(commit_main, target_cross),
+                                Size::new(commit_main, target_cross),
+                            )
+                        } else {
+                            layout::Limits::new(
+                                Size::new(commit_main, 0.0),
+                                Size::new(commit_main, lc.max(item_cross[i])),
+                            )
+                        }
+                    } else if needs_stretch {
                         layout::Limits::new(
-                            Size::new(final_main[i], lc),
-                            Size::new(final_main[i], lc),
+                            Size::new(target_cross, commit_main),
+                            Size::new(target_cross, commit_main),
                         )
                     } else {
                         layout::Limits::new(
-                            Size::new(lc, final_main[i]),
-                            Size::new(lc, final_main[i]),
+                            Size::new(0.0, commit_main),
+                            Size::new(lc.max(item_cross[i]), commit_main),
                         )
                     };
                     let _sel_guard = need_sel.then(|| {
@@ -1089,7 +1141,7 @@ where
                     self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
                         renderer,
-                        &stretch_limits,
+                        &commit_limits,
                     )
                 } else {
                     nodes[i].take().unwrap()
@@ -1128,7 +1180,7 @@ where
                     match eff_align {
                         AlignItems::Start | AlignItems::Stretch => {
                             if cross_rev {
-                                (lc - actual_cross).max(0.0)
+                                (snap_lc - actual_cross).max(0.0).round()
                             } else {
                                 0.0
                             }
@@ -1137,16 +1189,15 @@ where
                             if cross_rev {
                                 0.0
                             } else {
-                                (lc - actual_cross).max(0.0)
+                                (snap_lc - actual_cross).max(0.0).round()
                             }
                         }
                         AlignItems::Center => {
-                            let off = ((lc - actual_cross) * 0.5).max(0.0);
-                            if is_row { off.round() } else { off }
+                            ((snap_lc - actual_cross) * 0.5).max(0.0).round()
                         }
                         AlignItems::Baseline => {
                             if is_row {
-                                (line_max_baseline - item_baseline[i]).max(0.0)
+                                (line_max_baseline - item_baseline[i]).round().max(0.0)
                             } else {
                                 0.0
                             }
@@ -1154,23 +1205,21 @@ where
                     }
                 };
 
-                let raw_main_coord = if main_reverse {
-                    container_main - cur_main - final_main[i]
+                let main_coord = if use_snapped_main
+                    || matches!(
+                        eff_justify,
+                        JustifyContent::Center
+                            | JustifyContent::End
+                            | JustifyContent::Around
+                            | JustifyContent::Evenly
+                            | JustifyContent::Between
+                    )
+                {
+                    snap_start
                 } else {
-                    cur_main
-                };
-                let main_coord = if matches!(
-                    eff_justify,
-                    JustifyContent::Center
-                        | JustifyContent::End
-                        | JustifyContent::Around
-                        | JustifyContent::Evenly
-                ) {
                     raw_main_coord.round()
-                } else {
-                    raw_main_coord
                 };
-                let cross_coord = lpos + cross_off;
+                let cross_coord = snap_lpos + cross_off;
 
                 let pt = if is_row {
                     Point::new(main_coord, cross_coord)
@@ -1178,7 +1227,7 @@ where
                     Point::new(cross_coord, main_coord)
                 };
                 if self.divider.is_some() {
-                    placed_spans.push((main_coord, main_coord + final_main[i]));
+                    placed_spans.push((main_coord, main_coord + commit_main));
                 }
                 placed[i] = Some(node.move_to(pt));
                 cur_main += final_main[i] + post_extra[i] + gap_main + between_main;

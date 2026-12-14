@@ -416,7 +416,8 @@ fn draw_text_config<Theme, Renderer>(
                 );
             }
         }
-        let raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
+        let mut raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
+        raw_anchor.y += raw.blink_y_offset;
         if draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
             return;
         }

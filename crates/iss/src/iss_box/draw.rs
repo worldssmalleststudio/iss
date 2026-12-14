@@ -1906,7 +1906,7 @@ where
                         radius: corners_to_radius(eff_radius),
                     },
                     shadow: quad_shadow,
-                    snap: false,
+                    snap: true,
                 },
                 bg_color
                     .map(Background::Color)
@@ -2030,49 +2030,72 @@ where
             draw_content(renderer, viewport);
         }
 
-        // 6. Border
-        if let Some((bw, bcol)) = uniform_solid_border {
-            if bw > 0.0 && bcol.a > 0.0 {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds,
-                        border: Border {
-                            color: bcol,
-                            width: bw,
-                            radius: corners_to_radius(eff_radius),
+        // 6. Border & 7. CSS outline (`outline-*` + `outline-offset-*`)
+        // When `has_custom_bg` or `has_inset_ring_or_shadow` emitted an `Image` or `Custom`
+        // primitive (e.g. `GRADIENT_WGSL`) in the outer layer, Iced sorts all `quads` BEFORE
+        // `images`/`primitives` inside a single layer, which would bury borders underneath the
+        // gradient. Push a dedicated layer above the background whenever a border or outline is
+        // painted over a custom background or inset effect.
+        let has_any_border = uniform_solid_border.is_some_and(|(bw, bcol)| bw > 0.0 && bcol.a > 0.0)
+            || (uniform_solid_border.is_none() && eff_border_widths.iter().any(|&w| w > 0.0));
+        let has_outline = cfg.outline.is_some();
+        let needs_border_layer = (has_custom_bg || has_inset_ring_or_shadow)
+            && (!skip_layer_for_backdrop || wgpu_needs_bg_layer)
+            && (has_any_border || has_outline);
+
+        let draw_border_and_outline = |renderer: &mut Renderer| {
+            if let Some((bw, bcol)) = uniform_solid_border {
+                if bw > 0.0 && bcol.a > 0.0 {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: Border {
+                                color: bcol,
+                                width: bw,
+                                radius: corners_to_radius(eff_radius),
+                            },
+                            shadow: Shadow::default(),
+                            snap: true,
                         },
-                        shadow: Shadow::default(),
-                        snap: false,
-                    },
-                    Background::Color(Color::TRANSPARENT),
+                        Background::Color(Color::TRANSPARENT),
+                    );
+                }
+            } else if has_any_border {
+                crate::borders::draw_borders(
+                    renderer,
+                    bounds,
+                    eff_border_widths,
+                    border_colors,
+                    eff_radius,
+                    cfg.border_style,
+                    viewport,
                 );
             }
-        } else {
-            crate::borders::draw_borders(
-                renderer,
-                bounds,
-                eff_border_widths,
-                border_colors,
-                eff_radius,
-                cfg.border_style,
-                viewport,
-            );
-        }
 
-        // 7. CSS outline (`outline-*` + `outline-offset-*`) drawn outside border box with zero layout shift
-        if let Some((ow, ostyle, bc, ooffset)) = cfg.outline {
-            let ocol = bc.unwrap_or(resolved_text_color);
-            let eff_ocol = forced_pal.map_or(ocol, |pal| pal.highlight);
-            crate::borders::draw_outline(
-                renderer,
-                bounds,
-                raw_radius,
-                ow,
-                ostyle,
-                scale_color_alpha(eff_ocol, fallback_opacity),
-                ooffset,
-                viewport,
-            );
+            if let Some((ow, ostyle, bc, ooffset)) = cfg.outline {
+                let ocol = bc.unwrap_or(resolved_text_color);
+                let eff_ocol = forced_pal.map_or(ocol, |pal| pal.highlight);
+                crate::borders::draw_outline(
+                    renderer,
+                    bounds,
+                    raw_radius,
+                    ow,
+                    ostyle,
+                    scale_color_alpha(eff_ocol, fallback_opacity),
+                    ooffset,
+                    viewport,
+                );
+            }
+        };
+
+        if needs_border_layer {
+            #[cfg(feature = "wgpu")]
+            let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
+            renderer.with_layer(*viewport, |renderer| {
+                draw_border_and_outline(renderer);
+            });
+        } else {
+            draw_border_and_outline(renderer);
         }
 
         // 8. Interactive `resize` corner grip ticks (`resize`, `resize-x`, `resize-y`).

@@ -169,7 +169,7 @@ impl IssItemMeta {
                     }
                     _ => 0.0,
                 };
-                bt + pt + content_offset + lh * 0.5 + sz * 0.35
+                bt + pt + content_offset + crate::typography::shaper::blink_estimated_baseline_y(sz, lh)
             });
             let [pt, pr, pb, pl] = style.resolved_padding();
             let [bt, br, bb, bl] = style.effective_border_widths();
