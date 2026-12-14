@@ -1,0 +1,106 @@
+---
+import Ico from '../Ico.astro';
+import type { BentoSnippet } from '../../../data/landing';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+
+// 29 precision radial ticks sweeping from -135 deg to +135 deg.
+const TICKS = Array.from({ length: 29 }, (_, i) => {
+  const frac = i / 28;
+  const deg = -135 + frac * 270;
+  const rad = ((deg - 90) * Math.PI) / 180;
+  const major = i % 7 === 0;
+  const rOut = 64;
+  const rIn = major ? 54 : 58;
+  return {
+    i,
+    major,
+    x1: (76 + Math.cos(rad) * rIn).toFixed(2),
+    y1: (76 + Math.sin(rad) * rIn).toFixed(2),
+    x2: (76 + Math.cos(rad) * rOut).toFixed(2),
+    y2: (76 + Math.sin(rad) * rOut).toFixed(2),
+  };
+});
+
+const channels = [
+  { id: 'spotify', name: 'Spotify', val: 76 },
+  { id: 'helium', name: 'Helium', val: 58 },
+  { id: 'discord', name: 'Discord', val: 42 },
+];
+---
+
+<article
+  class="bcard bcard-dial"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+>
+  <div class="bcard-head">
+    <span class="bcard-title">PipeWire mixer</span>
+    <span class="bcard-sub" data-dial-db>-6.4 dB · Drag dial</span>
+  </div>
+
+  <!-- Recessed micro-grid hardware instrument stage -->
+  <div class="dial-well">
+    <button type="button" class="dial-nudge" data-dial-nudge="-5" aria-label="Decrease volume by 5 percent">-</button>
+
+    <div
+      class="dial-stage"
+      data-dial
+      role="slider"
+      tabindex="0"
+      aria-label="Master output volume"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="68"
+      style="--dial-deg: 48.6deg"
+    >
+      <svg class="dial-ticks" viewBox="0 0 152 152" aria-hidden="true">
+        {
+          TICKS.map((t) => (
+            <line
+              x1={t.x1}
+              y1={t.y1}
+              x2={t.x2}
+              y2={t.y2}
+              class={`dial-tick${t.major ? ' is-major' : ''}${t.i <= 19 ? ' is-lit' : ''}`}
+              data-dial-tick={t.i}
+            />
+          ))
+        }
+      </svg>
+      <div class="dial-ring">
+        <div class="dial-cap">
+          <span class="dial-pip" aria-hidden="true"></span>
+          <strong class="dial-val" data-dial-val>68</strong>
+          <span class="dial-unit">VOL %</span>
+        </div>
+      </div>
+    </div>
+
+    <button type="button" class="dial-nudge" data-dial-nudge="5" aria-label="Increase volume by 5 percent">+</button>
+  </div>
+
+  <!-- Custom interactive per-app level pills (zero native range inputs) -->
+  <div class="ch-list">
+    {
+      channels.map((ch) => (
+        <div class="ch-row" data-ch-row>
+          <span class="ch-name">
+            <Ico name="volume" size={13} />
+            {ch.name}
+          </span>
+          <div class="ch-track" data-ch-track role="slider" tabindex="0" aria-label={`${ch.name} volume`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={ch.val}>
+            <span class="ch-fill" data-ch-fill style={`width: ${ch.val}%`}></span>
+            <span class="ch-thumb" data-ch-thumb style={`left: ${ch.val}%`}></span>
+          </div>
+          <span class="ch-num" data-ch-num>{ch.val}%</span>
+        </div>
+      ))
+    }
+  </div>
+</article>

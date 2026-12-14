@@ -29,20 +29,17 @@ export interface BentoSnippet {
   tw: string;
 }
 
-/** Real tw!() strings powering the 12 hero bento components (all checked by verify-landing-snippets). */
+/** Real tw!() strings powering the 9 hero bento components (all checked by verify-landing-snippets). */
 export const bentoSnippets: BentoSnippet[] = [
   { id: 'player', label: 'Glass media player', widget: 'container(player)', tw: 'w-full p-5 rounded-3xl bg-white/75 backdrop-blur-xl shadow-xl text-zinc-950' },
-  { id: 'quick', label: 'Linux quick settings', widget: 'container(quick_tiles)', tw: 'p-5 rounded-2xl bg-(--color-card)/80 backdrop-blur-xl border border-zinc-950/10 shadow-md' },
-  { id: 'switches', label: 'Preference switches', widget: 'column![switches]', tw: 'flex flex-col gap-3 p-5 rounded-2xl bg-(--color-card)/80 border border-zinc-950/10 shadow-sm' },
-  { id: 'buttons', label: 'Buttons & badges', widget: 'row![actions]', tw: 'flex flex-wrap items-center gap-2 p-5 rounded-2xl bg-(--color-card)/80 border border-zinc-950/10' },
-  { id: 'inbox', label: 'Junco mail inbox', widget: 'column![threads]', tw: 'flex flex-col gap-2 p-5 rounded-2xl bg-(--color-card)/85 backdrop-blur-xl border border-zinc-950/10 shadow-md' },
+  { id: 'dial', label: 'PipeWire rotary dial', widget: 'container(mixer)', tw: 'p-5 rounded-2xl bg-(--color-card)/85 backdrop-blur-xl border border-zinc-950/10 shadow-md' },
+  { id: 'swipe', label: 'Swipe to publish', widget: 'container(capsule)', tw: 'p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
+  { id: 'stack', label: '3D glass card stack', widget: 'column![notifs]', tw: 'p-4 rounded-3xl bg-white/75 backdrop-blur-xl border border-white/70 shadow-xl' },
   { id: 'palette', label: 'Command palette', widget: 'container(palette)', tw: 'p-4 rounded-2xl bg-(--color-card)/90 backdrop-blur-xl border border-zinc-950/10 shadow-lg' },
-  { id: 'workspace', label: 'Create crate form', widget: 'column![form]', tw: 'flex flex-col gap-4 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
-  { id: 'checklist', label: 'Release checklist', widget: 'column![tasks]', tw: 'flex flex-col gap-3 p-5 rounded-2xl bg-(--color-card)/80 border border-zinc-950/10 shadow-sm' },
-  { id: 'metrics', label: 'Frame budget telemetry', widget: 'container(metrics)', tw: 'p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
-  { id: 'calendar', label: 'Schedule calendar', widget: 'container(calendar)', tw: 'p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
-  { id: 'members', label: 'Workspace members', widget: 'column![members]', tw: 'flex flex-col gap-3 p-5 rounded-2xl bg-(--color-card)/80 border border-zinc-950/10 shadow-sm' },
-  { id: 'surface', label: 'Toast & surface tuner', widget: 'container(tuner)', tw: 'p-5 rounded-2xl bg-(--color-card)/80 backdrop-blur-xl border border-zinc-950/10 shadow-md' },
+  { id: 'kinetic', label: 'Paper-plane send & checklist', widget: 'column![composer]', tw: 'flex flex-col gap-4 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
+  { id: 'zoom', label: 'Zoom-card theme switcher', widget: 'row![previews]', tw: 'flex gap-3 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
+  { id: 'depth', label: '3D specular glass pass', widget: 'container(pass)', tw: 'p-5 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/70 shadow-2xl' },
+  { id: 'download', label: 'Download ring & curve', widget: 'container(bundle)', tw: 'flex flex-col gap-4 p-5 rounded-2xl bg-(--color-card)/85 border border-zinc-950/10 shadow-md' },
 ];
 
 const toggleable = new Set(heroToggles.map((t) => t.tw));

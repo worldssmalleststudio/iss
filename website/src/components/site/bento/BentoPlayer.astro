@@ -1,0 +1,95 @@
+---
+import Ico from '../Ico.astro';
+import { heroTokens, heroClasses, type BentoSnippet } from '../../../data/landing';
+import { twCss } from '../../../lib/tw-preview';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+const css = twCss('[data-tw-id="hero-card"]', heroClasses());
+---
+
+<div
+  class="bcard bcard-stage"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+>
+  <div class="bstage-well">
+    <div class="show-atmo" aria-hidden="true">
+      <span class="atmo-glow atmo-sky"></span>
+      <span class="atmo-glow atmo-sun"></span>
+      <span class="atmo-glow atmo-horizon"></span>
+    </div>
+
+    <article class="np" data-tw-id="hero-card" data-player-card aria-label="Now playing card, styled by the class toggles below">
+      <div class="np-top">
+        <span class="np-art" aria-hidden="true">
+          <svg viewBox="0 0 64 64">
+            <defs>
+              <linearGradient id="npSky" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#86C6F4" />
+                <stop offset="55%" stop-color="#CBE4FA" />
+                <stop offset="100%" stop-color="#F7DFC2" />
+              </linearGradient>
+              <radialGradient id="npOrb" cx="38%" cy="35%" r="52%">
+                <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.95" />
+                <stop offset="100%" stop-color="#F5CA7D" stop-opacity="0.25" />
+              </radialGradient>
+            </defs>
+            <rect width="64" height="64" fill="url(#npSky)" />
+            <circle cx="24" cy="24" r="18" fill="url(#npOrb)" />
+            <path d="M0 46 Q20 34 38 42 T64 38 L64 64 L0 64 Z" fill="#1E4D78" fill-opacity="0.22" />
+            <path d="M0 53 Q24 44 46 50 T64 47 L64 64 L0 64 Z" fill="#142B47" fill-opacity="0.34" />
+          </svg>
+        </span>
+        <span class="np-meta">
+          <strong>Soft Static</strong>
+          <span>Kibby and the Iced Loops</span>
+        </span>
+        <span class="np-eq is-playing" data-player-eq aria-hidden="true">
+          <i></i><i></i><i></i>
+        </span>
+        <button type="button" class="np-like" data-like-btn aria-pressed="true" aria-label="Favorite track">
+          <Ico name="star" size={15} />
+        </button>
+      </div>
+
+      <button type="button" class="np-bar-btn" data-player-seek aria-label="Seek track position">
+        <span class="np-bar"><span data-player-fill style="width: 62%"></span></span>
+      </button>
+      <div class="np-times" aria-hidden="true">
+        <span data-player-cur>1:48</span>
+        <span>2:54</span>
+      </div>
+
+      <div class="np-ctrl">
+        <button type="button" class="np-btn" data-player-step="-15" aria-label="Back 15 seconds"><Ico name="prev" size={16} /></button>
+        <button type="button" class="np-btn np-play" data-play-btn aria-pressed="true" aria-label="Pause track">
+          <Ico name="pause" size={18} class="ico-pause" />
+          <Ico name="play" size={18} class="ico-play" />
+        </button>
+        <button type="button" class="np-btn" data-player-step="15" aria-label="Forward 15 seconds"><Ico name="next" size={16} /></button>
+      </div>
+    </article>
+    <style data-tw-style="hero" set:html={css}></style>
+  </div>
+
+  <div class="tokbar" role="group" aria-label="Toggle classes on the media player card">
+    <span class="tok-mac" aria-hidden="true">tw!("</span>
+    {
+      heroTokens.map((t) =>
+        t.toggle ? (
+          <button type="button" class="tok" data-tone={t.tone} data-tok={t.tw} aria-pressed="true">
+            {t.tw}
+          </button>
+        ) : (
+          <span class="tok-fixed">{t.tw}</span>
+        ),
+      )
+    }
+    <span class="tok-mac" aria-hidden="true">")</span>
+  </div>
+</div>

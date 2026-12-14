@@ -1,0 +1,74 @@
+---
+import Ico from '../Ico.astro';
+import type { BentoSnippet } from '../../../data/landing';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+---
+
+<article
+  class="bcard bcard-kinetic"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+>
+  <!-- Top half: Quick release note + animated Paper-Plane Send button -->
+  <div class="send-box" data-send-box>
+    <div class="send-meta">
+      <span class="send-to">To <strong>Jagrit</strong></span>
+      <span class="send-tag">Junco draft</span>
+    </div>
+    <p class="send-copy">All 184 Tailwind v4 utilities pass dual-backend checks. Ready to tag 0.3?</p>
+    <div class="send-foot">
+      <span class="send-sub" data-send-sub>Instant native delivery</span>
+      <button type="button" class="plane-btn" data-plane-btn aria-live="polite">
+        <span class="plane-ico" aria-hidden="true">
+          <Ico name="send" size={14} class="ico-plane" />
+          <Ico name="check" size={14} class="ico-sent" />
+        </span>
+        <span class="plane-lbl" data-plane-lbl>Send note</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Bottom half: Tactile Checklist with SVG stroke-draw checkmarks & circular progress ring -->
+  <div class="chk-card" data-check-root>
+    <div class="chk-head">
+      <div>
+        <span class="bcard-title">Launch checklist</span>
+        <span class="chk-sub" data-check-count>2 of 3 complete</span>
+      </div>
+      <div class="chk-ring" aria-hidden="true">
+        <svg viewBox="0 0 36 36">
+          <circle cx="18" cy="18" r="14" class="ring-bg" />
+          <circle cx="18" cy="18" r="14" class="ring-fg" data-check-ring style="stroke-dashoffset: 29.32" />
+        </svg>
+        <span class="chk-ring-num" data-check-pct>67%</span>
+      </div>
+    </div>
+
+    <div class="chk-list" data-check-list>
+      <button type="button" class="chk-item" role="checkbox" aria-checked="true">
+        <span class="chk-box" aria-hidden="true">
+          <svg viewBox="0 0 14 14"><path d="M2.5 7.3 5.5 10.3 11.5 3.8" /></svg>
+        </span>
+        <span class="chk-txt">Verify wgpu and tiny-skia parity</span>
+      </button>
+      <button type="button" class="chk-item" role="checkbox" aria-checked="true">
+        <span class="chk-box" aria-hidden="true">
+          <svg viewBox="0 0 14 14"><path d="M2.5 7.3 5.5 10.3 11.5 3.8" /></svg>
+        </span>
+        <span class="chk-txt">Keep zero unsafe Rust blocks</span>
+      </button>
+      <button type="button" class="chk-item" role="checkbox" aria-checked="false">
+        <span class="chk-box" aria-hidden="true">
+          <svg viewBox="0 0 14 14"><path d="M2.5 7.3 5.5 10.3 11.5 3.8" /></svg>
+        </span>
+        <span class="chk-txt">Ship iss 0.3 release notes</span>
+      </button>
+    </div>
+  </div>
+</article>

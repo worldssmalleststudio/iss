@@ -1,27 +1,18 @@
 ---
 import Wordmark from './Wordmark.astro';
 import Ico from './Ico.astro';
-import { heroTokens, heroClasses, looks, bentoSnippets } from '../../data/landing';
-import { twCss } from '../../lib/tw-preview';
+import BentoPlayer from './bento/BentoPlayer.astro';
+import BentoDialMixer from './bento/BentoDialMixer.astro';
+import BentoSwipeDeploy from './bento/BentoSwipeDeploy.astro';
+import BentoCardStack from './bento/BentoCardStack.astro';
+import BentoCommandPalette from './bento/BentoCommandPalette.astro';
+import BentoPaperSend from './bento/BentoPaperSend.astro';
+import BentoThemeZoom from './bento/BentoThemeZoom.astro';
+import BentoDepthGlass from './bento/BentoDepthGlass.astro';
+import BentoDownloadRing from './bento/BentoDownloadRing.astro';
+import { looks, bentoSnippets } from '../../data/landing';
 
-const classes = heroClasses();
-const css = twCss('[data-tw-id="hero-card"]', classes);
 const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
-const cardMeta = (id: string) => ({
-  'data-bento-card': id,
-  'data-bento-label': byId[id].label,
-  'data-bento-widget': byId[id].widget,
-  'data-bento-tw': byId[id].tw,
-});
-
-const calDays = [
-  { d: 30, mute: true }, { d: 1 }, { d: 2 }, { d: 3 }, { d: 4 }, { d: 5 }, { d: 6 },
-  { d: 7 }, { d: 8 }, { d: 9 }, { d: 10 }, { d: 11 }, { d: 12 }, { d: 13 },
-  { d: 14, active: true }, { d: 15 }, { d: 16 }, { d: 17 }, { d: 18 }, { d: 19 }, { d: 20 },
-  { d: 21 }, { d: 22 }, { d: 23 }, { d: 24 }, { d: 25 }, { d: 26 }, { d: 27 },
-];
-
-const bars = [36, 48, 42, 66, 54, 72, 60, 86, 68, 78, 62, 92];
 ---
 
 <section class="hero" id="top" aria-labelledby="hero-title">
@@ -55,7 +46,7 @@ const bars = [36, 48, 42, 66, 54, 72, 60, 86, 68, 78, 62, 92];
     </div>
   </div>
 
-  <!-- Full-width shadcn-inspired interactive component masonry showcasing 12 living UI pieces. -->
+  <!-- Full-width interactive specimen bento: 9 bespoke tactile UI components -->
   <div class="bento-wrap">
     <div class="bento-shell" data-bento>
       <div class="bento-bar">
@@ -87,379 +78,27 @@ const bars = [36, 48, 42, 66, 54, 72, 60, 86, 68, 78, 62, 92];
       </div>
 
       <div class="bento-grid">
-        <!-- ==================== COLUMN 1 ==================== -->
         <div class="bento-col">
-          <!-- 1. Featured live tw!() toggleable glass player -->
-          <div class="bcard bcard-stage" {...cardMeta('player')}>
-            <div class="bstage-well">
-              <div class="show-atmo" aria-hidden="true">
-                <span class="atmo-glow atmo-sky"></span>
-                <span class="atmo-glow atmo-sun"></span>
-                <span class="atmo-glow atmo-horizon"></span>
-              </div>
-              <article class="np" data-tw-id="hero-card" aria-label="Now playing card, styled by the class toggles below">
-                <div class="np-top">
-                  <span class="np-art" aria-hidden="true">
-                    <svg viewBox="0 0 64 64">
-                      <defs>
-                        <linearGradient id="npSky" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0%" stop-color="#86C6F4" />
-                          <stop offset="55%" stop-color="#CBE4FA" />
-                          <stop offset="100%" stop-color="#F7DFC2" />
-                        </linearGradient>
-                        <radialGradient id="npOrb" cx="38%" cy="35%" r="52%">
-                          <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.95" />
-                          <stop offset="100%" stop-color="#F5CA7D" stop-opacity="0.25" />
-                        </radialGradient>
-                      </defs>
-                      <rect width="64" height="64" fill="url(#npSky)" />
-                      <circle cx="24" cy="24" r="18" fill="url(#npOrb)" />
-                      <path d="M0 46 Q20 34 38 42 T64 38 L64 64 L0 64 Z" fill="#1E4D78" fill-opacity="0.22" />
-                      <path d="M0 53 Q24 44 46 50 T64 47 L64 64 L0 64 Z" fill="#142B47" fill-opacity="0.34" />
-                    </svg>
-                  </span>
-                  <span class="np-meta">
-                    <strong>Soft Static</strong>
-                    <span>Kibby and the Iced Loops</span>
-                  </span>
-                  <button type="button" class="np-like" data-like-btn aria-pressed="true" aria-label="Favorite track">
-                    <Ico name="star" size={16} />
-                  </button>
-                </div>
-                <div class="np-bar" aria-hidden="true"><span></span></div>
-                <div class="np-times" aria-hidden="true"><span>1:48</span><span>2:54</span></div>
-                <div class="np-ctrl">
-                  <button type="button" class="np-btn" aria-label="Previous track"><Ico name="prev" size={16} /></button>
-                  <button type="button" class="np-btn np-play" data-play-btn aria-pressed="true" aria-label="Pause track">
-                    <Ico name="pause" size={18} class="ico-pause" />
-                    <Ico name="play" size={18} class="ico-play" />
-                  </button>
-                  <button type="button" class="np-btn" aria-label="Next track"><Ico name="next" size={16} /></button>
-                </div>
-              </article>
-              <style data-tw-style="hero" set:html={css}></style>
-            </div>
-            <div class="tokbar tokbar-compact" role="group" aria-label="Toggle classes on the media player card">
-              <span class="tok-mac" aria-hidden="true">tw!("</span>
-              {
-                heroTokens.map((t) =>
-                  t.toggle ? (
-                    <button type="button" class="tok" data-tone={t.tone} data-tok={t.tw} aria-pressed="true">
-                      {t.tw}
-                    </button>
-                  ) : (
-                    <span class="tok-fixed">{t.tw}</span>
-                  ),
-                )
-              }
-              <span class="tok-mac" aria-hidden="true">")</span>
-            </div>
-          </div>
-
-          <!-- 2. Linux Quick Settings & Audio Mixer -->
-          <article class="bcard" {...cardMeta('quick')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Quick settings</span>
-              <span class="bcard-sub">Hyprland · PipeWire</span>
-            </div>
-            <div class="qs-grid">
-              <button type="button" class="qs-tile" data-toggle-tile aria-pressed="true">
-                <Ico name="wifi" size={17} />
-                <span class="qs-txt"><strong>Wi-Fi</strong><span>Arch-5G</span></span>
-              </button>
-              <button type="button" class="qs-tile" data-toggle-tile aria-pressed="true">
-                <Ico name="bluetooth" size={17} />
-                <span class="qs-txt"><strong>Bluetooth</strong><span>WH-1000XM5</span></span>
-              </button>
-              <button type="button" class="qs-tile" data-toggle-tile aria-pressed="false">
-                <Ico name="focus" size={17} />
-                <span class="qs-txt"><strong>Do not disturb</strong><span>Off</span></span>
-              </button>
-              <button type="button" class="qs-tile" data-toggle-tile aria-pressed="false">
-                <Ico name="sun" size={17} />
-                <span class="qs-txt"><strong>Night tint</strong><span>4500K</span></span>
-              </button>
-            </div>
-            <div class="qs-vol">
-              <Ico name="volume" size={16} />
-              <input type="range" min="0" max="100" value="68" class="b-range" data-vol-range aria-label="Output volume" />
-              <span class="qs-vol-val" data-vol-val>68%</span>
-            </div>
-          </article>
-
-          <!-- 3. Compiler & Surface Switches -->
-          <article class="bcard" {...cardMeta('switches')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Renderer options</span>
-              <span class="bcard-sub">Zero runtime parser</span>
-            </div>
-            <div class="sw-list">
-              <button type="button" class="sw-row" role="switch" aria-checked="true" data-switch>
-                <span class="sw-copy"><strong>Compile-time typo hints</strong><span>Fail cargo check with closest class</span></span>
-                <span class="sw-track" aria-hidden="true"><span class="sw-thumb"></span></span>
-              </button>
-              <button type="button" class="sw-row" role="switch" aria-checked="true" data-switch>
-                <span class="sw-copy"><strong>Backdrop blur fallback</strong><span>Match wgpu and tiny-skia passes</span></span>
-                <span class="sw-track" aria-hidden="true"><span class="sw-thumb"></span></span>
-              </button>
-              <button type="button" class="sw-row" role="switch" aria-checked="false" data-switch>
-                <span class="sw-copy"><strong>Reduce motion</strong><span>Snap transitions immediately</span></span>
-                <span class="sw-track" aria-hidden="true"><span class="sw-thumb"></span></span>
-              </button>
-            </div>
-          </article>
-
-          <!-- 4. Buttons & Badges Matrix -->
-          <article class="bcard" {...cardMeta('buttons')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Controls and badges</span>
-              <span class="bcard-sub">State variants</span>
-            </div>
-            <div class="btn-row">
-              <button type="button" class="mb mb-primary">Deploy</button>
-              <button type="button" class="mb mb-soft">Preview</button>
-              <button type="button" class="mb mb-outline">Compare</button>
-              <button type="button" class="mb mb-ghost">Cancel</button>
-              <button type="button" class="mb mb-danger">Delete</button>
-            </div>
-            <div class="tag-row">
-              <span class="mtag mtag-accent">v0.2.0</span>
-              <span class="mtag">Iced 0.14</span>
-              <span class="mtag mtag-warm">0 unsafe</span>
-              <span class="mtag">MIT</span>
-            </div>
-          </article>
+          <BentoPlayer meta={byId.player} />
+          <BentoDialMixer meta={byId.dial} />
+          <BentoSwipeDeploy meta={byId.swipe} />
         </div>
 
-        <!-- ==================== COLUMN 2 ==================== -->
         <div class="bento-col">
-          <!-- 5. Junco Desktop Mail Preview -->
-          <article class="bcard" {...cardMeta('inbox')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Junco inbox</span>
-              <span class="mtag mtag-accent">3 unread</span>
-            </div>
-            <div class="mail-list" role="listbox" aria-label="Sample inbox threads">
-              <button type="button" class="mail-row is-selected" data-mail-row aria-selected="true">
-                <span class="mail-dot" aria-hidden="true"></span>
-                <span class="mail-body">
-                  <span class="mail-top"><strong>Kibby</strong><time>10:12</time></span>
-                  <span class="mail-subj">Phase 1 parity sheet and diff review</span>
-                  <span class="mail-snip">All four Chromium fixtures are attached on the branch.</span>
-                </span>
-              </button>
-              <button type="button" class="mail-row" data-mail-row aria-selected="false">
-                <span class="mail-dot" aria-hidden="true"></span>
-                <span class="mail-body">
-                  <span class="mail-top"><strong>Iced 0.14</strong><time>09:40</time></span>
-                  <span class="mail-subj">Renderer pipeline and shader passes</span>
-                  <span class="mail-snip">Custom primitives now batch cleanly across viewports.</span>
-                </span>
-              </button>
-              <button type="button" class="mail-row" data-mail-row aria-selected="false">
-                <span class="mail-dot is-read" aria-hidden="true"></span>
-                <span class="mail-body">
-                  <span class="mail-top"><strong>WSS Vault</strong><time>Yesterday</time></span>
-                  <span class="mail-subj">Single-binary Linux build verified</span>
-                  <span class="mail-snip">Portable release runs with zero WebView runtime.</span>
-                </span>
-              </button>
-            </div>
-          </article>
-
-          <!-- 6. Live Working Command Palette -->
-          <article class="bcard bcard-cmd" {...cardMeta('palette')}>
-            <div class="pal-input-wrap">
-              <Ico name="search" size={15} />
-              <input
-                type="text"
-                class="pal-input"
-                placeholder="Search commands..."
-                aria-label="Filter showcase commands"
-                data-pal-input
-              />
-              <kbd class="kbd-cap">Ctrl K</kbd>
-            </div>
-            <div class="pal-list" data-pal-list>
-              <button type="button" class="pal-item is-active" data-pal-action="toggle-theme" data-pal-text="switch theme dark light roki midnight daylight">
-                <Ico name="theme" size={15} />
-                <span>Toggle Daylight / Roki Midnight</span>
-                <kbd class="kbd-cap">T</kbd>
-              </button>
-              <button type="button" class="pal-item" data-pal-action="copy-install" data-pal-text="copy cargo add iced iss install">
-                <Ico name="terminal" size={15} />
-                <span>Copy cargo add iced iss</span>
-                <kbd class="kbd-cap">C</kbd>
-              </button>
-              <button type="button" class="pal-item" data-pal-action="toggle-plain" data-pal-text="toggle plain sticker logo wordmark">
-                <Ico name="sparkle" size={15} />
-                <span>Swap sticker / plain wordmark</span>
-                <kbd class="kbd-cap">P</kbd>
-              </button>
-              <a class="pal-item" href="/utilities/" data-pal-text="open browse 184 utility docs reference">
-                <Ico name="book" size={15} />
-                <span>Browse 184 utility pages</span>
-                <kbd class="kbd-cap">D</kbd>
-              </a>
-            </div>
-          </article>
-
-          <!-- 7. Create Native Crate Form -->
-          <article class="bcard" {...cardMeta('workspace')}>
-            <div class="bcard-head">
-              <span class="bcard-title">New native crate</span>
-              <span class="bcard-sub">Rust 2024</span>
-            </div>
-            <label class="bfield">
-              <span>Crate name</span>
-              <input type="text" class="binput" value="wss-vault" aria-label="Crate name" />
-            </label>
-            <div class="bfield">
-              <span>Backend target</span>
-              <div class="seg" role="radiogroup" aria-label="Renderer backend" data-seg-group>
-                <button type="button" class="seg-btn" role="radio" aria-checked="true">wgpu + skia</button>
-                <button type="button" class="seg-btn" role="radio" aria-checked="false">wgpu</button>
-                <button type="button" class="seg-btn" role="radio" aria-checked="false">tiny-skia</button>
-              </div>
-            </div>
-            <div class="bfield-foot">
-              <button type="button" class="mb mb-outline">Reset</button>
-              <button type="button" class="mb mb-primary">Create project</button>
-            </div>
-          </article>
-
-          <!-- 8. Interactive Release Checklist -->
-          <article class="bcard" {...cardMeta('checklist')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Release gate</span>
-              <span class="bcard-sub" data-check-count>3 / 4 ready</span>
-            </div>
-            <div class="prog-track" aria-hidden="true"><span class="prog-fill" data-check-bar style="width: 75%"></span></div>
-            <div class="chk-list" data-check-list>
-              <button type="button" class="chk-item" role="checkbox" aria-checked="true">
-                <span class="chk-box" aria-hidden="true"><Ico name="check" size={12} /></span>
-                <span>Parse all 184 Tailwind v4 pages</span>
-              </button>
-              <button type="button" class="chk-item" role="checkbox" aria-checked="true">
-                <span class="chk-box" aria-hidden="true"><Ico name="check" size={12} /></span>
-                <span>Verify wgpu and tiny-skia parity</span>
-              </button>
-              <button type="button" class="chk-item" role="checkbox" aria-checked="true">
-                <span class="chk-box" aria-hidden="true"><Ico name="check" size={12} /></span>
-                <span>Keep zero unsafe Rust blocks</span>
-              </button>
-              <button type="button" class="chk-item" role="checkbox" aria-checked="false">
-                <span class="chk-box" aria-hidden="true"><Ico name="check" size={12} /></span>
-                <span>Publish iss 0.3.0 to crates.io</span>
-              </button>
-            </div>
-          </article>
+          <BentoCardStack meta={byId.stack} />
+          <BentoCommandPalette meta={byId.palette} />
+          <BentoPaperSend meta={byId.kinetic} />
         </div>
 
-        <!-- ==================== COLUMN 3 ==================== -->
         <div class="bento-col">
-          <!-- 9. Frame Budget & Coverage Metrics -->
-          <article class="bcard" {...cardMeta('metrics')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Frame telemetry</span>
-              <span class="bcard-sub">120 Hz budget</span>
-            </div>
-            <div class="kpi-row">
-              <div class="kpi">
-                <strong>0.42 ms</strong>
-                <span>Style resolve</span>
-              </div>
-              <div class="kpi">
-                <strong>98.92%</strong>
-                <span>Chromium match</span>
-              </div>
-            </div>
-            <div class="spark" aria-hidden="true">
-              {bars.map((h, i) => <span class={`spark-bar${i === 11 ? ' is-hi' : ''}`} style={`height:${h}%`} />)}
-            </div>
-          </article>
-
-          <!-- 10. Compact Calendar / Schedule -->
-          <article class="bcard" {...cardMeta('calendar')}>
-            <div class="bcard-head">
-              <span class="bcard-title">December 2026</span>
-              <span class="bcard-sub">Schedule</span>
-            </div>
-            <div class="cal-dow" aria-hidden="true">
-              <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
-            </div>
-            <div class="cal-grid" data-cal-grid>
-              {
-                calDays.map((c) => (
-                  <button
-                    type="button"
-                    class={`cal-day${c.mute ? ' is-mute' : ''}${c.active ? ' is-active' : ''}`}
-                    aria-pressed={c.active ? 'true' : 'false'}
-                  >
-                    {c.d}
-                  </button>
-                ))
-              }
-            </div>
-            <div class="cal-event">
-              <span class="cal-time">14:30</span>
-              <span class="cal-name">ISS v0.4 PaintPlan architecture sync</span>
-            </div>
-          </article>
-
-          <!-- 11. Workspace Members & Role Toggles -->
-          <article class="bcard" {...cardMeta('members')}>
-            <div class="bcard-head">
-              <span class="bcard-title">Maintainers</span>
-              <span class="bcard-sub">Click role to cycle</span>
-            </div>
-            <div class="mem-list">
-              <div class="mem-row">
-                <span class="mem-av">JG</span>
-                <span class="mem-info"><strong>Jagrit Gumber</strong><span>@JagritGumber</span></span>
-                <button type="button" class="role-btn" data-role-btn>Owner</button>
-              </div>
-              <div class="mem-row">
-                <span class="mem-av mem-av-accent">KB</span>
-                <span class="mem-info"><strong>Kibby</strong><span>Desktop &amp; UI craft</span></span>
-                <button type="button" class="role-btn" data-role-btn>Maintainer</button>
-              </div>
-              <div class="mem-row">
-                <span class="mem-av">WS</span>
-                <span class="mem-info"><strong>WSS Release</strong><span>Parity harness</span></span>
-                <button type="button" class="role-btn" data-role-btn>Reviewer</button>
-              </div>
-            </div>
-          </article>
-
-          <!-- 12. Glass Toast + Live Backdrop Blur Tuner -->
-          <article class="bcard" {...cardMeta('surface')}>
-            <div class="toast-mini">
-              <span class="toast-ico" aria-hidden="true"><Ico name="lock" size={14} /></span>
-              <span class="toast-txt"><strong>Vault unlocked</strong><span>Zero-knowledge sync idle</span></span>
-              <span class="mtag">Local</span>
-            </div>
-            <div class="tuner-wrap">
-              <div class="tuner-head">
-                <span>Backdrop blur</span>
-                <span class="tuner-val" data-blur-val>20px</span>
-              </div>
-              <input type="range" min="0" max="32" value="20" class="b-range" data-blur-range aria-label="Backdrop blur radius" />
-              <div class="tuner-preview">
-                <span class="tuner-orb tuner-orb-a" aria-hidden="true"></span>
-                <span class="tuner-orb tuner-orb-b" aria-hidden="true"></span>
-                <div class="tuner-glass" data-blur-glass>
-                  <strong>Frosted surface</strong>
-                  <span>backdrop-blur-xl</span>
-                </div>
-              </div>
-            </div>
-          </article>
+          <BentoThemeZoom meta={byId.zoom} />
+          <BentoDepthGlass meta={byId.depth} />
+          <BentoDownloadRing meta={byId.download} />
         </div>
       </div>
     </div>
     <p class="show-note">
-      Hover any component to inspect its <code class="ic">tw!</code> string, toggle classes on the glass player, or switch looks across all 12 cards at once.
+      Every card is interactive: drag the rotary dial, swipe to publish, shuffle the frosted deck, tilt the 3D glass pass, or click a mini look to switch all nine components at once.
     </p>
   </div>
 </section>

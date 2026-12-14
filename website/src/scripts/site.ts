@@ -289,13 +289,13 @@ function initTokens() {
   );
 }
 
-/* ---------------- Moment 1b: 12-component hero bento interactions ---------------- */
+/* ---------------- Moment 1b: 9-component bespoke tactile bento interactions ---------------- */
 
 function initBento() {
   const rootEl = $('[data-bento]');
   if (!rootEl) return;
 
-  // Live tw!() inspector readout when hovering or focusing any bento card.
+  // Live tw!() inspector readout when hovering or focusing any bento specimen.
   const labelEl = $('[data-bento-label]', rootEl);
   const codeEl = $('[data-bento-code]', rootEl);
   if (labelEl && codeEl) {
@@ -309,93 +309,352 @@ function initBento() {
     });
   }
 
-  // Player favorite + play/pause buttons.
-  const likeBtn = $<HTMLButtonElement>('[data-like-btn]', rootEl);
-  likeBtn?.addEventListener('click', () => {
-    const on = likeBtn.getAttribute('aria-pressed') !== 'true';
-    likeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  const playBtn = $<HTMLButtonElement>('[data-play-btn]', rootEl);
-  playBtn?.addEventListener('click', () => {
-    const on = playBtn.getAttribute('aria-pressed') !== 'true';
-    playBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    playBtn.setAttribute('aria-label', on ? 'Pause track' : 'Play track');
-  });
+  // 1. Frosted Glass Player: favorite, play/pause + EQ animation, seekable scrubber.
+  const playerCard = $('[data-player-card]', rootEl);
+  if (playerCard) {
+    const likeBtn = $<HTMLButtonElement>('[data-like-btn]', playerCard);
+    likeBtn?.addEventListener('click', () => {
+      const on = likeBtn.getAttribute('aria-pressed') !== 'true';
+      likeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const playBtn = $<HTMLButtonElement>('[data-play-btn]', playerCard);
+    const eq = $('[data-player-eq]', playerCard);
+    playBtn?.addEventListener('click', () => {
+      const on = playBtn.getAttribute('aria-pressed') !== 'true';
+      playBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      playBtn.setAttribute('aria-label', on ? 'Pause track' : 'Play track');
+      eq?.classList.toggle('is-playing', on);
+    });
+    const seekBtn = $<HTMLButtonElement>('[data-player-seek]', playerCard);
+    const fill = $<HTMLElement>('[data-player-fill]', playerCard);
+    const curTxt = $('[data-player-cur]', playerCard);
+    const totalSec = 174; // 2:54
+    let curSec = 108; // 1:48
+    const setSec = (sec: number) => {
+      curSec = Math.max(0, Math.min(totalSec, Math.round(sec)));
+      const m = Math.floor(curSec / 60);
+      const s = String(curSec % 60).padStart(2, '0');
+      if (fill) fill.style.width = `${(curSec / totalSec) * 100}%`;
+      if (curTxt) curTxt.textContent = `${m}:${s}`;
+    };
+    seekBtn?.addEventListener('click', (e) => {
+      const r = seekBtn.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      setSec(pct * totalSec);
+    });
+    $$<HTMLButtonElement>('[data-player-step]', playerCard).forEach((b) =>
+      b.addEventListener('click', () => setSec(curSec + Number(b.dataset.playerStep ?? 0))),
+    );
+  }
 
-  // Linux Quick Settings tiles + Volume range.
-  $$<HTMLButtonElement>('[data-toggle-tile]', rootEl).forEach((b) =>
-    b.addEventListener('click', () => {
-      const on = b.getAttribute('aria-pressed') !== 'true';
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    }),
-  );
-  const volRange = $<HTMLInputElement>('[data-vol-range]', rootEl);
-  const volVal = $('[data-vol-val]', rootEl);
-  if (volRange && volVal) {
-    volRange.addEventListener('input', () => {
-      volVal.textContent = `${volRange.value}%`;
+  // 2. PipeWire Precision Rotary Dial + Custom Per-App Track Bars.
+  const dialEl = $<HTMLElement>('[data-dial]', rootEl);
+  if (dialEl) {
+    const valEl = $('[data-dial-val]', rootEl);
+    const dbEl = $('[data-dial-db]', rootEl);
+    const ticks = $$<SVGLineElement>('[data-dial-tick]', dialEl);
+    let vol = 68;
+
+    const setVol = (v: number) => {
+      vol = Math.max(0, Math.min(100, Math.round(v)));
+      const deg = -135 + (vol / 100) * 270;
+      dialEl.style.setProperty('--dial-deg', `${deg.toFixed(1)}deg`);
+      dialEl.setAttribute('aria-valuenow', String(vol));
+      if (valEl) valEl.textContent = String(vol);
+      if (dbEl) {
+        const db = vol === 0 ? '-inf dB' : `${((vol / 100 - 1) * 20).toFixed(1)} dB`;
+        dbEl.textContent = `${db} · Drag dial`;
+      }
+      const litCount = Math.round((vol / 100) * (ticks.length - 1));
+      ticks.forEach((t, idx) => t.classList.toggle('is-lit', vol > 0 && idx <= litCount));
+    };
+    setVol(vol);
+
+    const fromPointer = (clientX: number, clientY: number) => {
+      const r = dialEl.getBoundingClientRect();
+      const dx = clientX - (r.left + r.width / 2);
+      const dy = clientY - (r.top + r.height / 2);
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+      if (deg > 180) deg -= 360;
+      const clamped = Math.max(-135, Math.min(135, deg));
+      setVol(((clamped + 135) / 270) * 100);
+    };
+
+    let dragId: number | null = null;
+    dialEl.addEventListener('pointerdown', (e) => {
+      dragId = e.pointerId;
+      dialEl.setPointerCapture(e.pointerId);
+      dialEl.classList.add('is-dragging');
+      fromPointer(e.clientX, e.clientY);
+      e.preventDefault();
+    });
+    dialEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId === dragId) fromPointer(e.clientX, e.clientY);
+    });
+    const endDial = (e: PointerEvent) => {
+      if (e.pointerId !== dragId) return;
+      dragId = null;
+      dialEl.classList.remove('is-dragging');
+    };
+    dialEl.addEventListener('pointerup', endDial);
+    dialEl.addEventListener('pointercancel', endDial);
+    dialEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setVol(vol + 5); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setVol(vol - 5); }
+    });
+    $$<HTMLButtonElement>('[data-dial-nudge]', rootEl).forEach((b) =>
+      b.addEventListener('click', () => setVol(vol + Number(b.dataset.dialNudge ?? 0))),
+    );
+
+    // Per-app interactive PipeWire track bars.
+    $$<HTMLElement>('[data-ch-row]', rootEl).forEach((row) => {
+      const track = $<HTMLElement>('[data-ch-track]', row);
+      const fill = $<HTMLElement>('[data-ch-fill]', row);
+      const thumb = $<HTMLElement>('[data-ch-thumb]', row);
+      const num = $('[data-ch-num]', row);
+      if (!track || !fill || !thumb || !num) return;
+      let cur = Number(track.getAttribute('aria-valuenow') ?? 60);
+      const setCh = (v: number) => {
+        cur = Math.max(0, Math.min(100, Math.round(v)));
+        track.setAttribute('aria-valuenow', String(cur));
+        fill.style.width = `${cur}%`;
+        thumb.style.left = `${cur}%`;
+        num.textContent = `${cur}%`;
+      };
+      let pid: number | null = null;
+      const move = (cx: number) => {
+        const r = track.getBoundingClientRect();
+        setCh(((cx - r.left) / r.width) * 100);
+      };
+      track.addEventListener('pointerdown', (e) => {
+        pid = e.pointerId;
+        track.setPointerCapture(e.pointerId);
+        move(e.clientX);
+        e.preventDefault();
+      });
+      track.addEventListener('pointermove', (e) => {
+        if (e.pointerId === pid) move(e.clientX);
+      });
+      const stop = (e: PointerEvent) => {
+        if (e.pointerId === pid) pid = null;
+      };
+      track.addEventListener('pointerup', stop);
+      track.addEventListener('pointercancel', stop);
+      track.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') { e.preventDefault(); setCh(cur + 5); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); setCh(cur - 5); }
+      });
     });
   }
 
-  // Preference switches.
-  $$<HTMLButtonElement>('[data-switch]', rootEl).forEach((b) =>
-    b.addEventListener('click', () => {
-      const on = b.getAttribute('aria-checked') !== 'true';
-      b.setAttribute('aria-checked', on ? 'true' : 'false');
-    }),
-  );
+  // 3. Tactile Swipe-to-Publish Capsule.
+  const swipeCard = $<HTMLElement>('[data-swipe-card]', rootEl);
+  if (swipeCard) {
+    const track = $<HTMLElement>('[data-swipe-track]', swipeCard);
+    const knob = $<HTMLButtonElement>('[data-swipe-knob]', swipeCard);
+    const status = $('[data-swipe-status]', swipeCard);
+    const reset = $<HTMLButtonElement>('[data-swipe-reset]', swipeCard);
+    if (track && knob && status && reset) {
+      let done = false;
+      let dragId: number | null = null;
+      let startX = 0;
+      let maxTravel = 1;
+      let progress = 0;
 
-  // Junco inbox selection.
-  const mailRows = $$<HTMLButtonElement>('[data-mail-row]', rootEl);
-  mailRows.forEach((row) =>
-    row.addEventListener('click', () => {
-      mailRows.forEach((r) => {
-        const on = r === row;
-        r.classList.toggle('is-selected', on);
-        r.setAttribute('aria-selected', on ? 'true' : 'false');
+      const setP = (p: number) => {
+        progress = Math.max(0, Math.min(1, p));
+        track.style.setProperty('--swipe-p', progress.toFixed(4));
+      };
+      const confirm = () => {
+        done = true;
+        track.classList.remove('is-dragging');
+        track.classList.add('is-done');
+        setP(1);
+        status.textContent = 'iss 0.2.0 verified and published';
+        reset.hidden = false;
+      };
+      const replay = () => {
+        done = false;
+        track.classList.remove('is-done', 'is-dragging');
+        setP(0);
+        status.textContent = 'Drag knob to end or press Enter to confirm';
+        reset.hidden = true;
+      };
+
+      knob.addEventListener('pointerdown', (e) => {
+        if (done) return;
+        dragId = e.pointerId;
+        knob.setPointerCapture(e.pointerId);
+        startX = e.clientX;
+        maxTravel = Math.max(1, track.clientWidth - knob.offsetWidth - 8);
+        track.classList.add('is-dragging');
+        e.preventDefault();
       });
-    }),
-  );
+      knob.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== dragId || done) return;
+        setP((e.clientX - startX) / maxTravel);
+      });
+      const finish = (e: PointerEvent) => {
+        if (e.pointerId !== dragId) return;
+        dragId = null;
+        track.classList.remove('is-dragging');
+        if (progress >= 0.82) confirm();
+        else setP(0);
+      };
+      knob.addEventListener('pointerup', finish);
+      knob.addEventListener('pointercancel', finish);
+      knob.addEventListener('keydown', (e) => {
+        if (!done && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          confirm();
+        }
+      });
+      reset.addEventListener('click', replay);
+    }
+  }
 
-  // Command palette live search + real actions.
-  const palInput = $<HTMLInputElement>('[data-pal-input]', rootEl);
-  const palItems = $$<HTMLElement>('[data-pal-text]', rootEl);
-  palInput?.addEventListener('input', () => {
-    const q = palInput.value.trim().toLowerCase();
-    palItems.forEach((item) => {
-      const match = !q || (item.dataset.palText ?? '').includes(q) || (item.textContent ?? '').toLowerCase().includes(q);
-      item.hidden = !match;
-    });
-  });
-  $$<HTMLButtonElement>('[data-pal-action]', rootEl).forEach((btn) =>
-    btn.addEventListener('click', () => {
-      const act = btn.dataset.palAction;
-      if (act === 'toggle-theme') setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', btn);
-      if (act === 'copy-install') copyText('cargo add iced iss');
-      if (act === 'toggle-plain') setPlain(!plain());
-    }),
-  );
+  // 4. Interactive 3D Stacked Glass Notification Deck.
+  const stackRoot = $<HTMLElement>('[data-stack-root]', rootEl);
+  if (stackRoot) {
+    const cards = $$<HTMLButtonElement>('[data-stack-card]', stackRoot);
+    const toggle = $<HTMLButtonElement>('[data-stack-toggle]', stackRoot);
+    const count = $('[data-stack-count]', stackRoot);
+    let order = cards.map((_, i) => i);
+    let expanded = false;
 
-  // Segmented control groups.
-  $$('[data-seg-group]', rootEl).forEach((group) => {
-    const btns = $$<HTMLButtonElement>('[role="radio"]', group);
-    btns.forEach((b) =>
-      b.addEventListener('click', () => {
-        btns.forEach((o) => o.setAttribute('aria-checked', o === b ? 'true' : 'false'));
+    const syncDeck = () => {
+      order.forEach((cardIdx, pos) => {
+        cards[cardIdx].dataset.pos = String(pos);
+      });
+      if (count) count.textContent = `${order[0] + 1} of ${cards.length}`;
+      stackRoot.classList.toggle('is-expanded', expanded);
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        toggle.textContent = expanded ? 'Stack deck' : 'Expand deck';
+      }
+    };
+    cards.forEach((c, idx) =>
+      c.addEventListener('click', () => {
+        if (expanded) {
+          order = [idx, ...order.filter((x) => x !== idx)];
+          expanded = false;
+        } else if (order[0] === idx) {
+          order = [...order.slice(1), order[0]];
+        } else {
+          order = [idx, ...order.filter((x) => x !== idx)];
+        }
+        syncDeck();
       }),
     );
-  });
+    toggle?.addEventListener('click', () => {
+      expanded = !expanded;
+      syncDeck();
+    });
+    syncDeck();
+  }
 
-  // Release checklist with dynamic counter + progress bar.
-  const checkList = $('[data-check-list]', rootEl);
-  const checkCount = $('[data-check-count]', rootEl);
-  const checkBar = $<HTMLElement>('[data-check-bar]', rootEl);
-  if (checkList && checkCount && checkBar) {
-    const items = $$<HTMLButtonElement>('[role="checkbox"]', checkList);
+  // 5. Command Palette with spring-gliding selection pill + real page actions.
+  const palRoot = $<HTMLElement>('[data-pal-root]', rootEl);
+  if (palRoot) {
+    const palInput = $<HTMLInputElement>('[data-pal-input]', palRoot);
+    const palList = $<HTMLElement>('[data-pal-list]', palRoot);
+    const glide = $<HTMLElement>('[data-pal-glide]', palRoot);
+    const feedback = $('[data-pal-feedback]', palRoot);
+    const items = $$<HTMLElement>('[data-pal-text]', palRoot);
+
+    const moveGlide = (target: HTMLElement | null) => {
+      if (!glide || !target || target.hidden) {
+        if (glide) glide.style.opacity = '0';
+        return;
+      }
+      items.forEach((it) => it.classList.toggle('is-active', it === target));
+      glide.style.opacity = '1';
+      glide.style.height = `${target.offsetHeight}px`;
+      glide.style.transform = `translateY(${target.offsetTop}px)`;
+    };
+
+    items.forEach((item) => {
+      item.addEventListener('pointerenter', () => moveGlide(item));
+      item.addEventListener('focus', () => moveGlide(item));
+    });
+    palInput?.addEventListener('input', () => {
+      const q = palInput.value.trim().toLowerCase();
+      let first: HTMLElement | null = null;
+      items.forEach((item) => {
+        const match = !q || (item.dataset.palText ?? '').includes(q) || (item.textContent ?? '').toLowerCase().includes(q);
+        item.hidden = !match;
+        if (match && !first) first = item;
+      });
+      moveGlide(first);
+    });
+    $$<HTMLButtonElement>('[data-pal-action]', palRoot).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.palAction;
+        if (act === 'toggle-theme') {
+          setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', btn);
+          if (feedback) feedback.textContent = 'Switched live look with Bayer dither wipe';
+        }
+        if (act === 'copy-install') {
+          copyText('cargo add iced iss');
+          if (feedback) feedback.textContent = 'Copied: cargo add iced iss';
+        }
+        if (act === 'toggle-plain') {
+          setPlain(!plain());
+          if (feedback) feedback.textContent = plain() ? 'Switched to minimal ink mark' : 'Switched to pastel sticker mark';
+        }
+      }),
+    );
+    if (palList) {
+      const resync = () => moveGlide(items.find((i) => i.classList.contains('is-active') && !i.hidden) ?? items.find((i) => !i.hidden) ?? null);
+      requestAnimationFrame(resync);
+      document.fonts?.ready.then(resync);
+      window.addEventListener('resize', resync);
+    }
+  }
+
+  // 6. Paper-Plane Send button + Tactile SVG Checklist with Radial Progress Ring.
+  const sendBox = $<HTMLElement>('[data-send-box]', rootEl);
+  if (sendBox) {
+    const btn = $<HTMLButtonElement>('[data-plane-btn]', sendBox);
+    const lbl = $('[data-plane-lbl]', sendBox);
+    const sub = $('[data-send-sub]', sendBox);
+    let sent = false;
+    let busy = false;
+    btn?.addEventListener('click', () => {
+      if (busy) return;
+      if (sent) {
+        sent = false;
+        btn.classList.remove('is-sent', 'is-launching');
+        if (lbl) lbl.textContent = 'Send note';
+        if (sub) sub.textContent = 'Instant native delivery';
+        return;
+      }
+      busy = true;
+      btn.classList.add('is-launching');
+      window.setTimeout(() => {
+        btn.classList.remove('is-launching');
+        btn.classList.add('is-sent');
+        sent = true;
+        busy = false;
+        if (lbl) lbl.textContent = 'Sent';
+        if (sub) sub.textContent = 'Delivered in 0.1s · Click to reset';
+      }, reduced() ? 20 : 380);
+    });
+  }
+
+  const checkRoot = $<HTMLElement>('[data-check-root]', rootEl);
+  if (checkRoot) {
+    const items = $$<HTMLButtonElement>('[role="checkbox"]', checkRoot);
+    const count = $('[data-check-count]', checkRoot);
+    const pct = $('[data-check-pct]', checkRoot);
+    const ring = $<SVGCircleElement>('[data-check-ring]', checkRoot);
+    const circ = 2 * Math.PI * 14;
     const syncChecks = () => {
       const done = items.filter((i) => i.getAttribute('aria-checked') === 'true').length;
-      checkCount.textContent = `${done} / ${items.length} ready`;
-      checkBar.style.width = `${Math.round((done / items.length) * 100)}%`;
+      const ratio = done / items.length;
+      if (count) count.textContent = `${done} of ${items.length} complete`;
+      if (pct) pct.textContent = `${Math.round(ratio * 100)}%`;
+      if (ring) ring.style.strokeDashoffset = (circ * (1 - ratio)).toFixed(2);
     };
     items.forEach((item) =>
       item.addEventListener('click', () => {
@@ -404,42 +663,148 @@ function initBento() {
         syncChecks();
       }),
     );
+    syncChecks();
   }
 
-  // Mini calendar date selection.
-  const calGrid = $('[data-cal-grid]', rootEl);
-  if (calGrid) {
-    const days = $$<HTMLButtonElement>('.cal-day', calGrid);
-    days.forEach((d) =>
-      d.addEventListener('click', () => {
-        days.forEach((o) => {
-          const on = o === d;
-          o.classList.toggle('is-active', on);
-          o.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-      }),
-    );
+  // 8. Pointer-Tracked 3D Specular Glass Pass + Custom Optical Blur Scrubber.
+  const depthStage = $<HTMLElement>('[data-depth-stage]', rootEl);
+  const depthCard = $<HTMLElement>('[data-depth-card]', rootEl);
+  if (depthStage && depthCard && !reduced()) {
+    depthStage.addEventListener('pointermove', (e) => {
+      const r = depthStage.getBoundingClientRect();
+      const nx = (e.clientX - r.left) / r.width;
+      const ny = (e.clientY - r.top) / r.height;
+      const ry = (nx - 0.5) * 16;
+      const rx = (0.5 - ny) * 14;
+      depthCard.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
+      depthCard.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
+      depthCard.style.setProperty('--gx', `${(nx * 100).toFixed(1)}%`);
+      depthCard.style.setProperty('--gy', `${(ny * 100).toFixed(1)}%`);
+    });
+    depthStage.addEventListener('pointerleave', () => {
+      depthCard.style.setProperty('--rx', '0deg');
+      depthCard.style.setProperty('--ry', '0deg');
+      depthCard.style.setProperty('--gx', '50%');
+      depthCard.style.setProperty('--gy', '30%');
+    });
   }
 
-  // Maintainer role cycling pills.
-  const roles = ['Owner', 'Maintainer', 'Reviewer'];
-  $$<HTMLButtonElement>('[data-role-btn]', rootEl).forEach((b) =>
-    b.addEventListener('click', () => {
-      const idx = roles.indexOf(b.textContent?.trim() ?? '');
-      b.textContent = roles[(idx + 1) % roles.length];
-    }),
-  );
+  const blurCtrl = $<HTMLElement>('[data-blur-ctrl]', rootEl);
+  if (blurCtrl && depthCard) {
+    const track = $<HTMLElement>('[data-blur-track]', blurCtrl);
+    const fill = $<HTMLElement>('[data-blur-fill]', blurCtrl);
+    const thumb = $<HTMLElement>('[data-blur-thumb]', blurCtrl);
+    const valEl = $('[data-blur-val]', blurCtrl);
+    const tokEl = $('[data-blur-tok]', blurCtrl);
+    if (track && fill && thumb && valEl && tokEl) {
+      let px = 20;
+      const tokenFor = (n: number) =>
+        n <= 1 ? 'backdrop-blur-none' : n <= 5 ? 'backdrop-blur-xs' : n <= 9 ? 'backdrop-blur-sm' : n <= 14 ? 'backdrop-blur-md' : n <= 18 ? 'backdrop-blur-lg' : n <= 26 ? 'backdrop-blur-xl' : 'backdrop-blur-2xl';
+      const setPx = (v: number) => {
+        px = Math.max(0, Math.min(32, Math.round(v)));
+        const pct = (px / 32) * 100;
+        track.setAttribute('aria-valuenow', String(px));
+        fill.style.width = `${pct}%`;
+        thumb.style.left = `${pct}%`;
+        valEl.textContent = `${px}px`;
+        tokEl.textContent = tokenFor(px);
+        depthCard.style.setProperty('--blur-px', `${px}px`);
+      };
+      let pid: number | null = null;
+      const move = (cx: number) => {
+        const r = track.getBoundingClientRect();
+        setPx(((cx - r.left) / r.width) * 32);
+      };
+      track.addEventListener('pointerdown', (e) => {
+        pid = e.pointerId;
+        track.setPointerCapture(e.pointerId);
+        move(e.clientX);
+        e.preventDefault();
+      });
+      track.addEventListener('pointermove', (e) => {
+        if (e.pointerId === pid) move(e.clientX);
+      });
+      const stop = (e: PointerEvent) => {
+        if (e.pointerId === pid) pid = null;
+      };
+      track.addEventListener('pointerup', stop);
+      track.addEventListener('pointercancel', stop);
+      track.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') { e.preventDefault(); setPx(px + 2); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); setPx(px - 2); }
+      });
+    }
+  }
 
-  // Live backdrop-blur range tuner.
-  const blurRange = $<HTMLInputElement>('[data-blur-range]', rootEl);
-  const blurVal = $('[data-blur-val]', rootEl);
-  const blurGlass = $<HTMLElement>('[data-blur-glass]', rootEl);
-  if (blurRange && blurVal && blurGlass) {
-    blurRange.addEventListener('input', () => {
-      const px = `${blurRange.value}px`;
-      blurVal.textContent = px;
-      blurGlass.style.backdropFilter = `blur(${px}) saturate(155%)`;
-      blurGlass.style.setProperty('-webkit-backdrop-filter', `blur(${px}) saturate(155%)`);
+  // 9. Interactive 60fps Download Progress Ring + Smooth Pipeline Curve Tabs.
+  const dlRoot = $<HTMLElement>('[data-dl-root]', rootEl);
+  if (dlRoot) {
+    const btn = $<HTMLButtonElement>('[data-dl-btn]', dlRoot);
+    const arc = $<SVGCircleElement>('[data-dl-arc]', dlRoot);
+    const pct = $('[data-dl-pct]', dlRoot);
+    const sub = $('[data-dl-sub]', dlRoot);
+    const circ = 2 * Math.PI * 22;
+    let state: 'idle' | 'run' | 'done' = 'idle';
+
+    btn?.addEventListener('click', () => {
+      if (state === 'run') return;
+      if (state === 'done') {
+        state = 'idle';
+        btn.classList.remove('is-running', 'is-done');
+        if (arc) arc.style.strokeDashoffset = circ.toFixed(2);
+        if (pct) pct.textContent = '0%';
+        if (sub) sub.textContent = '48.2 KB · Ready to fetch';
+        return;
+      }
+      state = 'run';
+      btn.classList.add('is-running');
+      if (sub) sub.textContent = 'Fetching from crates.io...';
+      const t0 = performance.now();
+      const dur = reduced() ? 40 : 900;
+      const step = (now: number) => {
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        if (arc) arc.style.strokeDashoffset = (circ * (1 - eased)).toFixed(2);
+        if (pct) pct.textContent = `${Math.round(eased * 100)}%`;
+        if (p < 1) {
+          requestAnimationFrame(step);
+        } else {
+          state = 'done';
+          btn.classList.remove('is-running');
+          btn.classList.add('is-done');
+          if (sub) sub.textContent = '48.2 KB · Verified · Click to replay';
+        }
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  const curveRoot = $<HTMLElement>('[data-curve-root]', rootEl);
+  if (curveRoot) {
+    const val = $('[data-curve-val]', curveRoot);
+    const lbl = $('[data-curve-lbl]', curveRoot);
+    const tabs = $$<HTMLButtonElement>('[data-curve-tab]', curveRoot);
+    const dots = $$<SVGCircleElement>('[data-curve-dot]', curveRoot);
+    const pickStage = (idx: number) => {
+      tabs.forEach((t, i) => t.classList.toggle('is-on', i === idx));
+      dots.forEach((d, i) => d.classList.toggle('is-hi', i === idx));
+      const t = tabs[idx];
+      if (t && val && lbl) {
+        val.textContent = t.dataset.curveMs ?? '0.42 ms';
+        lbl.textContent = t.dataset.curveName ?? 'Total style resolve';
+      }
+    };
+    tabs.forEach((t, idx) => {
+      t.addEventListener('pointerenter', () => pickStage(idx));
+      t.addEventListener('click', () => pickStage(idx));
+    });
+    curveRoot.addEventListener('pointerleave', () => {
+      if (val && lbl) {
+        val.textContent = '0.42 ms';
+        lbl.textContent = 'Total style resolve';
+      }
+      tabs.forEach((t, i) => t.classList.toggle('is-on', i === 2));
+      dots.forEach((d, i) => d.classList.toggle('is-hi', i === 2));
     });
   }
 }

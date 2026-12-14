@@ -1,0 +1,67 @@
+---
+import Ico from '../Ico.astro';
+import type { BentoSnippet } from '../../../data/landing';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+---
+
+<article
+  class="bcard bcard-stage bcard-stack"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+  data-stack-root
+>
+  <div class="stack-stage">
+    <div class="stack-atmo" aria-hidden="true">
+      <span class="satmo-a"></span>
+      <span class="satmo-b"></span>
+    </div>
+
+    <div class="stack-top">
+      <span class="stack-badge">
+        <span class="stack-count" data-stack-count>1 of 3</span>
+      </span>
+      <button type="button" class="stack-exp" data-stack-toggle aria-expanded="false">Expand deck</button>
+    </div>
+
+    <!-- 3 frosted cards layered in Z-depth; click top card to shuffle to back -->
+    <div class="stack-deck" data-stack-deck>
+      <button type="button" class="scard" data-stack-card data-pos="0">
+        <span class="scard-ico scard-ico-sky" aria-hidden="true"><Ico name="inbox" size={15} /></span>
+        <span class="scard-body">
+          <span class="scard-top"><strong>Junco Mail</strong><time>2m</time></span>
+          <span class="scard-title">Phase 1 Chromium diffs attached</span>
+          <span class="scard-snip">All four wgpu and tiny-skia suites are ready.</span>
+        </span>
+      </button>
+
+      <button type="button" class="scard" data-stack-card data-pos="1">
+        <span class="scard-ico scard-ico-warm" aria-hidden="true"><Ico name="lock" size={15} /></span>
+        <span class="scard-body">
+          <span class="scard-top"><strong>WSS Vault</strong><time>14m</time></span>
+          <span class="scard-title">Zero-knowledge backup synced</span>
+          <span class="scard-snip">2 devices up to date with local keyfile.</span>
+        </span>
+      </button>
+
+      <button type="button" class="scard" data-stack-card data-pos="2">
+        <span class="scard-ico scard-ico-ink" aria-hidden="true"><Ico name="terminal" size={15} /></span>
+        <span class="scard-body">
+          <span class="scard-top"><strong>Cargo Check</strong><time>38m</time></span>
+          <span class="scard-title">iss-core verified in 0.42s</span>
+          <span class="scard-snip">184 utility pages parsed with 0 warnings.</span>
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <div class="stack-foot">
+    <span class="bcard-title">Glass notification deck</span>
+    <span class="bcard-sub">Click front card to cycle</span>
+  </div>
+</article>

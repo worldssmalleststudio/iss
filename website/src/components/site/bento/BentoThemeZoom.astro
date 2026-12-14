@@ -1,0 +1,71 @@
+---
+import Ico from '../Ico.astro';
+import type { BentoSnippet } from '../../../data/landing';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+---
+
+<article
+  class="bcard bcard-zoom"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+>
+  <div class="bcard-head">
+    <span class="bcard-title">Live look switcher</span>
+    <span class="bcard-sub">Click a mini app</span>
+  </div>
+
+  <!-- Inspired by miniature zoom-card theme switchers, Linux-native with zero macOS traffic lights -->
+  <div class="tz-grid" role="radiogroup" aria-label="Switch between Daylight Glass and Roki Midnight">
+    <button type="button" class="tz-card tz-light" role="radio" aria-checked="true" data-look-pick="cream">
+      <div class="tz-win" aria-hidden="true">
+        <div class="tz-bar">
+          <span class="tz-pill"></span>
+          <span class="tz-pill tz-pill-s"></span>
+        </div>
+        <div class="tz-body">
+          <div class="tz-side">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="tz-main">
+            <div class="tz-hero"></div>
+            <div class="tz-rows"><span></span><span></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="tz-foot">
+        <Ico name="sun" size={13} />
+        <strong>Daylight</strong>
+        <span class="tz-check" aria-hidden="true"><Ico name="check" size={11} /></span>
+      </div>
+    </button>
+
+    <button type="button" class="tz-card tz-dark" role="radio" aria-checked="false" data-look-pick="roki">
+      <div class="tz-win" aria-hidden="true">
+        <div class="tz-bar">
+          <span class="tz-pill"></span>
+          <span class="tz-pill tz-pill-s"></span>
+        </div>
+        <div class="tz-body">
+          <div class="tz-side">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="tz-main">
+            <div class="tz-hero"></div>
+            <div class="tz-rows"><span></span><span></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="tz-foot">
+        <Ico name="moon" size={13} />
+        <strong>Midnight</strong>
+        <span class="tz-check" aria-hidden="true"><Ico name="check" size={11} /></span>
+      </div>
+    </button>
+  </div>
+</article>
