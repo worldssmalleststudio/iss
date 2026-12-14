@@ -126,7 +126,7 @@ const starsLabel = formatStars(stars);
     height: 100%;
     padding: 0 0.68rem 0 0.56rem;
     border-left: 1px solid var(--iss-line);
-    background: var(--sl-color-gray-6);
+    background: transparent;
     font-size: 0.78rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -135,22 +135,20 @@ const starsLabel = formatStars(stars);
   }
 
   .iss-docs-star-ico {
-    color: #c88a12;
-    fill: rgba(217, 155, 28, 0.22);
+    color: var(--iss-ink-2);
+    fill: none;
     transition:
       transform 220ms cubic-bezier(0.22, 1.12, 0.36, 1),
-      fill 160ms var(--iss-ease),
       color 160ms var(--iss-ease);
   }
 
-  :global([data-theme='dark']) .iss-docs-star-ico {
-    color: #f4cd4b;
-    fill: rgba(244, 205, 75, 0.22);
+  .iss-docs-star:hover .iss-docs-star-ico {
+    color: #d99b1c;
+    transform: scale(1.12) rotate(-8deg);
   }
 
-  .iss-docs-star:hover .iss-docs-star-ico {
-    fill: currentColor;
-    transform: scale(1.14) rotate(-8deg);
+  :global([data-theme='dark']) .iss-docs-star:hover .iss-docs-star-ico {
+    color: #f4cd4b;
   }
 
   @media (max-width: 50rem) {

@@ -591,7 +591,7 @@ html[data-theme='dark'] .iss-sticker-shadow .c { fill: #07090f; }
   height: 100%;
   padding: 0 11px 0 9px;
   border-left: 1px solid var(--line);
-  background: var(--surface-subtle);
+  background: transparent;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -600,24 +600,21 @@ html[data-theme='dark'] .iss-sticker-shadow .c { fill: #07090f; }
 }
 
 .nav-star-ico {
-  color: #c88a12;
-  fill: rgba(217, 155, 28, 0.22);
+  color: var(--ink-2);
+  fill: none;
   transition:
     transform 220ms var(--ease-spring),
-    fill 160ms var(--ease-out),
     color 160ms var(--ease-out);
 }
-html[data-theme='dark'] .nav-star-ico {
-  color: #f4cd4b;
-  fill: rgba(244, 205, 75, 0.22);
-}
-html[data-look='carbon'] .nav-star-ico {
-  color: var(--accent);
-  fill: rgba(245, 224, 39, 0.22);
-}
 .nav-star:hover .nav-star-ico {
-  fill: currentColor;
-  transform: scale(1.14) rotate(-8deg);
+  color: #d99b1c;
+  transform: scale(1.12) rotate(-8deg);
+}
+html[data-theme='dark'] .nav-star:hover .nav-star-ico {
+  color: #f4cd4b;
+}
+html[data-look='carbon'] .nav-star:hover .nav-star-ico {
+  color: var(--accent);
 }
 
 .theme-btn {
