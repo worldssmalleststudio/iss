@@ -1165,9 +1165,27 @@ function initGitHubStars() {
     });
 }
 
+/* ---------------- Nav scroll blend ---------------- */
+
+function initNavScroll() {
+  const nav = $<HTMLElement>('[data-site-nav]') ?? $<HTMLElement>('.nav');
+  if (!nav) return;
+  let scrolled: boolean | null = null;
+  const sync = () => {
+    const next = window.scrollY > 12;
+    if (next === scrolled) return;
+    scrolled = next;
+    nav.classList.toggle('is-scrolled', next);
+  };
+  sync();
+  window.addEventListener('scroll', sync, { passive: true });
+  window.addEventListener('pageshow', sync, { passive: true });
+}
+
 /* ---------------- Boot ---------------- */
 
 export function boot() {
+  initNavScroll();
   initLooks();
   initRadioKeys();
   initPlain();
