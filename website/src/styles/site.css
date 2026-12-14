@@ -74,17 +74,15 @@
 
 /* ==================== 5 LIVE PAGE LOOKS ==================== */
 
-/* 1. Daylight Glass (default: roki.monster x elysiajs.com luminous daylight) */
+/* 1. Daylight Glass (default: roki.monster sunlit glass over crisp daylight backdrop) */
 html[data-look='cream'] {
-  --ground: #f6f9fc;
-  --ground-veil:
-    radial-gradient(66% 42% at 50% -10%, rgba(182, 219, 250, 0.56) 0%, rgba(224, 240, 252, 0.24) 48%, transparent 78%),
-    radial-gradient(40% 34% at 84% 6%, rgba(252, 232, 198, 0.38) 0%, transparent 72%);
-  --surface: rgba(255, 255, 255, 0.78);
+  --ground: #f6f8fb;
+  --ground-veil: none;
+  --surface: rgba(255, 255, 255, 0.80);
   --surface-solid: #ffffff;
-  --surface-subtle: #edf2f8;
-  --code-bg: rgba(255, 255, 255, 0.86);
-  --nav-bg: rgba(246, 249, 252, 0.76);
+  --surface-subtle: #edf1f6;
+  --code-bg: rgba(255, 255, 255, 0.88);
+  --nav-bg: rgba(246, 248, 251, 0.80);
 
   --ink: #111622;
   --ink-2: #445066;
@@ -106,15 +104,8 @@ html[data-look='cream'] {
   --btn-hover: #212a3e;
   --btn-ink: #f8fafd;
 
-  --stage-bg:
-    radial-gradient(58% 68% at 18% 20%, rgba(154, 206, 248, 0.72) 0%, transparent 66%),
-    radial-gradient(52% 64% at 84% 24%, rgba(252, 226, 180, 0.62) 0%, transparent 66%),
-    radial-gradient(64% 60% at 52% 96%, rgba(246, 206, 214, 0.44) 0%, transparent 66%),
-    linear-gradient(160deg, #ddebfa 0%, #eef4fa 52%, #f7f1e8 100%);
-  --cta-bg:
-    radial-gradient(56% 90% at 16% 18%, rgba(255, 241, 206, 0.90) 0%, transparent 70%),
-    radial-gradient(52% 90% at 88% 82%, rgba(210, 234, 252, 0.62) 0%, transparent 70%),
-    linear-gradient(135deg, #fdf6e7 0%, #faf5eb 55%, #f2f7fc 100%);
+  --stage-bg: url('/assets/backdrops/backdrop-daylight.webp') center / cover no-repeat, #dbe8f5;
+  --cta-bg: #ffffff;
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.045);
   --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(15, 23, 42, 0.045), 0 18px 42px rgba(15, 23, 42, 0.075);
@@ -135,83 +126,73 @@ html[data-look='cream'] {
   --color-on-brand: #ffffff;
 }
 
-/* 2. Roki Midnight (default dark: roki.monster twilight smoked glass + uppies obsidian) */
+/* 2. Midnight (crisp neutral monochrome obsidian dark, zero pink/purple tint) */
 html[data-look='roki'] {
-  --ground: #0b0e16;
-  --ground-veil:
-    radial-gradient(64% 40% at 50% -10%, rgba(72, 126, 184, 0.18) 0%, transparent 72%),
-    radial-gradient(38% 32% at 84% 6%, rgba(182, 108, 134, 0.12) 0%, transparent 70%);
-  --surface: rgba(20, 25, 38, 0.64);
-  --surface-solid: #131824;
-  --surface-subtle: #1a2132;
-  --code-bg: rgba(16, 20, 31, 0.86);
-  --nav-bg: rgba(11, 14, 22, 0.78);
+  --ground: #0d0e12;
+  --ground-veil: none;
+  --surface: rgba(20, 22, 27, 0.78);
+  --surface-solid: #14161b;
+  --surface-subtle: #1c1f26;
+  --code-bg: #121419;
+  --nav-bg: rgba(13, 14, 18, 0.82);
 
-  --ink: #f0f3f9;
-  --ink-2: #a8b3c8;
-  --muted: #76829c;
-  --line: rgba(226, 234, 248, 0.075);
-  --line-hi: rgba(226, 234, 248, 0.14);
-  --spec: rgba(255, 255, 255, 0.09);
+  --ink: #f3f4f6;
+  --ink-2: #a3a8b4;
+  --muted: #6e7482;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-hi: rgba(255, 255, 255, 0.15);
+  --spec: rgba(255, 255, 255, 0.08);
 
-  --accent: #73bce9;
-  --accent-soft: rgba(115, 188, 233, 0.13);
-  --accent-deep: #b9e0f8;
-  --warm-soft: rgba(226, 174, 104, 0.13);
+  --accent: #e5e7eb;
+  --accent-soft: rgba(255, 255, 255, 0.10);
+  --accent-deep: #f3f4f6;
+  --warm-soft: rgba(232, 180, 108, 0.13);
   --warm-deep: #f0d0a2;
-  --rose-soft: rgba(214, 122, 148, 0.15);
-  --rose-deep: #f2bccb;
-  --err: #e67e92;
+  --rose-soft: rgba(235, 118, 124, 0.14);
+  --rose-deep: #f4b4b8;
+  --err: #e67e84;
 
-  --btn: #f0f3f9;
+  --btn: #f3f4f6;
   --btn-hover: #ffffff;
-  --btn-ink: #0d111a;
+  --btn-ink: #0d0e12;
 
-  --stage-bg:
-    radial-gradient(56% 66% at 18% 22%, rgba(76, 132, 192, 0.34) 0%, transparent 66%),
-    radial-gradient(54% 62% at 82% 28%, rgba(168, 92, 118, 0.32) 0%, transparent 66%),
-    radial-gradient(60% 56% at 50% 94%, rgba(214, 168, 116, 0.16) 0%, transparent 68%),
-    linear-gradient(160deg, #121826 0%, #161826 52%, #1d1620 100%);
-  --cta-bg:
-    radial-gradient(56% 90% at 14% 20%, rgba(168, 92, 118, 0.22) 0%, transparent 72%),
-    radial-gradient(50% 90% at 88% 82%, rgba(78, 136, 194, 0.18) 0%, transparent 72%),
-    linear-gradient(135deg, #151926 0%, #191a26 58%, #1d1822 100%);
+  --stage-bg: url('/assets/backdrops/backdrop-midnight.webp') center / cover no-repeat, #14161b;
+  --cta-bg: #14161b;
 
-  --shadow-sm: inset 0 1px 0 var(--spec), 0 8px 24px rgba(0, 0, 0, 0.30);
-  --shadow-md: inset 0 1px 0 var(--spec), 0 18px 46px rgba(0, 0, 0, 0.42);
-  --shadow-lg: inset 0 1px 0 var(--spec), 0 28px 68px rgba(0, 0, 0, 0.54);
+  --shadow-sm: inset 0 1px 0 var(--spec), 0 8px 24px rgba(0, 0, 0, 0.34);
+  --shadow-md: inset 0 1px 0 var(--spec), 0 18px 46px rgba(0, 0, 0, 0.46);
+  --shadow-lg: inset 0 1px 0 var(--spec), 0 28px 68px rgba(0, 0, 0, 0.58);
 
-  --t-kw: #efa8bc;
-  --t-fn: #94c8ee;
-  --t-str: #ebd098;
-  --t-mac: #efa8bc;
-  --t-ty: #94c8ee;
-  --t-num: #f0b68a;
-  --t-com: #768099;
-  --t-var: #f0b68a;
+  --t-kw: #f97583;
+  --t-fn: #79c0ff;
+  --t-str: #e6db74;
+  --t-mac: #f97583;
+  --t-ty: #79c0ff;
+  --t-num: #ffa657;
+  --t-com: #7d8597;
+  --t-var: #ffa657;
 
-  --color-card: #141926;
-  --color-ink: #f0f3f9;
-  --color-brand: #c46c88;
-  --color-on-brand: #fff5f8;
+  --color-card: #14161b;
+  --color-ink: #f3f4f6;
+  --color-brand: #f3f4f6;
+  --color-on-brand: #0d0e12;
 }
 
 /* 3. WSS Carbon (Matte Carbon + Signal Yellow) */
 html[data-look='carbon'] {
   --ground: #111113;
-  --ground-veil:
-    radial-gradient(58% 36% at 50% -10%, rgba(245, 224, 39, 0.08) 0%, transparent 72%);
-  --surface: rgba(24, 24, 28, 0.76);
+  --ground-veil: none;
+  --surface: rgba(24, 24, 28, 0.80);
   --surface-solid: #18181b;
   --surface-subtle: #222227;
   --code-bg: #151518;
-  --nav-bg: rgba(17, 17, 19, 0.80);
+  --nav-bg: rgba(17, 17, 19, 0.84);
 
   --ink: #f4f4f6;
   --ink-2: #b4b4bc;
   --muted: #7f7f89;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-hi: rgba(255, 255, 255, 0.14);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-hi: rgba(255, 255, 255, 0.15);
   --spec: rgba(255, 255, 255, 0.08);
 
   --accent: #f5e027;
@@ -227,13 +208,8 @@ html[data-look='carbon'] {
   --btn-hover: #faea55;
   --btn-ink: #111113;
 
-  --stage-bg:
-    radial-gradient(54% 66% at 22% 24%, rgba(245, 224, 39, 0.18) 0%, transparent 66%),
-    radial-gradient(50% 62% at 80% 78%, rgba(255, 255, 255, 0.08) 0%, transparent 66%),
-    linear-gradient(160deg, #161619 0%, #1c1c21 55%, #141417 100%);
-  --cta-bg:
-    radial-gradient(54% 90% at 16% 20%, rgba(245, 224, 39, 0.16) 0%, transparent 72%),
-    linear-gradient(135deg, #17171b 0%, #1c1c20 100%);
+  --stage-bg: url('/assets/backdrops/backdrop-carbon.webp') center / cover no-repeat, #18181b;
+  --cta-bg: #18181b;
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 8px 24px rgba(0, 0, 0, 0.32);
   --shadow-md: inset 0 1px 0 var(--spec), 0 18px 46px rgba(0, 0, 0, 0.44);
@@ -257,8 +233,7 @@ html[data-look='carbon'] {
 /* 4. Swiss Vermilion (Stark Gallery White + International Swiss Red) */
 html[data-look='swiss'] {
   --ground: #ffffff;
-  --ground-veil:
-    radial-gradient(58% 36% at 50% -12%, rgba(214, 58, 36, 0.10) 0%, transparent 72%);
+  --ground-veil: none;
   --surface: rgba(255, 255, 255, 0.92);
   --surface-solid: #ffffff;
   --surface-subtle: #f5f5f5;
@@ -285,13 +260,8 @@ html[data-look='swiss'] {
   --btn-hover: #bc2f1b;
   --btn-ink: #ffffff;
 
-  --stage-bg:
-    radial-gradient(54% 64% at 20% 22%, rgba(235, 92, 68, 0.38) 0%, transparent 66%),
-    radial-gradient(52% 62% at 84% 78%, rgba(250, 198, 176, 0.56) 0%, transparent 66%),
-    linear-gradient(160deg, #faf0ee 0%, #f7f4f3 55%, #f4ecea 100%);
-  --cta-bg:
-    radial-gradient(52% 90% at 88% 20%, rgba(235, 92, 68, 0.18) 0%, transparent 72%),
-    linear-gradient(135deg, #ffffff 0%, #fbf3f1 100%);
+  --stage-bg: url('/assets/backdrops/backdrop-swiss.webp') center / cover no-repeat, #f5f4f3;
+  --cta-bg: #fafafa;
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.04);
   --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(0, 0, 0, 0.06), 0 14px 32px rgba(0, 0, 0, 0.07);
@@ -315,13 +285,12 @@ html[data-look='swiss'] {
 /* 5. Archival Paper (Warm Rag Linen + Espresso Ink + Burnt Ochre) */
 html[data-look='paper'] {
   --ground: #eee8db;
-  --ground-veil:
-    radial-gradient(66% 42% at 50% -10%, rgba(212, 148, 72, 0.24) 0%, transparent 74%);
-  --surface: rgba(250, 246, 236, 0.86);
+  --ground-veil: none;
+  --surface: rgba(250, 246, 236, 0.88);
   --surface-solid: #faf6ec;
   --surface-subtle: #e4dccb;
   --code-bg: #f6f0e2;
-  --nav-bg: rgba(238, 232, 219, 0.86);
+  --nav-bg: rgba(238, 232, 219, 0.88);
 
   --ink: #261e16;
   --ink-2: #544638;
@@ -343,13 +312,8 @@ html[data-look='paper'] {
   --btn-hover: #3d3124;
   --btn-ink: #faf6ec;
 
-  --stage-bg:
-    radial-gradient(58% 66% at 22% 24%, rgba(232, 178, 108, 0.62) 0%, transparent 66%),
-    radial-gradient(54% 64% at 82% 76%, rgba(206, 162, 126, 0.56) 0%, transparent 66%),
-    linear-gradient(160deg, #e7dbc7 0%, #f1e8d6 100%);
-  --cta-bg:
-    radial-gradient(56% 90% at 16% 20%, rgba(226, 174, 104, 0.56) 0%, transparent 72%),
-    linear-gradient(135deg, #f3ead7 0%, #e8dec9 100%);
+  --stage-bg: url('/assets/backdrops/backdrop-paper.webp') center / cover no-repeat, #e7dbc7;
+  --cta-bg: #f6f0e2;
 
   --shadow-sm: inset 0 1px 0 var(--spec), 0 1px 2px rgba(38, 30, 22, 0.06), 0 6px 18px rgba(38, 30, 22, 0.06);
   --shadow-md: inset 0 1px 0 var(--spec), 0 2px 6px rgba(38, 30, 22, 0.07), 0 18px 42px rgba(38, 30, 22, 0.10);

@@ -27,7 +27,7 @@ const params = new URLSearchParams(location.search);
 const LOOK = Object.fromEntries(looks.map((l) => [l.id, l])) as Record<LookId, Look>;
 const WIPE_EDGE: Record<LookId, string> = {
   cream: '#7CC4FA',
-  roki: '#C46C88',
+  roki: '#A1A6B3',
   carbon: '#F5E027',
   swiss: '#D63A24',
   paper: '#B45309',

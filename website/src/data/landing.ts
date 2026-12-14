@@ -145,11 +145,11 @@ export const looks: Look[] = [
   },
   {
     id: 'roki',
-    name: 'Roki Midnight',
+    name: 'Midnight',
     scheme: 'dark',
-    tokens: { card: '#141926', ink: '#F0F3F9', brand: '#C46C88', onBrand: '#FFF5F8' },
-    swatch: ['#0B0E16', '#C46C88', '#F0F3F9'],
-    ground: '#0B0E16',
+    tokens: { card: '#14161B', ink: '#F3F4F6', brand: '#F3F4F6', onBrand: '#0D0E12' },
+    swatch: ['#0D0E12', '#F3F4F6', '#717684'],
+    ground: '#0D0E12',
   },
   {
     id: 'carbon',
