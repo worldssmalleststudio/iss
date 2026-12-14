@@ -11,12 +11,12 @@ export interface HeroToggle {
 }
 
 /** The card's class string, in order. Toggles can turn a class off; the rest stays. */
-export const heroOrder = ['w-full', 'p-5', 'rounded-3xl', 'bg-white/75', 'backdrop-blur-xl', 'shadow-xl', 'scale-105', 'text-zinc-950'];
+export const heroOrder = ['w-full', 'p-5', 'rounded-3xl', 'bg-(--color-card)/75', 'backdrop-blur-xl', 'shadow-xl', 'scale-105', 'text-(--color-ink)'];
 
 export const heroToggles: HeroToggle[] = [
   { tw: 'p-5', tone: 'a1' },
   { tw: 'rounded-3xl', tone: 'a1' },
-  { tw: 'bg-white/75', tone: 'a2' },
+  { tw: 'bg-(--color-card)/75', tone: 'a2' },
   { tw: 'backdrop-blur-xl', tone: 'a3' },
   { tw: 'shadow-xl', tone: 'a3' },
   { tw: 'scale-105', tone: 'a1' },
@@ -31,10 +31,10 @@ export interface BentoSnippet {
 
 /** Real tw!() strings powering the hero bento components (all checked by verify-landing-snippets). */
 export const bentoSnippets: BentoSnippet[] = [
-  { id: 'player', label: 'Glass media player', widget: 'container(player)', tw: 'w-full p-5 rounded-3xl bg-white/75 backdrop-blur-xl shadow-xl text-zinc-950' },
-  { id: 'stack', label: '3D glass card stack', widget: 'column![notifs]', tw: 'p-4 rounded-3xl bg-white/75 backdrop-blur-xl border border-white/70 shadow-xl' },
-  { id: 'depth', label: '3D specular glass pass', widget: 'container(pass)', tw: 'p-5 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/70 shadow-2xl' },
-  { id: 'palette', label: 'Command palette', widget: 'container(palette)', tw: 'p-4 rounded-2xl bg-(--color-card)/90 backdrop-blur-xl border border-zinc-950/10 shadow-lg' },
+  { id: 'player', label: 'Glass media player', widget: 'container(player)', tw: 'w-full p-5 rounded-3xl bg-(--color-card)/75 backdrop-blur-xl shadow-xl text-(--color-ink)' },
+  { id: 'stack', label: '3D glass card stack', widget: 'column![notifs]', tw: 'p-4 rounded-3xl bg-(--color-card)/80 backdrop-blur-xl border border-(--color-ink)/15 shadow-xl' },
+  { id: 'depth', label: '3D specular glass pass', widget: 'container(pass)', tw: 'p-5 rounded-3xl bg-(--color-card)/70 backdrop-blur-xl border border-(--color-ink)/15 shadow-2xl' },
+  { id: 'palette', label: 'Command palette', widget: 'container(palette)', tw: 'p-4 rounded-2xl bg-(--color-card)/90 backdrop-blur-xl border border-(--color-ink)/10 shadow-lg' },
 ];
 
 const toggleable = new Set(heroToggles.map((t) => t.tw));
@@ -53,19 +53,18 @@ export interface XrayTarget {
   tw: string;
 }
 
-// One widget tree, styled once per widget. The curtain draws the same tree twice:
-// stock Iced styles on the left, these strings on the right.
+// One widget tree, styled once per widget using live @theme tokens so every look applies.
 export const xray: XrayTarget[] = [
-  { id: 'window', widget: 'column![..]', tw: 'w-[600px] p-2 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/70 shadow-2xl' },
+  { id: 'window', widget: 'column![..]', tw: 'w-[600px] p-2 rounded-3xl bg-(--color-card)/70 backdrop-blur-xl border border-(--color-ink)/15 shadow-2xl' },
   { id: 'head', widget: 'row![..]', tw: 'flex items-center justify-between px-4 pt-3 pb-4' },
-  { id: 'title', widget: 'text("Releases")', tw: 'text-xl font-semibold text-zinc-950' },
-  { id: 'pill', widget: 'container(text("3 ready"))', tw: 'px-3 py-1 rounded-full bg-[#F7D37A] text-sm font-semibold text-zinc-950' },
-  { id: 'card', widget: 'container(crates)', tw: 'p-5 rounded-2xl bg-white shadow-sm' },
-  { id: 'row', widget: 'row![name, size]', tw: 'flex items-center justify-between py-3 border-b border-zinc-100' },
-  { id: 'meta', widget: 'text(size)', tw: 'text-sm text-zinc-500' },
+  { id: 'title', widget: 'text("Releases")', tw: 'text-xl font-semibold text-(--color-ink)' },
+  { id: 'pill', widget: 'container(text("3 ready"))', tw: 'px-3 py-1 rounded-full bg-(--color-brand) text-sm font-semibold text-(--color-on-brand)' },
+  { id: 'card', widget: 'container(crates)', tw: 'p-5 rounded-2xl bg-(--color-card) shadow-sm' },
+  { id: 'row', widget: 'row![name, size]', tw: 'flex items-center justify-between py-3 border-b border-(--color-ink)/10' },
+  { id: 'meta', widget: 'text(size)', tw: 'text-sm text-(--color-ink)/60' },
   { id: 'actions', widget: 'row![cancel, publish]', tw: 'flex justify-end gap-2 pt-5' },
-  { id: 'cancel', widget: 'button("Cancel")', tw: 'px-4 py-2 rounded-xl text-sm font-semibold text-zinc-600 hover:bg-zinc-100' },
-  { id: 'publish', widget: 'button("Publish")', tw: 'px-5 py-2 rounded-xl bg-zinc-950 text-white text-sm font-semibold shadow-md hover:bg-zinc-800 active:scale-95' },
+  { id: 'cancel', widget: 'button("Cancel")', tw: 'px-4 py-2 rounded-xl text-sm font-semibold text-(--color-ink)/70 hover:bg-(--color-ink)/10' },
+  { id: 'publish', widget: 'button("Publish")', tw: 'px-5 py-2 rounded-xl bg-(--color-brand) text-(--color-on-brand) text-sm font-semibold shadow-md active:scale-95' },
 ];
 
 export const crates = [
