@@ -289,75 +289,170 @@ function initTokens() {
   );
 }
 
-/* ---------------- Moment 2: curtain and x-ray ---------------- */
+/* ---------------- Moment 1b: 12-component hero bento interactions ---------------- */
 
-function initCurtain() {
-  const cur = $('[data-curtain]');
-  const handle = cur && $('[data-curtain-handle]', cur);
-  if (!cur || !handle) return;
-  const snaps = $$<HTMLButtonElement>('[data-snap]');
-  let split = 50;
+function initBento() {
+  const rootEl = $('[data-bento]');
+  if (!rootEl) return;
 
-  const set = (v: number, snap = false) => {
-    split = Math.min(100, Math.max(0, v));
-    cur.classList.toggle('is-snapping', snap && !reduced());
-    cur.style.setProperty('--split', `${split}%`);
-    const n = Math.round(split);
-    handle.setAttribute('aria-valuenow', String(n));
-    handle.setAttribute(
-      'aria-valuetext',
-      n >= 100 ? 'All raw Iced' : n <= 0 ? 'All ISS' : `${n} percent raw Iced, ${100 - n} percent ISS`,
+  // Live tw!() inspector readout when hovering or focusing any bento card.
+  const labelEl = $('[data-bento-label]', rootEl);
+  const codeEl = $('[data-bento-code]', rootEl);
+  if (labelEl && codeEl) {
+    $$<HTMLElement>('[data-bento-card]', rootEl).forEach((card) => {
+      const showCard = () => {
+        labelEl.textContent = card.dataset.bentoLabel ?? '';
+        codeEl.textContent = `tw!("${card.dataset.bentoTw ?? ''}")`;
+      };
+      card.addEventListener('pointerenter', showCard);
+      card.addEventListener('focusin', showCard);
+    });
+  }
+
+  // Player favorite + play/pause buttons.
+  const likeBtn = $<HTMLButtonElement>('[data-like-btn]', rootEl);
+  likeBtn?.addEventListener('click', () => {
+    const on = likeBtn.getAttribute('aria-pressed') !== 'true';
+    likeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const playBtn = $<HTMLButtonElement>('[data-play-btn]', rootEl);
+  playBtn?.addEventListener('click', () => {
+    const on = playBtn.getAttribute('aria-pressed') !== 'true';
+    playBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    playBtn.setAttribute('aria-label', on ? 'Pause track' : 'Play track');
+  });
+
+  // Linux Quick Settings tiles + Volume range.
+  $$<HTMLButtonElement>('[data-toggle-tile]', rootEl).forEach((b) =>
+    b.addEventListener('click', () => {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }),
+  );
+  const volRange = $<HTMLInputElement>('[data-vol-range]', rootEl);
+  const volVal = $('[data-vol-val]', rootEl);
+  if (volRange && volVal) {
+    volRange.addEventListener('input', () => {
+      volVal.textContent = `${volRange.value}%`;
+    });
+  }
+
+  // Preference switches.
+  $$<HTMLButtonElement>('[data-switch]', rootEl).forEach((b) =>
+    b.addEventListener('click', () => {
+      const on = b.getAttribute('aria-checked') !== 'true';
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    }),
+  );
+
+  // Junco inbox selection.
+  const mailRows = $$<HTMLButtonElement>('[data-mail-row]', rootEl);
+  mailRows.forEach((row) =>
+    row.addEventListener('click', () => {
+      mailRows.forEach((r) => {
+        const on = r === row;
+        r.classList.toggle('is-selected', on);
+        r.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }),
+  );
+
+  // Command palette live search + real actions.
+  const palInput = $<HTMLInputElement>('[data-pal-input]', rootEl);
+  const palItems = $$<HTMLElement>('[data-pal-text]', rootEl);
+  palInput?.addEventListener('input', () => {
+    const q = palInput.value.trim().toLowerCase();
+    palItems.forEach((item) => {
+      const match = !q || (item.dataset.palText ?? '').includes(q) || (item.textContent ?? '').toLowerCase().includes(q);
+      item.hidden = !match;
+    });
+  });
+  $$<HTMLButtonElement>('[data-pal-action]', rootEl).forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.palAction;
+      if (act === 'toggle-theme') setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', btn);
+      if (act === 'copy-install') copyText('cargo add iced iss');
+      if (act === 'toggle-plain') setPlain(!plain());
+    }),
+  );
+
+  // Segmented control groups.
+  $$('[data-seg-group]', rootEl).forEach((group) => {
+    const btns = $$<HTMLButtonElement>('[role="radio"]', group);
+    btns.forEach((b) =>
+      b.addEventListener('click', () => {
+        btns.forEach((o) => o.setAttribute('aria-checked', o === b ? 'true' : 'false'));
+      }),
     );
-    snaps.forEach((b) => b.setAttribute('aria-pressed', Math.abs(Number(b.dataset.snap) - split) < 0.5 ? 'true' : 'false'));
-  };
+  });
 
-  let dragging: number | null = null;
-  const toPct = (clientX: number) => {
-    const r = cur.getBoundingClientRect();
-    return ((clientX - r.left) / r.width) * 100;
-  };
-  handle.addEventListener('pointerdown', (e) => {
-    if (dragging !== null) return; // Ignore a second finger mid-drag.
-    dragging = e.pointerId;
-    handle.setPointerCapture(e.pointerId);
-    cur.classList.add('is-dragging');
-    set(toPct(e.clientX));
-    e.preventDefault();
-  });
-  handle.addEventListener('pointermove', (e) => {
-    if (e.pointerId === dragging) set(toPct(e.clientX));
-  });
-  const end = (e: PointerEvent) => {
-    if (e.pointerId !== dragging) return;
-    dragging = null;
-    cur.classList.remove('is-dragging');
-  };
-  handle.addEventListener('pointerup', end);
-  handle.addEventListener('pointercancel', end);
-  handle.addEventListener('keydown', (e) => {
-    const step = e.shiftKey ? 20 : 5;
-    const keys: Record<string, number> = {
-      ArrowLeft: split - step,
-      ArrowDown: split - step,
-      ArrowRight: split + step,
-      ArrowUp: split + step,
-      PageDown: split - 20,
-      PageUp: split + 20,
-      Home: 0,
-      End: 100,
+  // Release checklist with dynamic counter + progress bar.
+  const checkList = $('[data-check-list]', rootEl);
+  const checkCount = $('[data-check-count]', rootEl);
+  const checkBar = $<HTMLElement>('[data-check-bar]', rootEl);
+  if (checkList && checkCount && checkBar) {
+    const items = $$<HTMLButtonElement>('[role="checkbox"]', checkList);
+    const syncChecks = () => {
+      const done = items.filter((i) => i.getAttribute('aria-checked') === 'true').length;
+      checkCount.textContent = `${done} / ${items.length} ready`;
+      checkBar.style.width = `${Math.round((done / items.length) * 100)}%`;
     };
-    if (!(e.key in keys)) return;
-    e.preventDefault();
-    set(keys[e.key], e.key === 'Home' || e.key === 'End');
-  });
-  snaps.forEach((b) => b.addEventListener('click', () => set(Number(b.dataset.snap), true)));
+    items.forEach((item) =>
+      item.addEventListener('click', () => {
+        const on = item.getAttribute('aria-checked') !== 'true';
+        item.setAttribute('aria-checked', on ? 'true' : 'false');
+        syncChecks();
+      }),
+    );
+  }
 
-  // X-ray: the tag snaps to whichever styled widget is under the pointer.
-  const xroot = $('[data-xray-root]', cur);
-  const tag = $('[data-xray-tag]', cur);
+  // Mini calendar date selection.
+  const calGrid = $('[data-cal-grid]', rootEl);
+  if (calGrid) {
+    const days = $$<HTMLButtonElement>('.cal-day', calGrid);
+    days.forEach((d) =>
+      d.addEventListener('click', () => {
+        days.forEach((o) => {
+          const on = o === d;
+          o.classList.toggle('is-active', on);
+          o.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      }),
+    );
+  }
+
+  // Maintainer role cycling pills.
+  const roles = ['Owner', 'Maintainer', 'Reviewer'];
+  $$<HTMLButtonElement>('[data-role-btn]', rootEl).forEach((b) =>
+    b.addEventListener('click', () => {
+      const idx = roles.indexOf(b.textContent?.trim() ?? '');
+      b.textContent = roles[(idx + 1) % roles.length];
+    }),
+  );
+
+  // Live backdrop-blur range tuner.
+  const blurRange = $<HTMLInputElement>('[data-blur-range]', rootEl);
+  const blurVal = $('[data-blur-val]', rootEl);
+  const blurGlass = $<HTMLElement>('[data-blur-glass]', rootEl);
+  if (blurRange && blurVal && blurGlass) {
+    blurRange.addEventListener('input', () => {
+      const px = `${blurRange.value}px`;
+      blurVal.textContent = px;
+      blurGlass.style.backdropFilter = `blur(${px}) saturate(155%)`;
+      blurGlass.style.setProperty('-webkit-backdrop-filter', `blur(${px}) saturate(155%)`);
+    });
+  }
+}
+
+/* ---------------- Moment 2: honest UI x-ray inspector ---------------- */
+
+function initXray() {
+  const stage = $('[data-xray-stage]');
+  const xroot = stage && $('[data-xray-root]');
+  const tag = stage && $('[data-xray-tag]', stage);
   const tagWidget = tag && $('[data-xray-widget]', tag);
   const tagCode = tag && $('[data-xray-code]', tag);
-  if (!xroot || !tag || !tagWidget || !tagCode) return;
+  if (!stage || !xroot || !tag || !tagWidget || !tagCode) return;
   let current: HTMLElement | null = null;
 
   const hide = () => {
@@ -373,7 +468,7 @@ function initCurtain() {
     el.classList.add('is-xray');
     tagWidget.textContent = el.dataset.xWidget ?? '';
     tagCode.innerHTML = `<span class="t-mac">tw!</span>(<span class="t-str">"${classSpans(el.dataset.xTw ?? '')}"</span>)`;
-    const c = cur.getBoundingClientRect();
+    const c = stage.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const w = tag.offsetWidth;
     const h = tag.offsetHeight;
@@ -395,9 +490,6 @@ function initCurtain() {
   xroot.addEventListener('pointerdown', pick);
   xroot.addEventListener('pointerleave', hide);
 
-  // Deep links: ?split=30 and ?xray=publish open the curtain in a given state.
-  const s = Number(params.get('split'));
-  if (params.has('split') && Number.isFinite(s)) set(s);
   const xr = params.get('xray');
   const target = xr && $<HTMLElement>(`[data-x="${CSS.escape(xr)}"]`, xroot);
   if (target) requestAnimationFrame(() => show(target));
@@ -591,7 +683,8 @@ export function boot() {
   initPlain();
   initCopy();
   initTokens();
-  initCurtain();
+  initBento();
+  initXray();
   initSandbox();
   initCta();
 }
