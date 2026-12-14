@@ -553,60 +553,6 @@ function initBento() {
     syncDeck();
   }
 
-  // 5. Command Palette with spring-gliding selection pill + real page actions.
-  const palRoot = $<HTMLElement>('[data-pal-root]', rootEl);
-  if (palRoot) {
-    const palInput = $<HTMLInputElement>('[data-pal-input]', palRoot);
-    const palList = $<HTMLElement>('[data-pal-list]', palRoot);
-    const glide = $<HTMLElement>('[data-pal-glide]', palRoot);
-    const feedback = $('[data-pal-feedback]', palRoot);
-    const items = $$<HTMLElement>('[data-pal-text]', palRoot);
-
-    const moveGlide = (target: HTMLElement | null) => {
-      if (!glide || !target || target.hidden) {
-        if (glide) glide.style.opacity = '0';
-        return;
-      }
-      items.forEach((it) => it.classList.toggle('is-active', it === target));
-      glide.style.opacity = '1';
-      glide.style.width = `${target.offsetWidth}px`;
-      glide.style.height = `${target.offsetHeight}px`;
-      glide.style.transform = `translate(${target.offsetLeft}px, ${target.offsetTop}px)`;
-    };
-
-    items.forEach((item) => {
-      item.addEventListener('pointerenter', () => moveGlide(item));
-      item.addEventListener('focus', () => moveGlide(item));
-    });
-    palInput?.addEventListener('input', () => {
-      const q = palInput.value.trim().toLowerCase();
-      let first: HTMLElement | null = null;
-      items.forEach((item) => {
-        const match = !q || (item.dataset.palText ?? '').includes(q) || (item.textContent ?? '').toLowerCase().includes(q);
-        item.hidden = !match;
-        if (match && !first) first = item;
-      });
-      moveGlide(first);
-    });
-    $$<HTMLButtonElement>('[data-pal-action]', palRoot).forEach((btn) =>
-      btn.addEventListener('click', () => {
-        const act = btn.dataset.palAction;
-        if (act === 'toggle-theme') setLook(LOOK[currentLook()].scheme === 'dark' ? 'cream' : 'roki', btn);
-        if (act === 'copy-install') copyText('cargo add iced iss');
-        if (act === 'toggle-plain') setPlain(!plain());
-        if (act === 'reset-player') {
-          $$<HTMLButtonElement>('[data-tok][aria-pressed="false"]', rootEl).forEach((tok) => tok.click());
-        }
-      }),
-    );
-    if (palList) {
-      const resync = () => moveGlide(items.find((i) => i.classList.contains('is-active') && !i.hidden) ?? items.find((i) => !i.hidden) ?? null);
-      requestAnimationFrame(resync);
-      document.fonts?.ready.then(resync);
-      window.addEventListener('resize', resync);
-    }
-  }
-
   // 6. Paper-Plane Send button + Tactile SVG Checklist with Radial Progress Ring.
   const sendBox = $<HTMLElement>('[data-send-box]', rootEl);
   if (sendBox) {

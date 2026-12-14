@@ -3,7 +3,6 @@ import Wordmark from './Wordmark.astro';
 import Ico from './Ico.astro';
 import BentoPlayer from './bento/BentoPlayer.astro';
 import BentoCardStack from './bento/BentoCardStack.astro';
-import BentoCommandPalette from './bento/BentoCommandPalette.astro';
 import BentoDepthGlass from './bento/BentoDepthGlass.astro';
 import { looks, bentoSnippets } from '../../data/landing';
 
@@ -41,7 +40,7 @@ const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
     </div>
   </div>
 
-  <!-- Same 1320px outer rail (.wrap) as every section below, flush balanced columns -->
+  <!-- Same 1320px outer rail (.wrap) as every section below, 3 balanced frosted-glass cards -->
   <div class="wrap bento-wrap">
     <div class="bento-shell" data-bento>
       <div class="bento-bar">
@@ -72,13 +71,10 @@ const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
         </div>
       </div>
 
-      <div class="bento-grid bento-grid-balanced">
+      <div class="bento-grid">
         <BentoPlayer meta={byId.player} />
         <BentoCardStack meta={byId.stack} />
         <BentoDepthGlass meta={byId.depth} />
-        <div class="bento-wide">
-          <BentoCommandPalette meta={byId.palette} />
-        </div>
       </div>
     </div>
   </div>

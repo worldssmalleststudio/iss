@@ -846,24 +846,9 @@ html[data-theme='dark'] .hero-orbit { opacity: 0.06; }
   align-items: stretch;
 }
 
-.bento-wide {
-  grid-column: 1 / -1;
-}
-
 .bcard-fill {
   height: 100%;
   justify-content: space-between;
-}
-
-.bento-wide .pal-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 8px;
-}
-
-.bento-wide .pal-glide {
-  left: 0;
-  right: auto;
 }
 
 .bento-col {
@@ -1040,7 +1025,7 @@ html[data-theme='dark'] .np {
   width: 2.5px;
   height: 4px;
   border-radius: 99px;
-  background: #1e78b8;
+  background: var(--accent);
   transition: height 180ms var(--ease-out);
 }
 .np-eq.is-playing i:nth-child(1) { animation: eq-bounce 920ms ease-in-out infinite; }
@@ -1661,130 +1646,6 @@ html[data-theme='dark'] .scard-ico-ink { background: rgba(255, 255, 255, 0.10); 
   justify-content: space-between;
   padding: 4px 6px 2px;
 }
-
-/* 5. Raycast-Grade Command Palette with Spring-Gliding Selection Pill */
-.bcard-cmd {
-  padding: 10px;
-}
-.pal-shell {
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: var(--code-bg);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.pal-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 11px 13px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-}
-.pal-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: 500 13px/1.4 var(--body);
-  outline: none;
-}
-.pal-input::placeholder { color: var(--muted); font-weight: 400; }
-.kbd-pair { display: inline-flex; gap: 4px; }
-.kbd-cap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 21px;
-  padding: 0 5px;
-  border-radius: 6px;
-  border: 1px solid var(--line-hi);
-  background: var(--surface-solid);
-  box-shadow: inset 0 1px 0 var(--spec), 0 1.5px 0 var(--line-hi);
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-html[data-theme='dark'] .kbd-cap { background: rgba(255, 255, 255, 0.07); }
-
-.pal-list {
-  position: relative;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.pal-glide {
-  position: absolute;
-  top: 0;
-  left: 6px;
-  right: 6px;
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  pointer-events: none;
-  opacity: 0;
-  transition: transform 240ms var(--ease-spring), height 180ms var(--ease-out), opacity 140ms var(--ease-out);
-}
-.pal-item {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 10px;
-  border-radius: 10px;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-}
-.pal-ico {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--surface-solid);
-  border: 1px solid var(--line);
-  color: var(--ink-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: color 140ms var(--ease-out), border-color 140ms var(--ease-out);
-}
-.pal-item.is-active .pal-ico {
-  color: var(--accent);
-  border-color: var(--line-hi);
-}
-.pal-txt {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-.pal-txt strong { font-size: 12.5px; font-weight: 600; color: var(--ink); line-height: 1.2; }
-.pal-txt span { font-size: 11px; color: var(--muted); }
-.pal-item[hidden] { display: none; }
-
-.pal-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 13px;
-  border-top: 1px solid var(--line);
-  background: var(--surface-subtle);
-  font-size: 11px;
-  color: var(--muted);
-}
-.pal-hints { display: inline-flex; align-items: center; gap: 5px; }
 
 /* 6. Paper-Plane Send + Kinetic SVG Checklist & Radial Progress Ring */
 .bcard-kinetic { gap: 14px; }
@@ -3297,7 +3158,6 @@ html[data-theme='dark'] .ed-pane {
 
 @media (max-width: 720px) {
   .bento-grid { grid-template-columns: 1fr; }
-  .bento-wide .pal-list { grid-template-columns: 1fr; }
   .bento-shell { padding: 10px; border-radius: 20px; }
   .bento-inspector { width: 100%; border-radius: 12px; }
   .bi-code { max-width: 100%; }

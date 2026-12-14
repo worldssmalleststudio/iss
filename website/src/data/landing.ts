@@ -34,7 +34,6 @@ export const bentoSnippets: BentoSnippet[] = [
   { id: 'player', label: 'Glass media player', widget: 'container(player)', tw: 'w-full p-5 rounded-3xl bg-(--color-card)/75 backdrop-blur-xl shadow-xl text-(--color-ink)' },
   { id: 'stack', label: '3D glass card stack', widget: 'column![notifs]', tw: 'p-4 rounded-3xl bg-(--color-card)/80 backdrop-blur-xl border border-(--color-ink)/15 shadow-xl' },
   { id: 'depth', label: '3D specular glass pass', widget: 'container(pass)', tw: 'p-5 rounded-3xl bg-(--color-card)/70 backdrop-blur-xl border border-(--color-ink)/15 shadow-2xl' },
-  { id: 'palette', label: 'Command palette', widget: 'container(palette)', tw: 'p-4 rounded-2xl bg-(--color-card)/90 backdrop-blur-xl border border-(--color-ink)/10 shadow-lg' },
 ];
 
 const toggleable = new Set(heroToggles.map((t) => t.tw));
