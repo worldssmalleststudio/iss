@@ -981,6 +981,54 @@ function initCta() {
   io.observe(cta);
 }
 
+/* ---------------- Live GitHub stars pill ---------------- */
+
+function initGitHubStars() {
+  const countEls = $$<HTMLElement>('[data-gh-stars]');
+  const links = $$<HTMLAnchorElement>('[data-gh-stars-link]');
+  if (!countEls.length) return;
+
+  const CACHE_KEY = 'iss:gh-stars:v1';
+  const TTL_MS = 15 * 60 * 1000;
+  const fmt = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(n));
+  const apply = (count: number) => {
+    const label = fmt(count);
+    countEls.forEach((el) => (el.textContent = label));
+    links.forEach((el) => el.setAttribute('aria-label', `Star us on GitHub (${count} stars)`));
+  };
+
+  try {
+    const raw = sessionStorage.getItem(CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { count?: number; ts?: number };
+      if (typeof parsed.count === 'number' && typeof parsed.ts === 'number' && Date.now() - parsed.ts < TTL_MS) {
+        apply(parsed.count);
+        return;
+      }
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+
+  fetch('https://api.github.com/repos/worldssmalleststudio/iss', {
+    headers: { Accept: 'application/vnd.github+json' },
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: { stargazers_count?: unknown } | null) => {
+      if (data && typeof data.stargazers_count === 'number' && Number.isFinite(data.stargazers_count)) {
+        apply(data.stargazers_count);
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify({ count: data.stargazers_count, ts: Date.now() }));
+        } catch {
+          // Ignore storage quota errors.
+        }
+      }
+    })
+    .catch(() => {
+      // Keep build-time star count when offline or rate-limited.
+    });
+}
+
 /* ---------------- Boot ---------------- */
 
 export function boot() {
@@ -993,4 +1041,5 @@ export function boot() {
   initXray();
   initSandbox();
   initCta();
+  initGitHubStars();
 }

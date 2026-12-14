@@ -45,6 +45,7 @@ export default defineConfig({
       components: {
         ThemeSelect: './src/components/ThemeToggle.astro',
         ThemeProvider: './src/components/ThemeProvider.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
       },
       social: [
         {
