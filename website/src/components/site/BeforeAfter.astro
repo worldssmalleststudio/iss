@@ -10,7 +10,7 @@ const css = twCss('[data-tw-id="after-card"]', afterClasses);
 <section class="sec" id="before-after" aria-labelledby="ba-title">
   <div class="frame">
     <header class="sec-head">
-      <p class="eyebrow">Raw Iced or ISS</p>
+      <p class="eyebrow" data-tone="sky">Raw Iced or ISS</p>
       <h2 id="ba-title">A style closure, or one class string</h2>
       <p>
         Both snippets style the same card, dark mode included. On the left is the closure Iced asks for today.
@@ -19,7 +19,7 @@ const css = twCss('[data-tw-id="after-card"]', afterClasses);
     </header>
 
     <div class="ba-grid">
-      <div class="panel ba-pane">
+      <div class="panel ba-pane ba-before">
         <div class="panel-head">
           <span class="panel-title">Iced, by hand</span>
           <span class="panel-count">{lines(beforeCode)} lines</span>
@@ -28,7 +28,7 @@ const css = twCss('[data-tw-id="after-card"]', afterClasses);
       </div>
 
       <div class="ba-side">
-        <div class="panel ba-pane">
+        <div class="panel ba-pane ba-after">
           <div class="panel-head">
             <span class="panel-title">With ISS</span>
             <span class="panel-count is-accent">{lines(afterCode)} lines</span>
@@ -36,7 +36,7 @@ const css = twCss('[data-tw-id="after-card"]', afterClasses);
           <pre class="code code-wrap" aria-label="The same card with tw!"><code set:html={highlightRust(afterCode)} /></pre>
         </div>
 
-        <div class="panel ba-pane">
+        <div class="panel ba-pane ba-preview">
           <div class="panel-head">
             <span class="panel-title">Preview</span>
             <span class="panel-hint">dark: classes switch with the theme</span>

@@ -18,7 +18,7 @@ const callParts = (call: string) => {
 <section class="sec" id="proof" aria-labelledby="proof-title">
   <div class="frame">
     <header class="sec-head">
-      <p class="eyebrow">Coverage and parity</p>
+      <p class="eyebrow" data-tone="sky">Coverage and parity</p>
       <h2 id="proof-title">Checked against Tailwind, class by class</h2>
       <p>
         ISS covers every utility page in the Tailwind CSS v4 reference. Its parity suite renders the same markup in
@@ -28,8 +28,8 @@ const callParts = (call: string) => {
 
     <dl class="stats">
       {
-        stats.map((s) => (
-          <div class="stat">
+        stats.map((s, i) => (
+          <div class="stat" data-tone={['sky', 'peach', 'butter', 'cream'][i]}>
             <dt>{s.label}</dt>
             <dd>{s.value}</dd>
           </div>
@@ -76,6 +76,7 @@ const callParts = (call: string) => {
                 )}
               </div>
               <figcaption>
+                <span class="proof-label">Browser preview</span>
                 <span class="proof-title">{c.title}</span>
                 <span class="proof-note">{c.note}</span>
               </figcaption>

@@ -1,111 +1,123 @@
 /*
- * ISS docs chrome, matched to the home page: a white page (or near-black in dark mode),
- * zinc hairlines, flat panels and a sky accent. ThemeProvider.astro applies the saved
- * theme before first paint, and ThemeToggle.astro switches it from the header. Both
- * share the 'starlight-theme' key with the home page.
+ * ISS docs chrome, matched to the home page's sticker look: warm porcelain in light mode,
+ * soft slate in dark, ink edges with hard offset shadows, Fredoka headings and the pastel
+ * trio (sky, peach, butter) from the sticker logo. ThemeProvider.astro applies the saved
+ * theme before first paint, and ThemeToggle.astro switches it from the header. Both share
+ * the 'starlight-theme' key with the home page.
  */
 
 :root {
-  --sl-font: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --sl-font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+  --sl-font: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+  --iss-display: 'Fredoka Variable', 'Fredoka', ui-rounded, system-ui, sans-serif;
 
-  --sl-nav-height: 4rem;
+  --sl-nav-height: 4.25rem;
   --sl-sidebar-width: 17.5rem;
   --sl-content-width: 64rem;
   --sl-content-pad-x: 2.25rem;
 
   /* Starlight asides and badges: note and tip in sky, success in cyan, never violet or green. */
-  --sl-hue-blue: 200;
-  --sl-hue-purple: 199;
+  --sl-hue-blue: 205;
+  --sl-hue-purple: 205;
   --sl-hue-green: 190;
+
+  --iss-sky: #7cc4fa;
+  --iss-peach: #f5a3ae;
+  --iss-butter: #f7d37a;
+  --iss-ink-fixed: #1e2028;
+  --iss-bw: 1.5px;
 
   /* Render stages keep the dark ground the preview images were drawn on. */
   --iss-stage-bg: #111018;
   --iss-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* ---------- Light (default) ---------- */
+/* ---------- Light (default): warm porcelain ---------- */
 :root[data-theme='light'],
 [data-theme='light'] ::backdrop {
   color-scheme: light;
-  --sl-color-white: #09090b;
-  --sl-color-gray-1: #18181b;
-  --sl-color-gray-2: #3f3f46;
-  --sl-color-gray-3: #52525b;
-  --sl-color-gray-4: #a1a1aa;
-  --sl-color-gray-5: #e4e4e7;
-  --sl-color-gray-6: #f4f4f5;
-  --sl-color-gray-7: #fafafa;
-  --sl-color-black: #ffffff;
+  --sl-color-white: #1e2028;
+  --sl-color-gray-1: #2a2d38;
+  --sl-color-gray-2: #3b3f4c;
+  --sl-color-gray-3: #555a69;
+  --sl-color-gray-4: #9a9da8;
+  --sl-color-gray-5: #e7e1d6;
+  --sl-color-gray-6: #f4eee4;
+  --sl-color-gray-7: #faf6ef;
+  --sl-color-black: #fffdf9;
 
-  --sl-color-accent-low: #e0f2fe;
-  --sl-color-accent: #0284c7;
-  --sl-color-accent-high: #075985;
+  --sl-color-accent-low: #eaf5ff;
+  --sl-color-accent: #1f6fae;
+  --sl-color-accent-high: #0e4775;
 
-  --sl-color-text: #3f3f46;
-  --sl-color-text-accent: #0369a1;
-  --sl-color-text-invert: #ffffff;
-  --sl-color-bg: #ffffff;
-  --sl-color-bg-nav: rgb(255 255 255 / 0.86);
-  --sl-color-bg-sidebar: #ffffff;
-  --sl-color-bg-inline-code: #f4f4f5;
-  --sl-color-hairline-light: #f4f4f5;
-  --sl-color-hairline: #e4e4e7;
-  --sl-color-hairline-shade: #d4d4d8;
-  --sl-color-backdrop-overlay: rgb(255 255 255 / 0.7);
+  --sl-color-text: #3b3f4c;
+  --sl-color-text-accent: #1f6fae;
+  --sl-color-text-invert: #fffdf9;
+  --sl-color-bg: #fcf9f4;
+  --sl-color-bg-nav: rgb(252 249 244 / 0.9);
+  --sl-color-bg-sidebar: #fcf9f4;
+  --sl-color-bg-inline-code: #fff8e6;
+  --sl-color-hairline-light: #f1ebe1;
+  --sl-color-hairline: #e7e1d6;
+  --sl-color-hairline-shade: #d6cec0;
+  --sl-color-backdrop-overlay: rgb(252 249 244 / 0.72);
 
-  --iss-surface: #fafafa;
-  --iss-code-bg: #fafafa;
-  --iss-line: #e4e4e7;
-  --iss-line-hi: rgb(2 132 199 / 0.35);
-  --iss-ink: #09090b;
-  --iss-ink-2: #3f3f46;
-  --iss-muted: #71717a;
-  --iss-head: #fafafa;
-  --iss-accent-soft: rgb(2 132 199 / 0.08);
-  --iss-shadow: 0 1px 2px rgb(9 9 11 / 0.05);
+  --iss-surface: #ffffff;
+  --iss-code-bg: #fffdf9;
+  --iss-line: #e7e1d6;
+  --iss-line-hi: #1e2028;
+  --iss-edge: #1e2028;
+  --iss-lip: #1e2028;
+  --iss-ink: #1e2028;
+  --iss-ink-2: #3b3f4c;
+  --iss-muted: #555a69;
+  --iss-head: #fffdf9;
+  --iss-accent-soft: #eaf5ff;
+  --iss-shadow: 0 3px 0 #1e2028;
 }
 
-/* ---------- Dark ---------- */
+/* ---------- Dark: soft slate, never #000 ---------- */
 :root,
 :root[data-theme='dark'],
 [data-theme='dark'] ::backdrop {
   color-scheme: dark;
-  --sl-color-white: #fafafa;
-  --sl-color-gray-1: #f4f4f5;
-  --sl-color-gray-2: #d4d4d8;
-  --sl-color-gray-3: #a1a1aa;
-  --sl-color-gray-4: #71717a;
-  --sl-color-gray-5: #27272a;
-  --sl-color-gray-6: #18181b;
-  --sl-color-black: #09090b;
+  --sl-color-white: #f3eee6;
+  --sl-color-gray-1: #e7e3db;
+  --sl-color-gray-2: #c9c6d0;
+  --sl-color-gray-3: #b0b3c2;
+  --sl-color-gray-4: #8e92a5;
+  --sl-color-gray-5: #35384a;
+  --sl-color-gray-6: #1f212c;
+  --sl-color-black: #16171f;
 
-  --sl-color-accent-low: #082f49;
-  --sl-color-accent: #38bdf8;
-  --sl-color-accent-high: #bae6fd;
+  --sl-color-accent-low: #1e2b3a;
+  --sl-color-accent: #7cc4fa;
+  --sl-color-accent-high: #cfe8fd;
 
-  --sl-color-text: #d4d4d8;
-  --sl-color-text-accent: #7dd3fc;
-  --sl-color-text-invert: #09090b;
-  --sl-color-bg: #09090b;
-  --sl-color-bg-nav: rgb(9 9 11 / 0.84);
-  --sl-color-bg-sidebar: #09090b;
-  --sl-color-bg-inline-code: #18181b;
+  --sl-color-text: #d6d3dc;
+  --sl-color-text-accent: #9fd4fb;
+  --sl-color-text-invert: #16171f;
+  --sl-color-bg: #16171f;
+  --sl-color-bg-nav: rgb(22 23 31 / 0.88);
+  --sl-color-bg-sidebar: #16171f;
+  --sl-color-bg-inline-code: #292c3a;
   --sl-color-hairline-light: rgb(255 255 255 / 0.05);
   --sl-color-hairline: rgb(255 255 255 / 0.08);
   --sl-color-hairline-shade: rgb(255 255 255 / 0.12);
-  --sl-color-backdrop-overlay: rgb(9 9 11 / 0.72);
+  --sl-color-backdrop-overlay: rgb(22 23 31 / 0.74);
 
-  --iss-surface: #111113;
-  --iss-code-bg: #0c0c0e;
-  --iss-line: rgb(255 255 255 / 0.08);
-  --iss-line-hi: rgb(56 189 248 / 0.4);
-  --iss-ink: #fafafa;
-  --iss-ink-2: #d4d4d8;
-  --iss-muted: #a1a1aa;
-  --iss-head: #111113;
-  --iss-accent-soft: rgb(56 189 248 / 0.1);
-  --iss-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --iss-surface: #1f212c;
+  --iss-code-bg: #191a23;
+  --iss-line: #35384a;
+  --iss-line-hi: #7cc4fa;
+  --iss-edge: #35384a;
+  --iss-lip: #0b0c11;
+  --iss-ink: #f3eee6;
+  --iss-ink-2: #d6d3dc;
+  --iss-muted: #b0b3c2;
+  --iss-head: #1b1c26;
+  --iss-accent-soft: rgb(124 196 250 / 0.12);
+  --iss-shadow: 0 3px 0 #0b0c11;
 }
 
 /* ---------- Ground ---------- */
@@ -113,32 +125,45 @@ body {
   background: var(--sl-color-bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  font-feature-settings: 'cv11', 'ss01';
+  /* Plus Jakarta Sans sets tight word spaces; open them a touch for body copy. */
+  word-spacing: 0.05em;
+}
+
+code,
+pre,
+kbd,
+.expressive-code,
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+h1#_top {
+  word-spacing: normal;
 }
 
 ::selection {
-  background: var(--iss-accent-soft);
+  background: var(--iss-butter);
+  color: var(--iss-ink-fixed);
 }
 
 html:not([data-has-sidebar]) {
   --sl-content-width: 78rem;
 }
 
-/* Top bar and sidebars: flat, separated by hairlines */
+/* Top bar and sidebars: porcelain (or slate), separated by a soft rule */
 header.header {
   background: var(--sl-color-bg-nav) !important;
-  backdrop-filter: blur(12px) saturate(140%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  border-bottom: 1px solid var(--iss-line);
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
+  border-bottom: var(--iss-bw) solid var(--iss-line);
 }
 
 .sidebar-pane {
   background: var(--sl-color-bg-sidebar) !important;
-  border-inline-end: 1px solid var(--iss-line) !important;
+  border-inline-end: var(--iss-bw) solid var(--iss-line) !important;
 }
 
 .right-sidebar {
-  border-inline-start: 1px solid var(--iss-line) !important;
+  border-inline-start: var(--iss-bw) solid var(--iss-line) !important;
   background: transparent;
 }
 
@@ -156,7 +181,7 @@ header.header {
   }
 }
 
-/* Brand: the lockup replaces the title text */
+/* Brand: the sticker logo replaces the title text */
 .site-title {
   gap: 0.6rem !important;
   color: var(--iss-ink) !important;
@@ -164,7 +189,8 @@ header.header {
 
 .site-title img {
   width: auto !important;
-  height: 26px !important;
+  height: 50px !important;
+  margin-block: -4px -6px;
 }
 
 /* Typography */
@@ -172,41 +198,43 @@ header.header {
 .sl-markdown-content h2,
 .sl-markdown-content h3,
 h1#_top {
-  letter-spacing: -0.03em;
-  font-weight: 650;
+  font-family: var(--iss-display);
+  letter-spacing: -0.005em;
+  font-weight: 600;
   color: var(--iss-ink);
 }
 
 .sl-markdown-content code:not(pre code) {
-  border-radius: 6px;
-  padding: 0.14em 0.42em;
+  border-radius: 7px;
+  padding: 0.12em 0.42em;
   font-size: 0.86em;
   border: 1px solid var(--iss-line);
+  font-variant-ligatures: none;
 }
 
 .sl-markdown-content a {
   text-underline-offset: 0.18em;
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: 1.5px;
 }
 
-/* Tables */
+/* Tables: a white card with an ink edge */
 .sl-markdown-content table {
   display: table;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: 10px;
+  border-radius: 14px;
   overflow: hidden;
-  border: 1px solid var(--iss-line);
-  background: var(--sl-color-bg);
+  border: var(--iss-bw) solid var(--iss-edge);
+  background: var(--iss-surface);
 }
 
 .sl-markdown-content thead th {
   background: var(--iss-head);
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--sl-color-gray-3);
-  border-bottom: 1px solid var(--iss-line);
+  border-bottom: var(--iss-bw) solid var(--iss-line);
   padding: 0.7rem 0.9rem;
 }
 
@@ -230,55 +258,89 @@ h1#_top {
   }
 }
 
-/* Tabs */
+/* Tabs: sticker pills */
 starlight-tabs .tablist-wrapper {
-  border-bottom: 1px solid var(--iss-line);
+  border-bottom: 0;
+}
+
+starlight-tabs [role='tablist'] {
+  gap: 0.4rem;
+  border-bottom: 0 !important;
 }
 
 starlight-tabs [role='tab'] {
   font-size: 0.84rem;
-  font-weight: 560;
-  padding: 0.48rem 0.9rem;
+  font-weight: 650;
+  padding: 0.38rem 0.95rem !important;
+  border: var(--iss-bw) solid var(--iss-line) !important;
+  border-radius: 999px;
+  margin-bottom: 0.5rem !important;
 }
 
 starlight-tabs [role='tab'][aria-selected='true'] {
-  color: var(--iss-ink);
-  border-bottom-color: var(--iss-ink);
+  color: var(--iss-ink-fixed);
+  background: var(--iss-sky);
+  border-color: var(--iss-ink-fixed) !important;
+  box-shadow: 0 2px 0 var(--iss-ink-fixed);
 }
 
-/* Code frames: flat panel with a hairline */
+/* Code frames: ink edge with a hard offset shadow */
 .expressive-code .frame {
-  border-radius: 10px !important;
-  box-shadow: none !important;
+  border-radius: 14px !important;
+  border: var(--iss-bw) solid var(--iss-edge) !important;
+  box-shadow: var(--iss-shadow) !important;
+  overflow: hidden;
 }
 
 .expressive-code pre {
   background: var(--iss-code-bg) !important;
-  border-color: var(--iss-line) !important;
+  border: 0 !important;
+  font-variant-ligatures: none;
+}
+
+.expressive-code .frame .header {
+  border-bottom: 1px solid var(--iss-line);
 }
 
 /* Cards */
 .card,
 .sl-link-card {
   background: var(--iss-surface) !important;
-  border: 1px solid var(--iss-line) !important;
-  border-radius: 10px !important;
-  box-shadow: none;
-  transition: border-color 160ms ease;
+  border: var(--iss-bw) solid var(--iss-edge) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--iss-shadow);
+  transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .sl-link-card:hover {
-    border-color: var(--iss-line-hi) !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 0 var(--iss-lip);
   }
 }
 
-/* Sidebar */
+.sl-link-card:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--iss-lip);
+}
+
+/* Docs preview components: same ink edge as the home page panels */
+html:root .iss-preview,
+html:root .iss-live-card {
+  border: var(--iss-bw) solid var(--iss-edge);
+}
+
+/* Sidebar: the current page is a sky sticker pill */
 nav.sidebar a[aria-current='page'] {
-  background: var(--iss-accent-soft) !important;
-  color: var(--sl-color-text-accent) !important;
-  font-weight: 600;
-  border-radius: 8px;
+  background: var(--iss-sky) !important;
+  color: var(--iss-ink-fixed) !important;
+  font-weight: 700;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 var(--iss-bw) var(--iss-ink-fixed);
+}
+
+nav.sidebar a:not([aria-current='page']):hover {
+  border-radius: 999px;
 }
 
 /* Utility page metadata row */
@@ -294,13 +356,13 @@ nav.sidebar a[aria-current='page'] {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.28rem 0.68rem;
+  padding: 0.28rem 0.7rem;
   border-radius: 999px;
   font-size: 0.76rem;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--sl-color-gray-2);
   background: var(--iss-surface);
-  border: 1px solid var(--iss-line);
+  border: var(--iss-bw) solid var(--iss-line);
   text-decoration: none;
 }
 
@@ -310,9 +372,13 @@ nav.sidebar a[aria-current='page'] {
 }
 
 .iss-pill-accent {
-  color: var(--sl-color-text-accent);
-  background: var(--iss-accent-soft);
-  border-color: var(--iss-line-hi);
+  color: var(--iss-ink-fixed);
+  background: var(--iss-butter);
+  border-color: var(--iss-ink-fixed);
+}
+
+.iss-pill-accent:hover {
+  color: var(--iss-ink-fixed);
 }
 
 @media (max-width: 720px) {
@@ -321,10 +387,16 @@ nav.sidebar a[aria-current='page'] {
   }
 }
 
-/* Asides: a hairline panel with a colored edge, not a tinted wash */
+/* Asides: a white card with an ink edge and a thick colored spine */
 .starlight-aside {
   background: var(--iss-surface);
-  border: 1px solid var(--iss-line);
-  border-inline-start: 3px solid var(--sl-color-asides-border);
-  border-radius: 8px;
+  border: var(--iss-bw) solid var(--iss-edge);
+  border-inline-start: 6px solid var(--sl-color-asides-border);
+  border-radius: 14px;
+  box-shadow: var(--iss-shadow);
+}
+
+.starlight-aside__title {
+  font-family: var(--iss-display);
+  font-weight: 600;
 }

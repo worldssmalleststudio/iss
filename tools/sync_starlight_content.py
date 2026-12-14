@@ -26,6 +26,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import brand_mark
+import sticker_mark
 from docs_data.utilities_a import SECTIONS_A, UTILITIES_A
 from docs_data.utilities_b import SECTIONS_B, UTILITIES_B
 
@@ -308,7 +309,12 @@ export default defineConfig({{
           href: 'https://github.com/worldssmalleststudio/iss',
         }},
       ],
-      customCss: ['./src/styles/custom.css'],
+      customCss: [
+        '@fontsource-variable/fredoka',
+        '@fontsource-variable/plus-jakarta-sans',
+        '@fontsource-variable/jetbrains-mono',
+        './src/styles/custom.css',
+      ],
       head: [
         {{
           tag: 'link',
@@ -317,21 +323,6 @@ export default defineConfig({{
         {{
           tag: 'link',
           attrs: {{ rel: 'icon', href: '/favicon.ico', sizes: 'any' }},
-        }},
-        {{
-          tag: 'link',
-          attrs: {{ rel: 'preconnect', href: 'https://fonts.googleapis.com' }},
-        }},
-        {{
-          tag: 'link',
-          attrs: {{ rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }},
-        }},
-        {{
-          tag: 'link',
-          attrs: {{
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@400;500&display=swap',
-          }},
         }},
         {{
           tag: 'meta',
@@ -1838,75 +1829,102 @@ import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
         write_text(os.path.join(DOCS_CONTENT_DIR, "utilities", f"{slug}.mdx"), page_mdx)
 
 
-# The "iss" wordmark from website/src/components/site/Wordmark.astro (viewBox 0 0 63 46),
-# as polylines so PIL can draw it. Each "s" is two straight runs joined by quarter arcs.
-def generate_og_card() -> None:
-    """Render the 1200x630 OG card (<= 80 KB) in the light site style: framed column, hatched rails, lockup, headline and a tw! snippet."""
-    from PIL import Image, ImageDraw, ImageFont, features
+def _site_font(package: str, file: str, weight: int, size: int):
+    """Loads a variable woff2 from the site's @fontsource-variable packages at one weight."""
+    from PIL import ImageFont
 
+    path = os.path.join(WEBSITE_DIR, "node_modules", "@fontsource-variable", package, "files", file)
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}: run `bun install` in website/ first.")
+    font = ImageFont.truetype(path, size)
+    font.set_variation_by_axes([weight])
+    return font
+
+
+def generate_og_card() -> None:
+    """Render the 1200x630 OG card (<= 80 KB) in the v5 sticker style: porcelain ground, the
+    sticker logo, a Fredoka headline and a tactile tw! card with pastel class pills."""
+    from PIL import Image, ImageDraw, features
 
     out_path = os.path.join(WEBSITE_DIR, "public", "assets", "og-card.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
     W, H, SS = 1200, 630, 2  # drawn at 2x and scaled down for clean edges
-    img = Image.new("RGB", (W * SS, H * SS), (255, 255, 255))
+    ink = (30, 32, 40, 255)
+    muted = (85, 90, 105, 255)
+    faint = (107, 111, 126, 255)
+    rule = (231, 225, 214, 255)
+    sky, peach, butter = (124, 196, 250, 255), (245, 163, 174, 255), (247, 211, 122, 255)
+    sky_ink, peach_ink, butter_ink = (31, 111, 174, 255), (178, 58, 80, 255), (138, 92, 10, 255)
+    white, cream = (255, 255, 255, 255), (255, 253, 249, 255)
+
+    img = Image.new("RGBA", (W * SS, H * SS), (252, 249, 244, 255))
     draw = ImageDraw.Draw(img, "RGBA")
 
-    font_dir = os.path.join(REPO_ROOT, "crates", "iss-parity", "assets", "fonts")
-    f_h1 = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 62 * SS)
-    f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 24 * SS)
-    f_label = ImageFont.truetype(os.path.join(font_dir, "Inter-Medium.otf"), 15 * SS)
-    f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 19 * SS)
+    f_h1 = _site_font("fredoka", "fredoka-latin-wght-normal.woff2", 600, 56 * SS)
+    f_title = _site_font("fredoka", "fredoka-latin-wght-normal.woff2", 600, 18 * SS)
+    f_pill = _site_font("fredoka", "fredoka-latin-wght-normal.woff2", 600, 19 * SS)
+    f_sub = _site_font("plus-jakarta-sans", "plus-jakarta-sans-latin-wght-normal.woff2", 500, 24 * SS)
+    f_label = _site_font("plus-jakarta-sans", "plus-jakarta-sans-latin-wght-normal.woff2", 600, 15 * SS)
+    f_mono = _site_font("jetbrains-mono", "jetbrains-mono-latin-wght-normal.woff2", 450, 19 * SS)
+    f_chip = _site_font("jetbrains-mono", "jetbrains-mono-latin-wght-normal.woff2", 500, 15 * SS)
 
-    ink = (9, 9, 11, 255)
-    muted = (82, 82, 91, 255)
-    faint = (113, 113, 122, 255)
-    line = (228, 228, 231, 255)
-    sky = (2, 132, 199, 255)
-    amber = (180, 83, 9, 255)
+    def S(*v):  # noqa: N802
+        return [x * SS for x in v]
 
-    # Hatched rails outside a framed column, like the home page on a wide screen.
-    rail = 44
-    hatch = (9, 9, 11, 20)
-    for i in range(-H, W + H, 9):
-        draw.line([(i * SS, H * SS), ((i + H) * SS, 0)], fill=hatch, width=SS)
-    draw.rectangle([rail * SS, 0, (W - rail) * SS, H * SS], fill=(255, 255, 255, 255))
-    for x in (rail, W - rail):
-        draw.line([(x * SS, 0), (x * SS, H * SS)], fill=line, width=SS)
-    for y in (76, 554):
-        draw.line([(0, y * SS), (W * SS, y * SS)], fill=line, width=SS)
-        for x in (rail, W - rail):
-            draw.rectangle([(x - 4) * SS, (y - 4) * SS, (x + 4) * SS, (y + 4) * SS], fill=(255, 255, 255, 255), outline=(212, 212, 216, 255), width=SS)
+    def sticker_box(x0, y0, x1, y1, r, fill, lip=4, edge=ink):
+        """A rounded box with an ink edge and a hard offset shadow, like the site's cards."""
+        draw.rounded_rectangle(S(x0, y0 + lip, x1, y1 + lip), radius=r * SS, fill=edge)
+        draw.rounded_rectangle(S(x0, y0, x1, y1), radius=r * SS, fill=fill, outline=edge, width=round(1.5 * SS))
 
-    # Lockup in the top bar.
-    brand_mark.draw_emblem(draw, 80 * SS, 22 * SS, 34 * SS, "light")
-    brand_mark.draw_wordmark(draw, 126 * SS, 26 * SS, 26 * SS, "light")
-    label = "iss.worldssmalleststudio.com"
-    draw.text(((W - rail - 36) * SS, 30 * SS), label, font=f_label, fill=faint, anchor="ra")
+    # The sticker logo, top left, with a tilted butter version pill.
+    logo = sticker_mark.render_sticker(150 * SS)
+    img.alpha_composite(logo, (68 * SS, 44 * SS))
+    draw = ImageDraw.Draw(img, "RGBA")
+    pill = Image.new("RGBA", (120 * SS, 70 * SS), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill, "RGBA")
+    pw = pd.textlength("v0.2", font=f_pill) / SS + 28
+    pd.rounded_rectangle(S(10, 13, 10 + pw, 47), radius=17 * SS, fill=ink)
+    pd.rounded_rectangle(S(10, 10, 10 + pw, 44), radius=17 * SS, fill=butter, outline=ink, width=round(1.5 * SS))
+    pd.text(((10 + pw / 2) * SS, 27 * SS), "v0.2", font=f_pill, fill=ink, anchor="mm")
+    pill = pill.rotate(8, resample=Image.Resampling.BICUBIC, expand=True)
+    img.alpha_composite(pill, (238 * SS, 70 * SS))
+    draw = ImageDraw.Draw(img, "RGBA")
 
-    # Headline and one line of copy.
-    draw.text((80 * SS, 146 * SS), "Tailwind CSS for", font=f_h1, fill=ink)
-    draw.text((80 * SS, 218 * SS), "native Rust apps", font=f_h1, fill=ink)
-    draw.text((82 * SS, 320 * SS), "Tailwind classes on Iced widgets,", font=f_sub, fill=muted)
-    draw.text((82 * SS, 354 * SS), "checked when your app compiles.", font=f_sub, fill=muted)
-    draw.rounded_rectangle([80 * SS, 432 * SS, 364 * SS, 484 * SS], radius=26 * SS, fill=(250, 250, 250, 255), outline=line, width=SS)
-    draw.text((104 * SS, 446 * SS), "$", font=f_mono, fill=faint)
-    draw.text((128 * SS, 446 * SS), "cargo add iced iss", font=f_mono, fill=ink)
+    # Headline, one line of copy and the install pill.
+    draw.text((80 * SS, 222 * SS), "Tailwind classes for", font=f_h1, fill=ink)
+    draw.text((80 * SS, 286 * SS), "native Rust apps.", font=f_h1, fill=ink)
+    draw.text((82 * SS, 384 * SS), "Tailwind classes on Iced widgets,", font=f_sub, fill=muted)
+    draw.text((82 * SS, 418 * SS), "checked when your app compiles.", font=f_sub, fill=muted)
+    cmd_w = 108 + draw.textlength("cargo add iced iss", font=f_mono) / SS
+    sticker_box(80, 476, 80 + cmd_w, 528, 26, white, lip=3)
+    draw.text((104 * SS, 502 * SS), "$", font=f_mono, fill=peach_ink, anchor="lm")
+    draw.text((126 * SS, 502 * SS), "cargo add iced iss", font=f_mono, fill=ink, anchor="lm")
+    bx = 80 + cmd_w - 44
+    draw.ellipse(S(bx, 486, bx + 32, 518), fill=butter, outline=ink, width=round(1.5 * SS))
+    # A copy glyph: two offset rounded sheets.
+    draw.rounded_rectangle(S(bx + 12, 494, bx + 22, 506), radius=2 * SS, outline=ink, width=round(1.5 * SS))
+    draw.rounded_rectangle(S(bx + 9, 497, bx + 19, 509), radius=2 * SS, fill=butter, outline=ink, width=round(1.5 * SS))
+    draw.text((80 * SS, 574 * SS), "iss.worldssmalleststudio.com", font=f_label, fill=faint)
 
-    # A tw! snippet on a flat panel.
-    px0, py0, px1, py1 = 640, 136, 1112, 494
-    draw.rounded_rectangle([px0 * SS, py0 * SS, px1 * SS, py1 * SS], radius=14 * SS, fill=(250, 250, 250, 255), outline=line, width=SS)
-    draw.line([(px0 * SS, (py0 + 48) * SS), (px1 * SS, (py0 + 48) * SS)], fill=line, width=SS)
-    draw.text(((px0 + 20) * SS, (py0 + 15) * SS), "src/main.rs", font=f_label, fill=faint)
-    lh = 34
-    cx, cy = px0 + 24, py0 + 76
+    # A tw! card: head bar, highlighted code and the class pills, colored by kind.
+    px0, py0, px1, py1 = 620, 92, 1124, 532
+    sticker_box(px0, py0, px1, py1, 22, white, lip=6)
+    draw.rounded_rectangle(S(px0 + 1.5, py0 + 1.5, px1 - 1.5, py0 + 54), radius=21 * SS, fill=cream, corners=(True, True, False, False))
+    draw.line(S(px0 + 1.5, py0 + 54, px1 - 1.5, py0 + 54), fill=rule, width=round(1.5 * SS))
+    draw.text(((px0 + 22) * SS, (py0 + 27) * SS), "src/main.rs", font=f_title, fill=ink, anchor="lm")
+    draw.rounded_rectangle(S(px1 - 112, py0 + 13, px1 - 18, py0 + 41), radius=14 * SS, fill=sky, outline=ink, width=round(1.5 * SS))
+    draw.text(((px1 - 65) * SS, (py0 + 27) * SS), "tw! macro", font=f_label, fill=ink, anchor="mm")
+
+    lh = 32
+    cx, cy = px0 + 26, py0 + 78
     rows = [
-        [("use ", faint), ("iss", ink), ("::{", ink), ("tw", ink), (", ", ink), ("TwExt", amber), ("};", ink)],
+        [("use ", muted), ("iss", ink), ("::{", ink), ("tw", ink), (", ", ink), ("TwExt", butter_ink), ("};", ink)],
         [],
-        [("container", ink), ("(card).", ink), ("tw", ink), ("(", ink), ("tw!", sky), ("(", ink)],
-        [("    \"p-6 rounded-2xl shadow-lg", sky)],
-        [("     bg-white/70 backdrop-blur-xl", sky)],
-        [("     ", sky), ("dark:", amber), ("bg-zinc-900/70\"", sky)],
+        [("container", ink), ("(card).", ink), ("tw", ink), ("(", ink), ("tw!", peach_ink), ("(", ink)],
+        [("    \"p-6 rounded-2xl shadow-lg", sky_ink)],
+        [("     bg-white/70 backdrop-blur-xl", sky_ink)],
+        [("     ", sky_ink), ("dark:", peach_ink), ("bg-zinc-900/70\"", sky_ink)],
         [("))", ink)],
     ]
     for r, parts in enumerate(rows):
@@ -1915,8 +1933,25 @@ def generate_og_card() -> None:
             draw.text((x, (cy + r * lh) * SS), text, font=f_mono, fill=color)
             x += draw.textlength(text, font=f_mono)
 
+    sep_y = cy + len(rows) * lh + 8
+    draw.line(S(px0 + 1.5, sep_y, px1 - 1.5, sep_y), fill=rule, width=round(1.5 * SS))
+    chip_rows = [
+        [("p-6", sky), ("rounded-2xl", sky), ("bg-white/70", peach), ("shadow-lg", butter)],
+        [("backdrop-blur-xl", butter), ("dark:bg-zinc-900/70", butter)],
+    ]
+    y = sep_y + 16
+    for row in chip_rows:
+        x = px0 + 24
+        for text, fill in row:
+            w = draw.textlength(text, font=f_chip) / SS + 26
+            draw.rounded_rectangle(S(x, y + 2, x + w, y + 34), radius=17 * SS, fill=ink)
+            draw.rounded_rectangle(S(x, y, x + w, y + 32), radius=16 * SS, fill=fill, outline=ink, width=round(1.5 * SS))
+            draw.text(((x + w / 2) * SS, (y + 16) * SS), text, font=f_chip, fill=ink, anchor="mm")
+            x += w + 10
+        y += 44
+
     img = img.resize((W, H), Image.Resampling.LANCZOS).convert("RGB")
-    # libimagequant keeps thin hairlines and small sky text crisp at a small palette.
+    # libimagequant keeps the ink edges and small code text crisp at a small palette.
     method = Image.Quantize.LIBIMAGEQUANT if features.check_feature("libimagequant") else Image.Quantize.FASTOCTREE
     for colors in (256, 192, 128, 96, 64):
         img.quantize(colors=colors, method=method).save(out_path, format="PNG", optimize=True)
@@ -1927,18 +1962,14 @@ def generate_og_card() -> None:
 
 
 def generate_favicon_ico() -> None:
-    """Render a multi-size (16/32/48) favicon.ico from the same emblem as website/public/favicon.svg."""
-    from PIL import Image, ImageDraw
-
-
+    """Render a multi-size (16/32/48) favicon.ico of the cat badge in website/public/favicon.svg."""
     out_path = os.path.join(WEBSITE_DIR, "public", "favicon.ico")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    # Draw the 32 unit emblem 16x larger and let the ICO writer scale down.
-    size = 32 * 16
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    brand_mark.draw_emblem(ImageDraw.Draw(img, "RGBA"), 0, 0, size, "light")
-    img.save(out_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+    # Each size is drawn on its own so the small ones stay crisp.
+    sizes = (16, 32, 48)
+    frames = [sticker_mark.render_badge(n) for n in sizes]
+    frames[-1].save(out_path, format="ICO", sizes=[(n, n) for n in sizes], append_images=frames[:-1])
     print(f"Generated {out_path} ({os.path.getsize(out_path)} bytes)")
 
 

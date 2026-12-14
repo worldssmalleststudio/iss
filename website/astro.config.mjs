@@ -53,7 +53,12 @@ export default defineConfig({
           href: 'https://github.com/worldssmalleststudio/iss',
         },
       ],
-      customCss: ['./src/styles/custom.css'],
+      customCss: [
+        '@fontsource-variable/fredoka',
+        '@fontsource-variable/plus-jakarta-sans',
+        '@fontsource-variable/jetbrains-mono',
+        './src/styles/custom.css',
+      ],
       head: [
         {
           tag: 'link',
@@ -62,21 +67,6 @@ export default defineConfig({
         {
           tag: 'link',
           attrs: { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
-        },
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        },
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@400;500&display=swap',
-          },
         },
         {
           tag: 'meta',

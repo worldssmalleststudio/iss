@@ -4,25 +4,32 @@ import Ico from './Ico.astro';
 ---
 
 <header class="nav">
-  <div class="frame nav-frame">
-    <a class="brand" href="/" aria-label="ISS home">
-      <Wordmark variant="lockup" class="brand-mark" />
-      <Wordmark variant="cat" class="brand-cat" />
-      <span class="brand-ver">v0.2</span>
-    </a>
-    <nav class="nav-links" aria-label="Primary">
-      <a href="/guides/getting-started/">Docs</a>
-      <a href="/utilities/">Utilities</a>
-      <a href="/core-concepts/styling-with-utilities/">Concepts</a>
-    </nav>
-    <div class="nav-end">
-      <a class="nav-icon" href="https://github.com/worldssmalleststudio/iss" aria-label="ISS on GitHub">
-        <Ico name="github" size={18} />
+  <div class="frame">
+    <div class="nav-bar">
+      <a class="brand" href="/" aria-label="ISS home">
+        <Wordmark variant="sticker" class="brand-sticker" label="ISS" />
+        <Wordmark variant="lockup" class="brand-plain" label="ISS" />
+        <span class="ver-pill">v0.2</span>
       </a>
-      <button type="button" class="nav-icon theme-toggle" data-theme-toggle aria-label="Switch to dark mode">
-        <Ico name="sun" size={18} class="ico-sun" />
-        <Ico name="moon" size={18} class="ico-moon" />
-      </button>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/guides/getting-started/">Docs</a>
+        <a href="/utilities/">Utilities</a>
+        <a href="/core-concepts/styling-with-utilities/">Concepts</a>
+      </nav>
+      <div class="nav-end">
+        <a class="gh-pill" href="https://github.com/worldssmalleststudio/iss" aria-label="ISS on GitHub">
+          <Ico name="github" size={17} />
+          <span>GitHub</span>
+        </a>
+        <button type="button" class="theme-switch" data-theme-toggle aria-label="Switch to dark mode">
+          <span class="ts-track" aria-hidden="true">
+            <span class="ts-knob">
+              <Ico name="sun" size={14} class="ico-sun" />
+              <Ico name="moon" size={14} class="ico-moon" />
+            </span>
+          </span>
+        </button>
+      </div>
     </div>
   </div>
 </header>

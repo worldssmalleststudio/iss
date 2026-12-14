@@ -4,6 +4,7 @@ import Ico from './Ico.astro';
 import { heroTokens, heroClasses } from '../../data/landing';
 import { twCss } from '../../lib/tw-preview';
 import { renderTwCall } from '../../lib/render-code';
+import { toneFor } from '../../lib/tone';
 
 const chips = heroTokens.filter((t) => !t.locked);
 const initial = heroClasses();
@@ -14,17 +15,18 @@ const css = twCss('[data-tw-id="hero-card"]', initial);
   <div class="frame hero-frame">
     <div class="hero-copy">
       <div class="hero-logo">
-        <Wordmark variant="wordmark" class="hero-wordmark" />
-        <Wordmark variant="sticker" class="hero-sticker" />
+        <Wordmark variant="sticker" class="hero-sticker" label="ISS" />
+        <Wordmark variant="wordmark" class="hero-plain" label="ISS" />
+        <span class="ver-pill ver-pill-lg">v0.2</span>
       </div>
-      <h1 id="hero-title">Tailwind CSS for native Rust apps</h1>
+      <h1 id="hero-title">Tailwind classes for native Rust apps.</h1>
       <p class="lede">
-        <span class="when-default">Write the Tailwind classes you already know on Iced widgets, and ISS checks every one of them when your app compiles.</span>
-        <span class="when-uwu">Write the Tailwind classes you already know on Iced widgets. ISS checks every one at compile time, even the cute ones.</span>
+        Write the Tailwind classes you already know on Iced widgets. ISS turns them into Iced styles and checks every
+        one of them when your app compiles.
       </p>
       <div class="hero-actions">
-        <a class="btn btn-solid" href="/guides/getting-started/">Get started <Ico name="arrow" size={16} /></a>
-        <a class="btn btn-line" href="/utilities/">Browse 184 utilities</a>
+        <a class="btn btn-ink" href="/guides/getting-started/">Get started <Ico name="arrow" size={16} /></a>
+        <a class="btn btn-sky" href="/utilities/">184 utilities</a>
       </div>
       <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
         <code><span class="cmd-prompt">$</span> cargo add iced iss</code>
@@ -33,7 +35,6 @@ const css = twCss('[data-tw-id="hero-card"]', initial);
           <Ico name="check" size={15} class="ico-done" />
         </span>
       </button>
-      <p class="uwu-note" role="status">uwu mode is on. Your classes still compile. <a href="/" data-uwu-off>Turn it off</a></p>
     </div>
 
     <div class="panel play" data-hero>
@@ -71,12 +72,17 @@ const css = twCss('[data-tw-id="hero-card"]', initial);
       <div class="chips" role="group" aria-label="Classes on the card">
         {
           chips.map((t) => (
-            <button type="button" class="chip" aria-pressed="true" data-hero-chip={t.tw}>
+            <button type="button" class="chip" aria-pressed="true" data-tone={toneFor(t.tw)} data-hero-chip={t.tw}>
               {t.tw}
             </button>
           ))
         }
       </div>
+      <p class="legend" aria-hidden="true">
+        <span data-tone="sky">layout and size</span>
+        <span data-tone="peach">color</span>
+        <span data-tone="butter">effects and states</span>
+      </p>
 
       <pre class="code code-tight" aria-label="Rust for this card"><code data-hero-code set:html={renderTwCall('container', 'mail', initial)} /></pre>
     </div>

@@ -4,24 +4,27 @@ import Ico from './Ico.astro';
 ---
 
 <section class="sec cta" aria-labelledby="cta-title">
-  <div class="frame cta-frame">
-    <div class="cta-copy">
-      <h2 id="cta-title">Add ISS to your Iced app</h2>
-      <p>One crate, the Tailwind classes you already know, checked every time you build.</p>
-    </div>
-    <div class="cta-actions">
-      <button type="button" class="cmd cmd-lg" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
-        <code><span class="cmd-prompt">$</span> cargo add iced iss</code>
-        <span class="cmd-icons" aria-hidden="true">
-          <Ico name="copy" size={15} class="ico-copy" />
-          <Ico name="check" size={15} class="ico-done" />
-        </span>
-      </button>
-      <div class="cta-links">
-        <a class="btn btn-solid" href="/guides/getting-started/">Read the docs <Ico name="arrow" size={16} /></a>
-        <a class="btn btn-line" href="/utilities/">Utilities</a>
-        <a class="btn btn-line" href="https://github.com/worldssmalleststudio/iss"><Ico name="github" size={16} /> GitHub</a>
-        <a class="btn btn-line" href="https://crates.io/crates/iss">crates.io</a>
+  <div class="frame">
+    <div class="cta-box">
+      <Wordmark variant="badge" class="cta-badge" label="" />
+      <div class="cta-copy">
+        <h2 id="cta-title">Add ISS to your Iced app</h2>
+        <p>One crate, the Tailwind classes you already know, checked every time you build.</p>
+      </div>
+      <div class="cta-actions">
+        <button type="button" class="cmd cmd-lg" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
+          <code><span class="cmd-prompt">$</span> cargo add iced iss</code>
+          <span class="cmd-icons" aria-hidden="true">
+            <Ico name="copy" size={15} class="ico-copy" />
+            <Ico name="check" size={15} class="ico-done" />
+          </span>
+        </button>
+        <div class="cta-links">
+          <a class="btn btn-ink" href="/guides/getting-started/">Read the docs <Ico name="arrow" size={16} /></a>
+          <a class="btn btn-card" href="/utilities/">Utilities</a>
+          <a class="btn btn-card" href="https://github.com/worldssmalleststudio/iss"><Ico name="github" size={16} /> GitHub</a>
+          <a class="btn btn-card" href="https://crates.io/crates/iss">crates.io</a>
+        </div>
       </div>
     </div>
   </div>
@@ -30,7 +33,8 @@ import Ico from './Ico.astro';
 <footer class="foot">
   <div class="frame foot-frame">
     <div class="foot-brand">
-      <Wordmark variant="lockup" class="foot-mark" />
+      <Wordmark variant="sticker" class="foot-sticker" label="ISS" />
+      <Wordmark variant="lockup" class="foot-plain" label="ISS" />
       <span>By World's Smallest Studio. MIT licensed.</span>
     </div>
     <nav class="foot-links" aria-label="Footer">
@@ -38,9 +42,9 @@ import Ico from './Ico.astro';
       <a href="/utilities/">Utilities</a>
       <a href="https://github.com/worldssmalleststudio/iss">GitHub</a>
       <a href="https://crates.io/crates/iss">crates.io</a>
-      <a href="/?uwu=true" class="uwu-link" data-uwu-toggle>
-        <span class="when-default">?uwu=true</span>
-        <span class="when-uwu">?uwu=false</span>
+      <a href="/?plain=true" class="plain-link" data-plain-toggle>
+        <span class="when-sticker">Plain logo</span>
+        <span class="when-plain">Sticker logo</span>
       </a>
     </nav>
   </div>

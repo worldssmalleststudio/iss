@@ -1,4 +1,4 @@
-// Home page behaviour: theme toggle with the dither wipe, ?uwu=true, copy buttons, and the
+// Home page behaviour: theme toggle with the dither wipe, ?plain=true, copy buttons, and the
 // interactive panels. Every preview is regenerated from its class string with twCss, and
 // every snippet with renderTwCall, so the code and the preview can never disagree.
 
@@ -13,11 +13,11 @@ const $ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = docume
 const $$ = <T extends Element = HTMLElement>(sel: string, el: ParentNode = document) =>
   Array.from(el.querySelectorAll<T>(sel));
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const uwu = () => root.dataset.uwu === 'true';
+const plain = () => root.dataset.plain === 'true';
 
 /* ---------------- Theme + dither wipe ---------------- */
 
-const GROUND: Record<Theme, string> = { light: '#FFFFFF', dark: '#09090B' };
+const GROUND: Record<Theme, string> = { light: '#FCF9F4', dark: '#16171F' };
 
 function bayer(size: number): Float32Array {
   let m: number[][] = [[0]];
@@ -45,7 +45,8 @@ const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2,
 function ditherWipe(theme: Theme, origin: { x: number; y: number } | undefined, swap: () => void): Promise<void> {
   return new Promise((resolve) => {
     const ground = GROUND[theme];
-    const edgeColor = uwu() ? '#F472B6' : theme === 'dark' ? '#38BDF8' : '#0284C7';
+    // The leading edge of the wipe wears a sticker pastel: sky going dark, peach going light.
+    const edgeColor = theme === 'dark' ? '#7CC4FA' : '#F5A3AE';
     const cell = 8;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -194,35 +195,34 @@ function initRadioKeys() {
   });
 }
 
-/* ---------------- uwu ---------------- */
+/* ---------------- ?plain=true ---------------- */
 
-function setUwu(on: boolean) {
-  if (on) root.dataset.uwu = 'true';
-  else delete root.dataset.uwu;
+// The sticker is the default mark. ?plain=true (or ?minimal=true) swaps in the minimal ink
+// lockup; ?uwu=true is still accepted and keeps the sticker.
+
+function setPlain(on: boolean) {
+  if (on) root.dataset.plain = 'true';
+  else delete root.dataset.plain;
   const url = new URL(location.href);
-  if (on) url.searchParams.set('uwu', 'true');
-  else url.searchParams.delete('uwu');
+  url.searchParams.delete('minimal');
+  url.searchParams.delete('uwu');
+  if (on) url.searchParams.set('plain', 'true');
+  else url.searchParams.delete('plain');
   history.replaceState(null, '', url);
-  syncUwu();
+  syncPlain();
 }
 
-function syncUwu() {
-  $$<HTMLAnchorElement>('[data-uwu-toggle]').forEach((a) => (a.href = uwu() ? '/' : '/?uwu=true'));
+function syncPlain() {
+  $$<HTMLAnchorElement>('[data-plain-toggle]').forEach((a) => (a.href = plain() ? '/' : '/?plain=true'));
 }
 
-function initUwu() {
-  syncUwu();
-  $$('[data-uwu-toggle]').forEach((a) =>
+function initPlain() {
+  syncPlain();
+  $$('[data-plain-toggle]').forEach((a) =>
     a.addEventListener('click', (e) => {
       e.preventDefault();
-      setUwu(!uwu());
-      if (uwu()) window.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
-    }),
-  );
-  $$('[data-uwu-off]').forEach((a) =>
-    a.addEventListener('click', (e) => {
-      e.preventDefault();
-      setUwu(false);
+      setPlain(!plain());
+      window.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
     }),
   );
 }
@@ -419,7 +419,7 @@ function initApi() {
 export function boot() {
   initTheme();
   initRadioKeys();
-  initUwu();
+  initPlain();
   initCopy();
   initHero();
   initExplorer();

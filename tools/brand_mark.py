@@ -17,6 +17,8 @@ import json
 import math
 import os
 
+import sticker_mark
+
 SLANT = 0.375  # dx per unit of height for every slanted cut
 
 # ---------- wordmark (units; dot top at y=0, baseline at y=47) ----------
@@ -284,16 +286,29 @@ def draw_wordmark(draw, x: float, y: float, height: float, mode: str = "light") 
 
 
 def write_brand_assets(website_dir: str) -> None:
-    """Writes favicon.svg, the light and dark header logos and the path data the site reads."""
+    """Writes favicon.svg, the light and dark header logos and the data the site reads.
+
+    The sticker (tools/sticker_mark.py) is the default identity: favicon, header
+    logo, hero and OG card. The geometric lockup above stays as the ?plain=true mark.
+    """
     os.makedirs(os.path.join(website_dir, "src", "assets"), exist_ok=True)
     os.makedirs(os.path.join(website_dir, "src", "data"), exist_ok=True)
     with open(os.path.join(website_dir, "public", "favicon.svg"), "w", encoding="utf-8") as f:
-        f.write(favicon_svg())
+        f.write(sticker_mark.favicon_svg())
     for mode in ("light", "dark"):
         with open(os.path.join(website_dir, "src", "assets", f"iss-logo-{mode}.svg"), "w", encoding="utf-8") as f:
-            f.write(lockup_svg(mode))
+            f.write(sticker_mark.sticker_svg(shadow=sticker_mark.SHADOW[mode]))
     with open(os.path.join(website_dir, "src", "data", "brand.json"), "w", encoding="utf-8") as f:
-        json.dump({"paths": paths(), "colors": COLORS}, f, indent=2)
+        json.dump(
+            {
+                "paths": paths(),
+                "colors": COLORS,
+                "sticker": sticker_mark.svg_parts(),
+                "badge": sticker_mark.badge_parts(),
+            },
+            f,
+            indent=2,
+        )
         f.write("\n")
 
 

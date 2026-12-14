@@ -1,4 +1,7 @@
 ---
+import '@fontsource-variable/fredoka';
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/jetbrains-mono';
 import '../styles/site.css';
 import SiteNav from '../components/site/SiteNav.astro';
 import Hero from '../components/site/Hero.astro';
@@ -8,7 +11,7 @@ import Compile from '../components/site/Compile.astro';
 import Proof from '../components/site/Proof.astro';
 import SiteFooter from '../components/site/SiteFooter.astro';
 
-const title = 'ISS: Tailwind CSS for native Rust apps';
+const title = 'ISS: Tailwind classes for native Rust apps';
 const description =
   'ISS brings Tailwind CSS v4 classes to Rust Iced widgets. Every class is checked at compile time, and typed builders cover the same styles.';
 const site = 'https://iss.worldssmalleststudio.com';
@@ -22,7 +25,7 @@ const site = 'https://iss.worldssmalleststudio.com';
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={`${site}/`} />
-    <meta name="theme-color" content="#FFFFFF" data-theme-color />
+    <meta name="theme-color" content="#FCF9F4" data-theme-color />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
 
@@ -39,15 +42,9 @@ const site = 'https://iss.worldssmalleststudio.com';
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={`${site}/assets/og-card.png`} />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@400;500&display=swap"
-    />
-
     <script is:inline>
-      // Apply the saved theme (shared with the docs) and ?uwu=true before first paint.
+      // Apply the saved theme (shared with the docs) and ?plain=true before first paint.
+      // The sticker logo is the default; ?uwu=true still works and simply keeps it.
       (function () {
         var root = document.documentElement;
         var theme = 'light';
@@ -58,8 +55,10 @@ const site = 'https://iss.worldssmalleststudio.com';
         root.dataset.theme = theme;
         root.style.colorScheme = theme;
         var meta = document.querySelector('[data-theme-color]');
-        if (meta) meta.setAttribute('content', theme === 'dark' ? '#09090B' : '#FFFFFF');
-        if (new URLSearchParams(location.search).get('uwu') === 'true') root.dataset.uwu = 'true';
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#16171F' : '#FCF9F4');
+        var q = new URLSearchParams(location.search);
+        var plain = q.get('plain') === 'true' || q.get('minimal') === 'true';
+        if (plain && q.get('uwu') !== 'true') root.dataset.plain = 'true';
       })();
     </script>
   </head>

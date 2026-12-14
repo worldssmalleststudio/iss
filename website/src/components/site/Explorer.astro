@@ -3,6 +3,7 @@ import Ico from './Ico.astro';
 import { explorerTabs, explorerClasses, explorerCall } from '../../data/landing';
 import { twCss } from '../../lib/tw-preview';
 import { renderTwCall } from '../../lib/render-code';
+import { toneFor, TONES } from '../../lib/tone';
 
 const tabs = explorerTabs.map((tab) => {
   const picks = tab.groups.map((g) => g.initial);
@@ -19,7 +20,7 @@ const tabs = explorerTabs.map((tab) => {
 <section class="sec" id="utilities" aria-labelledby="xp-title">
   <div class="frame">
     <header class="sec-head">
-      <p class="eyebrow">Utility explorer</p>
+      <p class="eyebrow" data-tone="peach">Utility explorer</p>
       <h2 id="xp-title">Click a class, watch the widget change</h2>
       <p>
         Every option below is a real Tailwind CSS v4 class that ISS accepts. The string in the snippet is the one the
@@ -40,6 +41,7 @@ const tabs = explorerTabs.map((tab) => {
               aria-selected={i === 0 ? 'true' : 'false'}
               tabindex={i === 0 ? 0 : -1}
               data-xp-tab={t.id}
+              data-tone={TONES[i % TONES.length]}
             >
               {t.label}
             </button>
@@ -75,6 +77,7 @@ const tabs = explorerTabs.map((tab) => {
                             type="button"
                             class="chip"
                             role="radio"
+                            data-tone={toneFor(o.tw || g.options.find((x) => x.tw)?.tw || '')}
                             aria-checked={picks[gi] === oi ? 'true' : 'false'}
                             data-xp-group={gi}
                             data-xp-pick={oi}
@@ -86,6 +89,7 @@ const tabs = explorerTabs.map((tab) => {
                           <button
                             type="button"
                             class="chip"
+                            data-tone={toneFor(g.options[0].tw)}
                             aria-pressed={picks[gi] === 1 ? 'true' : 'false'}
                             data-xp-group={gi}
                             data-xp-toggle
