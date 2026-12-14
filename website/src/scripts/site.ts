@@ -295,20 +295,6 @@ function initBento() {
   const rootEl = $('[data-bento]');
   if (!rootEl) return;
 
-  // Live tw!() inspector readout when hovering or focusing any bento specimen.
-  const labelEl = $('[data-bento-label]', rootEl);
-  const codeEl = $('[data-bento-code]', rootEl);
-  if (labelEl && codeEl) {
-    $$<HTMLElement>('[data-bento-card]', rootEl).forEach((card) => {
-      const showCard = () => {
-        labelEl.textContent = card.dataset.bentoLabel ?? '';
-        codeEl.textContent = `tw!("${card.dataset.bentoTw ?? ''}")`;
-      };
-      card.addEventListener('pointerenter', showCard);
-      card.addEventListener('focusin', showCard);
-    });
-  }
-
   // 1. Frosted Glass Player: favorite, play/pause + EQ animation, seekable scrubber.
   const playerCard = $('[data-player-card]', rootEl);
   if (playerCard) {
