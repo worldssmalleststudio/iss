@@ -65,7 +65,9 @@ pub(super) fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool
     ) || style.effective_min_width().is_some()
         || style.effective_min_height().is_some()
         || style.effective_max_width().is_some()
-        || style.effective_max_height().is_some();
+        || style.effective_max_height().is_some()
+        || (extra.width > 0.0 && w_opt.is_some())
+        || (extra.height > 0.0 && h_opt.is_some());
 
     let pos = style.position();
     let abs_stretch_x = is_out_of_flow_position(pos)
@@ -179,6 +181,11 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
     });
     let [pt, pr, pb, pl] = style.resolved_padding();
     let [bt, br, bb, bl] = style.effective_border_widths();
+    let (content_extra_x, content_extra_y) = if style.box_sizing() == Some(BoxSizing::Content) {
+        (pl + pr + bl + br, pt + pb + bt + bb)
+    } else {
+        (0.0, 0.0)
+    };
     FlexGridItemMeta {
         flex_basis: style.flex_basis(),
         flex_grow: style.flex_grow(),
@@ -201,6 +208,8 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         font_size: style.font_size().unwrap_or(16.0),
         min_box_x: pl + pr + bl + br,
         min_box_y: pt + pb + bt + bb,
+        content_extra_x,
+        content_extra_y,
         margin_auto_mask: style.margin_auto_mask(),
     }
 }
@@ -1433,7 +1442,9 @@ pub(crate) fn build_iss_box_config_with_ctx(
             (true, true) => {}
         }
     }
-    let needs_sized = rt.needs_sized;
+    let needs_sized = rt.needs_sized
+        || (extra.width > 0.0 && rt.width_definite)
+        || (extra.height > 0.0 && rt.height_definite);
 
     let max_width = match &computed.layout.max_width {
         ResolvedSize::Length(ResolvedLength::Px(mw)) => *mw + extra.width,
@@ -1567,12 +1578,16 @@ pub(crate) fn build_iss_box_config_with_ctx(
             font_size: rt.font_size_px,
             min_box_x: rt.padding_px[3] + rt.padding_px[1] + border_widths[3] + border_widths[1],
             min_box_y: rt.padding_px[0] + rt.padding_px[2] + border_widths[0] + border_widths[2],
+            content_extra_x: extra.width,
+            content_extra_y: extra.height,
             margin_auto_mask: rt.margin_auto_mask,
         }
     } else {
         FlexGridItemMeta {
             has_explicit_width: rt.width_definite,
             has_explicit_height: rt.height_definite,
+            content_extra_x: extra.width,
+            content_extra_y: extra.height,
             margin_auto_mask: rt.margin_auto_mask,
             ..FlexGridItemMeta::default()
         }

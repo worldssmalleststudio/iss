@@ -787,43 +787,66 @@ where
             }
         } else if cfg.needs_sized {
             let parent_max = box_limits.max();
+            let tight_parent_w = parent_max.width.is_finite()
+                && (parent_max.width - box_limits.min().width).abs() < 1e-3
+                && parent_max.width > 0.0;
+            let tight_parent_h = parent_max.height.is_finite()
+                && (parent_max.height - box_limits.min().height).abs() < 1e-3
+                && parent_max.height > 0.0;
             let mut min_w = box_limits.min().width;
             let mut max_w = parent_max.width;
             let mut min_h = box_limits.min().height;
             let mut max_h = parent_max.height;
 
-            if let Some(mw) = Self::resolve_size(
+            let explicit_max_w = Self::resolve_size(
                 &cfg.computed.layout.max_width,
                 parent_max.width,
                 cfg.content_extra.width,
-            ) {
-                max_w = max_w.min(mw.max(0.0));
-                min_w = min_w.min(max_w);
-            }
-            if let Some(mw) = Self::resolve_size(
+            )
+            .map(|v| v.max(0.0));
+            let explicit_min_w = Self::resolve_size(
                 &cfg.computed.layout.min_width,
                 parent_max.width,
                 cfg.content_extra.width,
-            ) {
-                // CSS Sizing Level 3: `min-width` wins over `max-width` within parent bounds.
-                min_w = min_w.max(mw.max(0.0)).min(parent_max.width);
-                max_w = max_w.max(min_w);
-            }
-            if let Some(mh) = Self::resolve_size(
+            )
+            .map(|v| v.max(0.0));
+            let explicit_max_h = Self::resolve_size(
                 &cfg.computed.layout.max_height,
                 parent_max.height,
                 cfg.content_extra.height,
-            ) {
-                max_h = max_h.min(mh.max(0.0));
-                min_h = min_h.min(max_h);
-            }
-            if let Some(mh) = Self::resolve_size(
+            )
+            .map(|v| v.max(0.0));
+            let explicit_min_h = Self::resolve_size(
                 &cfg.computed.layout.min_height,
                 parent_max.height,
                 cfg.content_extra.height,
-            ) {
-                // CSS Sizing Level 3: `min-height` wins over `max-height` within parent bounds.
-                min_h = min_h.max(mh.max(0.0)).min(parent_max.height);
+            )
+            .map(|v| v.max(0.0));
+
+            if let Some(mw) = explicit_max_w {
+                max_w = max_w.min(mw);
+                min_w = min_w.min(max_w);
+            }
+            if let Some(mw) = explicit_min_w {
+                // CSS Sizing Level 3: `min-width` wins over `max-width`; allow overflowing
+                // parent when parent did not pass a tight flex-resolved width.
+                if tight_parent_w {
+                    min_w = min_w.max(mw).min(parent_max.width);
+                } else {
+                    min_w = min_w.max(mw);
+                }
+                max_w = max_w.max(min_w);
+            }
+            if let Some(mh) = explicit_max_h {
+                max_h = max_h.min(mh);
+                min_h = min_h.min(max_h);
+            }
+            if let Some(mh) = explicit_min_h {
+                if tight_parent_h {
+                    min_h = min_h.max(mh).min(parent_max.height);
+                } else {
+                    min_h = min_h.max(mh);
+                }
                 max_h = max_h.max(min_h);
             }
             if let Some(w) = Self::resolve_size(
@@ -831,7 +854,20 @@ where
                 parent_max.width,
                 cfg.content_extra.width,
             ) {
-                min_w = w.clamp(min_w, max_w);
+                if tight_parent_w {
+                    min_w = w.clamp(min_w, max_w);
+                } else {
+                    // CSS Box Sizing L3: a definite authored width (such as `w-full box-content`)
+                    // is NOT clamped down to `parent_max.width` unless `max-width` was explicitly authored.
+                    let mut eff_w = w.max(0.0);
+                    if let Some(cap) = explicit_max_w {
+                        eff_w = eff_w.min(cap);
+                    }
+                    if let Some(floor) = explicit_min_w {
+                        eff_w = eff_w.max(floor);
+                    }
+                    min_w = eff_w.max(box_limits.min().width);
+                }
                 max_w = min_w;
             }
             if let Some(h) = Self::resolve_size(
@@ -839,7 +875,18 @@ where
                 parent_max.height,
                 cfg.content_extra.height,
             ) {
-                min_h = h.clamp(min_h, max_h);
+                if tight_parent_h {
+                    min_h = h.clamp(min_h, max_h);
+                } else {
+                    let mut eff_h = h.max(0.0);
+                    if let Some(cap) = explicit_max_h {
+                        eff_h = eff_h.min(cap);
+                    }
+                    if let Some(floor) = explicit_min_h {
+                        eff_h = eff_h.max(floor);
+                    }
+                    min_h = eff_h.max(box_limits.min().height);
+                }
                 max_h = min_h;
             }
             layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h))

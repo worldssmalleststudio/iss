@@ -803,11 +803,25 @@ impl<'a> TextConfig<'a> {
                         wrapping: self.fast_wrapping,
                     })
                 });
-                let eff_min_b = raw_buf
+                let mut eff_min_b = raw_buf
                     .as_ref()
                     .map(|r| r.min_bounds)
                     .or_else(|| para.as_ref().map(Paragraph::min_bounds))
                     .unwrap_or(Size::ZERO);
+                // CSS Sizing L3 4.1 shrink-to-fit width: when text soft-wraps against a finite
+                // `bounds.width` (e.g. `max-w-[76px]`), `min(max-content, available)` equals
+                // `bounds.width`, not the shorter wrapped line width.
+                if bounds.width.is_finite()
+                    && bounds.width > 0.0
+                    && self.fast_wrapping != text::Wrapping::None
+                {
+                    let lh_px = resolve_line_height_px(self.line_height, resolved_size.0).max(1.0);
+                    let explicit_paras = self.content.split('\n').count().max(1);
+                    let laid_out_lines = (eff_min_b.height / lh_px).round().max(1.0) as usize;
+                    if laid_out_lines > explicit_paras {
+                        eff_min_b.width = eff_min_b.width.max(bounds.width);
+                    }
+                }
                 state.native_para = para;
                 state.raw_buffer = raw_buf;
                 state.drop_cap = None;
@@ -1181,6 +1195,7 @@ impl<'a> TextConfig<'a> {
         };
 
         let mut raw_lines: Vec<(String, f32, f32, bool)> = Vec::new();
+        let mut did_soft_wrap = false;
         let paragraphs: Vec<&str> = body_content.split('\n').collect();
         for (p_idx, para_str) in paragraphs.iter().enumerate() {
             let p_indent = if p_idx == 0 {
@@ -1366,6 +1381,9 @@ impl<'a> TextConfig<'a> {
                     }
                 }
             }
+            if wrapped.len() > 1 && wrap_cfg.allow_wrap && eff_max_w.is_finite() {
+                did_soft_wrap = true;
+            }
             let last = wrapped.len().saturating_sub(1);
             for (l_idx, (txt, w, ind)) in wrapped.into_iter().enumerate() {
                 raw_lines.push((txt, w, ind, l_idx == last));
@@ -1438,6 +1456,13 @@ impl<'a> TextConfig<'a> {
                 max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
             }
 
+        if did_soft_wrap
+            && max_w.is_finite()
+            && self.inline_deco.is_none()
+            && !matches!(self.text_wrap, Some(TextWrap::Balance))
+        {
+            max_line_w = max_line_w.max(max_w);
+        }
         let total_h = ((raw_lines.len().max(1) as f32) * line_h_px).max(drop_cap_min_h);
         let final_w = if max_w.is_finite() && (self.clip_overflow || self.truncate) {
             max_line_w.min(max_w)

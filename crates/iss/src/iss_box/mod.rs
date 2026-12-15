@@ -171,6 +171,12 @@ impl IssItemMeta {
             });
             let [pt, pr, pb, pl] = style.resolved_padding();
             let [bt, br, bb, bl] = style.effective_border_widths();
+            let (content_extra_x, content_extra_y) =
+                if style.box_sizing() == Some(iss_core::BoxSizing::Content) {
+                    (pl + pr + bl + br, pt + pb + bt + bb)
+                } else {
+                    (0.0, 0.0)
+                };
             FlexGridItemMeta {
                 flex_basis: style.flex_basis(),
                 flex_grow: style.flex_grow(),
@@ -199,9 +205,19 @@ impl IssItemMeta {
                 font_size: style.font_size().unwrap_or(16.0),
                 min_box_x: pl + pr + bl + br,
                 min_box_y: pt + pb + bt + bb,
+                content_extra_x,
+                content_extra_y,
                 margin_auto_mask: style.margin_auto_mask(),
             }
         } else {
+            let [pt, pr, pb, pl] = style.resolved_padding();
+            let [bt, br, bb, bl] = style.effective_border_widths();
+            let (content_extra_x, content_extra_y) =
+                if style.box_sizing() == Some(iss_core::BoxSizing::Content) {
+                    (pl + pr + bl + br, pt + pb + bt + bb)
+                } else {
+                    (0.0, 0.0)
+                };
             FlexGridItemMeta {
                 has_explicit_width: matches!(
                     style.effective_width(),
@@ -211,6 +227,8 @@ impl IssItemMeta {
                     style.effective_height(),
                     Some(l) if !matches!(l, IssLength::Auto)
                 ),
+                content_extra_x,
+                content_extra_y,
                 margin_auto_mask: style.margin_auto_mask(),
                 ..FlexGridItemMeta::default()
             }

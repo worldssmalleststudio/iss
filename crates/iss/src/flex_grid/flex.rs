@@ -696,15 +696,26 @@ where
                 )
             };
 
-            let imin = resolve_iss_length(min_m_opt, avail_main).unwrap_or(0.0);
-            let imax = resolve_iss_length(max_m_opt, avail_main).unwrap_or(f32::INFINITY);
+            let content_extra_m = if is_row {
+                m.content_extra_x
+            } else {
+                m.content_extra_y
+            };
+            let imin = resolve_iss_length(min_m_opt, avail_main)
+                .map(|v| (v + content_extra_m).max(0.0))
+                .unwrap_or(0.0);
+            let imax = resolve_iss_length(max_m_opt, avail_main)
+                .map(|v| (v + content_extra_m).max(0.0))
+                .unwrap_or(f32::INFINITY);
             item_min_main[i] = imin;
             item_max_main[i] = imax.max(imin);
 
             let min_box_m = if is_row { m.min_box_x } else { m.min_box_y };
             let base = if let Some(basis_len) = m.flex_basis {
                 if let Some(resolved) = resolve_iss_length(Some(basis_len), avail_main) {
-                    resolved.max(min_box_m)
+                    // CSS Flexbox L1 9.2: flex-basis uses the item's box-sizing (adding
+                    // border + padding under box-sizing: content-box).
+                    (resolved + content_extra_m).max(min_box_m)
                 } else if let Some(fx) = fixed_m {
                     fx
                 } else {

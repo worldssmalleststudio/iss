@@ -44,6 +44,9 @@ pub(crate) struct FlexGridItemMeta {
     pub(crate) font_size: f32,
     pub(crate) min_box_x: f32,
     pub(crate) min_box_y: f32,
+    /// Padding + border added to definite sizes / `flex-basis` / `min`/`max` under `box-sizing: content-box`.
+    pub(crate) content_extra_x: f32,
+    pub(crate) content_extra_y: f32,
     /// Bitmask of CSS `margin: auto` edges: bit 0 = top, bit 1 = right, bit 2 = bottom, bit 3 = left.
     pub(crate) margin_auto_mask: u8,
 }
@@ -66,6 +69,8 @@ where
             has_explicit_height: meta.flex_grid.has_explicit_height
                 || !matches!(hint.height, Length::Shrink),
             margin_auto_mask: meta.flex_grid.margin_auto_mask,
+            content_extra_x: meta.flex_grid.content_extra_x,
+            content_extra_y: meta.flex_grid.content_extra_y,
             ..Default::default()
         };
     }
@@ -100,6 +105,8 @@ where
             has_explicit_height: meta.flex_grid.has_explicit_height
                 || !matches!(hint.height, Length::Shrink),
             margin_auto_mask: meta.flex_grid.margin_auto_mask,
+            content_extra_x: meta.flex_grid.content_extra_x,
+            content_extra_y: meta.flex_grid.content_extra_y,
             ..Default::default()
         };
     }

@@ -44,6 +44,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "border-radius",
     "box-decoration-break",
     "box-shadow",
+    "box-sizing",
     "caret-color",
     "clip-path",
     "color",
@@ -2105,6 +2106,18 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 ));
             }
         }
+        "box-sizing" => match val {
+            "border-box" => sink.push_base(PropValue::BoxSizing(BoxSizing::Border)),
+            "content-box" => sink.push_base(PropValue::BoxSizing(BoxSizing::Content)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box' or 'content-box'",
+                ));
+            }
+        },
         "content" => {
             let trimmed = raw_val.trim();
             if trimmed.eq_ignore_ascii_case("none") {
