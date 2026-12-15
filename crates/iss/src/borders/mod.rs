@@ -13,11 +13,12 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
 
-use iss_core::{BorderStyle, OutlineStyle, ResolvedCorners, ResolvedEllipticalCorners};
+use iss_core::{BorderStyle, BorderStyles, OutlineStyle, ResolvedCorners, ResolvedEllipticalCorners};
 
 use crate::decorators::corners_to_radius;
 use patterned::{
     draw_dashed_borders, draw_dotted_borders, draw_elliptical_solid_or_double_borders,
+    draw_unified_per_side_borders,
 };
 
 pub(super) fn colors_equal(a: Color, b: Color) -> bool {
@@ -77,8 +78,9 @@ pub(super) fn blink_dash_and_gap(thickness: f32) -> (f32, f32) {
     }
 }
 
-/// Draws box borders (`solid`, `dashed`, `dotted`, `double`, `hidden`, `none`) with full support
-/// for per-side widths, per-side colors, and per-corner circular or elliptical border radii.
+/// Draws box borders supporting all 10 CSS `border-style` values per side (`solid`, `dashed`,
+/// `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`, `hidden`, `none`) with per-side
+/// widths, per-side colors, diagonal 45-degree corner miters, and circular/elliptical corner radii.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_borders<Renderer>(
     renderer: &mut Renderer,
@@ -86,12 +88,12 @@ pub(crate) fn draw_borders<Renderer>(
     widths: [f32; 4],
     colors: [Color; 4],
     eff_radius: ResolvedEllipticalCorners,
-    style: BorderStyle,
+    styles: BorderStyles,
     viewport: &Rectangle,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
-    if matches!(style, BorderStyle::None | BorderStyle::Hidden) {
+    if styles.is_all_none_or_hidden() {
         return;
     }
     if widths[0] <= 0.0 && widths[1] <= 0.0 && widths[2] <= 0.0 && widths[3] <= 0.0 {
@@ -103,10 +105,15 @@ pub(crate) fn draw_borders<Renderer>(
 
     let snapped = snap_rect(bounds);
     let clamped = eff_radius.clamp_for_size(snapped.width, snapped.height);
+    let Some(style) = styles.uniform_style() else {
+        draw_unified_per_side_borders(renderer, snapped, widths, colors, clamped, styles);
+        return;
+    };
     match style {
         BorderStyle::Solid => {
             if !clamped.fits_native_quad(snapped.width, snapped.height)
-                || (!clamped.is_zero() && uniform_width(widths).is_none())
+                || (!clamped.is_zero()
+                    && (uniform_width(widths).is_none() || uniform_color(colors).is_none()))
             {
                 draw_elliptical_solid_or_double_borders(
                     renderer, snapped, widths, colors, clamped, false,
@@ -123,7 +130,10 @@ pub(crate) fn draw_borders<Renderer>(
             }
         }
         BorderStyle::Double => {
-            if !clamped.fits_native_quad(snapped.width, snapped.height) {
+            if !clamped.fits_native_quad(snapped.width, snapped.height)
+                || (!clamped.is_zero()
+                    && (uniform_width(widths).is_none() || uniform_color(colors).is_none()))
+            {
                 draw_elliptical_solid_or_double_borders(
                     renderer, snapped, widths, colors, clamped, true,
                 );
@@ -140,6 +150,9 @@ pub(crate) fn draw_borders<Renderer>(
         }
         BorderStyle::Dashed => draw_dashed_borders(renderer, snapped, widths, colors, clamped),
         BorderStyle::Dotted => draw_dotted_borders(renderer, snapped, widths, colors, clamped),
+        BorderStyle::Groove | BorderStyle::Ridge | BorderStyle::Inset | BorderStyle::Outset => {
+            draw_unified_per_side_borders(renderer, snapped, widths, colors, clamped, styles);
+        }
         BorderStyle::None | BorderStyle::Hidden => {}
     }
 }
@@ -206,7 +219,7 @@ pub(crate) fn draw_outline<Renderer>(
         [width; 4],
         [color; 4],
         out_radius,
-        border_style,
+        BorderStyles::uniform(border_style),
         viewport,
     );
 }

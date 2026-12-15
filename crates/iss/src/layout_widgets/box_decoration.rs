@@ -242,7 +242,7 @@ impl InlineDecorationStyle {
                     bw,
                     self.border_colors,
                     ellip,
-                    self.border_style,
+                    iss_core::BorderStyles::uniform(self.border_style),
                     viewport,
                 );
             }

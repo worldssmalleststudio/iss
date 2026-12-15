@@ -919,7 +919,7 @@ where
         opacity: 1.0,
         border_widths: [0.0; 4],
         border_colors: [Some(Color::TRANSPARENT); 4],
-        border_style: BorderStyle::Solid,
+        border_styles: iss_core::BorderStyles::SOLID,
         border_radius: iss_core::AuthoredCorners::ZERO,
         shadow: Shadow::default(),
         text_color: None,

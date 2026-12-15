@@ -113,6 +113,7 @@ pub struct IssRuntime {
     pub(crate) border_widths: [f32; 4],
     pub(crate) border_colors: [IssColor; 4],
     pub(crate) border_style: BorderStyle,
+    pub(crate) border_styles: iss_core::BorderStyles,
     pub(crate) has_border_radius: bool,
     pub(crate) outline_width: f32,
     pub(crate) outline_style: OutlineStyle,
@@ -200,6 +201,7 @@ impl Default for IssRuntime {
             border_widths: [0.0; 4],
             border_colors: [IssColor::BLACK; 4],
             border_style: BorderStyle::Solid,
+            border_styles: iss_core::BorderStyles::SOLID,
             has_border_radius: false,
             outline_width: 0.0,
             outline_style: OutlineStyle::None,
@@ -343,6 +345,11 @@ impl IssRuntime {
         let _ = self.border_bottom_color(&s.border_colors.bottom);
         let _ = self.border_left_color(&s.border_colors.left);
         let _ = self.border_style(&s.border_style);
+        let side_styles = s.border_styles.sides();
+        let _ = self.border_top_style(&side_styles[0]);
+        let _ = self.border_right_style(&side_styles[1]);
+        let _ = self.border_bottom_style(&side_styles[2]);
+        let _ = self.border_left_style(&side_styles[3]);
         let _ = self.border_top_left_radius(&s.border_radius.top_left);
         let _ = self.border_top_right_radius(&s.border_radius.top_right);
         let _ = self.border_bottom_right_radius(&s.border_radius.bottom_right);
@@ -887,6 +894,24 @@ impl PaintStyleSink for IssRuntime {
     }
     fn border_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderStyle> {
         self.border_style = *v;
+        self.border_styles = iss_core::BorderStyles::uniform(*v);
+        Handled::prove(runtime_witness())
+    }
+    fn border_top_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderTopStyle> {
+        self.border_styles = self.border_styles.with_side(0, *v);
+        self.border_style = self.border_styles.side(0);
+        Handled::prove(runtime_witness())
+    }
+    fn border_right_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderRightStyle> {
+        self.border_styles = self.border_styles.with_side(1, *v);
+        Handled::prove(runtime_witness())
+    }
+    fn border_bottom_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderBottomStyle> {
+        self.border_styles = self.border_styles.with_side(2, *v);
+        Handled::prove(runtime_witness())
+    }
+    fn border_left_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderLeftStyle> {
+        self.border_styles = self.border_styles.with_side(3, *v);
         Handled::prove(runtime_witness())
     }
     fn border_top_left_radius(

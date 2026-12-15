@@ -805,7 +805,7 @@ where
         border_widths: [f32; 4],
         border_colors: [Color; 4],
     ) -> Option<(f32, Color)> {
-        if cfg.border_style != BorderStyle::Solid {
+        if cfg.border_styles.uniform_style() != Some(BorderStyle::Solid) {
             return None;
         }
         let bw = border_widths[0];
@@ -858,10 +858,9 @@ where
             return;
         }
         let snap_for_outline_or_styled_border = cfg.outline.is_some()
-            || matches!(
-                cfg.border_style,
-                BorderStyle::Dashed | BorderStyle::Dotted | BorderStyle::Double
-            );
+            || cfg.border_styles.sides().iter().any(|s| {
+                !matches!(s, BorderStyle::Solid | BorderStyle::None | BorderStyle::Hidden)
+            });
         let bounds = if snap_for_outline_or_styled_border {
             let x0 = raw_bounds.x.round();
             let y0 = raw_bounds.y.round();
@@ -1980,10 +1979,7 @@ where
                 .border_image
                 .as_deref()
                 .is_some_and(|bi| bi.source.is_some())
-            && !matches!(
-                cfg.border_style,
-                BorderStyle::None | BorderStyle::Hidden
-            );
+            && !cfg.border_styles.is_all_none_or_hidden();
         let uniform_solid_border = if needs_elliptical_surface || has_border_image {
             None
         } else {
@@ -2867,7 +2863,7 @@ where
                             eff_border_widths,
                             border_colors,
                             eff_ellip_radius,
-                            cfg.border_style,
+                            cfg.border_styles,
                             viewport,
                         );
                     }

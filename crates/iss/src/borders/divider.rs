@@ -33,7 +33,11 @@ pub(crate) fn draw_divider_rect<Renderer: iced::advanced::Renderer>(
     }
     match style {
         BorderStyle::None | BorderStyle::Hidden => {}
-        BorderStyle::Solid => {
+        BorderStyle::Solid
+        | BorderStyle::Groove
+        | BorderStyle::Ridge
+        | BorderStyle::Inset
+        | BorderStyle::Outset => {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds,

@@ -38,6 +38,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "background-position",
     "background-repeat",
     "background-size",
+    "border-bottom-style",
     "border-color",
     "border-image",
     "border-image-outset",
@@ -45,7 +46,11 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "border-image-slice",
     "border-image-source",
     "border-image-width",
+    "border-left-style",
     "border-radius",
+    "border-right-style",
+    "border-style",
+    "border-top-style",
     "box-decoration-break",
     "box-shadow",
     "box-sizing",
@@ -149,7 +154,6 @@ fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
         "line-height" => Some("use 'leading-none', 'leading-normal', or arbitrary 'leading-[1.5]'"),
         "text-align" => Some("use 'text-left', 'text-center', 'text-right', or 'text-justify'"),
         "border-width" => Some("use 'border', 'border-2', or arbitrary 'border-[1.5px]'"),
-        "border-style" => Some("use 'border-solid', 'border-dashed', 'border-dotted', or 'border-none'"),
         "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
             Some("use side padding utilities 'pt-[...]', 'pr-[...]', 'pb-[...]', or 'pl-[...]'")
         }
@@ -667,6 +671,79 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 invalid_arbitrary_val_error(raw_token, prop, val, "a valid CSS color or var(--token)")
             })?;
             sink.set_border_color_expr_sides(0b1111, expr);
+        }
+        "border-style" => {
+            let parse_bs = |s: &str| match s.trim().to_ascii_lowercase().as_str() {
+                "none" => Some(BorderStyle::None),
+                "hidden" => Some(BorderStyle::Hidden),
+                "solid" => Some(BorderStyle::Solid),
+                "dashed" => Some(BorderStyle::Dashed),
+                "dotted" => Some(BorderStyle::Dotted),
+                "double" => Some(BorderStyle::Double),
+                "groove" => Some(BorderStyle::Groove),
+                "ridge" => Some(BorderStyle::Ridge),
+                "inset" => Some(BorderStyle::Inset),
+                "outset" => Some(BorderStyle::Outset),
+                _ => None,
+            };
+            let parts: Vec<&str> = val.split_whitespace().collect();
+            let parsed: Option<Vec<BorderStyle>> = parts.iter().map(|p| parse_bs(p)).collect();
+            let sides = match parsed.as_deref() {
+                Some([a]) => {
+                    sink.push_base_order(PropValue::BorderStyle(*a), PropertyOrder::BORDER_STYLE);
+                    None
+                }
+                Some([v, h]) => Some([*v, *h, *v, *h]),
+                Some([t, h, b]) => Some([*t, *h, *b, *h]),
+                Some([t, r, b, l]) => Some([*t, *r, *b, *l]),
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "1 to 4 CSS border styles ('none', 'hidden', 'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', 'outset')",
+                    ));
+                }
+            };
+            if let Some([t, r, b, l]) = sides {
+                sink.push_base_order(PropValue::BorderTopStyle(t), PropertyOrder::BORDER_STYLE);
+                sink.push_base_order(PropValue::BorderRightStyle(r), PropertyOrder::BORDER_STYLE);
+                sink.push_base_order(PropValue::BorderBottomStyle(b), PropertyOrder::BORDER_STYLE);
+                sink.push_base_order(PropValue::BorderLeftStyle(l), PropertyOrder::BORDER_STYLE);
+            }
+        }
+        "border-top-style"
+        | "border-right-style"
+        | "border-bottom-style"
+        | "border-left-style" => {
+            let st = match val.trim().to_ascii_lowercase().as_str() {
+                "none" => Some(BorderStyle::None),
+                "hidden" => Some(BorderStyle::Hidden),
+                "solid" => Some(BorderStyle::Solid),
+                "dashed" => Some(BorderStyle::Dashed),
+                "dotted" => Some(BorderStyle::Dotted),
+                "double" => Some(BorderStyle::Double),
+                "groove" => Some(BorderStyle::Groove),
+                "ridge" => Some(BorderStyle::Ridge),
+                "inset" => Some(BorderStyle::Inset),
+                "outset" => Some(BorderStyle::Outset),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'hidden', 'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', or 'outset'",
+                )
+            })?;
+            let pv = match prop {
+                "border-top-style" => PropValue::BorderTopStyle(st),
+                "border-right-style" => PropValue::BorderRightStyle(st),
+                "border-bottom-style" => PropValue::BorderBottomStyle(st),
+                _ => PropValue::BorderLeftStyle(st),
+            };
+            sink.push_base_order(pv, PropertyOrder::BORDER_STYLE_SIDE);
         }
         "border-image" => {
             let parsed = parse_border_image_shorthand(val).ok_or_else(|| {

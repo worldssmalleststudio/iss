@@ -35,7 +35,7 @@ use iced::widget::image as widget_image;
 use iced::{mouse, window, Color, Element, Event, Length, Padding, Rectangle, Shadow, Size, Vector};
 
 use iss_core::{
-    AlignItems, AuthoredCorners, BorderStyle, BreakEdge, BreakInside, Clear, Cursor, Float,
+    AlignItems, AuthoredCorners, BreakEdge, BreakInside, Clear, Cursor, Float,
     ForcedColorAdjust, IssLength, IssOffset, IssStyle, NodeAttr, NodeStateFlags, OutlineStyle,
     OverscrollBehavior, PointerEvents, PseudoElement, Resize, ScrollSnapAlign, ScrollSnapStop,
     ShadowPreset, TouchAction, UserSelect, Visibility, WillChange,
@@ -1228,7 +1228,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
     pub(crate) border_colors: [Option<Color>; 4],
-    pub(crate) border_style: BorderStyle,
+    pub(crate) border_styles: iss_core::BorderStyles,
     pub(crate) border_radius: AuthoredCorners,
     pub(crate) shadow: Shadow,
     pub(crate) text_color: Option<Color>,
@@ -1420,7 +1420,7 @@ impl IssBoxConfig {
                 None => h.u64(0),
             }
         }
-        h.u64(self.border_style as u64);
+        h.u64(u64::from(self.border_styles.raw()));
         for r in self.border_radius.as_authored_raw() {
             h.f32(r);
         }

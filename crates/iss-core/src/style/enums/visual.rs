@@ -252,8 +252,10 @@ pub enum BgImageKind {
 
 // --- Section 7: Borders & Outlines (#98..#105) ---
 
-/// CSS `border-style` (`border-solid`, `border-dashed`, `border-dotted`, `border-double`, `border-hidden`, `border-none`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// CSS `border-style` supporting all 10 CSS Backgrounds & Borders Level 3 values
+/// (`solid`, `dashed`, `dotted`, `double`, `hidden`, `none`, `groove`, `ridge`, `inset`, `outset`).
+/// Fits in 4 bits (`1..=10`), so all 4 sides pack cleanly into 16 bits via [`BorderStyles`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum BorderStyle {
     Solid = 1,
@@ -262,6 +264,114 @@ pub enum BorderStyle {
     Double = 4,
     Hidden = 5,
     None = 6,
+    Groove = 7,
+    Ridge = 8,
+    Inset = 9,
+    Outset = 10,
+}
+
+impl BorderStyle {
+    /// Decodes a 4-bit packed nibble back into a [`BorderStyle`], defaulting to `Solid`.
+    #[inline]
+    pub const fn from_nibble(n: u8) -> Self {
+        match n & 0x0F {
+            1 => Self::Solid,
+            2 => Self::Dashed,
+            3 => Self::Dotted,
+            4 => Self::Double,
+            5 => Self::Hidden,
+            6 => Self::None,
+            7 => Self::Groove,
+            8 => Self::Ridge,
+            9 => Self::Inset,
+            10 => Self::Outset,
+            _ => Self::Solid,
+        }
+    }
+
+    /// Returns `true` when this border style collapses border width to zero (`none` or `hidden`).
+    #[inline]
+    pub const fn is_none_or_hidden(self) -> bool {
+        matches!(self, Self::None | Self::Hidden)
+    }
+
+    /// Returns `true` for 3D beveled border styles (`groove`, `ridge`, `inset`, `outset`).
+    #[inline]
+    pub const fn is_3d(self) -> bool {
+        matches!(self, Self::Groove | Self::Ridge | Self::Inset | Self::Outset)
+    }
+}
+
+/// Compact 16-bit packed per-side CSS `border-style` (`[top, right, bottom, left]`, 4 bits/side).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct BorderStyles(u16);
+
+impl BorderStyles {
+    pub const SOLID: Self = Self::uniform(BorderStyle::Solid);
+
+    #[inline]
+    pub const fn uniform(style: BorderStyle) -> Self {
+        let n = (style as u16) & 0x0F;
+        Self(n | (n << 4) | (n << 8) | (n << 12))
+    }
+
+    #[inline]
+    pub const fn from_sides(sides: [BorderStyle; 4]) -> Self {
+        let t = (sides[0] as u16) & 0x0F;
+        let r = (sides[1] as u16) & 0x0F;
+        let b = (sides[2] as u16) & 0x0F;
+        let l = (sides[3] as u16) & 0x0F;
+        Self(t | (r << 4) | (b << 8) | (l << 12))
+    }
+
+    #[inline]
+    pub const fn side(self, idx: usize) -> BorderStyle {
+        BorderStyle::from_nibble(((self.0 >> ((idx & 3) * 4)) & 0x0F) as u8)
+    }
+
+    #[inline]
+    pub const fn sides(self) -> [BorderStyle; 4] {
+        [self.side(0), self.side(1), self.side(2), self.side(3)]
+    }
+
+    #[inline]
+    pub const fn with_side(self, idx: usize, style: BorderStyle) -> Self {
+        let shift = (idx & 3) * 4;
+        let mask = !(0x0F_u16 << shift);
+        Self((self.0 & mask) | (((style as u16) & 0x0F) << shift))
+    }
+
+    #[inline]
+    pub const fn uniform_style(self) -> Option<BorderStyle> {
+        let s = self.sides();
+        if s[0] as u8 == s[1] as u8 && s[1] as u8 == s[2] as u8 && s[2] as u8 == s[3] as u8 {
+            Some(s[0])
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn is_all_none_or_hidden(self) -> bool {
+        let s = self.sides();
+        s[0].is_none_or_hidden()
+            && s[1].is_none_or_hidden()
+            && s[2].is_none_or_hidden()
+            && s[3].is_none_or_hidden()
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for BorderStyles {
+    #[inline]
+    fn default() -> Self {
+        Self::SOLID
+    }
 }
 
 /// CSS `outline-style` (`outline-solid`, `outline-dashed`, `outline-dotted`, `outline-double`, `outline-none`, `outline-hidden`).

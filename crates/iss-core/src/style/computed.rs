@@ -10,7 +10,7 @@ use crate::color::IssColor;
 use crate::storage::{CowStr, SmallCopyCow};
 use crate::style::{
     AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility, BgClip,
-    BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    BorderCollapse, BorderStyle, BorderStyles, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
     CaptionSide, Clear, ColorScheme, ColumnFill, ColumnSpan, Columns, ContainerType, Corners,
     Display, FieldSizing,
     FlexDirection, FlexWrap, Float, ForcedColorAdjust, GridAutoFlow, GridLine, Isolation,
@@ -303,6 +303,7 @@ pub struct ComputedSurface {
     pub border_widths: Sides<f32>,
     pub border_colors: Sides<IssColor>,
     pub border_style: BorderStyle,
+    pub border_styles: BorderStyles,
     pub border_radius: Corners<ResolvedCornerRadius>,
     pub border_image: Option<Arc<ResolvedBorderImage>>,
     pub box_shadows: BoxShadowList,
@@ -329,6 +330,7 @@ impl ComputedSurface {
             border_widths: Sides::splat(0.0),
             border_colors: Sides::splat(current_color),
             border_style: BorderStyle::Solid,
+            border_styles: BorderStyles::SOLID,
             border_radius: Corners::new(
                 ResolvedCornerRadius::ZERO,
                 ResolvedCornerRadius::ZERO,

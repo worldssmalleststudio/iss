@@ -34,6 +34,7 @@ pub use style::{
     AttrKind, AttrTarget, AuthoredCorners, Axes, BackfaceVisibility, BasePropRef, BgAttachment,
     BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
     BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
+    BorderStyles,
     BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, CaretColor,
     ChildPosition, Clear, ColorScheme, ColumnFill, ColumnSpan, Columns, CompactGridTrack,
     CompactShadow, ComputedAnimation,

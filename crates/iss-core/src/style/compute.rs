@@ -1788,7 +1788,32 @@ pub fn compute_data_with_ctx<S: Storage>(
                         surface.border_colors.left = c;
                     }
                 }
-                PropValue::BorderStyle(v) => surface.border_style = *v,
+                PropValue::BorderStyle(v) => {
+                    surface.border_style = *v;
+                    surface.border_styles = crate::style::BorderStyles::uniform(*v);
+                }
+                PropValue::BorderTopStyle(v) => {
+                    surface.border_styles = surface.border_styles.with_side(0, *v);
+                    surface.border_style = surface.border_styles.side(0);
+                }
+                PropValue::BorderRightStyle(v) => {
+                    surface.border_styles = surface.border_styles.with_side(1, *v);
+                    if let Some(u) = surface.border_styles.uniform_style() {
+                        surface.border_style = u;
+                    }
+                }
+                PropValue::BorderBottomStyle(v) => {
+                    surface.border_styles = surface.border_styles.with_side(2, *v);
+                    if let Some(u) = surface.border_styles.uniform_style() {
+                        surface.border_style = u;
+                    }
+                }
+                PropValue::BorderLeftStyle(v) => {
+                    surface.border_styles = surface.border_styles.with_side(3, *v);
+                    if let Some(u) = surface.border_styles.uniform_style() {
+                        surface.border_style = u;
+                    }
+                }
                 PropValue::BorderTopLeftRadius(v) => {
                     let x = ctx.length(&v.x);
                     let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(&**ly));

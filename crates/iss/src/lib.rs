@@ -185,7 +185,7 @@ pub use iss_core::{
     AlignSelf, AnPlusB, AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget,
     AuthoredCorners, Axes, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
     BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
-    BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BorderCollapse, BorderColorKeyword, BorderStyle, BorderStyles, BoxDecorationBreak, BoxSizing, BreakEdge,
     BreakInside, Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColorScheme, Columns,
     ComputedStyle, ContainerBreakpoint, ContainerType, ContentValue, Corners, Cursor,
     DecorationColor, Display, DropShadowPreset, EvalEnv, FeatureFlags, FieldSizing, FlexDirection,

@@ -1370,10 +1370,16 @@ pub(crate) fn build_iss_box_config_with_ctx(
     let rt = crate::runtime::IssRuntime::consume_computed(&computed);
     let computed_tokens = std::sync::Arc::clone(&computed.tokens);
 
-    let border_widths = if matches!(rt.border_style, BorderStyle::None | BorderStyle::Hidden) {
-        [0.0; 4]
-    } else {
-        rt.border_widths
+    let border_styles = rt.border_styles;
+    let border_widths = {
+        let side_styles = border_styles.sides();
+        let mut w = rt.border_widths;
+        for i in 0..4 {
+            if side_styles[i].is_none_or_hidden() {
+                w[i] = 0.0;
+            }
+        }
+        w
     };
     let u_pad = if skip_user_padding {
         Padding::ZERO
@@ -1615,9 +1621,8 @@ pub(crate) fn build_iss_box_config_with_ctx(
             ..FlexGridItemMeta::default()
         }
     };
-    let border_style = rt.border_style;
     let border_colors = if border_widths.iter().any(|&w| w > 0.0)
-        && !matches!(border_style, BorderStyle::None | BorderStyle::Hidden)
+        && !border_styles.is_all_none_or_hidden()
     {
         let side_props = [
             PropId::BorderTopColor,
@@ -1773,7 +1778,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
         opacity,
         border_widths,
         border_colors,
-        border_style,
+        border_styles,
         border_radius,
         shadow: raw_shadow,
         text_color: raw_text_color,

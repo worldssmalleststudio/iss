@@ -7,7 +7,7 @@ use iced::advanced::renderer;
 use iced::border::{Border, Radius};
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Rectangle, Shadow};
-use iss_core::ResolvedEllipticalCorners;
+use iss_core::{BorderStyle, BorderStyles, ResolvedEllipticalCorners};
 
 use super::{blink_dash_and_gap, double_stripe_width, uniform_color, uniform_width};
 use crate::effects::{f32_q, fnv1a_u64};
@@ -138,15 +138,51 @@ pub(super) fn pick_border_side(
     }
 }
 
-/// Rasterizes and draws an elliptical or W3C §5.5 oversized-corner `Solid` or `Double` border
-/// with exact outer/inner analytical SDF coverage and per-side mitered colors/widths.
-pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
+/// Blink/Chromium exact `Color::Dark()` for 3D `groove`/`ridge`/`inset`/`outset` borders:
+/// reduces HSV value by `0.33` proportionally across RGB channels.
+#[inline]
+pub(super) fn blink_3d_dark(c: Color) -> Color {
+    let v = c.r.max(c.g).max(c.b);
+    if v <= 1e-5 {
+        return Color::from_rgba(0.0, 0.0, 0.0, c.a);
+    }
+    let scale = (v - 0.33).max(0.0) / v;
+    Color::from_rgba(
+        (c.r * scale).clamp(0.0, 1.0),
+        (c.g * scale).clamp(0.0, 1.0),
+        (c.b * scale).clamp(0.0, 1.0),
+        c.a,
+    )
+}
+
+/// Blink/Chromium exact `Color::Light()` for 3D `groove`/`ridge`/`inset`/`outset` borders:
+/// raises HSV value by `0.33` (clamped to `1.0`) proportionally across RGB channels.
+#[inline]
+pub(super) fn blink_3d_light(c: Color) -> Color {
+    let v = c.r.max(c.g).max(c.b);
+    if v <= 1e-5 {
+        return Color::from_rgba(84.0 / 255.0, 84.0 / 255.0, 84.0 / 255.0, c.a);
+    }
+    let scale = (v + 0.33).min(1.0) / v;
+    Color::from_rgba(
+        (c.r * scale).clamp(0.0, 1.0),
+        (c.g * scale).clamp(0.0, 1.0),
+        (c.b * scale).clamp(0.0, 1.0),
+        c.a,
+    )
+}
+
+/// Unified analytical per-side SDF border rasterizer supporting ALL 10 CSS `border-style`
+/// values per side (`solid`, `dashed`, `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`,
+/// `none`, `hidden`), W3C diagonal 45-degree corner miters, asymmetric per-side widths/colors,
+/// and circular/elliptical corner radii identically across `wgpu` and `tiny-skia`.
+pub(super) fn draw_unified_per_side_borders<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     widths: [f32; 4],
     colors: [Color; 4],
     ellip_radius: ResolvedEllipticalCorners,
-    is_double: bool,
+    styles: BorderStyles,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
@@ -157,6 +193,17 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
     {
         return;
     }
+    let side_styles = styles.sides();
+    let eff_widths_log = [
+        if side_styles[0].is_none_or_hidden() { 0.0 } else { widths[0].max(0.0) },
+        if side_styles[1].is_none_or_hidden() { 0.0 } else { widths[1].max(0.0) },
+        if side_styles[2].is_none_or_hidden() { 0.0 } else { widths[2].max(0.0) },
+        if side_styles[3].is_none_or_hidden() { 0.0 } else { widths[3].max(0.0) },
+    ];
+    if eff_widths_log.iter().all(|&w| w <= 0.0) {
+        return;
+    }
+
     let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
     let scale_q = (s * 64.0).round() as u32;
     let w = (bounds.width * s).round().clamp(1.0, MAX_RASTER_DIM as f32) as u32;
@@ -164,10 +211,11 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
     let wf = w as f32;
     let hf = h as f32;
     let outer_radii = ellip_radius.scale(s).clamp_for_size(wf, hf);
-    let widths_p = widths.map(|bw| (bw * s).max(0.0));
+    let widths_p = eff_widths_log.map(|bw| (bw * s).min(wf.max(hf)));
 
     let mut spec_hash: u64 = 0xcbf2_9ce4_8422_2325;
-    fnv1a_u64(&mut spec_hash, if is_double { b"ELLIP_DBL_V1" } else { b"ELLIP_SOL_V1" });
+    fnv1a_u64(&mut spec_hash, b"UNIF_BRD_V1");
+    fnv1a_u64(&mut spec_hash, &styles.raw().to_le_bytes());
     for v in widths_p {
         fnv1a_u64(&mut spec_hash, &f32_q(v).to_le_bytes());
     }
@@ -188,13 +236,6 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
         let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         let mut data = vec![0u8; byte_len];
         let [bt, br, bb, bl] = widths_p;
-        let rgba_sides = colors.map(|c| {
-            [
-                (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-                (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-                (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            ]
-        });
 
         let iw = (wf - bl - br).max(0.0);
         let ih = (hf - bt - bb).max(0.0);
@@ -202,19 +243,32 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
             .inset_edges(bt, br, bb, bl)
             .clamp_for_size(iw, ih);
 
-        // For double borders, compute outer stripe inner boundary and inner stripe outer boundary.
-        let stripe_w = widths.map(|bw| {
-            if is_double && bw >= 3.0 {
+        let any_double = side_styles.contains(&BorderStyle::Double);
+        let any_3d_split = side_styles
+            .iter()
+            .any(|st| matches!(st, BorderStyle::Groove | BorderStyle::Ridge));
+        let any_patterned = side_styles
+            .iter()
+            .any(|st| matches!(st, BorderStyle::Dashed | BorderStyle::Dotted));
+
+        // Double-border outer/inner stripe inset geometry
+        let stripe_w = [0, 1, 2, 3].map(|i| {
+            let bw = eff_widths_log[i];
+            if side_styles[i] == BorderStyle::Double && bw >= 3.0 {
                 double_stripe_width(bw) * s
             } else {
-                bw * s
+                widths_p[i]
             }
         });
         let mid_o_w = (wf - stripe_w[3] - stripe_w[1]).max(0.0);
         let mid_o_h = (hf - stripe_w[0] - stripe_w[2]).max(0.0);
-        let mid_o_r = outer_radii
-            .inset_edges(stripe_w[0], stripe_w[1], stripe_w[2], stripe_w[3])
-            .clamp_for_size(mid_o_w, mid_o_h);
+        let mid_o_r = if any_double {
+            outer_radii
+                .inset_edges(stripe_w[0], stripe_w[1], stripe_w[2], stripe_w[3])
+                .clamp_for_size(mid_o_w, mid_o_h)
+        } else {
+            outer_radii
+        };
         let gap_off = [
             (bt - stripe_w[0]).max(0.0),
             (br - stripe_w[1]).max(0.0),
@@ -223,14 +277,132 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
         ];
         let mid_i_w = (wf - gap_off[3] - gap_off[1]).max(0.0);
         let mid_i_h = (hf - gap_off[0] - gap_off[2]).max(0.0);
-        let mid_i_r = outer_radii
-            .inset_edges(gap_off[0], gap_off[1], gap_off[2], gap_off[3])
-            .clamp_for_size(mid_i_w, mid_i_h);
+        let mid_i_r = if any_double {
+            outer_radii
+                .inset_edges(gap_off[0], gap_off[1], gap_off[2], gap_off[3])
+                .clamp_for_size(mid_i_w, mid_i_h)
+        } else {
+            outer_radii
+        };
 
-        let uniform_col = uniform_color(colors);
+        // 3D groove/ridge midpoint bevel contour (half width inset on each side)
+        let half_w = widths_p.map(|bw| bw * 0.5);
+        let bevel_w = (wf - half_w[3] - half_w[1]).max(0.0);
+        let bevel_h = (hf - half_w[0] - half_w[2]).max(0.0);
+        let bevel_r = if any_3d_split {
+            outer_radii
+                .inset_edges(half_w[0], half_w[1], half_w[2], half_w[3])
+                .clamp_for_size(bevel_w, bevel_h)
+        } else {
+            outer_radii
+        };
+
+        let dark_sides = colors.map(blink_3d_dark);
+        let light_sides = colors.map(blink_3d_light);
+
+        // Perimeter arc-length parameterization for per-side dashed/dotted styles
+        let r_tl = (((outer_radii.rx[0] - bl * 0.5).max(0.0)
+            + (outer_radii.ry[0] - bt * 0.5).max(0.0))
+            * 0.5)
+            .max(0.0);
+        let r_tr = (((outer_radii.rx[1] - br * 0.5).max(0.0)
+            + (outer_radii.ry[1] - bt * 0.5).max(0.0))
+            * 0.5)
+            .max(0.0);
+        let r_br = (((outer_radii.rx[2] - br * 0.5).max(0.0)
+            + (outer_radii.ry[2] - bb * 0.5).max(0.0))
+            * 0.5)
+            .max(0.0);
+        let r_bl = (((outer_radii.rx[3] - bl * 0.5).max(0.0)
+            + (outer_radii.ry[3] - bb * 0.5).max(0.0))
+            * 0.5)
+            .max(0.0);
+        let len_t = (wf - outer_radii.rx[0] - outer_radii.rx[1]).max(0.0);
+        let arc_tr = FRAC_PI_2 * r_tr;
+        let len_r = (hf - outer_radii.ry[1] - outer_radii.ry[2]).max(0.0);
+        let arc_br = FRAC_PI_2 * r_br;
+        let len_b = (wf - outer_radii.rx[2] - outer_radii.rx[3]).max(0.0);
+        let arc_bl = FRAC_PI_2 * r_bl;
+        let len_l = (hf - outer_radii.ry[3] - outer_radii.ry[0]).max(0.0);
+        let s1 = len_t;
+        let s2 = s1 + arc_tr;
+        let s3 = s2 + len_r;
+        let s4 = s3 + arc_br;
+        let s5 = s4 + len_b;
+        let s6 = s5 + arc_bl;
+        let s7 = s6 + len_l;
+        let sharp_corners = outer_radii.is_zero();
+
+        let side_pat_params: [(f32, f32); 4] = [0, 1, 2, 3].map(|k| {
+            let bw_log = eff_widths_log[k];
+            let bw = widths_p[k];
+            if bw <= 0.0 {
+                return (1.0, 1.0);
+            }
+            match side_styles[k] {
+                BorderStyle::Dotted => {
+                    let dot = bw.max(s);
+                    let raw_period = dot * 2.0;
+                    if sharp_corners {
+                        let side_len = if k == 0 || k == 2 { wf } else { hf };
+                        let n = ((side_len + dot) / raw_period).floor().max(1.0);
+                        let step = if n > 1.0 {
+                            (side_len - dot) / (n - 1.0)
+                        } else {
+                            raw_period
+                        };
+                        (step.max(dot), dot)
+                    } else {
+                        (raw_period, dot)
+                    }
+                }
+                BorderStyle::Dashed => {
+                    let (raw_dash_log, raw_gap_log) = blink_dash_and_gap(bw_log);
+                    let raw_dash = raw_dash_log * s;
+                    let raw_gap = raw_gap_log * s;
+                    let raw_period = raw_dash + raw_gap;
+                    if sharp_corners {
+                        let side_len = if k == 0 || k == 2 { wf } else { hf };
+                        let n = ((side_len + raw_gap) / raw_period).round().max(1.0);
+                        if n <= 1.0 {
+                            (side_len.max(1.0), side_len.max(1.0))
+                        } else {
+                            let scale = side_len / (n * raw_dash + (n - 1.0) * raw_gap);
+                            let dash = (raw_dash * scale).max(1.0);
+                            let gap = (raw_gap * scale).max(1.0);
+                            (dash + gap, dash)
+                        }
+                    } else {
+                        (raw_period, raw_dash)
+                    }
+                }
+                _ => (1.0, 1.0),
+            }
+        });
+
+        let skip_x0 = (bl.max(outer_radii.rx[0]).max(outer_radii.rx[3]).ceil() as u32)
+            .saturating_add(2)
+            .min(w);
+        let skip_x1 = w.saturating_sub(
+            (br.max(outer_radii.rx[1]).max(outer_radii.rx[2]).ceil() as u32).saturating_add(2),
+        );
+        let skip_y0 = (bt.max(outer_radii.ry[0]).max(outer_radii.ry[1]).ceil() as u32)
+            .saturating_add(2)
+            .min(h);
+        let skip_y1 = h.saturating_sub(
+            (bb.max(outer_radii.ry[2]).max(outer_radii.ry[3]).ceil() as u32).saturating_add(2),
+        );
+
+        let uniform_col_and_style =
+            uniform_color(colors).is_some() && styles.uniform_style().is_some_and(|st| !st.is_3d());
+
         for py in 0..h {
             let y = py as f32 + 0.5;
+            let row_in_middle = py >= skip_y0 && py < skip_y1 && skip_x0 < skip_x1;
             for px in 0..w {
+                if row_in_middle && px >= skip_x0 && px < skip_x1 {
+                    continue;
+                }
                 let x = px as f32 + 0.5;
                 let d_out = outer_radii.sdf(x, y, wf, hf);
                 if d_out > 1.25 {
@@ -257,50 +429,181 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
                 } else {
                     1.0
                 };
-                let cov = if is_double {
-                    let mo_out = if mid_o_w > 0.0 && mid_o_h > 0.0 {
-                        1.0 - crate::effects::shadows::smooth_elliptical_coverage(
-                            mid_o_r,
-                            x - stripe_w[3],
-                            y - stripe_w[0],
-                            mid_o_w,
-                            mid_o_h,
-                        )
-                    } else {
-                        1.0
-                    };
-                    let stripe1 = outer_cov * mo_out;
-                    let mi_in = if mid_i_w > 0.0 && mid_i_h > 0.0 {
-                        crate::effects::shadows::smooth_elliptical_coverage(
-                            mid_i_r,
-                            x - gap_off[3],
-                            y - gap_off[0],
-                            mid_i_w,
-                            mid_i_h,
-                        )
-                    } else {
-                        0.0
-                    };
-                    let stripe2 = mi_in * inner_cov;
-                    stripe1.max(stripe2)
-                } else {
-                    outer_cov * inner_cov
-                };
-                if cov <= 0.001 {
+                let ring_cov = outer_cov * inner_cov;
+                if ring_cov <= 0.001 {
                     continue;
                 }
-                let side = if uniform_col.is_some() {
+
+                let side = if uniform_col_and_style {
                     0
                 } else {
                     pick_border_side(x, y, wf, hf, widths_p, outer_radii)
                 };
-                let col = colors[side];
-                let alpha = (col.a * cov).clamp(0.0, 1.0);
+                let st = side_styles[side];
+                let bw = widths_p[side];
+                let bw_log = eff_widths_log[side];
+                if st.is_none_or_hidden() || bw <= 0.0 {
+                    continue;
+                }
+                let base_col = colors[side];
+                if base_col.a <= 0.001 {
+                    continue;
+                }
+
+                let (cov, draw_col) = match st {
+                    BorderStyle::None | BorderStyle::Hidden => continue,
+                    BorderStyle::Solid => (ring_cov, base_col),
+                    BorderStyle::Double => {
+                        if bw_log < 3.0 {
+                            (ring_cov, base_col)
+                        } else {
+                            let mo_out = if mid_o_w > 0.0 && mid_o_h > 0.0 {
+                                1.0 - crate::effects::shadows::smooth_elliptical_coverage(
+                                    mid_o_r,
+                                    x - stripe_w[3],
+                                    y - stripe_w[0],
+                                    mid_o_w,
+                                    mid_o_h,
+                                )
+                            } else {
+                                1.0
+                            };
+                            let stripe1 = outer_cov * mo_out;
+                            let mi_in = if mid_i_w > 0.0 && mid_i_h > 0.0 {
+                                crate::effects::shadows::smooth_elliptical_coverage(
+                                    mid_i_r,
+                                    x - gap_off[3],
+                                    y - gap_off[0],
+                                    mid_i_w,
+                                    mid_i_h,
+                                )
+                            } else {
+                                0.0
+                            };
+                            let stripe2 = mi_in * inner_cov;
+                            (stripe1.max(stripe2), base_col)
+                        }
+                    }
+                    BorderStyle::Groove | BorderStyle::Ridge => {
+                        let is_top_or_left = side == 0 || side == 3;
+                        let outer_is_dark = (st == BorderStyle::Groove) == is_top_or_left;
+                        let outer_c = if outer_is_dark {
+                            dark_sides[side]
+                        } else {
+                            light_sides[side]
+                        };
+                        let inner_c = if outer_is_dark {
+                            light_sides[side]
+                        } else {
+                            dark_sides[side]
+                        };
+                        let t_inner = if bevel_w > 0.0 && bevel_h > 0.0 {
+                            crate::effects::shadows::smooth_elliptical_coverage(
+                                bevel_r,
+                                x - half_w[3],
+                                y - half_w[0],
+                                bevel_w,
+                                bevel_h,
+                            )
+                        } else {
+                            0.0
+                        };
+                        let blended = Color::from_rgba(
+                            outer_c.r * (1.0 - t_inner) + inner_c.r * t_inner,
+                            outer_c.g * (1.0 - t_inner) + inner_c.g * t_inner,
+                            outer_c.b * (1.0 - t_inner) + inner_c.b * t_inner,
+                            base_col.a,
+                        );
+                        (ring_cov, blended)
+                    }
+                    BorderStyle::Inset => {
+                        let c = if side == 0 || side == 3 {
+                            dark_sides[side]
+                        } else {
+                            light_sides[side]
+                        };
+                        (ring_cov, c)
+                    }
+                    BorderStyle::Outset => {
+                        let c = if side == 0 || side == 3 {
+                            light_sides[side]
+                        } else {
+                            dark_sides[side]
+                        };
+                        (ring_cov, c)
+                    }
+                    BorderStyle::Dashed | BorderStyle::Dotted => {
+                        debug_assert!(any_patterned);
+                        let is_dotted = st == BorderStyle::Dotted;
+                        let local_s = if sharp_corners {
+                            match side {
+                                0 => x,
+                                1 => y,
+                                2 => x,
+                                _ => y,
+                            }
+                        } else if x < outer_radii.rx[0] && y < outer_radii.ry[0] && r_tl > 0.0 {
+                            let ang = ((y - outer_radii.ry[0]) / outer_radii.ry[0].max(1e-4))
+                                .atan2((x - outer_radii.rx[0]) / outer_radii.rx[0].max(1e-4));
+                            s7 + r_tl * (ang + PI).clamp(0.0, FRAC_PI_2)
+                        } else if x > wf - outer_radii.rx[1] && y < outer_radii.ry[1] && r_tr > 0.0
+                        {
+                            let ang = ((y - outer_radii.ry[1]) / outer_radii.ry[1].max(1e-4))
+                                .atan2(
+                                    (x - (wf - outer_radii.rx[1])) / outer_radii.rx[1].max(1e-4),
+                                );
+                            s1 + r_tr * (ang + FRAC_PI_2).clamp(0.0, FRAC_PI_2)
+                        } else if x > wf - outer_radii.rx[2]
+                            && y > hf - outer_radii.ry[2]
+                            && r_br > 0.0
+                        {
+                            let ang = ((y - (hf - outer_radii.ry[2]))
+                                / outer_radii.ry[2].max(1e-4))
+                            .atan2((x - (wf - outer_radii.rx[2])) / outer_radii.rx[2].max(1e-4));
+                            s3 + r_br * ang.clamp(0.0, FRAC_PI_2)
+                        } else if x < outer_radii.rx[3] && y > hf - outer_radii.ry[3] && r_bl > 0.0
+                        {
+                            let ang = ((y - (hf - outer_radii.ry[3]))
+                                / outer_radii.ry[3].max(1e-4))
+                            .atan2((x - outer_radii.rx[3]) / outer_radii.rx[3].max(1e-4));
+                            s5 + r_bl * (ang - FRAC_PI_2).clamp(0.0, FRAC_PI_2)
+                        } else {
+                            match side {
+                                0 => (x - outer_radii.rx[0]).clamp(0.0, len_t),
+                                1 => s2 + (y - outer_radii.ry[1]).clamp(0.0, len_r),
+                                2 => s4 + ((wf - outer_radii.rx[2]) - x).clamp(0.0, len_b),
+                                _ => s6 + ((hf - outer_radii.ry[3]) - y).clamp(0.0, len_l),
+                            }
+                        };
+                        let (period, on_len) = side_pat_params[side];
+                        let u = local_s.rem_euclid(period);
+                        let pat_cov = if is_dotted && bw_log > 2.5 {
+                            let du = if sharp_corners {
+                                u - on_len * 0.5
+                            } else {
+                                u.min(period - u)
+                            };
+                            let d_mid = d_out + bw * 0.5;
+                            let dist = (du * du + d_mid * d_mid).sqrt();
+                            (bw * 0.5 + 0.5 - dist).clamp(0.0, 1.0)
+                        } else {
+                            let signed = if u <= on_len {
+                                u.min(on_len - u)
+                            } else {
+                                -((u - on_len).min(period - u))
+                            };
+                            (signed * 2.0 + 0.5).clamp(0.0, 1.0)
+                        };
+                        (ring_cov * pat_cov, base_col)
+                    }
+                };
+
+                let alpha = (draw_col.a * cov).clamp(0.0, 1.0);
                 if alpha > 0.001 {
                     let idx = ((py as usize) * (w as usize) + (px as usize)) * 4;
-                    data[idx] = rgba_sides[side][0];
-                    data[idx + 1] = rgba_sides[side][1];
-                    data[idx + 2] = rgba_sides[side][2];
+                    data[idx] = (draw_col.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    data[idx + 1] = (draw_col.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    data[idx + 2] = (draw_col.b.clamp(0.0, 1.0) * 255.0).round() as u8;
                     data[idx + 3] = (alpha * 255.0).round() as u8;
                 }
             }
@@ -322,6 +625,26 @@ pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
             bounds,
         );
     }
+}
+
+/// Rasterizes and draws an elliptical or W3C 5.5 oversized-corner `Solid` or `Double` border
+/// with exact outer/inner analytical SDF coverage and per-side mitered colors/widths.
+pub(super) fn draw_elliptical_solid_or_double_borders<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    widths: [f32; 4],
+    colors: [Color; 4],
+    ellip_radius: ResolvedEllipticalCorners,
+    is_double: bool,
+) where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+{
+    let styles = BorderStyles::uniform(if is_double {
+        BorderStyle::Double
+    } else {
+        BorderStyle::Solid
+    });
+    draw_unified_per_side_borders(renderer, bounds, widths, colors, ellip_radius, styles);
 }
 
 #[inline]
@@ -596,17 +919,20 @@ fn get_or_rasterize_patterned_border(
         let s7 = s6 + len_l;
         let perim = (s7 + arc_tl).max(1.0);
 
-        let is_uniform = uniform_width(widths_log).is_some() && uniform_color(colors).is_some();
+        let has_uniform_width = uniform_width(widths_log).is_some();
+        let is_uniform = has_uniform_width && uniform_color(colors).is_some();
 
-        // Compute per-side (period, on_len, phase_origin) so uniform borders wrap cleanly
-        // around the full perimeter while asymmetric borders use each side's own dash pitch.
-        let side_params: [(f32, f32, f32); 4] = if is_uniform {
+        // Compute per-side (period, on_len, phase_origin) so uniform-width borders wrap cleanly
+        // around the full perimeter while asymmetric-width borders use each side's own dash pitch.
+        let side_params: [(f32, f32, f32); 4] = if has_uniform_width {
             let bw_log = widths_log[0];
             let bw = widths_p[0];
             let (period, on_len) = if is_dotted {
                 let dot = bw.max(s);
                 let raw_period = dot * 2.0;
-                let n = (perim / raw_period).round().max(1.0);
+                // Blink/Skia `StrokeData::SetupPaintDashPathEffect` floors the dot count so
+                // circular dots never crowd closer than one border-width gap.
+                let n = (perim / raw_period).floor().max(1.0);
                 (perim / n, dot)
             } else {
                 let (raw_dash_log, raw_gap_log) = blink_dash_and_gap(bw_log);
@@ -740,7 +1066,7 @@ fn get_or_rasterize_patterned_border(
                 let local_s = s_pos;
                 let u = local_s.rem_euclid(period);
                 let pat_cov = if is_dotted && bw_log > 2.5 {
-                    let du = u - on_len * 0.5;
+                    let du = u.min(period - u);
                     let d_mid = d_out + bw * 0.5;
                     let dist = (du * du + d_mid * d_mid).sqrt();
                     (bw * 0.5 + 0.5 - dist).clamp(0.0, 1.0)

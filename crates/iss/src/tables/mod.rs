@@ -315,10 +315,14 @@ impl CollapsedBorder {
     #[inline]
     const fn style_rank(s: BorderStyle) -> u8 {
         match s {
-            BorderStyle::Double => 4,
-            BorderStyle::Solid => 3,
-            BorderStyle::Dashed => 2,
-            BorderStyle::Dotted => 1,
+            BorderStyle::Double => 8,
+            BorderStyle::Solid => 7,
+            BorderStyle::Dashed => 6,
+            BorderStyle::Dotted => 5,
+            BorderStyle::Ridge => 4,
+            BorderStyle::Outset => 3,
+            BorderStyle::Groove => 2,
+            BorderStyle::Inset => 1,
             BorderStyle::None | BorderStyle::Hidden => 0,
         }
     }

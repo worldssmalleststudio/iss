@@ -695,7 +695,7 @@ where
                 self.border_widths,
                 self.border_colors,
                 iss_core::ResolvedEllipticalCorners::from_circular(table_r),
-                self.border_style,
+                iss_core::BorderStyles::uniform(self.border_style),
                 viewport,
             );
         }
@@ -861,7 +861,7 @@ where
                         cell.cfg.border_widths,
                         cell.cfg.border_colors,
                         iss_core::ResolvedEllipticalCorners::from_circular(cell_r),
-                        cell.cfg.border_style,
+                        iss_core::BorderStyles::uniform(cell.cfg.border_style),
                         viewport,
                     );
                 }
@@ -877,7 +877,11 @@ where
                         return;
                     }
                     match b.style {
-                        BorderStyle::Solid => {
+                        BorderStyle::Solid
+                        | BorderStyle::Groove
+                        | BorderStyle::Ridge
+                        | BorderStyle::Inset
+                        | BorderStyle::Outset => {
                             r.fill_quad(
                                 renderer::Quad {
                                     bounds: rect,

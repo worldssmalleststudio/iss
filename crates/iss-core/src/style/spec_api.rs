@@ -18,7 +18,7 @@ use crate::style::spec::{
 use crate::style::{
     AccentColor, AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, AuthoredCorners,
     BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgRepeat,
-    BgSize, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
+    BgSize, BorderCollapse, BorderColorKeyword, BorderStyle, BorderStyles, BoxDecorationBreak, BoxSizing,
     BreakEdge, BreakInside, CaptionSide, CaretColor, ColorScheme, ColumnFill, ColumnSpan, Columns,
     ContainerType, Cursor,
     Display, FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
@@ -2460,6 +2460,10 @@ impl StyleSpec {
             f = f.union(FeatureFlags::HAS_BG_EFFECTS);
         }
         if mask.contains(PropId::BorderStyle)
+            || mask.contains(PropId::BorderTopStyle)
+            || mask.contains(PropId::BorderRightStyle)
+            || mask.contains(PropId::BorderBottomStyle)
+            || mask.contains(PropId::BorderLeftStyle)
             || mask.contains(PropId::OutlineWidth)
             || mask.contains(PropId::OutlineStyle)
             || mask.contains(PropId::OutlineColor)
@@ -3416,10 +3420,14 @@ impl StyleSpec {
 
     #[inline]
     pub fn effective_border_widths(&self) -> [f32; 4] {
-        if matches!(self.border_style(), Some(BorderStyle::None | BorderStyle::Hidden)) {
-            return [0.0; 4];
+        let styles = self.border_styles().sides();
+        let mut widths = self.resolved_border_widths();
+        for i in 0..4 {
+            if styles[i].is_none_or_hidden() {
+                widths[i] = 0.0;
+            }
         }
-        self.resolved_border_widths()
+        widths
     }
 
     #[inline]
@@ -3475,6 +3483,35 @@ impl StyleSpec {
             _ => None,
         })
         .flatten()
+    }
+
+    #[inline]
+    pub fn border_styles(&self) -> BorderStyles {
+        let base = self.border_style().unwrap_or(BorderStyle::Solid);
+        let side_prop = |id: PropId| -> Option<BorderStyle> {
+            self.with_base_prop(id, |v| match v {
+                BasePropRef::Static(
+                    PropValue::BorderTopStyle(x)
+                    | PropValue::BorderRightStyle(x)
+                    | PropValue::BorderBottomStyle(x)
+                    | PropValue::BorderLeftStyle(x),
+                )
+                | BasePropRef::Owned(
+                    PropValue::BorderTopStyle(x)
+                    | PropValue::BorderRightStyle(x)
+                    | PropValue::BorderBottomStyle(x)
+                    | PropValue::BorderLeftStyle(x),
+                ) => Some(*x),
+                _ => None,
+            })
+            .flatten()
+        };
+        BorderStyles::from_sides([
+            side_prop(PropId::BorderTopStyle).unwrap_or(base),
+            side_prop(PropId::BorderRightStyle).unwrap_or(base),
+            side_prop(PropId::BorderBottomStyle).unwrap_or(base),
+            side_prop(PropId::BorderLeftStyle).unwrap_or(base),
+        ])
     }
 
     #[inline]

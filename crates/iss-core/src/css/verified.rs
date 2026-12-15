@@ -1189,6 +1189,18 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
         PropValue::BorderStyle(v) => {
             out.push(format!("border-style: {}{imp}", fmt_border_style(*v)))
         }
+        PropValue::BorderTopStyle(v) => {
+            out.push(format!("border-top-style: {}{imp}", fmt_border_style(*v)))
+        }
+        PropValue::BorderRightStyle(v) => {
+            out.push(format!("border-right-style: {}{imp}", fmt_border_style(*v)))
+        }
+        PropValue::BorderBottomStyle(v) => {
+            out.push(format!("border-bottom-style: {}{imp}", fmt_border_style(*v)))
+        }
+        PropValue::BorderLeftStyle(v) => {
+            out.push(format!("border-left-style: {}{imp}", fmt_border_style(*v)))
+        }
         PropValue::BorderTopLeftRadius(v) => {
             out.push(format!(
                 "border-top-left-radius: {}{imp}",
@@ -1303,14 +1315,7 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
         }
         PropValue::ColumnRuleStyle(v) => out.push(format!(
             "column-rule-style: {}{imp}",
-            match v {
-                BorderStyle::Solid => "solid",
-                BorderStyle::Dashed => "dashed",
-                BorderStyle::Dotted => "dotted",
-                BorderStyle::Double => "double",
-                BorderStyle::Hidden => "hidden",
-                BorderStyle::None => "none",
-            }
+            fmt_border_style(*v)
         )),
         PropValue::ColumnRuleColor(v) => {
             out.push(format!("column-rule-color: {}{imp}", fmt_color_expr(v)))
@@ -2502,6 +2507,10 @@ fn fmt_border_style(v: BorderStyle) -> &'static str {
         BorderStyle::Double => "double",
         BorderStyle::Hidden => "hidden",
         BorderStyle::None => "none",
+        BorderStyle::Groove => "groove",
+        BorderStyle::Ridge => "ridge",
+        BorderStyle::Inset => "inset",
+        BorderStyle::Outset => "outset",
     }
 }
 

@@ -32,6 +32,7 @@ impl PropertyOrder {
     pub const BORDER_COLOR_AXIS: Self = Self(126);
     pub const BORDER_COLOR_SIDE: Self = Self(127);
     pub const BORDER_STYLE: Self = Self(128);
+    pub const BORDER_STYLE_SIDE: Self = Self(129);
 
     // 5. Border radius & border-image
     pub const RADIUS_ALL: Self = Self(130);
