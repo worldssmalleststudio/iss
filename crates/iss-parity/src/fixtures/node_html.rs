@@ -21,6 +21,7 @@ struct HtmlEmitCtx {
     has_dark_class_scope: bool,
     has_viewport_scope: bool,
     has_media_scope: bool,
+    has_dir_scope: bool,
     data_theme_mode: Option<(&'static str, &'static str)>,
 }
 
@@ -33,6 +34,7 @@ impl HtmlEmitCtx {
             has_dark_class_scope: false,
             has_viewport_scope: false,
             has_media_scope: false,
+            has_dir_scope: false,
             data_theme_mode: None,
         }
     }
@@ -384,6 +386,16 @@ fn build_custom_variants_css(ctx: &HtmlEmitCtx) -> String {
         css.push_str(
             "@custom-variant iss-vp-lo (&:where([data-iss-vp], [data-iss-vp] *));\n\
              @custom-variant iss-vp-hi (&:where([data-iss-vp], [data-iss-vp] *));\n",
+        );
+    }
+
+    if ctx.has_dir_scope {
+        // Override Tailwind v4's legacy `[dir="rtl"] *` / `[dir="ltr"] *` fallback with standard
+        // CSS `:dir()` (supported natively in Chromium 120+) so nested `dir="ltr"` inside
+        // `dir="rtl"` resets directionality cleanly, matching the `@custom-variant dark` override.
+        css.push_str(
+            "@custom-variant ltr (&:dir(ltr));\n\
+             @custom-variant rtl (&:dir(rtl));\n",
         );
     }
 
@@ -973,6 +985,7 @@ impl ParityNode {
                 format!(r#"<input type="text" placeholder="{ph}" value="{val}" {class_attr} />"#)
             }
             Self::DirScope { dir, child } => {
+                ctx.has_dir_scope = true;
                 let dir_str = if dir.is_rtl() { "rtl" } else { "ltr" };
                 let tokens = vec![
                     String::from("w-full"),

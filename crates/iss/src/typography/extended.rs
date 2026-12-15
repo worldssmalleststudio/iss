@@ -892,7 +892,9 @@ impl<'a> TextConfig<'a> {
                 WritingMode::VerticalRl | WritingMode::VerticalLr
             ) && self.text_orientation == TextOrientation::Upright;
             let (vert_layout, natural_sz) = if is_upright {
-                let pitch = (font_sz + tracking_px).max(font_sz * 0.9);
+                // OpenType / HarfBuzz synthesized vertical advance for upright Latin glyphs
+                // without a `vmtx` table equals `ascender + descender` (~1.23em for Inter).
+                let pitch = (font_sz * 1.23 + tracking_px).max(font_sz * 0.9);
                 let char_lh_px = pitch.ceil().max(font_sz);
                 let char_iced_lh = adv_text::LineHeight::Absolute(Pixels(char_lh_px));
                 let mut max_ch_w = 0.0_f32;
@@ -944,7 +946,7 @@ impl<'a> TextConfig<'a> {
                 } else {
                     f32::INFINITY
                 };
-                let raw = shape_raw_text_buffer(
+                let mut raw = shape_raw_text_buffer(
                     &self.content,
                     resolved_font,
                     font_sz,
@@ -957,6 +959,14 @@ impl<'a> TextConfig<'a> {
                     self.font_smoothing,
                     self.font_features.tags(),
                 );
+                // Strip any trailing positive letter-spacing and horizontal-wrap safety pad from
+                // the rotated inline extent so `justify-center` centers visual glyph ink accurately.
+                if let Some(first_run) = raw.buffer.layout_runs().next() {
+                    let visual_w = (first_run.line_w - tracking_px.max(0.0)).max(1.0);
+                    if visual_w < raw.min_bounds.width {
+                        raw.min_bounds.width = visual_w;
+                    }
+                }
                 let sz = Size::new(raw.min_bounds.height, raw.min_bounds.width);
                 let clockwise = self.writing_mode != WritingMode::SidewaysLr;
                 (VerticalTextLayout::Rotated { raw, clockwise }, sz)

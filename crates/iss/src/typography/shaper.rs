@@ -393,6 +393,29 @@ pub(super) fn shape_raw_text_buffer(
     out
 }
 
+/// Computes the exact Blink/FreeType vertical baseline delta (`blink_baseline_y - ct_line_y`)
+/// for a single-line control label (native `Checkbox` / `Radio`), cached via `raw_text_cache`.
+pub(crate) fn blink_label_y_offset(
+    font: Font,
+    font_size: f32,
+    line_height: adv_text::LineHeight,
+) -> f32 {
+    let raw = shape_raw_text_buffer(
+        "Hg",
+        font,
+        font_size,
+        line_height,
+        0.0,
+        Size::new(f32::INFINITY, f32::INFINITY),
+        adv_text::Wrapping::None,
+        adv_text::Alignment::Left,
+        alignment::Vertical::Top,
+        None,
+        &[],
+    );
+    raw.blink_y_offset
+}
+
 /// Zero-`unsafe` dispatch to `iced_graphics::text::Renderer::fill_raw` through the single
 /// [`crate::backend::draw_raw_text`] adapter boundary (pinning `Arc<ct::Buffer>` first for L1).
 pub(super) fn draw_raw_text<R: 'static>(
@@ -469,7 +492,31 @@ pub(crate) fn rasterize_rotated_text_buffer(
     let mut alpha_mask = vec![0u8; (phys_w as usize) * (phys_h as usize)];
     let mut color_rgba: Option<Vec<u8>> = None;
     let ox_rel = pad_px;
-    let oy_rel = pad_px + raw.blink_y_offset;
+    // Per CSS Writing Modes Level 3 §4.2.1:
+    // - `vertical-rl` / `vertical-lr` (`clockwise == true`) aligns rotated Latin runs on the
+    //   central baseline (cap-height centered in the line box).
+    // - `sideways-lr` (`clockwise == false`) rotates -90deg CCW around the alphabetic (under)
+    //   baseline, shifting glyph ink toward the left/over side of the line box.
+    let line_box_h = raw.min_bounds.height.ceil().max(1.0);
+    let central_baseline_shift = raw
+        .buffer
+        .lines
+        .first()
+        .and_then(|line| line.layout_opt())
+        .and_then(|layouts| layouts.first())
+        .filter(|ll| ll.max_ascent > 0.0)
+        .map_or(raw.blink_y_offset, |ll| {
+            let lh = ll.line_height_opt.unwrap_or(line_box_h);
+            let ct_line_y = ((lh - (ll.max_ascent + ll.max_descent)) * 0.5 + ll.max_ascent).round();
+            let cap_h = (ll.max_ascent * 0.75).max(1.0);
+            let target_y = if clockwise {
+                (line_box_h + cap_h) * 0.5
+            } else {
+                (line_box_h + cap_h) * 0.5 - 1.5
+            };
+            target_y - ct_line_y
+        });
+    let oy_rel = pad_px + central_baseline_shift;
     {
         let mut fs_guard = iced_graphics::text::font_system().write().ok()?;
         let fs = fs_guard.raw();

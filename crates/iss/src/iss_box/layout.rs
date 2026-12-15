@@ -1340,8 +1340,13 @@ where
                 } else {
                     base_inner.max().width
                 };
+            // Per CSS Flexbox / Box Alignment (`align-items: center|end` with default
+            // `overflow-y: visible`), a child taller than the padded content box (e.g. fixed
+            // `h-5` with large padding) still measures at its natural height and centers
+            // symmetrically across the box instead of being crushed to `content_h` and pinned
+            // against `padding-top`.
             let inner_max_h =
-                if cfg.allow_overflow_y && !align_child_fill_h && !child_hint.height.is_fill() {
+                if (cfg.allow_overflow_y || cfg.align_y.is_some()) && !child_hint.height.is_fill() {
                     f32::INFINITY
                 } else {
                     base_inner.max().height
@@ -1372,23 +1377,23 @@ where
             };
             let aligned_w = if cfg.align_x.is_some()
                 && !matches!(cfg.width, Length::Shrink)
-                && align_limits.max().width.is_finite()
+                && base_inner.max().width.is_finite()
             {
-                align_limits.max().width
+                base_inner.max().width
             } else {
                 csize
                     .width
-                    .clamp(align_limits.min().width, align_limits.max().width)
+                    .clamp(base_inner.min().width, base_inner.max().width)
             };
             let aligned_h = if cfg.align_y.is_some()
                 && !matches!(cfg.height, Length::Shrink)
-                && align_limits.max().height.is_finite()
+                && base_inner.max().height.is_finite()
             {
-                align_limits.max().height
+                base_inner.max().height
             } else {
                 csize
                     .height
-                    .clamp(align_limits.min().height, align_limits.max().height)
+                    .clamp(base_inner.min().height, base_inner.max().height)
             };
             let dx = match cfg.align_x {
                 Some(alignment::Horizontal::Center) => ((aligned_w - csize.width) * 0.5).round(),
