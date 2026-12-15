@@ -157,7 +157,7 @@ impl CompositorBackend for SkiaBackend<'_> {
             drop(_bclip);
             drop(_aclips);
             if flush_backdrop_on_pop && crate::effects::has_active_backdrop() {
-                crate::effects::flush_active_backdrop(self.target.as_skia_mut());
+                crate::effects::barrier_active_backdrop(self.target.as_skia_mut());
             }
         }
     }

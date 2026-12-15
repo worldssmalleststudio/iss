@@ -114,6 +114,8 @@ pub(crate) struct EffectsScratch {
     #[cfg(feature = "tiny-skia")]
     pub(crate) pm_bytes: Vec<u8>,
     #[cfg(feature = "tiny-skia")]
+    pub(crate) warp_dst_bytes: Vec<u8>,
+    #[cfg(feature = "tiny-skia")]
     pub(super) backdrop_pool: Vec<Vec<u8>>,
     #[cfg(feature = "tiny-skia")]
     pub(super) clip_mask_cache: Vec<tiny_skia::Mask>,
@@ -726,8 +728,10 @@ pub(crate) fn draw_outer_shadows<Renderer>(
     };
 
     let Some((handle, pad_left, pad_top, out_w, out_h)) = crate::frame_context::FrameContext::with(|ctx| {
+        let perf_t0 = crate::perf_trace::start();
         let mut cache = ctx.shadow_cache.borrow_mut();
         if let Some(hit) = cache.get(key) {
+            crate::perf_trace::rec_shadow(perf_t0, true);
             return Some(hit);
         }
 
@@ -892,6 +896,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
             out_h,
             byte_size,
         });
+        crate::perf_trace::rec_shadow(perf_t0, false);
         Some((handle, pl, pt, out_w, out_h))
     }) else {
         return;
@@ -902,14 +907,22 @@ pub(crate) fn draw_outer_shadows<Renderer>(
     let draw_y = (bounds.y * scale).round() * inv_scale - pad_top * inv_scale;
     let draw_w = out_w * inv_scale;
     let draw_h = out_h * inv_scale;
-    let aligned = (draw_x - draw_x.round()).abs() < 1e-4
-        && (draw_y - draw_y.round()).abs() < 1e-4
-        && (draw_w - draw_w.round()).abs() < 1e-4
-        && (draw_h - draw_h.round()).abs() < 1e-4;
-    let shadow_filter = if scale > 1.05 || !aligned {
-        adv_image::FilterMethod::Linear
+    let cur_s = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let exact_1to1 = (scale - cur_s).abs() < 1e-3
+        && (draw_x * cur_s - (draw_x * cur_s).round()).abs() < 1e-2
+        && (draw_y * cur_s - (draw_y * cur_s).round()).abs() < 1e-2;
+    let (shadow_filter, snap) = if exact_1to1 {
+        (adv_image::FilterMethod::Nearest, cur_s <= 1.05)
     } else {
-        adv_image::FilterMethod::Nearest
+        let aligned = (draw_x - draw_x.round()).abs() < 1e-4
+            && (draw_y - draw_y.round()).abs() < 1e-4
+            && (draw_w - draw_w.round()).abs() < 1e-4
+            && (draw_h - draw_h.round()).abs() < 1e-4;
+        if scale <= 1.05 && aligned {
+            (adv_image::FilterMethod::Nearest, true)
+        } else {
+            (adv_image::FilterMethod::Linear, false)
+        }
     };
     let draw_rect = Rectangle {
         x: draw_x,
@@ -920,7 +933,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(shadow_filter)
-            .snap(scale <= 1.05 && aligned),
+            .snap(snap),
         draw_rect,
         draw_rect,
     );
@@ -980,8 +993,10 @@ pub(crate) fn draw_inset_shadows<Renderer>(
     };
 
     let Some(handle) = crate::frame_context::FrameContext::with(|ctx| {
+        let perf_t0 = crate::perf_trace::start();
         let mut cache = ctx.shadow_cache.borrow_mut();
         if let Some((h, _, _, _, _)) = cache.get(key) {
+            crate::perf_trace::rec_shadow(perf_t0, true);
             return Some(h);
         }
 
@@ -1121,6 +1136,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
             out_h: bhf,
             byte_size,
         });
+        crate::perf_trace::rec_shadow(perf_t0, false);
         Some(handle)
     }) else {
         return;
@@ -1131,14 +1147,22 @@ pub(crate) fn draw_inset_shadows<Renderer>(
     let draw_y = (inner_bounds.y * scale).round() * inv_scale;
     let draw_w = (bw as f32) * inv_scale;
     let draw_h = (bh as f32) * inv_scale;
-    let aligned = (draw_x - draw_x.round()).abs() < 1e-4
-        && (draw_y - draw_y.round()).abs() < 1e-4
-        && (draw_w - draw_w.round()).abs() < 1e-4
-        && (draw_h - draw_h.round()).abs() < 1e-4;
-    let shadow_filter = if scale > 1.05 || !aligned {
-        adv_image::FilterMethod::Linear
+    let cur_s = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let exact_1to1 = (scale - cur_s).abs() < 1e-3
+        && (draw_x * cur_s - (draw_x * cur_s).round()).abs() < 1e-2
+        && (draw_y * cur_s - (draw_y * cur_s).round()).abs() < 1e-2;
+    let (shadow_filter, snap) = if exact_1to1 {
+        (adv_image::FilterMethod::Nearest, cur_s <= 1.05)
     } else {
-        adv_image::FilterMethod::Nearest
+        let aligned = (draw_x - draw_x.round()).abs() < 1e-4
+            && (draw_y - draw_y.round()).abs() < 1e-4
+            && (draw_w - draw_w.round()).abs() < 1e-4
+            && (draw_h - draw_h.round()).abs() < 1e-4;
+        if scale <= 1.05 && aligned {
+            (adv_image::FilterMethod::Nearest, true)
+        } else {
+            (adv_image::FilterMethod::Linear, false)
+        }
     };
     let draw_rect = Rectangle {
         x: draw_x,
@@ -1149,7 +1173,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(shadow_filter)
-            .snap(scale <= 1.05 && aligned),
+            .snap(snap),
         draw_rect,
         draw_rect,
     );

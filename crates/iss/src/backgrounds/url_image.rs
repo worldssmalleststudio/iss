@@ -692,6 +692,7 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
             clip_rect,
             clip_radii,
             clip_rect,
+            false,
             |r2, vp| draw_tiles(r2, *vp),
         )
     {

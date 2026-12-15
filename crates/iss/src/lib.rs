@@ -52,6 +52,7 @@ mod iss_box;
 mod layout_m5;
 mod layout_widgets;
 pub(crate) mod paint_plan;
+pub(crate) mod perf_trace;
 mod pseudo;
 pub mod runtime;
 mod selector_box;
@@ -81,6 +82,8 @@ pub use crate::animations::{
 pub use crate::container_query::{with_container_width, ContainerQueryFrame, ContainerQueryStack};
 pub use crate::decorators::IssRoundedClip;
 pub use crate::effects::{current_render_scale, with_render_scale};
+#[cfg(feature = "tiny-skia")]
+pub use crate::effects::rasterize_skia_layers_fast;
 #[doc(hidden)]
 pub use crate::effects::with_fallback_opacity_mode as __with_fallback_opacity_mode;
 pub use crate::flex_grid::{IssFlex, IssGrid};
@@ -588,6 +591,12 @@ pub(crate) use widgets::wrap_in_styled_container;
 pub mod __testing {
     #[cfg(feature = "wgpu")]
     pub type WgpuRenderer = iced_wgpu::Renderer;
+    #[cfg(feature = "wgpu")]
+    pub use iced_wgpu::{Engine as WgpuEngine, Settings as WgpuSettings};
+    pub use crate::perf_trace::{
+        reset as reset_skia_perf_stats, set_enabled as set_skia_perf_enabled,
+        snapshot as skia_perf_stats, SkiaPerfStats,
+    };
     #[cfg(feature = "wgpu")]
     pub mod gpu {
         pub use crate::gpu::{

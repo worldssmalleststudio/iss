@@ -104,6 +104,11 @@ pub(crate) struct SkiaFrameState {
     pub(crate) offscreen_capture_depth: Cell<u32>,
     pub(crate) flush_cache: RefCell<Vec<crate::effects::compositor::CachedFlush>>,
     pub(crate) static_backdrop_cache: RefCell<Vec<crate::effects::compositor::CachedBackdropImage>>,
+    pub(crate) opacity_handle_cache: RefCell<Vec<crate::effects::compositor::CachedBackdropImage>>,
+    pub(crate) rounded_clip_cache: RefCell<Vec<crate::effects::compositor::CachedBackdropImage>>,
+    pub(crate) premul_image_cache: RefCell<Vec<crate::effects::compositor::CachedPremulImage>>,
+    pub(crate) aux_raster: RefCell<crate::effects::compositor::AuxRasterScratch>,
+    pub(crate) fast_glyph_cache: RefCell<crate::effects::compositor::FastGlyphCache>,
     pub(crate) text_shadow_cache: RefCell<Vec<crate::effects::shadows::CachedTextShadowEntry>>,
     pub(crate) offscreen_renderer_pool: RefCell<Vec<iced_tiny_skia::Renderer>>,
     pub(crate) filters_scratch: RefCell<crate::filters::FiltersScratch>,
@@ -120,6 +125,11 @@ impl SkiaFrameState {
             offscreen_capture_depth: Cell::new(0),
             flush_cache: RefCell::new(Vec::new()),
             static_backdrop_cache: RefCell::new(Vec::new()),
+            opacity_handle_cache: RefCell::new(Vec::new()),
+            rounded_clip_cache: RefCell::new(Vec::new()),
+            premul_image_cache: RefCell::new(Vec::new()),
+            aux_raster: RefCell::new(crate::effects::compositor::AuxRasterScratch::default()),
+            fast_glyph_cache: RefCell::new(crate::effects::compositor::FastGlyphCache::new()),
             text_shadow_cache: RefCell::new(Vec::new()),
             offscreen_renderer_pool: RefCell::new(Vec::new()),
             filters_scratch: RefCell::new(crate::filters::FiltersScratch::default()),
@@ -915,6 +925,7 @@ pub(crate) fn draw_object_fit_image<R>(
                         bounds,
                         eff_r,
                         clip,
+                        false,
                         |r2, vp| {
                             let mut unrounded = img.clone();
                             unrounded.border_radius = iced::border::Radius::default();
@@ -937,13 +948,20 @@ pub(crate) fn draw_object_fit_image<R>(
             || (draw_rect.y - bounds.y).abs() > 0.5
             || (draw_rect.width - bounds.width).abs() > 0.5
             || (draw_rect.height - bounds.height).abs() > 0.5)
-        && crate::effects::draw_subtree_rounded_clip(renderer, bounds, eff_r, clip, |r2, vp| {
-            let mut unrounded = img.clone();
-            unrounded.border_radius = iced::border::Radius::default();
-            r2.with_layer(*vp, |r3| {
-                r3.draw_image(unrounded, draw_rect, *vp);
-            });
-        })
+        && crate::effects::draw_subtree_rounded_clip(
+            renderer,
+            bounds,
+            eff_r,
+            clip,
+            false,
+            |r2, vp| {
+                let mut unrounded = img.clone();
+                unrounded.border_radius = iced::border::Radius::default();
+                r2.with_layer(*vp, |r3| {
+                    r3.draw_image(unrounded, draw_rect, *vp);
+                });
+            },
+        )
     {
         return;
     }

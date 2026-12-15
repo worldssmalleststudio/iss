@@ -27,6 +27,7 @@ use iss_core::{ComputedStyle, ResolvedCorners};
 struct CachedFilterImage {
     key: u64,
     handle: widget_image::Handle,
+    all_opaque: bool,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -36,6 +37,10 @@ pub(crate) struct FiltersScratch {
     rgba_f32: Vec<[f32; 4]>,
     tmp_f32: Vec<[f32; 4]>,
     ds_buf: Vec<[f32; 4]>,
+    row_y: Vec<[f32; 4]>,
+    row_y_q8: Vec<[i32; 3]>,
+    x_map: Vec<(u32, u32, f32)>,
+    x_map_q8: Vec<(u32, u32, i32)>,
     alpha_buf: Vec<f32>,
     alpha_tmp: Vec<f32>,
     mask_field: Vec<f32>,
@@ -101,21 +106,26 @@ fn hash_bgra_rect(
 
 #[cfg(feature = "tiny-skia")]
 impl FiltersScratch {
-    fn lookup_cached_image(&mut self, key: u64) -> Option<widget_image::Handle> {
+    fn lookup_cached_image(&mut self, key: u64) -> Option<(widget_image::Handle, bool)> {
         let pos = self.image_cache.iter().position(|e| e.key == key)?;
         let entry = self.image_cache.remove(pos);
         let handle = entry.handle.clone();
+        let all_opaque = entry.all_opaque;
         self.image_cache.push(entry);
-        Some(handle)
+        Some((handle, all_opaque))
     }
 
-    fn store_cached_image(&mut self, key: u64, handle: widget_image::Handle) {
+    fn store_cached_image(&mut self, key: u64, handle: widget_image::Handle, all_opaque: bool) {
         if let Some(pos) = self.image_cache.iter().position(|e| e.key == key) {
             self.image_cache.remove(pos);
         } else if self.image_cache.len() >= MAX_FILTER_IMAGE_CACHE {
             self.image_cache.remove(0);
         }
-        self.image_cache.push(CachedFilterImage { key, handle });
+        self.image_cache.push(CachedFilterImage {
+            key,
+            handle,
+            all_opaque,
+        });
     }
 }
 
@@ -359,53 +369,57 @@ fn gaussian_blur_rgba_premul_full(
         }
     }
 
-    // Vertical pass (branchless interior vs top/bottom strips)
+    // Vertical pass: row-major unit-stride contiguous accumulation (`ki` outer, `x` inner)
+    // for L1 cache locality and SIMD auto-vectorization.
     let interior_y_start = radius.min(h);
     let interior_y_end = h.saturating_sub(radius).max(interior_y_start);
     for y in 0..h {
         let row = y * w;
+        let dst_row = &mut buf[row..row + w];
+        dst_row.fill([0.0; 4]);
         if y >= interior_y_start && y < interior_y_end {
             let base_y = y - radius;
-            for x in 0..w {
-                let mut acc = [0.0f32; 4];
-                for (ki, &kv) in kernel.iter().enumerate() {
-                    let s = tmp_slice[(base_y + ki) * w + x];
-                    acc[0] += s[0] * kv;
-                    acc[1] += s[1] * kv;
-                    acc[2] += s[2] * kv;
-                    acc[3] += s[3] * kv;
+            for (ki, &kv) in kernel.iter().enumerate() {
+                let src_base = (base_y + ki) * w;
+                let src_row = &tmp_slice[src_base..src_base + w];
+                for (d, s) in dst_row.iter_mut().zip(src_row.iter()) {
+                    d[0] += s[0] * kv;
+                    d[1] += s[1] * kv;
+                    d[2] += s[2] * kv;
+                    d[3] += s[3] * kv;
                 }
-                buf[row + x] = acc;
             }
         } else {
             let yi = y as isize;
-            for x in 0..w {
-                let mut acc = [0.0f32; 4];
-                match edge_mode {
-                    BlurEdgeMode::Clamp => {
-                        for (ki, &kv) in kernel.iter().enumerate() {
-                            let sy = (yi + (ki as isize) - r_isize).clamp(0, h_isize - 1) as usize;
-                            let s = tmp_slice[sy * w + x];
-                            acc[0] += s[0] * kv;
-                            acc[1] += s[1] * kv;
-                            acc[2] += s[2] * kv;
-                            acc[3] += s[3] * kv;
+            match edge_mode {
+                BlurEdgeMode::Clamp => {
+                    for (ki, &kv) in kernel.iter().enumerate() {
+                        let sy = (yi + (ki as isize) - r_isize).clamp(0, h_isize - 1) as usize;
+                        let src_base = sy * w;
+                        let src_row = &tmp_slice[src_base..src_base + w];
+                        for (d, s) in dst_row.iter_mut().zip(src_row.iter()) {
+                            d[0] += s[0] * kv;
+                            d[1] += s[1] * kv;
+                            d[2] += s[2] * kv;
+                            d[3] += s[3] * kv;
                         }
                     }
-                    BlurEdgeMode::Zero => {
-                        for (ki, &kv) in kernel.iter().enumerate() {
-                            let sy = yi + (ki as isize) - r_isize;
-                            if sy >= 0 && sy < h_isize {
-                                let s = tmp_slice[(sy as usize) * w + x];
-                                acc[0] += s[0] * kv;
-                                acc[1] += s[1] * kv;
-                                acc[2] += s[2] * kv;
-                                acc[3] += s[3] * kv;
+                }
+                BlurEdgeMode::Zero => {
+                    for (ki, &kv) in kernel.iter().enumerate() {
+                        let sy = yi + (ki as isize) - r_isize;
+                        if sy >= 0 && sy < h_isize {
+                            let src_base = (sy as usize) * w;
+                            let src_row = &tmp_slice[src_base..src_base + w];
+                            for (d, s) in dst_row.iter_mut().zip(src_row.iter()) {
+                                d[0] += s[0] * kv;
+                                d[1] += s[1] * kv;
+                                d[2] += s[2] * kv;
+                                d[3] += s[3] * kv;
                             }
                         }
                     }
                 }
-                buf[row + x] = acc;
             }
         }
     }
@@ -895,13 +909,16 @@ pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
     chain: &iss_core::values::FilterChain,
     viewport: &Rectangle,
     extra_outer_pad: f32,
+    flush_outer_backdrop: bool,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-    let _ = clip_geom;
+    let _ = (clip_geom, flush_outer_backdrop);
+    #[cfg(all(feature = "wgpu", not(feature = "tiny-skia")))]
+    let _ = flush_outer_backdrop;
     #[cfg(feature = "wgpu")]
     if crate::gpu::is_wgpu_renderer(renderer) {
         let (max_blur, max_ds_pad, _) = filter_chain_extents(chain);
@@ -1039,8 +1056,15 @@ where
             width: log_w,
             height: log_h,
         };
-        let Some(mut buf) = crate::effects::OffscreenBuffer::capture(
-            renderer, x0, y0, log_w, log_h, capture_vp, draw_fn,
+        let Some(mut buf) = crate::effects::OffscreenBuffer::capture_opts(
+            renderer,
+            x0,
+            y0,
+            log_w,
+            log_h,
+            capture_vp,
+            flush_outer_backdrop,
+            draw_fn,
         ) else {
             return false;
         };
@@ -1068,7 +1092,7 @@ where
             None
         };
         if let Some(key) = pre_cache_key
-            && let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+            && let Some((hit, _)) = crate::frame_context::FrameContext::with(|ctx| {
                 ctx.backend.skia.filters_scratch.borrow_mut().lookup_cached_image(key)
             }) {
                 crate::effects::OffscreenBuffer::blit_handle(
@@ -1097,7 +1121,7 @@ where
                     h = fx_mix(h, u64::from(opacity.to_bits()));
                     h = hash_filter_chain(chain, h);
                     let key = hash_bytes_u64(h, src);
-                    if let Some(hit) = sc.lookup_cached_image(key) {
+                    if let Some((hit, _)) = sc.lookup_cached_image(key) {
                         return hit;
                     }
                     Some(key)
@@ -1237,7 +1261,7 @@ where
 
                 let handle = widget_image::Handle::from_rgba(cap_w, cap_h, out);
                 if let Some(key) = cache_key {
-                    sc.store_cached_image(key, handle.clone());
+                    sc.store_cached_image(key, handle.clone(), false);
                 }
                 handle
             })
@@ -1454,11 +1478,18 @@ where
         {
             return false;
         }
+        let (max_blur_px, _, eff_backdrop_opacity) = filter_chain_extents(chain);
         if active_in_tree && flush_before_read {
-            crate::effects::flush_active_backdrop(renderer);
+            let blur_pad = (max_blur_px * 3.0).ceil() + 4.0;
+            let query_rect = Rectangle {
+                x: bounds.x - blur_pad,
+                y: bounds.y - blur_pad,
+                width: bounds.width + blur_pad * 2.0,
+                height: bounds.height + blur_pad * 2.0,
+            };
+            crate::effects::flush_active_backdrop_if_intersects(renderer, query_rect);
         }
 
-        let (max_blur_px, _, eff_backdrop_opacity) = filter_chain_extents(chain);
         let passes = iss_core::values::compile_filter_passes(chain.as_slice());
 
         let process_backdrop = |data: &[u8],
@@ -1514,7 +1545,8 @@ where
             let snap_h = out_h as f32;
             let stride = pm_w_u32 as usize;
 
-            let handle = crate::frame_context::FrameContext::with(|ctx| {
+            let (handle, all_opaque_out) = crate::frame_context::FrameContext::with(|ctx| {
+                let perf_t0 = crate::perf_trace::start();
                 let mut sc = ctx.backend.skia.filters_scratch.borrow_mut();
 
                 let eff_r_arr = eff_radius.to_array();
@@ -1545,11 +1577,447 @@ where
                     } else {
                         hash_bgra_rect(data, stride, cap_x0, cap_y0, ew, eh, h)
                     };
-                    if let Some(hit) = sc.lookup_cached_image(key) {
-                        return hit;
+                    if let Some((hit, hit_opaque)) = sc.lookup_cached_image(key) {
+                        crate::perf_trace::rec_bd_filter(perf_t0, true);
+                        return (hit, hit_opaque);
                     }
                     Some(key)
                 };
+
+                let has_parent_clip = parent_rounded_clip.is_some_and(|(pb, pr)| {
+                    if pr.is_zero() {
+                        return false;
+                    }
+                    let pr_arr = pr.scale(scale).to_array();
+                    let px0 = pb.x * scale;
+                    let py0 = pb.y * scale;
+                    let px1 = (pb.x + pb.width) * scale;
+                    let py1 = (pb.y + pb.height) * scale;
+                    let cx0 = cap_x0 as f32;
+                    let cy0 = cap_y0 as f32;
+                    let cx1 = (cap_x0 + ew) as f32;
+                    let cy1 = (cap_y0 + eh) as f32;
+                    let inside = cx0 >= px0 - 0.5 && cy0 >= py0 - 0.5 && cx1 <= px1 + 0.5 && cy1 <= py1 + 0.5;
+                    let clear_tl = cx0 >= px0 + pr_arr[0] || cy0 >= py0 + pr_arr[0];
+                    let clear_tr = cx1 <= px1 - pr_arr[1] || cy0 >= py0 + pr_arr[1];
+                    let clear_br = cx1 <= px1 - pr_arr[2] || cy1 <= py1 - pr_arr[2];
+                    let clear_bl = cx0 >= px0 + pr_arr[3] || cy1 <= py1 - pr_arr[3];
+                    !(inside && clear_tl && clear_tr && clear_br && clear_bl)
+                });
+
+                // Fast fused zero-intermediate path for `[Blur]` and `[Blur, ColorSequence]` when
+                // `downscale > 1` and there is no parent rounded clip: decimates directly from
+                // premul BGRA8 into `ds_buf` (skipping the multi-MB full-res `rgba_f32` buffer),
+                // blurs `ds_buf`, and fuses 1D-separable row-buffered bilinear upsampling + inline
+                // color ops + split-strip SDF corner AA directly into `out[out_w * out_h * 4]`.
+                let fused_spec: Option<(f32, &[iss_core::values::ColorFilterOp])> =
+                    if !has_parent_clip && sched.downscale > 1 {
+                        match (passes.len(), passes.get(0), passes.get(1)) {
+                            (1, Some(FilterPass::Blur { sigma_px }), None) => {
+                                let sp = (*sigma_px * scale).max(0.0);
+                                (sp >= 0.15).then_some((sp, &[]))
+                            }
+                            (
+                                2,
+                                Some(FilterPass::Blur { sigma_px }),
+                                Some(FilterPass::ColorSequence(ops)),
+                            ) => {
+                                let sp = (*sigma_px * scale).max(0.0);
+                                (sp >= 0.15).then_some((sp, ops.as_slice()))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+
+                if let Some((sigma_phys, color_ops)) = fused_spec {
+                    let bsched = crate::backend::blur_math::BlurSchedule::compute_region(
+                        ew as u32,
+                        eh as u32,
+                        sigma_phys,
+                    );
+                    let factor = bsched.downscale as usize;
+                    let dw = bsched.ds_width as usize;
+                    let dh = bsched.ds_height as usize;
+
+                    let FiltersScratch {
+                        ref mut tmp_f32,
+                        ref mut ds_buf,
+                        ref mut row_y,
+                        ref mut row_y_q8,
+                        ref mut x_map,
+                        ref mut x_map_q8,
+                        ref mut kernel,
+                        ..
+                    } = *sc;
+
+                    let tb = crate::perf_trace::start();
+                    let dn = dw * dh;
+                    ds_buf.clear();
+                    ds_buf.resize(dn, [0.0; 4]);
+                    let mut all_opaque = true;
+                    // Strictly sequential row-major box decimation (hardware prefetcher friendly,
+                    // zero cross-row stride jumping, constant inverse factor for full blocks).
+                    let mut row_acc: Vec<[u32; 4]> = vec![[0; 4]; dw];
+                    let full_dw = ew / factor;
+                    for dy in 0..dh {
+                        let y0 = dy * factor;
+                        let y1 = (y0 + factor).min(eh);
+                        let rows_in_band = (y1 - y0) as u32;
+                        row_acc.fill([0; 4]);
+                        for sy in y0..y1 {
+                            let row_off = ((cap_y0 + sy) * stride + cap_x0) * 4;
+                            let row_bytes = &data[row_off..row_off + ew * 4];
+                            // Fast unrolled chunks for full `factor`-wide blocks
+                            let full_bytes = &row_bytes[..full_dw * factor * 4];
+                            for (dx, block) in full_bytes.chunks_exact(factor * 4).enumerate() {
+                                let acc = &mut row_acc[dx];
+                                for px in block.chunks_exact(4) {
+                                    acc[0] += u32::from(px[2]);
+                                    acc[1] += u32::from(px[1]);
+                                    acc[2] += u32::from(px[0]);
+                                    acc[3] += u32::from(px[3]);
+                                }
+                            }
+                            if full_dw < dw {
+                                let acc = &mut row_acc[full_dw];
+                                for px in row_bytes[full_dw * factor * 4..].chunks_exact(4) {
+                                    acc[0] += u32::from(px[2]);
+                                    acc[1] += u32::from(px[1]);
+                                    acc[2] += u32::from(px[0]);
+                                    acc[3] += u32::from(px[3]);
+                                }
+                            }
+                        }
+                        let dy_row = dy * dw;
+                        let full_cnt = rows_in_band * (factor as u32);
+                        let full_inv = 1.0 / (255.0 * full_cnt as f32);
+                        let full_opaque_sum = full_cnt * 255;
+                        for dx in 0..full_dw {
+                            let acc = row_acc[dx];
+                            if acc[3] != full_opaque_sum {
+                                all_opaque = false;
+                            }
+                            ds_buf[dy_row + dx] = [
+                                acc[0] as f32 * full_inv,
+                                acc[1] as f32 * full_inv,
+                                acc[2] as f32 * full_inv,
+                                acc[3] as f32 * full_inv,
+                            ];
+                        }
+                        if full_dw < dw {
+                            let tail_w = (ew - full_dw * factor) as u32;
+                            let tail_cnt = rows_in_band * tail_w;
+                            let tail_inv = 1.0 / (255.0 * tail_cnt as f32);
+                            let acc = row_acc[full_dw];
+                            if acc[3] != tail_cnt * 255 {
+                                all_opaque = false;
+                            }
+                            ds_buf[dy_row + full_dw] = [
+                                acc[0] as f32 * tail_inv,
+                                acc[1] as f32 * tail_inv,
+                                acc[2] as f32 * tail_inv,
+                                acc[3] as f32 * tail_inv,
+                            ];
+                        }
+                    }
+
+                    gaussian_blur_rgba_premul_full(
+                        ds_buf,
+                        tmp_f32,
+                        kernel,
+                        dw,
+                        dh,
+                        bsched.sigma_ds,
+                        BlurEdgeMode::Clamp,
+                    );
+                    crate::perf_trace::rec_bd_blur(tb);
+
+                    let tsdf = crate::perf_trace::start();
+                    let compiled_ops = compile_cpu_color_ops(color_ops);
+                    let single_mat3 = match compiled_ops.as_slice() {
+                        [CompiledColorOp::Mat3(m)] => Some(*m),
+                        _ => None,
+                    };
+                    let no_color_ops = compiled_ops.is_empty();
+                    let full_opacity = opacity >= 0.9999;
+
+                    // Precompute horizontal bilinear interpolation map for `0..out_w` (both f32
+                    // for corner/complex ops and Q8 fixed-point for zero-float-conv interior strips).
+                    let inv_f = 1.0 / (factor as f32);
+                    let max_dx = (dw - 1) as isize;
+                    let max_dy = (dh - 1) as isize;
+                    x_map.clear();
+                    x_map.reserve(out_w);
+                    x_map_q8.clear();
+                    x_map_q8.reserve(out_w);
+                    for px in 0..out_w {
+                        let ex = (off_x + px).min(ew - 1);
+                        let fx = (ex as f32 + 0.5) * inv_f - 0.5;
+                        let ix0 = fx.floor() as isize;
+                        let tx = fx - ix0 as f32;
+                        let sx0 = ix0.clamp(0, max_dx) as u32;
+                        let sx1 = (ix0 + 1).clamp(0, max_dx) as u32;
+                        let tx_q = (tx * 256.0 + 0.5) as i32;
+                        x_map.push((sx0, sx1, tx));
+                        x_map_q8.push((sx0, sx1, tx_q.clamp(0, 256)));
+                    }
+                    row_y.clear();
+                    row_y.resize(dw, [0.0; 4]);
+                    let use_fast_q8 = all_opaque && (single_mat3.is_some() || no_color_ops);
+                    let fast_out_a = (opacity * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                    if use_fast_q8 {
+                        row_y_q8.clear();
+                        row_y_q8.resize(dw, [0; 3]);
+                    }
+
+                    let mut out = vec![0u8; out_w * out_h * 4];
+                    let max_top = eff_r_arr[0].max(eff_r_arr[1]) + 2.0;
+                    let max_bot = eff_r_arr[2].max(eff_r_arr[3]) + 2.0;
+                    let max_left = eff_r_arr[0].max(eff_r_arr[3]) + 2.0;
+                    let max_right = eff_r_arr[1].max(eff_r_arr[2]) + 2.0;
+                    let left_px_end = if has_radius {
+                        (max_left.ceil() as usize).min(out_w)
+                    } else {
+                        0
+                    };
+                    let right_px_start = if has_radius {
+                        ((snap_w - max_right).floor().max(0.0) as usize)
+                            .max(left_px_end)
+                            .min(out_w)
+                    } else {
+                        out_w
+                    };
+
+                    #[inline(always)]
+                    fn eval_and_pack(
+                        p: [f32; 4],
+                        all_opaque: bool,
+                        no_color_ops: bool,
+                        single_mat3: Option<[f32; 9]>,
+                        compiled_ops: &[CompiledColorOp],
+                        cov: f32,
+                        opacity: f32,
+                        dst: &mut [u8],
+                    ) {
+                        let (mut r, mut g, mut b, mut a) = if all_opaque {
+                            (p[0], p[1], p[2], 1.0f32)
+                        } else {
+                            let [ur, ug, ub, ua] = unpremul_rgba(p);
+                            if ua <= 1e-6 {
+                                return;
+                            }
+                            (ur, ug, ub, ua)
+                        };
+                        if !no_color_ops {
+                            if let Some(m) = single_mat3 {
+                                (r, g, b) = mat3_mul(m, r, g, b);
+                            } else {
+                                let c = apply_compiled_ops_straight(compiled_ops, r, g, b, a);
+                                r = c[0];
+                                g = c[1];
+                                b = c[2];
+                                a = c[3];
+                            }
+                        }
+                        let out_a = (a * cov * opacity * 255.0 + 0.5) as u32;
+                        if out_a == 0 {
+                            return;
+                        }
+                        dst[0] = (r.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        dst[1] = (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        dst[2] = (b.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                        dst[3] = out_a.min(255) as u8;
+                    }
+
+                    for py in 0..out_h {
+                        let ey = (off_y + py).min(eh - 1);
+                        let fy = (ey as f32 + 0.5) * inv_f - 0.5;
+                        let iy0 = fy.floor() as isize;
+                        let ty = fy - iy0 as f32;
+                        let ity = 1.0 - ty;
+                        let sy0 = iy0.clamp(0, max_dy) as usize;
+                        let sy1 = (iy0 + 1).clamp(0, max_dy) as usize;
+                        let r0 = &ds_buf[sy0 * dw..(sy0 + 1) * dw];
+                        let r1 = &ds_buf[sy1 * dw..(sy1 + 1) * dw];
+                        for dx in 0..dw {
+                            let c0 = r0[dx];
+                            let c1 = r1[dx];
+                            let ry_r = c0[0] * ity + c1[0] * ty;
+                            let ry_g = c0[1] * ity + c1[1] * ty;
+                            let ry_b = c0[2] * ity + c1[2] * ty;
+                            let ry_a = c0[3] * ity + c1[3] * ty;
+                            row_y[dx] = [ry_r, ry_g, ry_b, ry_a];
+                            if use_fast_q8 {
+                                // Linearity of Mat3: M * lerp(c0, c1, t) == lerp(M*c0, M*c1, t).
+                                // Hoisting the 3x3 matrix onto the narrow `dw` row eliminates 100%
+                                // of per-pixel float math in the wide `out_w` upsample loop!
+                                let (mr, mg, mb) = if let Some(m) = single_mat3 {
+                                    (
+                                        m[0] * ry_r + m[1] * ry_g + m[2] * ry_b,
+                                        m[3] * ry_r + m[4] * ry_g + m[5] * ry_b,
+                                        m[6] * ry_r + m[7] * ry_g + m[8] * ry_b,
+                                    )
+                                } else {
+                                    (ry_r, ry_g, ry_b)
+                                };
+                                row_y_q8[dx] = [
+                                    (mr * 65280.0).round() as i32,
+                                    (mg * 65280.0).round() as i32,
+                                    (mb * 65280.0).round() as i32,
+                                ];
+                            }
+                        }
+
+                        let ly = py as f32 + 0.5;
+                        let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
+                        let dst_row_bytes = &mut out[py * out_w * 4..(py + 1) * out_w * 4];
+                        let (mid_start, mid_end) = if in_corner_y {
+                            (left_px_end, right_px_start)
+                        } else {
+                            (0, out_w)
+                        };
+
+                        // Left corner strip (if any)
+                        for px in 0..mid_start {
+                            let lx = px as f32 + 0.5;
+                            let d = crate::effects::rounded_rect_sdf(
+                                lx, ly, snap_w, snap_h, eff_radius,
+                            );
+                            let cov = (0.5 - d).clamp(0.0, 1.0);
+                            if cov <= 1e-5 {
+                                continue;
+                            }
+                            let (sx0, sx1, tx) = x_map[px];
+                            let itx = 1.0 - tx;
+                            let c0 = row_y[sx0 as usize];
+                            let c1 = row_y[sx1 as usize];
+                            let p = [
+                                c0[0] * itx + c1[0] * tx,
+                                c0[1] * itx + c1[1] * tx,
+                                c0[2] * itx + c1[2] * tx,
+                                c0[3] * itx + c1[3] * tx,
+                            ];
+                            eval_and_pack(
+                                p,
+                                all_opaque,
+                                no_color_ops,
+                                single_mat3,
+                                &compiled_ops,
+                                cov,
+                                opacity,
+                                &mut dst_row_bytes[px * 4..px * 4 + 4],
+                            );
+                        }
+
+                        // Branchless interior strip (zero SDF, pure integer Q8 upsample with hoisted Mat3)
+                        if use_fast_q8 {
+                            let ry_q = row_y_q8.as_slice();
+                            let xm_q = &x_map_q8[mid_start..mid_end];
+                            let dst_mid = &mut dst_row_bytes[mid_start * 4..mid_end * 4];
+                            for (dst, &(sx0, sx1, tx_q)) in dst_mid.chunks_exact_mut(4).zip(xm_q.iter()) {
+                                let itx_q = 256 - tx_q;
+                                let c0 = ry_q[sx0 as usize];
+                                let c1 = ry_q[sx1 as usize];
+                                let r = (c0[0] * itx_q + c1[0] * tx_q + 32768) >> 16;
+                                let g = (c0[1] * itx_q + c1[1] * tx_q + 32768) >> 16;
+                                let b = (c0[2] * itx_q + c1[2] * tx_q + 32768) >> 16;
+                                dst[0] = r.clamp(0, 255) as u8;
+                                dst[1] = g.clamp(0, 255) as u8;
+                                dst[2] = b.clamp(0, 255) as u8;
+                                dst[3] = fast_out_a;
+                            }
+                        } else if all_opaque && full_opacity {
+                            for px in mid_start..mid_end {
+                                let (sx0, sx1, tx) = x_map[px];
+                                let itx = 1.0 - tx;
+                                let c0 = row_y[sx0 as usize];
+                                let c1 = row_y[sx1 as usize];
+                                let p = [
+                                    c0[0] * itx + c1[0] * tx,
+                                    c0[1] * itx + c1[1] * tx,
+                                    c0[2] * itx + c1[2] * tx,
+                                    1.0,
+                                ];
+                                eval_and_pack(
+                                    p,
+                                    true,
+                                    false,
+                                    None,
+                                    &compiled_ops,
+                                    1.0,
+                                    1.0,
+                                    &mut dst_row_bytes[px * 4..px * 4 + 4],
+                                );
+                            }
+                        } else {
+                            for px in mid_start..mid_end {
+                                let (sx0, sx1, tx) = x_map[px];
+                                let itx = 1.0 - tx;
+                                let c0 = row_y[sx0 as usize];
+                                let c1 = row_y[sx1 as usize];
+                                let p = [
+                                    c0[0] * itx + c1[0] * tx,
+                                    c0[1] * itx + c1[1] * tx,
+                                    c0[2] * itx + c1[2] * tx,
+                                    c0[3] * itx + c1[3] * tx,
+                                ];
+                                eval_and_pack(
+                                    p,
+                                    all_opaque,
+                                    no_color_ops,
+                                    single_mat3,
+                                    &compiled_ops,
+                                    1.0,
+                                    opacity,
+                                    &mut dst_row_bytes[px * 4..px * 4 + 4],
+                                );
+                            }
+                        }
+
+                        // Right corner strip (if any)
+                        for px in mid_end..out_w {
+                            let lx = px as f32 + 0.5;
+                            let d = crate::effects::rounded_rect_sdf(
+                                lx, ly, snap_w, snap_h, eff_radius,
+                            );
+                            let cov = (0.5 - d).clamp(0.0, 1.0);
+                            if cov <= 1e-5 {
+                                continue;
+                            }
+                            let (sx0, sx1, tx) = x_map[px];
+                            let itx = 1.0 - tx;
+                            let c0 = row_y[sx0 as usize];
+                            let c1 = row_y[sx1 as usize];
+                            let p = [
+                                c0[0] * itx + c1[0] * tx,
+                                c0[1] * itx + c1[1] * tx,
+                                c0[2] * itx + c1[2] * tx,
+                                c0[3] * itx + c1[3] * tx,
+                            ];
+                            eval_and_pack(
+                                p,
+                                all_opaque,
+                                no_color_ops,
+                                single_mat3,
+                                &compiled_ops,
+                                cov,
+                                opacity,
+                                &mut dst_row_bytes[px * 4..px * 4 + 4],
+                            );
+                        }
+                    }
+
+                    crate::perf_trace::rec_bd_sdf_out(tsdf);
+                    let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
+                    let fully_opaque_result = all_opaque && eff_backdrop_opacity >= 0.999;
+                    if let Some(key) = cache_key {
+                        sc.store_cached_image(key, handle.clone(), fully_opaque_result);
+                    }
+                    crate::perf_trace::rec_bd_filter(perf_t0, false);
+                    return (handle, fully_opaque_result);
+                }
 
                 let rn = ew * eh;
                 let FiltersScratch {
@@ -1562,6 +2030,7 @@ where
 
                 rgba_f32.clear();
                 rgba_f32.resize(rn, [0.0; 4]);
+                let mut all_opaque = !has_parent_clip;
                 for py in 0..eh {
                     let sy = cap_y0 + py;
                     let src_row = sy * stride;
@@ -1570,8 +2039,11 @@ where
                         let sx = cap_x0 + px;
                         let base = (src_row + sx) * 4;
                         let a = data[base + 3];
-                        if a == 0 {
-                            continue;
+                        if a != 255 {
+                            all_opaque = false;
+                            if a == 0 {
+                                continue;
+                            }
                         }
                         rgba_f32[dst_row + px] = [
                             f32::from(data[base + 2]) * (1.0 / 255.0),
@@ -1632,11 +2104,14 @@ where
                 for pass in passes.iter() {
                     match pass {
                         FilterPass::ColorSequence(ops) => {
+                            let tc = crate::perf_trace::start();
                             apply_color_sequence_premul(rgba_f32, ops.as_slice());
+                            crate::perf_trace::rec_bd_color(tc);
                         }
                         FilterPass::Blur { sigma_px } => {
                             let sigma_phys = (*sigma_px * scale).max(0.0);
                             if sigma_phys >= 0.15 {
+                                let tb = crate::perf_trace::start();
                                 gaussian_blur_rgba_premul(
                                     rgba_f32,
                                     tmp_f32,
@@ -1647,12 +2122,14 @@ where
                                     sigma_phys,
                                     BlurEdgeMode::Clamp,
                                 );
+                                crate::perf_trace::rec_bd_blur(tb);
                             }
                         }
                         FilterPass::DropShadow(_) => {}
                     }
                 }
 
+                let tsdf = crate::perf_trace::start();
                 let mut out = vec![0u8; out_w * out_h * 4];
                 let max_top = eff_r_arr[0].max(eff_r_arr[1]) + 2.0;
                 let max_bot = eff_r_arr[2].max(eff_r_arr[3]) + 2.0;
@@ -1701,11 +2178,14 @@ where
                         out[base + 3] = out_a;
                     }
                 }
+                crate::perf_trace::rec_bd_sdf_out(tsdf);
                 let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
+                let fully_opaque_result = all_opaque && eff_backdrop_opacity >= 0.999;
                 if let Some(key) = cache_key {
-                    sc.store_cached_image(key, handle.clone());
+                    sc.store_cached_image(key, handle.clone(), fully_opaque_result);
                 }
-                handle
+                crate::perf_trace::rec_bd_filter(perf_t0, false);
+                (handle, fully_opaque_result)
             });
 
             let inv_scale = 1.0 / scale;
@@ -1716,6 +2196,7 @@ where
                 (out_h as f32) * inv_scale,
                 scale,
                 handle,
+                all_opaque_out,
             ))
         };
 
@@ -1731,13 +2212,23 @@ where
             .flatten()
         };
 
-        if let Some((x, y, draw_w, draw_h, snap_scale, handle)) = result {
-            if active_in_tree && flush_before_read && max_blur_px >= 0.15 && opacity >= 0.999 {
+        if let Some((x, y, draw_w, draw_h, snap_scale, handle, all_opaque)) = result {
+            // Skip `clear_active_backdrop_rounded` when the blurred backdrop is 100% opaque
+            // (`a == 255` everywhere inside the box): `SrcOver` completely replaces every interior
+            // pixel and blends corners smoothly without mutating `top.cached_bgra` / `flush_key`!
+            if active_in_tree
+                && flush_before_read
+                && max_blur_px >= 0.15
+                && opacity >= 0.999
+                && !all_opaque
+            {
+                let tclr = crate::perf_trace::start();
                 crate::effects::clear_active_backdrop_rounded(
                     bounds,
                     eff_radius,
                     eff_backdrop_opacity,
                 );
+                crate::perf_trace::rec_bd_clear(tclr);
             }
             crate::effects::OffscreenBuffer::blit_handle(
                 renderer,

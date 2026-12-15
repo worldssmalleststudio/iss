@@ -14,92 +14,244 @@ use super::matrix::{
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::matrix::{perspective_ctx_for_container, Mat3, PerspectiveGuard};
 
-/// Samples premultiplied BGRA8 source pixmap `(w, h)` at continuous pixel coordinate `(fx, fy)`
-/// with bilinear interpolation and zero-alpha outside boundary (for crisp anti-aliased rotated edges).
+/// Fast compile-time reciprocal LUT for integer unpremultiplication (`(c * LUT[a] + 128) >> 8`).
 #[cfg(feature = "tiny-skia")]
-#[inline]
-fn sample_bilinear_bgra_premul(src: &[u8], w: isize, h: isize, fx: f32, fy: f32) -> [f32; 4] {
-    let gx = fx - 0.5;
-    let gy = fy - 0.5;
-    let x0 = gx.floor() as isize;
-    let y0 = gy.floor() as isize;
-    let tx = gx - (x0 as f32);
-    let ty = gy - (y0 as f32);
-    let inv_tx = 1.0 - tx;
-    let inv_ty = 1.0 - ty;
-    let w00 = inv_tx * inv_ty;
-    let w10 = tx * inv_ty;
-    let w01 = inv_tx * ty;
-    let w11 = tx * ty;
+const WARP_UNPREMUL_LUT: [u32; 256] = {
+    let mut lut = [0u32; 256];
+    let mut a = 1u32;
+    while a < 256 {
+        lut[a as usize] = (255 * 256 + a / 2) / a;
+        a += 1;
+    }
+    lut
+};
 
-    const INV255: f32 = 1.0 / 255.0;
+/// Fast 16.16 fixed-point bilinear sampler on premultiplied BGRA8 source `(w, h)`.
+/// `fx_16` and `fy_16` represent `(fx - 0.5) * 65536.0` and `(fy - 0.5) * 65536.0`.
+#[cfg(feature = "tiny-skia")]
+#[inline(always)]
+fn sample_bilinear_bgra_fixed16(
+    src: &[u8],
+    w: isize,
+    h: isize,
+    gx_16: i32,
+    gy_16: i32,
+) -> [u32; 4] {
+    let x0 = (gx_16 >> 16) as isize;
+    let y0 = (gy_16 >> 16) as isize;
+    let tx_q = ((gx_16 >> 8) & 0xFF) as u32;
+    let ty_q = ((gy_16 >> 8) & 0xFF) as u32;
+    let itx_q = 256 - tx_q;
+    let ity_q = 256 - ty_q;
+    let w00 = (itx_q * ity_q) >> 8;
+    let w10 = (tx_q * ity_q) >> 8;
+    let w01 = (itx_q * ty_q) >> 8;
+    let w11 = 256 - w00 - w10 - w01;
 
-    // Fast interior path: all 4 neighbors strictly in-bounds (1 branch instead of 4).
     if x0 >= 0 && y0 >= 0 && x0 + 1 < w && y0 + 1 < h {
         let wu = w as usize;
         let row0 = (y0 as usize * wu + x0 as usize) * 4;
         let row1 = row0 + wu * 4;
-        let r = f32::from(src[row0 + 2]) * w00
-            + f32::from(src[row0 + 6]) * w10
-            + f32::from(src[row1 + 2]) * w01
-            + f32::from(src[row1 + 6]) * w11;
-        let g = f32::from(src[row0 + 1]) * w00
-            + f32::from(src[row0 + 5]) * w10
-            + f32::from(src[row1 + 1]) * w01
-            + f32::from(src[row1 + 5]) * w11;
-        let b = f32::from(src[row0]) * w00
-            + f32::from(src[row0 + 4]) * w10
-            + f32::from(src[row1]) * w01
-            + f32::from(src[row1 + 4]) * w11;
-        let a = f32::from(src[row0 + 3]) * w00
-            + f32::from(src[row0 + 7]) * w10
-            + f32::from(src[row1 + 3]) * w01
-            + f32::from(src[row1 + 7]) * w11;
-        return [r * INV255, g * INV255, b * INV255, a * INV255];
+        let a00 = src[row0 + 3];
+        let a10 = src[row0 + 7];
+        let a01 = src[row1 + 3];
+        let a11 = src[row1 + 7];
+        if (a00 | a10 | a01 | a11) == 0 {
+            return [0; 4];
+        }
+        let a = if (a00 & a10 & a01 & a11) == 255 {
+            255
+        } else {
+            (u32::from(a00) * w00
+                + u32::from(a10) * w10
+                + u32::from(a01) * w01
+                + u32::from(a11) * w11
+                + 128)
+                >> 8
+        };
+        let r = (u32::from(src[row0 + 2]) * w00
+            + u32::from(src[row0 + 6]) * w10
+            + u32::from(src[row1 + 2]) * w01
+            + u32::from(src[row1 + 6]) * w11
+            + 128)
+            >> 8;
+        let g = (u32::from(src[row0 + 1]) * w00
+            + u32::from(src[row0 + 5]) * w10
+            + u32::from(src[row1 + 1]) * w01
+            + u32::from(src[row1 + 5]) * w11
+            + 128)
+            >> 8;
+        let b = (u32::from(src[row0]) * w00
+            + u32::from(src[row0 + 4]) * w10
+            + u32::from(src[row1]) * w01
+            + u32::from(src[row1 + 4]) * w11
+            + 128)
+            >> 8;
+        return [r, g, b, a];
     }
 
-    let x1 = x0 + 1;
-    let y1 = y0 + 1;
-    let fetch = |x: isize, y: isize| -> [f32; 4] {
+    if x0 < -1 || y0 < -1 || x0 >= w || y0 >= h {
+        return [0; 4];
+    }
+    let fetch = |x: isize, y: isize| -> [u32; 4] {
         if x < 0 || y < 0 || x >= w || y >= h {
-            return [0.0; 4];
+            return [0; 4];
         }
         let base = ((y * w + x) as usize) * 4;
         [
-            f32::from(src[base + 2]) * INV255,
-            f32::from(src[base + 1]) * INV255,
-            f32::from(src[base]) * INV255,
-            f32::from(src[base + 3]) * INV255,
+            u32::from(src[base + 2]),
+            u32::from(src[base + 1]),
+            u32::from(src[base]),
+            u32::from(src[base + 3]),
         ]
     };
-
     let c00 = fetch(x0, y0);
-    let c10 = fetch(x1, y0);
-    let c01 = fetch(x0, y1);
-    let c11 = fetch(x1, y1);
-
+    let c10 = fetch(x0 + 1, y0);
+    let c01 = fetch(x0, y0 + 1);
+    let c11 = fetch(x0 + 1, y0 + 1);
+    if (c00[3] | c10[3] | c01[3] | c11[3]) == 0 {
+        return [0; 4];
+    }
     [
-        c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11,
-        c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11,
-        c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11,
-        c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11,
+        (c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11 + 128) >> 8,
+        (c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11 + 128) >> 8,
+        (c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11 + 128) >> 8,
+        (c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11 + 128) >> 8,
     ]
 }
 
-/// Unpremultiplies and writes one RGBA8 destination pixel.
+/// Fast integer 8-bit fixed-point bilinear sampler on premultiplied BGRA8 source `(w, h)`.
+/// Returns premultiplied `[r, g, b, a]` in `0..=255` (exact sum-of-weights = 256, zero float div).
 #[cfg(feature = "tiny-skia")]
-#[inline]
-fn write_unpremul_pixel(out: &mut [u8], base: usize, acc: [f32; 4]) {
-    let a = acc[3].clamp(0.0, 1.0);
-    let out_a = (a * 255.0).round() as u8;
-    if out_a == 0 {
+#[inline(always)]
+fn sample_bilinear_bgra_u8(src: &[u8], w: isize, h: isize, fx: f32, fy: f32) -> [u32; 4] {
+    let gx = fx - 0.5;
+    let gy = fy - 0.5;
+    let x0 = gx.floor() as isize;
+    let y0 = gy.floor() as isize;
+    let tx_q = ((gx - x0 as f32) * 256.0) as u32;
+    let ty_q = ((gy - y0 as f32) * 256.0) as u32;
+    let itx_q = 256 - tx_q;
+    let ity_q = 256 - ty_q;
+    let w00 = (itx_q * ity_q) >> 8;
+    let w10 = (tx_q * ity_q) >> 8;
+    let w01 = (itx_q * ty_q) >> 8;
+    let w11 = 256 - w00 - w10 - w01;
+
+    if x0 >= 0 && y0 >= 0 && x0 + 1 < w && y0 + 1 < h {
+        let wu = w as usize;
+        let row0 = (y0 as usize * wu + x0 as usize) * 4;
+        let row1 = row0 + wu * 4;
+        let a00 = src[row0 + 3];
+        let a10 = src[row0 + 7];
+        let a01 = src[row1 + 3];
+        let a11 = src[row1 + 7];
+        if (a00 | a10 | a01 | a11) == 0 {
+            return [0; 4];
+        }
+        let a = if (a00 & a10 & a01 & a11) == 255 {
+            255
+        } else {
+            (u32::from(a00) * w00
+                + u32::from(a10) * w10
+                + u32::from(a01) * w01
+                + u32::from(a11) * w11
+                + 128)
+                >> 8
+        };
+        let r = (u32::from(src[row0 + 2]) * w00
+            + u32::from(src[row0 + 6]) * w10
+            + u32::from(src[row1 + 2]) * w01
+            + u32::from(src[row1 + 6]) * w11
+            + 128)
+            >> 8;
+        let g = (u32::from(src[row0 + 1]) * w00
+            + u32::from(src[row0 + 5]) * w10
+            + u32::from(src[row1 + 1]) * w01
+            + u32::from(src[row1 + 5]) * w11
+            + 128)
+            >> 8;
+        let b = (u32::from(src[row0]) * w00
+            + u32::from(src[row0 + 4]) * w10
+            + u32::from(src[row1]) * w01
+            + u32::from(src[row1 + 4]) * w11
+            + 128)
+            >> 8;
+        return [r, g, b, a];
+    }
+
+    let fetch = |x: isize, y: isize| -> [u32; 4] {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            return [0; 4];
+        }
+        let base = ((y * w + x) as usize) * 4;
+        [
+            u32::from(src[base + 2]),
+            u32::from(src[base + 1]),
+            u32::from(src[base]),
+            u32::from(src[base + 3]),
+        ]
+    };
+    let c00 = fetch(x0, y0);
+    let c10 = fetch(x0 + 1, y0);
+    let c01 = fetch(x0, y0 + 1);
+    let c11 = fetch(x0 + 1, y0 + 1);
+    if (c00[3] | c10[3] | c01[3] | c11[3]) == 0 {
+        return [0; 4];
+    }
+    [
+        (c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11 + 128) >> 8,
+        (c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11 + 128) >> 8,
+        (c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11 + 128) >> 8,
+        (c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11 + 128) >> 8,
+    ]
+}
+
+/// Unpremultiplies integer `[r, g, b, a]` in `0..=255` using `WARP_UNPREMUL_LUT` (zero divisions).
+#[cfg(feature = "tiny-skia")]
+#[inline(always)]
+fn write_unpremul_u8(out: &mut [u8], base: usize, acc: [u32; 4]) {
+    let a = acc[3].min(255);
+    if a == 0 {
         return;
     }
-    let scale = 255.0 / a;
-    out[base] = (acc[0] * scale).round().clamp(0.0, 255.0) as u8;
-    out[base + 1] = (acc[1] * scale).round().clamp(0.0, 255.0) as u8;
-    out[base + 2] = (acc[2] * scale).round().clamp(0.0, 255.0) as u8;
-    out[base + 3] = out_a;
+    if a == 255 {
+        out[base] = acc[0].min(255) as u8;
+        out[base + 1] = acc[1].min(255) as u8;
+        out[base + 2] = acc[2].min(255) as u8;
+        out[base + 3] = 255;
+    } else {
+        let scale = WARP_UNPREMUL_LUT[a as usize];
+        out[base] = ((acc[0] * scale + 128) >> 8).min(255) as u8;
+        out[base + 1] = ((acc[1] * scale + 128) >> 8).min(255) as u8;
+        out[base + 2] = ((acc[2] * scale + 128) >> 8).min(255) as u8;
+        out[base + 3] = a as u8;
+    }
+}
+
+/// Converts premultiplied BGRA8 bytes into straight RGBA8 bytes with fast zero-pixel & opaque skips.
+#[cfg(feature = "tiny-skia")]
+fn premul_bgra_to_straight_rgba_fast(src: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; src.len()];
+    for (dst, s) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let a = s[3];
+        if a == 0 {
+            continue;
+        }
+        if a == 255 {
+            dst[0] = s[2];
+            dst[1] = s[1];
+            dst[2] = s[0];
+            dst[3] = 255;
+        } else {
+            let scale = WARP_UNPREMUL_LUT[a as usize];
+            dst[0] = ((u32::from(s[2]) * scale + 128) >> 8).min(255) as u8;
+            dst[1] = ((u32::from(s[1]) * scale + 128) >> 8).min(255) as u8;
+            dst[2] = ((u32::from(s[0]) * scale + 128) >> 8).min(255) as u8;
+            dst[3] = a;
+        }
+    }
+    out
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -158,10 +310,88 @@ fn hash_warp_bytes(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
+/// Finds the tight non-empty pixel bounding box `(sx0, sy0, sx1, sy1)` of premultiplied BGRA8 `src`.
+/// Premultiplied transparent pixels are all-zero `[0, 0, 0, 0]`, so scanning `u32` words is ~20us.
+#[cfg(feature = "tiny-skia")]
+fn tight_nonzero_bbox_bgra(src: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, usize)> {
+    let row_bytes = w * 4;
+    let mut sy0 = h;
+    let mut sy1 = 0usize;
+    let mut sx0 = w;
+    let mut sx1 = 0usize;
+    for y in 0..h {
+        let row = &src[y * row_bytes..(y + 1) * row_bytes];
+        let mut first = None;
+        for (x, px) in row.chunks_exact(4).enumerate() {
+            if px[3] != 0 {
+                first = Some(x);
+                break;
+            }
+        }
+        let Some(lx) = first else {
+            continue;
+        };
+        let mut rx = lx;
+        for x in (lx + 1..w).rev() {
+            if row[x * 4 + 3] != 0 {
+                rx = x;
+                break;
+            }
+        }
+        if sy0 == h {
+            sy0 = y;
+        }
+        sy1 = y + 1;
+        sx0 = sx0.min(lx);
+        sx1 = sx1.max(rx + 1);
+    }
+    (sy0 < sy1 && sx0 < sx1).then_some((sx0, sy0, sx1, sy1))
+}
+
+/// Computes the inclusive-exclusive destination horizontal span `[px0, px1)` where scanline `y`
+/// intersects the projected quad `poly[0..4]` (plus `pad` pixels safety margin).
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn quad_scanline_span(poly: [(f32, f32); 4], y: f32, dw: usize, pad: f32) -> Option<(usize, usize)> {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let y_lo = y - pad;
+    let y_hi = y + pad;
+    for i in 0..4 {
+        let (x0, y0) = poly[i];
+        let (x1, y1) = poly[(i + 1) & 3];
+        let emin_y = y0.min(y1);
+        let emax_y = y0.max(y1);
+        if emax_y < y_lo || emin_y > y_hi {
+            continue;
+        }
+        let dy = y1 - y0;
+        if dy.abs() < 1e-6 {
+            min_x = min_x.min(x0.min(x1));
+            max_x = max_x.max(x0.max(x1));
+        } else {
+            let t0 = ((y_lo - y0) / dy).clamp(0.0, 1.0);
+            let t1 = ((y_hi - y0) / dy).clamp(0.0, 1.0);
+            let ix0 = x0 + (x1 - x0) * t0;
+            let ix1 = x0 + (x1 - x0) * t1;
+            min_x = min_x.min(ix0.min(ix1));
+            max_x = max_x.max(ix0.max(ix1));
+        }
+    }
+    if !min_x.is_finite() || !max_x.is_finite() {
+        return None;
+    }
+    let px0 = ((min_x - pad).floor().max(0.0) as usize).min(dw);
+    let px1 = ((max_x + pad).ceil().max(0.0) as usize).min(dw);
+    (px0 < px1).then_some((px0, px1))
+}
+
 /// Warps premultiplied BGRA8 source pixmap `(cap_w, cap_h)` into RGBA8 destination `(dst_w, dst_h)`
 /// using pre-folded `h_pix = S(ss) * T(-src_x0, -src_y0) * H_inv`:
-/// - Uses a **division-free 2D affine fast path** with hoisted incremental stepping when `w == const`
-/// - Uses **hoisted incremental homogeneous stepping** (`u += du_dx, v += dv_dx, w += dw_dx`) for 3D perspective.
+/// - Uses a **single-pass direct integer bilinear blitter** for pure 2D axis-aligned scale+translate
+/// - Uses **SIMD-accelerated `tiny_skia::PixmapMut::draw_pixmap`** for rotated/skewed 2D affines
+/// - Uses **tight projected-quad scanline culling + integer fixed-point bilinear + `WARP_UNPREMUL_LUT`**
+///   with hoisted incremental homogeneous stepping (`u += du_dx, v += dv_dx, w += dw_dx`) for 3D perspective.
 #[cfg(feature = "tiny-skia")]
 #[allow(clippy::too_many_arguments)]
 fn warp_pixmap_into_rgba(
@@ -174,54 +404,265 @@ fn warp_pixmap_into_rgba(
     dst_h: u32,
     ss: u32,
     h_pix: Mat3,
+    warp_dst_scratch: Option<&mut Vec<u8>>,
 ) -> Vec<u8> {
     let cw_i = cap_w as isize;
     let ch_i = cap_h as isize;
+    let cw_u = cap_w as usize;
+    let ch_u = cap_h as usize;
     let max_fx = (cw_i as f32) + 1.0;
     let max_fy = (ch_i as f32) + 1.0;
     let dw = dst_w as usize;
     let dh = dst_h as usize;
+
+    let Some((src_x0_nz, src_y0_nz, src_x1_nz, src_y1_nz)) =
+        tight_nonzero_bbox_bgra(src, cw_u, ch_u)
+    else {
+        return vec![0u8; dw * dh * 4];
+    };
+
+    // Fast single-pass separable 1D+1D integer bilinear warp for pure 2D axis-aligned scale +
+    // translate (`a01 == 0, a10 == 0`): interpolates vertically once into `row_y` (`cw` pixels)
+    // and horizontally across the tight non-empty span with zero bounds checks in the interior.
+    if dst_x0 == 0.0
+        && dst_y0 == 0.0
+        && let Some([a00, a01, a02, a10, a11, a12]) = h_pix.as_affine_2d()
+        && a01.abs() < 1e-6
+        && a10.abs() < 1e-6
+        && a00.abs() > 1e-6
+        && a11.abs() > 1e-6
+    {
+        let mut out = vec![0u8; dw * dh * 4];
+        let mut x_map: Vec<(isize, u32)> = Vec::with_capacity(dw);
+        let mut px_min = dw;
+        let mut px_max = 0usize;
+        let sx_lo = src_x0_nz as isize - 1;
+        let sx_hi = src_x1_nz as isize;
+        for px in 0..dw {
+            let fx = a00 * (px as f32 + 0.5) + a02;
+            let gx = fx - 0.5;
+            let ix0 = gx.floor() as isize;
+            let tx_q = ((gx - ix0 as f32) * 256.0) as u32;
+            x_map.push((ix0, tx_q.min(256)));
+            if ix0 + 1 >= sx_lo && ix0 <= sx_hi && fx >= -1.0 && fx <= max_fx {
+                px_min = px_min.min(px);
+                px_max = px_max.max(px + 1);
+            }
+        }
+        if px_min >= px_max {
+            return out;
+        }
+        let mut in_start = px_min;
+        while in_start < px_max {
+            let x0 = x_map[in_start].0;
+            if x0 >= 0 && x0 + 1 < cw_i {
+                break;
+            }
+            in_start += 1;
+        }
+        let mut in_end = px_max;
+        while in_end > in_start {
+            let x0 = x_map[in_end - 1].0;
+            if x0 >= 0 && x0 + 1 < cw_i {
+                break;
+            }
+            in_end -= 1;
+        }
+        let sy_lo = src_y0_nz as isize - 1;
+        let sy_hi = src_y1_nz as isize;
+        let stride_bytes = cw_u * 4;
+        let sx_copy_start = src_x0_nz.saturating_sub(1);
+        let sx_copy_end = (src_x1_nz + 1).min(cw_u);
+        let mut row_y: Vec<[u16; 4]> = vec![[0; 4]; cw_u];
+        for py in 0..dh {
+            let fy = a11 * (py as f32 + 0.5) + a12;
+            if fy < -1.0 || fy > max_fy {
+                continue;
+            }
+            let gy = fy - 0.5;
+            let y0 = gy.floor() as isize;
+            if y0 + 1 < sy_lo || y0 > sy_hi {
+                continue;
+            }
+            let ty_q = ((gy - y0 as f32) * 256.0) as u32;
+            let ity_q = 256 - ty_q.min(256);
+            let dst_row = &mut out[py * dw * 4..(py + 1) * dw * 4];
+            if y0 >= 0 && y0 + 1 < ch_i {
+                let r0 = &src[y0 as usize * stride_bytes..(y0 as usize + 1) * stride_bytes];
+                let r1 = &src[(y0 as usize + 1) * stride_bytes..(y0 as usize + 2) * stride_bytes];
+                // Separable vertical lerp once per source column inside active x range.
+                for (sx, ry_cell) in row_y
+                    .iter_mut()
+                    .enumerate()
+                    .take(sx_copy_end)
+                    .skip(sx_copy_start)
+                {
+                    let o = sx * 4;
+                    let a0 = r0[o + 3];
+                    let a1 = r1[o + 3];
+                    if (a0 | a1) == 0 {
+                        *ry_cell = [0; 4];
+                    } else {
+                        *ry_cell = [
+                            ((u32::from(r0[o + 2]) * ity_q + u32::from(r1[o + 2]) * ty_q + 128) >> 8) as u16,
+                            ((u32::from(r0[o + 1]) * ity_q + u32::from(r1[o + 1]) * ty_q + 128) >> 8) as u16,
+                            ((u32::from(r0[o]) * ity_q + u32::from(r1[o]) * ty_q + 128) >> 8) as u16,
+                            ((u32::from(a0) * ity_q + u32::from(a1) * ty_q + 128) >> 8) as u16,
+                        ];
+                    }
+                }
+                for px in px_min..in_start {
+                    let fx = a00 * (px as f32 + 0.5) + a02;
+                    let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, fx, fy);
+                    if c[3] != 0 {
+                        write_unpremul_u8(dst_row, px * 4, c);
+                    }
+                }
+                // Branchless interior horizontal 1D lerp (2 fetches instead of 4, with opaque & black-shadow fast paths!).
+                let ry = row_y.as_slice();
+                for (px, &(x0, tx_q)) in x_map.iter().enumerate().take(in_end).skip(in_start) {
+                    let xu = x0 as usize;
+                    let c0 = ry[xu];
+                    let c1 = ry[xu + 1];
+                    let a0 = c0[3];
+                    let a1 = c1[3];
+                    if (a0 | a1) == 0 {
+                        continue;
+                    }
+                    let itx_q = 256 - tx_q;
+                    let base = px * 4;
+                    if (a0 & a1) == 255 {
+                        dst_row[base] =
+                            ((u32::from(c0[0]) * itx_q + u32::from(c1[0]) * tx_q + 128) >> 8) as u8;
+                        dst_row[base + 1] =
+                            ((u32::from(c0[1]) * itx_q + u32::from(c1[1]) * tx_q + 128) >> 8) as u8;
+                        dst_row[base + 2] =
+                            ((u32::from(c0[2]) * itx_q + u32::from(c1[2]) * tx_q + 128) >> 8) as u8;
+                        dst_row[base + 3] = 255;
+                        continue;
+                    }
+                    let a = (u32::from(a0) * itx_q + u32::from(a1) * tx_q + 128) >> 8;
+                    if a == 0 {
+                        continue;
+                    }
+                    if (c0[0] | c0[1] | c0[2] | c1[0] | c1[1] | c1[2]) == 0 {
+                        dst_row[base + 3] = a.min(255) as u8;
+                        continue;
+                    }
+                    let r = (u32::from(c0[0]) * itx_q + u32::from(c1[0]) * tx_q + 128) >> 8;
+                    let g = (u32::from(c0[1]) * itx_q + u32::from(c1[1]) * tx_q + 128) >> 8;
+                    let b = (u32::from(c0[2]) * itx_q + u32::from(c1[2]) * tx_q + 128) >> 8;
+                    write_unpremul_u8(dst_row, base, [r, g, b, a]);
+                }
+                for px in in_end..px_max {
+                    let fx = a00 * (px as f32 + 0.5) + a02;
+                    let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, fx, fy);
+                    if c[3] != 0 {
+                        write_unpremul_u8(dst_row, px * 4, c);
+                    }
+                }
+            } else {
+                for px in px_min..px_max {
+                    let fx = a00 * (px as f32 + 0.5) + a02;
+                    let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, fx, fy);
+                    if c[3] != 0 {
+                        write_unpremul_u8(dst_row, px * 4, c);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // Fast SIMD path for rotated/skewed 2D affine transforms: delegates bilinear affine sampling
+    // directly to `tiny_skia::PixmapMut::draw_pixmap` in premultiplied BGRA, then converts to RGBA.
+    if dst_x0 == 0.0
+        && dst_y0 == 0.0
+        && h_pix.as_affine_2d().is_some()
+        && let Some(h_fwd) = h_pix.inverse()
+        && let Some([f00, f01, f02, f10, f11, f12]) = h_fwd.as_affine_2d()
+        && let Some(src_pm) = tiny_skia::PixmapRef::from_bytes(src, cap_w, cap_h)
+    {
+        let byte_len = dw * dh * 4;
+        let mut owned_tmp;
+        let dst_buf: &mut Vec<u8> = match warp_dst_scratch {
+            Some(v) => v,
+            None => {
+                owned_tmp = Vec::new();
+                &mut owned_tmp
+            }
+        };
+        if dst_buf.len() < byte_len {
+            dst_buf.resize(byte_len, 0);
+        }
+        let dst_slice = &mut dst_buf[..byte_len];
+        dst_slice.fill(0);
+        if let Some(mut dst_pm) = tiny_skia::PixmapMut::from_bytes(dst_slice, dst_w, dst_h) {
+            let tf = tiny_skia::Transform::from_row(f00, f10, f01, f11, f02, f12);
+            dst_pm.draw_pixmap(
+                0,
+                0,
+                src_pm,
+                &tiny_skia::PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: tiny_skia::BlendMode::Source,
+                    quality: tiny_skia::FilterQuality::Bilinear,
+                },
+                tf,
+                None,
+            );
+            return premul_bgra_to_straight_rgba_fast(dst_slice);
+        }
+    }
+
     let mut out = vec![0u8; dw * dh * 4];
 
     if let Some([a00, a01, a02, a10, a11, a12]) = h_pix.as_affine_2d() {
-        // 2D Affine division-free fast path: zero divisions & zero matrix multiplies inside the scanline loop.
+        let sx0 = dst_x0 + 0.5;
         if ss == 2 {
-            // 4-tap Rotated-Grid Supersampling (RGSS) matching `TRANSFORM_WARP_WGSL` on `wgpu`.
             let offsets = [
                 (-0.375_f32, -0.125_f32),
                 (0.125_f32, -0.375_f32),
                 (-0.125_f32, 0.375_f32),
                 (0.375_f32, 0.125_f32),
             ];
-            let deltas: [(f32, f32); 4] = offsets.map(|(ox, oy)| {
-                (a00 * ox + a01 * oy, a10 * ox + a11 * oy)
-            });
-            let sx0 = dst_x0 + 0.5;
+            let deltas: [(f32, f32); 4] =
+                offsets.map(|(ox, oy)| (a00 * ox + a01 * oy, a10 * ox + a11 * oy));
             for py in 0..dh {
                 let sy = dst_y0 + (py as f32) + 0.5;
                 let mut fx = a00 * sx0 + a01 * sy + a02;
                 let mut fy = a10 * sx0 + a11 * sy + a12;
                 let row_off = py * dw;
                 for px in 0..dw {
-                    let mut acc = [0.0f32; 4];
+                    let mut acc = [0u32; 4];
                     for (dfx, dfy) in deltas {
                         let px_f = fx + dfx;
                         let py_f = fy + dfy;
                         if px_f >= -1.0 && py_f >= -1.0 && px_f <= max_fx && py_f <= max_fy {
-                            let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, px_f, py_f);
-                            acc[0] += c[0] * 0.25;
-                            acc[1] += c[1] * 0.25;
-                            acc[2] += c[2] * 0.25;
-                            acc[3] += c[3] * 0.25;
+                            let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, px_f, py_f);
+                            acc[0] += c[0];
+                            acc[1] += c[1];
+                            acc[2] += c[2];
+                            acc[3] += c[3];
                         }
                     }
-                    write_unpremul_pixel(&mut out, (row_off + px) * 4, acc);
+                    if acc[3] >= 2 {
+                        write_unpremul_u8(
+                            &mut out,
+                            (row_off + px) * 4,
+                            [
+                                (acc[0] + 2) >> 2,
+                                (acc[1] + 2) >> 2,
+                                (acc[2] + 2) >> 2,
+                                (acc[3] + 2) >> 2,
+                            ],
+                        );
+                    }
                     fx += a00;
                     fy += a10;
                 }
             }
         } else {
-            let sx0 = dst_x0 + 0.5;
             for py in 0..dh {
                 let sy = dst_y0 + (py as f32) + 0.5;
                 let mut fx = a00 * sx0 + a01 * sy + a02;
@@ -229,8 +670,10 @@ fn warp_pixmap_into_rgba(
                 let row_off = py * dw;
                 for px in 0..dw {
                     if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
-                        let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
-                        write_unpremul_pixel(&mut out, (row_off + px) * 4, c);
+                        let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, fx, fy);
+                        if c[3] != 0 {
+                            write_unpremul_u8(&mut out, (row_off + px) * 4, c);
+                        }
                     }
                     fx += a00;
                     fy += a10;
@@ -240,81 +683,338 @@ fn warp_pixmap_into_rgba(
         return out;
     }
 
-    // 3D Projective path: hoisted incremental homogeneous scanline stepping (`u += du_dx, v += dv_dx, w += dw_dx`).
+    // 3D Projective path: project tight non-zero source quad into destination space so empty
+    // shadow padding and perspective margins are skipped per scanline, then step homogeneous
+    // coordinates incrementally (`u += du_dx, v += dv_dx, w += dw_dx`).
+    let proj_quad: Option<[(f32, f32); 4]> = h_pix.inverse().and_then(|h_fwd| {
+        let sx0 = (src_x0_nz as f32) - 1.5;
+        let sy0 = (src_y0_nz as f32) - 1.5;
+        let sx1 = (src_x1_nz as f32) + 1.5;
+        let sy1 = (src_y1_nz as f32) + 1.5;
+        let c0 = h_fwd.project(sx0, sy0)?;
+        let c1 = h_fwd.project(sx1, sy0)?;
+        let c2 = h_fwd.project(sx1, sy1)?;
+        let c3 = h_fwd.project(sx0, sy1)?;
+        if c0.2 > 1e-3 && c1.2 > 1e-3 && c2.2 > 1e-3 && c3.2 > 1e-3 {
+            Some([
+                (c0.0 - dst_x0, c0.1 - dst_y0),
+                (c1.0 - dst_x0, c1.1 - dst_y0),
+                (c2.0 - dst_x0, c2.1 - dst_y0),
+                (c3.0 - dst_x0, c3.1 - dst_y0),
+            ])
+        } else {
+            None
+        }
+    });
+
     let hm = h_pix.0;
     let (du_dx, du_dy, u_c) = (hm[0], hm[1], hm[2]);
     let (dv_dx, dv_dy, v_c) = (hm[3], hm[4], hm[5]);
     let (dw_dx, dw_dy, w_c) = (hm[6], hm[7], hm[8]);
 
+    const PERSP_SPAN: usize = 16;
+
     if ss == 2 {
-        // 4-tap Rotated-Grid Supersampling (RGSS) matching `TRANSFORM_WARP_WGSL` on `wgpu`.
         let offsets = [
             (-0.375_f32, -0.125_f32),
             (0.125_f32, -0.375_f32),
             (-0.125_f32, 0.375_f32),
             (0.375_f32, 0.125_f32),
         ];
-        let deltas: [(f32, f32, f32); 4] = offsets.map(|(ox, oy)| {
-            (
-                du_dx * ox + du_dy * oy,
-                dv_dx * ox + dv_dy * oy,
-                dw_dx * ox + dw_dy * oy,
-            )
-        });
-        let sx0 = dst_x0 + 0.5;
         for py in 0..dh {
+            let (px_start, px_end) = match proj_quad {
+                Some(poly) => match quad_scanline_span(poly, py as f32 + 0.5, dw, 2.0) {
+                    Some(span) => span,
+                    None => continue,
+                },
+                None => (0, dw),
+            };
             let sy = dst_y0 + (py as f32) + 0.5;
-            let mut u = du_dx * sx0 + du_dy * sy + u_c;
-            let mut v = dv_dx * sx0 + dv_dy * sy + v_c;
-            let mut w = dw_dx * sx0 + dw_dy * sy + w_c;
             let row_off = py * dw;
-            for px in 0..dw {
-                let mut acc = [0.0f32; 4];
-                for (du, dv, dw_off) in deltas {
-                    let su = u + du;
-                    let sv = v + dv;
-                    let sw = w + dw_off;
-                    if sw.abs() < 1e-6 {
-                        continue;
+            let mut px = px_start;
+            while px < px_end {
+                let span_end = (px + PERSP_SPAN).min(px_end);
+                let len = span_end - px;
+                let sx_a = dst_x0 + (px as f32) + 0.5;
+                let ua = du_dx * sx_a + du_dy * sy + u_c;
+                let va = dv_dx * sx_a + dv_dy * sy + v_c;
+                let wa = dw_dx * sx_a + dw_dy * sy + w_c;
+                let sx_b = dst_x0 + ((span_end - 1) as f32) + 0.5;
+                let ub = du_dx * sx_b + du_dy * sy + u_c;
+                let vb = dv_dx * sx_b + dv_dy * sy + v_c;
+                let wb = dw_dx * sx_b + dw_dy * sy + w_c;
+                if wa.abs() >= 1e-6 && wb.abs() >= 1e-6 && (wa > 0.0) == (wb > 0.0) {
+                    let inv_wa = 1.0 / wa;
+                    let fxa = ua * inv_wa;
+                    let fya = va * inv_wa;
+                    let inv_wb = 1.0 / wb;
+                    let fxb = ub * inv_wb;
+                    let fyb = vb * inv_wb;
+                    let inv_len = if len > 1 { 1.0 / ((len - 1) as f32) } else { 0.0 };
+                    let dfx = (fxb - fxa) * inv_len;
+                    let dfy = (fyb - fya) * inv_len;
+                    let mid_fx = (fxa + fxb) * 0.5;
+                    let mid_fy = (fya + fyb) * 0.5;
+                    let inv_wm = 2.0 / (wa + wb);
+                    let dfx_dx = (du_dx - mid_fx * dw_dx) * inv_wm;
+                    let dfx_dy = (du_dy - mid_fx * dw_dy) * inv_wm;
+                    let dfy_dx = (dv_dx - mid_fy * dw_dx) * inv_wm;
+                    let dfy_dy = (dv_dy - mid_fy * dw_dy) * inv_wm;
+                    let tap_d16: [(i32, i32); 4] = offsets.map(|(ox, oy)| {
+                        (
+                            ((dfx_dx * ox + dfx_dy * oy) * 65536.0) as i32,
+                            ((dfy_dx * ox + dfy_dy * oy) * 65536.0) as i32,
+                        )
+                    });
+                    let mut gx_16 = ((fxa - 0.5) * 65536.0) as i32;
+                    let mut gy_16 = ((fya - 0.5) * 65536.0) as i32;
+                    let dgx_16 = (dfx * 65536.0) as i32;
+                    let dgy_16 = (dfy * 65536.0) as i32;
+                    for p in px..span_end {
+                        let mut acc = [0u32; 4];
+                        for &(tx, ty) in &tap_d16 {
+                            let c = sample_bilinear_bgra_fixed16(
+                                src,
+                                cw_i,
+                                ch_i,
+                                gx_16.wrapping_add(tx),
+                                gy_16.wrapping_add(ty),
+                            );
+                            acc[0] += c[0];
+                            acc[1] += c[1];
+                            acc[2] += c[2];
+                            acc[3] += c[3];
+                        }
+                        if acc[3] >= 2 {
+                            write_unpremul_u8(
+                                &mut out,
+                                (row_off + p) * 4,
+                                [
+                                    (acc[0] + 2) >> 2,
+                                    (acc[1] + 2) >> 2,
+                                    (acc[2] + 2) >> 2,
+                                    (acc[3] + 2) >> 2,
+                                ],
+                            );
+                        }
+                        gx_16 = gx_16.wrapping_add(dgx_16);
+                        gy_16 = gy_16.wrapping_add(dgy_16);
                     }
-                    let inv_w = 1.0 / sw;
-                    let fx = su * inv_w;
-                    let fy = sv * inv_w;
-                    if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
-                        let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
-                        acc[0] += c[0] * 0.25;
-                        acc[1] += c[1] * 0.25;
-                        acc[2] += c[2] * 0.25;
-                        acc[3] += c[3] * 0.25;
+                } else {
+                    let mut u = ua;
+                    let mut v = va;
+                    let mut w = wa;
+                    for p in px..span_end {
+                        if w.abs() >= 1e-6 {
+                            let inv_w = 1.0 / w;
+                            let fx0 = u * inv_w;
+                            let fy0 = v * inv_w;
+                            let dfx_dx = (du_dx - fx0 * dw_dx) * inv_w;
+                            let dfx_dy = (du_dy - fx0 * dw_dy) * inv_w;
+                            let dfy_dx = (dv_dx - fy0 * dw_dx) * inv_w;
+                            let dfy_dy = (dv_dy - fy0 * dw_dy) * inv_w;
+                            let mut acc = [0u32; 4];
+                            for (ox, oy) in offsets {
+                                let fx = fx0 + dfx_dx * ox + dfx_dy * oy;
+                                let fy = fy0 + dfy_dx * ox + dfy_dy * oy;
+                                if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
+                                    let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, fx, fy);
+                                    acc[0] += c[0];
+                                    acc[1] += c[1];
+                                    acc[2] += c[2];
+                                    acc[3] += c[3];
+                                }
+                            }
+                            if acc[3] >= 2 {
+                                write_unpremul_u8(
+                                    &mut out,
+                                    (row_off + p) * 4,
+                                    [
+                                        (acc[0] + 2) >> 2,
+                                        (acc[1] + 2) >> 2,
+                                        (acc[2] + 2) >> 2,
+                                        (acc[3] + 2) >> 2,
+                                    ],
+                                );
+                            }
+                        }
+                        u += du_dx;
+                        v += dv_dx;
+                        w += dw_dx;
                     }
                 }
-                write_unpremul_pixel(&mut out, (row_off + px) * 4, acc);
-                u += du_dx;
-                v += dv_dx;
-                w += dw_dx;
+                px = span_end;
             }
         }
     } else {
-        let sx0 = dst_x0 + 0.5;
         for py in 0..dh {
+            let (px_start, px_end) = match proj_quad {
+                Some(poly) => match quad_scanline_span(poly, py as f32 + 0.5, dw, 2.0) {
+                    Some(span) => span,
+                    None => continue,
+                },
+                None => (0, dw),
+            };
             let sy = dst_y0 + (py as f32) + 0.5;
-            let mut u = du_dx * sx0 + du_dy * sy + u_c;
-            let mut v = dv_dx * sx0 + dv_dy * sy + v_c;
-            let mut w = dw_dx * sx0 + dw_dy * sy + w_c;
             let row_off = py * dw;
-            for px in 0..dw {
-                if w.abs() >= 1e-6 {
-                    let inv_w = 1.0 / w;
-                    let fx = u * inv_w;
-                    let fy = v * inv_w;
-                    if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
-                        let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
-                        write_unpremul_pixel(&mut out, (row_off + px) * 4, c);
+            let mut px = px_start;
+            while px < px_end {
+                let span_end = (px + PERSP_SPAN).min(px_end);
+                let len = span_end - px;
+                let sx_a = dst_x0 + (px as f32) + 0.5;
+                let ua = du_dx * sx_a + du_dy * sy + u_c;
+                let va = dv_dx * sx_a + dv_dy * sy + v_c;
+                let wa = dw_dx * sx_a + dw_dy * sy + w_c;
+                let sx_b = dst_x0 + ((span_end - 1) as f32) + 0.5;
+                let ub = du_dx * sx_b + du_dy * sy + u_c;
+                let vb = dv_dx * sx_b + dv_dy * sy + v_c;
+                let wb = dw_dx * sx_b + dw_dy * sy + w_c;
+                if wa.abs() >= 1e-6 && wb.abs() >= 1e-6 && (wa > 0.0) == (wb > 0.0) {
+                    let inv_wa = 1.0 / wa;
+                    let fxa = ua * inv_wa;
+                    let fya = va * inv_wa;
+                    let inv_wb = 1.0 / wb;
+                    let fxb = ub * inv_wb;
+                    let fyb = vb * inv_wb;
+                    let inv_len = if len > 1 { 1.0 / ((len - 1) as f32) } else { 0.0 };
+                    let mut gx_16 = ((fxa - 0.5) * 65536.0) as i32;
+                    let mut gy_16 = ((fya - 0.5) * 65536.0) as i32;
+                    let dgx_16 = ((fxb - fxa) * inv_len * 65536.0) as i32;
+                    let dgy_16 = ((fyb - fya) * inv_len * 65536.0) as i32;
+                    let end_gx_16 = gx_16.wrapping_add(dgx_16.wrapping_mul((len - 1) as i32));
+                    let end_gy_16 = gy_16.wrapping_add(dgy_16.wrapping_mul((len - 1) as i32));
+                    let max_x_in = (cw_i - 2).max(0) as i32;
+                    let max_y_in = (ch_i - 2).max(0) as i32;
+                    let span_interior = (gx_16 >> 16) >= 0
+                        && (gx_16 >> 16) <= max_x_in
+                        && (end_gx_16 >> 16) >= 0
+                        && (end_gx_16 >> 16) <= max_x_in
+                        && (gy_16 >> 16) >= 0
+                        && (gy_16 >> 16) <= max_y_in
+                        && (end_gy_16 >> 16) >= 0
+                        && (end_gy_16 >> 16) <= max_y_in;
+                    if span_interior {
+                        let stride_b = cw_u * 4;
+                        for p in px..span_end {
+                            let x0 = (gx_16 >> 16) as usize;
+                            let y0 = (gy_16 >> 16) as usize;
+                            let row0 = y0 * stride_b + x0 * 4;
+                            let row1 = row0 + stride_b;
+                            let a00 = src[row0 + 3];
+                            let a10 = src[row0 + 7];
+                            let a01 = src[row1 + 3];
+                            let a11 = src[row1 + 7];
+                            if (a00 | a10 | a01 | a11) != 0 {
+                                let tx_q = ((gx_16 >> 8) & 0xFF) as u32;
+                                let ty_q = ((gy_16 >> 8) & 0xFF) as u32;
+                                let itx_q = 256 - tx_q;
+                                let ity_q = 256 - ty_q;
+                                let w00 = (itx_q * ity_q) >> 8;
+                                let w10 = (tx_q * ity_q) >> 8;
+                                let w01 = (itx_q * ty_q) >> 8;
+                                let w11 = 256 - w00 - w10 - w01;
+                                let base = (row_off + p) * 4;
+                                if (a00 & a10 & a01 & a11) == 255 {
+                                    out[base] = ((u32::from(src[row0 + 2]) * w00
+                                        + u32::from(src[row0 + 6]) * w10
+                                        + u32::from(src[row1 + 2]) * w01
+                                        + u32::from(src[row1 + 6]) * w11
+                                        + 128)
+                                        >> 8) as u8;
+                                    out[base + 1] = ((u32::from(src[row0 + 1]) * w00
+                                        + u32::from(src[row0 + 5]) * w10
+                                        + u32::from(src[row1 + 1]) * w01
+                                        + u32::from(src[row1 + 5]) * w11
+                                        + 128)
+                                        >> 8) as u8;
+                                    out[base + 2] = ((u32::from(src[row0]) * w00
+                                        + u32::from(src[row0 + 4]) * w10
+                                        + u32::from(src[row1]) * w01
+                                        + u32::from(src[row1 + 4]) * w11
+                                        + 128)
+                                        >> 8) as u8;
+                                    out[base + 3] = 255;
+                                } else {
+                                    let a = (u32::from(a00) * w00
+                                        + u32::from(a10) * w10
+                                        + u32::from(a01) * w01
+                                        + u32::from(a11) * w11
+                                        + 128)
+                                        >> 8;
+                                    if a != 0 {
+                                        let rgb_or = src[row0]
+                                            | src[row0 + 1]
+                                            | src[row0 + 2]
+                                            | src[row0 + 4]
+                                            | src[row0 + 5]
+                                            | src[row0 + 6]
+                                            | src[row1]
+                                            | src[row1 + 1]
+                                            | src[row1 + 2]
+                                            | src[row1 + 4]
+                                            | src[row1 + 5]
+                                            | src[row1 + 6];
+                                        if rgb_or == 0 {
+                                            out[base + 3] = a.min(255) as u8;
+                                        } else {
+                                            let r = (u32::from(src[row0 + 2]) * w00
+                                                + u32::from(src[row0 + 6]) * w10
+                                                + u32::from(src[row1 + 2]) * w01
+                                                + u32::from(src[row1 + 6]) * w11
+                                                + 128)
+                                                >> 8;
+                                            let g = (u32::from(src[row0 + 1]) * w00
+                                                + u32::from(src[row0 + 5]) * w10
+                                                + u32::from(src[row1 + 1]) * w01
+                                                + u32::from(src[row1 + 5]) * w11
+                                                + 128)
+                                                >> 8;
+                                            let b = (u32::from(src[row0]) * w00
+                                                + u32::from(src[row0 + 4]) * w10
+                                                + u32::from(src[row1]) * w01
+                                                + u32::from(src[row1 + 4]) * w11
+                                                + 128)
+                                                >> 8;
+                                            write_unpremul_u8(&mut out, base, [r, g, b, a]);
+                                        }
+                                    }
+                                }
+                            }
+                            gx_16 = gx_16.wrapping_add(dgx_16);
+                            gy_16 = gy_16.wrapping_add(dgy_16);
+                        }
+                    } else {
+                        for p in px..span_end {
+                            let c = sample_bilinear_bgra_fixed16(src, cw_i, ch_i, gx_16, gy_16);
+                            if c[3] != 0 {
+                                write_unpremul_u8(&mut out, (row_off + p) * 4, c);
+                            }
+                            gx_16 = gx_16.wrapping_add(dgx_16);
+                            gy_16 = gy_16.wrapping_add(dgy_16);
+                        }
+                    }
+                } else {
+                    let mut u = ua;
+                    let mut v = va;
+                    let mut w = wa;
+                    for p in px..span_end {
+                        if w.abs() >= 1e-6 {
+                            let inv_w = 1.0 / w;
+                            let fx = u * inv_w;
+                            let fy = v * inv_w;
+                            if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
+                                let c = sample_bilinear_bgra_u8(src, cw_i, ch_i, fx, fy);
+                                if c[3] != 0 {
+                                    write_unpremul_u8(&mut out, (row_off + p) * 4, c);
+                                }
+                            }
+                        }
+                        u += du_dx;
+                        v += dv_dx;
+                        w += dw_dx;
                     }
                 }
-                u += du_dx;
-                v += dv_dx;
-                w += dw_dx;
+                px = span_end;
             }
         }
     }
@@ -335,7 +1035,7 @@ pub(crate) struct CollectedPlane3D {
     pub(crate) dom_order: usize,
     #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(crate) dst_bounds: Rectangle,
-    #[cfg(feature = "wgpu")]
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(crate) opacity: f32,
     #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(crate) payload: Plane3DPayload,
@@ -823,8 +1523,24 @@ where
     let h_pix = src_to_pix.mul(h_inv).mul(dst_pix_to_log);
     let cap_w = buf.phys_w;
     let cap_h = buf.phys_h;
-    let rgba = buf.rasterize_bgra(|src| {
-        warp_pixmap_into_rgba(src, cap_w, cap_h, 0.0, 0.0, dst_w, dst_h, ss, h_pix)
+    let rgba = buf.rasterize_into_scratch(|byte_len, sc| {
+        let crate::effects::shadows::EffectsScratch {
+            ref pm_bytes,
+            ref mut warp_dst_bytes,
+            ..
+        } = *sc;
+        warp_pixmap_into_rgba(
+            &pm_bytes[..byte_len],
+            cap_w,
+            cap_h,
+            0.0,
+            0.0,
+            dst_w,
+            dst_h,
+            ss,
+            h_pix,
+            Some(warp_dst_bytes),
+        )
     })?;
     Some(CollectedPlane3D {
         z_depth,
@@ -835,7 +1551,6 @@ where
             width: dst_log_w,
             height: dst_log_h,
         },
-        #[cfg(feature = "wgpu")]
         opacity: 1.0,
         payload: Plane3DPayload::Skia {
             rgba,
@@ -891,14 +1606,16 @@ where
                 dst_h,
                 render_scale,
             } => {
-                crate::effects::OffscreenBuffer::blit_rgba(
+                let handle = widget_image::Handle::from_rgba(dst_w, dst_h, rgba);
+                crate::effects::OffscreenBuffer::blit_handle_with_opacity(
                     renderer,
                     plane.dst_bounds.x,
                     plane.dst_bounds.y,
-                    dst_w,
-                    dst_h,
+                    (dst_w as f32) / render_scale,
+                    (dst_h as f32) / render_scale,
                     render_scale,
-                    rgba,
+                    plane.opacity,
+                    handle,
                 );
             }
         }
@@ -919,13 +1636,16 @@ pub(crate) fn draw_subtree_with_transform<Renderer>(
     viewport: &Rectangle,
     opacity: f32,
     capture_pad: f32,
+    flush_outer_backdrop: bool,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-    let _ = capture_pad;
+    let _ = (capture_pad, flush_outer_backdrop);
+    #[cfg(all(feature = "wgpu", not(feature = "tiny-skia")))]
+    let _ = flush_outer_backdrop;
     let parent_persp = current_perspective();
     let (m, local_det3) = compose_screen_matrix(eff, bounds, parent_persp);
     let h = m.planar_homography();
@@ -1219,7 +1939,7 @@ where
         });
         let _p_guard = PerspectiveGuard::push(child_persp);
 
-        let Some(mut buf) = crate::effects::OffscreenBuffer::capture_with_scale(
+        let Some(mut buf) = crate::effects::OffscreenBuffer::capture_with_scale_opts(
             renderer,
             src_x0,
             src_y0,
@@ -1227,6 +1947,7 @@ where
             src_h as f32,
             src_scale,
             child_vp,
+            flush_outer_backdrop,
             draw_fn,
         ) else {
             return false;
@@ -1268,30 +1989,76 @@ where
         });
         let draw_w_log = (dst_w as f32) / render_scale;
         let draw_h_log = (dst_h as f32) / render_scale;
+        let blit_opacity = opacity.clamp(0.0, 1.0);
         if let Some(handle) = tier1_key.and_then(lookup_skia_warp_cache) {
-            crate::effects::OffscreenBuffer::blit_handle(
+            crate::perf_trace::rec_warp_hit(true);
+            crate::effects::OffscreenBuffer::blit_handle_with_opacity(
                 renderer,
                 dst_x0,
                 dst_y0,
                 draw_w_log,
                 draw_h_log,
                 render_scale,
+                blit_opacity,
                 handle,
             );
             return true;
         }
 
-        // Tier-2 post-rasterization LRU check: skips 4-tap RGSS warp when captured pixmap matches.
-        let handle = buf.rasterize_bgra(|src| {
+        // Tier-2 post-rasterization LRU check: skips warp when captured pixmap matches.
+        let t_rast = crate::perf_trace::start();
+        let handle = buf.rasterize_into_scratch(|byte_len, sc| {
+            let rast_us = t_rast.map_or(0, |t| {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    t.elapsed().as_micros() as u64
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = t;
+                    0
+                }
+            });
+            let crate::effects::shadows::EffectsScratch {
+                ref pm_bytes,
+                ref mut warp_dst_bytes,
+                ..
+            } = *sc;
+            let src = &pm_bytes[..byte_len];
             let mut tier2_key = warp_spec_hash ^ 0x5555_6666_7777_8888;
             tier2_key = hash_warp_bytes(tier2_key, src);
             if let Some(hit) = lookup_skia_warp_cache(tier2_key) {
+                crate::perf_trace::rec_warp_hit(false);
                 if let Some(t1) = tier1_key {
                     insert_skia_warp_cache(t1, hit.clone());
                 }
                 return hit;
             }
-            let rgba = warp_pixmap_into_rgba(src, cap_w, cap_h, 0.0, 0.0, dst_w, dst_h, ss, h_pix);
+            let t_warp = crate::perf_trace::start();
+            let rgba = warp_pixmap_into_rgba(
+                src,
+                cap_w,
+                cap_h,
+                0.0,
+                0.0,
+                dst_w,
+                dst_h,
+                ss,
+                h_pix,
+                Some(warp_dst_bytes),
+            );
+            let pix_us = t_warp.map_or(0, |t| {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    t.elapsed().as_micros() as u64
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = t;
+                    0
+                }
+            });
+            crate::perf_trace::rec_warp_miss(rast_us, pix_us);
             let h = widget_image::Handle::from_rgba(dst_w, dst_h, rgba);
             insert_skia_warp_cache(tier2_key, h.clone());
             if let Some(t1) = tier1_key {
@@ -1301,13 +2068,14 @@ where
         });
 
         if let Some(handle) = handle {
-            crate::effects::OffscreenBuffer::blit_handle(
+            crate::effects::OffscreenBuffer::blit_handle_with_opacity(
                 renderer,
                 dst_x0,
                 dst_y0,
                 draw_w_log,
                 draw_h_log,
                 render_scale,
+                blit_opacity,
                 handle,
             );
         }
@@ -1456,6 +2224,7 @@ where
             k
         });
         if let Some(handle) = tier1_key.and_then(lookup_skia_warp_cache) {
+            crate::perf_trace::rec_warp_hit(true);
             crate::effects::OffscreenBuffer::blit_handle(
                 renderer,
                 unzoomed_bounds.x.round(),

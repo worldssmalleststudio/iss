@@ -922,26 +922,45 @@ where
             return;
         }
 
-        // Fold opacity into the GPU transform-warp shader when no zoom/mix-blend/mask/filter is
-        // active so combined transform+opacity animations (e.g. `animate-ping`) capture ONCE and
-        // hit 100% GPU texture cache across all 60fps frames!
-        #[cfg(feature = "wgpu")]
+        // Fold opacity into the transform-warp pass (both `wgpu` shader and `tiny-skia` native
+        // `PixmapPaint.opacity`) when no zoom/mix-blend/mask/filter is active so combined
+        // transform+opacity animations (e.g. `animate-ping` or scaled translucent cards) capture
+        // ONCE instead of nesting a second offscreen buffer!
         let fold_opacity_in_transform = has_transform
             && eff_opacity_top < 0.999
             && zoom_opt.is_none()
-            && crate::gpu::is_wgpu_renderer(renderer)
+            && {
+                let mut ok = false;
+                #[cfg(feature = "wgpu")]
+                if crate::gpu::is_wgpu_renderer(renderer) {
+                    ok = true;
+                }
+                #[cfg(feature = "tiny-skia")]
+                if crate::effects::downcast_skia_mut(renderer).is_some() {
+                    ok = true;
+                }
+                ok
+            }
             && eff_opt
                 .map(|e| e.mix_blend_mode)
                 .is_none_or(|m| m == MixBlendMode::Normal)
             && !cfg.has_active_mask()
             && !cfg.has_active_clip_path()
             && cfg.filter_chain.is_empty()
-            && cfg.backdrop_filter_chain.is_empty()
             && eff_opt.is_some_and(|e| {
                 crate::transforms::pure_2d_translation(e, eff_bounds).is_none()
-            });
-        #[cfg(not(feature = "wgpu"))]
-        let fold_opacity_in_transform = false;
+            })
+            && {
+                // On `wgpu`, keep `backdrop_filter_chain.is_empty()` guard because `backdrop_filter`
+                // with `opacity < 1` draws externally before the opacity layer. On `tiny-skia`,
+                // folding `opacity` into the transform blit ALSO matches translucent glass cards
+                // cleanly when there are no nested `mix-blend` children.
+                #[cfg(feature = "wgpu")]
+                let is_wgpu = crate::gpu::is_wgpu_renderer(renderer);
+                #[cfg(not(feature = "wgpu"))]
+                let is_wgpu = false;
+                !is_wgpu || cfg.backdrop_filter_chain.is_empty()
+            };
 
         let draw_with_zoom_and_effects = |r: &mut Renderer, vp: &Rectangle, opacity_folded: bool| {
             let _persp_guard = eff_opt
@@ -1279,6 +1298,8 @@ where
                     1.0
                 };
                 let capture_pad = cfg.transform_capture_pad();
+                let flush_outer_bd = !cfg.backdrop_filter_chain.is_empty()
+                    || tree.children.first().is_some_and(subtree_needs_backdrop);
                 if crate::transforms::draw_subtree_with_transform(
                     r,
                     eff_bounds,
@@ -1286,6 +1307,7 @@ where
                     vp,
                     transform_op,
                     capture_pad,
+                    flush_outer_bd,
                     |tr, tvp| draw_with_zoom_and_effects(tr, tvp, fold_opacity_in_transform),
                 ) {
                     return;
@@ -1468,6 +1490,8 @@ where
             let extra_outer_pad =
                 crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow)
                     .max(child_overflow_pad);
+            let flush_outer_bd = !cfg.backdrop_filter_chain.is_empty()
+                || tree.children.first().is_some_and(subtree_needs_backdrop);
             if crate::filters::draw_subtree_with_filters_with_pad(
                 renderer,
                 bounds,
@@ -1480,6 +1504,7 @@ where
                 active_chain,
                 viewport,
                 extra_outer_pad,
+                flush_outer_bd,
                 |r, vp| {
                     self.draw_surface_maybe_backdrop(
                         cfg,
@@ -1527,6 +1552,8 @@ where
             let extra_outer_pad =
                 crate::filters::decorations_outer_bleed_pad(&cfg.computed, cfg.shadow)
                     .max(child_overflow_pad);
+            let flush_outer_bd = !cfg.backdrop_filter_chain.is_empty()
+                || tree.children.first().is_some_and(subtree_needs_backdrop);
             if crate::effects::draw_subtree_with_opacity_and_mask_with_pad(
                 renderer,
                 bounds,
@@ -1538,6 +1565,7 @@ where
                 clip_arg,
                 viewport,
                 extra_outer_pad,
+                flush_outer_bd,
                 |r, vp| {
                     self.draw_surface_maybe_backdrop(
                         cfg,
@@ -2829,6 +2857,7 @@ where
                             clip_rect_inner,
                             clip_radius_inner,
                             clip_bounds,
+                            subtree_needs_backdrop(child_tree),
                             |r2, vp| draw_content(r2, vp),
                         ) {
                             let mut fb = PaintPlanBuilder::from_plan(ctx.take_paint_plan());

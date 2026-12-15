@@ -19,7 +19,8 @@ pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
 pub(crate) use pixel_rect::PixelRect;
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
-    active_backdrop_flush_key, clear_active_backdrop_rounded, downcast_skia_mut, hash_skia_layers,
+    active_backdrop_flush_key, barrier_active_backdrop, clear_active_backdrop_rounded,
+    downcast_skia_mut, flush_active_backdrop_if_intersects, hash_skia_layers,
     with_active_backdrop, with_overlay_skia_backdrop, OffscreenBuffer, SkiaBackdropClipGuard,
 };
 #[cfg(feature = "wgpu")]
@@ -33,6 +34,8 @@ pub(crate) use compositor::{
     with_backdrop_tracked_translation, FallbackOpacityGuard, OverlayDrawGuard, RenderScaleGuard,
 };
 pub use compositor::{current_render_scale, with_fallback_opacity_mode, with_render_scale};
+#[cfg(feature = "tiny-skia")]
+pub use compositor::rasterize_skia_layers_fast;
 #[cfg(feature = "wgpu")]
 pub(crate) use masks::cached_gpu_mask_r8;
 #[cfg(feature = "tiny-skia")]
