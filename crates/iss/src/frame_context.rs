@@ -560,6 +560,83 @@ impl InheritedTypoFrame {
     }
 }
 
+/// Inherited list typography scope propagated from [`crate::typography::IssList`] (`<ul>`/`<ol>`)
+/// down to descendant [`crate::IssText`] list items so bare `<li>` items inherit font, size,
+/// line-height, and text color cleanly while still allowing per-item overrides.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ListScope {
+    pub(crate) font_override: crate::typography::FontOverride,
+    pub(crate) font_size: Option<f32>,
+    pub(crate) line_height: Option<iss_core::LineHeight>,
+    pub(crate) text_color: Option<iced::Color>,
+}
+
+impl ListScope {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.font_size.is_none()
+            && self.line_height.is_none()
+            && self.text_color.is_none()
+            && self.font_override.family.is_none()
+            && self.font_override.weight.is_none()
+            && self.font_override.stretch.is_none()
+            && self.font_override.style.is_none()
+    }
+
+    pub(crate) fn merge_with_parent(&self, parent: &Self) -> Self {
+        Self {
+            font_override: crate::typography::FontOverride {
+                family: self.font_override.family.or(parent.font_override.family),
+                weight: self.font_override.weight.or(parent.font_override.weight),
+                stretch: self.font_override.stretch.or(parent.font_override.stretch),
+                style: self.font_override.style.or(parent.font_override.style),
+            },
+            font_size: self.font_size.or(parent.font_size),
+            line_height: self.line_height.or(parent.line_height),
+            text_color: self.text_color.or(parent.text_color),
+        }
+    }
+}
+
+/// Scoped RAII guard pushing a [`ListScope`] onto [`FrameContext`].
+pub(crate) struct ListScopeGuard {
+    pushed: bool,
+}
+
+impl ListScopeGuard {
+    #[inline]
+    pub(crate) fn push(scope: ListScope) -> Self {
+        if scope.is_empty() {
+            return Self { pushed: false };
+        }
+        FrameContext::with(|fc| {
+            let mut stack = fc.list_scope_stack.borrow_mut();
+            let merged = match stack.last() {
+                Some(parent) => scope.merge_with_parent(parent),
+                None => scope,
+            };
+            stack.push(merged);
+        });
+        Self { pushed: true }
+    }
+}
+
+impl Drop for ListScopeGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pushed {
+            let _ = FrameContext::try_with(|fc| {
+                fc.list_scope_stack.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn current_list_scope() -> Option<ListScope> {
+    FrameContext::with(|fc| fc.list_scope_stack.borrow().last().copied())
+}
+
 /// Scoped RAII guard pushing an [`InheritedTypoFrame`] onto [`FrameContext`].
 pub(crate) struct InheritedTypoGuard {
     pushed: bool,
@@ -1086,6 +1163,7 @@ pub(crate) struct FrameContext {
     pub(crate) control_ctx_depth: Cell<u32>,
     pub(crate) control_ctx_stack: RefCell<Vec<InheritedControlCtx>>,
     pub(crate) list_inside_first_line_indent: Cell<f32>,
+    pub(crate) list_scope_stack: RefCell<Vec<ListScope>>,
     pub(crate) text_env_lh_stack: RefCell<Vec<ResolvedLineHeight>>,
     pub(crate) inherited_typo_depth: Cell<u32>,
     pub(crate) inherited_typo_stack: RefCell<Vec<InheritedTypoFrame>>,
@@ -1184,6 +1262,7 @@ impl FrameContext {
             control_ctx_depth: Cell::new(0),
             control_ctx_stack: RefCell::new(Vec::new()),
             list_inside_first_line_indent: Cell::new(0.0),
+            list_scope_stack: RefCell::new(Vec::new()),
             text_env_lh_stack: RefCell::new(Vec::new()),
             inherited_typo_depth: Cell::new(0),
             inherited_typo_stack: RefCell::new(Vec::new()),

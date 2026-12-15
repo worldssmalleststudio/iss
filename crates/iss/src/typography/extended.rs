@@ -28,7 +28,7 @@ use super::shaper::{
 use super::shaper::{shape_raw_text_buffer, RawTextBuffer};
 use super::wrap::{
     build_line_spans, measure_str_plain, measure_str_width, truncate_line_with_ellipsis,
-    wrap_paragraph, wrap_paragraph_with_floats, WrapConfig,
+    wrap_paragraph, wrap_paragraph_pretty, wrap_paragraph_with_floats, WrapConfig,
 };
 use super::{apply_text_transform, resolve_horizontal_align_dir, FontOverride};
 
@@ -671,6 +671,34 @@ impl<'a> TextConfig<'a> {
         out
     }
 
+    /// Applies active ancestor [`crate::frame_context::ListScope`] typography (`font`, `font-size`,
+    /// `line-height`, `color`) from enclosing `<ul>`/`<ol>` when unset on `self`.
+    pub(super) fn with_list_scope(&self, scope: crate::frame_context::ListScope) -> TextConfig<'a> {
+        let mut out = self.clone();
+        if out.font_size.is_none() {
+            out.font_size = scope.font_size;
+        }
+        if out.line_height.is_none() {
+            out.line_height = scope.line_height;
+        }
+        if out.font_override.family.is_none() {
+            out.font_override.family = scope.font_override.family;
+        }
+        if out.font_override.weight.is_none() {
+            out.font_override.weight = scope.font_override.weight;
+        }
+        if out.font_override.stretch.is_none() {
+            out.font_override.stretch = scope.font_override.stretch;
+        }
+        if out.font_override.style.is_none() {
+            out.font_override.style = scope.font_override.style;
+        }
+        if out.color.is_none() {
+            out.color = scope.text_color;
+        }
+        out
+    }
+
     #[inline]
     pub(super) fn can_use_native_paragraph(&self, inside_indent: f32) -> bool {
         !self.decoration_line.has_any_line()
@@ -752,17 +780,58 @@ impl<'a> TextConfig<'a> {
             }
             let nowrap = matches!(self.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
                 || self.truncate;
+            let tracking_px = self
+                .letter_spacing
+                .map_or(0.0, |ls| ls.resolve_px(resolved_size.0));
+            if !nowrap
+                && (matches!(self.word_break, Some(WordBreak::All))
+                    || matches!(self.overflow_wrap, Some(OverflowWrap::Anywhere)))
+            {
+                let lh_px = resolve_line_height_px(self.line_height, resolved_size.0);
+                let mut max_ch_w = 0.0_f32;
+                let mut buf = [0u8; 4];
+                for ch in self.content.chars() {
+                    if ch == '\n' || ch == '\r' {
+                        continue;
+                    }
+                    let cs = ch.encode_utf8(&mut buf);
+                    let cw = if tracking_px.abs() > 1e-4
+                        || self.tabular_nums
+                        || !self.font_features.is_empty()
+                    {
+                        shape_raw_text_buffer(
+                            cs,
+                            resolved_font,
+                            resolved_size.0,
+                            iced_lh,
+                            0.0,
+                            Size::new(f32::INFINITY, f32::INFINITY),
+                            adv_text::Wrapping::None,
+                            adv_text::Alignment::Left,
+                            alignment::Vertical::Top,
+                            self.font_smoothing,
+                            self.font_features.tags(),
+                        )
+                        .min_bounds
+                        .width
+                    } else {
+                        super::wrap::measure_str_plain_width::<Renderer::Paragraph>(
+                            cs,
+                            resolved_font,
+                            resolved_size.0,
+                            iced_lh,
+                        )
+                    };
+                    max_ch_w = max_ch_w.max(cw);
+                }
+                return layout::Node::new(Size::new(max_ch_w, lh_px));
+            }
             let wrapping = if nowrap {
                 adv_text::Wrapping::None
-            } else if matches!(self.word_break, Some(WordBreak::All)) {
-                adv_text::Wrapping::Glyph
             } else {
                 adv_text::Wrapping::Word
             };
             let probe_bounds = Size::new(if nowrap { f32::INFINITY } else { 1.0 }, f32::INFINITY);
-            let tracking_px = self
-                .letter_spacing
-                .map_or(0.0, |ls| ls.resolve_px(resolved_size.0));
             let sz = if tracking_px.abs() > 1e-4 || self.tabular_nums || !self.font_features.is_empty()
             {
                 shape_raw_text_buffer(
@@ -1222,7 +1291,8 @@ impl<'a> TextConfig<'a> {
                 self.overflow_wrap,
                 Some(OverflowWrap::BreakWord | OverflowWrap::Anywhere)
             ),
-            hyphens_manual: matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto)),
+            hyphens_manual: matches!(self.hyphens, Some(Hyphens::Manual)),
+            hyphens_auto: matches!(self.hyphens, Some(Hyphens::Auto)),
             preserve_spaces: matches!(
                 self.white_space,
                 WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
@@ -1435,8 +1505,15 @@ impl<'a> TextConfig<'a> {
         });
         let mut raw_lines: Vec<(String, f32, f32, bool)> = Vec::new();
         let mut did_soft_wrap = false;
+        let mut pre_balance_w: f32 = 0.0;
         let paragraphs: Vec<&str> = body_content.split('\n').collect();
-        for (p_idx, para_str) in paragraphs.iter().enumerate() {
+        for (p_idx, raw_para_str) in paragraphs.iter().enumerate() {
+            let auto_hyph: Cow<'_, str> = if matches!(self.hyphens, Some(Hyphens::Auto)) {
+                super::hyphenate::insert_soft_hyphens_auto(raw_para_str)
+            } else {
+                Cow::Borrowed(*raw_para_str)
+            };
+            let para_str: &str = auto_hyph.as_ref();
             let para_start_y = (raw_lines.len() as f32) * line_h_px;
             let float_wrap_ctx = shifted_floats
                 .as_ref()
@@ -1571,13 +1648,34 @@ impl<'a> TextConfig<'a> {
                     *ind += drop_cap_indent;
                 }
             }
+            // `text-wrap: pretty`: Knuth-Plass-style DP minimizing raggedness and single-word orphans.
+            if matches!(self.text_wrap, Some(TextWrap::Pretty))
+                && wrap_cfg.allow_wrap
+                && max_w.is_finite()
+                && shifted_floats.is_none()
+                && !(p_idx == 0 && drop_cap_lines > 0)
+                && let Some(pretty) = wrap_paragraph_pretty::<Renderer::Paragraph>(
+                    para_str,
+                    eff_max_w,
+                    p_indent,
+                    &wrap_cfg,
+                    &wrapped,
+                )
+            {
+                wrapped = pretty;
+            }
             // `text-wrap: balance`: binary-search narrower width preserving line count (2..=6 lines),
-            // keeping any floated `first-letter:float-left` drop-cap exclusion zone intact.
+            // keeping any floated `first-letter:float-left` drop-cap exclusion zone intact and
+            // preserving pre-balance intrinsic box width per CSS Text 4 §5.2 (`w-fit` never shrinks).
             if matches!(self.text_wrap, Some(TextWrap::Balance))
                 && wrap_cfg.allow_wrap
                 && max_w.is_finite()
                 && (2..=6).contains(&wrapped.len())
             {
+                let orig_max_w = wrapped
+                    .iter()
+                    .fold(0.0_f32, |acc, (_, w, ind)| acc.max(*w + *ind));
+                pre_balance_w = pre_balance_w.max(orig_max_w);
                 let target_count = wrapped.len();
                 let has_dc = p_idx == 0 && drop_cap_lines > 0;
                 let mut lo = if has_dc {
@@ -1705,6 +1803,9 @@ impl<'a> TextConfig<'a> {
                 max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
             }
 
+        if pre_balance_w > 0.0 {
+            max_line_w = max_line_w.max(pre_balance_w);
+        }
         if (did_soft_wrap || shifted_floats.is_some())
             && max_w.is_finite()
             && self.inline_deco.is_none()

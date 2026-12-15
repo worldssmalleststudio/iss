@@ -590,6 +590,36 @@ where
             }
         }
 
+        // CSS Sizing L3 `width: min-content` (`w-min`): probe child intrinsic min-content width
+        // (respecting `overflow-wrap: anywhere` and `word-break: break-all`) and clamp max width.
+        let min_content_limits;
+        let box_limits = if matches!(
+            cfg.computed.layout.width,
+            iss_core::values::ResolvedSize::MinContent
+        ) && !cfg.is_contents
+        {
+            let eff_u_pad = Self::resolve_user_padding(cfg, box_limits.max().width);
+            let pad_h =
+                cfg.border_pad.left + cfg.border_pad.right + eff_u_pad.left + eff_u_pad.right;
+            let _g = crate::frame_context::LayoutProbeGuard::enter(
+                crate::frame_context::LayoutProbeMode::MinContentWidth,
+            );
+            let probe_lim =
+                layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, f32::INFINITY));
+            let cn = content
+                .as_widget_mut()
+                .layout(&mut child_trees[0], renderer, &probe_lim);
+            let target_w = (cn.size().width + pad_h)
+                .clamp(box_limits.min().width, box_limits.max().width);
+            min_content_limits = layout::Limits::new(
+                box_limits.min(),
+                Size::new(target_w, box_limits.max().height),
+            );
+            &min_content_limits
+        } else {
+            box_limits
+        };
+
         // Step A: Interactive user `resize` override (clamped to min/max constraints),
         // aspect ratio, or fractional/min/max sizing constraints.
         let resize_mode = cfg.resize.filter(|&r| r != Resize::None);

@@ -274,6 +274,7 @@ struct DynamicTextSource {
     base_style: Box<iss_core::IssStyle>,
     forced_state: IssNodeState,
     force_extended: bool,
+    allow_block_box: bool,
 }
 
 impl DynamicTextSource {
@@ -311,6 +312,7 @@ impl DynamicTextSource {
             &base_src.as_style_ref(),
             Some(&ctx),
             self.force_extended,
+            self.allow_block_box,
         ))
     }
 }
@@ -328,6 +330,7 @@ fn build_text_config<'a>(
     pseudo_source: &StyleRef<'_>,
     ctx: Option<&SelectorEvalContext>,
     force_extended: bool,
+    allow_block_box: bool,
 ) -> TextConfig<'a> {
     let has_text_pseudos = pseudo_source
         .features()
@@ -352,14 +355,21 @@ fn build_text_config<'a>(
     let needs_text_prep = force_extended
         || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
         || style.truncate()
+        || ws != WhiteSpace::Normal
         || has_text_pseudos;
-    let transformed = if needs_text_prep {
+    let mut transformed = if needs_text_prep {
         let tab_size = style.tab_size().unwrap_or(8);
         let normalized = normalize_whitespace_cow(raw_content, ws, tab_size);
         apply_text_transform_cow(normalized, style.text_transform())
     } else {
         raw_content
     };
+    // CSS Text L3 §5.4: `hyphens: none` suppresses soft hyphen (`U+00AD`) break opportunities
+    // everywhere (including the native single-paragraph `raw_buffer` fast path!).
+    if matches!(style.hyphens(), Some(iss_core::Hyphens::None)) && transformed.contains('\u{00AD}')
+    {
+        transformed = Cow::Owned(transformed.replace('\u{00AD}', ""));
+    }
 
     let clamp_n = match style.line_clamp() {
         Some(LineClamp::Lines(n)) if n >= 1 => Some(n),
@@ -435,7 +445,8 @@ fn build_text_config<'a>(
             style,
         ))
     });
-    let has_block_box = !has_inline_deco
+    let has_block_box = allow_block_box
+        && !has_inline_deco
         && !is_bg_clip_text
         && (style.resolved_bg(None).is_some()
             || !computed.surface.background_layers.is_empty()
@@ -1104,7 +1115,7 @@ where
             && !style.has_live_unit_deps()
             && !matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
         {
-            let cfg = build_text_config(content.into_fragment(), style, style, None, false);
+            let cfg = build_text_config(content.into_fragment(), style, style, None, false, true);
             let is_fast = cfg.block_box.is_none()
                 && cfg.inline_deco.is_none()
                 && !cfg.writing_mode.is_vertical();
@@ -1126,6 +1137,7 @@ where
         style: &StyleRef<'_>,
         forced_state: IssNodeState,
         force_extended: bool,
+        allow_block_box: bool,
     ) -> Self {
         let frag = content.into_fragment();
         Self {
@@ -1134,6 +1146,7 @@ where
                 base_style: Box::new(style.clone().into_owned()),
                 forced_state,
                 force_extended,
+                allow_block_box,
             })),
             item_meta: build_text_item_meta(style),
             is_fast_path: false,
@@ -1161,14 +1174,15 @@ where
             || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
                 && !style.rtl_flipped())
         {
-            return Self::from_style_dynamic(content, style, forced_state, false);
+            return Self::from_style_dynamic(content, style, forced_state, false, true);
         }
-        Self::from_style_static(content, style, false)
+        Self::from_style_static(content, style, false, true)
     }
 
     pub(crate) fn from_style_list_item(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
+        allow_block_box: bool,
     ) -> Self {
         if style.has_selector_features()
             || style.has_unresolved_dark()
@@ -1176,22 +1190,29 @@ where
             || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
                 && !style.rtl_flipped())
         {
-            return Self::from_style_dynamic(content, style, IssNodeState::NONE, true);
+            return Self::from_style_dynamic(
+                content,
+                style,
+                IssNodeState::NONE,
+                true,
+                allow_block_box,
+            );
         }
-        Self::from_style_static(content, style, true)
+        Self::from_style_static(content, style, true, allow_block_box)
     }
 
     pub(crate) fn from_style_forced_extended(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
     ) -> Self {
-        Self::from_style_static(content, style, true)
+        Self::from_style_static(content, style, true, true)
     }
 
     fn from_style_static(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
         force_extended: bool,
+        allow_block_box: bool,
     ) -> Self {
         if style.is_hidden() {
             return Self {
@@ -1216,7 +1237,14 @@ where
             || has_text_pseudos
             || style.font_feature_settings().is_some();
 
-        let cfg = build_text_config(content.into_fragment(), style, style, None, force_extended);
+        let cfg = build_text_config(
+            content.into_fragment(),
+            style,
+            style,
+            None,
+            force_extended,
+            allow_block_box,
+        );
         let is_fast = !needs_extended
             && cfg.block_box.is_none()
             && cfg.inline_deco.is_none()
@@ -1393,6 +1421,7 @@ fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<Tex
         &sref,
         Some(&ctx),
         false,
+        cfg.block_box.is_some(),
     ))
 }
 
@@ -1485,6 +1514,7 @@ where
     ) -> layout::Node {
         let inside_indent = current_list_inside_indent();
         let inh_typo = crate::frame_context::current_inherited_typo();
+        let list_scope = crate::frame_context::current_list_scope();
         match &self.source {
             TextSource::Hidden => layout::Node::new(Size::ZERO),
             TextSource::Static(cfg) => {
@@ -1492,6 +1522,9 @@ where
                     let Some(mut live_cfg) = resolve_static_text_with_inherited(cfg) else {
                         return layout::Node::new(Size::ZERO);
                     };
+                    if let Some(scope) = list_scope {
+                        live_cfg = live_cfg.with_list_scope(scope);
+                    }
                     if let Some(ref inh) = inh_typo {
                         live_cfg = live_cfg.with_inherited_typo(inh);
                     }
@@ -1519,8 +1552,15 @@ where
                     .state
                     .downcast_mut::<IssTextTreeState>()
                     .state_mut::<Renderer::Paragraph>();
-                if let Some(ref inh) = inh_typo {
-                    let eff = cfg.with_inherited_typo(inh);
+                if list_scope.is_some() || inh_typo.is_some() {
+                    let mut eff = if let Some(scope) = list_scope {
+                        cfg.with_list_scope(scope)
+                    } else {
+                        cfg.clone()
+                    };
+                    if let Some(ref inh) = inh_typo {
+                        eff = eff.with_inherited_typo(inh);
+                    }
                     eff.layout_lines(state, renderer, limits, inside_indent)
                 } else {
                     cfg.layout_lines(state, renderer, limits, inside_indent)
@@ -1530,6 +1570,9 @@ where
                 let Some(mut cfg) = dyn_src.resolve_config() else {
                     return layout::Node::new(Size::ZERO);
                 };
+                if let Some(scope) = list_scope {
+                    cfg = cfg.with_list_scope(scope);
+                }
                 if let Some(ref inh) = inh_typo {
                     cfg = cfg.with_inherited_typo(inh);
                 }
@@ -1564,6 +1607,7 @@ where
         }
         let bounds = layout.bounds();
         let inh_typo = crate::frame_context::current_inherited_typo();
+        let list_scope = crate::frame_context::current_list_scope();
         match &self.source {
             TextSource::Hidden => {}
             TextSource::Static(cfg) => {
@@ -1571,6 +1615,9 @@ where
                     let Some(mut live_cfg) = resolve_static_text_with_inherited(cfg) else {
                         return;
                     };
+                    if let Some(scope) = list_scope {
+                        live_cfg = live_cfg.with_list_scope(scope);
+                    }
                     if let Some(ref inh) = inh_typo {
                         live_cfg = live_cfg.with_inherited_typo(inh);
                     }
@@ -1600,8 +1647,15 @@ where
                     .state
                     .downcast_ref::<IssTextTreeState>()
                     .state_ref::<Renderer::Paragraph>();
-                if let Some(ref inh) = inh_typo {
-                    let eff = cfg.with_inherited_typo(inh);
+                if list_scope.is_some() || inh_typo.is_some() {
+                    let mut eff = if let Some(scope) = list_scope {
+                        cfg.with_list_scope(scope)
+                    } else {
+                        cfg.clone()
+                    };
+                    if let Some(ref inh) = inh_typo {
+                        eff = eff.with_inherited_typo(inh);
+                    }
                     draw_text_config(
                         &eff,
                         state,
@@ -1629,6 +1683,9 @@ where
                 let Some(mut cfg) = dyn_src.resolve_config() else {
                     return;
                 };
+                if let Some(scope) = list_scope {
+                    cfg = cfg.with_list_scope(scope);
+                }
                 if let Some(ref inh) = inh_typo {
                     cfg = cfg.with_inherited_typo(inh);
                 }

@@ -3,6 +3,7 @@
 mod decorations;
 mod extended;
 mod features;
+mod hyphenate;
 mod list;
 pub(crate) mod shaper;
 pub(crate) mod wrap;
@@ -15,6 +16,7 @@ pub(crate) use extended::iss_text_cached_hash;
 pub(crate) use extended::read_iss_text_item_meta;
 pub use shaper::end_text_frame;
 pub use shaper::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
+pub(crate) use list::{IssListItem, ListItemOverride};
 pub use list::IssList;
 
 use std::borrow::Cow;

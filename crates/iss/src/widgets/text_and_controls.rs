@@ -19,7 +19,9 @@ use crate::decorators::{corners_to_radius, IssAlignSnap};
 use crate::layout_m5::{is_hidden_element, IssHidden};
 use crate::iss_box::{IssBox, IssDynamicBoxTag};
 use crate::selector_ctx::IssNodeState;
-use crate::typography::{resolve_iced_font, IssList, IssText};
+use crate::typography::{
+    resolve_iced_font, FontOverride, IssList, IssListItem, IssText, ListItemOverride,
+};
 use crate::{
     to_iced_color, to_iced_shadow, IntoIss,
 };
@@ -113,8 +115,12 @@ where
             })
             .collect()
     };
-    let mut list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
-    let mut custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
+    let computed = style.compute_default();
+    let mut counter_style = if style.prop_mask().contains(iss_core::schema::PropId::ListStyleType) {
+        CounterStyle::from_resolved(&computed.text.env.list_style_type)
+    } else {
+        CounterStyle::Disc
+    };
     let position = style
         .list_style_position()
         .unwrap_or(ListStylePosition::Outside);
@@ -122,6 +128,12 @@ where
     let font_size = style.font_size().unwrap_or(14.0);
     let line_height =
         crate::typography::shaper::resolve_line_height_px(style.resolved_line_height(), font_size);
+    let list_scope = crate::frame_context::ListScope {
+        font_override: FontOverride::from_style(&style),
+        font_size: style.font_size(),
+        line_height: style.resolved_line_height(),
+        text_color: style.resolved_text_color(None).map(to_iced_color),
+    };
     let mut marker_color = style.resolved_text_color(None).map(to_iced_color);
     let mut marker_font = font;
     let mut marker_font_size = font_size;
@@ -159,15 +171,19 @@ where
                 marker_font_size = msz;
             }
             if msr.content_value() == Some(ContentValue::Text)
-                && let Some(cs) = msr.content_str() {
-                    list_type = ListStyleType::Custom;
-                    custom_marker = cs.to_owned();
-                }
+                && let Some(cs) = msr.content_str()
+            {
+                counter_style = CounterStyle::CustomString(iss_core::storage::CowStr::from_owned(
+                    cs.to_owned(),
+                ));
+            }
         }
     }
     let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
     let (box_w, box_h, _) = resolve_box_lengths(&style);
-    let inner_w = if !matches!(box_w, Length::Shrink) {
+    let inner_w = if matches!(style.effective_width(), None | Some(IssLength::Auto))
+        || !matches!(box_w, Length::Shrink)
+    {
         Length::Fill
     } else {
         Length::Shrink
@@ -178,7 +194,7 @@ where
         Length::Shrink
     };
     let list_image_source = if style.prop_mask().contains(iss_core::schema::PropId::ListStyleImage) {
-        style.compute_default().text.env.list_style_image.clone()
+        computed.text.env.list_style_image.clone()
     } else {
         None
     };
@@ -194,8 +210,7 @@ where
     };
     let list = IssList::new(
         items_vec,
-        list_type,
-        custom_marker,
+        counter_style,
         list_image_source,
         position,
         marker_font,
@@ -203,6 +218,7 @@ where
         line_height,
         marker_color,
         marker_style_src,
+        list_scope,
         gap_y,
         inner_w,
         inner_h,
@@ -238,8 +254,6 @@ where
     if style.is_hidden() {
         return IssHidden::new().into();
     }
-    let txt: Element<'a, Message, Theme, Renderer> =
-        IssText::from_style_list_item(content, &style).into();
     let needs_box = style.has_padding()
         || style.has_margin()
         || style.bg().is_some()
@@ -263,11 +277,72 @@ where
         || style.features().contains(FeatureFlags::HAS_EFFECTS)
         || style.features().contains(FeatureFlags::HAS_BG_EFFECTS)
         || style.features().contains(FeatureFlags::HAS_INTERACTIVITY);
-    if needs_box {
+
+    let mut ov = ListItemOverride {
+        counter_style: style
+            .prop_mask()
+            .contains(iss_core::schema::PropId::ListStyleType)
+            .then(|| CounterStyle::from_resolved(&style.compute_default().text.env.list_style_type)),
+        list_position: style.list_style_position(),
+        has_explicit_width: style.has_authored_base_width(),
+        content_insets: if needs_box {
+            let p = style.resolved_padding();
+            let b = style.effective_border_widths();
+            [p[0] + b[0], p[1] + b[1], p[2] + b[2], p[3] + b[3]]
+        } else {
+            [0.0; 4]
+        },
+        ..ListItemOverride::default()
+    };
+    if style.has_pseudo_element(PseudoElement::Marker) {
+        let (mctx, _, _) = crate::selector_ctx::snapshot_current_selector_env_with_theme(
+            NodeStateFlags::NONE,
+            &[],
+            NodeStateFlags::NONE,
+            &[],
+            false,
+            0,
+        );
+        let vp_w = mctx.viewport_width.unwrap_or(1280.0);
+        let vp_h = mctx.viewport_height.unwrap_or(720.0);
+        let resolved = crate::theme_scope::with_active_theme_and_tokens(vp_w, vp_h, |tokens, themes| {
+            let mut eval_ctx =
+                iss_core::EvalCtx::from_selector_ctx(&mctx).with_pseudo(PseudoElement::Marker);
+            if !themes.is_empty() {
+                eval_ctx.themes = themes;
+            }
+            if let Some(t) = tokens {
+                eval_ctx = eval_ctx.with_token_table(t);
+            }
+            iss_core::evaluate_pseudo(&style, &eval_ctx)
+        });
+        if let Some(ms) = resolved {
+            let msr = ms.as_style_ref();
+            if let Some(mc) = msr.resolved_text_color(None) {
+                ov.marker_color = Some(to_iced_color(mc));
+            }
+            if let Some(mf) = resolve_iced_font(&msr) {
+                ov.marker_font = Some(mf);
+            }
+            if let Some(msz) = msr.font_size() {
+                ov.marker_font_size = Some(msz);
+            }
+            if msr.content_value() == Some(ContentValue::Text)
+                && let Some(cs) = msr.content_str()
+            {
+                ov.marker_content = Some(cs.to_owned());
+            }
+        }
+    }
+
+    let txt: Element<'a, Message, Theme, Renderer> =
+        IssText::from_style_list_item(content, &style, !needs_box).into();
+    let elem = if needs_box {
         wrap_in_styled_container(txt, &style, None, None, false, false)
     } else {
         txt
-    }
+    };
+    IssListItem::new(elem, ov).into()
 }
 
 /// Lightweight evaluated painting snapshot for native Iced controls (`Button`, `TextInput`, `Checkbox`),

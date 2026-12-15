@@ -59,6 +59,7 @@ pub(super) struct WrapConfig {
     pub(super) break_all: bool,
     pub(super) break_word: bool,
     pub(super) hyphens_manual: bool,
+    pub(super) hyphens_auto: bool,
     pub(super) preserve_spaces: bool,
     pub(super) break_spaces: bool,
     pub(super) font: Font,
@@ -419,7 +420,9 @@ pub(super) fn wrap_paragraph_with_floats<P: Paragraph<Font = Font>>(
             continue;
         }
 
-        if cfg.hyphens_manual && tok.contains('\u{00AD}') {
+        let allow_shy_here =
+            (cfg.hyphens_manual || (cfg.hyphens_auto && cur_line.is_empty())) && tok.contains('\u{00AD}');
+        if allow_shy_here {
             let mut best_split: Option<usize> = None;
             let mut prev_seg_start = 0usize;
             let base_len = cur_line.len();
@@ -513,6 +516,113 @@ pub(super) fn wrap_paragraph_with_floats<P: Paragraph<Font = Font>>(
         out.push((flushed, w, ind));
     }
     out
+}
+
+/// Knuth-Plass-style dynamic-programming line breaker for CSS `text-wrap: pretty`.
+///
+/// Minimizes squared raggedness across lines while heavily penalizing single-word orphan last
+/// lines, without increasing total line count above greedy wrapping.
+pub(super) fn wrap_paragraph_pretty<P: Paragraph<Font = Font>>(
+    raw: &str,
+    max_w: f32,
+    first_indent: f32,
+    cfg: &WrapConfig,
+    greedy: &[(String, f32, f32)],
+) -> Option<Vec<(String, f32, f32)>> {
+    if !cfg.allow_wrap || !max_w.is_finite() || cfg.preserve_spaces || cfg.break_all {
+        return None;
+    }
+    let greedy_lines = greedy.len();
+    if greedy_lines < 2 || greedy_lines > 8 {
+        return None;
+    }
+    let clean = strip_soft_hyphens(raw);
+    let words: Vec<&str> = clean.split(' ').filter(|w| !w.is_empty()).collect();
+    let n = words.len();
+    if n < 3 || n > 48 {
+        return None;
+    }
+    let measure = |s: &str| measure_str_width::<P>(s, cfg);
+    let space_w = measure(" ");
+    let word_w: Vec<f32> = words.iter().map(|w| measure(w)).collect();
+    // If any single word overflows the line, defer to greedy (which handles break-word/hyphens).
+    if word_w.iter().any(|&w| w > max_w + 0.25) {
+        return None;
+    }
+
+    // `dp[k][j]` = minimum penalty to wrap `words[0..j]` into exactly `k` lines (`k <= greedy_lines`).
+    let inf = f64::INFINITY;
+    let mut dp = vec![vec![inf; n + 1]; greedy_lines + 1];
+    let mut prev = vec![vec![0usize; n + 1]; greedy_lines + 1];
+    dp[0][0] = 0.0;
+
+    let orphan_penalty = (f64::from(max_w) * 1.15).powi(2);
+
+    for k in 1..=greedy_lines {
+        let ind = if k == 1 { first_indent } else { 0.0 };
+        let avail = (max_w - ind).max(1.0);
+        for i in 0..n {
+            if !dp[k - 1][i].is_finite() {
+                continue;
+            }
+            let mut line_w = 0.0_f32;
+            for j in (i + 1)..=n {
+                if j == i + 1 {
+                    line_w = word_w[j - 1];
+                } else {
+                    line_w += space_w + word_w[j - 1];
+                }
+                if line_w > avail + 0.25 {
+                    break;
+                }
+                let slack = f64::from((avail - line_w).max(0.0));
+                let cost = if j == n {
+                    if j - i == 1 {
+                        orphan_penalty + (slack * 0.25).powi(2)
+                    } else {
+                        (slack * 0.20).powi(2)
+                    }
+                } else {
+                    slack.powi(2)
+                };
+                let total = dp[k - 1][i] + cost;
+                if total < dp[k][j] {
+                    dp[k][j] = total;
+                    prev[k][j] = i;
+                }
+            }
+        }
+    }
+
+    let mut best_k = 0usize;
+    let mut best_cost = inf;
+    for k in 1..=greedy_lines {
+        if dp[k][n] < best_cost {
+            best_cost = dp[k][n];
+            best_k = k;
+        }
+    }
+    if best_k == 0 || !best_cost.is_finite() {
+        return None;
+    }
+
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(best_k);
+    let mut cur = n;
+    for k in (1..=best_k).rev() {
+        let start = prev[k][cur];
+        ranges.push((start, cur));
+        cur = start;
+    }
+    ranges.reverse();
+
+    let mut out = Vec::with_capacity(ranges.len());
+    for (line_idx, (s, e)) in ranges.into_iter().enumerate() {
+        let line = words[s..e].join(" ");
+        let w = measure(&line);
+        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+        out.push((line, w, ind));
+    }
+    Some(out)
 }
 
 pub(super) fn truncate_line_with_ellipsis<P: Paragraph<Font = Font>>(
