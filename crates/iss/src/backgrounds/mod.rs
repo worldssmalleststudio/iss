@@ -241,6 +241,44 @@ pub(crate) fn draw_background<Renderer>(
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    draw_background_with_origin(
+        renderer,
+        bounds,
+        viewport,
+        own_scroll,
+        border_widths,
+        user_pad,
+        ellip_radius,
+        bg_color,
+        bg_clip,
+        shadow,
+        layers,
+        opacity,
+        None,
+    );
+}
+
+/// Like [`draw_background`], with an optional `origin_override` rectangle (used by
+/// `box-decoration-break: slice` so gradients evaluate across the virtual unbroken inline strip
+/// while clipping cleanly to each line fragment's bounds and corner radii).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_background_with_origin<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    viewport: Rectangle,
+    own_scroll: Option<crate::snap_scroll::ScrollContext>,
+    border_widths: [f32; 4],
+    user_pad: Padding,
+    ellip_radius: ResolvedEllipticalCorners,
+    bg_color: Option<Color>,
+    bg_clip: BgClip,
+    shadow: Shadow,
+    layers: &BackgroundStack,
+    opacity: f32,
+    origin_override: Option<Rectangle>,
+) where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
     let eff_radius = ellip_radius.to_circular();
     let has_shadow = shadow.color.a > 0.0;
     let first = layers.get(0);
@@ -372,8 +410,9 @@ pub(crate) fn draw_background<Renderer>(
     // Paint back-to-front per CSS Backgrounds Level 3 (index 0 = topmost).
     let bottom_idx = layers.len().saturating_sub(1);
     for (idx, layer) in layers.iter().enumerate().rev() {
+        let origin_base = origin_override.unwrap_or(bounds);
         let (mut origin_rect, _) = box_for_area(
-            bounds,
+            origin_base,
             eff_radius,
             border_widths,
             user_pad,

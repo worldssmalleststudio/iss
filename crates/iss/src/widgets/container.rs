@@ -987,6 +987,7 @@ fn child_needs_iss_box_host<Message, Theme, Renderer: iced::advanced::Renderer>(
         || t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssDynamicBoxTag>()
         || t == iced::advanced::widget::tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
         || t == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
+        || t == iced::advanced::widget::tree::Tag::of::<crate::layout_widgets::IssBoxDecorationTag>()
 }
 
 #[inline]

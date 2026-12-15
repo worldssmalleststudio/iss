@@ -1103,13 +1103,13 @@ where
             let avail_w = (padded_size.width - u_h).max(0.0);
             let avail_h = (padded_size.height - u_v).max(0.0);
             let ax_off = match cfg.align_x {
-                Some(alignment::Horizontal::Center) => ((avail_w - csize.width) * 0.5).max(0.0).round(),
-                Some(alignment::Horizontal::Right) => (avail_w - csize.width).max(0.0).round(),
+                Some(alignment::Horizontal::Center) => ((avail_w - csize.width) * 0.5).round(),
+                Some(alignment::Horizontal::Right) => (avail_w - csize.width).round(),
                 _ => 0.0,
             };
             let ay_off = match cfg.align_y {
-                Some(alignment::Vertical::Center) => ((avail_h - csize.height) * 0.5).max(0.0).round(),
-                Some(alignment::Vertical::Bottom) => (avail_h - csize.height).max(0.0).round(),
+                Some(alignment::Vertical::Center) => ((avail_h - csize.height) * 0.5).round(),
+                Some(alignment::Vertical::Bottom) => (avail_h - csize.height).round(),
                 _ => 0.0,
             };
             let placed = Self::shift_nodes(

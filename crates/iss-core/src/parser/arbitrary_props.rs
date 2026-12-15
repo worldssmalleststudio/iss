@@ -570,6 +570,18 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             );
             sink.push_base_order(PropValue::BorderBottomLeftRadius(bl), PropertyOrder::RADIUS_ALL);
         }
+        "box-decoration-break" => match val.to_ascii_lowercase().as_str() {
+            "clone" => sink.push_base(PropValue::BoxDecorationBreak(BoxDecorationBreak::Clone)),
+            "slice" => sink.push_base(PropValue::BoxDecorationBreak(BoxDecorationBreak::Slice)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'clone' or 'slice'",
+                ));
+            }
+        },
         "opacity" => {
             let v: f32 = if let Some(p) = val.strip_suffix('%') {
                 p.trim().parse::<f32>().map(|n| n / 100.0).map_err(|_| {

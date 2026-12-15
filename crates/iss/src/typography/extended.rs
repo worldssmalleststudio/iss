@@ -100,6 +100,7 @@ pub(super) struct TextStylePropsKey {
     pub(super) pseudo_sig: u64,
     pub(super) font_smoothing: u8,
     pub(super) font_features_sig: u64,
+    pub(super) inline_deco_sig: u64,
 }
 
 /// Complete `#[derive(Hash, PartialEq, Eq)]` cache key covering text content AND every
@@ -213,6 +214,19 @@ impl TextStylePropsKey {
             cfg.font_features.hash(&mut h);
             h.finish()
         };
+        let inline_deco_sig = if let Some(ref deco) = cfg.inline_deco {
+            let mut h = FnvHasher::new();
+            (deco.mode as u8).hash(&mut h);
+            for v in deco.padding {
+                f32_bits(v).hash(&mut h);
+            }
+            for v in deco.border_widths {
+                f32_bits(v).hash(&mut h);
+            }
+            h.finish()
+        } else {
+            0
+        };
         Self {
             native_mode,
             font_size_bits: f32_bits(font_sz_px),
@@ -243,6 +257,7 @@ impl TextStylePropsKey {
             pseudo_sig: hash_pseudo_config(cfg),
             font_smoothing: cfg.font_smoothing.map_or(0, |s| s as u8),
             font_features_sig,
+            inline_deco_sig,
         }
     }
 }
@@ -299,6 +314,7 @@ pub(super) struct TextConfig<'a> {
     pub(super) font_features: ParsedFontFeatures,
     pub(super) forced_color_adjust: Option<ForcedColorAdjust>,
     pub(super) sr_only: bool,
+    pub(super) inline_deco: Option<Box<crate::layout_widgets::InlineDecorationStyle>>,
 }
 
 pub(super) type SpanBgBox = (Color, [f32; 4], AuthoredCorners, f32, f32);
@@ -527,6 +543,7 @@ impl<'a> TextConfig<'a> {
             && self.first_pseudo.is_none()
             && self.before_run.is_none()
             && self.after_run.is_none()
+            && self.inline_deco.is_none()
     }
 
     pub(super) fn layout_lines<Renderer>(
@@ -927,18 +944,35 @@ impl<'a> TextConfig<'a> {
         let extra_line0_indent = inline_first_letter.as_ref().map_or(0.0, |(_, a)| *a)
             + before_span_info.as_ref().map_or(0.0, |(_, a)| *a);
 
+        let (inline_clone_h_inset, inline_slice_first_indent) = if let Some(ref deco) = self.inline_deco {
+            let [_, pr, _, pl] = deco.padding;
+            let [_, br, _, bl] = deco.border_widths;
+            if deco.mode == iss_core::BoxDecorationBreak::Clone {
+                (bl + pl + pr + br, 0.0)
+            } else {
+                (0.0, bl + pl)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+
         let mut raw_lines: Vec<(String, f32, f32, bool)> = Vec::new();
         let paragraphs: Vec<&str> = body_content.split('\n').collect();
         for (p_idx, para_str) in paragraphs.iter().enumerate() {
             let p_indent = if p_idx == 0 {
-                first_indent + extra_line0_indent
+                first_indent + extra_line0_indent + inline_slice_first_indent
             } else {
                 0.0
             };
-            let eff_max_w = if p_idx == 0 && drop_cap_lines > 0 && max_w.is_finite() {
-                (max_w - drop_cap_indent).max(1.0)
+            let base_max_w = if max_w.is_finite() && inline_clone_h_inset > 0.0 {
+                (max_w - inline_clone_h_inset).max(1.0)
             } else {
                 max_w
+            };
+            let eff_max_w = if p_idx == 0 && drop_cap_lines > 0 && base_max_w.is_finite() {
+                (base_max_w - drop_cap_indent).max(1.0)
+            } else {
+                base_max_w
             };
             let mut wrapped = if p_idx == 0
                 && wrap_cfg.allow_wrap
@@ -1158,9 +1192,22 @@ impl<'a> TextConfig<'a> {
             }
         }
 
+        if inline_slice_first_indent > 0.0
+            && let Some(first_line) = raw_lines.first_mut()
+        {
+            first_line.2 = (first_line.2 - inline_slice_first_indent).max(0.0);
+        }
+
+        let total_raw_lines = raw_lines.len();
         let mut max_line_w: f32 = 0.0;
-        for (_, w, ind, _) in &raw_lines {
-            max_line_w = max_line_w.max((*w + *ind).max(0.0));
+        for (l_idx, (_, w, ind, _)) in raw_lines.iter().enumerate() {
+            let deco_extra = if let Some(ref deco) = self.inline_deco {
+                let (pl, pr, bl, br, _) = deco.fragment_edges(l_idx, total_raw_lines);
+                bl + pl + pr + br
+            } else {
+                0.0
+            };
+            max_line_w = max_line_w.max((*w + *ind + deco_extra).max(0.0));
         }
         if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info
             && let Some((_, w, ind, _)) = raw_lines.last() {

@@ -424,6 +424,18 @@ fn build_text_config<'a>(
     let font_features = ParsedFontFeatures::parse(ffs.as_deref(), fvn);
     let tabular_nums = font_features.effective_tabular_nums(fvn);
 
+    let has_inline_deco = !is_bg_clip_text
+        && (style.box_decoration_break().is_some()
+            || (style.display() == Some(iss_core::Display::Inline)
+                && (style.resolved_bg(None).is_some()
+                    || !computed.surface.background_layers.is_empty()
+                    || style.resolved_border_widths().iter().any(|&w| w > 0.0))));
+    let inline_deco = has_inline_deco.then(|| {
+        Box::new(crate::layout_widgets::InlineDecorationStyle::from_style(
+            style,
+        ))
+    });
+
     let mask = style.prop_mask();
     TextConfig {
         content: transformed,
@@ -494,6 +506,7 @@ fn build_text_config<'a>(
         font_features,
         forced_color_adjust: style.forced_color_adjust(),
         sr_only: style.is_sr_only(),
+        inline_deco,
     }
 }
 
@@ -657,15 +670,56 @@ fn draw_text_config<Theme, Renderer>(
                 clip,
             );
         }
+        if let Some(ref deco) = cfg.inline_deco {
+            let total = state.lines.len();
+            let content_h = (state.font_sz_px * 1.21).round();
+            let [pt, _pr, pb, _pl] = deco.padding;
+            let [bt, _br, bb, _bl] = deco.border_widths;
+            let deco_h = content_h + pt + pb + bt + bb;
+            let content_offset_y = ((state.line_h_px - content_h) * 0.5).floor();
+            let deco_offset_y = content_offset_y - pt - bt;
+            let mut fragments = Vec::with_capacity(total);
+            for (idx, line) in state.lines.iter().enumerate() {
+                let (pl, pr, bl, br, rad) = deco.fragment_edges(idx, total);
+                let fw = bl + pl + line.width + pr + br;
+                let avail_w = (bounds.width - line.indent).max(0.0);
+                let box_x = match resolve_horizontal_align_dir(Some(cfg.text_align), state.cached_rtl)
+                {
+                    alignment::Horizontal::Center => ((avail_w - fw) * 0.5).round().max(0.0),
+                    alignment::Horizontal::Right => (avail_w - fw).round().max(0.0),
+                    alignment::Horizontal::Left => 0.0,
+                };
+                let ly = bounds.y.floor() + (idx as f32) * state.line_h_px;
+                let frag_bounds = Rectangle {
+                    x: (bounds.x + line.indent + box_x).round(),
+                    y: (ly + deco_offset_y).round(),
+                    width: fw.round(),
+                    height: deco_h.round(),
+                };
+                fragments.push((frag_bounds, [bt, br, bb, bl], rad));
+            }
+            deco.draw_fragments(renderer, &fragments, &clip);
+        }
         for (idx, line) in state.lines.iter().enumerate() {
             let avail_w = (bounds.width - line.indent).max(0.0);
-            let align_x = match resolve_horizontal_align_dir(Some(cfg.text_align), state.cached_rtl)
-            {
-                alignment::Horizontal::Center => ((avail_w - line.width) * 0.5).max(0.0),
-                alignment::Horizontal::Right => (avail_w - line.width).max(0.0),
-                alignment::Horizontal::Left => 0.0,
+            let (align_x, deco_left) = if let Some(ref deco) = cfg.inline_deco {
+                let (pl, pr, bl, br, _) = deco.fragment_edges(idx, state.lines.len());
+                let fw = bl + pl + line.width + pr + br;
+                let bx = match resolve_horizontal_align_dir(Some(cfg.text_align), state.cached_rtl) {
+                    alignment::Horizontal::Center => ((avail_w - fw) * 0.5).round().max(0.0),
+                    alignment::Horizontal::Right => (avail_w - fw).round().max(0.0),
+                    alignment::Horizontal::Left => 0.0,
+                };
+                (bx, bl + pl)
+            } else {
+                let ax = match resolve_horizontal_align_dir(Some(cfg.text_align), state.cached_rtl) {
+                    alignment::Horizontal::Center => ((avail_w - line.width) * 0.5).max(0.0),
+                    alignment::Horizontal::Right => (avail_w - line.width).max(0.0),
+                    alignment::Horizontal::Left => 0.0,
+                };
+                (ax, 0.0)
             };
-            let lx = bounds.x + line.indent + align_x;
+            let lx = bounds.x + line.indent + align_x + deco_left;
             let ly = bounds.y.floor() + (idx as f32) * state.line_h_px;
             let ty = ly;
             for (span_idx, span) in line.spans.iter().enumerate() {

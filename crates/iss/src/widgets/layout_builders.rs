@@ -13,10 +13,10 @@ use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssDynamicBoxTag, IssIt
 use crate::layout_m5::{is_hidden_element, IssFloatFlow, IssHidden, IssImage};
 use crate::layout_widgets::{IssBoxDecoration, IssColumns};
 use crate::selector_ctx::IssNodeState;
-use crate::{to_iced_color, to_iced_shadow, IntoIss};
+use crate::{to_iced_color, IntoIss};
 use super::text_and_controls::text_tw;
 use super::container::{
-    build_flex_grid_meta, is_out_of_flow_position, resolve_border_color, resolve_box_lengths,
+    build_flex_grid_meta, is_out_of_flow_position, resolve_box_lengths,
     user_padding, wrap_in_styled_container_with_state,
 };
 
@@ -782,16 +782,33 @@ where
     if style.is_hidden() {
         return IssHidden::new().into();
     }
-    let mode = style
-        .box_decoration_break()
-        .unwrap_or(BoxDecorationBreak::Slice);
+    let deco = crate::layout_widgets::InlineDecorationStyle::from_style(&style);
     let font_sz = style.font_size().unwrap_or(16.0);
     let line_h =
         crate::typography::shaper::resolve_line_height_px(style.resolved_line_height(), font_sz);
     let content_h = (font_sz * 1.21).round();
 
     let line_style = style
-        .without_props_where(|p| matches!(p, iss_core::schema::PropId::Width | iss_core::schema::PropId::Height))
+        .without_props_where(|p| {
+            matches!(
+                p,
+                iss_core::schema::PropId::Width
+                    | iss_core::schema::PropId::Height
+                    | iss_core::schema::PropId::BoxDecorationBreak
+                    | iss_core::schema::PropId::Display
+                    | iss_core::schema::PropId::BackgroundColor
+                    | iss_core::schema::PropId::BackgroundImage
+                    | iss_core::schema::PropId::BorderTopWidth
+                    | iss_core::schema::PropId::BorderRightWidth
+                    | iss_core::schema::PropId::BorderBottomWidth
+                    | iss_core::schema::PropId::BorderLeftWidth
+                    | iss_core::schema::PropId::PaddingTop
+                    | iss_core::schema::PropId::PaddingRight
+                    | iss_core::schema::PropId::PaddingBottom
+                    | iss_core::schema::PropId::PaddingLeft
+                    | iss_core::schema::PropId::BoxShadow
+            )
+        })
         .with_base_value(iss_core::schema::PropValue::WhiteSpace(WhiteSpace::Nowrap))
         .with_base_value(iss_core::schema::PropValue::LineHeight(
             iss_core::values::LineHeightExpr::Length(iss_core::values::LengthExpr::Px(line_h)),
@@ -802,14 +819,6 @@ where
         .map(|segment| text_tw(segment, &line_style).into())
         .collect();
 
-    let bg = style.resolved_bg(None).map(to_iced_color);
-    let border_widths = style.resolved_border_widths();
-    let border_color = resolve_border_color(&style);
-    let border_radius = style.authored_border_radius();
-    let shadow = style
-        .shadow()
-        .map(|sh| to_iced_shadow(sh, style.opacity()))
-        .unwrap_or_default();
     let text_align = style.text_align().unwrap_or(TextAlign::Left);
     let width = match style.effective_width() {
         Some(IssLength::Px(px)) => Length::Fixed(px),
@@ -831,15 +840,9 @@ where
         | None => Length::Shrink,
     };
 
-    let elem: Element<'a, Message, Theme, Renderer> = IssBoxDecoration::new(
+    let elem: Element<'a, Message, Theme, Renderer> = IssBoxDecoration::from_decoration(
         lines,
-        mode,
-        style.resolved_padding(),
-        border_widths,
-        border_color,
-        border_radius,
-        bg,
-        shadow,
+        deco,
         line_h,
         content_h,
         text_align,

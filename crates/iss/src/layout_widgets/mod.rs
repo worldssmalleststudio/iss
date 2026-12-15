@@ -8,5 +8,6 @@ mod box_decoration;
 mod columns;
 
 pub use aspect_ratio::IssAspectRatio;
+pub(crate) use box_decoration::{InlineDecorationStyle, IssBoxDecorationTag};
 pub use box_decoration::IssBoxDecoration;
 pub use columns::IssColumns;

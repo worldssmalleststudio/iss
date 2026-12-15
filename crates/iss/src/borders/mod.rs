@@ -105,7 +105,9 @@ pub(crate) fn draw_borders<Renderer>(
     let clamped = eff_radius.clamp_for_size(snapped.width, snapped.height);
     match style {
         BorderStyle::Solid => {
-            if !clamped.fits_native_quad(snapped.width, snapped.height) {
+            if !clamped.fits_native_quad(snapped.width, snapped.height)
+                || (!clamped.is_zero() && uniform_width(widths).is_none())
+            {
                 draw_elliptical_solid_or_double_borders(
                     renderer, snapped, widths, colors, clamped, false,
                 );
