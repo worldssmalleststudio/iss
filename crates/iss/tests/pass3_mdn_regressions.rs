@@ -1089,6 +1089,238 @@ where
     }
 }
 
+fn check_arch_pass_b_flex_grid_and_dynamic_widths<R>(renderer: &R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    fn collect_boxes(n: &iced::advanced::layout::Node, out: &mut Vec<iced::Rectangle>) {
+        out.push(n.bounds());
+        for ch in n.children() {
+            collect_boxes(ch, out);
+        }
+    }
+
+    // 1. Pillar 1: grid_tw with flex-1 inside an auto-height flex-col must NOT collapse to 0 or NaN.
+    let mut grid_in_col: Element<'_, (), Theme, R> = col_tw(
+        vec![grid_tw(
+            vec![
+                box_tw(Space::new(), tw!("h-[24px] bg-sky-500")),
+                box_tw(Space::new(), tw!("h-[24px] bg-amber-500")),
+            ],
+            tw!("flex-1 grid-cols-2 gap-2"),
+        )],
+        tw!("w-[220px]"),
+    );
+    let tree_node = layout_root(&mut grid_in_col, renderer, 220.0, f32::INFINITY);
+    let mut rects = Vec::new();
+    collect_boxes(&tree_node, &mut rects);
+    assert!(
+        rects.iter().all(|r| r.width.is_finite() && r.height.is_finite()),
+        "{label}: non-finite rect in flex-1 grid inside unbounded flex-col: {rects:?}"
+    );
+    assert!(
+        tree_node.bounds().height >= 23.0,
+        "{label}: flex-1 grid inside unbounded flex-col collapsed (h={})",
+        tree_node.bounds().height
+    );
+
+    // 2. Pillar 1 + Pillar 2: flex-col items-stretch must NOT erase explicit dynamic widths
+    //    (clamp, round, abs, 50cqw, 24cqh) inside a [container-type:size] container.
+    let vp = IssViewport::with_size(600.0, 360.0);
+    let mut math_el: Element<'_, (), Theme, R> = col_tw(
+        vec![
+            // 20vw of 600 = 120, clamp(48, 120, 96) = 96px
+            box_tw(Space::new(), tw!("w-[clamp(48px,20vw,96px)] h-[12px] bg-sky-500")),
+            // round(up, 73px, 16px) = 80px
+            box_tw(Space::new(), tw!("w-[round(up,73px,16px)] h-[12px] bg-emerald-500")),
+            // abs(-64px) = 64px
+            box_tw(Space::new(), tw!("w-[abs(-64px)] h-[12px] bg-amber-500")),
+            // 2D container: 200x100 -> 50cqw = 100px, 24cqh = 24px
+            col_tw(
+                vec![box_tw(
+                    Space::new(),
+                    tw!("w-[50cqw] h-[24cqh] bg-rose-500"),
+                )],
+                tw!("[container-type:size] w-[200px] h-[100px]"),
+            ),
+        ],
+        tw!("w-[260px] gap-1"),
+    );
+    let math_node = with_media_prefs(&vp, || layout_root(&mut math_el, renderer, 600.0, 360.0));
+    let mut math_rects = Vec::new();
+    collect_boxes(&math_node, &mut math_rects);
+    let has_box = |ew: f32, eh: f32| {
+        math_rects
+            .iter()
+            .any(|r| (r.width - ew).abs() <= 1.5 && (r.height - eh).abs() <= 1.5)
+    };
+    assert!(
+        has_box(96.0, 12.0),
+        "{label}: w-[clamp(48px,20vw,96px)] missing 96x12 box in flex-col; rects={math_rects:?}"
+    );
+    assert!(
+        has_box(80.0, 12.0),
+        "{label}: w-[round(up,73px,16px)] missing 80x12 box in flex-col; rects={math_rects:?}"
+    );
+    assert!(
+        has_box(64.0, 12.0),
+        "{label}: w-[abs(-64px)] missing 64x12 box in flex-col; rects={math_rects:?}"
+    );
+    assert!(
+        has_box(100.0, 24.0),
+        "{label}: 50cqw x 24cqh inside 200x100 [container-type:size] missing 100x24 box; rects={math_rects:?}"
+    );
+}
+
+fn check_arch_pass_b_controls_and_mix_blend_transform<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    use iced::widget::{checkbox, radio, slider};
+
+    // 1. Pillar 3: Ancestor accent-red-600 inherited by unset child AND accent-inherit child.
+    let inherit_el: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            checkbox(true).on_toggle(|_| ()).tw(tw!("w-[24px] h-[24px]")),
+            checkbox(true)
+                .on_toggle(|_| ())
+                .tw(tw!("accent-inherit w-[24px] h-[24px]")),
+        ],
+        tw!("accent-red-600 gap-2 p-2 bg-zinc-950"),
+    );
+    let inh_rgba = render_rgba_headless(renderer, inherit_el, 80, 44, iced::Color::BLACK);
+    let count_red_in = |x0: usize, x1: usize| -> usize {
+        let mut c = 0usize;
+        for y in 4..40 {
+            for x in x0..x1 {
+                let i = (y * 80 + x) * 4;
+                // Account for linear/sRGB readback across tiny-skia and wgpu;
+                // default sky-500 has B >> R, whereas inherited red-600 has R >> G, B.
+                if inh_rgba[i] > 100 && inh_rgba[i + 1] < 40 && inh_rgba[i + 2] < 40 {
+                    c += 1;
+                }
+            }
+        }
+        c
+    };
+    let c1 = count_red_in(4, 36);
+    let c2 = count_red_in(36, 72);
+    assert!(
+        c1 > 30,
+        "{label}: unset checkbox did not inherit ancestor accent-red-600 (c1={c1}, c2={c2})"
+    );
+    assert!(
+        c2 > 30,
+        "{label}: accent-inherit checkbox did not inherit ancestor accent-red-600 (c1={c1}, c2={c2})"
+    );
+
+    // 2. Pillar 3: WCAG contrast dark checkmark on light accent-amber-200.
+    let wcag_el: Element<'_, (), Theme, R> = box_tw(
+        checkbox(true)
+            .on_toggle(|_| ())
+            .tw(tw!("accent-amber-200 w-[24px] h-[24px]")),
+        tw!("w-[40px] h-[40px] p-2 bg-white"),
+    );
+    let wcag_rgba = render_rgba_headless(renderer, wcag_el, 40, 40, iced::Color::WHITE);
+    let dark_check_px = (10..30)
+        .flat_map(|y| (10..30).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let i = (y * 40 + x) * 4;
+            wcag_rgba[i] < 100 && wcag_rgba[i + 1] < 100 && wcag_rgba[i + 2] < 100
+        })
+        .count();
+    assert!(
+        dark_check_px >= 6,
+        "{label}: accent-amber-200 checkbox must draw dark WCAG checkmark, got only {dark_check_px} dark pixels"
+    );
+
+    // 3. Pillar 3: appearance-none on checkbox, radio, and slider must paint clean custom bg
+    //    with zero leaked white/dark UA checkmark or inner dot.
+    let app_none_el: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            checkbox(true)
+                .on_toggle(|_| ())
+                .tw(tw!("[appearance:none] w-[20px] h-[20px] bg-amber-500 border border-amber-300")),
+            radio("", 1u8, Some(1u8), |_| ())
+                .tw(tw!("appearance-none w-[20px] h-[20px] rounded-sm bg-emerald-500 border border-emerald-300")),
+            slider(0.0..=100.0, 50.0, |_| ())
+                .tw(tw!("appearance-none w-[36px] h-[14px] bg-sky-500 rounded-sm")),
+        ],
+        tw!("gap-2 p-2 bg-zinc-950 items-center"),
+    );
+    let an_rgba = render_rgba_headless(renderer, app_none_el, 120, 40, iced::Color::BLACK);
+    // Center of appearance-none checkbox (x=18, y=18) must be pure amber-500 (no white/black checkmark;
+    // headless draw without RedrawRequested uses Iced's Disabled 0.5x alpha: [132,82,6] skia / [186,112,5] wgpu).
+    let cb_idx = (18 * 120 + 18) * 4;
+    assert!(
+        an_rgba[cb_idx] > 110 && an_rgba[cb_idx + 1] > 60 && an_rgba[cb_idx + 2] < 30,
+        "{label}: [appearance:none] checkbox leaked checkmark at center: rgb={:?}",
+        &an_rgba[cb_idx..cb_idx + 3]
+    );
+    // Center of appearance-none radio (x=46, y=18) must be emerald-500 (no leaked white dot).
+    let rad_idx = (18 * 120 + 46) * 4;
+    assert!(
+        an_rgba[rad_idx] < 60 && an_rgba[rad_idx + 1] > 100 && an_rgba[rad_idx + 2] > 40,
+        "{label}: appearance-none radio leaked UA dot at center: rgb={:?}",
+        &an_rgba[rad_idx..rad_idx + 3]
+    );
+
+    // 4. Bonus Scene 005 regression: mix-blend-multiply + rotate-12 inside styled parent
+    //    must render with 0 panics on both wgpu and tiny-skia (OffscreenCaptureDepthGuard).
+    let blend_rot_el: Element<'_, (), Theme, R> = stack_tw(
+        vec![
+            box_tw(Space::new(), tw!("w-[80px] h-[80px] bg-amber-400")),
+            box_tw(
+                Space::new(),
+                tw!("absolute top-2 left-2 w-[48px] h-[48px] bg-sky-500 mix-blend-multiply rotate-12"),
+            ),
+        ],
+        tw!("relative w-[80px] h-[80px] bg-white overflow-hidden"),
+    );
+    let br_rgba = render_rgba_headless(renderer, blend_rot_el, 80, 80, iced::Color::WHITE);
+    let mid_idx = (32 * 80 + 32) * 4;
+    // Multiply of amber-400 (251, 191, 36) and sky-500 (14, 165, 233) is dark green/teal, not white.
+    assert!(
+        br_rgba[mid_idx] < 120 && br_rgba[mid_idx + 1] > 80 && br_rgba[mid_idx + 2] < 120,
+        "{label}: mix-blend-multiply + rotate-12 center did not blend cleanly: rgb={:?}",
+        &br_rgba[mid_idx..mid_idx + 3]
+    );
+
+    // 5. Dual-backend text visibility inside 2D container-type:size + cqw bars (039 Panel 5).
+    let cq_text_el: Element<'_, (), Theme, R> = col_tw(
+        vec![
+            box_tw(
+                text_tw("50cqw", tw!("text-[8px] leading-3 font-mono font-bold text-zinc-950")),
+                tw!("w-[50cqw] h-6 rounded bg-sky-500 px-1.5 items-center"),
+            ),
+            box_tw(
+                text_tw("75cqw", tw!("text-[8px] leading-3 font-mono font-bold text-zinc-950")),
+                tw!("w-[75cqw] h-6 rounded bg-amber-400 px-1.5 items-center"),
+            ),
+        ],
+        tw!("[container-type:size] w-[140px] h-[102px] rounded-xl bg-zinc-900 border border-zinc-700 p-2 justify-between"),
+    );
+    let cq_rgba = render_rgba_headless(renderer, cq_text_el, 160, 120, iced::Color::WHITE);
+    let dark_in_50 = (12..30)
+        .flat_map(|y| (10..66).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let i = (y * 160 + x) * 4;
+            cq_rgba[i] < 40 && cq_rgba[i + 1] < 100 && cq_rgba[i + 2] < 140
+        })
+        .count();
+    assert!(
+        dark_in_50 >= 10,
+        "{label}: 50cqw text missing inside [container-type:size] box (dark_px={dark_in_50})"
+    );
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_pass3 {
     use super::*;
@@ -1167,6 +1399,13 @@ mod skia_pass3 {
         check_arch_pass_a_3d_and_4side_borders(&mut r, "tiny-skia");
         check_arch_pass_a_per_layer_mask_stops_and_space_tiling(&mut r, "tiny-skia");
     }
+
+    #[test]
+    fn arch_pass_b_flex_math_controls_and_mix_blend_tiny_skia() {
+        let mut r = make_renderer();
+        check_arch_pass_b_flex_grid_and_dynamic_widths(&r, "tiny-skia");
+        check_arch_pass_b_controls_and_mix_blend_transform(&mut r, "tiny-skia");
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -1211,5 +1450,7 @@ mod wgpu_pass3 {
         check_arch_pass_a_isolation_flex_host_and_wgpu_border(&mut renderer, "wgpu");
         check_arch_pass_a_3d_and_4side_borders(&mut renderer, "wgpu");
         check_arch_pass_a_per_layer_mask_stops_and_space_tiling(&mut renderer, "wgpu");
+        check_arch_pass_b_flex_grid_and_dynamic_widths(&renderer, "wgpu");
+        check_arch_pass_b_controls_and_mix_blend_transform(&mut renderer, "wgpu");
     }
 }

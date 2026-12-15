@@ -6,11 +6,13 @@
 //! `iss_core::parse_classes` token-by-token to record exact parse rejections, and renders the
 //! valid ISS subset on BOTH `iced_wgpu` and `iced_tiny_skia` for honest visual diff reporting.
 
-use iced::widget::{image as iced_image, Space};
+use std::sync::Arc;
+
+use iced::widget::{checkbox, image as iced_image, radio, slider, text_input, Space};
 use iced::{Element, Font, Theme};
 use iss::{
-    box_tw, col_tw, columns_tw, grid_tw, image_tw, inline_box_tw, row_tw, stack_tw, text_tw,
-    IssViewport,
+    box_tw, col_tw, columns_tw, flex_tw, grid_tw, image_tw, inline_box_tw, row_tw, stack_tw,
+    text_tw, theme_provider, IssColor, IssNodeState, IssTheme, IssViewport, TwExt,
 };
 
 use crate::fixtures::{
@@ -41,6 +43,10 @@ pub enum FuzzNode {
         classes: &'static str,
         children: Vec<FuzzNode>,
     },
+    Flex {
+        classes: &'static str,
+        children: Vec<FuzzNode>,
+    },
     Grid {
         classes: &'static str,
         children: Vec<FuzzNode>,
@@ -67,6 +73,31 @@ pub enum FuzzNode {
     StudioImage {
         classes: &'static str,
     },
+    NativeCheckbox {
+        label: &'static str,
+        checked: bool,
+        classes: &'static str,
+    },
+    NativeRadio {
+        label: &'static str,
+        selected: bool,
+        classes: &'static str,
+    },
+    NativeSlider {
+        value: u32,
+        min: u32,
+        max: u32,
+        classes: &'static str,
+    },
+    NativeTextInput {
+        placeholder: &'static str,
+        value: &'static str,
+        classes: &'static str,
+    },
+    ThemeTokens {
+        theme: Arc<IssTheme>,
+        child: Box<FuzzNode>,
+    },
 }
 
 impl FuzzNode {
@@ -90,6 +121,10 @@ impl FuzzNode {
 
     pub fn col(classes: &'static str, children: Vec<FuzzNode>) -> Self {
         Self::Col { classes, children }
+    }
+
+    pub fn flex(classes: &'static str, children: Vec<FuzzNode>) -> Self {
+        Self::Flex { classes, children }
     }
 
     pub fn grid(classes: &'static str, children: Vec<FuzzNode>) -> Self {
@@ -120,6 +155,50 @@ impl FuzzNode {
         Self::StudioImage { classes }
     }
 
+    pub fn native_checkbox(label: &'static str, checked: bool, classes: &'static str) -> Self {
+        Self::NativeCheckbox {
+            label,
+            checked,
+            classes,
+        }
+    }
+
+    pub fn native_radio(label: &'static str, selected: bool, classes: &'static str) -> Self {
+        Self::NativeRadio {
+            label,
+            selected,
+            classes,
+        }
+    }
+
+    pub fn native_slider(value: u32, min: u32, max: u32, classes: &'static str) -> Self {
+        Self::NativeSlider {
+            value,
+            min,
+            max,
+            classes,
+        }
+    }
+
+    pub fn native_text_input(
+        placeholder: &'static str,
+        value: &'static str,
+        classes: &'static str,
+    ) -> Self {
+        Self::NativeTextInput {
+            placeholder,
+            value,
+            classes,
+        }
+    }
+
+    pub fn theme_tokens(theme: Arc<IssTheme>, child: FuzzNode) -> Self {
+        Self::ThemeTokens {
+            theme,
+            child: Box::new(child),
+        }
+    }
+
     /// Lowers untouched Tailwind CSS v4 class strings into a [`ParityNode`] for Chromium HTML.
     pub fn to_parity_node(&self) -> ParityNode {
         match self {
@@ -132,6 +211,10 @@ impl FuzzNode {
                 children.iter().map(Self::to_parity_node).collect(),
             ),
             Self::Col { classes, children } => ParityNode::col(
+                classes,
+                children.iter().map(Self::to_parity_node).collect(),
+            ),
+            Self::Flex { classes, children } => ParityNode::flex(
                 classes,
                 children.iter().map(Self::to_parity_node).collect(),
             ),
@@ -151,6 +234,31 @@ impl FuzzNode {
             Self::Text { content, classes } => ParityNode::text(content, classes),
             Self::TestImage { classes } => ParityNode::test_image(classes),
             Self::StudioImage { classes } => ParityNode::fuzz_studio_image(classes),
+            Self::NativeCheckbox {
+                label,
+                checked,
+                classes,
+            } => ParityNode::native_checkbox(label, *checked, classes),
+            Self::NativeRadio {
+                label,
+                selected,
+                classes,
+            } => ParityNode::native_radio(label, *selected, classes),
+            Self::NativeSlider {
+                value,
+                min,
+                max,
+                classes,
+            } => ParityNode::native_slider(*value, *min, *max, classes),
+            Self::NativeTextInput {
+                placeholder,
+                value,
+                classes,
+            } => ParityNode::native_text_input(placeholder, value, classes),
+            Self::ThemeTokens { theme, child } => ParityNode::ThemeTokens {
+                theme: Arc::clone(theme),
+                child: Box::new(child.to_parity_node()),
+            },
         }
     }
 
@@ -185,6 +293,7 @@ impl FuzzNode {
             }
             Self::Row { classes, children }
             | Self::Col { classes, children }
+            | Self::Flex { classes, children }
             | Self::Grid { classes, children }
             | Self::Stack { classes, children }
             | Self::Columns { classes, children } => {
@@ -193,10 +302,17 @@ impl FuzzNode {
                     c.collect_parse_errors(out);
                 }
             }
+            Self::ThemeTokens { child, .. } => {
+                child.collect_parse_errors(out);
+            }
             Self::InlineBox { classes, .. }
             | Self::Text { classes, .. }
             | Self::TestImage { classes }
-            | Self::StudioImage { classes } => {
+            | Self::StudioImage { classes }
+            | Self::NativeCheckbox { classes, .. }
+            | Self::NativeRadio { classes, .. }
+            | Self::NativeSlider { classes, .. }
+            | Self::NativeTextInput { classes, .. } => {
                 check(classes, out);
             }
         }
@@ -205,14 +321,16 @@ impl FuzzNode {
     /// Builds a `tiny-skia` Iced widget tree, gracefully skipping only tokens that failed
     /// `iss_core::parse_classes` so visual diffs stay honest even on unsupported CSS features.
     pub fn to_iced_skia(&self, width: f32, is_dark: bool) -> ParityElement {
-        self.to_iced_lenient::<iced_tiny_skia::Renderer>(&IssViewport::with_theme(width, is_dark))
+        self.to_iced_lenient::<iced_tiny_skia::Renderer>(
+            &IssViewport::with_size(width, FUZZ_HEIGHT as f32).with_theme_flag(is_dark),
+        )
     }
 
     /// Builds a headless `wgpu` Iced widget tree with the same lenient token filtering.
     pub fn to_iced_wgpu(&self, width: f32, is_dark: bool) -> ParityWgpuElement {
-        self.to_iced_lenient::<iss::__testing::WgpuRenderer>(&IssViewport::with_theme(
-            width, is_dark,
-        ))
+        self.to_iced_lenient::<iss::__testing::WgpuRenderer>(
+            &IssViewport::with_size(width, FUZZ_HEIGHT as f32).with_theme_flag(is_dark),
+        )
     }
 
     fn to_iced_lenient<R>(&self, vp: &IssViewport) -> Element<'static, (), Theme, R>
@@ -230,7 +348,7 @@ impl FuzzNode {
             let joined = valid.join(" ");
             let parsed = iss_core::parse_classes(&joined)
                 .expect("filtered valid tokens must parse cleanly");
-            parsed.resolve(vp.width, vp.is_dark)
+            parsed.resolve_viewport(&vp.to_resolve_ctx())
         };
 
         match self {
@@ -253,6 +371,12 @@ impl FuzzNode {
                 let elems: Vec<Element<'static, (), Theme, R>> =
                     children.iter().map(|c| c.to_iced_lenient::<R>(vp)).collect();
                 col_tw(elems, style)
+            }
+            Self::Flex { classes, children } => {
+                let style = resolve_lenient(classes);
+                let elems: Vec<Element<'static, (), Theme, R>> =
+                    children.iter().map(|c| c.to_iced_lenient::<R>(vp)).collect();
+                flex_tw(elems, style)
             }
             Self::Grid { classes, children } => {
                 let style = resolve_lenient(classes);
@@ -287,6 +411,52 @@ impl FuzzNode {
             Self::StudioImage { classes } => {
                 let style = resolve_lenient(classes);
                 image_tw(studio_pattern_handle(), style)
+            }
+            Self::NativeCheckbox {
+                label,
+                checked,
+                classes,
+            } => {
+                let style = resolve_lenient(classes);
+                checkbox(*checked).label(*label).on_toggle(|_| ()).tw(style)
+            }
+            Self::NativeRadio {
+                label,
+                selected,
+                classes,
+            } => {
+                let style = resolve_lenient(classes);
+                radio(*label, true, selected.then_some(true), |_| ()).tw(style)
+            }
+            Self::NativeSlider {
+                value,
+                min,
+                max,
+                classes,
+            } => {
+                let style = resolve_lenient(classes);
+                slider(*min..=*max, *value, |_| ()).tw(style)
+            }
+            Self::NativeTextInput {
+                placeholder,
+                value,
+                classes,
+            } => {
+                let style = resolve_lenient(classes);
+                if value.is_empty()
+                    && style
+                        .as_style_ref()
+                        .has_pseudo_element(iss::PseudoElement::Placeholder)
+                {
+                    text_input(placeholder, value)
+                        .on_input(|_| ())
+                        .tw_state(style, IssNodeState::new().placeholder_shown())
+                } else {
+                    text_input(placeholder, value).on_input(|_| ()).tw(style)
+                }
+            }
+            Self::ThemeTokens { theme, child } => {
+                theme_provider(Arc::clone(theme), child.to_iced_lenient::<R>(vp))
             }
         }
     }
@@ -376,6 +546,7 @@ pub fn all_scenes() -> Vec<FuzzScene> {
     out.extend(wave_10_scenes());
     out.extend(wave_11_scenes());
     out.extend(wave_12_scenes());
+    out.extend(wave_13_scenes());
     out
 }
 
@@ -485,6 +656,15 @@ pub fn wave_12_scenes() -> Vec<FuzzScene> {
         scene_035_background_size(),
         scene_036_isolation(),
         scene_037_mask_composite(),
+    ]
+}
+
+/// Wave 13 (Arch Pass B port) scenes: `accent-color`, `container-type`, and `calc()` / `clamp()`.
+pub fn wave_13_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_038_accent_color(),
+        scene_039_container_type(),
+        scene_040_calc_clamp(),
     ]
 }
 
@@ -7320,6 +7500,773 @@ fn scene_037_mask_composite() -> FuzzScene {
         width: FUZZ_WIDTH,
         height: FUZZ_HEIGHT,
         is_dark: true,
+        root,
+    }
+}
+
+
+// ============================================================================
+// Wave 13: accent-color, container-type, calc() / clamp()
+// ============================================================================
+
+/// Wave 13 / Scene 038: MDN `accent-color` (`accent-*`, light checkmark contrast, parent
+/// inheritance, `accent-current`, `appearance-none`, radios/sliders, `var(--brand)`, `scheme-dark`,
+/// `caret-*`, and arbitrary `[accent-color:...]` / `[appearance:none]`).
+fn scene_038_accent_color() -> FuzzScene {
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-100 p-3",
+        FuzzNode::col(
+            "w-full h-full gap-2",
+            vec![
+                // Studio Mixing Console Header
+                FuzzNode::row(
+                    "w-full h-[38px] rounded-xl bg-zinc-950 px-3.5 items-center justify-between border border-zinc-800 shadow-sm",
+                    vec![
+                        FuzzNode::row(
+                            "items-center gap-2",
+                            vec![
+                                FuzzNode::box_with(
+                                    "rounded-md bg-red-600 px-2 py-0.5",
+                                    FuzzNode::text("W13 / 038", "text-[9px] leading-3 font-mono font-bold text-white"),
+                                ),
+                                FuzzNode::text(
+                                    "STUDIO MIXING CONSOLE",
+                                    "text-[11px] leading-4 font-bold tracking-wider text-stone-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::text(
+                            "accent-color / caret / appearance",
+                            "text-[9px] leading-3 font-mono text-amber-300",
+                        ),
+                    ],
+                ),
+                // Row 1: Swatches & Contrast, Inheritance & Current, Appearance-None
+                FuzzNode::row(
+                    "w-full h-[141px] gap-2",
+                    vec![
+                        // Card 1: Accent Swatches + Light Contrast Checkmark (WCAG dark ink vs white)
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "SWATCH + CONTRAST",
+                                    "text-[9px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::native_checkbox(
+                                            "Red 600",
+                                            true,
+                                            "accent-red-600 text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Sky Hex",
+                                            true,
+                                            "accent-[#0284c7] text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Amber 500",
+                                            true,
+                                            "accent-amber-500 text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Light 200",
+                                            true,
+                                            "accent-amber-200 text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 2: Parent accent-color Inheritance + accent-inherit + accent-current
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "INHERIT + CURRENT",
+                                    "text-[9px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "accent-red-600 w-full h-[104px] rounded-xl bg-amber-50 border border-amber-200 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "PARENT: accent-red-600",
+                                            "text-[8px] leading-3 font-mono font-bold text-red-700",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Inherited",
+                                            true,
+                                            "text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Explicit Inherit",
+                                            true,
+                                            "accent-inherit text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Current Sky",
+                                            true,
+                                            "accent-current text-sky-700 text-[10px] leading-4 font-semibold",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 3: appearance-none + checked:bg-* + [appearance:none]
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "APPEARANCE-NONE",
+                                    "text-[9px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::native_checkbox(
+                                            "Pill Checked",
+                                            true,
+                                            "appearance-none rounded-full bg-amber-500 border-2 border-zinc-950 text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Checked Variant",
+                                            true,
+                                            "appearance-none rounded-md border-2 border-stone-400 checked:bg-red-600 checked:border-red-900 text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Unchecked Raw",
+                                            false,
+                                            "appearance-none rounded-md border-2 border-sky-600 bg-sky-100 text-[10px] leading-4 font-semibold text-zinc-900",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "[appearance:none]",
+                                            true,
+                                            "[appearance:none] rounded-full bg-sky-600 border-2 border-zinc-950 text-[9px] leading-4 font-mono text-zinc-900",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Radio + Slider Controls, Var + Scheme-Dark, Caret + Inputs + Arbitrary
+                FuzzNode::row(
+                    "w-full h-[141px] gap-2",
+                    vec![
+                        // Card 4: Radio & Range Slider with accent-color & appearance-none
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "RADIO + SLIDER",
+                                    "text-[9px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::row(
+                                            "w-full items-center justify-between",
+                                            vec![
+                                                FuzzNode::native_radio(
+                                                    "Mono",
+                                                    true,
+                                                    "accent-red-600 text-[10px] leading-4 font-semibold text-zinc-900",
+                                                ),
+                                                FuzzNode::native_radio(
+                                                    "Raw",
+                                                    true,
+                                                    "appearance-none rounded-sm bg-amber-500 border-2 border-zinc-950 text-[10px] leading-4 font-semibold text-zinc-900",
+                                                ),
+                                            ],
+                                        ),
+                                        FuzzNode::native_slider(
+                                            72,
+                                            0,
+                                            100,
+                                            "w-full accent-amber-500",
+                                        ),
+                                        FuzzNode::native_slider(
+                                            38,
+                                            0,
+                                            100,
+                                            "w-full accent-red-600",
+                                        ),
+                                        FuzzNode::native_slider(
+                                            60,
+                                            0,
+                                            100,
+                                            "w-full [accent-color:#0284c7]",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 5: Scoped --brand Var Accent + Dark Scheme Controls
+                        FuzzNode::col(
+                            "[--brand:#dc2626] w-[160px] h-full rounded-2xl bg-zinc-950 border border-zinc-800 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "VAR + SCHEME-DARK",
+                                    "text-[9px] leading-3 font-bold tracking-wider text-amber-300",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-zinc-900 border border-zinc-800 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::native_checkbox(
+                                            "accent-(--brand)",
+                                            true,
+                                            "accent-(--brand) text-[10px] leading-4 font-mono text-stone-100",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "[accent:var]",
+                                            true,
+                                            "[accent-color:var(--brand)] text-[10px] leading-4 font-mono text-stone-100",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Dark Amber",
+                                            true,
+                                            "scheme-dark accent-amber-400 text-[10px] leading-4 font-semibold text-stone-100",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "Dark Unchecked",
+                                            false,
+                                            "scheme-dark text-[10px] leading-4 font-semibold text-stone-300",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 6: Caret Color, Inputs & Arbitrary [accent-color]
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "CARET + INPUTS",
+                                    "text-[9px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::native_text_input(
+                                            "Gain dB",
+                                            "CH-01 +4dB",
+                                            "w-full px-2 py-1 rounded-md bg-white border border-stone-300 text-[10px] leading-4 font-mono text-zinc-900 caret-red-600",
+                                        ),
+                                        FuzzNode::native_text_input(
+                                            "Route",
+                                            "BUS-A",
+                                            "px-2 py-1 rounded-md bg-zinc-900 border border-sky-500 text-[10px] leading-4 font-mono text-amber-200 [caret-color:#38bdf8] field-sizing-content",
+                                        ),
+                                        FuzzNode::native_checkbox(
+                                            "[accent:#d97706]",
+                                            true,
+                                            "[accent-color:#d97706] text-[9px] leading-4 font-mono text-zinc-900",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "038-accent-color-control-deck",
+        wave: 13,
+        mdn_property: "accent-color",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/accent-color",
+        title: "Studio Mixing Console & Control Deck (Accent Swatches, Light Contrast, Inheritance, Appearance-None, Radio/Slider & Caret)",
+        tested_classes: "accent-red-600 accent-[#0284c7] accent-amber-500 accent-amber-200 accent-inherit accent-current accent-(--brand) [accent-color:var(--brand)] [accent-color:#d97706] [accent-color:#0284c7] appearance-none [appearance:none] checked:bg-red-600 scheme-dark caret-red-600 [caret-color:#38bdf8] field-sizing-content",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: false,
+        root,
+    }
+}
+
+/// Wave 13 / Scene 039: MDN `container-type` (`@container`, `@container/shell`, `@container-normal`,
+/// `@3xs`/`@2xs`/`@min-[...]`/`@max-[...]`, shorthand `@[130px]/shell:`, padding/border content-box
+/// inset, `cqw`/`cqh`/`cqi` container-relative units, and arbitrary `[container-type:inline-size]`).
+fn scene_039_container_type() -> FuzzScene {
+    let adaptive_module = |badge: &'static str| {
+        FuzzNode::flex(
+            "w-full flex-col @min-[150px]:flex-row gap-1.5 p-2 rounded-xl bg-amber-50 @min-[150px]:bg-sky-50 @2xs:bg-zinc-900 border-2 border-amber-500 @3xs:border-sky-600 @2xs:border-red-500",
+            vec![
+                FuzzNode::box_with(
+                    "w-full @min-[150px]:w-[68px] h-7 rounded-lg bg-amber-500 @max-[150px]:bg-red-600 @2xs:bg-sky-500 items-center justify-center shrink-0",
+                    FuzzNode::text(
+                        badge,
+                        "text-[9px] leading-3 font-bold text-white",
+                    ),
+                ),
+                FuzzNode::grid(
+                    "flex-1 grid-cols-1 @min-[150px]:grid-cols-2 @min-[260px]:grid-cols-3 gap-1",
+                    vec![
+                        FuzzNode::box_with(
+                            "h-7 rounded-md bg-zinc-900 @2xs:bg-amber-400 items-center justify-center",
+                            FuzzNode::text("M1", "text-[9px] leading-3 font-mono font-bold text-white @2xs:text-zinc-950"),
+                        ),
+                        FuzzNode::box_with(
+                            "h-7 rounded-md bg-stone-700 @min-[150px]:bg-sky-700 items-center justify-center",
+                            FuzzNode::text("M2", "text-[9px] leading-3 font-mono font-bold text-white"),
+                        ),
+                        FuzzNode::box_with(
+                            "h-7 rounded-md bg-red-600 @max-[150px]:hidden items-center justify-center",
+                            FuzzNode::text("M3", "text-[9px] leading-3 font-mono font-bold text-white"),
+                        ),
+                    ],
+                ),
+            ],
+        )
+    };
+
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-100 p-3",
+        FuzzNode::col(
+            "w-full h-full gap-2",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[38px] rounded-xl bg-zinc-950 px-3.5 items-center justify-between border border-zinc-800 shadow-sm",
+                    vec![
+                        FuzzNode::row(
+                            "items-center gap-2",
+                            vec![
+                                FuzzNode::box_with(
+                                    "rounded-md bg-sky-600 px-2 py-0.5",
+                                    FuzzNode::text("W13 / 039", "text-[9px] leading-3 font-mono font-bold text-white"),
+                                ),
+                                FuzzNode::text(
+                                    "ADAPTIVE CONTAINER MATRIX",
+                                    "text-[11px] leading-4 font-bold tracking-wider text-stone-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::text(
+                            "container-type / @container / cqw",
+                            "text-[9px] leading-3 font-mono text-amber-300",
+                        ),
+                    ],
+                ),
+                // Row 1: Narrow 156px @container vs Wide 332px @container (same adaptive component!)
+                FuzzNode::row(
+                    "w-full h-[141px] gap-2",
+                    vec![
+                        // Panel 1: Narrow 156px @container (content width 134px < 150px)
+                        FuzzNode::col(
+                            "@container w-[156px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 gap-1.5 shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "NARROW @CONTAINER 156",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                adaptive_module("STACK"),
+                            ],
+                        ),
+                        // Panel 2: Wide 332px @container (content width 310px >= @2xs 288px)
+                        FuzzNode::col(
+                            "@container w-[332px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::row(
+                                    "w-full items-center justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "WIDE @CONTAINER 332 (CONTENT 310 >= @2XS 288)",
+                                            "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "rounded bg-zinc-200 @3xs:bg-sky-600 @2xs:bg-amber-500 px-1.5 py-0.5",
+                                            FuzzNode::text("@2xs", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                        ),
+                                    ],
+                                ),
+                                adaptive_module("WIDE"),
+                                // Bottom strip inside wide panel: Arbitrary [container-type:inline-size] + [container-name:deck]
+                                FuzzNode::row(
+                                    "[container-type:inline-size] [container-name:deck] w-full h-[38px] rounded-xl bg-stone-100 border border-stone-300 px-2 items-center justify-between gap-2",
+                                    vec![
+                                        FuzzNode::text(
+                                            "[container-type:inline-size]",
+                                            "text-[8px] leading-3 font-mono text-stone-600",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "h-6 px-2 rounded-md bg-stone-400 @min-[200px]/deck:bg-amber-500 items-center justify-center",
+                                            FuzzNode::text(
+                                                "DECK >= 200",
+                                                "text-[8px] leading-3 font-mono font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Named /shell + Shadowing, Content-Box Inset + @container-normal, cqw/cqh Units
+                FuzzNode::row(
+                    "w-full h-[141px] gap-2",
+                    vec![
+                        // Panel 3: Named @container/shell shadowing + @[130px]/shell: shorthand
+                        FuzzNode::col(
+                            "@container/shell w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "NAMED /SHELL + SHADOW",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "@container w-[112px] h-[102px] rounded-xl bg-stone-100 border border-stone-300 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "INNER 112px",
+                                            "text-[8px] leading-3 font-mono text-stone-500",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-7 rounded-md bg-stone-400 border-2 border-stone-500 @max-[120px]:border-red-600 @min-[130px]/shell:bg-sky-600 items-center justify-center",
+                                            FuzzNode::text(
+                                                "@min/shell",
+                                                "text-[9px] leading-3 font-mono font-bold text-white",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-7 rounded-md bg-zinc-900 @[130px]/shell:bg-amber-500 items-center justify-center",
+                                            FuzzNode::text(
+                                                "@[130px]/shell",
+                                                "text-[8px] leading-3 font-mono font-bold text-white @[130px]/shell:text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Panel 4: Padding/Border Content-Box Inset (160 - 8 - 24 = 128px) + @container-normal skip
+                        FuzzNode::col(
+                            "@container w-[160px] h-full rounded-2xl bg-white border-4 border-zinc-900 p-3 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "INSET 128 + NORMAL",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::box_with(
+                                    "w-full h-7 rounded-md bg-sky-600 @min-[135px]:bg-red-600 items-center justify-center",
+                                    FuzzNode::text(
+                                        "128 < 135 SKY",
+                                        "text-[8px] leading-3 font-mono font-bold text-white",
+                                    ),
+                                ),
+                                FuzzNode::col(
+                                    "@container-normal w-[88px] h-[54px] rounded-lg bg-stone-100 border border-stone-300 p-1.5 justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "NORMAL 88",
+                                            "text-[7px] leading-3 font-mono text-stone-500",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-6 rounded bg-stone-500 @min-[110px]:bg-amber-500 items-center justify-center",
+                                            FuzzNode::text(
+                                                "SKIP->128",
+                                                "text-[8px] leading-3 font-mono font-bold text-zinc-950",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Panel 5: Container Query Units (cqw, cqi, cqh) + [container-type:size]
+                        FuzzNode::col(
+                            "@container w-[160px] h-full rounded-2xl bg-zinc-950 border border-zinc-800 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "CQW / CQI / SIZE UNITS",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-amber-300",
+                                ),
+                                FuzzNode::col(
+                                    "[container-type:size] w-full h-[102px] rounded-xl bg-zinc-900 border border-zinc-700 p-2 justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[50cqw] h-6 rounded bg-sky-500 px-1.5 items-center",
+                                            FuzzNode::text("50cqw", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[75cqw] h-6 rounded bg-amber-400 px-1.5 items-center",
+                                            FuzzNode::text("75cqw", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[60cqi] h-[24cqh] rounded bg-red-600 px-1.5 items-center",
+                                            FuzzNode::text("60cqi 24cqh", "text-[7px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "039-container-type-query-matrix",
+        wave: 13,
+        mdn_property: "container-type",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/container-type",
+        title: "Adaptive Container & Query Matrix (@container, Named /shell, @max-*, Content-Box Inset, Normal Skip, cqw/cqh & Arbitrary)",
+        tested_classes: "@container @container/shell @container-normal @3xs:border-sky-600 @2xs:bg-zinc-900 @min-[150px]:flex-row @max-[150px]:bg-red-600 @min-[260px]:grid-cols-3 @min-[130px]/shell:bg-sky-600 @[130px]/shell:bg-amber-500 @max-[120px]:border-red-600 @min-[135px]:bg-red-600 @min-[110px]:bg-amber-500 [container-type:inline-size] [container-name:deck] [container-type:size] w-[50cqw] w-[75cqw] w-[60cqi] h-[24cqh]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: false,
+        root,
+    }
+}
+
+/// Wave 13 / Scene 040: MDN `calc()` / `clamp()` (`calc(...)`, `clamp(...)`, `min(...)`,
+/// `max(...)`, `%` vs `vw` basis, `em` inside `calc()`, scoped `[--var:...]` + `var(--var)` math,
+/// `@theme` tokens, arbitrary `[width:clamp(...)]`, >52-byte `clamp`, and CSS4 `round()`/`abs()`).
+fn scene_040_calc_clamp() -> FuzzScene {
+    let signal_theme = Arc::new(
+        IssTheme::new()
+            .color("panel", IssColor::hex(0x18181b))
+            .color("signal", IssColor::hex(0xdc2626))
+            .color("ink", IssColor::hex(0xfafaf9))
+            .spacing("rail", 10.0)
+            .radius("pill", 10.0),
+    );
+
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-100 p-3",
+        FuzzNode::col(
+            "w-full h-full gap-2",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full h-[38px] rounded-xl bg-zinc-950 px-3.5 items-center justify-between border border-zinc-800 shadow-sm",
+                    vec![
+                        FuzzNode::row(
+                            "items-center gap-2",
+                            vec![
+                                FuzzNode::box_with(
+                                    "rounded-md bg-amber-500 px-2 py-0.5",
+                                    FuzzNode::text("W13 / 040", "text-[9px] leading-3 font-mono font-bold text-zinc-950"),
+                                ),
+                                FuzzNode::text(
+                                    "PARAMETRIC MATH & VAR BENCH",
+                                    "text-[11px] leading-4 font-bold tracking-wider text-stone-100",
+                                ),
+                            ],
+                        ),
+                        FuzzNode::text(
+                            "calc() / clamp() / min() / --vars",
+                            "text-[9px] leading-3 font-mono text-amber-300",
+                        ),
+                    ],
+                ),
+                // Row 1: Linear Calc, Clamp % vs VW Basis, Fluid Text/Pad/Em Calc
+                FuzzNode::row(
+                    "w-full h-[141px] gap-2",
+                    vec![
+                        // Card 1: Mixed % + px/rem Linear calc() inside 138px track
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "CALC LINEAR (138px)",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-[138px] h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-1.5 justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[calc(100%-24px)] h-5 rounded bg-zinc-900 px-1.5 items-center",
+                                            FuzzNode::text("100%-24", "text-[8px] leading-3 font-mono font-bold text-amber-300"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[calc(50%+16px)] h-5 rounded bg-sky-600 px-1.5 items-center",
+                                            FuzzNode::text("50%+16", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[calc((100%-16px)/2)] h-5 rounded bg-amber-500 px-1.5 items-center",
+                                            FuzzNode::text("(100%-16)/2", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[calc(100%_-_2rem)] h-5 rounded bg-red-600 px-1.5 items-center",
+                                            FuzzNode::text("100%-2rem", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 2: clamp() & min() % vs vw Basis Probe inside 138px track
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "CLAMP / MIN % VS VW",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-[138px] h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-1.5 justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[clamp(40px,50%,120px)] h-6 rounded bg-red-600 px-1.5 items-center",
+                                            FuzzNode::text("clamp 50%", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[min(110px,60%)] h-6 rounded bg-amber-500 px-1.5 items-center",
+                                            FuzzNode::text("min 60%", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[clamp(44px,20vw,116px)] h-6 rounded bg-sky-600 px-1.5 items-center",
+                                            FuzzNode::text("clamp 20vw", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 3: Fluid Typography, Padding, Gap & em-Unit Calc
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "FLUID TYPE + EM CALC",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-[clamp(4px,2vw,14px)] gap-[max(4px,1.5vw)] justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "SCALE 3.2vw",
+                                            "text-[clamp(11px,3.2vw,20px)] leading-none font-bold text-zinc-950",
+                                        ),
+                                        FuzzNode::box_with(
+                                            "text-[10px] w-[calc(4em+12px)] h-6 rounded bg-zinc-900 px-1.5 items-center",
+                                            FuzzNode::text("4em+12", "text-[8px] leading-3 font-mono font-bold text-amber-300"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[max(56px,15vw)] h-5 rounded bg-sky-600 px-1.5 items-center",
+                                            FuzzNode::text("max 15vw", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Scoped [--var] + Calc, @theme ThemeTokens + Calc, Arbitrary / >52B / CSS4 Math
+                FuzzNode::row(
+                    "w-full h-[141px] gap-2",
+                    vec![
+                        // Card 4: Scoped [--unit:28px] [--accent:#d97706] [--ink:#0284c7] + nested override
+                        FuzzNode::col(
+                            "[--unit:28px] [--accent:#d97706] [--ink:#0284c7] w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "SCOPED [--VAR] + CALC",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-1.5 justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-[calc(var(--unit)*3+12px)] h-5 rounded bg-(--accent) px-1.5 items-center",
+                                            FuzzNode::text("u*3+12=96", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[calc(100%-var(--unit))] h-5 rounded bg-(--ink) px-1.5 items-center",
+                                            FuzzNode::text("100%-u", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "[--unit:16px] w-[calc(var(--unit)*4)] h-5 rounded bg-zinc-900 px-1.5 items-center",
+                                            FuzzNode::text("u16*4=64", "text-[8px] leading-3 font-mono font-bold text-amber-300"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[calc(var(--missing,20px)*3)] h-5 rounded bg-red-600 px-1.5 items-center",
+                                            FuzzNode::text("fb20*3=60", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 5: @theme ThemeTokens Provider + Math + Opacity Modifiers
+                        FuzzNode::theme_tokens(
+                            signal_theme,
+                            FuzzNode::col(
+                                "w-[160px] h-full rounded-2xl bg-(--color-panel) border border-zinc-700 p-(--spacing-rail) justify-between shadow-sm",
+                                vec![
+                                    FuzzNode::text(
+                                        "@THEME TOKENS + MATH",
+                                        "text-[8px] leading-3 font-bold tracking-wider text-amber-300",
+                                    ),
+                                    FuzzNode::col(
+                                        "w-full h-[96px] rounded-(--radius-pill) bg-(--color-signal)/25 border border-(--color-signal) p-2 justify-between",
+                                        vec![
+                                            FuzzNode::box_with(
+                                                "w-[calc(var(--spacing-rail)*8)] h-6 rounded bg-(--color-signal) px-1.5 items-center",
+                                                FuzzNode::text("rail*8=80", "text-[8px] leading-3 font-mono font-bold text-(--color-ink)"),
+                                            ),
+                                            FuzzNode::box_with(
+                                                "w-[calc(100%-var(--spacing-rail)*2)] h-6 rounded bg-amber-400 px-1.5 items-center",
+                                                FuzzNode::text("100%-2*rail", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                            ),
+                                            FuzzNode::text(
+                                                "rail=10px rad=10px",
+                                                "text-[8px] leading-3 font-mono text-(--color-ink)",
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ),
+                        // Card 6: Arbitrary [width:clamp(...)], >52B Nested Clamp, CSS4 round()/abs()
+                        FuzzNode::col(
+                            "w-[160px] h-full rounded-2xl bg-white border border-stone-300 p-2.5 justify-between shadow-sm",
+                            vec![
+                                FuzzNode::text(
+                                    "[PROP] / >52B / CSS4",
+                                    "text-[8px] leading-3 font-bold tracking-wider text-stone-500",
+                                ),
+                                FuzzNode::col(
+                                    "w-full h-[104px] rounded-xl bg-stone-50 border border-stone-200 p-1.5 justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "[width:clamp(56px,60%,116px)] [padding:calc(4px+1vw)] h-5 rounded bg-sky-600 items-center",
+                                            FuzzNode::text("[w:clamp]", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[clamp(calc(32px+16px),calc(40%+12px),calc(96px+16px))] h-5 rounded bg-amber-500 px-1.5 items-center",
+                                            FuzzNode::text(">52B clamp", "text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[round(up,73px,16px)] h-5 rounded bg-zinc-900 px-1.5 items-center",
+                                            FuzzNode::text("round 80", "text-[8px] leading-3 font-mono font-bold text-amber-300"),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-[abs(-64px)] h-5 rounded bg-red-600 px-1.5 items-center",
+                                            FuzzNode::text("abs 64", "text-[8px] leading-3 font-mono font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "040-calc-clamp-parametric-bench",
+        wave: 13,
+        mdn_property: "calc() / clamp()",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/clamp",
+        title: "Parametric Math & Custom-Property Bench (Calc Linear, Clamp % vs VW, Fluid Type/Em, Scoped --Vars, @theme & CSS4 Math)",
+        tested_classes: "w-[calc(100%-24px)] w-[calc(50%+16px)] w-[calc((100%-16px)/2)] w-[calc(100%_-_2rem)] w-[clamp(40px,50%,120px)] w-[min(110px,60%)] w-[clamp(44px,20vw,116px)] text-[clamp(11px,3.2vw,20px)] p-[clamp(4px,2vw,14px)] gap-[max(4px,1.5vw)] w-[calc(4em+12px)] w-[max(56px,15vw)] [--unit:28px] [--accent:#d97706] w-[calc(var(--unit)*3+12px)] w-[calc(100%-var(--unit))] w-[calc(var(--missing,20px)*3)] bg-(--color-panel) p-(--spacing-rail) rounded-(--radius-pill) [width:clamp(56px,60%,116px)] [padding:calc(4px+1vw)] w-[clamp(calc(32px+16px),calc(40%+12px),calc(96px+16px))] w-[round(up,73px,16px)] w-[abs(-64px)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: false,
         root,
     }
 }

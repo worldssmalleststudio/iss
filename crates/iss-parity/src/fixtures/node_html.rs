@@ -311,14 +311,17 @@ fn is_inline_box_span_excluded(tok: &str) -> bool {
 }
 
 fn is_checkbox_input_token(tok: &str) -> bool {
-    let Some(b) = is_base_token(tok) else {
+    let base = is_base_token(tok).or_else(|| tok.strip_prefix("checked:").and_then(is_base_token));
+    let Some(b) = base else {
         return false;
     };
     b.starts_with("accent-")
+        || b.starts_with("[accent-color:")
         || b.starts_with("border")
         || b.starts_with("rounded")
         || b.starts_with("bg-")
         || b.starts_with("appearance-")
+        || b.starts_with("[appearance:")
         || b.starts_with("scheme-")
         || b.starts_with("w-")
         || b.starts_with("h-")
@@ -874,6 +877,40 @@ impl ParityNode {
                 let user_tokens = parse_tokens(classes, scope);
                 let mut wrap_tokens = vec![String::from("inline-flex"), String::from("items-center")];
                 let mut input_tokens = vec![String::from("w-4"), String::from("h-4"), String::from("shrink-0")];
+                let uses_accent_current = user_tokens
+                    .iter()
+                    .any(|t| is_base_token(t) == Some("accent-current"));
+                for t in &user_tokens {
+                    if is_checkbox_label_token(t) {
+                        wrap_tokens.push(t.clone());
+                    }
+                    if is_checkbox_input_token(t)
+                        || (uses_accent_current
+                            && is_base_token(t).is_some_and(|b| b.starts_with("text-")))
+                    {
+                        input_tokens.push(t.clone());
+                    }
+                }
+                if !wrap_tokens.iter().any(|t| is_base_token(t).is_some_and(|b| b.starts_with("gap-"))) {
+                    wrap_tokens.push(String::from("gap-2"));
+                }
+                ctx.record_classes(&wrap_tokens);
+                ctx.record_classes(&input_tokens);
+                let wrap_attr = format_class_attr(&wrap_tokens);
+                let input_attr = format_class_attr(&input_tokens);
+                let checked_attr = if *checked { " checked" } else { "" };
+                format!(
+                    r#"<label {wrap_attr}><input type="checkbox"{checked_attr} {input_attr} /><span>{label}</span></label>"#
+                )
+            }
+            Self::NativeRadio {
+                label,
+                selected,
+                classes,
+            } => {
+                let user_tokens = parse_tokens(classes, scope);
+                let mut wrap_tokens = vec![String::from("inline-flex"), String::from("items-center")];
+                let mut input_tokens = vec![String::from("w-4"), String::from("h-4"), String::from("shrink-0")];
                 for t in &user_tokens {
                     if is_checkbox_label_token(t) {
                         wrap_tokens.push(t.clone());
@@ -889,9 +926,27 @@ impl ParityNode {
                 ctx.record_classes(&input_tokens);
                 let wrap_attr = format_class_attr(&wrap_tokens);
                 let input_attr = format_class_attr(&input_tokens);
-                let checked_attr = if *checked { " checked" } else { "" };
+                let checked_attr = if *selected { " checked" } else { "" };
                 format!(
-                    r#"<label {wrap_attr}><input type="checkbox"{checked_attr} {input_attr} /><span>{label}</span></label>"#
+                    r#"<label {wrap_attr}><input type="radio"{checked_attr} {input_attr} /><span>{label}</span></label>"#
+                )
+            }
+            Self::NativeSlider {
+                value,
+                min,
+                max,
+                classes,
+            } => {
+                let user_tokens = parse_tokens(classes, scope);
+                let mut tokens = Vec::with_capacity(user_tokens.len() + 2);
+                if !has_explicit_display(&user_tokens) {
+                    tokens.push(String::from("block"));
+                }
+                tokens.extend(user_tokens);
+                ctx.record_classes(&tokens);
+                let class_attr = format_class_attr(&tokens);
+                format!(
+                    r#"<input type="range" min="{min}" max="{max}" value="{value}" {class_attr} />"#
                 )
             }
             Self::NativeTextInput {

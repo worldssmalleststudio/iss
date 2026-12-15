@@ -9,7 +9,9 @@
 
 use std::sync::OnceLock;
 
-use iced::widget::{button, checkbox, container, image as iced_image, text, text_input, Space};
+use iced::widget::{
+    button, checkbox, container, image as iced_image, radio, slider, text, text_input, Space,
+};
 use iced::{Element, Font, Theme};
 use iss::{
     box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, dark_scope, dir_ltr,
@@ -198,6 +200,19 @@ pub enum ParityNode {
     NativeCheckbox {
         label: &'static str,
         checked: bool,
+        classes: &'static str,
+    },
+    /// Native `iced::widget::radio(...).tw(...)` ergonomics node.
+    NativeRadio {
+        label: &'static str,
+        selected: bool,
+        classes: &'static str,
+    },
+    /// Native `iced::widget::slider(...).tw(...)` ergonomics node.
+    NativeSlider {
+        value: u32,
+        min: u32,
+        max: u32,
         classes: &'static str,
     },
     /// Native `iced::widget::text_input(...).on_input(...).tw(...)` ergonomics node.
@@ -459,6 +474,23 @@ impl ParityNode {
         Self::NativeCheckbox {
             label,
             checked,
+            classes,
+        }
+    }
+
+    pub fn native_radio(label: &'static str, selected: bool, classes: &'static str) -> Self {
+        Self::NativeRadio {
+            label,
+            selected,
+            classes,
+        }
+    }
+
+    pub fn native_slider(value: u32, min: u32, max: u32, classes: &'static str) -> Self {
+        Self::NativeSlider {
+            value,
+            min,
+            max,
             classes,
         }
     }
@@ -810,6 +842,23 @@ impl ParityNode {
             } => {
                 let style = resolve(classes);
                 checkbox(*checked).label(*label).on_toggle(|_| ()).tw(style)
+            }
+            Self::NativeRadio {
+                label,
+                selected,
+                classes,
+            } => {
+                let style = resolve(classes);
+                radio(*label, true, selected.then_some(true), |_| ()).tw(style)
+            }
+            Self::NativeSlider {
+                value,
+                min,
+                max,
+                classes,
+            } => {
+                let style = resolve(classes);
+                slider(*min..=*max, *value, |_| ()).tw(style)
             }
             Self::NativeTextInput {
                 placeholder,
