@@ -91,31 +91,14 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
                 return;
             }
             let count = ((width / step).ceil() as usize).min(MAX_DECORATION_STEPS);
-            let rad = (dot * 0.5).into();
+            // Blink/Chromium paints dotted text decorations as crisp square dots (butt cap).
             for i in 0..count {
                 let offset = (i as f32) * step;
                 if offset >= width {
                     break;
                 }
                 let dw = dot.min(width - offset);
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle {
-                            x: x + offset,
-                            y,
-                            width: dw,
-                            height: dot,
-                        },
-                        border: Border {
-                            color: Color::TRANSPARENT,
-                            width: 0.0,
-                            radius: rad,
-                        },
-                        shadow: Shadow::default(),
-                        snap: false,
-                    },
-                    Background::Color(color),
-                );
+                fill_rect(renderer, x + offset, y, dw, dot);
             }
         }
         TextDecorationStyle::Dashed => {
@@ -137,21 +120,23 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
             }
         }
         TextDecorationStyle::Wavy => {
-            let amp = (thickness * 0.90).clamp(1.25, 2.4);
-            let period = (amp * 4.4).max(6.0);
-            let center_y = y + amp;
+            // Blink/Chromium wavy decoration geometry: for 2px stroke, half-amplitude ~2.0px
+            // and full wavelength ~11.0px (`5.5 * thickness`), centered at `y + amp + 0.5`.
+            let stroke = thickness.max(1.0);
+            let amp = (stroke * 1.0).clamp(1.25, 3.0);
+            let period = (stroke * 5.5).max(8.0);
+            let center_y = y + amp + 1.0;
             let step = 0.5_f32;
             let count = ((width / step).ceil() as usize).min(MAX_DECORATION_STEPS);
-            let rad = (thickness.max(1.0) * 0.5).into();
-            let stroke = thickness.max(1.0);
+            let rad = (stroke * 0.5).into();
             for i in 0..count {
                 let offset = (i as f32) * step;
                 if offset >= width {
                     break;
                 }
-                let phase = (offset / period) * core::f32::consts::TAU;
+                let phase = ((offset - 0.5) / period) * core::f32::consts::TAU;
                 let dy = phase.sin() * amp;
-                let sw = (step + 0.5).min(width - offset);
+                let sw = (step + 0.25).min(width - offset);
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: Rectangle {
@@ -189,9 +174,11 @@ pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
     use iced_graphics::text::cosmic_text as ct;
 
     let mut intervals: Vec<(f32, f32)> = Vec::new();
-    let band_top = underline_y - 0.5;
-    let band_bot = underline_y + thickness + 0.5;
-    let pad = (thickness * 0.75 + 1.25).clamp(1.5, 4.0);
+    // Intersect strictly within the underline ink band (avoiding baseline-overshoot false cutouts
+    // on non-descender letters like 'e', 'd', 'o', 's') and use Blink-tight horizontal gap padding.
+    let band_top = underline_y + 0.25;
+    let band_bot = underline_y + thickness;
+    let pad = (thickness * 0.5 + 0.75).clamp(1.0, 2.25);
 
     let Ok(mut font_system) = gtext::font_system().write() else {
         return intervals;
@@ -230,7 +217,7 @@ pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
                         for r in r0..r1 {
                             let row = r * gw;
                             for c in 0..gw {
-                                if img.data[row + c] >= 24 {
+                                if img.data[row + c] >= 64 {
                                     min_col = min_col.min(c);
                                     max_col = max_col.max(c);
                                 }
@@ -242,7 +229,7 @@ pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
                             let row = r * gw * 4;
                             for c in 0..gw {
                                 let i = row + c * 4;
-                                if img.data[i].max(img.data[i + 1]).max(img.data[i + 2]) >= 24 {
+                                if img.data[i].max(img.data[i + 1]).max(img.data[i + 2]) >= 64 {
                                     min_col = min_col.min(c);
                                     max_col = max_col.max(c);
                                 }
@@ -253,7 +240,7 @@ pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
                         for r in r0..r1 {
                             let row = r * gw * 4;
                             for c in 0..gw {
-                                if img.data[row + c * 4 + 3] >= 24 {
+                                if img.data[row + c * 4 + 3] >= 64 {
                                     min_col = min_col.min(c);
                                     max_col = max_col.max(c);
                                 }
@@ -684,7 +671,7 @@ fn draw_text_config<Theme, Renderer>(
                 alignment::Horizontal::Left => 0.0,
             };
             let lx = bounds.x + line.indent + align_x;
-            let ly = bounds.y + (idx as f32) * state.line_h_px;
+            let ly = bounds.y.floor() + (idx as f32) * state.line_h_px;
             let ty = ly;
             for (span_idx, span) in line.spans.iter().enumerate() {
                 if let Some((bg, pad, rad, bw, bh)) = span.bg_box {
@@ -845,7 +832,9 @@ fn draw_text_config<Theme, Renderer>(
                 line.width,
                 state.font_sz_px,
                 state.line_h_px,
+                state.resolved_font.weight,
                 color,
+                clip,
                 &line.spans,
             );
         }

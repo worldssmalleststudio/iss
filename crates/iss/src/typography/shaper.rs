@@ -81,11 +81,11 @@ pub(crate) fn resolve_line_height_px(lh: Option<LineHeight>, font_sz: f32) -> f3
     }
 }
 
-/// Computes Blink/FreeType-parity integer-ceiled ascent/descent half-leading baseline Y relative to
-/// the line-box top (`FT_Size_Metrics::ascender`/`descender` + `FontHeight::AddLeading` floor half-leading).
+/// Computes Blink/FreeType-parity rounded ascent / ceiled descent half-leading baseline Y relative
+/// to the line-box top (`SimpleFontData::PlatformInit` + `FontHeight::AddLeading` floor).
 #[inline]
 pub(crate) fn blink_baseline_y(line_height_px: f32, ascent_px: f32, descent_px: f32) -> f32 {
-    let b_asc = ascent_px.ceil();
+    let b_asc = ascent_px.round();
     let b_desc = descent_px.ceil();
     let leading = line_height_px - (b_asc + b_desc);
     let half_leading = (leading * 0.5).floor();
@@ -337,7 +337,12 @@ pub(super) fn shape_raw_text_buffer(
 
     let shaping = ct::Shaping::Advanced;
     buffer.set_text(font_system.raw(), content, &attrs, shaping, None);
-    let min_bounds = gtext::align(&mut buffer, font_system.raw(), align_x);
+    let mut min_bounds = gtext::align(&mut buffer, font_system.raw(), align_x);
+    if min_bounds.width.is_finite() && min_bounds.width > 0.0 && eff_tracking > 0.0 {
+        // Include a small positive tracking tolerance without inflating single-word pills so
+        // subsequent flex layout passes constrained to `min_bounds.width` never wrap the last word.
+        min_bounds.width += eff_tracking.min(0.35);
+    }
     RAW_TEXT_SHAPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(target_arch = "wasm32"))]
     RAW_TEXT_SHAPE_US.fetch_add(

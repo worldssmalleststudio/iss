@@ -623,18 +623,6 @@ fn get_or_rasterize_patterned_border(
             };
             [(period, on_len, 0.0); 4]
         } else {
-            let side_lens = [
-                len_t + 0.5 * (arc_tl + arc_tr),
-                len_r + 0.5 * (arc_tr + arc_br),
-                len_b + 0.5 * (arc_br + arc_bl),
-                len_l + 0.5 * (arc_bl + arc_tl),
-            ];
-            let side_starts = [
-                0.0,
-                s1 + 0.5 * arc_tr,
-                s3 + 0.5 * arc_br,
-                s5 + 0.5 * arc_bl,
-            ];
             let mut out = [(1.0, 1.0, 0.0); 4];
             for k in 0..4 {
                 let bw_log = widths_log[k];
@@ -646,16 +634,15 @@ fn get_or_rasterize_patterned_border(
                     let dot = bw.max(s);
                     (dot * 2.0, dot)
                 } else {
+                    // Blink/Skia `BoxBorderPainter::PaintOneBorderSide` strokes the shared
+                    // clockwise rounded-rect perimeter path from `s = 0` at top-left tangent
+                    // `(r_tl, 0)` with each side's unstretched `(raw_dash, raw_gap)` pitch.
                     let (raw_dash_log, raw_gap_log) = blink_dash_and_gap(bw_log);
                     let raw_dash = raw_dash_log * s;
                     let raw_gap = raw_gap_log * s;
-                    let raw_period = raw_dash + raw_gap;
-                    let slen = side_lens[k].max(raw_period);
-                    let n = (slen / raw_period).round().max(1.0);
-                    let p = slen / n;
-                    (p, p * (raw_dash / raw_period))
+                    (raw_dash + raw_gap, raw_dash)
                 };
-                out[k] = (period, on_len, side_starts[k]);
+                out[k] = (period, on_len, 0.0);
             }
             out
         };
@@ -749,15 +736,8 @@ fn get_or_rasterize_patterned_border(
                     }
                 };
 
-                let (period, on_len, start_s) = side_params[side];
-                let local_s = if !is_uniform && side == 0 && s_pos > s7 {
-                    // Wrap top-left corner half into side 0's continuous coordinate
-                    (s_pos - perim) + 0.5 * arc_tl
-                } else if !is_uniform && side == 0 {
-                    s_pos + 0.5 * arc_tl
-                } else {
-                    s_pos - start_s
-                };
+                let (period, on_len, _start_s) = side_params[side];
+                let local_s = s_pos;
                 let u = local_s.rem_euclid(period);
                 let pat_cov = if is_dotted && bw_log > 2.5 {
                     let du = u - on_len * 0.5;

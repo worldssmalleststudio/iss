@@ -1381,7 +1381,9 @@ impl<'a> TextConfig<'a> {
         width: f32,
         font_sz: f32,
         line_h: f32,
+        font_weight: iced::font::Weight,
         text_color: Color,
+        clip: Rectangle,
         spans: &[PlacedSpan<Renderer::Paragraph>],
     ) where
         Renderer: adv_text::Renderer<Font = Font>,
@@ -1398,7 +1400,18 @@ impl<'a> TextConfig<'a> {
         }
         let thickness = match self.decoration_thickness {
             TextDecorationThickness::Px(px) => px,
-            TextDecorationThickness::FromFont => (font_sz * 0.0684).max(1.0),
+            TextDecorationThickness::FromFont => {
+                // Match Inter's `post.underlineThickness` ratio by weight (Bold ~0.0955em,
+                // Regular ~0.0682em), rounded to integer CSS px like Blink's ResolveThickness.
+                let ratio = match font_weight {
+                    iced::font::Weight::Bold
+                    | iced::font::Weight::ExtraBold
+                    | iced::font::Weight::Black => 0.0955,
+                    iced::font::Weight::Semibold => 0.082,
+                    _ => 0.0684,
+                };
+                (font_sz * ratio).round().max(1.0)
+            }
             TextDecorationThickness::Auto => (font_sz / 14.0).clamp(1.0, 2.0),
         };
         if thickness <= 0.0 {
@@ -1415,7 +1428,9 @@ impl<'a> TextConfig<'a> {
         if self.decoration_line.contains(TextDecorationLine::UNDERLINE) {
             let base_under_off = (font_sz * 0.06).max(1.0).round();
             let uy = match self.underline_offset {
-                TextUnderlineOffset::Px(px) => (baseline_y + base_under_off + px).round(),
+                // Explicit CSS `text-underline-offset: <length>` is measured directly from
+                // the alphabetic baseline in Blink (zero extra default auto offset).
+                TextUnderlineOffset::Px(px) => (baseline_y + px).round(),
                 TextUnderlineOffset::Auto => (baseline_y + base_under_off).round(),
             };
             #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -1453,12 +1468,18 @@ impl<'a> TextConfig<'a> {
             }
         }
         if self.decoration_line.contains(TextDecorationLine::OVERLINE) {
-            let oy = (baseline_y - font_sz * (2728.0 / 2816.0)).round();
+            // Overline sits above the em-box ascent line (bottom edge at `baseline - ascent`).
+            let oy = (baseline_y - font_sz * (2728.0 / 2816.0) - thickness).round();
             draw_stroke(renderer, x, oy, width);
         }
         if self.decoration_line.contains(TextDecorationLine::LINE_THROUGH) {
-            let sy = (baseline_y - font_sz * 0.30).round();
-            draw_stroke(renderer, x, sy, width);
+            // Inter `OS/2.yStrikeoutPosition = 922 / 2816 = 0.3274em`, centered on strikeout line.
+            let sy = (baseline_y - font_sz * 0.3274 - thickness * 0.5).round();
+            // Paint `line-through` in a separate layer above glyphs per CSS Text Decoration L3
+            // so Iced's quad-before-text layer ordering does not punch glyph holes in the stroke.
+            renderer.with_layer(clip, |r| {
+                draw_stroke(r, x, sy, width);
+            });
         }
     }
 }
