@@ -123,6 +123,59 @@ fn hash_hit_layout(layout: Layout<'_>, cursor: Cursor) -> u64 {
     h
 }
 
+/// Hard upper bound on a single backing-surface edge (8192 px) to prevent OOM / u32 wrap.
+const MAX_SURFACE_DIM: u32 = 8192;
+/// Hard upper bound on RGBA8 backing-surface allocation (128 MiB).
+const MAX_SURFACE_BYTES: usize = 128 * 1024 * 1024;
+
+#[inline]
+fn sanitize_dpr(dpr: f32) -> f32 {
+    if dpr.is_finite() {
+        dpr.clamp(0.25, 3.0)
+    } else {
+        1.0
+    }
+}
+
+#[inline]
+fn checked_rgba_len(pw: u32, ph: u32) -> Option<usize> {
+    if pw == 0 || ph == 0 || pw > MAX_SURFACE_DIM || ph > MAX_SURFACE_DIM {
+        return None;
+    }
+    let pixels = pw.checked_mul(ph)?;
+    let bytes_u32 = pixels.checked_mul(4)?;
+    let bytes = usize::try_from(bytes_u32).ok()?;
+    (bytes <= MAX_SURFACE_BYTES).then_some(bytes)
+}
+
+fn compute_physical_dims(
+    logical_width: u32,
+    logical_height: u32,
+    eff_dpr: f32,
+) -> Option<(u32, u32, usize)> {
+    let lw = logical_width.max(1);
+    let lh = logical_height.max(1);
+    let pw_f = f64::from(lw) * f64::from(eff_dpr);
+    let ph_f = f64::from(lh) * f64::from(eff_dpr);
+    if !pw_f.is_finite()
+        || !ph_f.is_finite()
+        || pw_f > f64::from(u32::MAX)
+        || ph_f > f64::from(u32::MAX)
+    {
+        return None;
+    }
+    let pw = (pw_f.round() as u32).max(1);
+    let ph = (ph_f.round() as u32).max(1);
+    let byte_len = checked_rgba_len(pw, ph)?;
+    Some((pw, ph, byte_len))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PendingCursorEvent {
+    Moved(Point),
+    Left,
+}
+
 /// Interactive Iced + ISS preview instance mounted onto a single HTML5 `<canvas>`.
 #[wasm_bindgen]
 pub struct PreviewApp {
@@ -144,8 +197,14 @@ pub struct PreviewApp {
     dirty_px: [u32; 4],
     dirty: bool,
     force_repaint: bool,
+    widget_needs_redraw: bool,
+    reduced_motion: bool,
+    pending_cursor: Option<PendingCursorEvent>,
+    virtual_now: iced::time::Instant,
     last_hit_hash: u64,
     last_interaction: Interaction,
+    #[cfg(test)]
+    view_build_count: usize,
 }
 
 #[wasm_bindgen]
@@ -158,44 +217,15 @@ impl PreviewApp {
         logical_height: u32,
         dpr: f32,
     ) -> Result<PreviewApp, JsValue> {
-        let demo = DemoState::from_id(demo_id)
-            .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
-        let eff_dpr = dpr.clamp(0.25, 3.0);
-        let lw = logical_width.max(1);
-        let lh = logical_height.max(1);
-        let pw = ((lw as f32) * eff_dpr).round().max(1.0) as u32;
-        let ph = ((lh as f32) * eff_dpr).round().max(1.0) as u32;
-
-        let pixmap = tiny_skia::Pixmap::new(pw, ph)
-            .ok_or_else(|| JsValue::from_str("failed to allocate tiny-skia pixmap"))?;
-        let clip_mask = tiny_skia::Mask::new(pw, ph)
-            .ok_or_else(|| JsValue::from_str("failed to allocate tiny-skia clip mask"))?;
-
-        Ok(Self {
-            demo,
-            phys_width: pw,
-            phys_height: ph,
-            dpr: eff_dpr,
-            cursor: Cursor::Unavailable,
-            renderer: iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0)),
-            tree: None,
-            prev_layers: Vec::new(),
-            prev_paragraphs: Vec::new(),
-            pixmap,
-            clip_mask,
-            rgba_buf: vec![0; (pw * ph * 4) as usize],
-            dirty_px: [0, 0, pw, ph],
-            dirty: true,
-            force_repaint: true,
-            last_hit_hash: u64::MAX,
-            last_interaction: Interaction::None,
-        })
+        Self::new_native(demo_id, logical_width, logical_height, dpr)
+            .map_err(|msg| JsValue::from_str(&msg))
     }
 
     /// Switches the active demo on this canvas (e.g. Hero tab switch).
     pub fn set_demo(&mut self, demo_id: &str) -> Result<(), JsValue> {
-        let demo = DemoState::from_id(demo_id)
+        let mut demo = DemoState::from_id(demo_id)
             .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
+        demo.set_reduced_motion(self.reduced_motion);
         self.demo = demo;
         self.renderer.reset(Rectangle::INFINITE);
         self.tree = None;
@@ -203,6 +233,8 @@ impl PreviewApp {
         self.prev_paragraphs.clear();
         self.dirty = true;
         self.force_repaint = true;
+        self.widget_needs_redraw = false;
+        self.pending_cursor = None;
         self.last_hit_hash = u64::MAX;
         self.last_interaction = Interaction::None;
         Ok(())
@@ -210,9 +242,11 @@ impl PreviewApp {
 
     /// Resizes the logical viewport and physical backing buffer from integer logical dimensions.
     pub fn resize(&mut self, logical_width: u32, logical_height: u32, dpr: f32) {
-        let eff_dpr = dpr.clamp(0.25, 3.0);
-        let pw = ((logical_width.max(1) as f32) * eff_dpr).round().max(1.0) as u32;
-        let ph = ((logical_height.max(1) as f32) * eff_dpr).round().max(1.0) as u32;
+        let eff_dpr = sanitize_dpr(dpr);
+        let Some((pw, ph, _)) = compute_physical_dims(logical_width, logical_height, eff_dpr)
+        else {
+            return;
+        };
         self.resize_physical(pw, ph, eff_dpr);
     }
 
@@ -221,17 +255,22 @@ impl PreviewApp {
     pub fn resize_physical(&mut self, phys_width: u32, phys_height: u32, dpr: f32) {
         let pw = phys_width.max(1);
         let ph = phys_height.max(1);
-        let eff_dpr = dpr.clamp(0.25, 3.0);
+        let eff_dpr = sanitize_dpr(dpr);
         if pw == self.phys_width
             && ph == self.phys_height
             && (eff_dpr - self.dpr).abs() < 0.001
         {
             return;
         }
+        let Some(byte_len) = checked_rgba_len(pw, ph) else {
+            return;
+        };
+        if !self.try_reallocate_buffers(pw, ph, byte_len) {
+            return;
+        }
         self.phys_width = pw;
         self.phys_height = ph;
         self.dpr = eff_dpr;
-        self.reallocate_buffers();
         self.prev_layers.clear();
         self.prev_paragraphs.clear();
         self.dirty = true;
@@ -256,11 +295,44 @@ impl PreviewApp {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.dirty || self.force_repaint
+        self.dirty || self.force_repaint || self.pending_cursor.is_some()
     }
 
+    /// Forwards the host `prefers-reduced-motion: reduce` setting to active demos.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        if self.reduced_motion != reduced {
+            self.reduced_motion = reduced;
+            self.demo.set_reduced_motion(reduced);
+            self.dirty = true;
+            self.force_repaint = true;
+        }
+    }
+
+    /// Returns `true` while any CSS transition/animation, Rust spring, or scheduled timer is active.
     pub fn needs_tick(&self) -> bool {
-        self.demo.needs_tick()
+        self.widget_needs_redraw || self.demo.needs_tick()
+    }
+
+    /// Returns `true` while 60fps active motion (CSS transitions, springs, 3D tilt, EQ) is running.
+    pub fn needs_animation(&self) -> bool {
+        self.widget_needs_redraw || self.demo.has_active_motion()
+    }
+
+    /// Alias of [`Self::needs_animation`] for clarity at JS bridge call sites.
+    pub fn has_active_motion(&self) -> bool {
+        self.needs_animation()
+    }
+
+    /// Suggested delay before the next tick in milliseconds:
+    /// - `0`: run on the next rAF (60fps+ for springs, 3D tilt, `IssBox` CSS transitions, EQ)
+    /// - `> 0` and `< u32::MAX`: low-frequency wakeup (e.g. 1Hz playback clock or 1500ms timer)
+    /// - `u32::MAX`: fully idle (cancel rAF and timers -> 0.0% CPU)
+    pub fn next_tick_ms(&self) -> u32 {
+        if self.widget_needs_redraw || self.demo.has_active_motion() {
+            0
+        } else {
+            self.demo.next_slow_tick_ms().unwrap_or(u32::MAX)
+        }
     }
 
     /// Lightweight bitmask describing live interactive widget states.
@@ -344,12 +416,21 @@ impl PreviewApp {
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
         let pos = Point::new(x, y);
         self.cursor = Cursor::Available(pos);
-        self.dispatch_event(Event::Mouse(mouse::Event::CursorMoved { position: pos }), false);
+        // Coalesce into `render_frame()` so pointer moves never run view() + diff() + layout() twice!
+        self.pending_cursor = Some(PendingCursorEvent::Moved(pos));
+        self.dirty = true;
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32, button: u8) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        self.flush_pending_cursor();
         let pos = Point::new(x, y);
         self.cursor = Cursor::Available(pos);
         let btn = match button {
@@ -361,6 +442,10 @@ impl PreviewApp {
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32, button: u8) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        self.flush_pending_cursor();
         let pos = Point::new(x, y);
         self.cursor = Cursor::Available(pos);
         let btn = match button {
@@ -373,7 +458,8 @@ impl PreviewApp {
 
     pub fn pointer_leave(&mut self) {
         self.cursor = Cursor::Unavailable;
-        self.dispatch_event(Event::Mouse(mouse::Event::CursorLeft), false);
+        self.pending_cursor = Some(PendingCursorEvent::Left);
+        self.dirty = true;
     }
 
     pub fn key_down(
@@ -429,6 +515,7 @@ impl PreviewApp {
             None
         };
 
+        self.flush_pending_cursor();
         self.dispatch_event(
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: key.clone(),
@@ -445,9 +532,19 @@ impl PreviewApp {
         );
     }
 
-    /// Advances running animations (e.g. `Now Playing` progress bar). Returns `true` if dirty.
+    /// Advances running Rust springs/timers AND flags repaint for active `IssBox` CSS transitions.
     pub fn tick(&mut self, dt_ms: f32) -> bool {
-        if self.demo.tick(dt_ms.clamp(0.0, 120.0)) {
+        if !dt_ms.is_finite() || dt_ms < 0.0 {
+            return false;
+        }
+        // Allow up to 5s per step so low-frequency setTimeout wakeups (e.g. 1500ms button timer)
+        // consume their full delay accurately; `Spring1D::step` clamps physics substeps to 50ms.
+        let clamped_dt = dt_ms.clamp(0.0, 5000.0);
+        let stepped =
+            self.virtual_now + iced::time::Duration::from_secs_f64(f64::from(clamped_dt) / 1000.0);
+        self.virtual_now = iced::time::Instant::now().max(stepped);
+        let demo_changed = self.demo.tick(clamped_dt);
+        if demo_changed || self.widget_needs_redraw {
             self.dirty = true;
             self.force_repaint = true;
             true
@@ -460,14 +557,19 @@ impl PreviewApp {
     /// drawn primitives actually changed since the previous paint. Returns `true` if new pixels
     /// were written and JS should blit `rgba_ptr()`/`rgba_len()` via `putImageData`.
     pub fn render_frame(&mut self) -> bool {
-        if !self.dirty && !self.force_repaint {
+        if !self.dirty && !self.force_repaint && self.pending_cursor.is_none() {
             return false;
         }
         let viewport = self.viewport();
         let log_size = viewport.logical_size();
         let vp_rect = Rectangle::with_size(log_size);
         let limits = Limits::new(Size::ZERO, log_size);
+        let mut clipboard = NoopClipboard;
 
+        #[cfg(test)]
+        {
+            self.view_build_count += 1;
+        }
         let mut elem = self.demo.view();
         let mut tree = match self.tree.take() {
             Some(mut t) => {
@@ -476,45 +578,145 @@ impl PreviewApp {
             }
             None => Tree::new(&elem),
         };
-        let node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+        let mut node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+
+        // Coalesced pointer move / leave dispatch inside this single view+diff+layout pass.
+        let mut move_mutated = false;
+        let mut move_requested_redraw = false;
+        if let Some(pending) = self.pending_cursor.take() {
+            let ev = match pending {
+                PendingCursorEvent::Moved(position) => {
+                    Event::Mouse(mouse::Event::CursorMoved { position })
+                }
+                PendingCursorEvent::Left => Event::Mouse(mouse::Event::CursorLeft),
+            };
+            let mut move_msgs = Vec::new();
+            let (req_redraw, layout_inv) = {
+                let mut move_shell = Shell::new(&mut move_msgs);
+                elem.as_widget_mut().update(
+                    &mut tree,
+                    &ev,
+                    Layout::new(&node),
+                    self.cursor,
+                    &self.renderer,
+                    &mut clipboard,
+                    &mut move_shell,
+                    &vp_rect,
+                );
+                (
+                    !matches!(
+                        move_shell.redraw_request(),
+                        iced::window::RedrawRequest::Wait
+                    ),
+                    move_shell.is_layout_invalid(),
+                )
+            };
+            if req_redraw {
+                self.widget_needs_redraw = true;
+                move_requested_redraw = true;
+            }
+            if !move_msgs.is_empty() {
+                move_mutated = true;
+                drop(elem);
+                for msg in move_msgs {
+                    self.demo.update(msg);
+                }
+                #[cfg(test)]
+                {
+                    self.view_build_count += 1;
+                }
+                elem = self.demo.view();
+                tree.diff(&elem);
+                node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+            } else if layout_inv {
+                move_requested_redraw = true;
+                node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+            }
+        }
+
+        let continuous_or_animating = self.force_repaint
+            || self.widget_needs_redraw
+            || move_mutated
+            || move_requested_redraw
+            || self.demo.needs_tick();
+
+        let layout = Layout::new(&node);
+        if !continuous_or_animating {
+            let hit_hash = hash_hit_layout(layout, self.cursor);
+            let interaction = elem.as_widget().mouse_interaction(
+                &tree,
+                layout,
+                self.cursor,
+                &vp_rect,
+                &self.renderer,
+            );
+            let prev_interaction = self.last_interaction;
+            self.last_interaction = interaction;
+            self.dirty = false;
+            if hit_hash == self.last_hit_hash && interaction == prev_interaction {
+                self.tree = Some(tree);
+                return false;
+            }
+            self.last_hit_hash = hit_hash;
+        } else {
+            self.dirty = false;
+            self.last_hit_hash = hash_hit_layout(layout, self.cursor);
+        }
+
+        // 1. Advance Iced controls + IssBox CSS transitions & animations on monotonic clock.
+        self.virtual_now = self.virtual_now.max(iced::time::Instant::now());
+        let redraw_now = self.virtual_now;
+        let mut redraw_msgs = Vec::new();
+        let (redraw_req, redraw_layout_inv) = {
+            let mut redraw_shell = Shell::new(&mut redraw_msgs);
+            elem.as_widget_mut().update(
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(redraw_now)),
+                Layout::new(&node),
+                self.cursor,
+                &self.renderer,
+                &mut clipboard,
+                &mut redraw_shell,
+                &vp_rect,
+            );
+            (
+                !matches!(
+                    redraw_shell.redraw_request(),
+                    iced::window::RedrawRequest::Wait
+                ),
+                redraw_shell.is_layout_invalid(),
+            )
+        };
+
+        // 2. Record whether any IssBox CSS transition/animation still needs another frame.
+        //    Drops cleanly back to `false` (RedrawRequest::Wait) the instant transitions settle.
+        self.widget_needs_redraw = redraw_req;
+
+        // 3. Forward messages emitted during RedrawRequested and honor layout invalidations.
+        if !redraw_msgs.is_empty() {
+            drop(elem);
+            for msg in redraw_msgs {
+                self.demo.update(msg);
+            }
+            #[cfg(test)]
+            {
+                self.view_build_count += 1;
+            }
+            elem = self.demo.view();
+            tree.diff(&elem);
+            node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+        } else if redraw_layout_inv {
+            node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+        }
         let layout = Layout::new(&node);
 
-        let hit_hash = hash_hit_layout(layout, self.cursor);
-        let interaction = elem.as_widget().mouse_interaction(
+        // 4. Evaluate mouse_interaction AFTER RedrawRequested + re-layout so CSS cursor is fresh.
+        self.last_interaction = elem.as_widget().mouse_interaction(
             &tree,
             layout,
             self.cursor,
             &vp_rect,
             &self.renderer,
-        );
-        let prev_interaction = self.last_interaction;
-        self.last_interaction = interaction;
-        self.dirty = false;
-
-        // Ultra-fast skip when mouse moved over the exact same widget stack & cursor with no
-        // state mutations: skips `Widget::draw`, backdrop/blur passes, rasterization, and blit!
-        if !self.force_repaint && hit_hash == self.last_hit_hash && interaction == prev_interaction {
-            self.tree = Some(tree);
-            return false;
-        }
-        self.last_hit_hash = hit_hash;
-
-        // Iced 0.14 native controls (`Button`, `Checkbox`, `TextInput`, `Scrollable`) compute
-        // their active/hovered/pressed/focused status on `Window::RedrawRequested` before `draw`.
-        let mut redraw_msgs = Vec::new();
-        let mut redraw_shell = Shell::new(&mut redraw_msgs);
-        let mut clipboard = NoopClipboard;
-        elem.as_widget_mut().update(
-            &mut tree,
-            &Event::Window(iced::window::Event::RedrawRequested(
-                iced::time::Instant::now(),
-            )),
-            layout,
-            self.cursor,
-            &self.renderer,
-            &mut clipboard,
-            &mut redraw_shell,
-            &vp_rect,
         );
 
         // CRITICAL: Always reset the tiny-skia layer stack before `Widget::draw` so primitives,
@@ -686,11 +888,13 @@ impl PreviewApp {
     ) -> Result<PreviewApp, String> {
         let demo = DemoState::from_id(demo_id)
             .ok_or_else(|| format!("unknown ISS preview demo: {demo_id}"))?;
-        let eff_dpr = dpr.clamp(0.25, 3.0);
-        let lw = logical_width.max(1);
-        let lh = logical_height.max(1);
-        let pw = ((lw as f32) * eff_dpr).round().max(1.0) as u32;
-        let ph = ((lh as f32) * eff_dpr).round().max(1.0) as u32;
+        let eff_dpr = sanitize_dpr(dpr);
+        let (pw, ph, byte_len) = compute_physical_dims(logical_width, logical_height, eff_dpr)
+            .ok_or_else(|| {
+                format!(
+                    "surface dimensions out of safe bounds: {logical_width}x{logical_height} @ {eff_dpr}x"
+                )
+            })?;
 
         let pixmap = tiny_skia::Pixmap::new(pw, ph)
             .ok_or_else(|| String::from("failed to allocate tiny-skia pixmap"))?;
@@ -709,13 +913,32 @@ impl PreviewApp {
             prev_paragraphs: Vec::new(),
             pixmap,
             clip_mask,
-            rgba_buf: vec![0; (pw * ph * 4) as usize],
+            rgba_buf: vec![0; byte_len],
             dirty_px: [0, 0, pw, ph],
             dirty: true,
             force_repaint: true,
+            widget_needs_redraw: false,
+            reduced_motion: false,
+            pending_cursor: None,
+            virtual_now: iced::time::Instant::now(),
             last_hit_hash: u64::MAX,
             last_interaction: Interaction::None,
+            #[cfg(test)]
+            view_build_count: 0,
         })
+    }
+
+    fn flush_pending_cursor(&mut self) {
+        let Some(pending) = self.pending_cursor.take() else {
+            return;
+        };
+        let ev = match pending {
+            PendingCursorEvent::Moved(position) => {
+                Event::Mouse(mouse::Event::CursorMoved { position })
+            }
+            PendingCursorEvent::Left => Event::Mouse(mouse::Event::CursorLeft),
+        };
+        self.dispatch_event(ev, false);
     }
 
     /// Returns the rendered straight-RGBA8 pixel buffer (`physical_width * physical_height * 4`).
@@ -741,15 +964,16 @@ impl PreviewApp {
         out
     }
 
-    fn reallocate_buffers(&mut self) {
-        let pw = self.phys_width;
-        let ph = self.phys_height;
+    fn try_reallocate_buffers(&mut self, pw: u32, ph: u32, byte_len: usize) -> bool {
         if let (Some(pm), Some(cm)) = (tiny_skia::Pixmap::new(pw, ph), tiny_skia::Mask::new(pw, ph))
         {
             self.pixmap = pm;
             self.clip_mask = cm;
-            self.rgba_buf.resize((pw * ph * 4) as usize, 0);
+            self.rgba_buf.resize(byte_len, 0);
             self.dirty_px = [0, 0, pw, ph];
+            true
+        } else {
+            false
         }
     }
 
@@ -767,6 +991,10 @@ impl PreviewApp {
         let mut messages: Vec<Msg> = Vec::new();
         let mut clipboard = NoopClipboard;
 
+        #[cfg(test)]
+        {
+            self.view_build_count += 1;
+        }
         let mut elem = self.demo.view();
         let mut tree = match self.tree.take() {
             Some(mut t) => {
@@ -776,7 +1004,7 @@ impl PreviewApp {
             None => Tree::new(&elem),
         };
         let node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
-        let captured = {
+        let (captured, requested_redraw, layout_invalid) = {
             let mut shell = Shell::new(&mut messages);
             elem.as_widget_mut().update(
                 &mut tree,
@@ -788,18 +1016,25 @@ impl PreviewApp {
                 &mut shell,
                 &vp_rect,
             );
-            shell.is_event_captured()
+            (
+                shell.is_event_captured(),
+                !matches!(shell.redraw_request(), iced::window::RedrawRequest::Wait),
+                shell.is_layout_invalid(),
+            )
         };
         self.tree = Some(tree);
         drop(elem);
 
+        if requested_redraw {
+            self.widget_needs_redraw = true;
+        }
         let had_messages = !messages.is_empty();
         for msg in messages {
             self.demo.update(msg);
         }
 
         self.dirty = true;
-        if had_messages || (force_if_captured && captured) {
+        if had_messages || requested_redraw || layout_invalid || (force_if_captured && captured) {
             self.force_repaint = true;
         }
     }
@@ -838,29 +1073,123 @@ mod tests {
     }
 
     #[test]
+    fn preview_app_nan_and_overflow_guards() {
+        // NaN DPR falls back safely to 1.0 without poisoning logical dimensions or viewport.
+        let mut app =
+            PreviewApp::new_native("vault-card", 400, 300, f32::NAN).expect("NaN dpr fallback");
+        assert_eq!(app.physical_width(), 400);
+        assert_eq!(app.physical_height(), 300);
+        assert!(app.logical_width().is_finite() && (app.logical_width() - 400.0).abs() < 0.01);
+        assert!(app.logical_height().is_finite() && (app.logical_height() - 300.0).abs() < 0.01);
+        assert!(app.render_frame());
+
+        // Huge dimensions that would overflow u32 `pw * ph * 4` return Err cleanly without panic.
+        assert!(
+            PreviewApp::new_native("vault-card", 40_000, 40_000, 1.0).is_err(),
+            "u32 overflow dimensions must return Err"
+        );
+        assert!(
+            PreviewApp::new_native("vault-card", u32::MAX, u32::MAX, 2.0).is_err(),
+            "u32::MAX dimensions must return Err"
+        );
+
+        // Resize with NaN/Inf DPR clamps cleanly; resize with overflowing dims is ignored safely.
+        app.resize(320, 240, f32::NAN);
+        assert_eq!(app.physical_width(), 320);
+        assert_eq!(app.physical_height(), 240);
+        assert!(app.logical_width().is_finite());
+
+        app.resize(40_000, 40_000, 1.0);
+        assert_eq!(app.physical_width(), 320, "overflow resize must keep prior valid size");
+        assert_eq!(app.physical_height(), 240);
+        app.resize_physical(50_000, 50_000, f32::INFINITY);
+        assert_eq!(app.physical_width(), 320);
+        assert_eq!(app.physical_height(), 240);
+
+        // Non-finite pointer & tick inputs are safely ignored.
+        app.pointer_move(f32::NAN, f32::INFINITY);
+        assert!(!app.tick(f32::NAN));
+        assert!(!app.tick(-10.0));
+    }
+
+    #[test]
+    fn pointer_move_coalesces_to_single_view_layout_pass() {
+        let mut app = PreviewApp::new_native("landing-kibby-review", 480, 320, 1.0)
+            .expect("init landing-kibby-review");
+        assert!(app.render_frame());
+        assert!(!app.needs_tick(), "idle Kibby card must sleep at 0% CPU");
+        assert_eq!(app.next_tick_ms(), u32::MAX);
+
+        app.view_build_count = 0;
+        // Multiple rapid pointer moves over empty corner coalesce into a single view+layout pass.
+        app.pointer_move(8.0, 8.0);
+        app.pointer_move(10.0, 10.0);
+        app.pointer_move(12.0, 12.0);
+        assert_eq!(
+            app.view_build_count, 0,
+            "pointer_move must defer view+diff+layout to render_frame"
+        );
+        let _ = app.render_frame();
+        assert_eq!(
+            app.view_build_count, 1,
+            "coalesced pointer_move + render_frame must execute view()+diff()+layout() once"
+        );
+    }
+
+    #[test]
+    fn landing_backdrops_all_5_decode_non_empty_rgba() {
+        use crate::demos::landing::{backdrop_handle, LandingLook};
+        for look_idx in 0..5 {
+            let look = LandingLook::from_index(look_idx);
+            assert!(
+                backdrop_handle(look).is_some(),
+                "embedded WebP backdrop for look {look_idx} must decode cleanly"
+            );
+        }
+    }
+
+    #[test]
     fn landing_soft_static_toggles_and_class_override_change_pixels() {
-        let mut app = PreviewApp::new("landing-soft-static", 480, 320, 1.0)
+        let mut app = PreviewApp::new_native("landing-soft-static", 480, 320, 1.0)
             .expect("init landing-soft-static");
         assert!(app.render_frame());
         let base = app.rgba_buf.clone();
 
-        // Toggle backdrop-blur-xl and scale-105 off via bitmask
+        // Playing initially -> EQ animation active at 60fps
+        assert!(app.needs_animation());
+        assert_eq!(app.next_tick_ms(), 0);
+
+        // Toggle backdrop-blur-xl and scale-105 off via bitmask -> starts 240ms CSS transition
         app.set_params(HERO_TOK_ALL & !HERO_TOK_BLUR & !HERO_TOK_SCALE, 0);
+        let _ = app.render_frame();
+        assert!(
+            app.needs_animation(),
+            "toggling blur & scale must activate IssBox CSS transition"
+        );
+        assert!(app.tick(150.0));
         assert!(app.render_frame());
-        assert_ne!(app.rgba_buf, base, "toggling blur & scale must change pixels");
+        assert_ne!(app.rgba_buf, base, "toggling blur & scale must morph pixels");
+
+        // Advance past transition duration to settle
+        let _ = app.tick(200.0);
+        let _ = app.render_frame();
 
         // Toggle rounded-3xl off
         let step1 = app.rgba_buf.clone();
         app.set_params(HERO_TOK_ALL & !HERO_TOK_RADIUS, 0);
+        let _ = app.render_frame();
+        assert!(app.tick(260.0));
         assert!(app.render_frame());
-        assert_ne!(app.rgba_buf, step1, "toggling radius must change pixels");
+        assert_ne!(app.rgba_buf, step1, "toggling radius must morph pixels");
 
         // Live tw!() class override with valid classes and typo diagnostic
         assert!(app.set_tw_classes(
             "w-full p-6 rounded-none bg-(--color-card)/90 shadow-none text-(--color-ink)"
         ));
         assert!(app.tw_diagnostic().is_empty());
-        assert!(app.render_frame());
+        let _ = app.render_frame();
+        let _ = app.tick(260.0);
+        let _ = app.render_frame();
 
         assert!(!app.set_tw_classes("w-full roundd-xl"));
         assert!(
@@ -868,63 +1197,260 @@ mod tests {
             "expected typo suggestion in diagnostic, got: {}",
             app.tw_diagnostic()
         );
+
+        // Hover seekbar & click to seek, then click play/pause to settle to 0% idle CPU
+        app.set_tw_classes("");
+        app.set_params(HERO_TOK_ALL, 0);
+        let _ = app.render_frame();
+        let _ = app.tick(300.0);
+        let _ = app.render_frame();
+
+        // Seekbar sits horizontally centered inside card around y ~= 168
+        let mut saw_seek_cursor = false;
+        for y in (148..=188).step_by(4) {
+            app.pointer_move(240.0, y as f32);
+            let _ = app.render_frame();
+            if app.cursor() == "pointer" {
+                saw_seek_cursor = true;
+                break;
+            }
+        }
+        assert!(saw_seek_cursor, "Soft Static scrubber/controls must expose pointer cursor");
+
+        // Pause playback via center play/pause button (x=240, y~=210)
+        let mut paused = false;
+        for y in (190..=240).step_by(5) {
+            app.pointer_move(240.0, y as f32);
+            app.pointer_down(240.0, y as f32, 0);
+            app.pointer_up(240.0, y as f32, 0);
+            let _ = app.render_frame();
+            if (app.state_mask() & (1 << 8)) == 0 {
+                paused = true;
+                break;
+            }
+        }
+        assert!(paused, "clicking Play/Pause must pause playback");
+        for _ in 0..40 {
+            if !app.needs_tick() {
+                break;
+            }
+            app.tick(50.0);
+            let _ = app.render_frame();
+        }
+        assert!(
+            !app.needs_tick() && app.next_tick_ms() == u32::MAX,
+            "paused Soft Static must settle to 0% idle CPU"
+        );
     }
 
     #[test]
-    fn landing_glass_pass_live_blur_radius_changes_pixels() {
-        let mut app = PreviewApp::new("landing-glass-pass", 480, 320, 1.0)
+    fn landing_glass_pass_live_blur_tilt_glare_and_ew_resize_scrubber() {
+        let mut app = PreviewApp::new_native("landing-glass-pass", 480, 320, 1.0)
             .expect("init landing-glass-pass");
         assert!(app.render_frame());
-        let blur_24 = app.rgba_buf.clone();
+        assert_eq!(app.state_mask(), 20, "Glass Pass must default to 20px blur");
+        let blur_20 = app.rgba_buf.clone();
 
         app.set_blur_px(0);
         assert_eq!(app.state_mask(), 0);
         assert!(app.render_frame());
-        assert_ne!(app.rgba_buf, blur_24, "setting blur to 0px must change pixels");
+        assert_ne!(app.rgba_buf, blur_20, "setting blur to 0px must change pixels");
 
         let blur_0 = app.rgba_buf.clone();
         app.set_blur_px(12);
         assert_eq!(app.state_mask(), 12);
         assert!(app.render_frame());
         assert_ne!(app.rgba_buf, blur_0, "setting blur to 12px must change pixels");
+
+        // Pointer move over upper stage activates 3D tilt + specular glare springs
+        let pre_tilt = app.rgba_buf.clone();
+        app.pointer_move(360.0, 90.0);
+        let _ = app.render_frame();
+        assert!(
+            app.needs_animation(),
+            "hovering Glass Pass stage must activate 3D tilt + glare springs"
+        );
+        assert_eq!(app.next_tick_ms(), 0);
+        assert!(app.tick(50.0));
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, pre_tilt, "3D tilt + glare must update pixels");
+
+        // Pointer leave smoothly eases back and settles to 0% idle CPU
+        app.pointer_leave();
+        let _ = app.render_frame();
+        for _ in 0..40 {
+            if !app.needs_tick() {
+                break;
+            }
+            app.tick(32.0);
+            let _ = app.render_frame();
+        }
+        assert!(
+            !app.needs_tick() && app.next_tick_ms() == u32::MAX,
+            "Glass Pass must settle to 0% idle after pointer leave"
+        );
+
+        // Hover blur scrubber near bottom (y ~= 295) -> must expose `ew-resize` cursor!
+        let mut scrub_y = None;
+        for y in (276..=312).step_by(2) {
+            app.pointer_move(240.0, y as f32);
+            let _ = app.render_frame();
+            if app.cursor() == "ew-resize" {
+                scrub_y = Some(y as f32);
+                break;
+            }
+        }
+        let sy = scrub_y.expect("Glass Pass blur scrubber must expose ew-resize cursor");
+
+        // Drag continuously along the track to pick an intermediate blur radius
+        app.pointer_down(120.0, sy, 0);
+        let b_low = app.state_mask();
+        app.pointer_move(340.0, sy);
+        let _ = app.render_frame();
+        let b_high = app.state_mask();
+        app.pointer_up(340.0, sy, 0);
+        assert!(
+            b_high > b_low,
+            "dragging Glass Pass scrubber must increase blur continuously ({b_low} -> {b_high})"
+        );
+
+        // Keyboard ArrowLeft nudges -2px
+        app.key_down("ArrowLeft", "", false, false, false, false);
+        assert_eq!(app.state_mask(), b_high.saturating_sub(2));
     }
 
     #[test]
     fn landing_notif_deck_interactive_click_shuffle_and_expand() {
-        let mut app = PreviewApp::new("landing-notif-deck", 480, 340, 1.0)
+        let mut app = PreviewApp::new_native("landing-notif-deck", 480, 340, 1.0)
             .expect("init landing-notif-deck");
         assert!(app.render_frame());
         assert_eq!(app.state_mask(), 0);
         let initial = app.rgba_buf.clone();
 
-        // Click "Expand deck" pill at top-right (x=420, y=28)
+        // Hover "Expand deck" pill at top-right -> pointer cursor
         app.pointer_move(420.0, 28.0);
+        let _ = app.render_frame();
+        assert_eq!(app.cursor(), "pointer");
+
+        // Click "Expand deck" pill -> activates 320ms spring fan-out!
         app.pointer_down(420.0, 28.0, 0);
         app.pointer_up(420.0, 28.0, 0);
-        assert!(app.render_frame());
+        let _ = app.render_frame();
         assert_ne!(
             app.state_mask() & (1 << 4),
             0,
             "clicking Expand deck must toggle expanded bit"
         );
+        assert!(app.needs_animation(), "expanding deck must start spring animation");
+        for _ in 0..30 {
+            app.tick(24.0);
+            let _ = app.render_frame();
+        }
         assert_ne!(app.rgba_buf, initial, "expanding deck must change pixels");
 
-        // Click top notification card (x=240, y=80) to shuffle front card
+        // Rule 1: while expanded, clicking 2nd card (y ~= 160) promotes card 1 and collapses deck!
         let expanded_px = app.rgba_buf.clone();
-        app.pointer_move(240.0, 80.0);
-        app.pointer_down(240.0, 80.0, 0);
-        app.pointer_up(240.0, 80.0, 0);
-        assert!(app.render_frame());
+        app.pointer_move(240.0, 160.0);
+        let _ = app.render_frame();
+        assert_eq!(app.cursor(), "pointer", "notification card must expose pointer cursor");
+        app.pointer_down(240.0, 160.0, 0);
+        app.pointer_up(240.0, 160.0, 0);
+        let _ = app.render_frame();
+        assert_eq!(
+            app.state_mask() & (1 << 4),
+            0,
+            "clicking expanded card must collapse deck"
+        );
         assert_eq!(
             app.state_mask() & 0x3,
             1,
-            "clicking top card must advance front_idx from 0 to 1"
+            "clicking 2nd expanded card must promote card 1 to front"
         );
-        assert_ne!(app.rgba_buf, expanded_px, "shuffling deck must change pixels");
+        for _ in 0..35 {
+            if !app.needs_tick() {
+                break;
+            }
+            app.tick(24.0);
+            let _ = app.render_frame();
+        }
+        assert_ne!(app.rgba_buf, expanded_px, "promoting & collapsing must change pixels");
+        assert!(
+            !app.needs_tick() && app.next_tick_ms() == u32::MAX,
+            "Notif Deck springs must settle to 0% idle CPU"
+        );
+
+        // Rule 2: while stacked, clicking front card (card 1, around y ~= 135) cycles it to back -> card 0 or 2
+        app.pointer_move(240.0, 135.0);
+        app.pointer_down(240.0, 135.0, 0);
+        app.pointer_up(240.0, 135.0, 0);
+        let _ = app.render_frame();
+        assert_ne!(
+            app.state_mask() & 0x3,
+            1,
+            "clicking stacked front card must cycle it to the back"
+        );
     }
 
     #[test]
-    fn landing_kibby_review_live_tw_override_and_dead_v2_pruned() {
+    fn landing_releases_panel_xray_inspector_and_cursors() {
+        let mut app = PreviewApp::new_native("landing-releases-panel", 480, 360, 1.0)
+            .expect("init landing-releases-panel");
+        assert!(app.render_frame());
+        assert_eq!(app.state_mask(), 0);
+        let idle_px = app.rgba_buf.clone();
+
+        // Hover title / crate row area (non-button) -> X-ray activates with crosshair cursor!
+        app.pointer_move(140.0, 150.0);
+        let _ = app.render_frame();
+        assert_ne!(
+            app.state_mask() >> 4,
+            0,
+            "hovering Releases panel node must activate X-ray target"
+        );
+        assert_eq!(
+            app.cursor(),
+            "crosshair",
+            "hovering non-button X-ray node must expose crosshair cursor"
+        );
+        assert!(app.tick(40.0));
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, idle_px, "X-ray outline + tooltip must repaint canvas");
+
+        // Find and hover Publish button near bottom-right of card -> pointer cursor + clickable!
+        let mut pub_pos = None;
+        for y in (260..=320).step_by(4) {
+            app.pointer_move(385.0, y as f32);
+            let _ = app.render_frame();
+            if app.cursor() == "pointer" {
+                pub_pos = Some((385.0, y as f32));
+                break;
+            }
+        }
+        let (px, py) = pub_pos.expect("Publish button must expose pointer cursor");
+        app.pointer_down(px, py, 0);
+        app.pointer_up(px, py, 0);
+        let _ = app.render_frame();
+        assert_eq!(app.state_mask() & 1, 1, "clicking Publish must set published state");
+
+        // Pointer leave clears X-ray and settles to 0% idle CPU
+        app.pointer_leave();
+        let _ = app.render_frame();
+        assert_eq!(app.state_mask() >> 4, 0);
+        for _ in 0..30 {
+            if !app.needs_tick() {
+                break;
+            }
+            app.tick(32.0);
+            let _ = app.render_frame();
+        }
+        assert!(
+            !app.needs_tick() && app.next_tick_ms() == u32::MAX,
+            "Releases Panel must settle to 0% idle after pointer leave"
+        );
+    }
+
+    #[test]
+    fn landing_kibby_review_cursors_timers_and_live_tw_override() {
         // Verify all 7 dead v2 landing demos are pruned (check DemoState directly on native host
         // since JsValue::from_str is wasm32-only).
         for dead in [
@@ -942,15 +1468,64 @@ mod tests {
             );
         }
 
-        let mut app = PreviewApp::new("landing-kibby-review", 480, 320, 1.0)
+        let mut app = PreviewApp::new_native("landing-kibby-review", 480, 320, 1.0)
             .expect("init landing-kibby-review");
         assert!(app.render_frame());
         let base = app.rgba_buf.clone();
 
+        // Locate Review (right) and Later (left of Review) buttons and assert `pointer` cursor (NEVER `text`!)
+        let mut review_pos = None;
+        let mut later_pos = None;
+        for y in (190..=265).step_by(4) {
+            app.pointer_move(345.0, y as f32);
+            let _ = app.render_frame();
+            assert_ne!(app.cursor(), "text", "Review button must NEVER show text I-beam cursor");
+            if app.cursor() == "pointer" && review_pos.is_none() {
+                review_pos = Some((345.0, y as f32));
+            }
+            app.pointer_move(275.0, y as f32);
+            let _ = app.render_frame();
+            assert_ne!(app.cursor(), "text", "Later button must NEVER show text I-beam cursor");
+            if app.cursor() == "pointer" && later_pos.is_none() {
+                later_pos = Some((275.0, y as f32));
+            }
+        }
+        let (rx, ry) = review_pos.expect("Review button must expose pointer cursor");
+        let (lx, ly) = later_pos.expect("Later button must expose pointer cursor");
+
+        // Click Review -> Reviewed state for 1500ms, then auto-reverts to 0% idle!
+        app.pointer_move(rx, ry);
+        app.pointer_down(rx, ry, 0);
+        app.pointer_up(rx, ry, 0);
+        let _ = app.render_frame();
+        assert_ne!(app.state_mask() & (1 << 4), 0, "Review click must set reviewed bit");
+        assert!(app.needs_tick(), "1500ms Reviewed timer must request scheduled wakeup");
+
+        // Advance past CSS button transition + 1500ms timer
+        app.tick(250.0);
+        let _ = app.render_frame();
+        app.tick(1300.0);
+        let _ = app.render_frame();
+        assert_eq!(app.state_mask() & (1 << 4), 0, "Reviewed state must auto-revert after 1500ms");
+
+        // Click Later -> Snoozed state for 1500ms, then auto-reverts to 0% idle!
+        app.pointer_move(lx, ly);
+        app.pointer_down(lx, ly, 0);
+        app.pointer_up(lx, ly, 0);
+        let _ = app.render_frame();
+        assert_ne!(app.state_mask() & (1 << 5), 0, "Later click must set snoozed bit");
+        assert!(app.needs_tick(), "1500ms Snoozed timer must request scheduled wakeup");
+        app.tick(1550.0);
+        let _ = app.render_frame();
+        assert_eq!(app.state_mask() & (1 << 5), 0, "Snoozed state must auto-revert after 1500ms");
+
+        // Live tw!() class override + typo diagnostic
         assert!(app.set_tw_classes(
             "w-[340px] p-10 rounded-none bg-(--color-card)/90 text-(--color-ink) shadow-none"
         ));
         assert!(app.tw_diagnostic().is_empty());
+        let _ = app.render_frame();
+        let _ = app.tick(260.0);
         assert!(app.render_frame());
         assert_ne!(app.rgba_buf, base, "live tw!() override must repaint Kibby review card");
 

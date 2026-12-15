@@ -4,6 +4,7 @@ pub mod concepts;
 pub mod guides;
 pub mod landing;
 pub mod utilities;
+pub mod widgets;
 
 use std::sync::Arc;
 
@@ -129,15 +130,21 @@ pub fn wrap_docs_look<'a>(look: LandingLook, child: UiElement<'a>) -> UiElement<
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    // Landing v0.4 real showcase demos
+    // Landing v0.3 real showcase demos
     SoftStaticTogglePlay,
     SoftStaticToggleLike,
     SoftStaticStep(f32),
-    NotifDeckShuffle,
+    SoftStaticSeek(f32),
+    NotifDeckClickCard(usize),
     NotifDeckToggleExpand,
     GlassPassSetBlur(u32),
+    GlassPassSetBlurNorm(f32),
+    GlassPassNudgeBlur(i32),
+    GlassPassPointerMove(f32, f32),
+    GlassPassPointerLeave,
     ReleasesPublish,
     ReleasesCancel,
+    ReleasesXrayHover(Option<(usize, iced::Rectangle, iced::Size)>),
     KibbyReviewAccept,
     KibbyReviewLater,
     // Getting Started: Vault
@@ -156,7 +163,7 @@ pub enum Msg {
 }
 
 pub enum DemoState {
-    // 5 real v0.4 landing-page showcase demos
+    // 5 real v0.3 landing-page showcase demos
     LandingSoftStatic(landing::SoftStaticDemo),
     LandingNotifDeck(landing::NotifDeckDemo),
     LandingGlassPass(landing::GlassPassDemo),
@@ -360,14 +367,7 @@ impl DemoState {
                 };
                 changed_mask || changed_look
             }
-            Self::LandingNotifDeck(s) => {
-                let next_exp = (a & 1) != 0;
-                let next_front = (b as usize) % 3;
-                let changed = s.expanded != next_exp || s.front_idx != next_front;
-                s.expanded = next_exp;
-                s.front_idx = next_front;
-                changed
-            }
+            Self::LandingNotifDeck(s) => s.set_params(a, b),
             Self::LandingGlassPass(s) => {
                 let next = a.min(32);
                 if s.blur_px != next {
@@ -403,13 +403,47 @@ impl DemoState {
         false
     }
 
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        match self {
+            Self::LandingSoftStatic(s) => s.set_reduced_motion(reduced),
+            Self::LandingNotifDeck(s) => s.set_reduced_motion(reduced),
+            Self::LandingGlassPass(s) => s.set_reduced_motion(reduced),
+            Self::LandingReleasesPanel(s) => s.set_reduced_motion(reduced),
+            Self::LandingKibbyReview(s) => s.set_reduced_motion(reduced),
+            _ => {}
+        }
+    }
+
+    pub fn has_active_motion(&self) -> bool {
+        match self {
+            Self::LandingSoftStatic(s) => s.has_active_motion(),
+            Self::LandingNotifDeck(s) => s.has_active_motion(),
+            Self::LandingGlassPass(s) => s.has_active_motion(),
+            Self::LandingReleasesPanel(s) => s.has_active_motion(),
+            Self::LandingKibbyReview(s) => s.has_active_motion(),
+            _ => false,
+        }
+    }
+
+    pub fn next_slow_tick_ms(&self) -> Option<u32> {
+        match self {
+            Self::LandingSoftStatic(s) => s.next_slow_tick_ms(),
+            Self::LandingKibbyReview(s) => s.next_slow_tick_ms(),
+            _ => None,
+        }
+    }
+
     pub fn needs_tick(&self) -> bool {
-        matches!(self, Self::LandingSoftStatic(s) if s.playing)
+        self.has_active_motion() || self.next_slow_tick_ms().is_some()
     }
 
     pub fn tick(&mut self, dt_ms: f32) -> bool {
         match self {
             Self::LandingSoftStatic(s) => s.tick(dt_ms),
+            Self::LandingNotifDeck(s) => s.tick(dt_ms),
+            Self::LandingGlassPass(s) => s.tick(dt_ms),
+            Self::LandingReleasesPanel(s) => s.tick(dt_ms),
+            Self::LandingKibbyReview(s) => s.tick(dt_ms),
             _ => false,
         }
     }
