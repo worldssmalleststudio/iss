@@ -11,7 +11,7 @@ import { supports, splitVariant, decl } from '../lib/tw-preview';
 import { highlightRust } from '../lib/highlight-rust';
 import { typedChain } from '../lib/typed-builder';
 import { suggestClassFix, unknownDiagnostic, suggestedFix } from '../lib/iss-suggest';
-import { mountIssCanvas, type MountedController } from '../lib/iss-wasm-client';
+import { mountIssCanvas, setIssWipePaused, type MountedController, type TwClassResult } from '../lib/iss-wasm-client';
 
 const homeWasm = new Map<string, MountedController>();
 const homeWasmReadyCbs = new Map<string, Array<(ctrl: MountedController) => void>>();
@@ -124,18 +124,46 @@ function bayer(size: number): Float32Array {
 const BAYER8 = bayer(8);
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
+const IS_LITTLE_ENDIAN = new Uint32Array(new Uint8Array([1, 2, 3, 4]).buffer)[0] === 0x04030201;
+
+function hexToU32(hex: string): number {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  const r = parseInt(clean.slice(0, 2), 16) & 0xff;
+  const g = parseInt(clean.slice(2, 4), 16) & 0xff;
+  const b = parseInt(clean.slice(4, 6), 16) & 0xff;
+  return IS_LITTLE_ENDIAN
+    ? ((0xff << 24) | (b << 16) | (g << 8) | r) >>> 0
+    : ((r << 24) | (g << 16) | (b << 8) | 0xff) >>> 0;
+}
+
 /** Ordered-dither wipe: cells of the new ground grow out from the control, the look swaps under full cover, then the cover dissolves. */
 function ditherWipe(ground: string, edgeColor: string, origin: { x: number; y: number } | undefined, swap: () => void): Promise<void> {
   return new Promise((resolve) => {
     const cell = 8;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const cols = Math.ceil(vw / cell);
+    const rows = Math.ceil(vh / cell);
+    const total = cols * rows;
+
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
-    Object.assign(canvas.style, { position: 'fixed', inset: '0', width: `${vw}px`, height: `${vh}px`, pointerEvents: 'none', zIndex: '400' });
-    canvas.width = vw;
-    canvas.height = vh;
+    Object.assign(canvas.style, {
+      position: 'fixed',
+      inset: '0',
+      width: `${cols * cell}px`,
+      height: `${rows * cell}px`,
+      pointerEvents: 'none',
+      zIndex: '400',
+      imageRendering: 'pixelated',
+      contain: 'strict',
+      transform: 'translateZ(0)',
+      willChange: 'transform',
+    });
+    canvas.width = cols;
+    canvas.height = rows;
     document.body.appendChild(canvas);
+
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       canvas.remove();
@@ -143,58 +171,102 @@ function ditherWipe(ground: string, edgeColor: string, origin: { x: number; y: n
       resolve();
       return;
     }
-    const cols = Math.ceil(vw / cell);
-    const rows = Math.ceil(vh / cell);
+
     const ox = (origin?.x ?? vw / 2) / cell;
     const oy = (origin?.y ?? vh / 2) / cell;
-    const maxD = Math.hypot(Math.max(ox, cols - ox), Math.max(oy, rows - oy));
-    const dist = new Float32Array(cols * rows);
-    const thr = new Float32Array(cols * rows);
-    for (let y = 0; y < rows; y++)
+    const maxD = Math.max(1e-4, Math.hypot(Math.max(ox, cols - ox), Math.max(oy, rows - oy)));
+    const dist = new Float32Array(total);
+    const thr = new Float32Array(total);
+    for (let y = 0; y < rows; y++) {
+      const bayerRow = (y & 7) * 8;
+      const rowOff = y * cols;
+      const dy = y - oy;
       for (let x = 0; x < cols; x++) {
-        dist[y * cols + x] = Math.hypot(x - ox, y - oy) / maxD;
-        thr[y * cols + x] = BAYER8[(y & 7) * 8 + (x & 7)];
+        const idx = rowOff + x;
+        dist[idx] = Math.hypot(x - ox, dy) / maxD;
+        thr[idx] = BAYER8[bayerRow + (x & 7)];
       }
+    }
+
+    const groundU32 = hexToU32(ground);
+    const edgeU32 = hexToU32(edgeColor);
+    const img = ctx.createImageData(cols, rows);
+    const pixels = new Uint32Array(img.data.buffer);
     const spread = 0.7;
     const front = 0.06;
+
     const draw = (p: number, covering: boolean) => {
-      ctx.clearRect(0, 0, vw, vh);
-      const body = new Path2D();
-      const edge = new Path2D();
-      for (let i = 0; i < cols * rows; i++) {
-        const f = p * (1 + spread) - dist[i] * spread;
-        const on = covering ? thr[i] < f : thr[i] >= f;
-        if (!on) continue;
-        const x = (i % cols) * cell;
-        const y = Math.floor(i / cols) * cell;
-        if (Math.abs(thr[i] - f) < front) edge.rect(x + 1, y + 1, cell - 2, cell - 2);
-        else body.rect(x, y, cell, cell);
+      const base = p * (1 + spread);
+      if (covering) {
+        for (let i = 0; i < total; i++) {
+          const f = base - dist[i] * spread;
+          const t = thr[i];
+          if (t < f) {
+            const diff = f - t;
+            pixels[i] = diff < front ? edgeU32 : groundU32;
+          } else {
+            pixels[i] = 0;
+          }
+        }
+      } else {
+        for (let i = 0; i < total; i++) {
+          const f = base - dist[i] * spread;
+          const t = thr[i];
+          if (t >= f) {
+            const diff = t - f;
+            pixels[i] = diff < front ? edgeU32 : groundU32;
+          } else {
+            pixels[i] = 0;
+          }
+        }
       }
-      ctx.fillStyle = ground;
-      ctx.fill(body);
-      ctx.fillStyle = edgeColor;
-      ctx.fill(edge);
+      ctx.putImageData(img, 0, 0);
     };
+
+    setIssWipePaused(true);
+    root.classList.add('is-wiping');
     const coverMs = 300;
     const revealMs = 360;
     const t0 = performance.now();
     let swapped = false;
+    let revealStart = 0;
+
+    const finish = () => {
+      if (!swapped) {
+        swapped = true;
+        swap();
+      }
+      canvas.remove();
+      root.classList.remove('is-wiping');
+      setIssWipePaused(false);
+      resolve();
+    };
+
     const tick = (now: number) => {
-      const t = now - t0;
-      if (t < coverMs) draw(easeInOut(t / coverMs), true);
-      else if (t < coverMs + revealMs) {
-        if (!swapped) {
-          swapped = true;
-          swap();
+      if (!swapped) {
+        const t = now - t0;
+        if (t < coverMs) {
+          draw(easeInOut(t / coverMs), true);
+          requestAnimationFrame(tick);
+          return;
         }
-        draw(easeInOut((t - coverMs) / revealMs), false);
-      } else {
-        if (!swapped) swap();
-        canvas.remove();
-        resolve();
+        // Paint full opaque cover, swap theme tokens underneath with transitions frozen,
+        // then start the reveal cleanly on the next frame so zero jump or flash occurs.
+        draw(1, true);
+        swapped = true;
+        swap();
+        revealStart = performance.now();
+        requestAnimationFrame(tick);
         return;
       }
-      requestAnimationFrame(tick);
+
+      const rt = now - revealStart;
+      if (rt < revealMs) {
+        draw(easeInOut(rt / revealMs), false);
+        requestAnimationFrame(tick);
+      } else {
+        finish();
+      }
     };
     requestAnimationFrame(tick);
   });
@@ -554,14 +626,7 @@ function initSandbox() {
 
   const tokens = () => input.value.split(/\s+/).filter(Boolean);
 
-  const render = () => {
-    const cleanVal = input.value.replace(/[\r\n]+/g, ' ');
-    if (cleanVal !== input.value) input.value = cleanVal;
-
-    const toks = tokens();
-    const kibby = homeWasm.get('landing-kibby-review');
-    const wasmRes = kibby ? kibby.setTwClasses(cleanVal) : null;
-
+  const applySandboxUi = (toks: string[], wasmRes: TwClassResult | null) => {
     let bad = new Set<string>();
     let good: string[] = toks;
     let state: 'ok' | 'error' | 'note' = 'ok';
@@ -631,6 +696,23 @@ function initSandbox() {
     const left = toks.length - good.length;
     const note2 = left ? `\n// ${left} ${left === 1 ? 'class waits' : 'classes wait'} until ${left === 1 ? 'it parses' : 'they parse'}` : '';
     typedCode.innerHTML = highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(good.join(' '))};${note2}`);
+  };
+
+  const render = () => {
+    const cleanVal = input.value.replace(/[\r\n]+/g, ' ');
+    if (cleanVal !== input.value) input.value = cleanVal;
+
+    const toks = tokens();
+    applySandboxUi(toks, null);
+
+    const kibby = homeWasm.get('landing-kibby-review');
+    if (kibby) {
+      kibby.setTwClasses(cleanVal, (wasmRes) => {
+        if (input.value.replace(/[\r\n]+/g, ' ') === cleanVal) {
+          applySandboxUi(tokens(), wasmRes);
+        }
+      });
+    }
   };
 
   input.addEventListener('keydown', (e) => {

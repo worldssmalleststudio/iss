@@ -223,12 +223,34 @@
       return id && id in LOOK_INK ? id : 'cream';
     };
 
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
     let lastLook: LookId | null = null;
     let lastCols = 0;
     let lastRows = 0;
     let lastCell = 0;
 
-    const render = (force = false) => {
+    // Fast path for theme switches: recolor the existing Bayer mask in one GPU fillRect
+    // with zero scrollHeight reads (no forced reflow) and zero JS pixel loops.
+    const recolorOnly = () => {
+      const look = getLook();
+      if (look === lastLook) return;
+      if (lastCols <= 0 || lastRows <= 0) {
+        renderGeometry(true);
+        return;
+      }
+      lastLook = look;
+      const { rgb, alpha } = LOOK_INK[look];
+      const [r, g, b] = rgb;
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      ctx.fillRect(0, 0, lastCols, lastRows);
+      ctx.globalCompositeOperation = 'source-over';
+      canvas.style.opacity = String(alpha);
+    };
+
+    const renderGeometry = (force = false) => {
       const look = getLook();
       const docW = Math.max(320, layer.clientWidth || document.documentElement.clientWidth);
       const docH = Math.max(
@@ -240,7 +262,8 @@
       const cols = Math.ceil(docW / cell);
       const rows = Math.ceil(docH / cell);
 
-      if (!force && look === lastLook && cols === lastCols && rows === lastRows && cell === lastCell) {
+      if (!force && cols === lastCols && rows === lastRows && cell === lastCell) {
+        if (look !== lastLook) recolorOnly();
         return;
       }
 
@@ -254,12 +277,8 @@
       canvas.style.width = `${cols * cell}px`;
       canvas.style.height = `${rows * cell}px`;
 
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
       const { rgb, alpha } = LOOK_INK[look];
       const [r, g, b] = rgb;
-      const aByte = Math.round(alpha * 255);
       const img = ctx.createImageData(cols, rows);
       const data = img.data;
 
@@ -280,26 +299,28 @@
             data[idx] = r;
             data[idx + 1] = g;
             data[idx + 2] = b;
-            data[idx + 3] = aByte;
+            data[idx + 3] = 255;
           }
         }
       }
 
+      ctx.globalCompositeOperation = 'source-over';
       ctx.putImageData(img, 0, 0);
+      canvas.style.opacity = String(alpha);
     };
 
     let resizeTimer: number | undefined;
     const scheduleRender = () => {
       window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => render(), 120);
+      resizeTimer = window.setTimeout(() => renderGeometry(), 120);
     };
 
-    render(true);
+    renderGeometry(true);
 
-    // Live redraw on data-look mutation and iss-look-sync event.
-    const mo = new MutationObserver(() => render());
+    // Zero-reflow instant recolor on data-look mutation and iss-look-sync event.
+    const mo = new MutationObserver(() => recolorOnly());
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-look'] });
-    document.addEventListener('iss-look-sync', () => render());
+    document.addEventListener('iss-look-sync', () => recolorOnly());
 
     // Debounced resize and document height sync with zero rAF loops.
     window.addEventListener('resize', scheduleRender, { passive: true });
@@ -307,7 +328,7 @@
       const ro = new ResizeObserver(scheduleRender);
       ro.observe(document.body);
     }
-    window.addEventListener('load', () => render(), { once: true });
+    window.addEventListener('load', () => renderGeometry(), { once: true });
   }
 
   initDitherBackdrop();
