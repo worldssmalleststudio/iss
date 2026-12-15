@@ -513,7 +513,7 @@ impl<P: Paragraph> Default for IssTextState<P> {
 /// alongside the concrete [`IssTextState`].
 pub(crate) struct IssTextTreeState {
     pub(crate) meta: crate::iss_box::IssItemMeta,
-    inner: Box<dyn std::any::Any>,
+    inner: iced::advanced::widget::tree::State,
 }
 
 impl IssTextTreeState {
@@ -521,22 +521,18 @@ impl IssTextTreeState {
     pub(crate) fn new<P: Paragraph + 'static>(meta: crate::iss_box::IssItemMeta) -> Self {
         Self {
             meta,
-            inner: Box::new(IssTextState::<P>::default()),
+            inner: iced::advanced::widget::tree::State::new(IssTextState::<P>::default()),
         }
     }
 
     #[inline]
     pub(crate) fn state_ref<P: Paragraph + 'static>(&self) -> &IssTextState<P> {
-        self.inner
-            .downcast_ref::<IssTextState<P>>()
-            .expect("IssTextTreeState paragraph type mismatch")
+        self.inner.downcast_ref::<IssTextState<P>>()
     }
 
     #[inline]
     pub(crate) fn state_mut<P: Paragraph + 'static>(&mut self) -> &mut IssTextState<P> {
-        self.inner
-            .downcast_mut::<IssTextState<P>>()
-            .expect("IssTextTreeState paragraph type mismatch")
+        self.inner.downcast_mut::<IssTextState<P>>()
     }
 }
 

@@ -747,6 +747,7 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
         self.rows.iter().map(|r| r.cells.len()).max().unwrap_or(0)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_collapsed_borders_into(
         &self,
         num_rows: usize,
@@ -851,8 +852,7 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
         let et = CollapsedBorder::from_edge(self.border_widths[0], self.border_colors[0], st);
         let eb = CollapsedBorder::from_edge(self.border_widths[2], self.border_colors[2], st);
         if et != CollapsedBorder::NONE {
-            for vis_c in 0..num_cols {
-                let slot = &mut h_edges[vis_c];
+            for slot in h_edges.iter_mut().take(num_cols) {
                 *slot = CollapsedBorder::resolve(*slot, et);
             }
         }

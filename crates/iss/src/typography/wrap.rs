@@ -533,13 +533,13 @@ pub(super) fn wrap_paragraph_pretty<P: Paragraph<Font = Font>>(
         return None;
     }
     let greedy_lines = greedy.len();
-    if greedy_lines < 2 || greedy_lines > 8 {
+    if !(2..=8).contains(&greedy_lines) {
         return None;
     }
     let clean = strip_soft_hyphens(raw);
     let words: Vec<&str> = clean.split(' ').filter(|w| !w.is_empty()).collect();
     let n = words.len();
-    if n < 3 || n > 48 {
+    if !(3..=48).contains(&n) {
         return None;
     }
     let measure = |s: &str| measure_str_width::<P>(s, cfg);
@@ -596,9 +596,9 @@ pub(super) fn wrap_paragraph_pretty<P: Paragraph<Font = Font>>(
 
     let mut best_k = 0usize;
     let mut best_cost = inf;
-    for k in 1..=greedy_lines {
-        if dp[k][n] < best_cost {
-            best_cost = dp[k][n];
+    for (k, row) in dp.iter().enumerate().take(greedy_lines + 1).skip(1) {
+        if row[n] < best_cost {
+            best_cost = row[n];
             best_k = k;
         }
     }

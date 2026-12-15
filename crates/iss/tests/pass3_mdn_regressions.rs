@@ -1450,10 +1450,10 @@ where
         ],
         tw!("w-[140px] h-[100px]"),
     );
-    fn find_n_children<'a>(
-        n: &'a iced::advanced::layout::Node,
+    fn find_n_children(
+        n: &iced::advanced::layout::Node,
         want: usize,
-    ) -> &'a [iced::advanced::layout::Node] {
+    ) -> &[iced::advanced::layout::Node] {
         if n.children().len() >= want {
             return n.children();
         }

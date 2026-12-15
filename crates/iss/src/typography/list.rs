@@ -404,12 +404,20 @@ where
             .as_ref()
             .and_then(crate::backgrounds::load_resolved_image_cached);
         list_state.marker_image_size = if let Some(ref img) = list_state.marker_image {
-            // Preserve intrinsic pixel dimensions for small icons (e.g. 8x8 SVG markers) per CSS
-            // Images L3; only downscale oversized images to fit line height.
+            // Preserve intrinsic pixel dimensions for standard icon markers (>= 8px, e.g. 8x8 SVG),
+            // downscaling oversized images to fit line height while scaling tiny (< 8px) tile markers
+            // up to ~0.85em for legibility.
             let max_side = self.line_height.max(base_font_size).max(8.0);
             let iw = (img.width as f32).max(1.0);
             let ih = (img.height as f32).max(1.0);
-            let scale = (max_side / iw).min(max_side / ih).min(1.0);
+            let scale = if iw < 8.0 && ih < 8.0 {
+                let target = (base_font_size * 0.85)
+                    .clamp(6.0, self.line_height.max(6.0))
+                    .round();
+                (target / iw).min(target / ih)
+            } else {
+                (max_side / iw).min(max_side / ih).min(1.0)
+            };
             ((iw * scale).max(1.0).round(), (ih * scale).max(1.0).round())
         } else {
             (0.0, 0.0)
@@ -472,9 +480,10 @@ where
             let suppress_img = item_ov
                 .as_ref()
                 .is_some_and(|ov| matches!(ov.counter_style, Some(CounterStyle::None)));
-            let shaped_marker = if has_img_marker && !suppress_img {
-                None
-            } else if eff_counter.is_symbolic_shape() || matches!(eff_counter, CounterStyle::None) {
+            let shaped_marker = if (has_img_marker && !suppress_img)
+                || eff_counter.is_symbolic_shape()
+                || matches!(eff_counter, CounterStyle::None)
+            {
                 None
             } else {
                 eff_counter.format_marker(i, is_rtl).map(|m| {
