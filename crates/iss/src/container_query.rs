@@ -25,8 +25,10 @@ use crate::iss_box::IssBoxConfig;
 pub struct ContainerQueryFrame {
     /// Resolved content-box inline width of the query container in CSS pixels.
     pub width: f32,
-    /// Resolved content-box block height of the query container in CSS pixels (`0.0` when indefinite).
-    pub height: f32,
+    /// Resolved content-box block height of a `container-type: size` container in CSS pixels,
+    /// or `None` for `container-type: inline-size` containers (so `cqh`/`cqb` skip to the
+    /// nearest `size` ancestor or fall back to viewport height per CSS Containment Level 3 §4).
+    pub height: Option<f32>,
     /// Optional container name from `@container/<name>`.
     pub name: Option<String>,
 }
@@ -34,14 +36,14 @@ pub struct ContainerQueryFrame {
 impl ContainerQueryFrame {
     #[inline]
     pub fn new(width: f32, name: Option<&str>) -> Self {
-        Self::with_size(width, 0.0, name)
+        Self::with_size(width, None, name)
     }
 
     #[inline]
-    pub fn with_size(width: f32, height: f32, name: Option<&str>) -> Self {
+    pub fn with_size(width: f32, height: Option<f32>, name: Option<&str>) -> Self {
         Self {
             width: width.max(0.0),
-            height: if height.is_finite() { height.max(0.0) } else { 0.0 },
+            height: height.and_then(|h| h.is_finite().then(|| h.max(0.0))),
             name: name.filter(|s| !s.is_empty()).map(str::to_owned),
         }
     }
@@ -129,18 +131,43 @@ pub(crate) struct DynamicLayoutOverride {
 }
 
 impl DynamicLayoutOverride {
-    pub(crate) fn from_style(style: &IssStyle) -> Self {
+    pub(crate) fn from_style(
+        style: &IssStyle,
+        sel_ctx: Option<&SelectorEvalContext>,
+    ) -> Self {
+        use iss_core::schema::PropId;
         let sref = style.as_style_ref();
-        let computed = sref.compute_default();
+        let computed = crate::frame_context::compute_style_live(&sref, sel_ctx);
+        let mask = sref.prop_mask();
         let flex_direction = sref.flex_direction();
         let resolved_rtl = sref.rtl_flipped();
+        let gap_x = if mask.contains(PropId::GapX) {
+            Some(computed.layout.gap_x.resolve_px(0.0))
+        } else {
+            None
+        };
+        let gap_y = if mask.contains(PropId::GapY) {
+            Some(computed.layout.gap_y.resolve_px(0.0))
+        } else {
+            None
+        };
+        let space_x = if mask.contains(PropId::SpaceX) {
+            Some(computed.layout.space_x.resolve_px(0.0))
+        } else {
+            None
+        };
+        let space_y = if mask.contains(PropId::SpaceY) {
+            Some(computed.layout.space_y.resolve_px(0.0))
+        } else {
+            None
+        };
         Self {
             flex_direction,
             flex_wrap: sref.flex_wrap(),
-            gap_x: sref.gap_x(),
-            gap_y: sref.gap_y(),
-            space_x: sref.space_x(),
-            space_y: sref.space_y(),
+            gap_x,
+            gap_y,
+            space_x,
+            space_y,
             space_x_reverse: sref.space_x_reverse(),
             space_y_reverse: sref.space_y_reverse(),
             justify_content: sref.justify_content(),
@@ -170,15 +197,19 @@ pub(crate) fn has_active_container_query() -> bool {
     crate::frame_context::FrameContext::with(|ctx| ctx.cq_depth.get() > 0)
 }
 
-/// Returns `(width, height)` of the nearest active `@container` ancestor in O(1),
-/// or `None` when no `@container` scope is active.
+/// Returns `(width, height_opt)` of the nearest active `@container` ancestor in O(1),
+/// or `None` when no `@container` scope is active. Per CSS Containment Level 3 §4, `height_opt`
+/// walks outward to the nearest `container-type: size` ancestor (skipping `inline-size` frames).
 #[inline]
-pub(crate) fn current_nearest_container_dims() -> Option<(f32, f32)> {
+pub(crate) fn current_nearest_container_dims() -> Option<(f32, Option<f32>)> {
     if !has_active_container_query() {
         return None;
     }
     crate::frame_context::FrameContext::with(|fc| {
-        fc.cq_stack.borrow().last().map(|f| (f.width, f.height))
+        let stack = fc.cq_stack.borrow();
+        let width = stack.last()?.width;
+        let height = stack.iter().rev().find_map(|f| f.height);
+        Some((width, height))
     })
 }
 
@@ -209,11 +240,11 @@ pub(crate) struct ContainerQueryGuard {
 impl ContainerQueryGuard {
     #[inline]
     pub(crate) fn enter(width: f32, name: Option<&str>) -> Self {
-        Self::enter_with_size(width, 0.0, name)
+        Self::enter_with_size(width, None, name)
     }
 
     #[inline]
-    pub(crate) fn enter_with_size(width: f32, height: f32, name: Option<&str>) -> Self {
+    pub(crate) fn enter_with_size(width: f32, height: Option<f32>, name: Option<&str>) -> Self {
         crate::frame_context::FrameContext::with(|ctx| {
             ctx.cq_depth.set(ctx.cq_depth.get() + 1);
         });

@@ -189,14 +189,10 @@ impl IssItemMeta {
                 grid_row_end: style.grid_row_end(),
                 align_self: style.align_self(),
                 justify_self: style.justify_self(),
-                has_explicit_width: matches!(
-                    style.effective_width(),
-                    Some(l) if !matches!(l, IssLength::Auto)
-                ),
-                has_explicit_height: matches!(
-                    style.effective_height(),
-                    Some(l) if !matches!(l, IssLength::Auto)
-                ),
+                has_explicit_width: style.has_authored_base_width(),
+                has_explicit_height: style.has_authored_base_height(),
+                has_dynamic_width: style.has_conditional_width(),
+                has_dynamic_height: style.has_conditional_height(),
                 min_width: style.effective_min_width(),
                 max_width: style.effective_max_width(),
                 min_height: style.effective_min_height(),
@@ -220,14 +216,10 @@ impl IssItemMeta {
                     (0.0, 0.0)
                 };
             FlexGridItemMeta {
-                has_explicit_width: matches!(
-                    style.effective_width(),
-                    Some(l) if !matches!(l, IssLength::Auto)
-                ),
-                has_explicit_height: matches!(
-                    style.effective_height(),
-                    Some(l) if !matches!(l, IssLength::Auto)
-                ),
+                has_explicit_width: style.has_authored_base_width(),
+                has_explicit_height: style.has_authored_base_height(),
+                has_dynamic_width: style.has_conditional_width(),
+                has_dynamic_height: style.has_conditional_height(),
                 content_extra_x,
                 content_extra_y,
                 margin_auto_mask: style.margin_auto_mask(),
@@ -615,6 +607,7 @@ pub(crate) struct CachedResolvedBox {
     pub(crate) visual_hash: u64,
     pub(crate) is_hidden: bool,
     pub(crate) is_query_container: bool,
+    pub(crate) is_size_container: bool,
     pub(crate) container_name: Option<String>,
     pub(crate) layout_override: Option<DynamicLayoutOverride>,
     pub(crate) inflow_pseudos: Option<InflowPseudos>,
@@ -1299,6 +1292,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) will_change: Option<WillChange>,
     pub(crate) forced_color_adjust: Option<ForcedColorAdjust>,
     pub(crate) inherited_typo: Option<Box<crate::frame_context::InheritedTypoFrame>>,
+    pub(crate) inherited_control: Option<crate::frame_context::InheritedControlFrame>,
     pub(crate) extras: Option<Box<IssBoxExtras>>,
 
     // Unified child metadata for parent containers
@@ -1874,6 +1868,14 @@ impl<'c> ResolvedBox<'c> {
         match &self.data {
             ResolvedBoxData::Static(_) => false,
             ResolvedBoxData::Cached(c) => c.is_query_container,
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_size_container(&self) -> bool {
+        match &self.data {
+            ResolvedBoxData::Static(_) => false,
+            ResolvedBoxData::Cached(c) => c.is_size_container,
         }
     }
 
@@ -2647,12 +2649,13 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     visual_hash,
                     is_hidden,
                     is_query_container: effective.is_query_container(),
+                    is_size_container: effective.is_size_container(),
                     container_name: effective
                         .container_name()
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned),
                     layout_override: if static_cfg.content_is_layout_delegate {
-                        Some(DynamicLayoutOverride::from_style(&effective))
+                        Some(DynamicLayoutOverride::from_style(&effective, Some(&ctx)))
                     } else {
                         None
                     },
@@ -2807,6 +2810,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         visual_hash,
                         is_hidden: false,
                         is_query_container: false,
+                        is_size_container: false,
                         container_name: None,
                         layout_override: None,
                         inflow_pseudos: None,
@@ -3052,12 +3056,13 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 }
                 let visual_hash = cfg.visual_hash(true, true, true);
                 let is_query_container = effective.is_query_container();
+                let is_size_container = effective.is_size_container();
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 let layout_override = if dyn_state.content_is_layout_delegate {
-                    Some(DynamicLayoutOverride::from_style(&effective))
+                    Some(DynamicLayoutOverride::from_style(&effective, Some(&ctx)))
                 } else {
                     None
                 };
@@ -3071,6 +3076,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     visual_hash,
                     is_hidden,
                     is_query_container,
+                    is_size_container,
                     container_name,
                     layout_override,
                     inflow_pseudos,

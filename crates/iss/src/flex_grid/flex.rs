@@ -435,7 +435,17 @@ where
             st.is_identity_order = true;
             st.subtree_flags = crate::iss_box::SubtreeFlags::populated_empty();
             st.divider_rects.clear();
-            let resolved = limits.resolve(eff_w_spec, eff_h_spec, Size::ZERO);
+            let rw = if eff_w_spec.is_fill() && !limits.max().width.is_finite() {
+                Length::Shrink
+            } else {
+                eff_w_spec
+            };
+            let rh = if eff_h_spec.is_fill() && !limits.max().height.is_finite() {
+                Length::Shrink
+            } else {
+                eff_h_spec
+            };
+            let resolved = limits.resolve(rw, rh, Size::ZERO);
             return layout::Node::new(resolved);
         }
 
@@ -503,7 +513,7 @@ where
                         .is_some_and(|m| m.is_absolute)
             })
             .collect();
-        let metas: Vec<FlexGridItemMeta> = self
+        let mut metas: Vec<FlexGridItemMeta> = self
             .children
             .iter()
             .enumerate()
@@ -564,7 +574,17 @@ where
                 .downcast_mut::<FlexPaintOrderState>()
                 .divider_rects
                 .clear();
-            let resolved = limits.resolve(eff_w_spec, eff_h_spec, Size::ZERO);
+            let rw = if eff_w_spec.is_fill() && !limits.max().width.is_finite() {
+                Length::Shrink
+            } else {
+                eff_w_spec
+            };
+            let rh = if eff_h_spec.is_fill() && !limits.max().height.is_finite() {
+                Length::Shrink
+            } else {
+                eff_h_spec
+            };
+            let resolved = limits.resolve(rw, rh, Size::ZERO);
             let self_cb = Size::new(
                 (resolved.width + pad_h).max(0.0),
                 (resolved.height + pad_v).max(0.0),
@@ -703,14 +723,27 @@ where
                 )
                 .is_some_and(|st| st.resize_state.as_deref().and_then(|r| r.size).is_some());
             let eff_align = effective_align_items(eff_align_items, m.align_self);
-            let explicit_cross = if is_row {
-                m.has_explicit_height || matches!(child_size.height, Length::Fixed(_))
+            let (explicit_cross, dynamic_cross) = if is_row {
+                (
+                    m.has_explicit_height || matches!(child_size.height, Length::Fixed(_)),
+                    m.has_dynamic_height,
+                )
             } else {
-                m.has_explicit_width || matches!(child_size.width, Length::Fixed(_))
+                (
+                    m.has_explicit_width || matches!(child_size.width, Length::Fixed(_)),
+                    m.has_dynamic_width,
+                )
             };
-            let pre_stretch_cross =
-                single_line_definite_cross && eff_align == AlignItems::Stretch && !explicit_cross;
+            let pre_stretch_cross = single_line_definite_cross
+                && eff_align == AlignItems::Stretch
+                && !explicit_cross
+                && !dynamic_cross;
             let cross_min = if pre_stretch_cross { avail_cross } else { 0.0 };
+            let stretch_axis = if pre_stretch_cross {
+                if is_row { 2 } else { 1 }
+            } else {
+                0
+            };
             let (min_m_opt, max_m_opt, explicit_m, fixed_m) = if is_row {
                 (
                     m.min_width,
@@ -780,7 +813,11 @@ where
                         };
                         layout::Limits::new(Size::new(cross_min, 0.0), Size::new(avail_cross, ph))
                     };
-                    let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
+                    let _flex_guard =
+                        crate::frame_context::FlexItemLayoutGuard::enter_with_stretch(
+                            true,
+                            stretch_axis,
+                        );
                     let _sel_guard = need_sel.then(|| {
                         ChildSelectorGuard::enter(
                             ChildPosition::new(i, n),
@@ -793,10 +830,19 @@ where
                         renderer,
                         &probe_limits,
                     );
-                    let pm = if is_row {
+                    if dynamic_cross || dyn_selector_child {
+                        metas[i] =
+                            read_flex_child_meta(&self.children[i], &tree.children[i], is_row);
+                    }
+                    let raw_pm = if is_row {
                         probe.size().width
                     } else {
                         probe.size().height
+                    };
+                    let pm = if raw_pm.is_finite() {
+                        raw_pm.max(0.0)
+                    } else {
+                        0.0
                     };
                     probe_nodes[i] = Some(probe);
                     if pre_stretch_cross {
@@ -822,7 +868,10 @@ where
                     };
                     layout::Limits::new(Size::new(cross_min, 0.0), Size::new(avail_cross, ph))
                 };
-                let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
+                let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter_with_stretch(
+                    true,
+                    stretch_axis,
+                );
                 let _sel_guard = need_sel.then(|| {
                     ChildSelectorGuard::enter(
                         ChildPosition::new(i, n),
@@ -835,10 +884,18 @@ where
                     renderer,
                     &probe_limits,
                 );
-                let pm = if is_row {
+                if dynamic_cross || dyn_selector_child {
+                    metas[i] = read_flex_child_meta(&self.children[i], &tree.children[i], is_row);
+                }
+                let raw_pm = if is_row {
                     probe.size().width
                 } else {
                     probe.size().height
+                };
+                let pm = if raw_pm.is_finite() {
+                    raw_pm.max(0.0)
+                } else {
+                    0.0
                 };
                 probe_nodes[i] = Some(probe);
                 if pre_stretch_cross {
@@ -847,7 +904,7 @@ where
                 pm
             };
 
-            base_main[i] = base.max(0.0);
+            base_main[i] = if base.is_finite() { base.max(0.0) } else { 0.0 };
             if !is_row && min_m_opt.is_none() && !explicit_m && m.flex_basis.is_none() {
                 let item_clipped = crate::iss_box::downcast_box_tree_state(
                     crate::iss_box::unwrap_transparent_scopes(&tree.children[i]),
@@ -968,10 +1025,15 @@ where
                                     renderer,
                                     &probe_lim,
                                 );
-                                if is_row {
+                                let raw_min = if is_row {
                                     pn.size().width
                                 } else {
                                     pn.size().height
+                                };
+                                if raw_min.is_finite() {
+                                    raw_min.max(0.0)
+                                } else {
+                                    0.0
                                 }
                             };
                             let specified_m = if explicit_m {
@@ -1022,6 +1084,19 @@ where
                     .map(|(pos, &i)| if frozen[pos] { target[pos] } else { base_main[i] })
                     .sum();
                 let mut free = container_main - line_gaps - used;
+                if !free.is_finite() {
+                    for (pos, &i) in line.iter().enumerate() {
+                        if !frozen[pos] {
+                            target[pos] = if hypo_main[i].is_finite() {
+                                hypo_main[i].max(0.0)
+                            } else {
+                                0.0
+                            };
+                            frozen[pos] = true;
+                        }
+                    }
+                    break;
+                }
 
                 if growing {
                     let sum_grow: f32 = line
@@ -1030,7 +1105,7 @@ where
                         .filter(|&(pos, _)| !frozen[pos])
                         .map(|(_, &i)| metas[i].flex_grow.unwrap_or(0.0))
                         .sum();
-                    if sum_grow <= 0.0 || free <= 0.0 {
+                    if !sum_grow.is_finite() || sum_grow <= 0.0 || free <= 0.0 {
                         for (pos, &i) in line.iter().enumerate() {
                             if !frozen[pos] {
                                 target[pos] = hypo_main[i];
@@ -1041,12 +1116,15 @@ where
                     }
                     if sum_grow < 1.0 {
                         let initial_free = container_main - line_gaps - sum_hypo;
-                        free = free.min(initial_free * sum_grow);
+                        if initial_free.is_finite() {
+                            free = free.min(initial_free * sum_grow);
+                        }
                     }
                     for (pos, &i) in line.iter().enumerate() {
                         if !frozen[pos] {
                             let g = metas[i].flex_grow.unwrap_or(0.0);
-                            target[pos] = base_main[i] + free * (g / sum_grow);
+                            let next = base_main[i] + free * (g / sum_grow);
+                            target[pos] = if next.is_finite() { next.max(0.0) } else { 0.0 };
                         }
                     }
                 } else {
@@ -1059,7 +1137,7 @@ where
                             s * base_main[i]
                         })
                         .sum();
-                    if sum_scaled <= 0.0 || free >= 0.0 {
+                    if !sum_scaled.is_finite() || sum_scaled <= 0.0 || free >= 0.0 {
                         for (pos, &i) in line.iter().enumerate() {
                             if !frozen[pos] {
                                 target[pos] = hypo_main[i];
@@ -1076,13 +1154,16 @@ where
                         .sum();
                     if sum_shrink < 1.0 {
                         let initial_free = container_main - line_gaps - sum_hypo;
-                        free = free.max(initial_free * sum_shrink);
+                        if initial_free.is_finite() {
+                            free = free.max(initial_free * sum_shrink);
+                        }
                     }
                     for (pos, &i) in line.iter().enumerate() {
                         if !frozen[pos] {
                             let s = metas[i].flex_shrink.unwrap_or(1.0);
                             let scaled = s * base_main[i];
-                            target[pos] = (base_main[i] + free * (scaled / sum_scaled)).max(0.0);
+                            let next = base_main[i] + free * (scaled / sum_scaled);
+                            target[pos] = if next.is_finite() { next.max(0.0) } else { 0.0 };
                         }
                     }
                 }
@@ -1152,15 +1233,27 @@ where
                 } else {
                     let child_size = self.children[i].as_widget().size();
                     let eff_align = effective_align_items(eff_align_items, m.align_self);
-                    let explicit_cross = if is_row {
-                        m.has_explicit_height || matches!(child_size.height, Length::Fixed(_))
+                    let (explicit_cross, dynamic_cross) = if is_row {
+                        (
+                            m.has_explicit_height || matches!(child_size.height, Length::Fixed(_)),
+                            m.has_dynamic_height,
+                        )
                     } else {
-                        m.has_explicit_width || matches!(child_size.width, Length::Fixed(_))
+                        (
+                            m.has_explicit_width || matches!(child_size.width, Length::Fixed(_)),
+                            m.has_dynamic_width,
+                        )
                     };
                     let pre_stretch_cross = single_line_definite_cross
                         && eff_align == AlignItems::Stretch
-                        && !explicit_cross;
+                        && !explicit_cross
+                        && !dynamic_cross;
                     let cross_min = if pre_stretch_cross { avail_cross } else { 0.0 };
+                    let stretch_axis = if pre_stretch_cross {
+                        if is_row { 2 } else { 1 }
+                    } else {
+                        0
+                    };
                     // Give a tiny 0.25px upper slack on unshrunk auto-sized items so f32 padding
                     // subtraction inside buttons/boxes never falsely wraps single-line text labels.
                     let has_explicit_basis = m
@@ -1185,7 +1278,11 @@ where
                             Size::new(avail_cross, final_main[i] + slack),
                         )
                     };
-                    let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
+                    let _flex_guard =
+                        crate::frame_context::FlexItemLayoutGuard::enter_with_stretch(
+                            true,
+                            stretch_axis,
+                        );
                     let _sel_guard = need_sel.then(|| {
                         ChildSelectorGuard::enter(
                             ChildPosition::new(i, n),
@@ -1196,9 +1293,14 @@ where
                     if pre_stretch_cross {
                         node_stretched_to[i] = Some(avail_cross);
                     }
-                    self.children[i]
+                    let laid = self.children[i]
                         .as_widget_mut()
-                        .layout(&mut tree.children[i], renderer, &c_limits)
+                        .layout(&mut tree.children[i], renderer, &c_limits);
+                    if dynamic_cross {
+                        metas[i] =
+                            read_flex_child_meta(&self.children[i], &tree.children[i], is_row);
+                    }
+                    laid
                 };
                 let sz = node.size();
                 let cr = if is_row { sz.height } else { sz.width };
@@ -1488,7 +1590,16 @@ where
                             Size::new(lc.max(item_cross[i]), commit_main),
                         )
                     };
-                    let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
+                    let commit_stretch_axis = if needs_stretch {
+                        if is_row { 2 } else { 1 }
+                    } else {
+                        0
+                    };
+                    let _flex_guard =
+                        crate::frame_context::FlexItemLayoutGuard::enter_with_stretch(
+                            true,
+                            commit_stretch_axis,
+                        );
                     let _sel_guard = need_sel.then(|| {
                         ChildSelectorGuard::enter(
                             ChildPosition::new(i, n),

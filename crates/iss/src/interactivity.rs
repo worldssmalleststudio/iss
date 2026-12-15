@@ -400,7 +400,42 @@ pub(crate) fn subtree_has_pointer_events_auto(tree: &Tree) -> bool {
     false
 }
 
-/// Resolves `accent-*` (including `AccentColor::Custom` via `accent_color_custom()`).
+#[inline]
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Computes WCAG 2.1 relative-luminance contrast foreground ink against `bg`:
+/// returns dark charcoal `#101010` when `L > 0.36`, else `#ffffff`.
+#[inline]
+pub(crate) fn wcag_contrast_ink(bg: Color) -> Color {
+    let l = 0.2126 * srgb_to_linear(bg.r)
+        + 0.7152 * srgb_to_linear(bg.g)
+        + 0.0722 * srgb_to_linear(bg.b);
+    if l > 0.36 {
+        to_iced_color(IssColor::hex(0x101010))
+    } else {
+        Color::WHITE
+    }
+}
+
+/// Resolves effective dark color-scheme honoring own `scheme-*`, inherited ancestor `color-scheme`,
+/// and active dark theme scope.
+#[inline]
+pub(crate) fn effective_dark_color_scheme(own: Option<ColorScheme>) -> bool {
+    match own.or_else(crate::frame_context::current_inherited_color_scheme) {
+        Some(ColorScheme::Dark | ColorScheme::OnlyDark) => true,
+        Some(ColorScheme::Light | ColorScheme::OnlyLight) => false,
+        _ => crate::selector_ctx::current_effective_dark(),
+    }
+}
+
+/// Resolves `accent-*` (including `AccentColor::Inherit`, `AccentColor::Current`,
+/// `AccentColor::Auto`, and `AccentColor::Custom`) with lexical ancestor inheritance.
 pub(crate) fn resolve_accent_color_from_style(style: &StyleRef<'_>, default_accent: Color) -> Color {
     let themed;
     let style = if style.has_theme_tokens() && crate::theme_scope::has_active_iss_theme() {
@@ -409,17 +444,21 @@ pub(crate) fn resolve_accent_color_from_style(style: &StyleRef<'_>, default_acce
     } else {
         style.clone()
     };
+    let inherited_accent = crate::frame_context::current_inherited_accent_color().map(to_iced_color);
+    let effective_default = inherited_accent.unwrap_or(default_accent);
     let text_fallback = style
         .text_color()
         .map(to_iced_color)
-        .unwrap_or(default_accent);
+        .unwrap_or(effective_default);
     match style.accent_color() {
         Some(AccentColor::Color(c)) => to_iced_color(c),
         Some(AccentColor::Current) => text_fallback,
+        Some(AccentColor::Auto) => default_accent,
+        Some(AccentColor::Inherit) => effective_default,
         _ => style
             .accent_color_custom()
             .map(to_iced_color)
-            .unwrap_or(default_accent),
+            .unwrap_or(effective_default),
     }
 }
 
@@ -838,10 +877,7 @@ where
 {
     let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
     let accent = resolve_accent_color_from_style(style, default_accent);
-    let is_dark_scheme = matches!(
-        style.color_scheme(),
-        Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-    );
+    let own_color_scheme = style.color_scheme();
     let is_appearance_none = style.appearance() == Some(Appearance::None);
     let explicit_unchecked_bg = style
         .bg()
@@ -943,10 +979,7 @@ where
             }
             c
         };
-        let eff_dark = matches!(
-            er.color_scheme(),
-            Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-        ) || crate::selector_ctx::current_effective_dark();
+        let eff_dark = effective_dark_color_scheme(er.color_scheme());
         let dyn_unchecked_bg = if eff_appearance_none {
             Color::TRANSPARENT
         } else if eff_dark {
@@ -961,9 +994,12 @@ where
         } else {
             to_iced_color(DEFAULT_BORDER_COLOR)
         };
-        let eff_accent = resolve_accent_color_from_style(&er, accent);
+        let eff_accent = resolve_accent_color_from_style(&er, default_accent);
         let eff_bg = er.resolved_bg(None).map(to_iced_color);
-        let has_explicit_accent = er.accent_color().is_some() || er.accent_color_custom().is_some();
+        let has_explicit_accent = matches!(
+            er.accent_color(),
+            Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
+        ) || er.accent_color_custom().is_some();
         let bg = if checked {
             let base = if has_explicit_accent && !eff_appearance_none {
                 scale_alpha(eff_accent)
@@ -999,7 +1035,11 @@ where
             .resolved_text_color(None)
             .map(to_iced_color)
             .or_else(|| text_color.map(scale_alpha));
-        let icon_color = scale_alpha(Color::WHITE);
+        let icon_color = if eff_appearance_none {
+            Color::TRANSPARENT
+        } else {
+            scale_alpha(wcag_contrast_ink(bg))
+        };
         checkbox::Style {
             background: Background::Color(bg),
             icon_color,
@@ -1048,7 +1088,10 @@ where
             let b = crate::widgets::ControlVisuals::from_style(style);
             (b, b, b)
         };
-        let has_explicit_accent = style.accent_color().is_some();
+        let has_explicit_accent = matches!(
+            style.accent_color(),
+            Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
+        ) || style.accent_color_custom().is_some();
         let owned = style.clone().into_owned();
         cb.size(size)
             .text_shaping(text::Shaping::Advanced)
@@ -1084,7 +1127,11 @@ where
                         } else {
                             pal.canvas
                         }),
-                        icon_color: pal.canvas,
+                        icon_color: if is_appearance_none {
+                            Color::TRANSPARENT
+                        } else {
+                            pal.canvas
+                        },
                         border: Border {
                             radius: eff_rad,
                             width: eff_bw.max(1.0),
@@ -1104,7 +1151,7 @@ where
                     }
                     c
                 };
-                let eff_dark = is_dark_scheme || crate::selector_ctx::current_effective_dark();
+                let eff_dark = effective_dark_color_scheme(own_color_scheme);
                 let unchecked_bg = explicit_unchecked_bg.unwrap_or_else(|| {
                     if is_appearance_none {
                         Color::TRANSPARENT
@@ -1121,14 +1168,22 @@ where
                         to_iced_color(DEFAULT_BORDER_COLOR)
                     }
                 });
+                let live_base_accent = if has_explicit_accent {
+                    accent
+                } else {
+                    crate::frame_context::current_inherited_accent_color()
+                        .map(to_iced_color)
+                        .unwrap_or(default_accent)
+                };
                 let eff_accent = match vis.accent_color {
                     Some(AccentColor::Color(c)) => to_iced_color(c),
                     Some(AccentColor::Current) => vis
                         .text_color
                         .map(to_iced_color)
                         .or(text_color)
-                        .unwrap_or(accent),
-                    _ => accent,
+                        .unwrap_or(live_base_accent),
+                    Some(AccentColor::Auto) => default_accent,
+                    _ => live_base_accent,
                 };
                 let state_bg = vis.bg.map(to_iced_color);
                 let bg = if checked {
@@ -1162,7 +1217,11 @@ where
                     .map(to_iced_color)
                     .or(text_color)
                     .map(scale_alpha);
-                let icon_color = scale_alpha(Color::WHITE);
+                let icon_color = if is_appearance_none {
+                    Color::TRANSPARENT
+                } else {
+                    scale_alpha(wcag_contrast_ink(bg))
+                };
                 checkbox::Style {
                     background: Background::Color(bg),
                     icon_color,

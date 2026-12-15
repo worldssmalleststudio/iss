@@ -543,7 +543,7 @@ where
                     let (cq_w, cq_h) = compute_container_content_size(&cached.cfg, limits);
                     ContainerQueryGuard::enter_with_size(
                         cq_w,
-                        cq_h,
+                        cached.is_size_container.then_some(cq_h),
                         cached.container_name.as_deref(),
                     )
                 } else {
@@ -599,6 +599,8 @@ where
         };
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg_ref.inherited_typo.as_deref());
+        let _control_guard =
+            crate::frame_context::ControlCtxGuard::push(cfg_ref.inherited_control);
         let inflow_pseudos = cached_rc.as_deref().and_then(|c| c.inflow_pseudos.as_ref());
         let abs_pseudos = cached_rc.as_deref().and_then(|c| c.abs_pseudos.as_ref());
 
@@ -904,12 +906,20 @@ where
                     dyn_state.forced_state.theme_scope_raw(),
                 );
                 let cq = if resolved.is_query_container() {
-                    let insets = cfg.border_pad.left
+                    let insets_h = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
-                    ContainerQueryGuard::enter(
-                        (surface_bounds.width - insets).max(0.0),
+                    let cq_h = resolved.is_size_container().then(|| {
+                        let insets_v = cfg.border_pad.top
+                            + cfg.border_pad.bottom
+                            + cfg.user_pad.top
+                            + cfg.user_pad.bottom;
+                        (surface_bounds.height - insets_v).max(0.0)
+                    });
+                    ContainerQueryGuard::enter_with_size(
+                        (surface_bounds.width - insets_h).max(0.0),
+                        cq_h,
                         resolved.container_name(),
                     )
                 } else {
@@ -1469,12 +1479,20 @@ where
                 );
                 let obs = DescendantHoverObserverGuard::enter(dyn_state.has_has_selector);
                 let cq = if cached.is_query_container {
-                    let insets = cfg_ref.border_pad.left
+                    let insets_h = cfg_ref.border_pad.left
                         + cfg_ref.border_pad.right
                         + cfg_ref.user_pad.left
                         + cfg_ref.user_pad.right;
-                    ContainerQueryGuard::enter(
-                        (surface_bounds.width - insets).max(0.0),
+                    let cq_h = cached.is_size_container.then(|| {
+                        let insets_v = cfg_ref.border_pad.top
+                            + cfg_ref.border_pad.bottom
+                            + cfg_ref.user_pad.top
+                            + cfg_ref.user_pad.bottom;
+                        (surface_bounds.height - insets_v).max(0.0)
+                    });
+                    ContainerQueryGuard::enter_with_size(
+                        (surface_bounds.width - insets_h).max(0.0),
+                        cq_h,
                         cached.container_name.as_deref(),
                     )
                 } else {
@@ -1819,6 +1837,8 @@ where
             .map(IssThemeTokenGuard::enter_tokens);
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
+        let _control_guard =
+            crate::frame_context::ControlCtxGuard::push(cfg.inherited_control);
 
         let (_anc_guard, _fwd_guard, _cq_guard, _suppress_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1871,12 +1891,20 @@ where
                     dyn_state.forced_state.theme_scope_raw(),
                 );
                 let cq = if resolved.is_query_container() {
-                    let insets = cfg.border_pad.left
+                    let insets_h = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
-                    ContainerQueryGuard::enter(
-                        (surface_bounds.width - insets).max(0.0),
+                    let cq_h = resolved.is_size_container().then(|| {
+                        let insets_v = cfg.border_pad.top
+                            + cfg.border_pad.bottom
+                            + cfg.user_pad.top
+                            + cfg.user_pad.bottom;
+                        (surface_bounds.height - insets_v).max(0.0)
+                    });
+                    ContainerQueryGuard::enter_with_size(
+                        (surface_bounds.width - insets_h).max(0.0),
+                        cq_h,
                         resolved.container_name(),
                     )
                 } else {
@@ -2333,6 +2361,8 @@ where
             .map(IssThemeTokenGuard::enter_tokens);
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
+        let _control_guard =
+            crate::frame_context::ControlCtxGuard::push(cfg.inherited_control);
 
         if let Some(resize_mode) = cfg.resize.filter(|&r| r != Resize::None) {
             let is_dragging = tree
@@ -2406,12 +2436,20 @@ where
                     dyn_state.forced_state.theme_scope_raw(),
                 );
                 let cq = if resolved.is_query_container() {
-                    let insets = cfg.border_pad.left
+                    let insets_h = cfg.border_pad.left
                         + cfg.border_pad.right
                         + cfg.user_pad.left
                         + cfg.user_pad.right;
-                    ContainerQueryGuard::enter(
-                        (surface_bounds.width - insets).max(0.0),
+                    let cq_h = resolved.is_size_container().then(|| {
+                        let insets_v = cfg.border_pad.top
+                            + cfg.border_pad.bottom
+                            + cfg.user_pad.top
+                            + cfg.user_pad.bottom;
+                        (surface_bounds.height - insets_v).max(0.0)
+                    });
+                    ContainerQueryGuard::enter_with_size(
+                        (surface_bounds.width - insets_h).max(0.0),
+                        cq_h,
                         resolved.container_name(),
                     )
                 } else {

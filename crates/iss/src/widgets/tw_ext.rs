@@ -2272,10 +2272,7 @@ pub(super) fn resolve_control_accent(style: &StyleRef<'_>, fallback: Color) -> C
 
 #[inline]
 fn control_is_dark_scheme(style: &StyleRef<'_>) -> bool {
-    matches!(
-        style.color_scheme(),
-        Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-    ) || crate::selector_ctx::current_effective_dark()
+    crate::interactivity::effective_dark_color_scheme(style.color_scheme())
 }
 
 #[inline]
@@ -2296,10 +2293,14 @@ pub(super) fn is_static_control_style(style: &StyleRef<'_>, state: &IssNodeState
 #[derive(Clone, Copy)]
 pub(super) struct SliderStaticSnap {
     accent: Color,
+    has_explicit_accent: bool,
+    opacity: f32,
+    appearance_none: bool,
+    explicit_bg: Option<Color>,
+    explicit_border_col: Option<Color>,
     track_bg_light: Color,
     track_bg_dark: Color,
-    style_is_dark: bool,
-    border_col: Color,
+    own_color_scheme: Option<ColorScheme>,
     bw: f32,
     rad: iced::border::Radius,
     rail_w: f32,
@@ -2313,10 +2314,12 @@ impl SliderStaticSnap {
             c.a = (c.a * op).clamp(0.0, 1.0);
             c
         };
-        let style_is_dark = matches!(
-            er.color_scheme(),
-            Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-        );
+        let own_color_scheme = er.color_scheme();
+        let appearance_none = er.appearance() == Some(Appearance::None);
+        let has_explicit_accent = matches!(
+            er.accent_color(),
+            Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
+        ) || er.accent_color_custom().is_some();
         let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
         let accent = scale_a(resolve_control_accent(er, default_accent));
         let explicit_bg = er.resolved_bg(None).map(|c| scale_a(to_iced_color(c)));
@@ -2324,11 +2327,14 @@ impl SliderStaticSnap {
             explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0xd4d4d8))));
         let track_bg_dark =
             explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0x3f3f46))));
-        let border_col = er
+        let explicit_border_col = er
             .resolved_border_color(None)
-            .map(|c| scale_a(to_iced_color(c)))
-            .unwrap_or(accent);
-        let bw = er.uniform_border_width().unwrap_or(1.0);
+            .map(|c| scale_a(to_iced_color(c)));
+        let bw = if appearance_none {
+            er.uniform_border_width().unwrap_or(0.0)
+        } else {
+            er.uniform_border_width().unwrap_or(1.0)
+        };
         let rad = if er.has_border_radius() {
             let authored_r = er.authored_border_radius();
             let resolved_r = if authored_r.has_percent() {
@@ -2343,16 +2349,27 @@ impl SliderStaticSnap {
         } else {
             iced::border::Radius::from(4.0)
         };
-        let rail_w = match er.effective_height() {
-            Some(IssLength::Px(h)) => (h * 0.35).clamp(2.0, 12.0),
-            _ => 4.0,
+        let rail_w = if appearance_none {
+            match er.effective_height() {
+                Some(IssLength::Px(h)) => h.max(2.0),
+                _ => 12.0,
+            }
+        } else {
+            match er.effective_height() {
+                Some(IssLength::Px(h)) => (h * 0.35).clamp(2.0, 12.0),
+                _ => 4.0,
+            }
         };
         Self {
             accent,
+            has_explicit_accent,
+            opacity: op,
+            appearance_none,
+            explicit_bg,
+            explicit_border_col,
             track_bg_light,
             track_bg_dark,
-            style_is_dark,
-            border_col,
+            own_color_scheme,
             bw,
             rad,
             rail_w,
@@ -2362,7 +2379,41 @@ impl SliderStaticSnap {
 
     #[inline]
     pub(super) fn to_style(self, status: slider::Status) -> slider::Style {
-        let dark = self.style_is_dark || crate::selector_ctx::current_effective_dark();
+        if self.appearance_none {
+            let bg = self.explicit_bg.unwrap_or(Color::TRANSPARENT);
+            let bcol = self.explicit_border_col.unwrap_or(Color::TRANSPARENT);
+            return slider::Style {
+                rail: slider::Rail {
+                    backgrounds: (Background::Color(bg), Background::Color(bg)),
+                    width: self.rail_w,
+                    border: Border {
+                        color: bcol,
+                        width: self.bw,
+                        radius: self.rad,
+                    },
+                },
+                handle: slider::Handle {
+                    shape: slider::HandleShape::Rectangle {
+                        width: 0,
+                        border_radius: iced::border::Radius::from(0.0),
+                    },
+                    background: Background::Color(Color::TRANSPARENT),
+                    border_width: 0.0,
+                    border_color: Color::TRANSPARENT,
+                },
+            };
+        }
+        let dark = crate::interactivity::effective_dark_color_scheme(self.own_color_scheme);
+        let live_accent = if self.has_explicit_accent {
+            self.accent
+        } else if let Some(inh) = crate::frame_context::current_inherited_accent_color() {
+            let mut c = to_iced_color(inh);
+            c.a = (c.a * self.opacity).clamp(0.0, 1.0);
+            c
+        } else {
+            self.accent
+        };
+        let live_border = self.explicit_border_col.unwrap_or(live_accent);
         let (accent, track_bg, border_col, rail_border_col, rail_bw) =
             if let Some(pal) =
                 crate::selector_ctx::effective_forced_colors_palette(self.forced_color_adjust)
@@ -2380,7 +2431,7 @@ impl SliderStaticSnap {
                 } else {
                     self.track_bg_light
                 };
-                (self.accent, track_bg, self.border_col, Color::TRANSPARENT, 0.0)
+                (live_accent, track_bg, live_border, Color::TRANSPARENT, 0.0)
             };
         let handle_r = match status {
             slider::Status::Dragged => 9.0,
@@ -2441,9 +2492,11 @@ pub(super) fn eval_slider_style(
 #[derive(Clone, Copy)]
 struct ProgressBarStaticSnap {
     bar_col: Color,
+    has_explicit_accent: bool,
+    opacity: f32,
     bg_light: Color,
     bg_dark: Color,
-    style_is_dark: bool,
+    own_color_scheme: Option<ColorScheme>,
     bcol: Color,
     bw: f32,
     rad: iced::border::Radius,
@@ -2457,10 +2510,11 @@ impl ProgressBarStaticSnap {
             c.a = (c.a * op).clamp(0.0, 1.0);
             c
         };
-        let style_is_dark = matches!(
-            er.color_scheme(),
-            Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-        );
+        let own_color_scheme = er.color_scheme();
+        let has_explicit_accent = matches!(
+            er.accent_color(),
+            Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
+        ) || er.accent_color_custom().is_some();
         let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
         let bar_col = scale_a(resolve_control_accent(
             er,
@@ -2494,9 +2548,11 @@ impl ProgressBarStaticSnap {
         };
         Self {
             bar_col,
+            has_explicit_accent,
+            opacity: op,
             bg_light,
             bg_dark,
-            style_is_dark,
+            own_color_scheme,
             bcol,
             bw,
             rad,
@@ -2506,14 +2562,23 @@ impl ProgressBarStaticSnap {
 
     #[inline]
     fn to_style(self) -> progress_bar::Style {
-        let dark = self.style_is_dark || crate::selector_ctx::current_effective_dark();
+        let dark = crate::interactivity::effective_dark_color_scheme(self.own_color_scheme);
+        let live_bar_col = if self.has_explicit_accent {
+            self.bar_col
+        } else if let Some(inh) = crate::frame_context::current_inherited_accent_color() {
+            let mut c = to_iced_color(inh);
+            c.a = (c.a * self.opacity).clamp(0.0, 1.0);
+            c
+        } else {
+            self.bar_col
+        };
         let (bg_col, bar_col, bcol, bw) = if let Some(pal) =
             crate::selector_ctx::effective_forced_colors_palette(self.forced_color_adjust)
         {
             (pal.canvas, pal.highlight, pal.canvas_text, self.bw.max(1.0))
         } else {
             let bg_col = if dark { self.bg_dark } else { self.bg_light };
-            (bg_col, self.bar_col, self.bcol, self.bw)
+            (bg_col, live_bar_col, self.bcol, self.bw)
         };
         progress_bar::Style {
             background: Background::Color(bg_col),
@@ -2559,7 +2624,10 @@ struct TogglerStateColors {
 struct TogglerStaticSnap {
     active: TogglerStateColors,
     disabled: TogglerStateColors,
-    style_is_dark: bool,
+    has_explicit_accent: bool,
+    opacity_active: f32,
+    opacity_disabled: f32,
+    own_color_scheme: Option<ColorScheme>,
     bw: f32,
     border_radius: Option<iced::border::Radius>,
     forced_color_adjust: Option<ForcedColorAdjust>,
@@ -2611,10 +2679,13 @@ impl TogglerStaticSnap {
     }
 
     fn from_style(er: &StyleRef<'_>) -> Self {
-        let style_is_dark = matches!(
-            er.color_scheme(),
-            Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-        );
+        let own_color_scheme = er.color_scheme();
+        let has_explicit_accent = matches!(
+            er.accent_color(),
+            Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
+        ) || er.accent_color_custom().is_some();
+        let opacity_active = er.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+        let opacity_disabled = er.opacity().unwrap_or(0.5).clamp(0.0, 1.0);
         let bw = er.uniform_border_width().unwrap_or(0.0);
         let border_radius = er.has_border_radius().then(|| {
             let authored_r = er.authored_border_radius();
@@ -2631,7 +2702,10 @@ impl TogglerStaticSnap {
         Self {
             active: Self::build_colors(er, false),
             disabled: Self::build_colors(er, true),
-            style_is_dark,
+            has_explicit_accent,
+            opacity_active,
+            opacity_disabled,
+            own_color_scheme,
             bw,
             border_radius,
             forced_color_adjust: er.forced_color_adjust(),
@@ -2646,11 +2720,25 @@ impl TogglerStaticSnap {
             }
             toggler::Status::Disabled { is_toggled } => (is_toggled, true),
         };
-        let dark = self.style_is_dark || crate::selector_ctx::current_effective_dark();
+        let dark = crate::interactivity::effective_dark_color_scheme(self.own_color_scheme);
         let cols = if disabled {
             self.disabled
         } else {
             self.active
+        };
+        let live_accent = if self.has_explicit_accent {
+            cols.accent
+        } else if let Some(inh) = crate::frame_context::current_inherited_accent_color() {
+            let mut c = to_iced_color(inh);
+            let op = if disabled {
+                self.opacity_disabled
+            } else {
+                self.opacity_active
+            };
+            c.a = (c.a * op).clamp(0.0, 1.0);
+            c
+        } else {
+            cols.accent
         };
         let (bg, bw, bcol, fg, tc) = if let Some(pal) =
             crate::selector_ctx::effective_forced_colors_palette(self.forced_color_adjust)
@@ -2664,7 +2752,7 @@ impl TogglerStaticSnap {
             )
         } else {
             let bg = if toggled {
-                cols.accent
+                live_accent
             } else if dark {
                 cols.off_bg_dark
             } else {
@@ -2956,8 +3044,12 @@ where
         if style.is_hidden() {
             return IssHidden::new().into();
         }
-        if let Some(IssLength::Px(sz)) = style.effective_width() {
-            self = self.size(sz.max(10.0));
+        let radio_size = match style.effective_width() {
+            Some(IssLength::Px(sz)) => sz.max(10.0),
+            _ => 16.0,
+        };
+        if style.effective_width().is_some() {
+            self = self.size(radio_size);
         }
         if let Some(sz) = style.font_size() {
             self = self.text_size(sz);
@@ -2969,6 +3061,11 @@ where
             self = self.spacing(gap);
         }
 
+        let is_appearance_none = style.appearance() == Some(Appearance::None);
+        let radio_status_cell = is_appearance_none.then(|| {
+            std::rc::Rc::new(std::cell::Cell::new((false, false)))
+        });
+        let status_writer = radio_status_cell.clone();
         let owned = style.clone().into_owned();
         let closure_state = state.clone();
         self = self.style(move |_theme: &Theme, status| {
@@ -2976,6 +3073,9 @@ where
                 radio::Status::Active { is_selected } => (is_selected, false),
                 radio::Status::Hovered { is_selected } => (is_selected, true),
             };
+            if let Some(ref cell) = status_writer {
+                cell.set((selected, hovered));
+            }
             let mut self_f = closure_state.flags();
             if selected {
                 self_f = self_f.union(NodeStateFlags::CHECKED);
@@ -2998,6 +3098,16 @@ where
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
             let er = eff.as_style_ref();
+            let tc = er.resolved_text_color(None).map(to_iced_color);
+            if er.appearance() == Some(Appearance::None) {
+                return radio::Style {
+                    background: Background::Color(Color::TRANSPARENT),
+                    dot_color: Color::TRANSPARENT,
+                    border_width: 0.0,
+                    border_color: Color::TRANSPARENT,
+                    text_color: tc,
+                };
+            }
             let bw = er.uniform_border_width().unwrap_or(1.5);
             if let Some(pal) =
                 crate::selector_ctx::effective_forced_colors_palette(er.forced_color_adjust())
@@ -3043,7 +3153,6 @@ where
                         scale_a(to_iced_color(DEFAULT_BORDER_COLOR))
                     }
                 });
-            let tc = er.resolved_text_color(None).map(to_iced_color);
             radio::Style {
                 background: Background::Color(bg),
                 dot_color: accent,
@@ -3053,10 +3162,234 @@ where
             }
         });
 
-        if control_needs_outer_wrapper(&style, &state) || style.has_padding() {
-            wrap_control_outer(self.into(), &style, state, true, false, false, false)
+        let elem: Element<'a, Message, Theme, Renderer> = if let Some(status_cell) =
+            radio_status_cell
+        {
+            Element::new(AppearanceNoneRadio {
+                inner: self.into(),
+                style: style.clone().into_owned(),
+                state: state.clone(),
+                indicator_size: radio_size,
+                status_cell,
+            })
         } else {
             self.into()
+        };
+
+        if control_needs_outer_wrapper(&style, &state) || style.has_padding() {
+            wrap_control_outer(elem, &style, state, true, false, false, false)
+        } else {
+            elem
         }
+    }
+}
+
+/// Custom indicator painter for `Radio::tw` with `appearance-none` / `[appearance:none]`.
+///
+/// The inner native Iced `Radio` paints only its label (with transparent circle/dot) while
+/// preserving 100% of native layout, click hit-testing, and `on_click` message handling.
+/// This wrapper paints the authored `bg-*`, `border-*`, and `rounded-*` box cleanly over the
+/// indicator slot with zero leaked UA circle or center dot.
+struct AppearanceNoneRadio<'a, Message, Theme, Renderer> {
+    inner: Element<'a, Message, Theme, Renderer>,
+    style: IssStyle,
+    state: IssNodeState,
+    indicator_size: f32,
+    status_cell: std::rc::Rc<std::cell::Cell<(bool, bool)>>,
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for AppearanceNoneRadio<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn size(&self) -> Size<Length> {
+        self.inner.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.inner.as_widget().size_hint()
+    }
+
+    fn tag(&self) -> tree::Tag {
+        self.inner.as_widget().tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.inner.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.inner.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.inner.as_widget().diff(tree);
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.inner.as_widget_mut().layout(tree, renderer, limits)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.inner.as_widget_mut().update(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.inner
+            .as_widget()
+            .mouse_interaction(tree, layout, cursor, viewport, renderer)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.inner
+            .as_widget_mut()
+            .operate(tree, layout, renderer, operation);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        // Draw inner Radio first: paints only the label (circle/dot are transparent) and updates
+        // `status_cell` with live `(is_selected, is_hovered)`.
+        self.inner
+            .as_widget()
+            .draw(tree, renderer, theme, style, layout, cursor, viewport);
+
+        let (selected, hovered) = self.status_cell.get();
+        let mut self_f = self.state.flags();
+        if selected {
+            self_f = self_f.union(NodeStateFlags::CHECKED);
+        }
+        if hovered {
+            self_f = self_f.union(NodeStateFlags::HOVER);
+        }
+        if !self_f.contains(NodeStateFlags::DISABLED) {
+            self_f = self_f.union(NodeStateFlags::ENABLED);
+        }
+        let (ctx, desc_ops, direct_ops) =
+            crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                self_f,
+                self.state.attrs(),
+                NodeStateFlags::NONE,
+                &[],
+                false,
+                self.state.theme_scope_raw(),
+            );
+        let eff = crate::selector_ctx::resolve_cascaded_style(
+            &self.style,
+            &ctx,
+            &desc_ops,
+            &direct_ops,
+        );
+        let er = eff.as_style_ref();
+        let op = er.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+        let scale_a = |mut c: Color| {
+            c.a = (c.a * op).clamp(0.0, 1.0);
+            c
+        };
+        let bg = er
+            .resolved_bg(None)
+            .map(|c| scale_a(to_iced_color(c)))
+            .unwrap_or(Color::TRANSPARENT);
+        let bw = if er.has_any_border_width_set() {
+            er.uniform_border_width().unwrap_or(1.0)
+        } else {
+            0.0
+        };
+        let bcol = er
+            .resolved_border_color(None)
+            .map(|c| scale_a(to_iced_color(c)))
+            .unwrap_or_else(|| {
+                if bw > 0.0 {
+                    scale_a(to_iced_color(DEFAULT_BORDER_COLOR))
+                } else {
+                    Color::TRANSPARENT
+                }
+            });
+        let sz = self.indicator_size;
+        let rad = if er.has_border_radius() {
+            crate::decorators::corners_to_radius(er.resolve_border_radius(sz, sz))
+        } else {
+            iced::border::Radius::from(0.0)
+        };
+        let bounds = layout.bounds();
+        let x = if crate::selector_ctx::is_current_direction_rtl() {
+            bounds.x + (bounds.width - sz).max(0.0)
+        } else {
+            bounds.x
+        };
+        let y = bounds.y + ((bounds.height - sz) * 0.5).max(0.0);
+        let quad_bounds = Rectangle {
+            x,
+            y,
+            width: sz,
+            height: sz,
+        };
+        if bg.a > 0.0 || (bw > 0.0 && bcol.a > 0.0) {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: quad_bounds,
+                    border: Border {
+                        color: bcol,
+                        width: bw,
+                        radius: rad,
+                    },
+                    shadow: iced::Shadow::default(),
+                    snap: true,
+                },
+                Background::Color(bg),
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.inner
+            .as_widget_mut()
+            .overlay(tree, layout, renderer, viewport, translation)
     }
 }

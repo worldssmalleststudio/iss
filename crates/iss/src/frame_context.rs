@@ -210,13 +210,27 @@ impl Drop for DelegateInsetsGuard {
 /// Flexbox Section 8.1 instead of claiming `Length::Fill`).
 pub(crate) struct FlexItemLayoutGuard {
     prev: bool,
+    prev_stretch_axis: u8,
 }
 
 impl FlexItemLayoutGuard {
     #[inline]
     pub(crate) fn enter(active: bool) -> Self {
-        let prev = FrameContext::with(|ctx| ctx.in_flex_item_layout.replace(active));
-        Self { prev }
+        Self::enter_with_stretch(active, 0)
+    }
+
+    /// Enters flex-item layout tracking with an optional `items-stretch` cross axis hint
+    /// (`0` = none, `1` = width stretched by `items-stretch`, `2` = height stretched by `items-stretch`).
+    #[inline]
+    pub(crate) fn enter_with_stretch(active: bool, stretch_axis: u8) -> Self {
+        FrameContext::with(|ctx| {
+            let prev = ctx.in_flex_item_layout.replace(active);
+            let prev_stretch_axis = ctx.flex_cross_stretch_axis.replace(stretch_axis);
+            Self {
+                prev,
+                prev_stretch_axis,
+            }
+        })
     }
 }
 
@@ -224,6 +238,7 @@ impl Drop for FlexItemLayoutGuard {
     fn drop(&mut self) {
         let _ = FrameContext::try_with(|ctx| {
             ctx.in_flex_item_layout.set(self.prev);
+            ctx.flex_cross_stretch_axis.set(self.prev_stretch_axis);
         });
     }
 }
@@ -417,6 +432,90 @@ pub(crate) fn current_inherited_typo() -> Option<InheritedTypoFrame> {
     FrameContext::with(|fc| fc.inherited_typo_stack.borrow().last().cloned())
 }
 
+/// Inherited form-control properties (`accent-color` and `color-scheme`) authored on an ancestor
+/// container and propagated down the widget tree to descendant checkboxes, radios, and sliders.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct InheritedControlFrame {
+    /// `Some(Some(c))` sets a concrete accent color, `Some(None)` resets via `accent-auto`,
+    /// and `None` preserves the ancestor's inherited accent color.
+    pub(crate) accent: Option<Option<iss_core::IssColor>>,
+    /// `Some(cs)` overrides `color-scheme`, `None` preserves the ancestor's scheme.
+    pub(crate) color_scheme: Option<iss_core::ColorScheme>,
+}
+
+/// Active resolved inherited form-control context on [`FrameContext::control_ctx_stack`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct InheritedControlCtx {
+    pub(crate) accent: Option<iss_core::IssColor>,
+    pub(crate) color_scheme: Option<iss_core::ColorScheme>,
+}
+
+/// Scoped RAII guard pushing an [`InheritedControlFrame`] onto [`FrameContext`].
+pub(crate) struct ControlCtxGuard {
+    pushed: bool,
+}
+
+impl ControlCtxGuard {
+    #[inline]
+    pub(crate) fn push(frame: Option<InheritedControlFrame>) -> Self {
+        let Some(frame) = frame else {
+            return Self { pushed: false };
+        };
+        FrameContext::with(|fc| {
+            let mut stack = fc.control_ctx_stack.borrow_mut();
+            let prev = stack.last().copied().unwrap_or_default();
+            let merged = InheritedControlCtx {
+                accent: match frame.accent {
+                    Some(opt) => opt,
+                    None => prev.accent,
+                },
+                color_scheme: frame.color_scheme.or(prev.color_scheme),
+            };
+            stack.push(merged);
+            fc.control_ctx_depth.set(fc.control_ctx_depth.get() + 1);
+        });
+        Self { pushed: true }
+    }
+}
+
+impl Drop for ControlCtxGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pushed {
+            let _ = FrameContext::try_with(|fc| {
+                fc.control_ctx_stack.borrow_mut().pop();
+                fc.control_ctx_depth
+                    .set(fc.control_ctx_depth.get().saturating_sub(1));
+            });
+        }
+    }
+}
+
+/// Returns the active inherited ancestor `accent-color` in O(1) (single branch when empty).
+#[inline]
+pub(crate) fn current_inherited_accent_color() -> Option<iss_core::IssColor> {
+    FrameContext::with(|fc| {
+        if fc.control_ctx_depth.get() == 0 {
+            return None;
+        }
+        fc.control_ctx_stack.borrow().last().and_then(|c| c.accent)
+    })
+}
+
+/// Returns the active inherited ancestor `color-scheme` in O(1) (single branch when empty).
+#[inline]
+pub(crate) fn current_inherited_color_scheme() -> Option<iss_core::ColorScheme> {
+    FrameContext::with(|fc| {
+        if fc.control_ctx_depth.get() == 0 {
+            return None;
+        }
+        fc.control_ctx_stack
+            .borrow()
+            .last()
+            .and_then(|c| c.color_scheme)
+    })
+}
+
 /// Single entry on [`FrameContext::theme_token_stack`] carrying the layer's [`TokenTable`],
 /// the pre-merged cumulative `Arc<TokenTable>` for O(1) `StyleSpec::compute()` access, and
 /// an optional source [`IssTheme`] for custom breakpoints and viewport-relative raw tokens.
@@ -540,11 +639,11 @@ pub(crate) fn current_live_compute_env(
             if sc.viewport_height.is_none() {
                 e.viewport_h_px = live_vp_h;
             }
-            if let Some((cw, ch)) = cq_dims {
+            if let Some((cw, ch_opt)) = cq_dims {
                 if sc.container_width.is_none() {
                     e.container_w_px = cw;
                 }
-                e.container_h_px = if ch > 0.0 { ch } else { e.viewport_h_px };
+                e.container_h_px = ch_opt.unwrap_or(e.viewport_h_px);
             } else if sc.container_width.is_none() {
                 e.container_w_px = e.viewport_w_px;
                 e.container_h_px = e.viewport_h_px;
@@ -553,7 +652,7 @@ pub(crate) fn current_live_compute_env(
         }
         None => {
             let (cq_w, cq_h) = match cq_dims {
-                Some((cw, ch)) => (cw, if ch > 0.0 { ch } else { live_vp_h }),
+                Some((cw, ch_opt)) => (cw, ch_opt.unwrap_or(live_vp_h)),
                 None => (live_vp_w, live_vp_h),
             };
             let (dark, reduced_motion, contrast_more, contrast_less, forced_colors) =
@@ -611,6 +710,16 @@ pub(crate) fn current_live_compute_env(
     if sel_ctx.is_none() && crate::selector_ctx::is_current_direction_rtl() {
         env.states = env.states.union(iss_core::NodeStateFlags::RTL);
     }
+    if FrameContext::with(|fc| fc.control_ctx_depth.get() > 0) {
+        let ctrl = FrameContext::with(|fc| fc.control_ctx_stack.borrow().last().copied())
+            .unwrap_or_default();
+        if let Some(a) = ctrl.accent {
+            inherited.accent_color = Some(a);
+        }
+        if let Some(cs) = ctrl.color_scheme {
+            inherited.color_scheme = cs;
+        }
+    }
     (inherited, env)
 }
 
@@ -645,6 +754,17 @@ pub(crate) fn current_live_unit_fingerprint() -> u64 {
                 h ^= u64::from(te.line_height.to_abs_px(te.font_size_px).to_bits());
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
             }
+        if fc.cq_depth.get() > 0 {
+            let stack = fc.cq_stack.borrow();
+            if let Some(last) = stack.last() {
+                h ^= u64::from(last.width.to_bits());
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            if let Some(ch) = stack.iter().rev().find_map(|f| f.height) {
+                h ^= u64::from(ch.to_bits()) ^ 0x517c_c1b7_2722_0a95;
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
         h
     })
 }
@@ -736,6 +856,7 @@ pub(crate) struct FrameContext {
     pub(crate) scroll_flex_cross_h: Cell<Option<f32>>,
     pub(crate) delegate_insets: Cell<Option<DelegateInsets>>,
     pub(crate) in_flex_item_layout: Cell<bool>,
+    pub(crate) flex_cross_stretch_axis: Cell<u8>,
     pub(crate) subgrid_cols_stack: RefCell<Vec<SubgridAxisCtx>>,
     pub(crate) subgrid_rows_stack: RefCell<Vec<SubgridAxisCtx>>,
     pub(crate) draw_has_abs_cb: Cell<bool>,
@@ -782,6 +903,8 @@ pub(crate) struct FrameContext {
     // 4. Typography environment, shaping cache, and L1 Weak<ct::Buffer> pin pools
     pub(crate) text_env_depth: Cell<u32>,
     pub(crate) text_env_stack: RefCell<Vec<Arc<iss_core::TextEnv>>>,
+    pub(crate) control_ctx_depth: Cell<u32>,
+    pub(crate) control_ctx_stack: RefCell<Vec<InheritedControlCtx>>,
     pub(crate) list_inside_first_line_indent: Cell<f32>,
     pub(crate) text_env_lh_stack: RefCell<Vec<ResolvedLineHeight>>,
     pub(crate) inherited_typo_depth: Cell<u32>,
@@ -829,6 +952,7 @@ impl FrameContext {
             scroll_flex_cross_h: Cell::new(None),
             delegate_insets: Cell::new(None),
             in_flex_item_layout: Cell::new(false),
+            flex_cross_stretch_axis: Cell::new(0),
             subgrid_cols_stack: RefCell::new(Vec::new()),
             subgrid_rows_stack: RefCell::new(Vec::new()),
             draw_has_abs_cb: Cell::new(false),
@@ -874,6 +998,8 @@ impl FrameContext {
             scene_3d_stack: RefCell::new(Vec::new()),
             text_env_depth: Cell::new(0),
             text_env_stack: RefCell::new(Vec::new()),
+            control_ctx_depth: Cell::new(0),
+            control_ctx_stack: RefCell::new(Vec::new()),
             list_inside_first_line_indent: Cell::new(0.0),
             text_env_lh_stack: RefCell::new(Vec::new()),
             inherited_typo_depth: Cell::new(0),

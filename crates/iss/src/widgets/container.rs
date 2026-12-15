@@ -197,8 +197,10 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         grid_row_end: style.grid_row_end(),
         align_self: style.align_self(),
         justify_self: style.justify_self(),
-        has_explicit_width: matches!(style.effective_width(), Some(l) if !matches!(l, IssLength::Auto)),
-        has_explicit_height: matches!(style.effective_height(), Some(l) if !matches!(l, IssLength::Auto)),
+        has_explicit_width: style.has_authored_base_width(),
+        has_explicit_height: style.has_authored_base_height(),
+        has_dynamic_width: style.has_conditional_width(),
+        has_dynamic_height: style.has_conditional_height(),
         min_width: style.effective_min_width(),
         max_width: style.effective_max_width(),
         min_height: style.effective_min_height(),
@@ -412,6 +414,8 @@ pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
                 || m.contains(iss_core::schema::PropId::LetterSpacing)
                 || m.contains(iss_core::schema::PropId::WordSpacing)
                 || m.contains(iss_core::schema::PropId::TextTransform)
+                || m.contains(iss_core::schema::PropId::AccentColor)
+                || m.contains(iss_core::schema::PropId::ColorScheme)
         }
 }
 
@@ -1598,6 +1602,8 @@ pub(crate) fn build_iss_box_config_with_ctx(
             justify_self: mask.contains(PropId::JustifySelf).then_some(rt.justify_self),
             has_explicit_width: rt.width_definite,
             has_explicit_height: rt.height_definite,
+            has_dynamic_width: style.has_conditional_width(),
+            has_dynamic_height: style.has_conditional_height(),
             min_width: style.effective_min_width(),
             max_width: style.effective_max_width(),
             min_height: style.effective_min_height(),
@@ -1615,6 +1621,8 @@ pub(crate) fn build_iss_box_config_with_ctx(
         FlexGridItemMeta {
             has_explicit_width: rt.width_definite,
             has_explicit_height: rt.height_definite,
+            has_dynamic_width: style.has_conditional_width(),
+            has_dynamic_height: style.has_conditional_height(),
             content_extra_x: extra.width,
             content_extra_y: extra.height,
             margin_auto_mask: rt.margin_auto_mask,
@@ -1699,6 +1707,19 @@ pub(crate) fn build_iss_box_config_with_ctx(
     let backdrop_root = computed.creates_backdrop_root();
     let inherited_typo =
         crate::frame_context::InheritedTypoFrame::from_computed(style, &computed).map(Box::new);
+    let inherited_control = {
+        let has_accent = mask.contains(PropId::AccentColor)
+            && !matches!(style.accent_color(), Some(iss_core::AccentColor::Inherit));
+        let has_scheme = mask.contains(PropId::ColorScheme);
+        if has_accent || has_scheme {
+            Some(crate::frame_context::InheritedControlFrame {
+                accent: has_accent.then_some(computed.interaction.accent_color),
+                color_scheme: has_scheme.then_some(computed.interaction.color_scheme),
+            })
+        } else {
+            None
+        }
+    };
     let line_height = mask.contains(PropId::LineHeight).then_some(match rt.line_height {
         iss_core::values::ResolvedLineHeight::Relative(r) => LineHeight::Relative(r),
         iss_core::values::ResolvedLineHeight::AbsolutePx(px) => LineHeight::Absolute(px),
@@ -1832,6 +1853,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
         will_change,
         forced_color_adjust,
         inherited_typo,
+        inherited_control,
         extras: IssBoxExtras::pack(
             cursor_custom,
             style

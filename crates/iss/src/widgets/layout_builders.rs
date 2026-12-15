@@ -669,7 +669,6 @@ where
             && style.pos_left().is_some_and(IssOffset::is_definite)
             && style.pos_right().is_some_and(IssOffset::is_definite));
     let outer_has_height = !matches!(box_h, Length::Shrink)
-        || has_flex_grow
         || (is_out_of_flow_position(pos)
             && style.pos_top().is_some_and(IssOffset::is_definite)
             && style.pos_bottom().is_some_and(IssOffset::is_definite));
@@ -973,6 +972,7 @@ where
         will_change: crate::interactivity::resolve_effective_will_change(&style),
         forced_color_adjust: style.forced_color_adjust(),
         inherited_typo,
+        inherited_control: None,
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
             style

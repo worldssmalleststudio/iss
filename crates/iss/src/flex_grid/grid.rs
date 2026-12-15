@@ -849,7 +849,17 @@ where
             st.is_identity_order = true;
             st.needs_layered_paint = false;
             st.subtree_flags = crate::iss_box::SubtreeFlags::populated_empty();
-            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
+            let rw = if self.width.is_fill() && !limits.max().width.is_finite() {
+                Length::Shrink
+            } else {
+                self.width
+            };
+            let rh = if self.height.is_fill() && !limits.max().height.is_finite() {
+                Length::Shrink
+            } else {
+                self.height
+            };
+            let resolved = limits.resolve(rw, rh, Size::ZERO);
             return layout::Node::new(resolved);
         }
 

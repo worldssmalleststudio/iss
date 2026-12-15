@@ -28,7 +28,7 @@ use iss_core::{
 };
 
 use crate::container_query::{
-    compute_container_content_width, ContainerQueryGuard, DynamicLayoutOverride,
+    compute_container_content_size, ContainerQueryGuard, DynamicLayoutOverride,
     PendingLayoutOverrideGuard,
 };
 use crate::decorators::{corners_to_radius, current_z_pass, subtree_has_escaping_z, ZPassGuard};
@@ -947,12 +947,13 @@ where
                             && eff_ref.display() != Some(Display::InlineFlex);
                 }
                 let is_query_container = effective.is_query_container();
+                let is_size_container = effective.is_size_container();
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
                 let layout_override = if dyn_state.content_is_layout_delegate {
-                    Some(DynamicLayoutOverride::from_style(&effective))
+                    Some(DynamicLayoutOverride::from_style(&effective, Some(&ctx)))
                 } else {
                     None
                 };
@@ -986,6 +987,7 @@ where
                     visual_hash,
                     is_hidden,
                     is_query_container,
+                    is_size_container,
                     container_name,
                     layout_override,
                     inflow_pseudos: None,
@@ -1521,8 +1523,12 @@ where
                     dyn_state.forced_state.theme_scope_raw(),
                 );
                 let cq = if cached.is_query_container {
-                    let cq_w = compute_container_content_width(&cached.cfg, limits);
-                    ContainerQueryGuard::enter(cq_w, cached.container_name.as_deref())
+                    let (cq_w, cq_h) = compute_container_content_size(&cached.cfg, limits);
+                    ContainerQueryGuard::enter_with_size(
+                        cq_w,
+                        cached.is_size_container.then_some(cq_h),
+                        cached.container_name.as_deref(),
+                    )
                 } else {
                     ContainerQueryGuard::none()
                 };

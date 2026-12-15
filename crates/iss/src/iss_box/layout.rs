@@ -482,6 +482,11 @@ where
         inflow: Option<&InflowPseudos>,
         user_resized: Option<Size>,
     ) -> layout::Node {
+        // Consume any `items-stretch` cross-axis hint from our direct parent `IssFlex` so
+        // grandchildren never inherit it, and explicit authored widths/heights are never erased
+        // by a stale parent `items-stretch` tight `min_w`/`min_h`.
+        let cross_stretch_axis =
+            crate::frame_context::FrameContext::with(|fc| fc.flex_cross_stretch_axis.replace(0));
         // Step 0: CSS intrinsic-sizing probes (`min-content` / Flexbox §4.5 content-based min-main).
         let probe_mode =
             crate::frame_context::FrameContext::with(|fc| fc.layout_probe_mode.get());
@@ -854,11 +859,13 @@ where
                 parent_max.width,
                 cfg.content_extra.width,
             ) {
-                if tight_parent_w {
+                if tight_parent_w && cross_stretch_axis != 1 {
                     min_w = w.clamp(min_w, max_w);
                 } else {
-                    // CSS Box Sizing L3: a definite authored width (such as `w-full box-content`)
-                    // is NOT clamped down to `parent_max.width` unless `max-width` was explicitly authored.
+                    // CSS Box Sizing L3 + CSS Flexbox L1: a definite authored width (such as
+                    // `w-full box-content`, `w-[clamp(...)]`, `w-(--var)`, or `@container:w-*`)
+                    // is NOT clamped up by a parent's `items-stretch` `min_w` or down to
+                    // `parent_max.width` unless `max-width` was explicitly authored.
                     let mut eff_w = w.max(0.0);
                     if let Some(cap) = explicit_max_w {
                         eff_w = eff_w.min(cap);
@@ -866,7 +873,12 @@ where
                     if let Some(floor) = explicit_min_w {
                         eff_w = eff_w.max(floor);
                     }
-                    min_w = eff_w.max(box_limits.min().width);
+                    let floor_parent = if cross_stretch_axis == 1 {
+                        0.0
+                    } else {
+                        box_limits.min().width
+                    };
+                    min_w = eff_w.max(floor_parent);
                 }
                 max_w = min_w;
             }
@@ -875,7 +887,7 @@ where
                 parent_max.height,
                 cfg.content_extra.height,
             ) {
-                if tight_parent_h {
+                if tight_parent_h && cross_stretch_axis != 2 {
                     min_h = h.clamp(min_h, max_h);
                 } else {
                     let mut eff_h = h.max(0.0);
@@ -885,7 +897,12 @@ where
                     if let Some(floor) = explicit_min_h {
                         eff_h = eff_h.max(floor);
                     }
-                    min_h = eff_h.max(box_limits.min().height);
+                    let floor_parent = if cross_stretch_axis == 2 {
+                        0.0
+                    } else {
+                        box_limits.min().height
+                    };
+                    min_h = eff_h.max(floor_parent);
                 }
                 max_h = min_h;
             }

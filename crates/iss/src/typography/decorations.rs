@@ -449,6 +449,13 @@ fn build_text_config<'a>(
     });
 
     let mask = style.prop_mask();
+    let live_font_size = if style.has_live_unit_deps()
+        && mask.contains(iss_core::schema::PropId::FontSize)
+    {
+        Some(crate::frame_context::compute_style_live(style, None).text.env.font_size_px)
+    } else {
+        style.font_size()
+    };
     TextConfig {
         content: transformed,
         style_width,
@@ -456,7 +463,7 @@ fn build_text_config<'a>(
         width,
         fast_width,
         height,
-        font_size: style.font_size(),
+        font_size: live_font_size,
         line_height: style.resolved_line_height(),
         font_override: FontOverride::from_style(style),
         color: text_color,
@@ -969,6 +976,7 @@ where
         if style.features().is_none()
             && !style.is_hidden()
             && !style.truncate()
+            && !style.has_live_unit_deps()
             && !matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
         {
             let cfg = build_text_config(content.into_fragment(), style, style, None, false);
@@ -1019,6 +1027,7 @@ where
         if style.has_selector_features()
             || style.has_unresolved_dark()
             || style.has_theme_tokens()
+            || style.has_live_unit_deps()
             || !forced_state.is_empty()
             || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
                 && !style.rtl_flipped())

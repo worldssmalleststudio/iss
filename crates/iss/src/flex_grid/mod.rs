@@ -38,6 +38,8 @@ pub(crate) struct FlexGridItemMeta {
     pub(crate) justify_self: Option<JustifySelf>,
     pub(crate) has_explicit_width: bool,
     pub(crate) has_explicit_height: bool,
+    pub(crate) has_dynamic_width: bool,
+    pub(crate) has_dynamic_height: bool,
     pub(crate) min_width: Option<IssLength>,
     pub(crate) max_width: Option<IssLength>,
     pub(crate) min_height: Option<IssLength>,
@@ -71,6 +73,8 @@ where
                 || !matches!(hint.width, Length::Shrink),
             has_explicit_height: meta.flex_grid.has_explicit_height
                 || !matches!(hint.height, Length::Shrink),
+            has_dynamic_width: meta.flex_grid.has_dynamic_width,
+            has_dynamic_height: meta.flex_grid.has_dynamic_height,
             margin_auto_mask: meta.flex_grid.margin_auto_mask,
             content_extra_x: meta.flex_grid.content_extra_x,
             content_extra_y: meta.flex_grid.content_extra_y,
@@ -107,6 +111,8 @@ where
                 || !matches!(hint.width, Length::Shrink),
             has_explicit_height: meta.flex_grid.has_explicit_height
                 || !matches!(hint.height, Length::Shrink),
+            has_dynamic_width: meta.flex_grid.has_dynamic_width,
+            has_dynamic_height: meta.flex_grid.has_dynamic_height,
             margin_auto_mask: meta.flex_grid.margin_auto_mask,
             content_extra_x: meta.flex_grid.content_extra_x,
             content_extra_y: meta.flex_grid.content_extra_y,
@@ -145,7 +151,6 @@ pub(super) fn resolve_iss_length(len: Option<IssLength>, container_axis: f32) ->
             Some(container_axis)
         }
         IssLength::Percent(p) if container_axis.is_finite() => Some(container_axis * (p / 100.0)),
-        IssLength::Percent(0.0) => Some(0.0),
         IssLength::CalcLinear(p, x) if container_axis.is_finite() => {
             Some(IssLength::eval_calc_linear(p, x, container_axis))
         }
