@@ -421,9 +421,12 @@ where
             (IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_), None) => self
                 .mode
                 .static_cfg()
-                .and_then(IssBoxConfig::custom_vars_theme)
-                .map(IssThemeTokenGuard::enter),
-            (_, Some(c)) => c.cfg.custom_vars_theme().map(IssThemeTokenGuard::enter),
+                .and_then(IssBoxConfig::custom_vars_tokens)
+                .map(IssThemeTokenGuard::enter_tokens),
+            (_, Some(c)) => c
+                .cfg
+                .custom_vars_tokens()
+                .map(IssThemeTokenGuard::enter_tokens),
             _ => None,
         };
 
@@ -1307,8 +1310,8 @@ where
         }
 
         let _custom_vars_guard = cfg_ref
-            .custom_vars_theme()
-            .map(IssThemeTokenGuard::enter);
+            .custom_vars_tokens()
+            .map(IssThemeTokenGuard::enter_tokens);
 
         let (_anc_guard, _obs_guard, _fwd_guard, _cq_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1731,7 +1734,9 @@ where
         if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return;
         }
-        let _custom_vars_guard = cfg.custom_vars_theme().map(IssThemeTokenGuard::enter);
+        let _custom_vars_guard = cfg
+            .custom_vars_tokens()
+            .map(IssThemeTokenGuard::enter_tokens);
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
 
@@ -2270,7 +2275,9 @@ where
         if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return mouse::Interaction::None;
         }
-        let _custom_vars_guard = cfg.custom_vars_theme().map(IssThemeTokenGuard::enter);
+        let _custom_vars_guard = cfg
+            .custom_vars_tokens()
+            .map(IssThemeTokenGuard::enter_tokens);
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
 

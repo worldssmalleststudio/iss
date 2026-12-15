@@ -868,6 +868,7 @@ where
     let margin = style.resolved_margin();
     let hint = elem.as_widget().size();
     let computed = std::sync::Arc::new(style.compute_default());
+    let computed_tokens = std::sync::Arc::clone(&computed.tokens);
     let filter_chain = crate::filters::resolve_filter_chain(&style, false, Color::BLACK);
     let backdrop_filter_chain = crate::filters::resolve_filter_chain(&style, true, Color::BLACK);
     let has_backdrop_filter = !backdrop_filter_chain.is_empty();
@@ -949,7 +950,9 @@ where
         inherited_typo: crate::frame_context::InheritedTypoFrame::from_style(&style).map(Box::new),
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
-            style.scoped_tokens_theme().map(std::sync::Arc::new),
+            style
+                .has_scoped_tokens()
+                .then(|| std::sync::Arc::clone(&computed_tokens)),
         ),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,

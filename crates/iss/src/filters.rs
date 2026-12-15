@@ -655,17 +655,7 @@ pub(crate) fn resolve_filter_chain(
     is_backdrop: bool,
     current_color: Color,
 ) -> iss_core::values::FilterChain {
-    let mut parent = iss_core::InheritedEnv::default();
-    if crate::theme_scope::has_active_iss_theme() {
-        let mut table = iss_core::token::TokenTable::empty();
-        crate::theme_scope::with_active_theme_refs(|themes| {
-            for t in themes {
-                let entries = t.to_token_table().flatten_to_vec();
-                table = iss_core::token::TokenTable::extend(&table, &entries);
-            }
-        });
-        parent.tokens = table;
-    }
+    let mut parent = iss_core::InheritedEnv::root(crate::theme_scope::current_active_token_table());
     let cur = iss_core::IssColor::rgba(
         (current_color.r * 255.0).round().clamp(0.0, 255.0) as u8,
         (current_color.g * 255.0).round().clamp(0.0, 255.0) as u8,

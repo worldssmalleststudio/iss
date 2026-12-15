@@ -31,7 +31,7 @@ pub use crate::{
     FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
     FontWeight, ForcedColorAdjust, ForcedColorsPalette, GradientDirection, GradientInterp,
     GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset,
-    IntoIss, IntoOptionalStyle, IntoThemeEase, Isolation, IssBackdropHost, IssBox, IssColor,
+    IntoIss, IntoOptionalStyle, IntoThemeEase, IntoThemeTokens, Isolation, IssBackdropHost, IssBox, IssColor,
     IssContext, IssContrast, IssDirScope, IssDirection, IssFlex, IssGrid, IssGroupState, IssImage,
     IssLength, IssList, IssNode, IssNodeState, IssOffset, IssPseudoBox, IssScaleScope,
     IssScrollBox, IssSelectorBox, IssStyle, IssSurface, IssSvg, IssTable, IssTableCaption,

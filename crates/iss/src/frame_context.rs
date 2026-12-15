@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use iced::{mouse, Rectangle};
 use iced_graphics::text::cosmic_text as ct;
+use iss_core::token::TokenTable;
 use iss_core::values::ResolvedLineHeight;
 use iss_core::{IssTheme, ResolvedCorners};
 
@@ -339,6 +340,16 @@ pub(crate) fn current_inherited_typo() -> Option<InheritedTypoFrame> {
     FrameContext::with(|fc| fc.inherited_typo_stack.borrow().last().cloned())
 }
 
+/// Single entry on [`FrameContext::theme_token_stack`] carrying the layer's [`TokenTable`],
+/// the pre-merged cumulative `Arc<TokenTable>` for O(1) `StyleSpec::compute()` access, and
+/// an optional source [`IssTheme`] for custom breakpoints and viewport-relative raw tokens.
+#[derive(Debug, Clone)]
+pub(crate) struct ThemeTokenEntry {
+    pub(crate) tokens: Arc<TokenTable>,
+    pub(crate) merged: Arc<TokenTable>,
+    pub(crate) legacy_theme: Option<Arc<IssTheme>>,
+}
+
 type AssetErrorHook = Box<dyn Fn(&AssetError)>;
 
 thread_local! {
@@ -394,7 +405,7 @@ pub(crate) struct FrameContext {
     pub(crate) child_cursor_explicit: Cell<bool>,
     pub(crate) current_theme_scope: Cell<u8>,
     pub(crate) theme_token_depth: Cell<u32>,
-    pub(crate) theme_token_stack: RefCell<Vec<Arc<IssTheme>>>,
+    pub(crate) theme_token_stack: RefCell<Vec<ThemeTokenEntry>>,
     pub(crate) perspective_stack: RefCell<Vec<Option<PerspectiveCtx>>>,
     pub(crate) scene_3d_stack: RefCell<Vec<crate::transforms::Scene3DFrame>>,
 

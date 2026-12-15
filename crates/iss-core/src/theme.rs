@@ -819,7 +819,13 @@ impl IssTheme {
         use crate::values::{BoxShadowList, EasingSpec, FontFamilyEntry, ResolvedBoxShadow, ResolvedLength};
         use crate::storage::SmallCow;
 
-        let mut pairs: Vec<(TokenId, TokenValue)> = Vec::with_capacity(self.tokens.len());
+        let mut pairs: Vec<(TokenId, TokenValue)> = Vec::with_capacity(self.tokens.len() + 1);
+        if (self.spacing_unit_px - 4.0).abs() > 1e-4 && !self.contains_canonical("--spacing") {
+            pairs.push((
+                TokenId::from_name("--spacing"),
+                TokenValue::Length(ResolvedLength::Px(self.spacing_unit_px)),
+            ));
+        }
         for entry in &self.tokens {
             let id = TokenId::from_name(&entry.key);
             let val = match &entry.val {
@@ -897,6 +903,8 @@ impl IssTheme {
                         Some(TokenValue::Number(ms))
                     } else if let Ok(n) = raw.trim().parse::<f32>() {
                         Some(TokenValue::Number(n))
+                    } else if let Some(pts) = parse_theme_cubic_bezier(raw) {
+                        Some(TokenValue::Easing(EasingSpec::CubicBezier(pts)))
                     } else if entry.parsed_shadow.is_some() {
                         if let Some(crate::values::BoxShadowDecl::Explicit(items)) =
                             crate::parser::spec_ast::parse_box_shadow_list(raw)
@@ -981,6 +989,20 @@ impl IssTheme {
             return StyleRef::owned(sref.resolve_theme_and_viewport(&[self], &ctx));
         }
         sref.resolve(viewport_width, self.is_dark)
+    }
+}
+
+impl From<&IssTheme> for std::sync::Arc<crate::token::TokenTable> {
+    #[inline]
+    fn from(theme: &IssTheme) -> Self {
+        theme.to_token_table()
+    }
+}
+
+impl From<IssTheme> for std::sync::Arc<crate::token::TokenTable> {
+    #[inline]
+    fn from(theme: IssTheme) -> Self {
+        theme.to_token_table()
     }
 }
 

@@ -746,6 +746,26 @@ pub(crate) fn current_effective_dark() -> bool {
     })
 }
 
+/// Returns the active viewport dimensions `(width, height)` from `with_media_prefs`
+/// (defaulting to `(1280.0, 720.0)` when no media viewport override is active).
+#[inline]
+pub(crate) fn current_media_viewport_dims() -> (f32, f32) {
+    crate::frame_context::FrameContext::with(|ctx| {
+        if !ctx.has_media_override.get() {
+            return (1280.0, 720.0);
+        }
+        ctx.selector_tls
+            .borrow()
+            .media_override
+            .map_or((1280.0, 720.0), |vp| {
+                (
+                    if vp.width > 0.0 { vp.width } else { 1280.0 },
+                    if vp.height > 0.0 { vp.height } else { 720.0 },
+                )
+            })
+    })
+}
+
 #[inline]
 pub(crate) fn inc_selector_depth() {
     crate::frame_context::FrameContext::with(|ctx| {
@@ -1610,11 +1630,16 @@ fn resolve_cascaded_style_inner(
     let no_inherited = desc_ops.is_empty() && direct_ops.is_empty();
     let needs_themes = base_style.has_theme_tokens() || !no_inherited;
     if needs_themes {
-        crate::theme_scope::with_active_theme_refs(|themes| {
-            let eval_ctx = iss_core::EvalCtx::from_selector_ctx(ctx)
+        let vp_w = ctx.viewport_width.unwrap_or(1280.0);
+        let vp_h = ctx.viewport_height.unwrap_or(720.0);
+        crate::theme_scope::with_active_theme_and_tokens(vp_w, vp_h, |tokens, themes| {
+            let mut eval_ctx = iss_core::EvalCtx::from_selector_ctx(ctx)
                 .with_themes(themes)
                 .with_inherited(desc_ops, direct_ops)
                 .with_drop_resolved_decls(drop_resolved_decls);
+            if let Some(t) = tokens {
+                eval_ctx = eval_ctx.with_token_table(t);
+            }
             if no_inherited {
                 iss_core::evaluate_ref(base_style.as_style_ref(), &eval_ctx).into_owned()
             } else {

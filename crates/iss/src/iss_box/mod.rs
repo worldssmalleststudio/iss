@@ -981,24 +981,24 @@ pub(crate) enum PosMode {
     Fixed,
 }
 
-/// Out-of-line storage for rare string/theme fields on [`IssBoxConfig`].
+/// Out-of-line storage for rare string/token fields on [`IssBoxConfig`].
 pub(crate) struct IssBoxExtras {
     pub(crate) cursor_custom: Option<String>,
-    pub(crate) custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
+    pub(crate) custom_vars_tokens: Option<std::sync::Arc<iss_core::token::TokenTable>>,
 }
 
 impl IssBoxExtras {
     #[inline]
     pub(crate) fn pack(
         cursor_custom: Option<String>,
-        custom_vars_theme: Option<std::sync::Arc<iss_core::IssTheme>>,
+        custom_vars_tokens: Option<std::sync::Arc<iss_core::token::TokenTable>>,
     ) -> Option<Box<Self>> {
-        if cursor_custom.is_none() && custom_vars_theme.is_none() {
+        if cursor_custom.is_none() && custom_vars_tokens.is_none() {
             None
         } else {
             Some(Box::new(Self {
                 cursor_custom,
-                custom_vars_theme,
+                custom_vars_tokens,
             }))
         }
     }
@@ -1114,10 +1114,10 @@ impl IssBoxConfig {
     }
 
     #[inline]
-    pub(super) fn custom_vars_theme(&self) -> Option<std::sync::Arc<iss_core::IssTheme>> {
+    pub(super) fn custom_vars_tokens(&self) -> Option<std::sync::Arc<iss_core::token::TokenTable>> {
         self.extras
             .as_deref()
-            .and_then(|e| e.custom_vars_theme.as_ref().map(std::sync::Arc::clone))
+            .and_then(|e| e.custom_vars_tokens.as_ref().map(std::sync::Arc::clone))
     }
 
     #[inline]

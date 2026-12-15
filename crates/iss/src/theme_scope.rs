@@ -7,8 +7,9 @@
 //! and nested CSS custom property (`@theme` / `var(--*)` / `(--*)`) inheritance during
 //! layout, draw, and event dispatch without recompiling or re-parsing styles.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
+use iss_core::token::TokenTable;
 use iss_core::{IssStyle, IssTheme};
 
 use iced::advanced::layout::{self, Layout};
@@ -106,6 +107,91 @@ pub(crate) struct AncestorOverlayScope {
     pub(crate) container_query: Option<(f32, Option<String>)>,
 }
 
+/// Scoped token payload accepted by [`IssThemeProvider`], [`theme_provider`], and
+/// [`with_iss_theme`].
+///
+/// Unifies compile-time typed [`TokenTable`] (`define_tokens!::default_table()`) and
+/// dynamic [`IssTheme`] registries on one `Arc<TokenTable>` propagation path.
+#[derive(Debug, Clone)]
+pub struct ThemeTokensInput {
+    pub(crate) tokens: Arc<TokenTable>,
+    pub(crate) legacy_theme: Option<Arc<IssTheme>>,
+}
+
+impl ThemeTokensInput {
+    #[inline]
+    pub(crate) fn from_token_table(tokens: Arc<TokenTable>) -> Self {
+        Self {
+            tokens,
+            legacy_theme: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from_iss_theme(theme: Arc<IssTheme>) -> Self {
+        let tokens = theme.to_token_table();
+        Self {
+            tokens,
+            legacy_theme: Some(theme),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn identity_hash(&self) -> u64 {
+        match &self.legacy_theme {
+            Some(t) => {
+                let ptr = Arc::as_ptr(t) as usize as u64;
+                ptr.wrapping_mul(0x0000_0100_0000_01b3) ^ (t.len() as u64)
+            }
+            None => {
+                let ptr = Arc::as_ptr(&self.tokens) as usize as u64;
+                ptr.wrapping_mul(0x0000_0100_0000_01b3) ^ (self.tokens.own_len() as u64)
+            }
+        }
+    }
+}
+
+/// Converts a theme or typed [`TokenTable`] into a scoped provider payload for
+/// [`IssThemeProvider`], [`theme_provider`], and [`with_iss_theme`].
+pub trait IntoThemeTokens {
+    fn into_theme_tokens(self) -> ThemeTokensInput;
+}
+
+impl IntoThemeTokens for ThemeTokensInput {
+    #[inline]
+    fn into_theme_tokens(self) -> ThemeTokensInput {
+        self
+    }
+}
+
+impl IntoThemeTokens for Arc<TokenTable> {
+    #[inline]
+    fn into_theme_tokens(self) -> ThemeTokensInput {
+        ThemeTokensInput::from_token_table(self)
+    }
+}
+
+impl IntoThemeTokens for TokenTable {
+    #[inline]
+    fn into_theme_tokens(self) -> ThemeTokensInput {
+        ThemeTokensInput::from_token_table(Arc::new(self))
+    }
+}
+
+impl IntoThemeTokens for Arc<IssTheme> {
+    #[inline]
+    fn into_theme_tokens(self) -> ThemeTokensInput {
+        ThemeTokensInput::from_iss_theme(self)
+    }
+}
+
+impl IntoThemeTokens for IssTheme {
+    #[inline]
+    fn into_theme_tokens(self) -> ThemeTokensInput {
+        ThemeTokensInput::from_iss_theme(Arc::new(self))
+    }
+}
+
 /// Captured RAII scope re-entered around every `iced::advanced::overlay::Overlay` method
 /// (`layout`, `draw`, `update`, `mouse_interaction`, `operate`, and nested `overlay`) so
 /// `dark:*`, `@theme`, `rtl:*`, `group-*`, `peer-*`, and `@container` never drop inside Iced overlays.
@@ -113,7 +199,7 @@ pub(crate) struct AncestorOverlayScope {
 pub(crate) enum OverlayScope {
     ThemeDark(bool),
     Direction(iss_core::IssDirection),
-    ThemeTokens(Arc<IssTheme>),
+    ThemeTokens(ThemeTokensInput),
     RenderScale(f32),
     Ancestor(Box<AncestorOverlayScope>),
     Captured(Box<CapturedOverlayScope>),
@@ -152,8 +238,8 @@ impl OverlayScope {
             Self::Direction(dir) => OverlayScopeGuard::Direction {
                 _g: crate::selector_ctx::DirectionGuard::enter(*dir),
             },
-            Self::ThemeTokens(theme) => OverlayScopeGuard::ThemeTokens {
-                _g: IssThemeTokenGuard::enter(Arc::clone(theme)),
+            Self::ThemeTokens(input) => OverlayScopeGuard::ThemeTokens {
+                _g: IssThemeTokenGuard::enter_input(input.clone()),
             },
             Self::RenderScale(scale) => OverlayScopeGuard::RenderScale {
                 _g: crate::effects::RenderScaleGuard::enter(*scale),
@@ -201,7 +287,7 @@ pub struct CapturedOverlayScope {
     theme_scope: Option<bool>,
     direction: iss_core::IssDirection,
     render_scale: f32,
-    theme_tokens: Vec<Arc<IssTheme>>,
+    theme_tokens: Vec<ThemeTokensInput>,
     container_queries: crate::container_query::ContainerQueryStack,
     selector: crate::selector_ctx::CapturedSelectorSnapshot,
 }
@@ -220,14 +306,22 @@ struct IssThemeTokenStackGuard {
 }
 
 impl IssThemeTokenStackGuard {
-    fn enter(themes: &[Arc<IssTheme>]) -> Self {
+    fn enter(themes: &[ThemeTokensInput]) -> Self {
         if themes.is_empty() {
             return Self { pushed: 0 };
         }
         crate::frame_context::FrameContext::with(|ctx| {
             let mut st = ctx.theme_token_stack.borrow_mut();
-            for t in themes {
-                st.push(Arc::clone(t));
+            for input in themes {
+                let merged = match st.last() {
+                    Some(prev) => TokenTable::merge_over(&prev.merged, &input.tokens),
+                    None => Arc::clone(&input.tokens),
+                };
+                st.push(crate::frame_context::ThemeTokenEntry {
+                    tokens: Arc::clone(&input.tokens),
+                    merged,
+                    legacy_theme: input.legacy_theme.clone(),
+                });
             }
             ctx.theme_token_depth
                 .set(ctx.theme_token_depth.get() + themes.len() as u32);
@@ -257,7 +351,16 @@ impl CapturedOverlayScope {
     /// Captures the currently active ambient ISS scope stack on this thread.
     pub fn capture() -> Self {
         let theme_tokens = if has_active_iss_theme() {
-            crate::frame_context::FrameContext::with(|ctx| ctx.theme_token_stack.borrow().clone())
+            crate::frame_context::FrameContext::with(|ctx| {
+                ctx.theme_token_stack
+                    .borrow()
+                    .iter()
+                    .map(|e| ThemeTokensInput {
+                        tokens: Arc::clone(&e.tokens),
+                        legacy_theme: e.legacy_theme.clone(),
+                    })
+                    .collect()
+            })
         } else {
             Vec::new()
         };
@@ -906,8 +1009,8 @@ pub(crate) fn has_active_iss_theme() -> bool {
     crate::frame_context::FrameContext::with(|ctx| ctx.theme_token_depth.get() > 0)
 }
 
-/// Computes a fast deterministic 64-bit fingerprint of the currently active `@theme` stack
-/// (`0` in one TLS `Cell::get()` when no theme provider is active).
+/// Computes a fast deterministic 64-bit fingerprint of the currently active `@theme` / `TokenTable`
+/// stack (`0` in one TLS `Cell::get()` when no theme provider is active).
 #[inline]
 pub(crate) fn current_theme_stack_hash() -> u64 {
     if !has_active_iss_theme() {
@@ -916,22 +1019,56 @@ pub(crate) fn current_theme_stack_hash() -> u64 {
     crate::frame_context::FrameContext::with(|ctx| {
         let borrow = ctx.theme_token_stack.borrow();
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for t in borrow.iter() {
-            h ^= Arc::as_ptr(t) as usize as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-            h ^= t.len() as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        for entry in borrow.iter() {
+            match &entry.legacy_theme {
+                Some(t) => {
+                    h ^= Arc::as_ptr(t) as usize as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                    h ^= t.len() as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                None => {
+                    h ^= Arc::as_ptr(&entry.tokens) as usize as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                    h ^= entry.tokens.own_len() as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
         }
         h
     })
 }
 
-/// ABA-free liveness guard keeping `Weak<IssTheme>` handles for cached style resolutions so
-/// `Arc::as_ptr` addresses cannot be reused by a newly allocated `IssTheme` while cached.
+#[derive(Clone)]
+enum WeakThemeEntry {
+    IssTheme(Weak<IssTheme>),
+    TokenTable(Weak<TokenTable>),
+}
+
+impl WeakThemeEntry {
+    #[inline]
+    fn from_entry(e: &crate::frame_context::ThemeTokenEntry) -> Self {
+        match &e.legacy_theme {
+            Some(t) => Self::IssTheme(Arc::downgrade(t)),
+            None => Self::TokenTable(Arc::downgrade(&e.tokens)),
+        }
+    }
+
+    #[inline]
+    fn is_alive(&self) -> bool {
+        match self {
+            Self::IssTheme(w) => w.strong_count() > 0,
+            Self::TokenTable(w) => w.strong_count() > 0,
+        }
+    }
+}
+
+/// ABA-free liveness guard keeping `Weak` handles for cached style resolutions so
+/// `Arc::as_ptr` addresses cannot be reused by a newly allocated `IssTheme` or `TokenTable`.
 #[derive(Clone, Default)]
 pub(crate) struct ThemeCacheGuard {
-    first: Option<std::sync::Weak<IssTheme>>,
-    rest: Vec<std::sync::Weak<IssTheme>>,
+    first: Option<WeakThemeEntry>,
+    rest: Vec<WeakThemeEntry>,
 }
 
 impl ThemeCacheGuard {
@@ -943,9 +1080,9 @@ impl ThemeCacheGuard {
         crate::frame_context::FrameContext::with(|ctx| {
             let borrow = ctx.theme_token_stack.borrow();
             let mut iter = borrow.iter();
-            let first = iter.next().map(Arc::downgrade);
+            let first = iter.next().map(WeakThemeEntry::from_entry);
             let rest = if borrow.len() > 1 {
-                iter.map(Arc::downgrade).collect()
+                iter.map(WeakThemeEntry::from_entry).collect()
             } else {
                 Vec::new()
             };
@@ -956,17 +1093,81 @@ impl ThemeCacheGuard {
     #[inline]
     pub(crate) fn is_valid(&self) -> bool {
         if let Some(ref w) = self.first {
-            if w.strong_count() == 0 {
+            if !w.is_alive() {
                 return false;
             }
         }
         for w in &self.rest {
-            if w.strong_count() == 0 {
+            if !w.is_alive() {
                 return false;
             }
         }
         true
     }
+}
+
+/// Returns the active merged `Arc<TokenTable>` from [`crate::frame_context::FrameContext`] in O(1).
+#[inline]
+pub fn current_active_token_table() -> Arc<TokenTable> {
+    if !has_active_iss_theme() {
+        return TokenTable::empty();
+    }
+    crate::frame_context::FrameContext::with(|ctx| {
+        ctx.theme_token_stack
+            .borrow()
+            .last()
+            .map_or_else(TokenTable::empty, |e| Arc::clone(&e.merged))
+    })
+}
+
+/// Returns the active merged `Arc<TokenTable>` evaluated for a live viewport `(vp_w, vp_h)`.
+///
+/// Fast-paths in O(1) via `Arc::clone` whenever no `IssTheme` layer is present or viewport is the
+/// default `1280x720`; otherwise compiles `IssTheme` layers in exact lexical nesting order.
+pub(crate) fn current_active_token_table_for_viewport(vp_w: f32, vp_h: f32) -> Arc<TokenTable> {
+    if !has_active_iss_theme() {
+        return TokenTable::empty();
+    }
+    let is_default_vp = (vp_w - 1280.0).abs() < 0.5 && (vp_h - 720.0).abs() < 0.5;
+    crate::frame_context::FrameContext::with(|ctx| {
+        let stack = ctx.theme_token_stack.borrow();
+        let Some(top) = stack.last() else {
+            return TokenTable::empty();
+        };
+        if is_default_vp || stack.iter().all(|e| e.legacy_theme.is_none()) {
+            return Arc::clone(&top.merged);
+        }
+        let mut merged = TokenTable::empty();
+        for entry in stack.iter() {
+            let layer = match &entry.legacy_theme {
+                Some(t) => t.to_token_table_with_viewport(vp_w, vp_h),
+                None => Arc::clone(&entry.tokens),
+            };
+            merged = TokenTable::merge_over(&merged, &layer);
+        }
+        merged
+    })
+}
+
+/// Passes the active merged `Arc<TokenTable>` and any legacy [`IssTheme`] references to `f`
+/// (zero allocation when no theme provider is active).
+pub(crate) fn with_active_theme_and_tokens<R>(
+    vp_w: f32,
+    vp_h: f32,
+    f: impl FnOnce(Option<&Arc<TokenTable>>, &[&IssTheme]) -> R,
+) -> R {
+    if !has_active_iss_theme() {
+        return f(None, &[]);
+    }
+    let table = current_active_token_table_for_viewport(vp_w, vp_h);
+    crate::frame_context::FrameContext::with(|ctx| {
+        let borrow = ctx.theme_token_stack.borrow();
+        let refs: Vec<&IssTheme> = borrow
+            .iter()
+            .filter_map(|e| e.legacy_theme.as_deref())
+            .collect();
+        f(Some(&table), &refs)
+    })
 }
 
 /// Passes a slice of currently active scoped [`IssTheme`] references to `f`
@@ -977,35 +1178,62 @@ pub(crate) fn with_active_theme_refs<R>(f: impl FnOnce(&[&IssTheme]) -> R) -> R 
     }
     crate::frame_context::FrameContext::with(|ctx| {
         let borrow = ctx.theme_token_stack.borrow();
-        let refs: Vec<&IssTheme> = borrow.iter().map(Arc::as_ref).collect();
+        let refs: Vec<&IssTheme> = borrow
+            .iter()
+            .filter_map(|e| e.legacy_theme.as_deref())
+            .collect();
         f(&refs)
     })
 }
 
 /// Resolves theme-variable bindings on `style` against the currently active thread-local
-/// [`IssTheme`] inheritance stack (plus CSS `var(--x, fallback)` literals).
+/// `TokenTable` / [`IssTheme`] inheritance stack (plus CSS `var(--x, fallback)` literals).
 pub(crate) fn resolve_with_active_theme(style: &IssStyle) -> IssStyle {
     if !style.has_theme_tokens() {
         return style.clone();
     }
-    with_active_theme_refs(|refs| {
-        iss_core::evaluate(&style.as_style_ref(), &iss_core::EvalCtx::from_themes(refs))
+    let (vp_w, vp_h) = crate::selector_ctx::current_media_viewport_dims();
+    with_active_theme_and_tokens(vp_w, vp_h, |tokens, refs| {
+        let mut ctx = iss_core::EvalCtx::from_themes(refs);
+        if let Some(t) = tokens {
+            ctx = ctx.with_token_table(t);
+        }
+        iss_core::evaluate(&style.as_style_ref(), &ctx)
     })
 }
 
-/// RAII guard pushing a scoped [`IssTheme`] onto the current thread's token inheritance stack.
+/// RAII guard pushing a scoped [`TokenTable`] or [`IssTheme`] onto the current thread's token stack.
 pub(crate) struct IssThemeTokenGuard {
     active: bool,
 }
 
 impl IssThemeTokenGuard {
     #[inline]
-    pub(crate) fn enter(theme: Arc<IssTheme>) -> Self {
+    pub(crate) fn enter(theme: impl IntoThemeTokens) -> Self {
+        Self::enter_input(theme.into_theme_tokens())
+    }
+
+    #[inline]
+    pub(crate) fn enter_input(input: ThemeTokensInput) -> Self {
         crate::frame_context::FrameContext::with(|ctx| {
-            ctx.theme_token_stack.borrow_mut().push(theme);
+            let mut st = ctx.theme_token_stack.borrow_mut();
+            let merged = match st.last() {
+                Some(prev) => TokenTable::merge_over(&prev.merged, &input.tokens),
+                None => Arc::clone(&input.tokens),
+            };
+            st.push(crate::frame_context::ThemeTokenEntry {
+                tokens: input.tokens,
+                merged,
+                legacy_theme: input.legacy_theme,
+            });
             ctx.theme_token_depth.set(ctx.theme_token_depth.get() + 1);
         });
         Self { active: true }
+    }
+
+    #[inline]
+    pub(crate) fn enter_tokens(tokens: Arc<TokenTable>) -> Self {
+        Self::enter_input(ThemeTokensInput::from_token_table(tokens))
     }
 }
 
@@ -1022,39 +1250,45 @@ impl Drop for IssThemeTokenGuard {
     }
 }
 
-/// Runs a closure with a scoped [`IssTheme`] token registry active on the current thread.
+/// Runs a closure with a scoped [`TokenTable`] or [`IssTheme`] token registry active on the current thread.
 ///
-/// Nested calls inherit parent tokens and override only tokens declared in the inner theme,
-/// matching CSS custom property scoping.
-pub fn with_iss_theme<R>(theme: impl Into<Arc<IssTheme>>, f: impl FnOnce() -> R) -> R {
-    let _g = IssThemeTokenGuard::enter(theme.into());
+/// Accepts `Arc<TokenTable>` (including `define_tokens!::default_table()`), `TokenTable`,
+/// `Arc<IssTheme>`, or `IssTheme`. Nested calls inherit parent tokens and override only tokens
+/// declared in the inner scope, matching CSS custom property scoping.
+pub fn with_iss_theme<R>(theme: impl IntoThemeTokens, f: impl FnOnce() -> R) -> R {
+    let _g = IssThemeTokenGuard::enter_input(theme.into_theme_tokens());
     f()
 }
 
-/// Zero-visual scoped [`IssTheme`] token provider widget (`theme_provider(theme, child)`).
+/// Zero-visual scoped [`TokenTable`] / [`IssTheme`] token provider widget (`theme_provider(theme, child)`).
 ///
-/// Propagates live Tailwind CSS v4 `@theme` custom properties (`--color-*`, `--spacing-*`,
-/// `--radius-*`, `--font-*`, `--text-*`, etc.) to all descendant widgets during layout, draw,
-/// and event dispatch with zero recompilation and CSS-style nested inheritance.
+/// Propagates live Tailwind CSS v4 `@theme` custom properties and compile-time `define_tokens!`
+/// tables to all descendant widgets during layout, draw, and event dispatch via `Arc<TokenTable>`
+/// with zero recompilation and CSS-style nested inheritance.
 pub struct IssThemeProvider<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
-    theme: Arc<IssTheme>,
+    input: ThemeTokensInput,
 }
 
 impl<'a, Message, Theme, Renderer> IssThemeProvider<'a, Message, Theme, Renderer> {
     pub fn new(
-        theme: impl Into<Arc<IssTheme>>,
+        theme: impl IntoThemeTokens,
         content: impl Into<Element<'a, Message, Theme, Renderer>>,
     ) -> Self {
         Self {
             content: content.into(),
-            theme: theme.into(),
+            input: theme.into_theme_tokens(),
         }
     }
 
     #[inline]
-    pub fn theme(&self) -> &Arc<IssTheme> {
-        &self.theme
+    pub fn tokens(&self) -> &Arc<TokenTable> {
+        &self.input.tokens
+    }
+
+    #[inline]
+    pub fn theme(&self) -> Option<&Arc<IssTheme>> {
+        self.input.legacy_theme.as_ref()
     }
 }
 
@@ -1074,7 +1308,7 @@ where
             theme_dark: None,
             dir_rtl: None,
             #[cfg(feature = "wgpu")]
-            scope_hash: (Arc::as_ptr(&self.theme) as usize as u64) ^ 0x5448_454D_u64,
+            scope_hash: self.input.identity_hash() ^ 0x5448_454D_u64,
             #[cfg(feature = "wgpu")]
             has_override: true,
         })
@@ -1097,7 +1331,7 @@ where
             theme_dark: None,
             dir_rtl: None,
             #[cfg(feature = "wgpu")]
-            scope_hash: (Arc::as_ptr(&self.theme) as usize as u64) ^ 0x5448_454D_u64,
+            scope_hash: self.input.identity_hash() ^ 0x5448_454D_u64,
             #[cfg(feature = "wgpu")]
             has_override: true,
         };
@@ -1110,7 +1344,7 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        let _g = IssThemeTokenGuard::enter_input(self.input.clone());
         self.content
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits)
@@ -1123,7 +1357,7 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        let _g = IssThemeTokenGuard::enter_input(self.input.clone());
         operation.traverse(&mut |operation| {
             self.content
                 .as_widget_mut()
@@ -1142,7 +1376,7 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        let _g = IssThemeTokenGuard::enter_input(self.input.clone());
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -1165,7 +1399,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        let _g = IssThemeTokenGuard::enter_input(self.input.clone());
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -1185,7 +1419,7 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        let _g = IssThemeTokenGuard::enter_input(self.input.clone());
         self.content.as_widget().mouse_interaction(
             &tree.children[0],
             layout,
@@ -1203,12 +1437,12 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        let _g = IssThemeTokenGuard::enter_input(self.input.clone());
         self.content
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
             .map(|inner| {
-                ScopedOverlay::wrap(inner, OverlayScope::ThemeTokens(Arc::clone(&self.theme)))
+                ScopedOverlay::wrap(inner, OverlayScope::ThemeTokens(self.input.clone()))
             })
     }
 }
@@ -1225,13 +1459,14 @@ where
     }
 }
 
-/// Wraps a subtree in a scoped [`IssTheme`] token provider (`theme_provider(theme, child)`).
+/// Wraps a subtree in a scoped [`TokenTable`] or [`IssTheme`] token provider (`theme_provider(theme, child)`).
 ///
-/// Accepts either an `Arc<IssTheme>` or an owned [`IssTheme`]. All descendant widgets referencing
-/// `(--var)` or `[var(--var, fallback)]` resolve dynamically against `theme` (inheriting unset
-/// tokens from outer providers) with zero recompilation and zero string re-parsing.
+/// Accepts `Arc<TokenTable>` (such as `define_tokens!::default_table()`), `TokenTable`,
+/// `Arc<IssTheme>`, or `IssTheme`. All descendant widgets referencing typed `Token<T>`,
+/// `(--var)`, or `[var(--var, fallback)]` resolve dynamically against the active token table
+/// (inheriting unset tokens from outer providers) with zero recompilation.
 pub fn theme_provider<'a, Message, Theme, Renderer>(
-    theme: impl Into<Arc<IssTheme>>,
+    theme: impl IntoThemeTokens,
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> Element<'a, Message, Theme, Renderer>
 where

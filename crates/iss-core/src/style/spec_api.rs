@@ -300,6 +300,7 @@ pub struct EvalCtx<'a> {
     pub active_states: VariantKey,
     pub selector_ctx: Option<&'a SelectorEvalContext>,
     pub themes: &'a [&'a IssTheme],
+    pub tokens: Option<&'a Arc<TokenTable>>,
     pub pseudo: Option<PseudoElement>,
     pub desc_rules: &'a [Rule<OwnedStorage>],
     pub direct_rules: &'a [Rule<OwnedStorage>],
@@ -319,6 +320,7 @@ impl<'a> Default for EvalCtx<'a> {
             active_states: VariantKey::BASE,
             selector_ctx: None,
             themes: &[],
+            tokens: None,
             pseudo: None,
             desc_rules: &[],
             direct_rules: &[],
@@ -355,6 +357,13 @@ impl<'a> EvalCtx<'a> {
         }
     }
 
+    pub fn from_token_table(tokens: &'a Arc<TokenTable>) -> Self {
+        Self {
+            tokens: Some(tokens),
+            ..Self::default()
+        }
+    }
+
     pub fn from_selector_ctx(ctx: &'a SelectorEvalContext) -> Self {
         Self {
             viewport_width: ctx.viewport_width,
@@ -364,6 +373,7 @@ impl<'a> EvalCtx<'a> {
             active_states: ctx.self_states.to_variant_key(),
             selector_ctx: Some(ctx),
             themes: &[],
+            tokens: None,
             pseudo: None,
             desc_rules: &[],
             direct_rules: &[],
@@ -383,6 +393,12 @@ impl<'a> EvalCtx<'a> {
     #[inline]
     pub fn with_themes(mut self, themes: &'a [&'a IssTheme]) -> Self {
         self.themes = themes;
+        self
+    }
+
+    #[inline]
+    pub fn with_token_table(mut self, tokens: &'a Arc<TokenTable>) -> Self {
+        self.tokens = Some(tokens);
         self
     }
 
@@ -1374,12 +1390,17 @@ fn evaluate_spec_data<S: Storage>(
         None
     };
 
-    // Build token table from themes + matching TokenRules.
-    let fold_tokens = !ctx.themes.is_empty() || !data.tokens.as_ref().is_empty();
+    // Build token table from active `TokenTable` + legacy `IssTheme` stack + matching `TokenRule`s.
+    let fold_tokens = ctx.tokens.is_some()
+        || !ctx.themes.is_empty()
+        || !data.tokens.as_ref().is_empty();
     let env = effective_sc.map_or_else(EvalEnv::default, EvalEnv::from_selector_ctx);
     let vp_w = ctx.viewport_width.unwrap_or(env.viewport_w_px);
     let vp_h = ctx.viewport_height.unwrap_or(env.viewport_h_px);
-    let base_tokens = build_token_table_from_themes(ctx.themes, vp_w, vp_h);
+    let base_tokens = match ctx.tokens {
+        Some(t) => Arc::clone(t),
+        None => build_token_table_from_themes(ctx.themes, vp_w, vp_h),
+    };
     let computed_for_tokens = if fold_tokens {
         let parent = InheritedEnv::root(base_tokens.clone());
         Some(compute_data_with_ctx(
@@ -1642,6 +1663,7 @@ pub fn evaluate(style: &StyleRef<'_>, ctx: &EvalCtx<'_>) -> StyleSpec {
 pub fn evaluate_ref<'a>(style: StyleRef<'a>, ctx: &EvalCtx<'_>) -> StyleRef<'a> {
     if ctx.pseudo.is_none()
         && ctx.themes.is_empty()
+        && ctx.tokens.is_none()
         && ctx.desc_rules.is_empty()
         && ctx.direct_rules.is_empty()
         && ctx.direction.is_ltr()

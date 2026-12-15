@@ -134,11 +134,16 @@ where
             false,
             0,
         );
-        let resolved = crate::theme_scope::with_active_theme_refs(|themes| {
+        let vp_w = mctx.viewport_width.unwrap_or(1280.0);
+        let vp_h = mctx.viewport_height.unwrap_or(720.0);
+        let resolved = crate::theme_scope::with_active_theme_and_tokens(vp_w, vp_h, |tokens, themes| {
             let mut eval_ctx =
                 iss_core::EvalCtx::from_selector_ctx(&mctx).with_pseudo(PseudoElement::Marker);
             if !themes.is_empty() {
                 eval_ctx.themes = themes;
+            }
+            if let Some(t) = tokens {
+                eval_ctx = eval_ctx.with_token_table(t);
             }
             iss_core::evaluate_pseudo(&style, &eval_ctx)
         });
@@ -1464,11 +1469,16 @@ pub(crate) fn resolve_input_font(
             false,
             0,
         );
-        let resolved = crate::theme_scope::with_active_theme_refs(|themes| {
+        let vp_w = pctx.viewport_width.unwrap_or(1280.0);
+        let vp_h = pctx.viewport_height.unwrap_or(720.0);
+        let resolved = crate::theme_scope::with_active_theme_and_tokens(vp_w, vp_h, |tokens, themes| {
             let mut eval_ctx =
                 iss_core::EvalCtx::from_selector_ctx(&pctx).with_pseudo(PseudoElement::Placeholder);
             if !themes.is_empty() {
                 eval_ctx.themes = themes;
+            }
+            if let Some(t) = tokens {
+                eval_ctx = eval_ctx.with_token_table(t);
             }
             iss_core::evaluate_pseudo(style, &eval_ctx)
         });

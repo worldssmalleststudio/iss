@@ -1421,6 +1421,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         (o.width_px, o.style, opt_col, o.offset_px)
     });
     let computed = std::sync::Arc::new(style.compute_default());
+    let computed_tokens = std::sync::Arc::clone(&computed.tokens);
     let opacity = style.opacity().unwrap_or(1.0);
     let raw_bg = style.bg().map(to_iced_color);
     let bg_is_current = raw_bg.is_none() && style.bg_color_keyword().is_some();
@@ -1553,7 +1554,9 @@ pub(crate) fn build_iss_box_config_and_inner(
         inherited_typo: crate::frame_context::InheritedTypoFrame::from_style(style).map(Box::new),
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
-            style.scoped_tokens_theme().map(std::sync::Arc::new),
+            style
+                .has_scoped_tokens()
+                .then(|| std::sync::Arc::clone(&computed_tokens)),
         ),
         meta: IssItemMeta {
             has_position,

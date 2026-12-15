@@ -623,10 +623,34 @@ impl TokenTable {
         self.get(id).and_then(f32::from_token_value)
     }
 
+    /// Convenience typed lookup for `EasingSpec` tokens.
+    #[inline]
+    pub fn get_easing(&self, id: TokenId) -> Option<EasingSpec> {
+        self.get(id).and_then(EasingSpec::from_token_value)
+    }
+
+    /// Returns the number of entries stored directly on this table node (excluding ancestors).
+    #[inline]
+    pub fn own_len(&self) -> usize {
+        self.own.len()
+    }
+
     /// Returns the parent-chain depth of this table (`0` for a flat root/absorbed table).
     #[inline]
     pub const fn depth(&self) -> u8 {
         self.depth
+    }
+
+    /// Merges `child` on top of `parent` with O(1) `Arc::clone` fast-paths when either side is empty.
+    pub fn merge_over(parent: &Arc<Self>, child: &Arc<Self>) -> Arc<Self> {
+        if child.is_empty() {
+            return Arc::clone(parent);
+        }
+        if parent.is_empty() {
+            return Arc::clone(child);
+        }
+        let entries = child.flatten_to_vec();
+        Self::extend(parent, &entries)
     }
 
     /// Returns `true` when neither this table nor any ancestor holds any token binding.

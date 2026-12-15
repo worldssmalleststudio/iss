@@ -261,18 +261,22 @@ fn parse_css_time_ms(raw: &str) -> Option<f32> {
             Some((n, f)) => (n.trim(), Some(f.trim())),
             None => (var_inner.trim(), None),
         };
-        let found = crate::theme_scope::with_active_theme_refs(|themes| {
-            for t in themes.iter().rev() {
-                if let Some(s) = t.get(var_name).and_then(|v| v.as_str()) {
-                    if let Some(ms) = parse_css_time_ms(s) {
-                        return Some(ms);
+        let found = crate::theme_scope::current_active_token_table()
+            .get_number(iss_core::token::TokenId::from_name(var_name))
+            .or_else(|| {
+                crate::theme_scope::with_active_theme_refs(|themes| {
+                    for t in themes.iter().rev() {
+                        if let Some(s) = t.get(var_name).and_then(|v| v.as_str()) {
+                            if let Some(ms) = parse_css_time_ms(s) {
+                                return Some(ms);
+                            }
+                        } else if let Some(n) = t.get_number(var_name) {
+                            return Some(n);
+                        }
                     }
-                } else if let Some(n) = t.get_number(var_name) {
-                    return Some(n);
-                }
-            }
-            None
-        });
+                    None
+                })
+            });
         return found.or_else(|| fb.and_then(parse_css_time_ms));
     }
     if let Some(inner) = trimmed.strip_prefix("calc(").and_then(|s| s.strip_suffix(')')) {
@@ -317,17 +321,32 @@ fn eval_custom_timing_str(raw: &str, t: f32) -> f32 {
             Some((n, f)) => (n.trim(), Some(f.trim())),
             None => (var_inner.trim(), None),
         };
-        let found = crate::theme_scope::with_active_theme_refs(|themes| {
-            for th in themes.iter().rev() {
-                if let Some(pts) = th.get_ease(var_name) {
-                    return Some(eval_cubic_bezier(pts[0], pts[1], pts[2], pts[3], t));
+        let found = crate::theme_scope::current_active_token_table()
+            .get_easing(iss_core::token::TokenId::from_name(var_name))
+            .map(|e| match e {
+                iss_core::values::EasingSpec::Linear => t.clamp(0.0, 1.0),
+                iss_core::values::EasingSpec::EaseIn => eval_cubic_bezier(0.4, 0.0, 1.0, 1.0, t),
+                iss_core::values::EasingSpec::EaseOut => eval_cubic_bezier(0.0, 0.0, 0.2, 1.0, t),
+                iss_core::values::EasingSpec::EaseInOut => eval_cubic_bezier(0.4, 0.0, 0.2, 1.0, t),
+                iss_core::values::EasingSpec::Initial => eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, t),
+                iss_core::values::EasingSpec::CubicBezier([x1, y1, x2, y2]) => {
+                    eval_cubic_bezier(x1, y1, x2, y2, t)
                 }
-                if let Some(s) = th.get(var_name).and_then(|v| v.as_str()) {
-                    return Some(eval_custom_timing_str(s, t));
-                }
-            }
-            None
-        });
+                iss_core::values::EasingSpec::Steps { count, pos } => eval_steps(count, pos, t),
+            })
+            .or_else(|| {
+                crate::theme_scope::with_active_theme_refs(|themes| {
+                    for th in themes.iter().rev() {
+                        if let Some(pts) = th.get_ease(var_name) {
+                            return Some(eval_cubic_bezier(pts[0], pts[1], pts[2], pts[3], t));
+                        }
+                        if let Some(s) = th.get(var_name).and_then(|v| v.as_str()) {
+                            return Some(eval_custom_timing_str(s, t));
+                        }
+                    }
+                    None
+                })
+            });
         if let Some(v) = found {
             return v;
         }
@@ -751,18 +770,7 @@ pub(crate) fn transition_total_ms(from_ref: &StyleRef<'_>, to_ref: &StyleRef<'_>
     if matches!(prop_opt, Some(ResolvedTransitionTarget::None)) {
         return 0.0;
     }
-    let parent = if crate::theme_scope::has_active_iss_theme() {
-        let mut table = iss_core::token::TokenTable::empty();
-        crate::theme_scope::with_active_theme_refs(|themes| {
-            for t in themes {
-                let entries = t.to_token_table().flatten_to_vec();
-                table = iss_core::token::TokenTable::extend(&table, &entries);
-            }
-        });
-        iss_core::InheritedEnv::root(table)
-    } else {
-        iss_core::InheritedEnv::default()
-    };
+    let parent = iss_core::InheritedEnv::root(crate::theme_scope::current_active_token_table());
     let eval_env = iss_core::EvalEnv::default();
     let resolve_dur = |s: &StyleRef<'_>| -> Option<f32> {
         if !s.prop_mask().contains(iss_core::schema::PropId::TransitionDuration) {

@@ -93,14 +93,20 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
                 false,
                 0,
             );
-            let resolved = crate::theme_scope::with_active_theme_refs(|themes| {
-                let mut eval_ctx =
-                    iss_core::EvalCtx::from_selector_ctx(&ctx).with_pseudo(PseudoElement::Marker);
-                if !themes.is_empty() {
-                    eval_ctx.themes = themes;
-                }
-                iss_core::evaluate_pseudo(&src.as_style_ref(), &eval_ctx)
-            });
+            let vp_w = ctx.viewport_width.unwrap_or(1280.0);
+            let vp_h = ctx.viewport_height.unwrap_or(720.0);
+            let resolved =
+                crate::theme_scope::with_active_theme_and_tokens(vp_w, vp_h, |tokens, themes| {
+                    let mut eval_ctx = iss_core::EvalCtx::from_selector_ctx(&ctx)
+                        .with_pseudo(PseudoElement::Marker);
+                    if !themes.is_empty() {
+                        eval_ctx.themes = themes;
+                    }
+                    if let Some(t) = tokens {
+                        eval_ctx = eval_ctx.with_token_table(t);
+                    }
+                    iss_core::evaluate_pseudo(&src.as_style_ref(), &eval_ctx)
+                });
             if let Some(ms) = resolved {
                 let msr = ms.as_style_ref();
                 if let Some(mc) = msr.resolved_text_color(None) {
