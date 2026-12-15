@@ -1321,6 +1321,267 @@ where
     );
 }
 
+fn check_arch_pass_c_all_consolidations<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    // 0. Scene 039 tiny-skia text regression: throwaway flex shrink probe must NEVER clobber
+    // `IssText` buffers inside `[container-type:size]` (Panel 2 M1/M2/M3 and Panel 5 50cqw).
+    // Sample strictly inside the bright `bg-sky-500` interior so dark outer bg cannot false-pass!
+    let cq_039: Element<'_, (), Theme, R> = col_tw(
+        vec![col_tw(
+            vec![
+                box_tw(
+                    text_tw(
+                        "50cqw",
+                        tw!("text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                    ),
+                    tw!("w-[50cqw] h-6 rounded bg-sky-500 px-1.5 items-center"),
+                ),
+                box_tw(
+                    text_tw(
+                        "M1",
+                        tw!("text-[8px] leading-3 font-mono font-bold text-zinc-950"),
+                    ),
+                    tw!("w-[60px] h-6 rounded bg-amber-400 px-1.5 items-center"),
+                ),
+            ],
+            tw!("[container-type:size] w-[140px] h-[72px] rounded-xl bg-zinc-900 p-2 justify-between"),
+        )],
+        tw!("w-[160px] h-[90px] bg-white p-2"),
+    );
+    let cq_rgba = render_rgba_headless(renderer, cq_039, 160, 90, iced::Color::WHITE);
+    // Sky-500 bar sits at x=16..78, y=16..40 (outer p-2=8 + inner p-2=8 => top-left 16,16, width 62, height 24).
+    // Sample strictly inside interior x=19..60, y=20..36: background is bright sky-500 (~14,165,233).
+    let mut sky_bg_px = 0usize;
+    let mut ink_px = 0usize;
+    for y in 20..36 {
+        for x in 19..60 {
+            let i = (y * 160 + x) * 4;
+            let (r, g, b) = (cq_rgba[i], cq_rgba[i + 1], cq_rgba[i + 2]);
+            if g > 140 && b > 200 {
+                sky_bg_px += 1;
+            } else if r < 60 && g < 110 && b < 140 {
+                ink_px += 1;
+            }
+        }
+    }
+    assert!(
+        sky_bg_px >= 200 && ink_px >= 12,
+        "{label}: 039 50cqw interior text missing (sky_bg_px={sky_bg_px}, ink_px={ink_px})"
+    );
+
+    // 1. Consolidation A: 2D per-segment collapsed border lattice (HIT red cell never bleeds to row 0).
+    let cell_plain = |t: &'static str| {
+        table_cell_tw(
+            text_tw(t, tw!("text-[8px] leading-3 text-slate-900")),
+            tw!("border border-slate-300 bg-white px-1 py-1 text-center"),
+        )
+    };
+    let tbl_el: Element<'_, (), Theme, R> = box_tw(
+        table_tw(
+            vec![
+                table_row_tw(vec![cell_plain("A1"), cell_plain("B1"), cell_plain("C1")], tw!("")),
+                table_row_tw(
+                    vec![
+                        cell_plain("A2"),
+                        table_cell_tw(
+                            text_tw("HIT", tw!("text-[8px] leading-3 font-bold text-red-700")),
+                            tw!("border-2 border-red-600 bg-red-50 px-1 py-1 text-center"),
+                        ),
+                        cell_plain("C2"),
+                    ],
+                    tw!(""),
+                ),
+                table_row_tw(vec![cell_plain("A3"), cell_plain("B3"), cell_plain("C3")], tw!("")),
+            ],
+            tw!("w-full table-fixed border-collapse"),
+        ),
+        tw!("w-[150px] bg-white p-2"),
+    );
+    let tbl_rgba = render_rgba_headless(renderer, tbl_el, 150, 90, iced::Color::WHITE);
+    // Row 0 vertical border between col 0 and col 1 (~x=45..58, y=10..18) MUST have 0 red pixels!
+    let mut row0_red_bleed = 0usize;
+    for y in 10..18 {
+        for x in 45..60 {
+            let i = (y * 150 + x) * 4;
+            if tbl_rgba[i] > 180 && tbl_rgba[i + 1] < 80 && tbl_rgba[i + 2] < 80 {
+                row0_red_bleed += 1;
+            }
+        }
+    }
+    // Row 1 HIT cell border (~x=45..105, y=24..56) MUST have red border pixels!
+    let mut row1_red_border = 0usize;
+    for y in 24..56 {
+        for x in 45..105 {
+            let i = (y * 150 + x) * 4;
+            if tbl_rgba[i] > 180 && tbl_rgba[i + 1] < 80 && tbl_rgba[i + 2] < 80 {
+                row1_red_border += 1;
+            }
+        }
+    }
+    assert_eq!(
+        row0_red_bleed, 0,
+        "{label}: 2D collapsed border leaked red onto row 0 (px={row0_red_bleed})"
+    );
+    assert!(
+        row1_red_border >= 40,
+        "{label}: 2D collapsed border missing HIT red border (px={row1_red_border})"
+    );
+
+    // 2. Consolidation B: BFC vs non-BFC float flow + text_tw ml-auto in flex row.
+    let mut flow_el: Element<'_, (), Theme, R> = flow_tw(
+        vec![
+            box_tw(
+                text_tw("FLT", tw!("text-[8px] text-white")),
+                tw!("float-left w-10 h-14 mr-2 bg-rose-600"),
+            ),
+            box_tw(
+                text_tw("NON-BFC", tw!("text-[8px] text-slate-900")),
+                tw!("block bg-sky-200 py-1 mb-1"),
+            ),
+            box_tw(
+                text_tw("BFC", tw!("text-[8px] text-slate-900")),
+                tw!("block overflow-hidden bg-amber-200 py-1"),
+            ),
+        ],
+        tw!("w-[140px] h-[100px]"),
+    );
+    fn find_n_children<'a>(
+        n: &'a iced::advanced::layout::Node,
+        want: usize,
+    ) -> &'a [iced::advanced::layout::Node] {
+        if n.children().len() >= want {
+            return n.children();
+        }
+        for ch in n.children() {
+            let found = find_n_children(ch, want);
+            if found.len() >= want {
+                return found;
+            }
+        }
+        n.children()
+    }
+    let flow_node = layout_root(&mut flow_el, renderer, 140.0, 100.0);
+    let flow_children = find_n_children(&flow_node, 3);
+    let non_bfc_b = flow_children[1].bounds();
+    let bfc_b = flow_children[2].bounds();
+    assert!(
+        non_bfc_b.x < 1.0 && non_bfc_b.width > 130.0,
+        "{label}: non-BFC block must span full container width behind float, got {non_bfc_b:?}"
+    );
+    assert!(
+        bfc_b.x >= 46.0 && bfc_b.width < 100.0,
+        "{label}: BFC overflow-hidden block must avoid left float, got {bfc_b:?}"
+    );
+
+    let mut ml_auto_row: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            box_tw(text_tw("A", tw!("text-[8px]")), tw!("w-6 h-5 bg-sky-500")),
+            text_tw("RIGHT", tw!("text-[8px] ml-auto")).into(),
+        ],
+        tw!("w-[140px] h-7 items-center"),
+    );
+    let ml_node = layout_root(&mut ml_auto_row, renderer, 140.0, 30.0);
+    let right_b = find_n_children(&ml_node, 2)[1].bounds();
+    assert!(
+        right_b.x > 85.0,
+        "{label}: text_tw ml-auto must push to right edge of flex row, got {right_b:?}"
+    );
+
+    // 3. Consolidation C: vertical writing-mode + upright + [direction:rtl] auto-mirror + logical sizing.
+    let mut v_text: Element<'_, (), Theme, R> =
+        text_tw("ISSUE 12", tw!("[writing-mode:vertical-rl] text-[10px] leading-4 font-bold")).into();
+    let v_node = layout_root(&mut v_text, renderer, 200.0, 200.0);
+    let v_sz = v_node.size();
+    assert!(
+        v_sz.height > v_sz.width * 2.0 && v_sz.width <= 18.0,
+        "{label}: vertical-rl text must swap inline/block axes, got {v_sz:?}"
+    );
+
+    let mut dir_rtl_row: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            box_tw(text_tw("D1", tw!("text-[8px]")), tw!("w-6 h-5 bg-red-600")),
+            box_tw(text_tw("D2", tw!("text-[8px]")), tw!("w-6 h-5 bg-amber-500")),
+        ],
+        tw!("[direction:rtl] w-[140px] h-8 items-center gap-1"),
+    );
+    let dir_node = layout_root(&mut dir_rtl_row, renderer, 140.0, 40.0);
+    let dir_ch = find_n_children(&dir_node, 2);
+    let d1_x = dir_ch[0].bounds().x;
+    let d2_x = dir_ch[1].bounds().x;
+    assert!(
+        d1_x > d2_x,
+        "{label}: [direction:rtl] must automatically mirror flex row children (d1_x={d1_x}, d2_x={d2_x})"
+    );
+
+    let mut logical_box: Element<'_, (), Theme, R> = box_tw(
+        text_tw("INL", tw!("text-[9px]")),
+        tw!("[inline-size:112px] [block-size:38px]"),
+    );
+    let lb_sz = layout_root(&mut logical_box, renderer, 200.0, 200.0).size();
+    assert!(
+        (lb_sz.width - 112.0).abs() < 1.0 && (lb_sz.height - 38.0).abs() < 1.0,
+        "{label}: logical [inline-size:112px] [block-size:38px] mismatch: {lb_sz:?}"
+    );
+
+    // 4. Consolidation D: list-image SVG, w-fit text-balance width preservation, w-min wrap-anywhere.
+    let svg_list: Element<'_, (), Theme, R> = box_tw(
+        list_tw(
+            vec![list_item_tw("Row one", tw!("text-[10px] leading-3.5 text-zinc-800"))],
+            tw!("list-outside pl-5 list-image-[url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%278%27%20height=%278%27%3E%3Crect%20width=%278%27%20height=%278%27%20rx=%272%27%20fill=%27%23dc2626%27/%3E%3C/svg%3E)]"),
+        ),
+        tw!("w-[140px] h-[40px] bg-white p-1"),
+    );
+    let svg_rgba = render_rgba_headless(renderer, svg_list, 140, 40, iced::Color::WHITE);
+    let red_svg_px = (0..40)
+        .flat_map(|y| (0..26).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let i = (y * 140 + x) * 4;
+            svg_rgba[i] > 180 && svg_rgba[i + 1] < 80 && svg_rgba[i + 2] < 80
+        })
+        .count();
+    assert!(
+        red_svg_px >= 36,
+        "{label}: data:image/svg+xml list marker did not render crisp red pixels (px={red_svg_px})"
+    );
+
+    let mut fit_bal: Element<'_, (), Theme, R> = box_tw(
+        text_tw(
+            "Balanced Fit Box Heading Spec",
+            tw!("text-[9px] leading-3 font-bold text-balance"),
+        ),
+        tw!("w-fit max-w-[138px] px-1.5 py-0.5"),
+    );
+    let fit_sz = layout_root(&mut fit_bal, renderer, 200.0, 100.0).size();
+    assert!(
+        fit_sz.width >= 108.0,
+        "{label}: w-fit text-balance must preserve pre-balance intrinsic width, got {fit_sz:?}"
+    );
+
+    let mut min_any: Element<'_, (), Theme, R> = box_tw(
+        text_tw("A1B", tw!("text-[8px] leading-3 font-mono wrap-anywhere")),
+        tw!("w-min px-1 py-0.5"),
+    );
+    let mut min_bw: Element<'_, (), Theme, R> = box_tw(
+        text_tw("OVERFLOW", tw!("text-[8px] leading-3 font-mono wrap-break-word")),
+        tw!("w-min px-1 py-0.5"),
+    );
+    let any_sz = layout_root(&mut min_any, renderer, 140.0, 100.0).size();
+    let bw_sz = layout_root(&mut min_bw, renderer, 140.0, 100.0).size();
+    assert!(
+        any_sz.width < 20.0 && any_sz.height >= 32.0,
+        "{label}: w-min wrap-anywhere must collapse A1B to 1-char vertical stack, got {any_sz:?}"
+    );
+    assert!(
+        bw_sz.width > 34.0 && bw_sz.height < 22.0,
+        "{label}: w-min wrap-break-word must preserve full OVERFLOW word width, got {bw_sz:?}"
+    );
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_pass3 {
     use super::*;
@@ -1406,6 +1667,12 @@ mod skia_pass3 {
         check_arch_pass_b_flex_grid_and_dynamic_widths(&r, "tiny-skia");
         check_arch_pass_b_controls_and_mix_blend_transform(&mut r, "tiny-skia");
     }
+
+    #[test]
+    fn arch_pass_c_all_consolidations_and_039_skia_text_tiny_skia() {
+        let mut r = make_renderer();
+        check_arch_pass_c_all_consolidations(&mut r, "tiny-skia");
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -1452,5 +1719,6 @@ mod wgpu_pass3 {
         check_arch_pass_a_per_layer_mask_stops_and_space_tiling(&mut renderer, "wgpu");
         check_arch_pass_b_flex_grid_and_dynamic_widths(&renderer, "wgpu");
         check_arch_pass_b_controls_and_mix_blend_transform(&mut renderer, "wgpu");
+        check_arch_pass_c_all_consolidations(&mut renderer, "wgpu");
     }
 }
