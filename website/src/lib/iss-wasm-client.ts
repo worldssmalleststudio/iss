@@ -180,14 +180,9 @@ const WASM_VERSION =
 
 let sharedAssetsPromise: Promise<SharedAssets> | null = null;
 let sharedAssetsBase = '';
-const workerPool: WorkerSlot[] = [];
+let sharedWorker: WorkerSlot | null = null;
 let nextCanvasId = 1;
 let globalWipePaused = false;
-
-function getMaxWorkers(): number {
-  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-  return Math.min(3, Math.max(1, cores >= 4 ? 3 : 2));
-}
 
 function resolveAbsUrl(pathStr: string): string {
   return new URL(pathStr, window.location.href).href;
@@ -291,41 +286,25 @@ function spawnWorkerSlot(assets: SharedAssets): WorkerSlot {
   });
 
   const slot: WorkerSlot = { worker, ready, clients };
-  workerPool.push(slot);
   return slot;
 }
 
-function pickWorkerSlot(assets: SharedAssets): WorkerSlot {
-  const maxWorkers = getMaxWorkers();
-  if (workerPool.length < maxWorkers) {
-    return spawnWorkerSlot(assets);
+function getSharedWorkerSlot(assets: SharedAssets): WorkerSlot {
+  if (!sharedWorker) {
+    sharedWorker = spawnWorkerSlot(assets);
   }
-  // Pick the least-busy worker, strongly avoiding workers with continuously animating cards.
-  let best = workerPool[0];
-  let bestScore = Infinity;
-  for (const slot of workerPool) {
-    let score = slot.clients.size;
-    for (const c of slot.clients.values()) {
-      if (c.isAnimating()) score += 100;
-      else if (c.isVisible()) score += 10;
-    }
-    if (score < bestScore) {
-      bestScore = score;
-      best = slot;
-    }
-  }
-  return best;
+  return sharedWorker;
 }
 
 /**
- * Pause or resume background WASM animation ticks across all workers while
+ * Pause or resume background WASM animation ticks while
  * the full-screen Bayer theme dither wipe is running.
  */
 export function setIssWipePaused(paused: boolean) {
   if (globalWipePaused === paused) return;
   globalWipePaused = paused;
-  for (const slot of workerPool) {
-    slot.worker.postMessage({ type: 'wipe_pause', paused });
+  if (sharedWorker) {
+    sharedWorker.worker.postMessage({ type: 'wipe_pause', paused });
   }
 }
 
@@ -404,11 +383,22 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     icedScale: number;
     nativeDpr: number;
   } {
-    const rawDpr = Math.min(Math.max(window.devicePixelRatio || 1, 0.5), 3);
+    // Always render at crisp full native DPR, clamped to [1, 2] (never sub-1.0).
+    const rawDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
     const minLogW = minLogicalWidth ?? logicalWidth;
-    const rect = measureTarget.getBoundingClientRect();
-    const cssW = rect.width > 1 ? rect.width : logicalWidth;
-    const cssH = rect.height > 1 ? rect.height : logicalHeight;
+    const rect = canvas.getBoundingClientRect();
+    const cssW =
+      rect.width > 1
+        ? rect.width
+        : measureTarget.clientWidth > 1
+          ? measureTarget.clientWidth
+          : logicalWidth;
+    const cssH =
+      rect.height > 1
+        ? rect.height
+        : measureTarget.clientHeight > 1
+          ? measureTarget.clientHeight
+          : logicalHeight;
     const expectedPhysW = Math.max(1, Math.round(cssW * rawDpr));
     const expectedPhysH = Math.max(1, Math.round(cssH * rawDpr));
 
@@ -428,7 +418,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
 
     const effectiveCssW = physW / rawDpr;
     const icedScale =
-      effectiveCssW >= minLogW - 0.5 ? rawDpr : Math.max(0.25, physW / minLogW);
+      effectiveCssW >= minLogW - 0.5 ? rawDpr : Math.max(0.5, physW / minLogW);
     return { physW, physH, icedScale, nativeDpr: rawDpr };
   }
 
@@ -453,7 +443,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       lastPhysW = physW;
       lastPhysH = physH;
       lastIcedScale = icedScale;
-      post({ type: 'resize', id, physW, physH, icedScale, nativeDpr });
+      canvas.dataset.dpr = String(nativeDpr);
+      post({ type: 'resize', id, physW, physH, icedScale });
     }
   }
 
@@ -498,13 +489,6 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     post({ type: 'pointer_move', id, x, y });
   }
 
-  function flushPendingMove() {
-    if (!slot || !live || destroyed || !latestMove) return;
-    const [x, y] = latestMove;
-    latestMove = null;
-    post({ type: 'pointer_move', id, x, y });
-  }
-
   function toLogical(e: PointerEvent): [number, number] {
     const rect = getCanvasRect();
     const sx = logicalW / Math.max(rect.width, 1);
@@ -514,6 +498,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
 
   const onPointerEnter = () => {
     invalidateRect();
+    if (live) {
+      post({ type: 'hover', id, hovered: true });
+    }
   };
 
   // Coalesce high-frequency pointermove events: keep only latest coords while a frame is in flight.
@@ -539,7 +526,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         // Synthetic pointer events in tests may not have an active pointerId to capture.
       }
     }
-    flushPendingMove();
+    // Discard stale queued move because pointer_down already carries fresher coordinates.
+    latestMove = null;
     const [x, y] = toLogical(e);
     post({ type: 'pointer_down', id, x, y, button: e.button });
   };
@@ -556,7 +544,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         // Ignore capture release errors on synthetic events.
       }
     }
-    flushPendingMove();
+    latestMove = null;
     const [x, y] = toLogical(e);
     post({ type: 'pointer_up', id, x, y, button: e.button });
   };
@@ -566,9 +554,11 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       activePointerId = null;
     }
     if (!live) return;
-    flushPendingMove();
+    latestMove = null;
+    moveInFlight = false;
     const [x, y] = toLogical(e);
     post({ type: 'pointer_up', id, x, y, button: e.button });
+    post({ type: 'hover', id, hovered: false });
     post({ type: 'pointer_leave', id });
     applyCursor('default');
   };
@@ -577,6 +567,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     if (!live) return;
     latestMove = null;
     moveInFlight = false;
+    post({ type: 'hover', id, hovered: false });
     post({ type: 'pointer_leave', id });
     applyCursor('default');
   };
@@ -653,7 +644,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     try {
       const assets = await preloadSharedAssets(baseUrl);
       if (destroyed) return;
-      const chosenSlot = pickWorkerSlot(assets);
+      const chosenSlot = getSharedWorkerSlot(assets);
       await chosenSlot.ready;
       if (destroyed) return;
 
@@ -662,6 +653,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       lastPhysW = physW;
       lastPhysH = physH;
       lastIcedScale = icedScale;
+      canvas.dataset.dpr = String(nativeDpr);
       currentLook = getActiveLookIdx();
       const reducedMotion =
         typeof window.matchMedia === 'function'
@@ -803,7 +795,6 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         physW,
         physH,
         icedScale,
-        nativeDpr,
         lookIdx: currentLook,
         reducedMotion,
         visible: visible && !document.hidden,
@@ -864,9 +855,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           scheduleResize();
         });
         try {
-          ro.observe(measureTarget, { box: 'device-pixel-content-box' });
+          ro.observe(canvas, { box: 'device-pixel-content-box' });
         } catch {
-          ro.observe(measureTarget);
+          ro.observe(canvas);
         }
       }
     } catch (err) {

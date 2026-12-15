@@ -2,7 +2,7 @@
 
 // Dedicated Web Worker for Rust + Iced + ISS tiny-skia WASM rendering.
 // Runs all WASM execution, font shaping, layout, backdrop blur, and pixel blitting
-// off the JS main thread so scrolling, pointer input, and theme wipes stay at 60fps+.
+// off the JS main thread at full crisp native DPR (never downscaled).
 
 interface IssWasmInitOutput {
   memory: WebAssembly.Memory;
@@ -10,7 +10,12 @@ interface IssWasmInitOutput {
 
 interface IssWasmModule {
   default: (
-    input?: { module_or_path: string | URL | Request | WebAssembly.Module } | string | URL | Request | WebAssembly.Module,
+    input?:
+      | { module_or_path: string | URL | Request | WebAssembly.Module }
+      | string
+      | URL
+      | Request
+      | WebAssembly.Module,
   ) => Promise<IssWasmInitOutput>;
   initSync?: (
     module: { module: WebAssembly.Module | BufferSource } | WebAssembly.Module | BufferSource,
@@ -83,7 +88,6 @@ type InMessage =
       physW: number;
       physH: number;
       icedScale: number;
-      nativeDpr: number;
       lookIdx: number;
       reducedMotion: boolean;
       visible: boolean;
@@ -99,9 +103,9 @@ type InMessage =
       physW: number;
       physH: number;
       icedScale: number;
-      nativeDpr: number;
     }
   | { type: 'visibility'; id: number; visible: boolean }
+  | { type: 'hover'; id: number; hovered: boolean }
   | { type: 'wipe_pause'; paused: boolean }
   | { type: 'set_look'; id: number; lookIdx: number }
   | { type: 'set_demo'; id: number; demoId: string; lookIdx: number }
@@ -132,28 +136,21 @@ interface CanvasEntry {
   offscreen: OffscreenCanvas | null;
   ctx: OffscreenCanvasRenderingContext2D | null;
   imgData: ImageData | null;
-  nativePhysW: number;
-  nativePhysH: number;
-  nativeIcedScale: number;
-  nativeDpr: number;
-  currentQ: number;
-  motionQ: number;
-  minQ: number;
-  smoothedRenderMs: number;
-  lastScaleAdjustTs: number;
-  lastNativeRenderMs: number;
+  physW: number;
+  physH: number;
+  icedScale: number;
   visible: boolean;
+  hovered: boolean;
   lookIdx: number;
   pendingLook: number | null;
   paintedFrames: number;
   lastStateMask: number;
   lastCursor: string;
+  lastRenderMs: number;
   tickRafId: number;
   tickTimerId: number;
-  settleTimerId: number;
   lastTickTs: number;
   lastInteractionTs: number;
-  hotMotionUntil: number;
   animActive: boolean;
 }
 
@@ -164,42 +161,15 @@ if (typeof g.window === 'undefined') {
   g.window = globalThis;
 }
 
-const TARGET_FRAME_MS = 11.5;
-const SLOW_FRAME_MS = 13.5;
-const FAST_FRAME_MS = 6.5;
-const SCALE_COOLDOWN_MS = 220;
-const SETTLE_DELAY_MS = 160;
+const INTERACTIVE_GRACE_MS = 1500;
+const SIBLING_PRIORITY_MS = 1200;
+const SIBLING_YIELD_POLL_MS = 250;
 
 let wasmMod: IssWasmModule | null = null;
 let wasmMemory: WebAssembly.Memory | null = null;
 let initPromise: Promise<void> | null = null;
 let globalWipePaused = false;
 const entries = new Map<number, CanvasEntry>();
-
-function quantizeQ(q: number): number {
-  return Math.round(q * 20) / 20;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function computeMinQ(nativeDpr: number, nativePhysW: number, nativePhysH: number): number {
-  // 1.0x CSS pixels (or ~0.85x on large stages) gives a 2x-5x tiny-skia speedup on HiDPI
-  // while keeping text crisp and avoiding sub-0.75x diminishing returns.
-  const pixels = nativePhysW * nativePhysH;
-  const pixelFactor = pixels > 750_000 ? 0.85 : 0.95;
-  const floorByDpr = pixelFactor / Math.max(nativeDpr, 1);
-  return quantizeQ(clamp(floorByDpr, 0.45, 0.9));
-}
-
-function computeInitialMotionQ(nativeDpr: number, nativePhysW: number, nativePhysH: number): number {
-  const minQ = computeMinQ(nativeDpr, nativePhysW, nativePhysH);
-  if (nativeDpr <= 1.1) return 1.0;
-  // Start HiDPI motion at ~1.0x CSS pixels (4x fewer pixels, ~8x faster blur),
-  // then let the closed-loop controller adapt up or down based on measured ms.
-  return quantizeQ(clamp(1.0 / nativeDpr, minQ, 1.0));
-}
 
 function hasActiveMotion(inst: IssPreviewInstance): boolean {
   if (typeof inst.has_active_motion === 'function') {
@@ -227,67 +197,10 @@ function cancelWorkerRaf(id: number) {
   }
 }
 
-function applyQuality(entry: CanvasEntry, targetQ: number): boolean {
-  const q = targetQ >= 0.98 ? 1.0 : quantizeQ(clamp(targetQ, entry.minQ, 1.0));
-  if (Math.abs(q - entry.currentQ) < 0.001) return false;
-  const pw = q >= 0.999 ? entry.nativePhysW : Math.max(1, Math.round(entry.nativePhysW * q));
-  const ph = q >= 0.999 ? entry.nativePhysH : Math.max(1, Math.round(entry.nativePhysH * q));
-  const scale =
-    q >= 0.999
-      ? entry.nativeIcedScale
-      : Math.max(0.25, entry.nativeIcedScale * (pw / Math.max(entry.nativePhysW, 1)));
-  entry.currentQ = q;
-  entry.app.resize_physical(pw, ph, scale);
-  return true;
-}
-
-function adaptMotionQ(entry: CanvasEntry, renderMs: number) {
-  entry.smoothedRenderMs =
-    entry.smoothedRenderMs <= 0 ? renderMs : entry.smoothedRenderMs * 0.55 + renderMs * 0.45;
-  const now = performance.now();
-  if (now - entry.lastScaleAdjustTs < SCALE_COOLDOWN_MS) return;
-
-  if (entry.smoothedRenderMs > SLOW_FRAME_MS && entry.motionQ > entry.minQ) {
-    const ratio = clamp(Math.sqrt(TARGET_FRAME_MS / entry.smoothedRenderMs), 0.7, 0.92);
-    const nextQ = quantizeQ(clamp(entry.motionQ * ratio, entry.minQ, 1.0));
-    if (nextQ < entry.motionQ - 0.001) {
-      entry.motionQ = nextQ;
-      entry.lastScaleAdjustTs = now;
-      entry.smoothedRenderMs = 0;
-    }
-  } else if (entry.smoothedRenderMs < FAST_FRAME_MS && entry.motionQ < 1.0) {
-    const ratio = clamp(Math.sqrt((TARGET_FRAME_MS - 1.5) / Math.max(entry.smoothedRenderMs, 1)), 1.05, 1.18);
-    const nextQ = quantizeQ(clamp(entry.motionQ * ratio, entry.minQ, 1.0));
-    if (nextQ > entry.motionQ + 0.001) {
-      entry.motionQ = nextQ;
-      entry.lastScaleAdjustTs = now;
-      entry.smoothedRenderMs = 0;
-    }
-  }
-}
-
-function cancelSettleTimer(entry: CanvasEntry) {
-  if (entry.settleTimerId) {
-    self.clearTimeout(entry.settleTimerId);
-    entry.settleTimerId = 0;
-  }
-}
-
-function scheduleSettle(entry: CanvasEntry) {
-  cancelSettleTimer(entry);
-  if (entry.currentQ >= 0.999) return;
-  entry.settleTimerId = self.setTimeout(() => {
-    entry.settleTimerId = 0;
-    if (!entries.has(entry.id) || !entry.visible || globalWipePaused) return;
-    if (hasActiveMotion(entry.app)) {
-      scheduleSettle(entry);
-      return;
-    }
-    if (entry.currentQ < 0.999) {
-      applyQuality(entry, 1.0);
-      renderAndPublish(entry, false, false);
-    }
-  }, SETTLE_DELAY_MS) as unknown as number;
+function setAnimActive(entry: CanvasEntry, active: boolean) {
+  if (entry.animActive === active) return;
+  entry.animActive = active;
+  self.postMessage({ type: 'anim_state', id: entry.id, animActive: active });
 }
 
 function cancelScheduledTick(entry: CanvasEntry) {
@@ -299,31 +212,47 @@ function cancelScheduledTick(entry: CanvasEntry) {
     self.clearTimeout(entry.tickTimerId);
     entry.tickTimerId = 0;
   }
-  if (entry.animActive) {
-    entry.animActive = false;
-    self.postMessage({ type: 'anim_state', id: entry.id, animActive: false });
+  setAnimActive(entry, false);
+}
+
+function hasBusySibling(selfId: number, now: number): boolean {
+  for (const other of entries.values()) {
+    if (other.id === selfId || !other.visible) continue;
+    if (other.hovered) return true;
+    if (hasActiveMotion(other.app) && now - other.lastInteractionTs < SIBLING_PRIORITY_MS) {
+      return true;
+    }
+    if (now - other.lastInteractionTs < 350) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeAmbientGapMs(lastRenderMs: number): number {
+  // Keep unhovered ambient loops (e.g. Soft Static EQ) smooth without pegging a CPU core.
+  // Fast frames run near 30fps; heavier blur frames rest ~2x their render duration (capped at 260ms)
+  // so the worker stays mostly idle and ready for instant interactive input on any card.
+  if (lastRenderMs <= 16) return 33;
+  return Math.min(260, Math.max(80, Math.round(lastRenderMs * 2)));
+}
+
+function wakeAmbientEntries(excludeId: number) {
+  if (globalWipePaused) return;
+  for (const other of entries.values()) {
+    if (other.id === excludeId || !other.visible) continue;
+    if (!other.tickRafId && !other.tickTimerId) {
+      scheduleTick(other);
+    }
   }
 }
 
 function renderAndPublish(
   entry: CanvasEntry,
-  isMotion: boolean,
   ackMove: boolean,
   extra?: { twSeq?: number; twOk?: boolean; twDiagnostic?: string },
 ) {
   if (!wasmMemory) return;
-
-  if (isMotion) {
-    const now = performance.now();
-    const activeMotion = hasActiveMotion(entry.app);
-    const wantsMotionScale = entry.nativeDpr > 1.1 || entry.lastNativeRenderMs > SLOW_FRAME_MS;
-    const isHotSweep = now < entry.hotMotionUntil;
-    // Drop to motionQ when actual motion is running, during a hot hover sweep (e.g. X-ray inspector),
-    // or already in motionQ; idle pointer_move over unchanged widgets keeps Rust's fast hit_hash skip!
-    if (wantsMotionScale && (activeMotion || isHotSweep || entry.currentQ < 0.999)) {
-      applyQuality(entry, entry.motionQ);
-    }
-  }
 
   const t0 = performance.now();
   const painted = entry.app.render_frame();
@@ -343,12 +272,11 @@ function renderAndPublish(
     const len = entry.app.rgba_len();
 
     if (entry.offscreen && entry.ctx) {
-      if (entry.offscreen.width !== pw || entry.offscreen.height !== ph) {
-        entry.offscreen.width = pw;
-        entry.offscreen.height = ph;
-        fullBlit = true;
-      }
       if (!entry.imgData || entry.imgData.width !== pw || entry.imgData.height !== ph) {
+        if (entry.offscreen.width !== pw || entry.offscreen.height !== ph) {
+          entry.offscreen.width = pw;
+          entry.offscreen.height = ph;
+        }
         entry.imgData = entry.ctx.createImageData(pw, ph);
         fullBlit = true;
       }
@@ -397,20 +325,8 @@ function renderAndPublish(
   }
 
   const renderMs = performance.now() - t0;
-
   if (painted) {
-    if (entry.currentQ >= 0.999) {
-      entry.lastNativeRenderMs = renderMs;
-    }
-    if (isMotion) {
-      if (renderMs > SLOW_FRAME_MS) {
-        entry.hotMotionUntil = performance.now() + 450;
-      }
-      adaptMotionQ(entry, renderMs);
-      scheduleSettle(entry);
-    } else {
-      cancelSettleTimer(entry);
-    }
+    entry.lastRenderMs = renderMs;
   }
 
   const shouldPost =
@@ -438,7 +354,7 @@ function renderAndPublish(
       cursor,
       stateMask,
       animActive: entry.animActive,
-      quality: entry.currentQ,
+      quality: 1.0,
     };
     if (extra) {
       msg.twSeq = extra.twSeq;
@@ -466,9 +382,6 @@ function scheduleTick(entry: CanvasEntry, fromStep = false) {
   const needsTick = entry.app.needs_tick();
   if (!needsTick && !fastMotion) {
     cancelScheduledTick(entry);
-    if (entry.currentQ < 0.999) {
-      scheduleSettle(entry);
-    }
     return;
   }
 
@@ -480,38 +393,76 @@ function scheduleTick(entry: CanvasEntry, fromStep = false) {
 
   if (delay === 0xffffffff) {
     cancelScheduledTick(entry);
-    if (entry.currentQ < 0.999) {
-      scheduleSettle(entry);
-    }
     return;
   }
 
+  const now = performance.now();
+
   if (delay > 0) {
     if (entry.tickRafId || entry.tickTimerId) return;
-    if (entry.animActive) {
-      entry.animActive = false;
-      self.postMessage({ type: 'anim_state', id: entry.id, animActive: false });
-    }
-    entry.lastTickTs = performance.now();
+    setAnimActive(entry, false);
+    entry.lastTickTs = now;
     entry.tickTimerId = self.setTimeout(() => {
       entry.tickTimerId = 0;
       if (!entries.has(entry.id) || !entry.visible || globalWipePaused) return;
-      const now = performance.now();
-      const dt = Math.max(0, now - entry.lastTickTs);
-      entry.lastTickTs = now;
+      const tickNow = performance.now();
+      const interactiveNow = entry.hovered || tickNow - entry.lastInteractionTs < INTERACTIVE_GRACE_MS;
+      if (!interactiveNow && hasBusySibling(entry.id, tickNow)) {
+        entry.lastTickTs = tickNow;
+        scheduleTick(entry, true);
+        return;
+      }
+      const dt = Math.max(0, tickNow - entry.lastTickTs);
+      entry.lastTickTs = tickNow;
       if (entry.app.tick(dt)) {
-        // Low-frequency clock ticks stay at full crisp native DPR.
-        const slowTick = delay >= 200 && !hasActiveMotion(entry.app);
-        if (slowTick && entry.currentQ < 0.999) {
-          applyQuality(entry, 1.0);
-        }
-        renderAndPublish(entry, !slowTick, false);
+        renderAndPublish(entry, false);
       }
       scheduleTick(entry, false);
     }, delay) as unknown as number;
     return;
   }
 
+  const isInteractive = entry.hovered || now - entry.lastInteractionTs < INTERACTIVE_GRACE_MS;
+
+  if (!isInteractive) {
+    // Pure background ambient loop (e.g. Soft Static EQ when unhovered):
+    // yield to any interactive sibling card and self-pace to avoid CPU saturation.
+    if (entry.tickRafId) {
+      cancelWorkerRaf(entry.tickRafId);
+      entry.tickRafId = 0;
+    }
+    if (entry.tickTimerId) return;
+    setAnimActive(entry, true);
+    if (!fromStep || entry.lastTickTs === 0) {
+      entry.lastTickTs = now;
+    }
+    const waitMs = hasBusySibling(entry.id, now)
+      ? SIBLING_YIELD_POLL_MS
+      : computeAmbientGapMs(entry.lastRenderMs);
+    entry.tickTimerId = self.setTimeout(() => {
+      entry.tickTimerId = 0;
+      if (!entries.has(entry.id) || !entry.visible || globalWipePaused) {
+        cancelScheduledTick(entry);
+        return;
+      }
+      const tickNow = performance.now();
+      const interactiveNow = entry.hovered || tickNow - entry.lastInteractionTs < INTERACTIVE_GRACE_MS;
+      if (!interactiveNow && hasBusySibling(entry.id, tickNow)) {
+        entry.lastTickTs = tickNow;
+        scheduleTick(entry, true);
+        return;
+      }
+      const dt = Math.max(0, tickNow - entry.lastTickTs);
+      entry.lastTickTs = tickNow;
+      if (entry.app.tick(dt)) {
+        renderAndPublish(entry, false);
+      }
+      scheduleTick(entry, true);
+    }, waitMs) as unknown as number;
+    return;
+  }
+
+  // Interactive / hovered card: full responsive rAF priority.
   if (entry.tickTimerId) {
     self.clearTimeout(entry.tickTimerId);
     entry.tickTimerId = 0;
@@ -519,28 +470,21 @@ function scheduleTick(entry: CanvasEntry, fromStep = false) {
   if (entry.tickRafId) return;
 
   if (!fromStep) {
-    entry.lastTickTs = performance.now();
+    entry.lastTickTs = now;
   }
-  if (!entry.animActive) {
-    entry.animActive = true;
-    self.postMessage({ type: 'anim_state', id: entry.id, animActive: true });
-  }
+  setAnimActive(entry, true);
 
-  entry.tickRafId = scheduleWorkerRaf((now: number) => {
+  entry.tickRafId = scheduleWorkerRaf((rafNow: number) => {
     entry.tickRafId = 0;
     if (!entries.has(entry.id) || !entry.visible || globalWipePaused) {
       cancelScheduledTick(entry);
       return;
     }
-    const dt = Math.max(0, now - entry.lastTickTs);
-    const recentlyInteracted = now - entry.lastInteractionTs < 1200;
-    // Full uncapped 60fps+ during user interaction or fast frames; gently pace pure ambient
-    // background loops when CPU frames exceed 16ms so interactive sibling cards stay responsive.
-    const minDt = recentlyInteracted || entry.smoothedRenderMs <= 16 ? 4 : 30;
-    if (dt >= minDt) {
-      entry.lastTickTs = now;
+    const dt = Math.max(0, rafNow - entry.lastTickTs);
+    if (dt >= 4) {
+      entry.lastTickTs = rafNow;
       if (entry.app.tick(dt)) {
-        renderAndPublish(entry, true, false);
+        renderAndPublish(entry, false);
       }
     }
     scheduleTick(entry, true);
@@ -591,17 +535,12 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
       for (const entry of entries.values()) {
         if (globalWipePaused) {
           cancelScheduledTick(entry);
-          cancelSettleTimer(entry);
         } else if (entry.visible) {
           if (entry.pendingLook !== null && entry.pendingLook !== entry.lookIdx) {
             entry.lookIdx = entry.pendingLook;
             entry.pendingLook = null;
             entry.app.set_look(entry.lookIdx);
-            const moving = hasActiveMotion(entry.app);
-            if (!moving) applyQuality(entry, 1.0);
-            renderAndPublish(entry, moving, false);
-          } else if (entry.currentQ < 0.999 && !hasActiveMotion(entry.app)) {
-            scheduleSettle(entry);
+            renderAndPublish(entry, false);
           }
           scheduleTick(entry);
         }
@@ -631,9 +570,11 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
       }
 
       const offscreen = msg.canvas ?? null;
+      if (offscreen && (offscreen.width !== msg.physW || offscreen.height !== msg.physH)) {
+        offscreen.width = msg.physW;
+        offscreen.height = msg.physH;
+      }
       const ctx = offscreen ? offscreen.getContext('2d', { alpha: false }) : null;
-      const minQ = computeMinQ(msg.nativeDpr, msg.physW, msg.physH);
-      const motionQ = computeInitialMotionQ(msg.nativeDpr, msg.physW, msg.physH);
       const entry: CanvasEntry = {
         id: msg.id,
         demoId: msg.demoId,
@@ -641,38 +582,27 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
         offscreen,
         ctx,
         imgData: null,
-        nativePhysW: msg.physW,
-        nativePhysH: msg.physH,
-        nativeIcedScale: msg.icedScale,
-        nativeDpr: msg.nativeDpr,
-        currentQ: 1.0,
-        motionQ,
-        minQ,
-        smoothedRenderMs: 0,
-        lastScaleAdjustTs: 0,
-        lastNativeRenderMs: 0,
+        physW: msg.physW,
+        physH: msg.physH,
+        icedScale: msg.icedScale,
         visible: msg.visible,
+        hovered: false,
         lookIdx: msg.lookIdx,
         pendingLook: null,
         paintedFrames: 0,
         lastStateMask: -1,
         lastCursor: '',
+        lastRenderMs: 0,
         tickRafId: 0,
         tickTimerId: 0,
-        settleTimerId: 0,
         lastTickTs: 0,
         lastInteractionTs: 0,
-        hotMotionUntil: 0,
         animActive: false,
       };
       entries.set(msg.id, entry);
 
-      // Paint first frame at native DPR if idle, or adaptive motionQ if immediately animating.
-      const initiallyAnimating = hasActiveMotion(app);
-      if (initiallyAnimating && msg.nativeDpr > 1.1) {
-        applyQuality(entry, entry.motionQ);
-      }
-      renderAndPublish(entry, initiallyAnimating, false);
+      // Always paint the first frame at crisp 100% native DPR.
+      renderAndPublish(entry, false);
       self.postMessage({
         type: 'mounted',
         id: msg.id,
@@ -692,7 +622,6 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
     switch (msg.type) {
       case 'destroy': {
         cancelScheduledTick(entry);
-        cancelSettleTimer(entry);
         entry.app.free();
         entry.imgData = null;
         entry.ctx = null;
@@ -703,22 +632,22 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
 
       case 'resize': {
         if (
-          entry.nativePhysW === msg.physW &&
-          entry.nativePhysH === msg.physH &&
-          Math.abs(entry.nativeIcedScale - msg.icedScale) <= 0.001
+          entry.physW === msg.physW &&
+          entry.physH === msg.physH &&
+          Math.abs(entry.icedScale - msg.icedScale) <= 0.001
         ) {
           break;
         }
-        entry.nativePhysW = msg.physW;
-        entry.nativePhysH = msg.physH;
-        entry.nativeIcedScale = msg.icedScale;
-        entry.nativeDpr = msg.nativeDpr;
-        entry.minQ = computeMinQ(msg.nativeDpr, msg.physW, msg.physH);
-        entry.motionQ = clamp(entry.motionQ, entry.minQ, 1.0);
-        const targetQ = hasActiveMotion(entry.app) ? entry.motionQ : 1.0;
-        entry.currentQ = -1; // Force resize_physical call
-        applyQuality(entry, targetQ);
-        renderAndPublish(entry, hasActiveMotion(entry.app), false);
+        entry.physW = msg.physW;
+        entry.physH = msg.physH;
+        entry.icedScale = msg.icedScale;
+        entry.app.resize_physical(msg.physW, msg.physH, msg.icedScale);
+        if (entry.offscreen) {
+          entry.offscreen.width = msg.physW;
+          entry.offscreen.height = msg.physH;
+          entry.imgData = null;
+        }
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }
@@ -730,14 +659,29 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
             entry.lookIdx = entry.pendingLook;
             entry.pendingLook = null;
             entry.app.set_look(entry.lookIdx);
-            const moving = hasActiveMotion(entry.app);
-            if (!moving) applyQuality(entry, 1.0);
-            renderAndPublish(entry, moving, false);
+            renderAndPublish(entry, false);
           }
           scheduleTick(entry);
         } else {
+          entry.hovered = false;
           cancelScheduledTick(entry);
-          cancelSettleTimer(entry);
+          wakeAmbientEntries(entry.id);
+        }
+        break;
+      }
+
+      case 'hover': {
+        entry.hovered = msg.hovered;
+        if (msg.hovered) {
+          entry.lastInteractionTs = performance.now();
+          // Upgrade immediately to interactive rAF if this card is already animating.
+          if (entry.tickTimerId && hasActiveMotion(entry.app)) {
+            self.clearTimeout(entry.tickTimerId);
+            entry.tickTimerId = 0;
+            scheduleTick(entry, true);
+          }
+        } else {
+          wakeAmbientEntries(entry.id);
         }
         break;
       }
@@ -752,18 +696,7 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
         entry.lookIdx = msg.lookIdx;
         entry.pendingLook = null;
         entry.app.set_look(msg.lookIdx);
-        // During dither wipe, render one fast crisp frame right under the opaque cover,
-        // then settle to full native DPR if scaled.
-        const useFastLook = globalWipePaused && (entry.nativeDpr > 1.1 || entry.lastNativeRenderMs > SLOW_FRAME_MS);
-        if (useFastLook) {
-          applyQuality(entry, Math.max(entry.motionQ, Math.min(1.0, 1.0 / Math.max(entry.nativeDpr, 1))));
-          renderAndPublish(entry, false, false);
-          scheduleSettle(entry);
-        } else {
-          const moving = hasActiveMotion(entry.app);
-          if (!moving) applyQuality(entry, 1.0);
-          renderAndPublish(entry, moving, false);
-        }
+        renderAndPublish(entry, false);
         if (!globalWipePaused) {
           scheduleTick(entry);
         }
@@ -774,10 +707,10 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
         entry.demoId = msg.demoId;
         entry.lookIdx = msg.lookIdx;
         entry.pendingLook = null;
+        entry.lastInteractionTs = performance.now();
         entry.app.set_demo(msg.demoId);
         entry.app.set_look(msg.lookIdx);
-        applyQuality(entry, 1.0);
-        renderAndPublish(entry, hasActiveMotion(entry.app), false);
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }
@@ -785,10 +718,7 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
       case 'set_params': {
         entry.lastInteractionTs = performance.now();
         entry.app.set_params(msg.a >>> 0, msg.b >>> 0);
-        if (entry.nativeDpr > 1.1 || entry.lastNativeRenderMs > SLOW_FRAME_MS) {
-          applyQuality(entry, entry.motionQ);
-        }
-        renderAndPublish(entry, true, false);
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }
@@ -797,10 +727,7 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
         if (typeof entry.app.set_blur_px === 'function') {
           entry.lastInteractionTs = performance.now();
           entry.app.set_blur_px(msg.blurPx);
-          if (entry.nativeDpr > 1.1 || entry.lastNativeRenderMs > SLOW_FRAME_MS) {
-            applyQuality(entry, entry.motionQ);
-          }
-          renderAndPublish(entry, true, false);
+          renderAndPublish(entry, false);
           scheduleTick(entry);
         }
         break;
@@ -811,10 +738,7 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
           entry.lastInteractionTs = performance.now();
           const ok = Boolean(entry.app.set_tw_classes(msg.classes));
           const diagnostic = typeof entry.app.tw_diagnostic === 'function' ? entry.app.tw_diagnostic() : '';
-          if (entry.nativeDpr > 1.1 || entry.lastNativeRenderMs > SLOW_FRAME_MS) {
-            applyQuality(entry, entry.motionQ);
-          }
-          renderAndPublish(entry, true, false, { twSeq: msg.seq, twOk: ok, twDiagnostic: diagnostic });
+          renderAndPublish(entry, false, { twSeq: msg.seq, twOk: ok, twDiagnostic: diagnostic });
           scheduleTick(entry);
         }
         break;
@@ -822,23 +746,25 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
 
       case 'set_reduced_motion': {
         entry.app.set_reduced_motion?.(msg.reduced);
-        renderAndPublish(entry, false, false);
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }
 
       case 'pointer_move': {
+        entry.hovered = true;
         entry.lastInteractionTs = performance.now();
         entry.app.pointer_move(msg.x, msg.y);
-        renderAndPublish(entry, true, true);
+        renderAndPublish(entry, true);
         scheduleTick(entry);
         break;
       }
 
       case 'pointer_down': {
+        entry.hovered = true;
         entry.lastInteractionTs = performance.now();
         entry.app.pointer_down(msg.x, msg.y, msg.button);
-        renderAndPublish(entry, true, false);
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }
@@ -846,23 +772,25 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
       case 'pointer_up': {
         entry.lastInteractionTs = performance.now();
         entry.app.pointer_up(msg.x, msg.y, msg.button);
-        renderAndPublish(entry, true, false);
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }
 
       case 'pointer_leave': {
+        entry.hovered = false;
         entry.lastInteractionTs = performance.now();
         entry.app.pointer_leave();
-        renderAndPublish(entry, true, true);
+        renderAndPublish(entry, true);
         scheduleTick(entry);
+        wakeAmbientEntries(entry.id);
         break;
       }
 
       case 'key_down': {
         entry.lastInteractionTs = performance.now();
         entry.app.key_down(msg.key, msg.text, msg.ctrl, msg.shift, msg.alt, msg.meta);
-        renderAndPublish(entry, true, false);
+        renderAndPublish(entry, false);
         scheduleTick(entry);
         break;
       }

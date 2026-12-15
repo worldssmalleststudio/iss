@@ -433,7 +433,9 @@ function initTokens() {
       pushMask();
     });
   });
-  onHomeWasmReady('landing-soft-static', () => pushMask());
+  onHomeWasmReady('landing-soft-static', () => {
+    if (mask !== 0x3f) pushMask();
+  });
 }
 
 /* ---------------- Moment 1b: live Rust WASM glass blur presets ---------------- */
