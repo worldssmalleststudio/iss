@@ -298,10 +298,55 @@ impl TouchAction {
     const PAN_Y_MASK: u8 = 0b000_1100;
     const PINCH_MASK: u8 = 0b001_0000;
     const EXCL_MASK: u8 = 0b110_0000;
+    /// Internal reset-barrier bit preserving monoid associativity across `auto`/`none`/`manipulation`.
+    /// Stripped on resolution via [`Self::resolved`].
+    pub(crate) const RESETS_PRIOR: u8 = 1 << 7;
 
     #[inline]
     pub const fn is_empty(self) -> bool {
-        self.0 == 0
+        (self.0 & !Self::RESETS_PRIOR) == 0
+    }
+
+    #[inline]
+    pub const fn resolved(self) -> Self {
+        Self(self.0 & !Self::RESETS_PRIOR)
+    }
+
+    #[inline]
+    pub(crate) const fn resets_prior(self) -> bool {
+        (self.0 & (Self::EXCL_MASK | Self::RESETS_PRIOR)) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn compose(self, other: Self) -> Self {
+        if other.0 == 0 {
+            return self;
+        }
+        if self.0 == 0 {
+            return other;
+        }
+        if (other.0 & Self::EXCL_MASK) != 0 {
+            return Self(other.0 & Self::EXCL_MASK);
+        }
+        if (other.0 & Self::RESETS_PRIOR) != 0 {
+            return other;
+        }
+        if (self.0 & Self::EXCL_MASK) != 0 {
+            return Self((other.0 & !Self::EXCL_MASK) | Self::RESETS_PRIOR);
+        }
+        let barrier = self.0 & Self::RESETS_PRIOR;
+        let mut base = self.0 & !Self::RESETS_PRIOR;
+        let rhs = other.0 & !Self::RESETS_PRIOR;
+        if (rhs & Self::PAN_X_MASK) != 0 {
+            base = (base & !Self::PAN_X_MASK) | (rhs & Self::PAN_X_MASK);
+        }
+        if (rhs & Self::PAN_Y_MASK) != 0 {
+            base = (base & !Self::PAN_Y_MASK) | (rhs & Self::PAN_Y_MASK);
+        }
+        if (rhs & Self::PINCH_MASK) != 0 {
+            base |= Self::PINCH_MASK;
+        }
+        Self(base | barrier)
     }
 
     #[inline]

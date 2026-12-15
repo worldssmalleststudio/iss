@@ -826,14 +826,17 @@ fn fold_prop_tokens(
             PropValue::SvgStroke(crate::values::SvgPaintSpec::Color(fold_col(c)))
         }
         PropValue::ScrollbarColor(spec) => match &*spec {
-            crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
-                PropValue::ScrollbarColor(RefSpec::new(
-                    crate::values::ScrollbarColorsSpec::Custom {
-                        thumb: thumb.clone().map(fold_col),
-                        track: track.clone().map(fold_col),
-                    },
-                ))
-            }
+            crate::values::ScrollbarColorsSpec::Custom {
+                thumb,
+                track,
+                resets_prior,
+            } => PropValue::ScrollbarColor(RefSpec::new(
+                crate::values::ScrollbarColorsSpec::Custom {
+                    thumb: thumb.clone().map(fold_col),
+                    track: track.clone().map(fold_col),
+                    resets_prior: *resets_prior,
+                },
+            )),
             crate::values::ScrollbarColorsSpec::Auto => PropValue::ScrollbarColor(spec),
         },
         PropValue::TransitionDuration(d) => match d {
@@ -3893,7 +3896,7 @@ impl StyleSpec {
     pub fn font_variant_numeric(&self) -> Option<FontVariantNumeric> {
         self.with_base_prop(PropId::FontVariantNumeric, |v| match v {
             BasePropRef::Static(PropValue::FontVariantNumeric(x))
-            | BasePropRef::Owned(PropValue::FontVariantNumeric(x)) => Some(*x),
+            | BasePropRef::Owned(PropValue::FontVariantNumeric(x)) => Some(x.resolved()),
             _ => None,
         })
         .flatten()
@@ -4035,7 +4038,7 @@ impl StyleSpec {
     pub fn touch_action(&self) -> Option<TouchAction> {
         self.with_base_prop(PropId::TouchAction, |v| match v {
             BasePropRef::Static(PropValue::TouchAction(x))
-            | BasePropRef::Owned(PropValue::TouchAction(x)) => Some(*x),
+            | BasePropRef::Owned(PropValue::TouchAction(x)) => Some(x.resolved()),
             _ => None,
         })
         .flatten()
@@ -4524,7 +4527,7 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::SvgFill(crate::values::SvgPaintSpec::Color(c))
         | PropValue::SvgStroke(crate::values::SvgPaintSpec::Color(c)) => col_has_var(c),
         PropValue::ScrollbarColor(spec) => match &**spec {
-            crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
+            crate::values::ScrollbarColorsSpec::Custom { thumb, track, .. } => {
                 thumb.as_ref().is_some_and(col_has_var) || track.as_ref().is_some_and(col_has_var)
             }
             crate::values::ScrollbarColorsSpec::Auto => false,

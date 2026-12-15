@@ -1504,3 +1504,241 @@ fn stage_h1_rodata_size_reduction_and_compact_const_constructors() {
     assert_eq!(COMPACT.present_mask, recanon.present_mask);
     assert_eq!(COMPACT.predicate_flags, recanon.predicate_flags);
 }
+
+#[test]
+fn stage_h5_with_override_narrows_both_dir_on_logical_override() {
+    let pl4 = crate::parser::parse_classes("pl-4").unwrap();
+    let ps8 = crate::parser::parse_classes("ps-8").unwrap();
+    let overridden = pl4.with_override(ps8.clone());
+
+    let ltr = overridden.compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(ltr.layout.padding.left, ResolvedLength::Px(32.0));
+    assert_eq!(ltr.layout.padding.right, ResolvedLength::Px(0.0));
+
+    let mut rtl_text = TextEnv::TAILWIND_PREFLIGHT;
+    rtl_text.direction = IssDirection::Rtl;
+    let rtl_parent = InheritedEnv {
+        text: Arc::new(rtl_text),
+        ..InheritedEnv::default()
+    };
+    let rtl = overridden.compute(&rtl_parent, &EvalEnv::default());
+    assert_eq!(
+        rtl.layout.padding.left,
+        ResolvedLength::Px(16.0),
+        "RTL padding-left from pl-4 must survive logical ps-8 override"
+    );
+    assert_eq!(rtl.layout.padding.right, ResolvedLength::Px(32.0));
+
+    // Conditional `hover:pl-4` overridden by base `ps-8` also preserves RTL hover padding-left.
+    let hover_pl4 = crate::parser::parse_classes("hover:pl-4").unwrap();
+    let hover_overridden = hover_pl4.with_override(ps8);
+    let hover_env = EvalEnv::default().with_states(NodeStateFlags::HOVER);
+    let hover_ltr = hover_overridden.compute(&InheritedEnv::default(), &hover_env);
+    assert_eq!(hover_ltr.layout.padding.left, ResolvedLength::Px(32.0));
+    let hover_rtl = hover_overridden.compute(&rtl_parent, &hover_env);
+    assert_eq!(hover_rtl.layout.padding.left, ResolvedLength::Px(16.0));
+    assert_eq!(hover_rtl.layout.padding.right, ResolvedLength::Px(32.0));
+
+    // Token rules with `DirMask::Both` narrowed by `DirMask::Ltr` preserve `DirMask::Rtl`.
+    let tok_both = StyleSpec::from(canonicalize_rules(
+        &[],
+        &[TokenRule {
+            predicate: Predicate::base(),
+            dir: DirMask::Both,
+            token: TokenRef::from_owned_name("--pad"),
+            tier: IntraTier::Normal,
+            value: TokenExpr::Length(LengthExpr::Px(12.0)),
+        }],
+        SelectorMarkers::empty(),
+    ));
+    let tok_ltr = StyleSpec::from(canonicalize_rules(
+        &[],
+        &[TokenRule {
+            predicate: Predicate::base(),
+            dir: DirMask::Ltr,
+            token: TokenRef::from_owned_name("--pad"),
+            tier: IntraTier::Normal,
+            value: TokenExpr::Length(LengthExpr::Px(24.0)),
+        }],
+        SelectorMarkers::empty(),
+    ));
+    let tok_merged = tok_both.with_override(tok_ltr);
+    let tok_id = TokenId::from_name("--pad");
+    let tok_ltr_res = tok_merged.compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(tok_ltr_res.tokens.get_length(tok_id), Some(ResolvedLength::Px(24.0)));
+    let tok_rtl_res = tok_merged.compute(&rtl_parent, &EvalEnv::default());
+    assert_eq!(tok_rtl_res.tokens.get_length(tok_id), Some(ResolvedLength::Px(12.0)));
+}
+
+#[test]
+fn stage_h5_monoid_associativity_fvn_touch_action_and_scrollbar_color() {
+    use crate::values::{ResolvedScrollbarColors, ScrollbarColorsSpec};
+    use crate::{FontVariantNumeric, TouchAction};
+
+    // 1. FontVariantNumeric: tabular-nums / normal-nums / slashed-zero
+    let fvn_a = crate::parser::parse_classes("tabular-nums").unwrap();
+    let fvn_b = crate::parser::parse_classes("normal-nums").unwrap();
+    let fvn_c = crate::parser::parse_classes("slashed-zero").unwrap();
+    assert_monoid_laws_triple(&fvn_a, &fvn_b, &fvn_c, "font-variant-numeric");
+    let fvn_lhs = fvn_a.with(&fvn_b).with(&fvn_c);
+    let fvn_rhs = fvn_a.with(fvn_b.with(&fvn_c));
+    assert_eq!(fvn_lhs, fvn_rhs);
+    assert_eq!(fvn_lhs.font_variant_numeric(), Some(FontVariantNumeric::SLASHED_ZERO));
+    let fvn_comp = fvn_lhs.compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(fvn_comp.text.env.font_variant_numeric, FontVariantNumeric::SLASHED_ZERO);
+
+    // Full pool check including reset-barrier value and mutex flags.
+    let fvn_reset = fvn_b.with(&fvn_c);
+    let fvn_lining = crate::parser::parse_classes("lining-nums").unwrap();
+    let fvn_oldstyle = crate::parser::parse_classes("oldstyle-nums").unwrap();
+    let fvn_pool = [&fvn_a, &fvn_b, &fvn_c, &fvn_reset, &fvn_lining, &fvn_oldstyle];
+    for (i, a) in fvn_pool.iter().enumerate() {
+        for (j, b) in fvn_pool.iter().enumerate() {
+            for (k, c) in fvn_pool.iter().enumerate() {
+                assert_monoid_laws_triple(a, b, c, &format!("fvn[{i},{j},{k}]"));
+            }
+        }
+    }
+
+    // 2. TouchAction: touch-pan-x / touch-auto (and none, manipulation) / touch-pan-y
+    let ta_a = crate::parser::parse_classes("touch-pan-x").unwrap();
+    let ta_auto = crate::parser::parse_classes("touch-auto").unwrap();
+    let ta_none = crate::parser::parse_classes("touch-none").unwrap();
+    let ta_manip = crate::parser::parse_classes("touch-manipulation").unwrap();
+    let ta_c = crate::parser::parse_classes("touch-pan-y").unwrap();
+    for (label, mid) in [
+        ("touch-auto", &ta_auto),
+        ("touch-none", &ta_none),
+        ("touch-manipulation", &ta_manip),
+    ] {
+        assert_monoid_laws_triple(&ta_a, mid, &ta_c, label);
+        let lhs = ta_a.with(mid).with(&ta_c);
+        let rhs = ta_a.with(mid.with(&ta_c));
+        assert_eq!(lhs, rhs);
+        assert_eq!(lhs.touch_action(), Some(TouchAction::PAN_Y));
+        let comp = lhs.compute(&InheritedEnv::default(), &EvalEnv::default());
+        assert_eq!(comp.interaction.touch_action, TouchAction::PAN_Y);
+    }
+    let ta_reset = ta_auto.with(&ta_c);
+    let ta_pool = [&ta_a, &ta_auto, &ta_none, &ta_c, &ta_reset];
+    for (i, a) in ta_pool.iter().enumerate() {
+        for (j, b) in ta_pool.iter().enumerate() {
+            for (k, c) in ta_pool.iter().enumerate() {
+                assert_monoid_laws_triple(a, b, c, &format!("touch[{i},{j},{k}]"));
+            }
+        }
+    }
+
+    // 3. ScrollbarColor: Custom(thumb=Red) / Auto / Custom(track=Blue)
+    let red = IssColor::hex(0xef4444);
+    let blue = IssColor::hex(0x3b82f6);
+    let sc_a = spec_from_rule(Rule::base(PropValue::ScrollbarColor(
+        crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom {
+            thumb: Some(ColorExpr::Solid(red)),
+            track: None,
+            resets_prior: false,
+        }),
+    )));
+    let sc_b = spec_from_rule(Rule::base(PropValue::ScrollbarColor(
+        crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto),
+    )));
+    let sc_c = spec_from_rule(Rule::base(PropValue::ScrollbarColor(
+        crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom {
+            thumb: None,
+            track: Some(ColorExpr::Solid(blue)),
+            resets_prior: false,
+        }),
+    )));
+    let sc_reset = sc_b.with(&sc_c);
+    let sc_pool = [&sc_a, &sc_b, &sc_c, &sc_reset];
+    for (i, a) in sc_pool.iter().enumerate() {
+        for (j, b) in sc_pool.iter().enumerate() {
+            for (k, c) in sc_pool.iter().enumerate() {
+                assert_monoid_laws_triple(a, b, c, &format!("scrollbar_color[{i},{j},{k}]"));
+            }
+        }
+    }
+    let sc_comp = sc_a
+        .with(&sc_b)
+        .with(&sc_c)
+        .compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        sc_comp.interaction.scrollbar_color,
+        ResolvedScrollbarColors::Custom {
+            thumb: TextEnv::TAILWIND_PREFLIGHT.color,
+            track: blue,
+        }
+    );
+}
+
+#[test]
+fn stage_h5_compute_token_font_stack_line_height_number_and_chained_aliases() {
+    use crate::storage::{CowStr, SmallCow};
+    use crate::values::{FontFamilyEntry, ResolvedLineHeight};
+
+    // 1. TokenValue::FontStack resolved by PropValue::FontFamily in StyleSpec::compute()
+    let tokens = TokenTable::extend(
+        &TokenTable::empty(),
+        &[
+            (
+                TokenId::from_name("--font-display"),
+                TokenValue::FontStack(SmallCow::from_vec(vec![
+                    FontFamilyEntry::Named(CowStr::from_static("Inter")),
+                    FontFamilyEntry::Named(CowStr::from_static("sans-serif")),
+                ])),
+            ),
+            (TokenId::from_name("--lh"), TokenValue::Number(1.6)),
+        ],
+    );
+    let parent = InheritedEnv {
+        tokens,
+        ..InheritedEnv::default()
+    };
+
+    let font_spec = crate::parser::parse_classes("font-(--font-display)").unwrap();
+    let font_comp = font_spec.compute(&parent, &EvalEnv::default());
+    assert_eq!(
+        font_comp
+            .text
+            .env
+            .font_family
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![
+            FontFamilyEntry::Named(CowStr::from_static("Inter")),
+            FontFamilyEntry::Sans,
+        ]
+    );
+
+    // 2. TokenValue::Number resolved by PropValue::LineHeight in StyleSpec::compute()
+    let lh_spec = crate::parser::parse_classes("leading-(--lh)").unwrap();
+    let lh_comp = lh_spec.compute(&parent, &EvalEnv::default());
+    assert_eq!(lh_comp.text.env.line_height, ResolvedLineHeight::Relative(1.6));
+
+    // 3. Chained token aliases: `[--c:#ff0000] [--b:var(--c)] [--a:var(--b)] bg-(--a)`
+    let chain_spec =
+        crate::parser::parse_classes("[--c:#ff0000] [--b:var(--c)] [--a:var(--b)] bg-(--a)")
+            .unwrap();
+    let chain_comp = chain_spec.compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        chain_comp.surface.background_color,
+        Some(IssColor::hex(0xff0000))
+    );
+
+    // Reverse declaration order also resolves via fixed-point iteration.
+    let rev_spec =
+        crate::parser::parse_classes("[--a:var(--b)] [--b:var(--c)] [--c:#00ff00] bg-(--a)")
+            .unwrap();
+    let rev_comp = rev_spec.compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        rev_comp.surface.background_color,
+        Some(IssColor::hex(0x00ff00))
+    );
+
+    // Cycle guard terminates cleanly without hanging and leaves cyclic token unresolved.
+    let cycle_spec =
+        crate::parser::parse_classes("[--x:var(--y)] [--y:var(--x)] bg-(--x)").unwrap();
+    let cycle_comp = cycle_spec.compute(&InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(cycle_comp.surface.background_color, None);
+}

@@ -307,33 +307,46 @@ pub fn compose_prop_values(
         (PropValue::ScrollbarColor(a), PropValue::ScrollbarColor(b)) => {
             PropValue::ScrollbarColor(RefSpec::new(match (&**a, &**b) {
                 (_, ScrollbarColorsSpec::Auto) => ScrollbarColorsSpec::Auto,
-                (ScrollbarColorsSpec::Auto, ScrollbarColorsSpec::Custom { thumb, track }) => {
+                (
+                    _,
                     ScrollbarColorsSpec::Custom {
-                        thumb: thumb.clone(),
-                        track: track.clone(),
-                    }
-                }
+                        thumb,
+                        track,
+                        resets_prior: true,
+                    },
+                )
+                | (
+                    ScrollbarColorsSpec::Auto,
+                    ScrollbarColorsSpec::Custom {
+                        thumb,
+                        track,
+                        resets_prior: false,
+                    },
+                ) => ScrollbarColorsSpec::Custom {
+                    thumb: thumb.clone(),
+                    track: track.clone(),
+                    resets_prior: true,
+                },
                 (
                     ScrollbarColorsSpec::Custom {
                         thumb: t1,
                         track: k1,
+                        resets_prior: r1,
                     },
                     ScrollbarColorsSpec::Custom {
                         thumb: t2,
                         track: k2,
+                        resets_prior: false,
                     },
                 ) => ScrollbarColorsSpec::Custom {
                     thumb: t2.clone().or_else(|| t1.clone()),
                     track: k2.clone().or_else(|| k1.clone()),
+                    resets_prior: *r1,
                 },
             }))
         }
         (PropValue::FontVariantNumeric(a), PropValue::FontVariantNumeric(b)) => {
-            if *b == crate::FontVariantNumeric::NORMAL || *a == crate::FontVariantNumeric::NORMAL {
-                PropValue::FontVariantNumeric(*b)
-            } else {
-                PropValue::FontVariantNumeric(crate::FontVariantNumeric(a.0 | b.0))
-            }
+            PropValue::FontVariantNumeric(a.compose(*b))
         }
         (PropValue::TextDecorationLine(_), PropValue::TextDecorationLine(b)) => {
             // Tailwind CSS v4 `underline` / `overline` / `line-through` / `no-underline` each emit
@@ -341,17 +354,7 @@ pub fn compose_prop_values(
             PropValue::TextDecorationLine(*b)
         }
         (PropValue::TouchAction(a), PropValue::TouchAction(b)) => {
-            if *b == crate::TouchAction::AUTO
-                || *b == crate::TouchAction::NONE
-                || *b == crate::TouchAction::MANIPULATION
-                || *a == crate::TouchAction::AUTO
-                || *a == crate::TouchAction::NONE
-                || *a == crate::TouchAction::MANIPULATION
-            {
-                PropValue::TouchAction(*b)
-            } else {
-                PropValue::TouchAction(crate::TouchAction(a.0 | b.0))
-            }
+            PropValue::TouchAction(a.compose(*b))
         }
         (_, r) => r.clone(),
     }
@@ -909,19 +912,25 @@ fn strip_prop_value_slots(
                 ScrollbarColorsSpec::Custom {
                     thumb: lt,
                     track: lk,
+                    resets_prior,
                 },
                 ScrollbarColorsSpec::Custom {
                     thumb: rt,
                     track: rk,
+                    resets_prior: false,
                 },
             ) => {
                 let thumb = if rt.is_some() { None } else { lt.clone() };
                 let track = if rk.is_some() { None } else { lk.clone() };
-                if thumb.is_none() && track.is_none() {
+                if thumb.is_none() && track.is_none() && !*resets_prior {
                     None
                 } else {
                     Some(PropValue::ScrollbarColor(RefSpec::new(
-                        ScrollbarColorsSpec::Custom { thumb, track },
+                        ScrollbarColorsSpec::Custom {
+                            thumb,
+                            track,
+                            resets_prior: *resets_prior,
+                        },
                     )))
                 }
             }
@@ -1865,65 +1874,109 @@ impl StyleSpec {
         let lhs = l_spec.to_owned_arc();
         let rhs = r_spec.to_owned_arc();
 
+        let strip_rule_for_dir =
+            |l_rule: &Rule<OwnedStorage>, dir: DirMask| -> Option<(IntraTier, PropValue<OwnedStorage>)> {
+                let mut cur_val = l_rule.value.clone();
+                let mut cur_tier = l_rule.tier;
+
+                for r_rule in rhs.rules.iter() {
+                    if r_rule.prop != l_rule.prop || (dir as u8 & r_rule.dir as u8) == 0 {
+                        continue;
+                    }
+                    if r_rule.predicate.is_base() || l_rule.predicate == r_rule.predicate {
+                        cur_val = strip_prop_value_slots(&cur_val, &r_rule.value)?;
+                    } else if l_rule.predicate < r_rule.predicate
+                        && cur_tier == IntraTier::Important
+                    {
+                        // Demote lower-specificity `!important` so caller's conditional override wins.
+                        cur_tier = IntraTier::Normal;
+                    }
+                }
+                Some((cur_tier, cur_val))
+            };
+
         let mut stripped_rules: Vec<Rule<OwnedStorage>> = Vec::with_capacity(lhs.rules.len());
         for l_rule in lhs.rules.iter() {
-            let mut cur_val = Some(l_rule.value.clone());
-            let mut cur_tier = l_rule.tier;
-
-            for r_rule in rhs.rules.iter() {
-                if r_rule.prop != l_rule.prop {
-                    continue;
+            if l_rule.dir == DirMask::Both {
+                let ltr = strip_rule_for_dir(l_rule, DirMask::Ltr);
+                let rtl = strip_rule_for_dir(l_rule, DirMask::Rtl);
+                if ltr == rtl {
+                    if let Some((tier, value)) = ltr {
+                        stripped_rules.push(Rule {
+                            predicate: l_rule.predicate.clone(),
+                            dir: DirMask::Both,
+                            prop: l_rule.prop,
+                            tier,
+                            order: l_rule.order,
+                            value,
+                        });
+                    }
+                } else {
+                    if let Some((tier, value)) = ltr {
+                        stripped_rules.push(Rule {
+                            predicate: l_rule.predicate.clone(),
+                            dir: DirMask::Ltr,
+                            prop: l_rule.prop,
+                            tier,
+                            order: l_rule.order,
+                            value,
+                        });
+                    }
+                    if let Some((tier, value)) = rtl {
+                        stripped_rules.push(Rule {
+                            predicate: l_rule.predicate.clone(),
+                            dir: DirMask::Rtl,
+                            prop: l_rule.prop,
+                            tier,
+                            order: l_rule.order,
+                            value,
+                        });
+                    }
                 }
-                let dir_overlaps = (l_rule.dir as u8 & r_rule.dir as u8) != 0;
-                if r_rule.predicate.is_base() && dir_overlaps {
-                    if let Some(ref v) = cur_val {
-                        cur_val = strip_prop_value_slots(v, &r_rule.value);
-                    }
-                    if cur_val.is_none() {
-                        break;
-                    }
-                } else if dir_overlaps && l_rule.predicate == r_rule.predicate {
-                    if r_rule.dir == DirMask::Both || l_rule.dir == r_rule.dir {
-                        if let Some(ref v) = cur_val {
-                            cur_val = strip_prop_value_slots(v, &r_rule.value);
-                        }
-                        if cur_val.is_none() {
-                            break;
-                        }
-                    }
-                } else if dir_overlaps
-                    && l_rule.predicate < r_rule.predicate
-                    && cur_tier == IntraTier::Important
-                {
-                    // Demote lower-specificity `!important` so caller's conditional override wins.
-                    cur_tier = IntraTier::Normal;
-                }
-            }
-
-            if let Some(value) = cur_val {
+            } else if let Some((tier, value)) = strip_rule_for_dir(l_rule, l_rule.dir) {
                 stripped_rules.push(Rule {
                     predicate: l_rule.predicate.clone(),
                     dir: l_rule.dir,
                     prop: l_rule.prop,
-                    tier: cur_tier,
+                    tier,
                     order: l_rule.order,
                     value,
                 });
             }
         }
 
-        let stripped_tokens: Vec<TokenRule<OwnedStorage>> = lhs
-            .tokens
-            .iter()
-            .filter(|lt| {
-                !rhs.tokens.iter().any(|rt| {
-                    rt.token.id == lt.token.id
-                        && (lt.dir as u8 & rt.dir as u8) != 0
-                        && (rt.predicate.is_base() || rt.predicate == lt.predicate)
-                })
+        let token_stripped_for_dir = |lt: &TokenRule<OwnedStorage>, dir: DirMask| -> bool {
+            rhs.tokens.iter().any(|rt| {
+                rt.token.id == lt.token.id
+                    && (dir as u8 & rt.dir as u8) != 0
+                    && (rt.predicate.is_base() || rt.predicate == lt.predicate)
             })
-            .cloned()
-            .collect();
+        };
+
+        let mut stripped_tokens: Vec<TokenRule<OwnedStorage>> =
+            Vec::with_capacity(lhs.tokens.len());
+        for lt in lhs.tokens.iter() {
+            if lt.dir == DirMask::Both {
+                let strip_ltr = token_stripped_for_dir(lt, DirMask::Ltr);
+                let strip_rtl = token_stripped_for_dir(lt, DirMask::Rtl);
+                match (strip_ltr, strip_rtl) {
+                    (false, false) => stripped_tokens.push(lt.clone()),
+                    (true, false) => {
+                        let mut narrowed = lt.clone();
+                        narrowed.dir = DirMask::Rtl;
+                        stripped_tokens.push(narrowed);
+                    }
+                    (false, true) => {
+                        let mut narrowed = lt.clone();
+                        narrowed.dir = DirMask::Ltr;
+                        stripped_tokens.push(narrowed);
+                    }
+                    (true, true) => {}
+                }
+            } else if !token_stripped_for_dir(lt, lt.dir) {
+                stripped_tokens.push(lt.clone());
+            }
+        }
 
         let rules = merge_canonical_rules(&stripped_rules, &rhs.rules);
         let tokens = merge_canonical_tokens(&stripped_tokens, &rhs.tokens);

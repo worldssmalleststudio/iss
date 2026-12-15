@@ -2363,21 +2363,30 @@ fn push_prop_lint_slots(
         }
         PropValue::ScrollbarColor(sc) => match &**sc {
             crate::values::ScrollbarColorsSpec::Auto => emit(LintSlotKey::Prop(prop), true),
-            crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
-                if thumb.is_some() {
-                    emit(LintSlotKey::SubSlot(prop, 0), false);
-                }
-                if track.is_some() {
-                    emit(LintSlotKey::SubSlot(prop, 1), false);
+            crate::values::ScrollbarColorsSpec::Custom {
+                thumb,
+                track,
+                resets_prior,
+            } => {
+                if *resets_prior {
+                    emit(LintSlotKey::Prop(prop), true);
+                } else {
+                    if thumb.is_some() {
+                        emit(LintSlotKey::SubSlot(prop, 0), false);
+                    }
+                    if track.is_some() {
+                        emit(LintSlotKey::SubSlot(prop, 1), false);
+                    }
                 }
             }
         },
         PropValue::FontVariantNumeric(fvn) => {
-            if *fvn == FontVariantNumeric::NORMAL {
+            if fvn.resets_prior() {
                 emit(LintSlotKey::Prop(prop), true);
             } else {
-                for bit in 0..8u8 {
-                    if (fvn.0 & (1 << bit)) != 0 {
+                let raw = fvn.resolved().0;
+                for bit in 0..9u8 {
+                    if (raw & (1 << bit)) != 0 {
                         emit(LintSlotKey::SubSlot(prop, bit), false);
                     }
                 }
@@ -2387,14 +2396,12 @@ fn push_prop_lint_slots(
             emit(LintSlotKey::Prop(prop), true);
         }
         PropValue::TouchAction(ta) => {
-            if *ta == crate::TouchAction::AUTO
-                || *ta == crate::TouchAction::NONE
-                || *ta == crate::TouchAction::MANIPULATION
-            {
+            if ta.resets_prior() {
                 emit(LintSlotKey::Prop(prop), true);
             } else {
-                for bit in 0..8u8 {
-                    if (ta.0 & (1 << bit)) != 0 {
+                let raw = ta.resolved().0;
+                for bit in 0..5u8 {
+                    if (raw & (1 << bit)) != 0 {
                         emit(LintSlotKey::SubSlot(prop, bit), false);
                     }
                 }

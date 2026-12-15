@@ -2333,7 +2333,11 @@ pub(crate) fn parse_scrollbar_colors_spec(raw: &str) -> Option<ScrollbarColorsSp
         let thumb = parse_css_color_expr(parts[0], None);
         let track = parse_css_color_expr(parts[1], None);
         if thumb.is_some() || track.is_some() {
-            return Some(ScrollbarColorsSpec::Custom { thumb, track });
+            return Some(ScrollbarColorsSpec::Custom {
+                thumb,
+                track,
+                resets_prior: true,
+            });
         }
     }
     None

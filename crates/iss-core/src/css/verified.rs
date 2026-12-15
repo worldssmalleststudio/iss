@@ -1680,6 +1680,7 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
             out.push(format!("font-stretch: {s}{imp}"));
         }
         PropValue::FontVariantNumeric(v) => {
+            let v = v.resolved();
             if v.contains(FontVariantNumeric::NORMAL) || v.0 == 0 {
                 out.push(format!("font-variant-numeric: normal{imp}"));
             } else {
@@ -1949,7 +1950,7 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
             "scrollbar-color: {}{imp}",
             match &**v {
                 ScrollbarColorsSpec::Auto => String::from("auto"),
-                ScrollbarColorsSpec::Custom { thumb, track } => {
+                ScrollbarColorsSpec::Custom { thumb, track, .. } => {
                     if matches!(thumb, Some(ColorExpr::Inherit))
                         || matches!(track, Some(ColorExpr::Inherit))
                     {

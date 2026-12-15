@@ -91,10 +91,58 @@ impl FontVariantNumeric {
     pub const TABULAR_NUMS: Self = Self(1 << 6);
     pub const DIAGONAL_FRACTIONS: Self = Self(1 << 7);
     pub const STACKED_FRACTIONS: Self = Self(1 << 8);
+    /// Internal reset-barrier bit preserving monoid associativity across `normal-nums` resets.
+    /// Stripped on resolution via [`Self::resolved`].
+    pub(crate) const RESETS_PRIOR: u16 = 1 << 15;
 
     #[inline]
     pub const fn is_empty(self) -> bool {
-        self.0 == 0
+        (self.0 & !Self::RESETS_PRIOR) == 0
+    }
+
+    #[inline]
+    pub const fn resolved(self) -> Self {
+        Self(self.0 & !Self::RESETS_PRIOR)
+    }
+
+    #[inline]
+    pub(crate) const fn resets_prior(self) -> bool {
+        (self.0 & (Self::NORMAL.0 | Self::RESETS_PRIOR)) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn compose(self, other: Self) -> Self {
+        if (other.0 & !Self::RESETS_PRIOR) == 0 && (other.0 & Self::RESETS_PRIOR) == 0 {
+            return self;
+        }
+        if (other.0 & Self::NORMAL.0) != 0 {
+            return Self::NORMAL;
+        }
+        if (other.0 & Self::RESETS_PRIOR) != 0 {
+            return other;
+        }
+        if (self.0 & Self::NORMAL.0) != 0 {
+            return Self((other.0 & !Self::NORMAL.0) | Self::RESETS_PRIOR);
+        }
+        let barrier = self.0 & Self::RESETS_PRIOR;
+        let mut bits = self.0 & !Self::RESETS_PRIOR;
+        let rhs = other.0 & !Self::RESETS_PRIOR;
+        if (rhs & Self::LINING_NUMS.0) != 0 {
+            bits &= !Self::OLDSTYLE_NUMS.0;
+        } else if (rhs & Self::OLDSTYLE_NUMS.0) != 0 {
+            bits &= !Self::LINING_NUMS.0;
+        }
+        if (rhs & Self::PROPORTIONAL_NUMS.0) != 0 {
+            bits &= !Self::TABULAR_NUMS.0;
+        } else if (rhs & Self::TABULAR_NUMS.0) != 0 {
+            bits &= !Self::PROPORTIONAL_NUMS.0;
+        }
+        if (rhs & Self::DIAGONAL_FRACTIONS.0) != 0 {
+            bits &= !Self::STACKED_FRACTIONS.0;
+        } else if (rhs & Self::STACKED_FRACTIONS.0) != 0 {
+            bits &= !Self::DIAGONAL_FRACTIONS.0;
+        }
+        Self(bits | rhs | barrier)
     }
 
     #[inline]

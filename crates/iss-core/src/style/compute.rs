@@ -34,7 +34,8 @@ use crate::values::{
     BoxShadowList, ClipRadius,
     ClipRadiusSpec, ClipShape, ClipShapeSpec, ColorExpr, ColorOrAuto, ComputedBgLayer,
     ComputedMaskLayer, ConcreteGradient, DropShadowOp, FilterChain, FilterChainSpec, FilterDecl,
-    FilterOp, FilterOpSpec, FontFamilyEntry, GradientKind, GradientSpec, GradientStopSpec,
+    FilterOp, FilterOpSpec, FontFamilyEntry, FontFamilyEntrySpec, GradientKind, GradientSpec,
+    GradientStopSpec,
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, LengthExpr, LetterSpacingExpr,
     LineHeightExpr, LinearDirection, MaskImageDecl, MaskStack, OffsetExpr, PaintImage,
     PaintImageSpec, RadialSizeSpec, ResolvedBorderImage, ResolvedBorderImageOutset,
@@ -1283,31 +1284,72 @@ fn compute_phase_0_tokens<S: Storage>(
         }
     }
 
-    // Pass 2: resolve alias chains (`var(--a, var(--b))`) with cycle detection.
+    // Pass 2: resolve chained alias rules (`[--c:#ff0000] [--b:var(--c)] [--a:var(--b)]` and
+    // fallback chains `var(--a, var(--b))`) via bounded fixed-point iteration (up to 8 hops)
+    // with cycle protection.
     if !aliases.is_empty() {
         let mut table = TokenTable::extend(&parent.tokens, &resolved_pairs);
-        let mut alias_pairs: Vec<(TokenId, TokenValue)> = Vec::new();
-        for &(id, rule) in &aliases {
-            if let TokenExpr::Alias { chain } = &rule.value {
-                let mut visited = vec![id];
-                let mut found: Option<TokenValue> = None;
-                for target in chain.as_ref() {
-                    if visited.contains(&target.id) {
-                        continue;
+        let mut unresolved = aliases;
+        for _hop in 0..8 {
+            if unresolved.is_empty() {
+                break;
+            }
+            let pending_ids: Vec<TokenId> = unresolved.iter().map(|&(id, _)| id).collect();
+            let mut newly_resolved: Vec<(TokenId, TokenValue)> = Vec::new();
+            let mut next_unresolved: Vec<(TokenId, &TokenRule<S>)> = Vec::new();
+            for (id, rule) in unresolved {
+                if let TokenExpr::Alias { chain } = &rule.value {
+                    let mut visited = vec![id];
+                    let mut found: Option<TokenValue> = None;
+                    for target in chain.as_ref() {
+                        if visited.contains(&target.id) {
+                            continue;
+                        }
+                        visited.push(target.id);
+                        if let Some(v) = table.get(target.id) {
+                            found = Some(v.clone());
+                            break;
+                        }
+                        if pending_ids.contains(&target.id) {
+                            break;
+                        }
                     }
-                    visited.push(target.id);
-                    if let Some(v) = table.get(target.id) {
-                        found = Some(v.clone());
-                        break;
+                    if let Some(val) = found {
+                        newly_resolved.push((id, val));
+                    } else {
+                        next_unresolved.push((id, rule));
                     }
-                }
-                if let Some(val) = found {
-                    alias_pairs.push((id, val));
                 }
             }
+            if newly_resolved.is_empty() {
+                unresolved = next_unresolved;
+                break;
+            }
+            table = TokenTable::extend(&table, &newly_resolved);
+            unresolved = next_unresolved;
         }
-        if !alias_pairs.is_empty() {
-            table = TokenTable::extend(&table, &alias_pairs);
+        // Final fallback pass for any aliases whose primary target was cyclic/missing
+        // but a later fallback in `var(--cycle, var(--fallback))` is available in `table`.
+        if !unresolved.is_empty() {
+            let mut fallback_resolved: Vec<(TokenId, TokenValue)> = Vec::new();
+            for (id, rule) in unresolved {
+                if let TokenExpr::Alias { chain } = &rule.value {
+                    let mut visited = vec![id];
+                    for target in chain.as_ref() {
+                        if visited.contains(&target.id) {
+                            continue;
+                        }
+                        visited.push(target.id);
+                        if let Some(v) = table.get(target.id) {
+                            fallback_resolved.push((id, v.clone()));
+                            break;
+                        }
+                    }
+                }
+            }
+            if !fallback_resolved.is_empty() {
+                table = TokenTable::extend(&table, &fallback_resolved);
+            }
         }
         return table;
     }
@@ -1446,17 +1488,35 @@ pub fn compute_data_with_ctx<S: Storage>(
                     LineHeightExpr::Normal => ResolvedLineHeight::Relative(1.5),
                     LineHeightExpr::Relative(r) => ResolvedLineHeight::Relative(*r),
                     LineHeightExpr::Length(l) => {
-                        let resolved = l.resolve_with_tokens(
-                            env.root_font_size_px,
-                            t.font_size_px,
-                            parent_lh_px,
-                            env.viewport_w_px,
-                            env.viewport_h_px,
-                            env.container_w_px,
-                            env.container_h_px,
-                            |id| tokens.get_length(id),
-                        );
-                        ResolvedLineHeight::AbsolutePx(resolved.resolve_px(t.font_size_px).max(0.0))
+                        let num_lh = match l {
+                            LengthExpr::Token { token, .. } => tokens.get_number(token.id),
+                            LengthExpr::Px(_)
+                            | LengthExpr::Rem(_)
+                            | LengthExpr::Em(_)
+                            | LengthExpr::Lh(_)
+                            | LengthExpr::Percent(_)
+                            | LengthExpr::Viewport(_, _)
+                            | LengthExpr::Container(_, _)
+                            | LengthExpr::Linear { .. }
+                            | LengthExpr::Calc(_) => None,
+                        };
+                        if let Some(n) = num_lh {
+                            ResolvedLineHeight::Relative(n)
+                        } else {
+                            let resolved = l.resolve_with_tokens(
+                                env.root_font_size_px,
+                                t.font_size_px,
+                                parent_lh_px,
+                                env.viewport_w_px,
+                                env.viewport_h_px,
+                                env.container_w_px,
+                                env.container_h_px,
+                                |id| tokens.get_length(id),
+                            );
+                            ResolvedLineHeight::AbsolutePx(
+                                resolved.resolve_px(t.font_size_px).max(0.0),
+                            )
+                        }
                     }
                 };
             }
@@ -2031,8 +2091,53 @@ pub fn compute_data_with_ctx<S: Storage>(
                         ctx.length_px(v);
                 }
                 PropValue::FontFamily(v) => {
-                    let entries: Vec<FontFamilyEntry> =
-                        v.0.as_ref().iter().map(|e| e.resolve()).collect();
+                    let mut entries: Vec<FontFamilyEntry> = Vec::with_capacity(v.0.as_ref().len());
+                    for entry in v.0.as_ref() {
+                        match entry {
+                            FontFamilyEntrySpec::Named(name) if name.as_ref().starts_with("--") => {
+                                if let Some(TokenValue::FontStack(stack)) =
+                                    ctx.tokens.get(TokenId::from_name(name.as_ref()))
+                                {
+                                    for fe in stack.iter() {
+                                        match fe {
+                                            FontFamilyEntry::Sans => {
+                                                entries.push(FontFamilyEntry::Sans);
+                                            }
+                                            FontFamilyEntry::Serif => {
+                                                entries.push(FontFamilyEntry::Serif);
+                                            }
+                                            FontFamilyEntry::Mono => {
+                                                entries.push(FontFamilyEntry::Mono);
+                                            }
+                                            FontFamilyEntry::Named(n) => {
+                                                match n.as_str().trim().to_ascii_lowercase().as_str()
+                                                {
+                                                    "sans-serif" | "ui-sans-serif" => {
+                                                        entries.push(FontFamilyEntry::Sans);
+                                                    }
+                                                    "serif" | "ui-serif" => {
+                                                        entries.push(FontFamilyEntry::Serif);
+                                                    }
+                                                    "monospace" | "ui-monospace" => {
+                                                        entries.push(FontFamilyEntry::Mono);
+                                                    }
+                                                    _ => entries.push(fe.clone()),
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    entries.push(entry.resolve());
+                                }
+                            }
+                            FontFamilyEntrySpec::Sans
+                            | FontFamilyEntrySpec::Serif
+                            | FontFamilyEntrySpec::Mono
+                            | FontFamilyEntrySpec::Named(_) => {
+                                entries.push(entry.resolve());
+                            }
+                        }
+                    }
                     get_text_env(&mut text_env_mut, text_env_arc).font_family =
                         SmallCow::from_vec(entries);
                 }
@@ -2046,7 +2151,8 @@ pub fn compute_data_with_ctx<S: Storage>(
                     get_text_env(&mut text_env_mut, text_env_arc).font_stretch = *v;
                 }
                 PropValue::FontVariantNumeric(v) => {
-                    get_text_env(&mut text_env_mut, text_env_arc).font_variant_numeric = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).font_variant_numeric =
+                        v.resolved();
                 }
                 PropValue::FontFeatures(v) => {
                     get_text_env(&mut text_env_mut, text_env_arc).font_features =
@@ -2126,7 +2232,11 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::ScrollbarColor(v) => {
                     interaction.scrollbar_color = match &**v {
                         ScrollbarColorsSpec::Auto => ResolvedScrollbarColors::Auto,
-                        ScrollbarColorsSpec::Custom { thumb, track } => {
+                        ScrollbarColorsSpec::Custom {
+                            thumb,
+                            track,
+                            resets_prior: _,
+                        } => {
                             ResolvedScrollbarColors::Custom {
                                 thumb: thumb
                                     .as_ref()
@@ -2160,7 +2270,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::ScrollSnapStop(v) => interaction.scroll_snap_stop = *v,
                 PropValue::ScrollSnapType(v) => interaction.scroll_snap_type = *v,
                 PropValue::ScrollSnapStrictness(v) => interaction.scroll_snap_strictness = *v,
-                PropValue::TouchAction(v) => interaction.touch_action = *v,
+                PropValue::TouchAction(v) => interaction.touch_action = v.resolved(),
                 PropValue::SrOnly(v) => interaction.sr_only = *v,
             }
         }

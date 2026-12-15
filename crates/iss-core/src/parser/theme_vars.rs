@@ -772,6 +772,7 @@ fn emit_var_target<T: StyleSink + ?Sized>(
                 ScrollbarColorsSpec::Custom {
                     thumb: Some(parsed_var_to_color_expr(v)),
                     track: None,
+                    resets_prior: false,
                 },
             )));
         }
@@ -780,6 +781,7 @@ fn emit_var_target<T: StyleSink + ?Sized>(
                 ScrollbarColorsSpec::Custom {
                     thumb: None,
                     track: Some(parsed_var_to_color_expr(v)),
+                    resets_prior: false,
                 },
             )));
         }

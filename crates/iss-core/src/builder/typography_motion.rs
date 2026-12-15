@@ -870,13 +870,13 @@ macro_rules! impl_typography_motion_builders {
                 scroll_smooth            => PropValue::ScrollBehavior(ScrollBehavior::Smooth);
                 scrollbar_color_auto     => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto));
                 scrollbar_thumb_auto     => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto));
-                scrollbar_thumb_inherit  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Inherit), track: None }));
-                scrollbar_thumb_current  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::CurrentColor { alpha: None }), track: None }));
-                scrollbar_thumb_transparent => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(IssColor::TRANSPARENT)), track: None }));
+                scrollbar_thumb_inherit  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Inherit), track: None, resets_prior: false }));
+                scrollbar_thumb_current  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::CurrentColor { alpha: None }), track: None, resets_prior: false }));
+                scrollbar_thumb_transparent => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(IssColor::TRANSPARENT)), track: None, resets_prior: false }));
                 scrollbar_track_auto     => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto));
-                scrollbar_track_inherit  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Inherit) }));
-                scrollbar_track_current  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::CurrentColor { alpha: None }) }));
-                scrollbar_track_transparent => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(IssColor::TRANSPARENT)) }));
+                scrollbar_track_inherit  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Inherit), resets_prior: false }));
+                scrollbar_track_current  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::CurrentColor { alpha: None }), resets_prior: false }));
+                scrollbar_track_transparent => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(IssColor::TRANSPARENT)), resets_prior: false }));
                 scrollbar_auto           => PropValue::ScrollbarWidth(ScrollbarWidth::Auto);
                 scrollbar_thin           => PropValue::ScrollbarWidth(ScrollbarWidth::Thin);
                 scrollbar_none           => PropValue::ScrollbarWidth(ScrollbarWidth::None);
@@ -934,8 +934,8 @@ macro_rules! impl_typography_motion_builders {
                 }
                 self
             }
-            #[inline] pub fn scrollbar_thumb(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(c)), track: None }))); self }
-            #[inline] pub fn scrollbar_track(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(c)) }))); self }
+            #[inline] pub fn scrollbar_thumb(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(c)), track: None, resets_prior: false }))); self }
+            #[inline] pub fn scrollbar_track(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(c)), resets_prior: false }))); self }
             #[inline] pub fn scrollbar_color_custom(mut self, value: &str) -> Self {
                 if let Some(sc) = crate::parser::spec_ast::parse_scrollbar_colors_spec(value) {
                     self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(sc)));

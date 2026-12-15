@@ -551,6 +551,7 @@ pub enum ScrollbarColorsSpec<S: Storage> {
     Custom {
         thumb: Option<ColorExpr<S>>,
         track: Option<ColorExpr<S>>,
+        resets_prior: bool,
     },
 }
 
@@ -560,9 +561,14 @@ impl<S: Storage> ScrollbarColorsSpec<S> {
     pub fn to_owned_spec(&self) -> ScrollbarColorsSpec<OwnedStorage> {
         match self {
             Self::Auto => ScrollbarColorsSpec::Auto,
-            Self::Custom { thumb, track } => ScrollbarColorsSpec::Custom {
+            Self::Custom {
+                thumb,
+                track,
+                resets_prior,
+            } => ScrollbarColorsSpec::Custom {
                 thumb: thumb.as_ref().map(ColorExpr::to_owned_expr),
                 track: track.as_ref().map(ColorExpr::to_owned_expr),
+                resets_prior: *resets_prior,
             },
         }
     }

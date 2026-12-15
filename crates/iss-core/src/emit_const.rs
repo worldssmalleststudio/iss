@@ -1117,12 +1117,16 @@ impl EmitConst for ScrollbarColorsSpec<OwnedStorage> {
             Self::Auto => {
                 let _ = write!(out, "{p}::Auto");
             }
-            Self::Custom { thumb, track } => {
+            Self::Custom {
+                thumb,
+                track,
+                resets_prior,
+            } => {
                 let _ = write!(out, "{p}::Custom {{ thumb: ");
                 thumb.emit_const(out, root);
                 out.push_str(", track: ");
                 track.emit_const(out, root);
-                out.push_str(" }");
+                let _ = write!(out, ", resets_prior: {resets_prior} }}");
             }
         }
     }

@@ -494,6 +494,7 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             ScrollbarColorsSpec::Custom {
                 thumb: Some(expr),
                 track: None,
+                resets_prior: false,
             },
         )));
         return Ok(true);
@@ -511,6 +512,7 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             ScrollbarColorsSpec::Custom {
                 thumb: None,
                 track: Some(expr),
+                resets_prior: false,
             },
         )));
         return Ok(true);
@@ -529,6 +531,7 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
                         fallback: None,
                     }),
                     track: None,
+                    resets_prior: false,
                 },
             )));
             return Ok(true);
