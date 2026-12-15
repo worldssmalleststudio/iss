@@ -7,8 +7,8 @@ use iced::widget::{container, image as widget_image, scrollable};
 use iced::{Color, Element, Rectangle};
 
 use iss_core::{
-    AuthoredCorners, BorderCollapse, BorderStyle, CaptionSide, IssLength, StyleRef, TableLayout,
-    TextAlign, VerticalAlign, DEFAULT_BORDER_COLOR,
+    AuthoredCorners, BorderCollapse, BorderStyle, CaptionSide, IssLength, Overflow, StyleRef,
+    TableLayout, TextAlign, VerticalAlign, DEFAULT_BORDER_COLOR,
 };
 
 use crate::{to_iced_color, IntoIss};
@@ -27,6 +27,7 @@ pub(super) struct CellStyleCfg {
     pub(super) text_align: Option<TextAlign>,
     pub(super) vertical_align: VerticalAlign,
     pub(super) is_header: bool,
+    pub(super) clip_overflow: bool,
 }
 
 impl CellStyleCfg {
@@ -72,6 +73,8 @@ impl CellStyleCfg {
             text_align: style.text_align(),
             vertical_align: style.vertical_align().unwrap_or(VerticalAlign::Middle),
             is_header,
+            clip_overflow: matches!(style.overflow_x(), Some(Overflow::Hidden | Overflow::Clip))
+                || matches!(style.overflow_y(), Some(Overflow::Hidden | Overflow::Clip)),
         }
     }
 }
@@ -176,6 +179,10 @@ impl CellStyleCfg {
         }
         if let Some(h) = self.height {
             rules.push(Rule::base(PropValue::Height(h.to_size_expr(true))));
+        }
+        if self.clip_overflow {
+            rules.push(Rule::base(PropValue::OverflowX(Overflow::Hidden)));
+            rules.push(Rule::base(PropValue::OverflowY(Overflow::Hidden)));
         }
         iss_core::IssStyle::from_rules(rules)
     }
@@ -313,7 +320,7 @@ impl CollapsedBorder {
     };
 
     #[inline]
-    const fn style_rank(s: BorderStyle) -> u8 {
+    pub(super) const fn style_rank(s: BorderStyle) -> u8 {
         match s {
             BorderStyle::Double => 8,
             BorderStyle::Solid => 7,
@@ -325,6 +332,13 @@ impl CollapsedBorder {
             BorderStyle::Inset => 1,
             BorderStyle::None | BorderStyle::Hidden => 0,
         }
+    }
+
+    #[inline]
+    pub(super) fn is_active(self) -> bool {
+        !matches!(self.style, BorderStyle::None | BorderStyle::Hidden)
+            && self.width > 0.0
+            && self.color.a > 0.0
     }
 
     /// Resolves two competing borders on a shared collapsed seam per CSS 2.1 Section 17.6.2.1:
@@ -422,10 +436,20 @@ pub(super) struct TableLayoutState {
     pub(super) col_x: Vec<f32>,
     /// Grid-relative row y offsets (`len = num_rows`), cached for zero-alloc `draw()`.
     pub(super) row_y: Vec<f32>,
-    /// Vertical collapsed borders (`len = num_cols + 1`, collapse mode only).
-    pub(super) v_borders: Vec<CollapsedBorder>,
-    /// Horizontal collapsed borders (`len = num_rows + 1`, collapse mode only).
-    pub(super) h_borders: Vec<CollapsedBorder>,
+    /// 2D per-segment vertical collapsed borders (`len = num_rows * (num_cols + 1)`),
+    /// indexed by `r * (num_cols + 1) + vis_c` in visual left-to-right column order.
+    pub(super) v_edges: Vec<CollapsedBorder>,
+    /// 2D per-segment horizontal collapsed borders (`len = (num_rows + 1) * num_cols`),
+    /// indexed by `r * num_cols + vis_c` in visual left-to-right column order.
+    pub(super) h_edges: Vec<CollapsedBorder>,
+    /// Reserved vertical seam track widths (`len = num_cols + 1`), visual left-to-right.
+    pub(super) col_max_v: Vec<f32>,
+    /// Reserved horizontal seam track heights (`len = num_rows + 1`), top-to-bottom.
+    pub(super) row_max_h: Vec<f32>,
+    /// Visual vertical seam center x positions relative to grid origin (`len = num_cols + 1`).
+    pub(super) v_seam_center: Vec<f32>,
+    /// Visual horizontal seam center y positions relative to grid origin (`len = num_rows + 1`).
+    pub(super) h_seam_center: Vec<f32>,
     /// Caption box rect relative to `IssTable` bounds (if caption present).
     pub(super) caption_rect: Option<Rectangle>,
     /// Whether the most recent layout ran under RTL direction.
@@ -494,12 +518,12 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
         let spacing_x = if border_collapse == BorderCollapse::Collapse {
             0.0
         } else {
-            style.border_spacing_x().unwrap_or(0.0)
+            style.border_spacing_x().unwrap_or(2.0)
         };
         let spacing_y = if border_collapse == BorderCollapse::Collapse {
             0.0
         } else {
-            style.border_spacing_y().unwrap_or(0.0)
+            style.border_spacing_y().unwrap_or(2.0)
         };
         let mut rows_vec: Vec<IssTableRow<'a, Message, Theme, Renderer>> =
             rows.into_iter().collect();
@@ -727,17 +751,32 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
         &self,
         num_rows: usize,
         num_cols: usize,
-        v_borders: &mut Vec<CollapsedBorder>,
-        h_borders: &mut Vec<CollapsedBorder>,
+        is_rtl: bool,
+        v_edges: &mut Vec<CollapsedBorder>,
+        h_edges: &mut Vec<CollapsedBorder>,
+        col_max_v: &mut Vec<f32>,
+        row_max_h: &mut Vec<f32>,
     ) {
-        v_borders.clear();
-        v_borders.resize(num_cols + 1, CollapsedBorder::NONE);
-        h_borders.clear();
-        h_borders.resize(num_rows + 1, CollapsedBorder::NONE);
+        let v_stride = num_cols + 1;
+        v_edges.clear();
+        v_edges.resize(num_rows * v_stride, CollapsedBorder::NONE);
+        h_edges.clear();
+        h_edges.resize((num_rows + 1) * num_cols, CollapsedBorder::NONE);
+        col_max_v.clear();
+        col_max_v.resize(v_stride, 0.0);
+        row_max_h.clear();
+        row_max_h.resize(num_rows + 1, 0.0);
 
-        // 1. Cells have highest origin precedence in CSS 2.1 Section 17.6.2.1
+        if num_rows == 0 || num_cols == 0 {
+            return;
+        }
+
+        // 1. Cells have highest origin precedence in CSS 2.1 Section 17.6.2.1.
+        // Index edges strictly in visual left-to-right column order `vis_c` so physical
+        // `border-l-*` (`[3]`) and `border-r-*` (`[1]`) never invert under RTL.
         for (r_idx, row) in self.rows.iter().enumerate() {
             for (c_idx, cell) in row.cells.iter().enumerate() {
+                let vis_c = if is_rtl { num_cols - 1 - c_idx } else { c_idx };
                 let st = cell.cfg.border_style;
                 let [bt, br, bb, bl] = cell.cfg.border_widths;
                 let [ct, cr, cb, cl] = cell.cfg.border_colors;
@@ -746,63 +785,99 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
                 let et = CollapsedBorder::from_edge(bt, ct, st);
                 let eb = CollapsedBorder::from_edge(bb, cb, st);
                 if el != CollapsedBorder::NONE {
-                    v_borders[c_idx] = CollapsedBorder::resolve(v_borders[c_idx], el);
+                    let slot = &mut v_edges[r_idx * v_stride + vis_c];
+                    *slot = CollapsedBorder::resolve(*slot, el);
                 }
                 if er != CollapsedBorder::NONE {
-                    v_borders[c_idx + 1] = CollapsedBorder::resolve(v_borders[c_idx + 1], er);
+                    let slot = &mut v_edges[r_idx * v_stride + vis_c + 1];
+                    *slot = CollapsedBorder::resolve(*slot, er);
                 }
                 if et != CollapsedBorder::NONE {
-                    h_borders[r_idx] = CollapsedBorder::resolve(h_borders[r_idx], et);
+                    let slot = &mut h_edges[r_idx * num_cols + vis_c];
+                    *slot = CollapsedBorder::resolve(*slot, et);
                 }
                 if eb != CollapsedBorder::NONE {
-                    h_borders[r_idx + 1] = CollapsedBorder::resolve(h_borders[r_idx + 1], eb);
+                    let slot = &mut h_edges[(r_idx + 1) * num_cols + vis_c];
+                    *slot = CollapsedBorder::resolve(*slot, eb);
                 }
             }
         }
 
-        // 2. Rows have second origin precedence
+        // 2. Rows have second origin precedence.
         for (r_idx, row) in self.rows.iter().enumerate() {
             let st = row.border_style;
             let et = CollapsedBorder::from_edge(row.border_widths[0], row.border_colors[0], st);
             let eb = CollapsedBorder::from_edge(row.border_widths[2], row.border_colors[2], st);
             if et != CollapsedBorder::NONE {
-                h_borders[r_idx] = CollapsedBorder::resolve(h_borders[r_idx], et);
+                for vis_c in 0..num_cols {
+                    let slot = &mut h_edges[r_idx * num_cols + vis_c];
+                    *slot = CollapsedBorder::resolve(*slot, et);
+                }
             }
             if eb != CollapsedBorder::NONE {
-                h_borders[r_idx + 1] = CollapsedBorder::resolve(h_borders[r_idx + 1], eb);
+                for vis_c in 0..num_cols {
+                    let slot = &mut h_edges[(r_idx + 1) * num_cols + vis_c];
+                    *slot = CollapsedBorder::resolve(*slot, eb);
+                }
             }
-            if num_cols > 0 {
-                let el = CollapsedBorder::from_edge(row.border_widths[3], row.border_colors[3], st);
-                let er = CollapsedBorder::from_edge(row.border_widths[1], row.border_colors[1], st);
-                if el != CollapsedBorder::NONE {
-                    v_borders[0] = CollapsedBorder::resolve(v_borders[0], el);
-                }
-                if er != CollapsedBorder::NONE {
-                    v_borders[num_cols] = CollapsedBorder::resolve(v_borders[num_cols], er);
-                }
+            let el = CollapsedBorder::from_edge(row.border_widths[3], row.border_colors[3], st);
+            let er = CollapsedBorder::from_edge(row.border_widths[1], row.border_colors[1], st);
+            if el != CollapsedBorder::NONE {
+                let slot = &mut v_edges[r_idx * v_stride];
+                *slot = CollapsedBorder::resolve(*slot, el);
+            }
+            if er != CollapsedBorder::NONE {
+                let slot = &mut v_edges[r_idx * v_stride + num_cols];
+                *slot = CollapsedBorder::resolve(*slot, er);
             }
         }
 
-        // 3. Outer table borders participate on edges 0 and N (lowest origin precedence)
+        // 3. Outer table borders participate on outer perimeter segments (lowest origin precedence).
         let st = self.border_style;
-        if num_cols > 0 {
-            let el = CollapsedBorder::from_edge(self.border_widths[3], self.border_colors[3], st);
-            let er = CollapsedBorder::from_edge(self.border_widths[1], self.border_colors[1], st);
-            if el != CollapsedBorder::NONE {
-                v_borders[0] = CollapsedBorder::resolve(v_borders[0], el);
-            }
-            if er != CollapsedBorder::NONE {
-                v_borders[num_cols] = CollapsedBorder::resolve(v_borders[num_cols], er);
+        let el = CollapsedBorder::from_edge(self.border_widths[3], self.border_colors[3], st);
+        let er = CollapsedBorder::from_edge(self.border_widths[1], self.border_colors[1], st);
+        if el != CollapsedBorder::NONE {
+            for r_idx in 0..num_rows {
+                let slot = &mut v_edges[r_idx * v_stride];
+                *slot = CollapsedBorder::resolve(*slot, el);
             }
         }
-        if num_rows > 0 {
-            let et = CollapsedBorder::from_edge(self.border_widths[0], self.border_colors[0], st);
-            let eb = CollapsedBorder::from_edge(self.border_widths[2], self.border_colors[2], st);
-            if et != CollapsedBorder::NONE {
-                h_borders[0] = CollapsedBorder::resolve(h_borders[0], et);
+        if er != CollapsedBorder::NONE {
+            for r_idx in 0..num_rows {
+                let slot = &mut v_edges[r_idx * v_stride + num_cols];
+                *slot = CollapsedBorder::resolve(*slot, er);
             }
-            if eb != CollapsedBorder::NONE {
-                h_borders[num_rows] = CollapsedBorder::resolve(h_borders[num_rows], eb);
+        }
+        let et = CollapsedBorder::from_edge(self.border_widths[0], self.border_colors[0], st);
+        let eb = CollapsedBorder::from_edge(self.border_widths[2], self.border_colors[2], st);
+        if et != CollapsedBorder::NONE {
+            for vis_c in 0..num_cols {
+                let slot = &mut h_edges[vis_c];
+                *slot = CollapsedBorder::resolve(*slot, et);
+            }
+        }
+        if eb != CollapsedBorder::NONE {
+            for vis_c in 0..num_cols {
+                let slot = &mut h_edges[num_rows * num_cols + vis_c];
+                *slot = CollapsedBorder::resolve(*slot, eb);
+            }
+        }
+
+        // 4. Compute per-track maximum reserved widths for CSS 2.1 Section 17.6.2 grid sizing.
+        for r in 0..num_rows {
+            for vc in 0..v_stride {
+                let b = v_edges[r * v_stride + vc];
+                if b.is_active() && b.width > col_max_v[vc] {
+                    col_max_v[vc] = b.width;
+                }
+            }
+        }
+        for r in 0..=num_rows {
+            for vc in 0..num_cols {
+                let b = h_edges[r * num_cols + vc];
+                if b.is_active() && b.width > row_max_h[r] {
+                    row_max_h[r] = b.width;
+                }
             }
         }
     }

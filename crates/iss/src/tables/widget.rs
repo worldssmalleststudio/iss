@@ -95,23 +95,30 @@ where
             self.resolve_collapsed_borders_into(
                 num_rows,
                 num_cols,
-                &mut st.v_borders,
-                &mut st.h_borders,
+                is_rtl,
+                &mut st.v_edges,
+                &mut st.h_edges,
+                &mut st.col_max_v,
+                &mut st.row_max_h,
             );
         } else {
-            st.v_borders.clear();
-            st.h_borders.clear();
+            st.v_edges.clear();
+            st.h_edges.clear();
+            st.col_max_v.clear();
+            st.row_max_h.clear();
+            st.v_seam_center.clear();
+            st.h_seam_center.clear();
         }
 
         let horiz_chrome: f32 = if collapse {
-            st.v_borders.iter().map(|b| b.width).sum()
+            st.col_max_v.iter().copied().sum()
         } else {
             self.border_widths[3]
                 + self.border_widths[1]
                 + self.spacing_x * ((num_cols + 1) as f32)
         };
         let vert_chrome: f32 = if collapse {
-            st.h_borders.iter().map(|b| b.width).sum()
+            st.row_max_h.iter().copied().sum()
         } else {
             self.border_widths[0]
                 + self.border_widths[2]
@@ -134,8 +141,8 @@ where
                     for (c, cell) in first_row.cells.iter().enumerate() {
                         if let Some(ew) = Self::resolve_explicit_len(cell.cfg.width, avail_cols_w) {
                             let cw = if collapse {
-                                (ew - (st.v_borders[c].width + st.v_borders[c + 1].width) * 0.5)
-                                    .max(0.0)
+                                let vc = if is_rtl { num_cols - 1 - c } else { c };
+                                (ew - (st.col_max_v[vc] + st.col_max_v[vc + 1]) * 0.5).max(0.0)
                             } else {
                                 ew
                             };
@@ -400,9 +407,24 @@ where
         if let (Some(cap), Some(cn), Some(crect)) = (&self.caption, caption_node, caption_rect) {
             let inner_w = (crect.width - cap.pad[3] - cap.pad[1]).max(0.0);
             let cx = match cap.text_align {
-                TextAlign::Center => crect.x + cap.pad[3] + ((inner_w - cn.size().width) * 0.5).max(0.0),
-                TextAlign::Right | TextAlign::End => {
-                    crect.x + crect.width - cap.pad[1] - cn.size().width
+                TextAlign::Center => {
+                    crect.x + cap.pad[3] + ((inner_w - cn.size().width) * 0.5).max(0.0)
+                }
+                TextAlign::Right => crect.x + crect.width - cap.pad[1] - cn.size().width,
+                TextAlign::Left => crect.x + cap.pad[3],
+                TextAlign::Start => {
+                    if is_rtl {
+                        crect.x + crect.width - cap.pad[1] - cn.size().width
+                    } else {
+                        crect.x + cap.pad[3]
+                    }
+                }
+                TextAlign::End => {
+                    if is_rtl {
+                        crect.x + cap.pad[3]
+                    } else {
+                        crect.x + crect.width - cap.pad[1] - cn.size().width
+                    }
                 }
                 _ => crect.x + cap.pad[3],
             };
@@ -410,56 +432,57 @@ where
             positioned.push(cn.move_to(Point::new(cx.round(), cy.round())));
         }
 
-        // Precompute & cache grid-relative column/row origins in `TableLayoutState` (zero-alloc `draw()`).
+        // Precompute & cache grid-relative column/row origins and seam centers in `TableLayoutState`.
+        // Always walk visual columns left-to-right so RTL physical border tracks align cleanly.
         st.col_x.clear();
         st.col_x.resize(num_cols, 0.0);
-        if is_rtl {
-            let mut cur_right = if collapse {
-                grid_w
-            } else {
-                grid_w - self.border_widths[1] - self.spacing_x
-            };
+        if collapse {
+            st.v_seam_center.clear();
+            st.v_seam_center.resize(num_cols + 1, 0.0);
+            let mut vx = 0.0f32;
+            for vc in 0..num_cols {
+                let c_log = if is_rtl { num_cols - 1 - vc } else { vc };
+                st.v_seam_center[vc] = vx + st.col_max_v[vc] * 0.5;
+                vx += st.col_max_v[vc];
+                st.col_x[c_log] = vx;
+                vx += st.col_widths[c_log];
+            }
+            if num_cols > 0 {
+                st.v_seam_center[num_cols] = vx + st.col_max_v[num_cols] * 0.5;
+            }
+        } else if is_rtl {
+            let mut cur_right = grid_w - self.border_widths[1] - self.spacing_x;
             for c in 0..num_cols {
-                if collapse {
-                    cur_right -= st.v_borders[c].width + st.col_widths[c];
-                    st.col_x[c] = cur_right;
-                } else {
-                    cur_right -= st.col_widths[c];
-                    st.col_x[c] = cur_right;
-                    cur_right -= self.spacing_x;
-                }
+                cur_right -= st.col_widths[c];
+                st.col_x[c] = cur_right;
+                cur_right -= self.spacing_x;
             }
         } else {
-            let mut cx_acc = if collapse {
-                0.0
-            } else {
-                self.border_widths[3] + self.spacing_x
-            };
+            let mut cx_acc = self.border_widths[3] + self.spacing_x;
             for c in 0..num_cols {
-                if collapse {
-                    cx_acc += st.v_borders[c].width;
-                    st.col_x[c] = cx_acc;
-                    cx_acc += st.col_widths[c];
-                } else {
-                    st.col_x[c] = cx_acc;
-                    cx_acc += st.col_widths[c] + self.spacing_x;
-                }
+                st.col_x[c] = cx_acc;
+                cx_acc += st.col_widths[c] + self.spacing_x;
             }
         }
 
         st.row_y.clear();
         st.row_y.resize(num_rows, 0.0);
-        let mut ry_acc = if collapse {
-            0.0
-        } else {
-            self.border_widths[0] + self.spacing_y
-        };
-        for r in 0..num_rows {
-            if collapse {
-                ry_acc += st.h_borders[r].width;
+        if collapse {
+            st.h_seam_center.clear();
+            st.h_seam_center.resize(num_rows + 1, 0.0);
+            let mut ry_acc = 0.0f32;
+            for r in 0..num_rows {
+                st.h_seam_center[r] = ry_acc + st.row_max_h[r] * 0.5;
+                ry_acc += st.row_max_h[r];
                 st.row_y[r] = ry_acc;
                 ry_acc += st.row_heights[r];
-            } else {
+            }
+            if num_rows > 0 {
+                st.h_seam_center[num_rows] = ry_acc + st.row_max_h[num_rows] * 0.5;
+            }
+        } else {
+            let mut ry_acc = self.border_widths[0] + self.spacing_y;
+            for r in 0..num_rows {
                 st.row_y[r] = ry_acc;
                 ry_acc += st.row_heights[r] + self.spacing_y;
             }
@@ -822,10 +845,34 @@ where
                     (cell.cfg.bg, cell.cfg.text_color)
                 };
                 let cell_bg = eff_cell_bg.or(eff_row_bg);
+                let bg_rect = if collapse
+                    && st.num_cols > 0
+                    && st.num_rows > 0
+                    && st.v_seam_center.len() == st.num_cols + 1
+                    && st.h_seam_center.len() == st.num_rows + 1
+                {
+                    let vc = if st.is_rtl {
+                        st.num_cols - 1 - c_idx
+                    } else {
+                        c_idx
+                    };
+                    let bx0 = grid_bounds.x + st.v_seam_center[vc];
+                    let bx1 = grid_bounds.x + st.v_seam_center[vc + 1];
+                    let by0 = grid_bounds.y + st.h_seam_center[r_idx];
+                    let by1 = grid_bounds.y + st.h_seam_center[r_idx + 1];
+                    Rectangle {
+                        x: bx0,
+                        y: by0,
+                        width: (bx1 - bx0).max(0.0),
+                        height: (by1 - by0).max(0.0),
+                    }
+                } else {
+                    cell_rect
+                };
                 if let Some(bg) = cell_bg {
                     renderer.fill_quad(
                         renderer::Quad {
-                            bounds: cell_rect,
+                            bounds: bg_rect,
                             border: Border {
                                 color: Color::TRANSPARENT,
                                 width: 0.0,
@@ -842,15 +889,31 @@ where
                     let cstyle = renderer::Style {
                         text_color: eff_cell_tc.unwrap_or(eff_row_tc),
                     };
-                    cell.content.as_widget().draw(
-                        &tree.children[child_idx],
-                        renderer,
-                        theme,
-                        &cstyle,
-                        cl,
-                        cursor,
-                        viewport,
-                    );
+                    if cell.cfg.clip_overflow {
+                        if let Some(clip) = cell_rect.intersection(viewport) {
+                            renderer.with_layer(clip, |r| {
+                                cell.content.as_widget().draw(
+                                    &tree.children[child_idx],
+                                    r,
+                                    theme,
+                                    &cstyle,
+                                    cl,
+                                    cursor,
+                                    &clip,
+                                );
+                            });
+                        }
+                    } else {
+                        cell.content.as_widget().draw(
+                            &tree.children[child_idx],
+                            renderer,
+                            theme,
+                            &cstyle,
+                            cl,
+                            cursor,
+                            viewport,
+                        );
+                    }
                 }
                 child_idx += 1;
 
@@ -959,68 +1022,136 @@ where
                     }
                 };
 
-            // Horizontal grid lines (`0..=num_rows`)
-            let mut hy = grid_bounds.y;
-            for r in 0..=st.num_rows {
-                let b = st.h_borders[r];
-                paint_collapsed_line(
-                    renderer,
-                    Rectangle {
-                        x: grid_bounds.x,
-                        y: hy,
-                        width: grid_bounds.width,
-                        height: b.width,
-                    },
-                    true,
-                    b,
-                );
-                hy += b.width;
-                if r < st.num_rows {
-                    hy += st.row_heights[r];
+            // 2D per-segment collapsed border painting sorted ascending by CSS conflict priority
+            // (`(width, style_rank)`) so wider/higher-priority segments cleanly win 4-way corners
+            // and per-cell `border-4` or `border-hidden` never bleeds table-wide.
+            let nc = st.num_cols;
+            let nr = st.num_rows;
+            let v_stride = nc + 1;
+            let mut segs: Vec<(u32, u8, u8, Rectangle, bool, CollapsedBorder)> =
+                Vec::with_capacity((nr + 1) * nc + nr * v_stride);
+
+            // Horizontal segments: `h_edges[r * nc + vc]` for `r in 0..=nr`, `vc in 0..nc`.
+            for r in 0..=nr {
+                let cy = grid_bounds.y + st.h_seam_center[r];
+                for vc in 0..nc {
+                    let b = st.h_edges[r * nc + vc];
+                    if !b.is_active() {
+                        continue;
+                    }
+                    let adj_v_l = {
+                        let up = if r > 0 {
+                            let e = st.v_edges[(r - 1) * v_stride + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let dn = if r < nr {
+                            let e = st.v_edges[r * v_stride + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        up.max(dn)
+                    };
+                    let adj_v_r = {
+                        let up = if r > 0 {
+                            let e = st.v_edges[(r - 1) * v_stride + vc + 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let dn = if r < nr {
+                            let e = st.v_edges[r * v_stride + vc + 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        up.max(dn)
+                    };
+                    let ext_l = b.width.min(adj_v_l) * 0.5;
+                    let ext_r = b.width.min(adj_v_r) * 0.5;
+                    let x0 = (grid_bounds.x + st.v_seam_center[vc] - ext_l).round();
+                    let x1 = (grid_bounds.x + st.v_seam_center[vc + 1] + ext_r).round();
+                    let y0 = (cy - b.width * 0.5).round();
+                    segs.push((
+                        (b.width * 100.0).round() as u32,
+                        CollapsedBorder::style_rank(b.style),
+                        0,
+                        Rectangle {
+                            x: x0,
+                            y: y0,
+                            width: (x1 - x0).max(0.0),
+                            height: b.width,
+                        },
+                        true,
+                        b,
+                    ));
                 }
             }
 
-            // Vertical grid lines (`0..=num_cols`)
-            if st.is_rtl {
-                let mut vx = grid_bounds.x + grid_bounds.width;
-                for c in 0..=st.num_cols {
-                    let b = st.v_borders[c];
-                    vx -= b.width;
-                    paint_collapsed_line(
-                        renderer,
+            // Vertical segments: `v_edges[r * v_stride + vc]` for `r in 0..nr`, `vc in 0..=nc`.
+            for r in 0..nr {
+                for vc in 0..=nc {
+                    let b = st.v_edges[r * v_stride + vc];
+                    if !b.is_active() {
+                        continue;
+                    }
+                    let cx = grid_bounds.x + st.v_seam_center[vc];
+                    let adj_h_t = {
+                        let lf = if vc > 0 {
+                            let e = st.h_edges[r * nc + vc - 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let rt = if vc < nc {
+                            let e = st.h_edges[r * nc + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        lf.max(rt)
+                    };
+                    let adj_h_b = {
+                        let lf = if vc > 0 {
+                            let e = st.h_edges[(r + 1) * nc + vc - 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let rt = if vc < nc {
+                            let e = st.h_edges[(r + 1) * nc + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        lf.max(rt)
+                    };
+                    let ext_t = b.width.min(adj_h_t) * 0.5;
+                    let ext_b = b.width.min(adj_h_b) * 0.5;
+                    let y0 = (grid_bounds.y + st.h_seam_center[r] - ext_t).round();
+                    let y1 = (grid_bounds.y + st.h_seam_center[r + 1] + ext_b).round();
+                    let x0 = (cx - b.width * 0.5).round();
+                    segs.push((
+                        (b.width * 100.0).round() as u32,
+                        CollapsedBorder::style_rank(b.style),
+                        1,
                         Rectangle {
-                            x: vx,
-                            y: grid_bounds.y,
+                            x: x0,
+                            y: y0,
                             width: b.width,
-                            height: grid_bounds.height,
+                            height: (y1 - y0).max(0.0),
                         },
                         false,
                         b,
-                    );
-                    if c < st.num_cols {
-                        vx -= st.col_widths[c];
-                    }
+                    ));
                 }
-            } else {
-                let mut vx = grid_bounds.x;
-                for c in 0..=st.num_cols {
-                    let b = st.v_borders[c];
-                    paint_collapsed_line(
-                        renderer,
-                        Rectangle {
-                            x: vx,
-                            y: grid_bounds.y,
-                            width: b.width,
-                            height: grid_bounds.height,
-                        },
-                        false,
-                        b,
-                    );
-                    vx += b.width;
-                    if c < st.num_cols {
-                        vx += st.col_widths[c];
-                    }
-                }
+            }
+
+            segs.sort_by_key(|&(w_k, rank, orient, _, _, _)| (w_k, rank, orient));
+            for (_, _, _, rect, horizontal, b) in segs {
+                paint_collapsed_line(renderer, rect, horizontal, b);
             }
         }
     }

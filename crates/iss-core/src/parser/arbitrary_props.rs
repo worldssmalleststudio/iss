@@ -40,6 +40,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "background-repeat",
     "background-size",
     "border-bottom-style",
+    "border-collapse",
     "border-color",
     "border-image",
     "border-image-outset",
@@ -50,11 +51,13 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "border-left-style",
     "border-radius",
     "border-right-style",
+    "border-spacing",
     "border-style",
     "border-top-style",
     "box-decoration-break",
     "box-shadow",
     "box-sizing",
+    "caption-side",
     "caret-color",
     "clip-path",
     "color",
@@ -127,6 +130,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "scrollbar-color",
     "scrollbar-gutter",
     "scrollbar-width",
+    "table-layout",
     "text-decoration",
     "text-decoration-color",
     "text-decoration-line",
@@ -577,6 +581,72 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
     }
 
     match prop {
+        "border-collapse" => match val {
+            "collapse" => sink.push_base(PropValue::BorderCollapse(BorderCollapse::Collapse)),
+            "separate" => sink.push_base(PropValue::BorderCollapse(BorderCollapse::Separate)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'collapse' or 'separate'",
+                ));
+            }
+        },
+        "border-spacing" => {
+            let parts = split_top_level_whitespace(val);
+            match parts.as_slice() {
+                [one] => {
+                    let len = parse_css_length_expr(one).ok_or_else(|| {
+                        invalid_arbitrary_val_error(raw_token, prop, val, "1 or 2 CSS lengths")
+                    })?;
+                    sink.push_base(PropValue::BorderSpacingX(len.clone()));
+                    sink.push_base(PropValue::BorderSpacingY(len));
+                }
+                [x, y] => {
+                    let lx = parse_css_length_expr(x).ok_or_else(|| {
+                        invalid_arbitrary_val_error(raw_token, prop, val, "1 or 2 CSS lengths")
+                    })?;
+                    let ly = parse_css_length_expr(y).ok_or_else(|| {
+                        invalid_arbitrary_val_error(raw_token, prop, val, "1 or 2 CSS lengths")
+                    })?;
+                    sink.push_base(PropValue::BorderSpacingX(lx));
+                    sink.push_base(PropValue::BorderSpacingY(ly));
+                }
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "1 or 2 CSS lengths",
+                    ));
+                }
+            }
+        }
+        "table-layout" => match val {
+            "auto" => sink.push_base(PropValue::TableLayout(TableLayout::Auto)),
+            "fixed" => sink.push_base(PropValue::TableLayout(TableLayout::Fixed)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto' or 'fixed'",
+                ));
+            }
+        },
+        "caption-side" => match val {
+            "top" => sink.push_base(PropValue::CaptionSide(CaptionSide::Top)),
+            "bottom" => sink.push_base(PropValue::CaptionSide(CaptionSide::Bottom)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'top' or 'bottom'",
+                ));
+            }
+        },
         "scrollbar-width" => match val {
             "auto" => sink.push_base(PropValue::ScrollbarWidth(ScrollbarWidth::Auto)),
             "thin" => sink.push_base(PropValue::ScrollbarWidth(ScrollbarWidth::Thin)),
