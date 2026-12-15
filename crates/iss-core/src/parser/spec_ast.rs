@@ -224,8 +224,8 @@ pub(crate) fn parse_css_length_expr(raw: &str) -> Option<LengthExpr<OwnedStorage
     }
 
     // Direct `var(--name)` or `var(--name, fallback)`
-    if let Some((var_name, fb_opt)) = split_balanced_var_expr(s) {
-        if is_valid_token_name(var_name) {
+    if let Some((var_name, fb_opt)) = split_balanced_var_expr(s)
+        && is_valid_token_name(var_name) {
             let fallback_px = fb_opt.and_then(|fb| {
                 let t = fb.trim();
                 parse_theme_length_px_strict(t).or_else(|| parse_signed_css_px(t))
@@ -235,7 +235,6 @@ pub(crate) fn parse_css_length_expr(raw: &str) -> Option<LengthExpr<OwnedStorage
                 fallback_px,
             });
         }
-    }
 
     // Math function expression: `calc(...)`, `min(...)`, `max(...)`, `clamp(...)`
     if s.get(..4)
@@ -365,8 +364,8 @@ fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
             cur.skip_ws();
             let mut rhs_ops = Vec::new();
             parse_rpn_unary(cur, &mut rhs_ops)?;
-            if rhs_ops.len() == 1 {
-                if let CalcOp::Px(k) = rhs_ops[0] {
+            if rhs_ops.len() == 1
+                && let CalcOp::Px(k) = rhs_ops[0] {
                     if ch == b'/' {
                         if k.abs() < 1e-12 {
                             return None;
@@ -377,16 +376,14 @@ fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
                     }
                     continue;
                 }
-            }
             // Support `scalar * dim` by flipping when LHS was a single scalar.
-            if ch == b'*' && ops.len() - lhs_start == 1 {
-                if let CalcOp::Px(k) = ops[lhs_start] {
+            if ch == b'*' && ops.len() - lhs_start == 1
+                && let CalcOp::Px(k) = ops[lhs_start] {
                     ops.truncate(lhs_start);
                     ops.extend(rhs_ops);
                     ops.push(CalcOp::Mul(k));
                     continue;
                 }
-            }
             // Dynamic binary multiply/divide (e.g. `var(--rsvp-i) * (100% + 2px)`).
             ops.extend(rhs_ops);
             ops.push(if ch == b'*' {
@@ -556,8 +553,8 @@ pub(crate) fn parse_css_color_expr(raw: &str, alpha: Option<f32>) -> Option<Colo
     if s.eq_ignore_ascii_case("transparent") {
         return Some(ColorExpr::Solid(IssColor::TRANSPARENT));
     }
-    if let Some((var_name, fb_opt)) = split_balanced_var_expr(s) {
-        if is_valid_token_name(var_name) {
+    if let Some((var_name, fb_opt)) = split_balanced_var_expr(s)
+        && is_valid_token_name(var_name) {
             let fallback = fb_opt.and_then(|fb| {
                 let t = fb.trim();
                 parse_theme_color_str(t)
@@ -570,7 +567,6 @@ pub(crate) fn parse_css_color_expr(raw: &str, alpha: Option<f32>) -> Option<Colo
                 fallback,
             });
         }
-    }
     let col = parse_theme_color_str(s)
         .or_else(|| parse_css_color_value(s))
         .or_else(|| parse_color_token(s))
@@ -586,20 +582,19 @@ pub(crate) fn parse_css_color_expr(raw: &str, alpha: Option<f32>) -> Option<Colo
 pub(crate) fn parse_token_expr(raw: &str) -> TokenExpr<OwnedStorage> {
     let s = raw.trim();
     // 1. Alias chain: `var(--a)` or `var(--a, var(--b))`
-    if let Some((first_var, fb_opt)) = split_balanced_var_expr(s) {
-        if is_valid_token_name(first_var) {
+    if let Some((first_var, fb_opt)) = split_balanced_var_expr(s)
+        && is_valid_token_name(first_var) {
             let mut chain = vec![TokenRef::from_owned_name(first_var)];
             let mut cur_fb = fb_opt;
             let mut leaf_fallback: Option<&str> = None;
             while let Some(fb) = cur_fb {
                 let t = fb.trim();
-                if let Some((next_var, next_fb)) = split_balanced_var_expr(t) {
-                    if is_valid_token_name(next_var) {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(t)
+                    && is_valid_token_name(next_var) {
                         chain.push(TokenRef::from_owned_name(next_var));
                         cur_fb = next_fb;
                         continue;
                     }
-                }
                 leaf_fallback = Some(t);
                 break;
             }
@@ -626,7 +621,6 @@ pub(crate) fn parse_token_expr(raw: &str) -> TokenExpr<OwnedStorage> {
                 chain: Arc::from(chain),
             };
         }
-    }
     // 2. Color
     if let Some(c) = parse_theme_color_str(s).or_else(|| parse_css_color_value(s)) {
         return TokenExpr::Color(ColorExpr::Solid(c));
@@ -636,29 +630,26 @@ pub(crate) fn parse_token_expr(raw: &str) -> TokenExpr<OwnedStorage> {
         return TokenExpr::Length(len);
     }
     // 4. Plain number
-    if let Ok(n) = s.parse::<f32>() {
-        if n.is_finite() {
+    if let Ok(n) = s.parse::<f32>()
+        && n.is_finite() {
             return TokenExpr::Number(n);
         }
-    }
     // 5. Easing
     if let Some(e) = parse_easing_spec(s) {
         return TokenExpr::Easing(e);
     }
     // 6. Paint image (gradient / url)
-    if let Some(mut imgs) = parse_css_paint_image_list(s) {
-        if let Some(first) = imgs.drain(..).next() {
+    if let Some(mut imgs) = parse_css_paint_image_list(s)
+        && let Some(first) = imgs.drain(..).next() {
             return TokenExpr::Image(first);
         }
-    }
     // 7. Filter chain
-    if let Some(chain) = parse_css_filter_chain(s, false) {
-        if !chain.is_empty() {
+    if let Some(chain) = parse_css_filter_chain(s, false)
+        && !chain.is_empty() {
             return TokenExpr::Filter(FilterDecl::Explicit(FilterChainSpec::Concrete(Arc::from(
                 chain.as_slice(),
             ))));
         }
-    }
     // 8. Box shadow
     if let Some(sh) = parse_box_shadow_list(s) {
         return TokenExpr::Shadow(sh);
@@ -1285,11 +1276,10 @@ pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedSto
                 }
             }
             _ => {
-                if let Some(meta) = PROP_META.iter().find(|m| m.css_name == name) {
-                    if !props.contains(&meta.id) {
+                if let Some(meta) = PROP_META.iter().find(|m| m.css_name == name)
+                    && !props.contains(&meta.id) {
                         props.push(meta.id);
                     }
-                }
             }
         }
     }
@@ -2210,11 +2200,10 @@ pub(crate) fn parse_outline_width_expr(tok: &str) -> Option<LengthExpr<OwnedStor
         "thick" => Some(LengthExpr::Px(5.0)),
         _ => {
             let l = parse_css_length_expr(tok)?;
-            if let LengthExpr::Px(px) = l {
-                if !px.is_finite() || px < 0.0 {
+            if let LengthExpr::Px(px) = l
+                && (!px.is_finite() || px < 0.0) {
                     return None;
                 }
-            }
             Some(l)
         }
     }

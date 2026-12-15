@@ -1111,14 +1111,13 @@ pub(super) fn apply_outer_shadow_rest<T: StyleSink>(
                 sink.set_shadow_color(ShadowColor::Color(c.with_opacity(a)));
                 return Ok(());
             }
-            if let Some(a) = parse_alpha_modifier(rhs) {
-                if let Some(decl) =
+            if let Some(a) = parse_alpha_modifier(rhs)
+                && let Some(decl) =
                     super::spec_ast::parse_box_shadow_list_with_opts(inner, false, Some(a))
                 {
                     sink.push_base(crate::schema::PropValue::BoxShadow(decl));
                     return Ok(());
                 }
-            }
         }
     }
     if let Some(sh) = parse_shadow(rest) {
@@ -1184,14 +1183,13 @@ fn apply_inset_shadow_rest<T: StyleSink>(
                 sink.set_inset_shadow_color(ShadowColor::Color(c.with_opacity(a)));
                 return Ok(());
             }
-            if let Some(a) = parse_alpha_modifier(rhs) {
-                if let Some(decl) =
+            if let Some(a) = parse_alpha_modifier(rhs)
+                && let Some(decl) =
                     super::spec_ast::parse_box_shadow_list_with_opts(inner, true, Some(a))
                 {
                     sink.push_base(crate::schema::PropValue::BoxShadow(decl));
                     return Ok(());
                 }
-            }
         }
     }
     if let Some(sh) = parse_inset_shadow_preset(rest) {
@@ -1286,14 +1284,13 @@ pub(super) fn apply_text_shadow_rest<T: StyleSink>(
                 sink.set_text_shadow_color(ShadowColor::Color(c.with_opacity(a)));
                 return Ok(());
             }
-            if let Some(a) = parse_alpha_modifier(rhs) {
-                if let Some(decl) =
+            if let Some(a) = parse_alpha_modifier(rhs)
+                && let Some(decl) =
                     super::spec_ast::parse_text_shadow_list_with_opts(inner, Some(a))
                 {
                     sink.push_base(crate::schema::PropValue::TextShadow(decl));
                     return Ok(());
                 }
-            }
         }
     }
     if let Some(sh) = parse_text_shadow_preset(rest) {

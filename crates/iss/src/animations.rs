@@ -1393,20 +1393,18 @@ pub fn interpolate_styles<'a, 'b>(
         if let (Some(ft), Some(tt)) = (
             from_ref.grid_template_columns(),
             to_ref.grid_template_columns(),
-        ) {
-            if let Some(interp) = lerp_grid_template(ft, tt, e) {
+        )
+            && let Some(interp) = lerp_grid_template(ft, tt, e) {
                 rules.push(Rule::base(PropValue::GridTemplateColumns(
                     grid_template_spec(interp),
                 )));
             }
-        }
-        if let (Some(ft), Some(tt)) = (from_ref.grid_template_rows(), to_ref.grid_template_rows()) {
-            if let Some(interp) = lerp_grid_template(ft, tt, e) {
+        if let (Some(ft), Some(tt)) = (from_ref.grid_template_rows(), to_ref.grid_template_rows())
+            && let Some(interp) = lerp_grid_template(ft, tt, e) {
                 rules.push(Rule::base(PropValue::GridTemplateRows(grid_template_spec(
                     interp,
                 ))));
             }
-        }
         if from_ref.has_border_radius() || to_ref.has_border_radius() {
             let interp = from_ref
                 .authored_border_radius()
@@ -1563,13 +1561,12 @@ impl IssContext {
     #[inline]
     pub fn resolve<'s>(&self, classes: impl IntoIss<'s>) -> StyleRef<'s> {
         let resolved = self.viewport.resolve(classes);
-        if let Some(t) = self.animation_time_secs {
-            if resolved.features().contains(iss_core::FeatureFlags::HAS_ANIMATION) {
+        if let Some(t) = self.animation_time_secs
+            && resolved.features().contains(iss_core::FeatureFlags::HAS_ANIMATION) {
                 let mut owned = resolved.into_owned();
                 apply_animation_time_in_place(&mut owned, t);
                 return StyleRef::owned(owned);
             }
-        }
         resolved
     }
 

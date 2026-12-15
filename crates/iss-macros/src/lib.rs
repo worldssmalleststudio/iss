@@ -213,8 +213,8 @@ fn split_root_prefix(input: TokenStream) -> Result<(Vec<TokenTree>, TokenStream)
     let mut root = Vec::new();
     let mut iter = input.into_iter();
     while let Some(tt) = iter.next() {
-        if let TokenTree::Punct(ref p) = tt {
-            if p.as_char() == ';' {
+        if let TokenTree::Punct(ref p) = tt
+            && p.as_char() == ';' {
                 if root.is_empty() {
                     return Err((
                         String::from("__private_tw! expects a crate root path before ';'"),
@@ -224,7 +224,6 @@ fn split_root_prefix(input: TokenStream) -> Result<(Vec<TokenTree>, TokenStream)
                 let rest: TokenStream = iter.collect();
                 return Ok((root, rest));
             }
-        }
         root.push(tt);
     }
     Err((

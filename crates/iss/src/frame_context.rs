@@ -559,14 +559,13 @@ pub(crate) fn current_live_unit_fingerprint() -> u64 {
             h ^= (u64::from(w.to_bits()) << 32) | u64::from(h_px.to_bits());
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        if fc.text_env_depth.get() > 0 {
-            if let Some(te) = fc.text_env_stack.borrow().last() {
+        if fc.text_env_depth.get() > 0
+            && let Some(te) = fc.text_env_stack.borrow().last() {
                 h ^= u64::from(te.font_size_px.to_bits());
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
                 h ^= u64::from(te.line_height.to_abs_px(te.font_size_px).to_bits());
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
             }
-        }
         h
     })
 }

@@ -205,13 +205,11 @@ pub fn emit_verified_css_rules_data<R: VerifiedRuntime, S: Storage>(
             )
         });
         emit_base_rules_slice(&owned_group, &mut decls);
-        if group_has_bw && !group_has_bc {
-            if let Some(PropValue::BorderTopColor(c)) = base_border_color {
-                if let Some(pos) = decls.iter().position(|d| d == "border-color: currentColor") {
+        if group_has_bw && !group_has_bc
+            && let Some(PropValue::BorderTopColor(c)) = base_border_color
+                && let Some(pos) = decls.iter().position(|d| d == "border-color: currentColor") {
                     decls[pos] = format!("border-color: {}", fmt_color_expr(c));
                 }
-            }
-        }
         if decls.is_empty() {
             continue;
         }
@@ -303,8 +301,8 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
             let vr = fmt_side_val(&rules[r].value);
             let vb = fmt_side_val(&rules[b].value);
             let vl = fmt_side_val(&rules[l].value);
-            if let Some(ref vt_s) = vt {
-                if vt == vr
+            if let Some(ref vt_s) = vt
+                && vt == vr
                     && vt == vb
                     && vt == vl
                     && rules[t].tier == rules[r].tier
@@ -323,7 +321,6 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
                     out.push(format!("{css_shorthand}: {vt_s}{imp}"));
                     continue;
                 }
-            }
             // Partial `!important` (e.g. `p-4 pl-2!`) OR uniform `border-color` + 1-side override
             // (e.g. `border-red-500 border-t-blue-500`): if 3 sides share the same Normal value,
             // emit the Normal shorthand first and let the differing/Important side emit after!
@@ -370,9 +367,9 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
             let vb = fmt_side_val(&rules[b].value);
             let ltr_r = find_base(props[1], DirMask::Ltr, &consumed);
             let rtl_l = find_base(props[3], DirMask::Rtl, &consumed);
-            if let (Some(lr), Some(rl)) = (ltr_r, rtl_l) {
-                if let Some(ref vt_s) = vt {
-                    if vt == vb
+            if let (Some(lr), Some(rl)) = (ltr_r, rtl_l)
+                && let Some(ref vt_s) = vt
+                    && vt == vb
                         && vt == fmt_side_val(&rules[lr].value)
                         && vt == fmt_side_val(&rules[rl].value)
                         && rules[t].tier == rules[b].tier
@@ -390,20 +387,18 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
                         };
                         out.push(format!("{css_shorthand}: {vt_s}{imp}"));
                     }
-                }
-            }
         }
         // Border-radius shorthand + logical top/bottom corner override (e.g. `rounded-(--r) rounded-ss-lg`):
         // BottomRight(Both) == BottomLeft(Both) == TopLeft(Rtl) == TopRight(Ltr)
-        if css_shorthand == "border-radius" {
-            if let (Some(br), Some(bl)) = (idxs[2], idxs[3]) {
+        if css_shorthand == "border-radius"
+            && let (Some(br), Some(bl)) = (idxs[2], idxs[3]) {
                 let vbr = fmt_side_val(&rules[br].value);
                 let vbl = fmt_side_val(&rules[bl].value);
                 let rtl_tl = find_base(props[0], DirMask::Rtl, &consumed);
                 let ltr_tr = find_base(props[1], DirMask::Ltr, &consumed);
-                if let (Some(rtl_tl), Some(ltr_tr)) = (rtl_tl, ltr_tr) {
-                    if let Some(ref vbr_s) = vbr {
-                        if vbr == vbl
+                if let (Some(rtl_tl), Some(ltr_tr)) = (rtl_tl, ltr_tr)
+                    && let Some(ref vbr_s) = vbr
+                        && vbr == vbl
                             && vbr == fmt_side_val(&rules[rtl_tl].value)
                             && vbr == fmt_side_val(&rules[ltr_tr].value)
                             && rules[br].tier == rules[bl].tier
@@ -421,21 +416,17 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
                             };
                             out.push(format!("border-radius: {vbr_s}{imp}"));
                         }
-                    }
-                }
             }
-        }
     }
 
     // Collapse `gap` when `GapX == GapY` with same tier.
     if let (Some(gx), Some(gy)) = (
         find_base(PropId::GapX, DirMask::Both, &consumed),
         find_base(PropId::GapY, DirMask::Both, &consumed),
-    ) {
-        if rules[gx].tier == rules[gy].tier {
-            if let (PropValue::GapX(vx), PropValue::GapY(vy)) = (&rules[gx].value, &rules[gy].value)
-            {
-                if vx == vy {
+    )
+        && rules[gx].tier == rules[gy].tier
+            && let (PropValue::GapX(vx), PropValue::GapY(vy)) = (&rules[gx].value, &rules[gy].value)
+                && vx == vy {
                     consumed[gx] = true;
                     consumed[gy] = true;
                     let imp = if rules[gx].tier == IntraTier::Important {
@@ -445,17 +436,14 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
                     };
                     out.push(format!("gap: {}{imp}", fmt_length_expr(vx)));
                 }
-            }
-        }
-    }
 
     // Collapse `border-spacing` when `BorderSpacingX` and/or `BorderSpacingY` are present.
     if let (Some(bx), Some(by)) = (
         find_base(PropId::BorderSpacingX, DirMask::Both, &consumed),
         find_base(PropId::BorderSpacingY, DirMask::Both, &consumed),
-    ) {
-        if rules[bx].tier == rules[by].tier {
-            if let (PropValue::BorderSpacingX(vx), PropValue::BorderSpacingY(vy)) =
+    )
+        && rules[bx].tier == rules[by].tier
+            && let (PropValue::BorderSpacingX(vx), PropValue::BorderSpacingY(vy)) =
                 (&rules[bx].value, &rules[by].value)
             {
                 consumed[bx] = true;
@@ -471,12 +459,10 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
                     fmt_length_expr(vy)
                 ));
             }
-        }
-    }
 
     // Collapse `scroll-snap-type` + `scroll-snap-strictness` into one CSS declaration.
-    if let Some(st_idx) = find_base(PropId::ScrollSnapType, DirMask::Both, &consumed) {
-        if let PropValue::ScrollSnapType(st) = rules[st_idx].value {
+    if let Some(st_idx) = find_base(PropId::ScrollSnapType, DirMask::Both, &consumed)
+        && let PropValue::ScrollSnapType(st) = rules[st_idx].value {
             consumed[st_idx] = true;
             let strict_idx = find_base(PropId::ScrollSnapStrictness, DirMask::Both, &consumed);
             let strict_kw = if let Some(si) = strict_idx {
@@ -505,7 +491,6 @@ fn emit_base_rules_slice<S: Storage>(rules: &[Rule<S>], out: &mut Vec<String>) {
             };
             out.push(format!("scroll-snap-type: {val_s}{imp}"));
         }
-    }
 
     // 2. Pair logical `(DirMask::Ltr, left)` + `(DirMask::Rtl, right)` AND unpaired mixed
     //    logical+physical overrides (e.g. `ps-4 pl-2` -> Rtl-only right=16px + Both left=8px;
@@ -3210,8 +3195,8 @@ fn emit_filter_decl<S: Storage>(
             }
             if let Some(ds) = slots.drop_shadow {
                 parts.push(fmt_filter_op(FilterOp::DropShadow(ds)));
-            } else if let Some(preset) = slots.drop_shadow_preset {
-                if let Some((ox, oy, blur, da)) = preset.layer() {
+            } else if let Some(preset) = slots.drop_shadow_preset
+                && let Some((ox, oy, blur, da)) = preset.layer() {
                     let col = match &slots.drop_shadow_color {
                         Some(c) => fmt_color_expr(c),
                         None => fmt_color(
@@ -3225,7 +3210,6 @@ fn emit_filter_decl<S: Storage>(
                         fmt_px(blur)
                     ));
                 }
-            }
             if parts.is_empty() {
                 out.push(format!("{css_prop}: none{imp}"));
             } else {

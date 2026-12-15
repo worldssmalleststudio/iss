@@ -125,11 +125,10 @@ impl CompositorBackend for WgpuBackend<'_> {
     }
 
     fn pop_layer(&mut self, _ctx: &FrameContext) {
-        if let Some(entry) = self.layer_stack.pop() {
-            if entry.pushed_layer {
+        if let Some(entry) = self.layer_stack.pop()
+            && entry.pushed_layer {
                 self.target.as_wgpu_mut().end_layer();
             }
-        }
     }
 
     fn draw_backdrop(

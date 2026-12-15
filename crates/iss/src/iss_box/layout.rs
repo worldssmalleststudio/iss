@@ -1512,11 +1512,10 @@ where
                 } else {
                     f32::INFINITY
                 };
-                if let Some(px) = explicit_px_w {
-                    if loose_w && sum_h > 0.0 {
+                if let Some(px) = explicit_px_w
+                    && loose_w && sum_h > 0.0 {
                         max_w = max_w.max(px);
                     }
-                }
                 let mut max_h = if outer_limits.max().height.is_finite() {
                     if explicit_full_h && sum_v < 0.0 {
                         outer_limits.max().height
@@ -1526,11 +1525,10 @@ where
                 } else {
                     f32::INFINITY
                 };
-                if let Some(px) = explicit_px_h {
-                    if loose_h && sum_v > 0.0 {
+                if let Some(px) = explicit_px_h
+                    && loose_h && sum_v > 0.0 {
                         max_h = max_h.max(px);
                     }
-                }
                 let min_w = if (outer_w.is_fill() || (tight_outer_w && sum_h < 0.0)) && max_w.is_finite() {
                     max_w
                 } else {

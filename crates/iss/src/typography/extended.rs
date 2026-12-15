@@ -173,7 +173,7 @@ fn hash_pseudo_config(cfg: &TextConfig<'_>) -> u64 {
         }
     }
     for (tag, run_opt) in [(2u8, &cfg.before_run), (3u8, &cfg.after_run)] {
-        if let Some(ref run) = run_opt {
+        if let Some(run) = run_opt {
             tag.hash(&mut h);
             run.text.hash(&mut h);
             run.font.hash(&mut h);
@@ -461,61 +461,51 @@ impl<'a> TextConfig<'a> {
         inh: &crate::frame_context::InheritedTypoFrame,
     ) -> TextConfig<'a> {
         let mut out = self.clone();
-        if !out.has_explicit_text_shadow {
-            if let Some(ref ts) = inh.text_shadows {
+        if !out.has_explicit_text_shadow
+            && let Some(ref ts) = inh.text_shadows {
                 out.text_shadows = ts.clone();
                 out.has_text_shadow_prop = !ts.is_empty();
             }
-        }
-        if !out.has_explicit_decoration_line {
-            if let Some(dl) = inh.decoration_line {
-                if dl.has_any_line() {
+        if !out.has_explicit_decoration_line
+            && let Some(dl) = inh.decoration_line
+                && dl.has_any_line() {
                     out.decoration_line = dl;
                     if out.decoration_color.is_none() {
                         out.decoration_color = inh.decoration_color;
                     }
-                    if !out.has_explicit_decoration_style {
-                        if let Some(ds) = inh.decoration_style {
+                    if !out.has_explicit_decoration_style
+                        && let Some(ds) = inh.decoration_style {
                             out.decoration_style = ds;
                         }
-                    }
-                    if !out.has_explicit_decoration_thickness {
-                        if let Some(dt) = inh.decoration_thickness {
+                    if !out.has_explicit_decoration_thickness
+                        && let Some(dt) = inh.decoration_thickness {
                             out.decoration_thickness = dt;
                         }
-                    }
-                    if !out.has_explicit_underline_offset {
-                        if let Some(uo) = inh.underline_offset {
+                    if !out.has_explicit_underline_offset
+                        && let Some(uo) = inh.underline_offset {
                             out.underline_offset = uo;
                         }
-                    }
-                    if !out.has_explicit_decoration_skip_ink {
-                        if let Some(sk) = inh.decoration_skip_ink {
+                    if !out.has_explicit_decoration_skip_ink
+                        && let Some(sk) = inh.decoration_skip_ink {
                             out.decoration_skip_ink = sk;
                         }
-                    }
                 }
-            }
-        }
-        if !out.has_explicit_line_clamp {
-            if let Some(iss_core::LineClamp::Lines(n)) = inh.line_clamp {
-                if n >= 1 {
+        if !out.has_explicit_line_clamp
+            && let Some(iss_core::LineClamp::Lines(n)) = inh.line_clamp
+                && n >= 1 {
                     out.line_clamp = Some(n);
                     out.clip_overflow = true;
                 }
-            }
-        }
         if out.letter_spacing.is_none() {
             out.letter_spacing = inh.letter_spacing;
         }
         if out.word_spacing.is_none() {
             out.word_spacing = inh.word_spacing;
         }
-        if !out.has_explicit_text_transform {
-            if let Some(tt) = inh.text_transform {
+        if !out.has_explicit_text_transform
+            && let Some(tt) = inh.text_transform {
                 out.content = super::apply_text_transform_cow(out.content, Some(tt));
             }
-        }
         out
     }
 
@@ -1172,11 +1162,10 @@ impl<'a> TextConfig<'a> {
         for (_, w, ind, _) in &raw_lines {
             max_line_w = max_line_w.max((*w + *ind).max(0.0));
         }
-        if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info {
-            if let Some((_, w, ind, _)) = raw_lines.last() {
+        if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info
+            && let Some((_, w, ind, _)) = raw_lines.last() {
                 max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
             }
-        }
 
         let total_h = ((raw_lines.len().max(1) as f32) * line_h_px).max(drop_cap_min_h);
         let final_w = if max_w.is_finite() && (self.clip_overflow || self.truncate) {
@@ -1267,8 +1256,8 @@ impl<'a> TextConfig<'a> {
                     w += prefix_shift;
                 }
             }
-            if line_idx + 1 == total_lines {
-                if let Some((ml, pad, rad, bg, col, bw, bh, y_off, rpara, aadv)) = after_sp.take() {
+            if line_idx + 1 == total_lines
+                && let Some((ml, pad, rad, bg, col, bw, bh, y_off, rpara, aadv)) = after_sp.take() {
                     spans.push(PlacedSpan {
                         x_offset: w + ml + pad[3],
                         y_offset: y_off + pad[0],
@@ -1280,7 +1269,6 @@ impl<'a> TextConfig<'a> {
                     });
                     w += aadv;
                 }
-            }
             measured.push(MeasuredLine {
                 width: w,
                 indent: ind,

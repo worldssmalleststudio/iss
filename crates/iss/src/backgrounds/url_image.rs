@@ -308,15 +308,14 @@ fn blended_url_image_handle(
     ];
     let key: BlendedUrlKey = (img.handle.id(), bc_u8, blend_mode as u8);
     let mutex = BLENDED_URL_CACHE.get_or_init(|| Mutex::new(Vec::new()));
-    if let Ok(mut cache) = mutex.lock() {
-        if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+    if let Ok(mut cache) = mutex.lock()
+        && let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
             let last = cache.len() - 1;
             if pos != last {
                 cache[pos..].rotate_left(1);
             }
             return cache[last].1.clone();
         }
-    }
 
     let mix_mode = crate::effects::bg_to_mix_blend(blend_mode);
     let dst = [bg_color.r, bg_color.g, bg_color.b, bg_color.a];
@@ -623,8 +622,8 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
     // `bg-*`), fill any uncovered complement strips of `clip_rect` around non-tiling URL images
     // (`bg-no-repeat`, `bg-repeat-x`, `bg-repeat-y`, `bg-space`) so the solid `bg-*` still shows
     // outside the image tile without double-blending inside the tile.
-    if let Some((bc, bm)) = blend_base {
-        if bm != BgBlendMode::Normal && bc.a > 0.0 {
+    if let Some((bc, bm)) = blend_base
+        && bm != BgBlendMode::Normal && bc.a > 0.0 {
             let full_tile_cover = repeat_x && repeat_y && gap_x <= 0.0 && gap_y <= 0.0;
             if !full_tile_cover {
                 use iced::advanced::renderer as adv_renderer;
@@ -702,7 +701,6 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
                 }
             }
         }
-    }
     // Wrap the tile loop in an explicit `with_layer(clip_rect)` because `iced_tiny_skia` ignores
     // per-image `clip_bounds`, which otherwise blasts repeated tiles outside `clip_rect`.
     renderer.with_layer(clip_rect, |r| {

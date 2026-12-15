@@ -185,8 +185,8 @@ impl PoolAccounting {
         let bh = bucket_dim(req_h);
 
         // 1. If pinned, prefer the exact previously pinned slot for this layer.
-        if let Some(pk) = pin_key {
-            if let Some((idx, slot)) = self.slots.iter_mut().enumerate().find(|(_, s)| {
+        if let Some(pk) = pin_key
+            && let Some((idx, slot)) = self.slots.iter_mut().enumerate().find(|(_, s)| {
                 !s.in_use
                     && s.pin_key == Some(pk)
                     && s.bucket_w == bw
@@ -198,7 +198,6 @@ impl PoolAccounting {
                 self.hits += 1;
                 return (idx, bw, bh, true);
             }
-        }
 
         // 2. Otherwise reuse any unpinned free slot of matching bucket + format.
         if let Some((idx, slot)) = self.slots.iter_mut().enumerate().find(|(_, s)| {

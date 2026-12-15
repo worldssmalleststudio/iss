@@ -206,8 +206,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
         use iced::advanced::text::Renderer as TextRenderer;
 
         let any_blurred = layers.iter().any(|&(_, _, blur, c)| c.a > 1e-4 && blur > 0.35);
-        if any_blurred {
-            if let (Some(skia), Some(skia_para)) = (
+        if any_blurred
+            && let (Some(skia), Some(skia_para)) = (
                 downcast_skia_mut(renderer),
                 crate::backend::downcast_graphics_paragraph(para),
             ) {
@@ -446,7 +446,6 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                     }
                 }
             }
-        }
     }
 
     let _ = text_hash;
@@ -637,8 +636,8 @@ pub(crate) fn draw_raw_text_shadow<Renderer>(
         use iced::advanced::text::Renderer as TextRenderer;
 
         let any_blurred = layers.iter().any(|&(_, _, blur, c)| c.a > 1e-4 && blur > 0.35);
-        if any_blurred {
-            if let Some(skia) = downcast_skia_mut(renderer) {
+        if any_blurred
+            && let Some(skia) = downcast_skia_mut(renderer) {
                 let tl_x = pos.x;
                 let tl_y = pos.y;
                 let mut pad_l = 2.0f32;
@@ -871,7 +870,6 @@ pub(crate) fn draw_raw_text_shadow<Renderer>(
                     return;
                 }
             }
-        }
     }
 
     // Direct draw for sharp (`blur <= 0.35`) layers on either backend.

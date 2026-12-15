@@ -536,8 +536,7 @@ impl IssGpuPipeline {
                 .filter(|(_, v)| v.last_used_frame < cur_frame)
                 .min_by_key(|(_, v)| v.last_used_frame)
                 .map(|(k, _)| *k)
-            {
-                if let Some(mut evicted) = self.blur_cache.remove(&stale_key) {
+                && let Some(mut evicted) = self.blur_cache.remove(&stale_key) {
                     self.blur_cache_bytes = self
                         .blur_cache_bytes
                         .saturating_sub(evicted.slot.byte_size);
@@ -547,7 +546,6 @@ impl IssGpuPipeline {
                     }
                     continue;
                 }
-            }
             if let Some(pos) = self
                 .blur_free_pool
                 .iter()
@@ -1213,8 +1211,7 @@ impl IssGpuPipeline {
             let cur_frame = self.frame_index;
             if self.dual_bg_cache.len() >= MAX_DUAL_BG_CACHE_ENTRIES
                 && !self.dual_bg_cache.contains_key(&key)
-            {
-                if let Some(oldest_k) = self
+                && let Some(oldest_k) = self
                     .dual_bg_cache
                     .iter()
                     .min_by_key(|(_, v)| (v.last_used_frame == cur_frame, v.last_used_frame))
@@ -1222,7 +1219,6 @@ impl IssGpuPipeline {
                 {
                     self.dual_bg_cache.remove(&oldest_k);
                 }
-            }
             self.dual_bg_cache.insert(
                 key,
                 CachedDualBindGroup {
@@ -1320,8 +1316,8 @@ impl IssGpuPipeline {
         self.direct_views.push(view.clone());
         self.direct_view_ids.push(view_id);
 
-        if self.gradient_stop_cache.len() >= MAX_GRADIENT_STOP_CACHE_ENTRIES {
-            if let Some(oldest_k) = self
+        if self.gradient_stop_cache.len() >= MAX_GRADIENT_STOP_CACHE_ENTRIES
+            && let Some(oldest_k) = self
                 .gradient_stop_cache
                 .iter()
                 .min_by_key(|(_, v)| (v.last_used_frame == cur_frame, v.last_used_frame))
@@ -1329,7 +1325,6 @@ impl IssGpuPipeline {
             {
                 self.gradient_stop_cache.remove(&oldest_k);
             }
-        }
         self.gradient_stop_cache.insert(
             h,
             CachedGradientStopTex {
@@ -3544,8 +3539,8 @@ impl primitive::Primitive for IssGpuPrimitive {
                             pipeline.pool.get(blurred),
                             pipeline.uniform_pool.get(slot_h),
                             pipeline.uniform_pool.get(slot_v),
-                        ) {
-                            if ds_pass.is_none() || ds_resolved.is_some() {
+                        )
+                            && (ds_pass.is_none() || ds_resolved.is_some()) {
                                 let mut encoder =
                                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                                         label: Some("iss::gpu filter_chain H+V blur encoder"),
@@ -3665,7 +3660,6 @@ impl primitive::Primitive for IssGpuPrimitive {
                                 }
                                 queue.submit([encoder.finish()]);
                             }
-                        }
                         let tex_u_scale = (out_w as f32) / (blurred.bucket_w as f32);
                         let tex_v_scale = (out_h as f32) / (blurred.bucket_h as f32);
                         (
@@ -3931,8 +3925,8 @@ impl primitive::Primitive for IssGpuPrimitive {
                         pipeline.uniform_pool.get(slot_ds_h),
                         pipeline.uniform_pool.get(slot_ds_v),
                         pipeline.color_filter_uniform_pool.get(slot_fg),
-                    ) {
-                        if ds_down_pass.is_none() || ds_down_resolved.is_some() {
+                    )
+                        && (ds_down_pass.is_none() || ds_down_resolved.is_some()) {
                             let fg_dual_bg =
                                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                                     label: Some("iss::gpu drop_shadow fg dual bind group"),
@@ -4162,7 +4156,6 @@ impl primitive::Primitive for IssGpuPrimitive {
                             }
                             queue.submit([encoder.finish()]);
                         }
-                    }
                     (
                         ResolvedSource::Pooled {
                             handle: comp_tex,

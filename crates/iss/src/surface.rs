@@ -907,11 +907,10 @@ where
                     None,
                     None,
                 );
-                if let Some(cached) = box_st.resolve_cache.borrow().as_ref() {
-                    if cached.env_key == env_key && cached.theme_guard.is_valid() {
+                if let Some(cached) = box_st.resolve_cache.borrow().as_ref()
+                    && cached.env_key == env_key && cached.theme_guard.is_valid() {
                         return ResolvedSurface::Cached(Rc::clone(cached));
                     }
-                }
                 let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
                     self_states,
                     dyn_state.forced_state.attrs(),
@@ -1222,15 +1221,14 @@ where
 
         let intrinsic = Size::new(content_size.width + pad_h, content_size.height + pad_v);
         let mut surface_size = surface_limits.resolve(cfg.width, cfg.height, intrinsic);
-        if let Some(ar) = cfg.aspect_ratio {
-            if ar > 0.0 && ar.is_finite() {
+        if let Some(ar) = cfg.aspect_ratio
+            && ar > 0.0 && ar.is_finite() {
                 if cfg.style_width.is_some() && cfg.style_height.is_none() {
                     surface_size.height = (surface_size.width / ar).clamp(lo_h, hi_h);
                 } else if cfg.style_height.is_some() && cfg.style_width.is_none() {
                     surface_size.width = (surface_size.height * ar).clamp(lo_w, hi_w);
                 }
             }
-        }
 
         let inner_w = (surface_size.width - pad_h).max(0.0);
         let inner_h = (surface_size.height - pad_v).max(0.0);
@@ -2327,8 +2325,8 @@ where
             let hit_bounds = surface_bounds
                 .intersection(&tx_vp)
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-            if eff_cursor.is_over(hit_bounds) {
-                if let Some(cur) = cfg.cursor {
+            if eff_cursor.is_over(hit_bounds)
+                && let Some(cur) = cfg.cursor {
                     if cur != iss_core::Cursor::Auto {
                         report_cursor_explicit();
                         return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
@@ -2338,7 +2336,6 @@ where
                         return child_interaction;
                     }
                 }
-            }
         }
         if child_interaction != mouse::Interaction::None {
             return child_interaction;

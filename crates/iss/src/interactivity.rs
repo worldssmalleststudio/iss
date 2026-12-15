@@ -388,11 +388,10 @@ impl Drop for WillChangePinGuard {
 
 /// Returns `true` if any descendant [`crate::IssBox`] explicitly sets `pointer-events-auto`.
 pub(crate) fn subtree_has_pointer_events_auto(tree: &Tree) -> bool {
-    if let Some(st) = downcast_box_tree_state(tree) {
-        if st.meta.has_pointer_events_auto {
+    if let Some(st) = downcast_box_tree_state(tree)
+        && st.meta.has_pointer_events_auto {
             return true;
         }
-    }
     for child in &tree.children {
         if subtree_has_pointer_events_auto(child) {
             return true;

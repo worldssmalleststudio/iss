@@ -118,12 +118,11 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
                 if let Some(msz) = msr.font_size() {
                     fsz = msz;
                 }
-                if msr.content_value() == Some(ContentValue::Text) {
-                    if let Some(cs) = msr.content_str() {
+                if msr.content_value() == Some(ContentValue::Text)
+                    && let Some(cs) = msr.content_str() {
                         lt = ListStyleType::Custom;
                         cm = cs.to_owned();
                     }
-                }
             }
         }
         (lt, cm, font, fsz, col)
@@ -447,7 +446,7 @@ where
                         );
                     }
                     ListStyleType::Decimal | ListStyleType::Custom => {
-                        if let Some(Some((mw, ref para))) = list_state.markers.get(i) {
+                        if let Some(Some((mw, para))) = list_state.markers.get(i) {
                             let mx = match (self.position, is_rtl) {
                                 (ListStylePosition::Outside, false) => {
                                     (cb.x - *mw - eff_font_size * 0.30).round()

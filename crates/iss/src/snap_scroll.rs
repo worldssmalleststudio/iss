@@ -149,14 +149,13 @@ pub fn compute_snap_target(
             if !item.stop_always {
                 continue;
             }
-            if let Some(t) = item_target(item) {
-                if t > gesture_start_offset + 0.5 && t < current_offset - 0.5 {
+            if let Some(t) = item_target(item)
+                && t > gesture_start_offset + 0.5 && t < current_offset - 0.5 {
                     first_stop = Some(match first_stop {
                         Some(prev) => prev.min(t),
                         None => t,
                     });
                 }
-            }
         }
         if let Some(stop_t) = first_stop {
             return stop_t;
@@ -167,14 +166,13 @@ pub fn compute_snap_target(
             if !item.stop_always {
                 continue;
             }
-            if let Some(t) = item_target(item) {
-                if t < gesture_start_offset - 0.5 && t > current_offset + 0.5 {
+            if let Some(t) = item_target(item)
+                && t < gesture_start_offset - 0.5 && t > current_offset + 0.5 {
                     first_stop = Some(match first_stop {
                         Some(prev) => prev.max(t),
                         None => t,
                     });
                 }
-            }
         }
         if let Some(stop_t) = first_stop {
             return stop_t;
@@ -509,9 +507,9 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
                 }
             }
         }
-        if let Some(meta) = read_iss_item_meta(tree) {
-            if let Some(align) = meta.scroll_snap_align {
-                if align != ScrollSnapAlign::None {
+        if let Some(meta) = read_iss_item_meta(tree)
+            && let Some(align) = meta.scroll_snap_align
+                && align != ScrollSnapAlign::None {
                     let b = layout.bounds();
                     let stop_always = meta.scroll_snap_stop == Some(ScrollSnapStop::Always);
                     out_x.push(SnapItem {
@@ -531,11 +529,9 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
                         margin_end: meta.scroll_margin[2],
                     });
                 }
-            }
-        }
         if crate::iss_box::downcast_box_tree_state(tree).is_some() {
-            if let Some(surface_layout) = layout.children().next() {
-                if let (Some(content_tree), Some(content_layout)) =
+            if let Some(surface_layout) = layout.children().next()
+                && let (Some(content_tree), Some(content_layout)) =
                     (tree.children.first(), surface_layout.children().next())
                 {
                     Self::collect_snap_items(
@@ -547,7 +543,6 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
                         false,
                     );
                 }
-            }
             return;
         }
         for (child_tree, child_layout) in tree.children.iter().zip(layout.children()) {
@@ -1143,8 +1138,8 @@ where
                 .next()
                 .map(|l| l.bounds())
                 .unwrap_or(st.content_bounds);
-            if !cap.is_disabled && content_bounds.height > bounds.height + 0.5 {
-                if let Some(visible_bounds) = bounds.intersection(viewport) {
+            if !cap.is_disabled && content_bounds.height > bounds.height + 0.5
+                && let Some(visible_bounds) = bounds.intersection(viewport) {
                     let own_r = self.config.own_corners.resolve(bounds.width, bounds.height);
                     let eff_r =
                         crate::decorators::effective_rounded_corners_for_bounds(bounds, own_r);
@@ -1243,7 +1238,6 @@ where
                         );
                     }
                 }
-            }
         }
     }
 

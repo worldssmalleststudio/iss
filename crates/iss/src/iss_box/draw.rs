@@ -128,11 +128,10 @@ fn subtree_safe_for_single_pass_backdrop(
                     {
                         return false;
                     }
-                    if let Some(cr) = clip_radii {
-                        if !rect_avoids_rounded_corners(b, clip_bounds, cr) {
+                    if let Some(cr) = clip_radii
+                        && !rect_avoids_rounded_corners(b, clip_bounds, cr) {
                             return false;
                         }
-                    }
                     glass_rects.push(b);
                 } else if !glass_rects.is_empty() || clip_radii.is_some() {
                     return false;
@@ -148,11 +147,10 @@ fn subtree_safe_for_single_pass_backdrop(
                 {
                     if let Some(l) = surface_l.or(layout) {
                         let b = l.bounds();
-                        if let Some(cr) = clip_radii {
-                            if !rect_avoids_rounded_corners(b, clip_bounds, cr) {
+                        if let Some(cr) = clip_radii
+                            && !rect_avoids_rounded_corners(b, clip_bounds, cr) {
                                 return false;
                             }
-                        }
                         post_glass_painted.push(b);
                     } else {
                         return false;
@@ -189,8 +187,8 @@ fn subtree_safe_for_single_pass_backdrop(
         }
 
         if crate::decorators::is_stack_tree(node) || crate::flex_grid::is_flex_grid_tree(node) {
-            if let Some(l) = layout {
-                if l.children().len() == node.children.len() {
+            if let Some(l) = layout
+                && l.children().len() == node.children.len() {
                     return node.children.iter().zip(l.children()).all(|(c, cl)| {
                         walk(
                             c,
@@ -202,7 +200,6 @@ fn subtree_safe_for_single_pass_backdrop(
                         )
                     });
                 }
-            }
             return node.children.iter().all(|c| {
                 walk(
                     c,
@@ -221,11 +218,10 @@ fn subtree_safe_for_single_pass_backdrop(
         if !glass_rects.is_empty() {
             if let Some(l) = layout {
                 let b = l.bounds();
-                if let Some(cr) = clip_radii {
-                    if !rect_avoids_rounded_corners(b, clip_bounds, cr) {
+                if let Some(cr) = clip_radii
+                    && !rect_avoids_rounded_corners(b, clip_bounds, cr) {
                         return false;
                     }
-                }
                 post_glass_painted.push(b);
             } else {
                 return false;
@@ -460,8 +456,8 @@ where
                         | (u64::from(st.live_focus_within) << 4),
                 );
             }
-            if let Some(surface_layout) = layout.children().next() {
-                if let (Some(ct), Some(cl)) =
+            if let Some(surface_layout) = layout.children().next()
+                && let (Some(ct), Some(cl)) =
                     (tree.children.first(), surface_layout.children().next())
                 {
                     return walk_desc::<R>(
@@ -479,7 +475,6 @@ where
                         has_text_desc,
                     );
                 }
-            }
             return true;
         }
 
@@ -751,8 +746,7 @@ where
 
     if let (Some(content_tree), Some(content_layout)) =
         (tree.children.first(), surface_layout.children().next())
-    {
-        if !walk_desc::<Renderer>(
+        && !walk_desc::<Renderer>(
             content_tree,
             content_layout,
             root_bounds.x,
@@ -768,7 +762,6 @@ where
         ) {
             return None;
         }
-    }
 
     if has_theme_dep {
         let theme_code: u64 = match crate::theme_scope::current_theme_scope() {
@@ -1112,8 +1105,8 @@ where
 
             // 2. Participant inside an active `preserve-3d` 3D rendering context:
             // compose this element's local 4x4 matrix onto the parent's accumulated 3D matrix.
-            if in_scene_3d {
-                if let Some((persp_mat, parent_model, scene_vp)) =
+            if in_scene_3d
+                && let Some((persp_mat, parent_model, scene_vp)) =
                     crate::transforms::active_scene_3d_matrices()
                 {
                     let local_mat = if has_transform {
@@ -1251,7 +1244,6 @@ where
                         return;
                     }
                 }
-            }
 
             if has_transform {
                 let eff = eff_opt.expect("checked");
@@ -2140,8 +2132,8 @@ where
             } else {
                 None
             };
-            if let Some(inf) = inflow {
-                if let (Some(ref ps), Some(bl), Some(bt)) =
+            if let Some(inf) = inflow
+                && let (Some(ps), Some(bl), Some(bt)) =
                     (&inf.before, before_inflow_layout, tree.children.get(1))
                 {
                     let b = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
@@ -2149,7 +2141,6 @@ where
                         &b, bt, renderer, theme, &child_style, bl, cursor, vp,
                     );
                 }
-            }
             if !skip_children {
                 self.content.as_widget().draw(
                     child_tree,
@@ -2161,8 +2152,8 @@ where
                     vp,
                 );
             }
-            if let Some(inf) = inflow {
-                if let (Some(ref ps), Some(al), Some(at)) =
+            if let Some(inf) = inflow
+                && let (Some(ps), Some(al), Some(at)) =
                     (&inf.after, after_inflow_layout, tree.children.get(2))
                 {
                     let a = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
@@ -2170,7 +2161,6 @@ where
                         &a, at, renderer, theme, &child_style, al, cursor, vp,
                     );
                 }
-            }
         };
 
         FrameContext::with(|ctx| {
@@ -2710,26 +2700,22 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let (Some(ref ps), Some(al), Some(at)) =
+        if let (Some(ps), Some(al), Some(at)) =
             (&abs.before, abs_before_layout, tree.children.get(1))
-        {
-            if pseudo_z_index(ps) < 0 {
+            && pseudo_z_index(ps) < 0 {
                 let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, abs.rtl);
                 <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
                     &pbox, at, renderer, theme, style, al, cursor, viewport,
                 );
             }
-        }
-        if let (Some(ref ps), Some(al), Some(at)) =
+        if let (Some(ps), Some(al), Some(at)) =
             (&abs.after, abs_after_layout, tree.children.get(2))
-        {
-            if pseudo_z_index(ps) < 0 {
+            && pseudo_z_index(ps) < 0 {
                 let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, abs.rtl);
                 <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
                     &pbox, at, renderer, theme, style, al, cursor, viewport,
                 );
             }
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2787,7 +2773,7 @@ where
             #[cfg(feature = "tiny-skia")]
             let _sbclip = crate::effects::SkiaBackdropClipGuard::push(clip);
             renderer.with_layer(clip, |renderer| {
-                if let (Some(ref ps), Some(al), Some(at)) =
+                if let (Some(ps), Some(al), Some(at)) =
                     (&abs.before, abs_before_layout, tree.children.get(1))
                 {
                     let p_bounds = al
@@ -2807,7 +2793,7 @@ where
                         draw_abs(renderer, ps, al, at);
                     }
                 }
-                if let (Some(ref ps), Some(al), Some(at)) =
+                if let (Some(ps), Some(al), Some(at)) =
                     (&abs.after, abs_after_layout, tree.children.get(2))
                 {
                     let p_bounds = al
@@ -2829,20 +2815,16 @@ where
                 }
             });
         } else {
-            if let (Some(ref ps), Some(al), Some(at)) =
+            if let (Some(ps), Some(al), Some(at)) =
                 (&abs.before, abs_before_layout, tree.children.get(1))
-            {
-                if pseudo_z_index(ps) >= 0 {
+                && pseudo_z_index(ps) >= 0 {
                     draw_abs(renderer, ps, al, at);
                 }
-            }
-            if let (Some(ref ps), Some(al), Some(at)) =
+            if let (Some(ps), Some(al), Some(at)) =
                 (&abs.after, abs_after_layout, tree.children.get(2))
-            {
-                if pseudo_z_index(ps) >= 0 {
+                && pseudo_z_index(ps) >= 0 {
                     draw_abs(renderer, ps, al, at);
                 }
-            }
         }
     }
 }
@@ -2880,11 +2862,10 @@ fn layout_subtree_clears_corners(
 /// beyond its unwarped layout bounds into rounded-clip corners).
 fn subtree_has_transform(tree: &Tree) -> bool {
     let inner = super::unwrap_transparent_scopes(tree);
-    if let Some(st) = downcast_box_tree_state(inner) {
-        if st.meta.has_transform {
+    if let Some(st) = downcast_box_tree_state(inner)
+        && st.meta.has_transform {
             return true;
         }
-    }
     inner.children.iter().any(subtree_has_transform)
 }
 

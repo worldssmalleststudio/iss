@@ -158,11 +158,10 @@ pub(super) fn rasterize_svg_scene(
         let Some(path) = build_shape_path(shape) else {
             continue;
         };
-        if let Some(fp) = &fill_paint {
-            if !matches!(shape, SvgShape::Line { .. }) {
+        if let Some(fp) = &fill_paint
+            && !matches!(shape, SvgShape::Line { .. }) {
                 pixmap.fill_path(&path, fp, fill_rule, ts, None);
             }
-        }
         if let Some(sp) = &stroke_paint {
             pixmap.stroke_path(&path, sp, &ts_stroke, ts, None);
         }
@@ -631,8 +630,8 @@ pub(super) fn rasterize_svg_scene_pure_rgba(
         }
 
         // 1. Fill pass (4x4 SSAA scanline with NonZero / EvenOdd rule).
-        if let Some(fc) = fill_rgba {
-            if !matches!(shape, SvgShape::Line { .. }) {
+        if let Some(fc) = fill_rgba
+            && !matches!(shape, SvgShape::Line { .. }) {
                 let mut edges: Vec<(f32, f32, f32, f32, i32)> = Vec::new();
                 let mut y_min_f = f32::INFINITY;
                 let mut y_max_f = f32::NEG_INFINITY;
@@ -758,7 +757,6 @@ pub(super) fn rasterize_svg_scene_pure_rgba(
                     }
                 }
             }
-        }
 
         // 2. Stroke pass (exact analytical capsule / cap SDF, unioned per shape with max coverage).
         if let Some(sc) = stroke_rgba {

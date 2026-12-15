@@ -336,11 +336,10 @@ where
             let eff = resolve_cascaded_style(&base, &ctx, &desc_ops, &direct_ops);
             let base_ref = base.as_style_ref();
             let eff_ref = eff.as_style_ref();
-            if eff_ref.text_color() != base_ref.text_color() {
-                if let Some(tc) = eff_ref.text_color() {
+            if eff_ref.text_color() != base_ref.text_color()
+                && let Some(tc) = eff_ref.text_color() {
                     eff_style.text_color = crate::to_iced_color(tc);
                 }
-            }
             let bg_changed = eff_ref.bg() != base_ref.bg();
             let bw_changed =
                 eff_ref.uniform_border_width() != base_ref.uniform_border_width();

@@ -548,8 +548,8 @@ impl ComputedStyle {
         {
             return true;
         }
-        if let Some(eff) = self.effects.as_deref() {
-            if eff.isolation == Isolation::Isolate
+        if let Some(eff) = self.effects.as_deref()
+            && (eff.isolation == Isolation::Isolate
                 || eff.opacity < 1.0
                 || !eff.transforms.is_empty()
                 || eff.perspective_px.is_some()
@@ -557,11 +557,10 @@ impl ComputedStyle {
                 || !eff.backdrop_filters.is_empty()
                 || eff.mix_blend_mode != MixBlendMode::Normal
                 || !matches!(eff.clip_path, ClipShape::None)
-                || !eff.mask.is_empty()
+                || !eff.mask.is_empty())
             {
                 return true;
             }
-        }
         false
     }
 

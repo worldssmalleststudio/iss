@@ -356,8 +356,8 @@ where
         if shell.is_event_captured() {
             return;
         }
-        if let Some(delta) = wheel_delta {
-            if cursor.is_over(layout.bounds()) {
+        if let Some(delta) = wheel_delta
+            && cursor.is_over(layout.bounds()) {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => {
                         (x, y)
@@ -369,7 +369,6 @@ where
                     shell.capture_event();
                 }
             }
-        }
     }
 
     fn draw(
@@ -470,14 +469,13 @@ fn find_float_meta(tree: &Tree) -> FloatMetaState {
             clear: m.clear,
         };
     }
-    if tree.children.len() == 1 {
-        if let Some(m) = read_iss_item_meta(&tree.children[0]) {
+    if tree.children.len() == 1
+        && let Some(m) = read_iss_item_meta(&tree.children[0]) {
             return FloatMetaState {
                 float: m.float,
                 clear: m.clear,
             };
         }
-    }
     FloatMetaState {
         float: None,
         clear: None,

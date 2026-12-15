@@ -1164,20 +1164,18 @@ pub fn parse_css_clip_path(raw: &str) -> Option<ClipShape> {
         ("content-box", ClipBoxRef::ContentBox),
         ("margin-box", ClipBoxRef::MarginBox),
     ] {
-        if let Some(rest) = expr.strip_prefix(kw) {
-            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        if let Some(rest) = expr.strip_prefix(kw)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace)) {
                 ref_box = bx;
                 expr = rest.trim();
                 break;
             }
-        }
-        if let Some(rest) = expr.strip_suffix(kw) {
-            if rest.is_empty() || rest.ends_with(char::is_whitespace) {
+        if let Some(rest) = expr.strip_suffix(kw)
+            && (rest.is_empty() || rest.ends_with(char::is_whitespace)) {
                 ref_box = bx;
                 expr = rest.trim();
                 break;
             }
-        }
     }
     if expr.is_empty() {
         // Bare reference box (e.g. `clip-path: content-box`) acts as 0-inset on that box.

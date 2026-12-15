@@ -22,7 +22,7 @@ exclude = [
 ]
 
 [features]
-default = ["wgpu", "tiny-skia", "x11", "wayland"]
+default = ["wgpu", "tiny-skia"]
 wgpu = ["iced/wgpu", "dep:iced_wgpu"]
 tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:tiny-skia"]
 x11 = ["iced/x11"]

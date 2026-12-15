@@ -953,11 +953,10 @@ impl PreviewApp {
         for l in layers {
             for item in &l.text {
                 for t in item.as_slice() {
-                    if let iced_graphics::text::Text::Paragraph { paragraph, .. } = t {
-                        if let Some(p) = paragraph.upgrade() {
+                    if let iced_graphics::text::Text::Paragraph { paragraph, .. } = t
+                        && let Some(p) = paragraph.upgrade() {
                             out.push(p);
                         }
-                    }
                 }
             }
         }

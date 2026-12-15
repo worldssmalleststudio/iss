@@ -255,15 +255,13 @@ where
         if let Some(lh) = style.line_height() {
             self = self.text_line_height(to_iced_line_height(lh));
         }
-        if style.font_family().is_some()
+        if (style.font_family().is_some()
             || style.font_weight().is_some()
             || style.font_style().is_some()
-            || style.font_family_custom().is_some()
-        {
-            if let Some(f) = resolve_iced_font(&style) {
+            || style.font_family_custom().is_some())
+            && let Some(f) = resolve_iced_font(&style) {
                 self = self.font(f);
             }
-        }
 
         let owned = style.clone().into_owned();
         let owned_menu = owned.clone();
@@ -456,15 +454,13 @@ where
         if let Some(lh) = style.line_height() {
             self = self.line_height(to_iced_line_height(lh));
         }
-        if style.font_family().is_some()
+        if (style.font_family().is_some()
             || style.font_weight().is_some()
             || style.font_style().is_some()
-            || style.font_family_custom().is_some()
-        {
-            if let Some(f) = resolve_iced_font(&style) {
+            || style.font_family_custom().is_some())
+            && let Some(f) = resolve_iced_font(&style) {
                 self = self.font(f);
             }
-        }
 
         let owned = style.clone().into_owned();
         let owned_menu = owned.clone();
@@ -600,15 +596,13 @@ where
         if let Some(lh) = style.line_height() {
             self = self.line_height(to_iced_line_height(lh));
         }
-        if style.font_family().is_some()
+        if (style.font_family().is_some()
             || style.font_weight().is_some()
             || style.font_style().is_some()
-            || style.font_family_custom().is_some()
-        {
-            if let Some(f) = resolve_iced_font(&style) {
+            || style.font_family_custom().is_some())
+            && let Some(f) = resolve_iced_font(&style) {
                 self = self.font(f);
             }
-        }
 
         let owned = style.clone().into_owned();
         let closure_state = state.clone();
@@ -648,14 +642,13 @@ where
         if style.is_hidden() {
             return IssHidden::new().into();
         }
-        if let Some(cur) = style.cursor() {
-            if cur != Cursor::Auto {
+        if let Some(cur) = style.cursor()
+            && cur != Cursor::Auto {
                 self = self.interaction(cursor_with_custom_to_iced_interaction(
                     cur,
                     style.cursor_custom(),
                 ));
             }
-        }
         wrap_in_styled_container_with_state(
             self.into(),
             &style,

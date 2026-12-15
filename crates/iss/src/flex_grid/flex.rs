@@ -1310,8 +1310,8 @@ where
                 };
                 for &idx in line {
                     let m = metas[idx];
-                    if let Some(va) = m.vertical_align {
-                        if let Some(ref nd) = nodes[idx] {
+                    if let Some(va) = m.vertical_align
+                        && let Some(ref nd) = nodes[idx] {
                             let h = nd.size().height;
                             let off = match va {
                                 VerticalAlign::Sub => (base_y - item_baseline[idx] + 4.0).round(),
@@ -1321,7 +1321,6 @@ where
                             };
                             effective_lc = effective_lc.max(off + h);
                         }
-                    }
                 }
             }
 
@@ -1920,8 +1919,8 @@ where
                 }
             }
         }
-        if let Some(div) = self.divider {
-            if !st.divider_rects.is_empty() {
+        if let Some(div) = self.divider
+            && !st.divider_rects.is_empty() {
                 let origin = layout.bounds().position();
                 let inh_op = crate::effects::current_inherited_fallback_opacity();
                 for &r in &st.divider_rects {
@@ -1943,7 +1942,6 @@ where
                     );
                 }
             }
-        }
     }
 
     fn mouse_interaction(

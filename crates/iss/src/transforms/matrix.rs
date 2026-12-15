@@ -534,14 +534,13 @@ pub(crate) fn transformed_screen_aabb(eff: &ComputedEffects, bounds: Rectangle) 
     let mut max_x = bounds.x + bounds.width;
     let mut max_y = bounds.y + bounds.height;
     for (cx, cy) in corners {
-        if let Some((px, py, _)) = h.project(cx, cy) {
-            if px.is_finite() && py.is_finite() {
+        if let Some((px, py, _)) = h.project(cx, cy)
+            && px.is_finite() && py.is_finite() {
                 min_x = min_x.min(px);
                 min_y = min_y.min(py);
                 max_x = max_x.max(px);
                 max_y = max_y.max(py);
             }
-        }
     }
     Rectangle {
         x: min_x,
@@ -567,14 +566,13 @@ pub(crate) fn inverse_map_cursor_and_viewport(
         return (cursor, *viewport);
     }
 
-    if let Some(z) = active_zoom {
-        if z <= 1e-4 {
+    if let Some(z) = active_zoom
+        && z <= 1e-4 {
             return (
                 iced::mouse::Cursor::Unavailable,
                 Rectangle::with_size(iced::Size::ZERO),
             );
         }
-    }
 
     let eff_bounds = match active_zoom {
         Some(z) => Rectangle {
@@ -605,8 +603,8 @@ pub(crate) fn inverse_map_cursor_and_viewport(
             );
         }
 
-        if active_zoom.is_none() {
-            if let Some((dx, dy)) = h.pure_translation() {
+        if active_zoom.is_none()
+            && let Some((dx, dy)) = h.pure_translation() {
                 if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
                     return (cursor, *viewport);
                 }
@@ -626,7 +624,6 @@ pub(crate) fn inverse_map_cursor_and_viewport(
                 };
                 return (shifted_cursor, shifted_vp);
             }
-        }
 
         let Some(h_inv) = h.inverse() else {
             return (

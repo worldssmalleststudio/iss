@@ -665,11 +665,10 @@ impl ResolvedLength {
         {
             return parse_simple_calc_linear(inner.trim(), root_font_px);
         }
-        if let Ok(v) = s.parse::<f32>() {
-            if v == 0.0 {
+        if let Ok(v) = s.parse::<f32>()
+            && v == 0.0 {
                 return Some(Self::Px(0.0));
             }
-        }
         None
     }
 }

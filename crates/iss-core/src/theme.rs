@@ -585,11 +585,10 @@ impl IssTheme {
     pub fn var(mut self, raw_name: &str, value: impl Into<ThemeValue>) -> Self {
         let key = normalize_var_name("--", raw_name);
         let val = value.into();
-        if key == "--spacing" {
-            if let Some(px) = val.as_px() {
+        if key == "--spacing"
+            && let Some(px) = val.as_px() {
                 self.spacing_unit_px = px;
             }
-        }
         self.insert_entry(key, val);
         self
     }
@@ -620,11 +619,10 @@ impl IssTheme {
                 continue;
             }
             let val = parse_css_var_value(val_str, key);
-            if key == "--spacing" {
-                if let Some(px) = val.as_px() {
+            if key == "--spacing"
+                && let Some(px) = val.as_px() {
                     self.spacing_unit_px = px;
                 }
-            }
             self.insert_entry(key.to_owned(), val);
         }
         self
@@ -696,15 +694,14 @@ impl IssTheme {
         let mut cur = var_name;
         for _ in 0..8 {
             let val = self.get(cur)?;
-            if let ThemeValue::Raw(raw) = val {
-                if let Some((next_var, _)) = split_balanced_var_expr(raw.trim()) {
+            if let ThemeValue::Raw(raw) = val
+                && let Some((next_var, _)) = split_balanced_var_expr(raw.trim()) {
                     if next_var == cur {
                         return None;
                     }
                     cur = next_var;
                     continue;
                 }
-            }
             return Some(val);
         }
         None
@@ -1114,27 +1111,24 @@ pub(crate) fn parse_css_var_value(raw: &str, var_key: &str) -> ThemeValue {
         }
         return ThemeValue::Raw(trimmed.to_owned());
     }
-    if var_key.starts_with("--color-") {
-        if let Some(c) = parse_theme_color_str(trimmed) {
+    if var_key.starts_with("--color-")
+        && let Some(c) = parse_theme_color_str(trimmed) {
             return ThemeValue::Color(c);
         }
-    }
     if let Some(pts) = parse_theme_cubic_bezier(trimmed) {
         return ThemeValue::Ease(pts);
     }
     if let Some(c) = parse_theme_color_str(trimmed) {
         return ThemeValue::Color(c);
     }
-    if !(trimmed.ends_with("em") && !trimmed.ends_with("rem")) {
-        if let Some(px) = parse_theme_length_px_strict(trimmed) {
+    if !(trimmed.ends_with("em") && !trimmed.ends_with("rem"))
+        && let Some(px) = parse_theme_length_px_strict(trimmed) {
             return ThemeValue::LengthPx(px);
         }
-    }
-    if let Ok(n) = trimmed.parse::<f32>() {
-        if n.is_finite() {
+    if let Ok(n) = trimmed.parse::<f32>()
+        && n.is_finite() {
             return ThemeValue::Number(n);
         }
-    }
     ThemeValue::Raw(trimmed.to_owned())
 }
 

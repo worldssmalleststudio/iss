@@ -636,8 +636,7 @@ fn fold_prop_tokens(
                         if let crate::values::PaintImageSpec::Image(
                             crate::values::ImageSource::LocalFile { path, .. },
                         ) = &layer.source
-                        {
-                            if let Some(var_name) = path
+                            && let Some(var_name) = path
                                 .strip_prefix("var(")
                                 .and_then(|s| s.strip_suffix(')'))
                             {
@@ -645,8 +644,7 @@ fn fold_prop_tokens(
                                 for theme in themes.iter().rev() {
                                     if let Some(crate::theme::ThemeValue::Raw(raw)) =
                                         theme.get(var_name)
-                                    {
-                                        if let Some(crate::values::BgImageDecl {
+                                        && let Some(crate::values::BgImageDecl {
                                             source: crate::values::BgImageSource::Explicit(rep),
                                             ..
                                         }) = crate::parser::spec_ast::parse_bg_image_decl_str(raw)
@@ -655,13 +653,11 @@ fn fold_prop_tokens(
                                             found = true;
                                             break;
                                         }
-                                    }
                                 }
                                 if found {
                                     continue;
                                 }
                             }
-                        }
                         expanded.push(layer.clone());
                     }
                     crate::values::BgImageSource::Explicit(Arc::from(expanded))
@@ -794,19 +790,16 @@ fn fold_prop_tokens(
                 for theme in themes.iter().rev() {
                     if let Some(crate::theme::ThemeValue::Raw(raw)) = theme.get(name) {
                         let t = raw.trim();
-                        if let Some(em_s) = t.strip_suffix("em") {
-                            if !em_s.ends_with('r') {
-                                if let Ok(v) = em_s.trim().parse::<f32>() {
-                                    if v.is_finite() {
+                        if let Some(em_s) = t.strip_suffix("em")
+                            && !em_s.ends_with('r')
+                                && let Ok(v) = em_s.trim().parse::<f32>()
+                                    && v.is_finite() {
                                         return PropValue::LetterSpacing(
                                             crate::values::LetterSpacingExpr::Length(
                                                 LengthExpr::Em(v),
                                             ),
                                         );
                                     }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1165,14 +1158,13 @@ fn partial_eval_predicate(
     // 3. Dark mode axis
     rem.media_flags &= !MediaFlags::RESOLVED_VP;
     let dark_opt = ctx.is_dark.or_else(|| ctx.selector_ctx.and_then(|s| s.is_dark));
-    if let Some(is_dark) = dark_opt {
-        if (rem.media_flags & MediaFlags::DARK) != 0 {
+    if let Some(is_dark) = dark_opt
+        && (rem.media_flags & MediaFlags::DARK) != 0 {
             if !is_dark {
                 return PartialEval::False;
             }
             rem.media_flags &= !MediaFlags::DARK;
         }
-    }
 
     // 4. Media preference axes
     let rm_opt = ctx.reduced_motion.or_else(|| ctx.selector_ctx.map(|s| s.reduced_motion));
@@ -1206,14 +1198,13 @@ fn partial_eval_predicate(
         }
     }
     let fc_opt = ctx.forced_colors.or_else(|| ctx.selector_ctx.map(|s| s.forced_colors));
-    if let Some(fc) = fc_opt {
-        if (rem.media_flags & MediaFlags::FORCED_COLORS) != 0 {
+    if let Some(fc) = fc_opt
+        && (rem.media_flags & MediaFlags::FORCED_COLORS) != 0 {
             if !fc {
                 return PartialEval::False;
             }
             rem.media_flags &= !MediaFlags::FORCED_COLORS;
         }
-    }
 
     // 5. Interactive state_mask axis (evaluated when selector_ctx is present or active_states != BASE)
     if let Some(sc) = ctx.selector_ctx {
@@ -5162,8 +5153,8 @@ impl StyleSpec {
         fn extract<S: Storage>(data: &StyleSpecData<S>) -> Option<crate::style::DecorationColor> {
             let mut out = None;
             for r in data.rules.as_ref() {
-                if r.prop == PropId::TextDecorationColor && r.predicate.is_base() {
-                    if let PropValue::TextDecorationColor(c) = &r.value {
+                if r.prop == PropId::TextDecorationColor && r.predicate.is_base()
+                    && let PropValue::TextDecorationColor(c) = &r.value {
                         out = match c {
                             ColorExpr::Solid(col) => Some(crate::style::DecorationColor::Color(*col)),
                             ColorExpr::CurrentColor { .. } => {
@@ -5176,7 +5167,6 @@ impl StyleSpec {
                             }
                         };
                     }
-                }
             }
             out
         }
@@ -5261,8 +5251,7 @@ impl StyleSpec {
                 | PropValue::BorderTopRightRadius(c)
                 | PropValue::BorderBottomRightRadius(c)
                 | PropValue::BorderBottomLeftRadius(c) = &r.value
-                {
-                    if matches!(
+                    && (matches!(
                         c.x,
                         LengthExpr::Percent(_) | LengthExpr::Linear { .. } | LengthExpr::Calc(_)
                     ) || c.y.as_ref().is_some_and(|y| {
@@ -5272,10 +5261,9 @@ impl StyleSpec {
                                 | LengthExpr::Linear { .. }
                                 | LengthExpr::Calc(_)
                         )
-                    }) {
+                    })) {
                         return true;
                     }
-                }
             }
             false
         }
@@ -5557,8 +5545,8 @@ impl StyleSpec {
         ) -> Option<crate::style::LetterSpacing> {
             let mut out = None;
             for r in data.rules.as_ref() {
-                if r.prop == PropId::LetterSpacing && r.predicate.is_base() {
-                    if let PropValue::LetterSpacing(ls) = &r.value {
+                if r.prop == PropId::LetterSpacing && r.predicate.is_base()
+                    && let PropValue::LetterSpacing(ls) = &r.value {
                         out = match ls {
                             crate::values::LetterSpacingExpr::Normal => None,
                             crate::values::LetterSpacingExpr::Length(LengthExpr::Em(e)) => {
@@ -5577,7 +5565,6 @@ impl StyleSpec {
                             ),
                         };
                     }
-                }
             }
             out
         }
@@ -5937,8 +5924,8 @@ impl StyleSpec {
         fn extract<S: Storage>(data: &StyleSpecData<S>) -> Option<&str> {
             let mut out = None;
             for r in data.rules.as_ref() {
-                if r.prop == PropId::Cursor && r.predicate.is_base() {
-                    if let PropValue::Cursor(CursorSpec::Url { src, .. }) = &r.value {
+                if r.prop == PropId::Cursor && r.predicate.is_base()
+                    && let PropValue::Cursor(CursorSpec::Url { src, .. }) = &r.value {
                         out = match src {
                             crate::values::ImageSource::LocalFile { path, .. } => {
                                 Some(path.as_ref())
@@ -5947,7 +5934,6 @@ impl StyleSpec {
                             crate::values::ImageSource::InlineBytes { .. } => None,
                         };
                     }
-                }
             }
             out
         }
@@ -6067,15 +6053,14 @@ impl StyleSpec {
         fn extract<S: Storage>(data: &StyleSpecData<S>) -> Option<&str> {
             let mut out = None;
             for r in data.rules.as_ref() {
-                if r.prop == PropId::ListStyleImage && r.predicate.is_base() {
-                    if let PropValue::ListStyleImage(Some(src)) = &r.value {
+                if r.prop == PropId::ListStyleImage && r.predicate.is_base()
+                    && let PropValue::ListStyleImage(Some(src)) = &r.value {
                         out = match src {
                             crate::values::ImageSource::LocalFile { path, .. } => Some(path.as_ref()),
                             crate::values::ImageSource::InlineSvg { data } => Some(data.as_ref()),
                             crate::values::ImageSource::InlineBytes { .. } => None,
                         };
                     }
-                }
             }
             out
         }

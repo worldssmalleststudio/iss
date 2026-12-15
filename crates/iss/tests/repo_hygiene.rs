@@ -26,11 +26,10 @@ fn collect_source_files(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             collect_source_files(&path, out);
-        } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            if matches!(ext, "rs" | "toml" | "wgsl") {
+        } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
+            && matches!(ext, "rs" | "toml" | "wgsl") {
                 out.push(path);
             }
-        }
     }
 }
 

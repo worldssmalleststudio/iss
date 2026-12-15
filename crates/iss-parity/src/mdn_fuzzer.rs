@@ -144,14 +144,13 @@ impl FuzzNode {
                     }
                 }
             }
-            if !found_token_err {
-                if let Err(err) = iss_core::parse_classes(classes) {
+            if !found_token_err
+                && let Err(err) = iss_core::parse_classes(classes) {
                     let msg = err.to_string();
                     if !out.iter().any(|(t, _)| t == classes) {
                         out.push((classes.to_owned(), msg));
                     }
                 }
-            }
         };
         match self {
             Self::Box { classes, child } => {

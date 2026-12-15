@@ -1421,20 +1421,19 @@ where
         } else {
             self.ltr_pad
         };
-        if next_pad != self.applied_pad {
-            if let Some(ti) = self.inner.take() {
+        if next_pad != self.applied_pad
+            && let Some(ti) = self.inner.take() {
                 self.inner = Some(ti.padding(next_pad));
                 self.applied_pad = next_pad;
             }
-        }
         let first_node = Widget::layout(
             self.inner.as_mut().expect("inner TextInput"),
             tree,
             renderer,
             limits,
         );
-        if self.field_sizing_content {
-            if let Some((ref eff, _)) = resolved_eff {
+        if self.field_sizing_content
+            && let Some((ref eff, _)) = resolved_eff {
                 use iced::advanced::widget::operation::TextInput as _;
                 let content_str = tree
                     .state
@@ -1476,7 +1475,6 @@ where
                     );
                 }
             }
-        }
         first_node
     }
 
@@ -2023,11 +2021,10 @@ where
             || style.has_conditional_decls()
             || align_x.is_some()
             || align_y.is_some();
-        if !needs_outer {
-            if let Some(op) = style.opacity() {
+        if !needs_outer
+            && let Some(op) = style.opacity() {
                 self = self.opacity(op.clamp(0.0, 1.0));
             }
-        }
         if style.has_unresolved_dark()
             || style.has_selector_features()
             || style.has_theme_tokens()

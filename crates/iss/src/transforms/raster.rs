@@ -545,14 +545,13 @@ where
             let mut max_x = f32::NEG_INFINITY;
             let mut max_y = f32::NEG_INFINITY;
             for (px_c, py_c) in corners {
-                if let Some((px, py, pw)) = h.project(px_c, py_c) {
-                    if pw > 1e-3 {
+                if let Some((px, py, pw)) = h.project(px_c, py_c)
+                    && pw > 1e-3 {
                         min_x = min_x.min(px);
                         min_y = min_y.min(py);
                         max_x = max_x.max(px);
                         max_y = max_y.max(py);
                     }
-                }
             }
             if !min_x.is_finite()
                 || !max_x.is_finite()
@@ -740,14 +739,13 @@ where
     let mut max_x = f32::NEG_INFINITY;
     let mut max_y = f32::NEG_INFINITY;
     for (px_c, py_c) in corners {
-        if let Some((px, py, pw)) = h.project(px_c, py_c) {
-            if pw > 1e-3 {
+        if let Some((px, py, pw)) = h.project(px_c, py_c)
+            && pw > 1e-3 {
                 min_x = min_x.min(px);
                 min_y = min_y.min(py);
                 max_x = max_x.max(px);
                 max_y = max_y.max(py);
             }
-        }
     }
     if !min_x.is_finite()
         || !max_x.is_finite()
@@ -946,8 +944,8 @@ where
 
     // Pure 2D translation fast path (backend-agnostic: works on both `wgpu` and `tiny-skia`
     // with zero offscreen capture overhead, when opacity is not folded into the transform shader).
-    if (opacity - 1.0).abs() <= 1e-4 {
-        if let Some((dx, dy)) = h.pure_translation() {
+    if (opacity - 1.0).abs() <= 1e-4
+        && let Some((dx, dy)) = h.pure_translation() {
             if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
                 return false;
             }
@@ -963,7 +961,6 @@ where
             });
             return true;
         }
-    }
 
     #[cfg(feature = "wgpu")]
     if crate::gpu::is_wgpu_renderer(renderer) {
@@ -993,14 +990,13 @@ where
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         for (cx, cy) in corners {
-            if let Some((px, py, pw)) = h.project(cx, cy) {
-                if pw > 1e-3 {
+            if let Some((px, py, pw)) = h.project(cx, cy)
+                && pw > 1e-3 {
                     min_x = min_x.min(px);
                     min_y = min_y.min(py);
                     max_x = max_x.max(px);
                     max_y = max_y.max(py);
                 }
-            }
         }
         if !min_x.is_finite()
             || !max_x.is_finite()
@@ -1145,14 +1141,13 @@ where
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         for (cx, cy) in corners {
-            if let Some((px, py, pw)) = h.project(cx, cy) {
-                if pw > 1e-3 {
+            if let Some((px, py, pw)) = h.project(cx, cy)
+                && pw > 1e-3 {
                     min_x = min_x.min(px);
                     min_y = min_y.min(py);
                     max_x = max_x.max(px);
                     max_y = max_y.max(py);
                 }
-            }
         }
         if !min_x.is_finite()
             || !max_x.is_finite()

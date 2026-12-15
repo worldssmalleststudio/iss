@@ -307,12 +307,10 @@ fn tokenize_feature_chunks(line: &str, features: &ParsedFontFeatures) -> Vec<Sty
                 y_offset_em,
                 slashed_zero: false,
             }) = chunks.last_mut()
-            {
-                if (*size_scale - sc_scale).abs() < 1e-4 && (*y_offset_em - sc_y).abs() < 1e-4 {
+                && (*size_scale - sc_scale).abs() < 1e-4 && (*y_offset_em - sc_y).abs() < 1e-4 {
                     text.push_str(&up);
                     return;
                 }
-            }
             chunks.push(StyledChunk::Text {
                 text: up,
                 size_scale: sc_scale,
@@ -327,12 +325,10 @@ fn tokenize_feature_chunks(line: &str, features: &ParsedFontFeatures) -> Vec<Sty
             y_offset_em,
             slashed_zero: false,
         }) = chunks.last_mut()
-        {
-            if (*size_scale - base_scale).abs() < 1e-4 && (*y_offset_em - base_y).abs() < 1e-4 {
+            && (*size_scale - base_scale).abs() < 1e-4 && (*y_offset_em - base_y).abs() < 1e-4 {
                 text.push(ch);
                 return;
             }
-        }
         chunks.push(StyledChunk::Text {
             text: ch.to_string(),
             size_scale: base_scale,

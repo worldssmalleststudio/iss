@@ -831,16 +831,14 @@ pub(crate) fn decorations_outer_bleed_pad(
             shadow.blur_radius * 1.5 + shadow.offset.x.abs().max(shadow.offset.y.abs()) + 4.0;
         pad = pad.max(ext);
     }
-    if let Some(ring) = computed.surface.ring {
-        if ring.width_px > 0.0 && !ring.inset {
+    if let Some(ring) = computed.surface.ring
+        && ring.width_px > 0.0 && !ring.inset {
             pad = pad.max(ring.width_px + 4.0);
         }
-    }
-    if let Some(out) = computed.surface.outline {
-        if out.width_px > 0.0 && out.style != iss_core::OutlineStyle::None {
+    if let Some(out) = computed.surface.outline
+        && out.width_px > 0.0 && out.style != iss_core::OutlineStyle::None {
             pad = pad.max(out.width_px + out.offset_px.max(0.0) + 4.0);
         }
-    }
     if let Some(reset) = computed.text.reset.as_deref() {
         for ts in reset.text_shadows.as_slice() {
             if ts.color.a > 0 {
@@ -1069,8 +1067,8 @@ where
         } else {
             None
         };
-        if let Some(key) = pre_cache_key {
-            if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+        if let Some(key) = pre_cache_key
+            && let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
                 ctx.backend.skia.filters_scratch.borrow_mut().lookup_cached_image(key)
             }) {
                 crate::effects::OffscreenBuffer::blit_handle(
@@ -1084,7 +1082,6 @@ where
                 );
                 return true;
             }
-        }
 
         let handle_opt = buf.rasterize_bgra(|src| {
             crate::frame_context::FrameContext::with(|ctx| {

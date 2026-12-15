@@ -32,8 +32,8 @@ pub(super) fn try_apply_selector_marker(
         markers.is_peer = true;
         return true;
     }
-    if let Some(name) = token.strip_prefix("group/") {
-        if is_valid_ident(name) {
+    if let Some(name) = token.strip_prefix("group/")
+        && is_valid_ident(name) {
             markers.is_group = true;
             let mut g: Vec<Arc<str>> = markers.group_names.iter().cloned().collect();
             if !g.iter().any(|x| x.as_ref() == name) {
@@ -43,9 +43,8 @@ pub(super) fn try_apply_selector_marker(
             }
             return true;
         }
-    }
-    if let Some(name) = token.strip_prefix("peer/") {
-        if is_valid_ident(name) {
+    if let Some(name) = token.strip_prefix("peer/")
+        && is_valid_ident(name) {
             markers.is_peer = true;
             let mut p: Vec<Arc<str>> = markers.peer_names.iter().cloned().collect();
             if !p.iter().any(|x| x.as_ref() == name) {
@@ -55,7 +54,6 @@ pub(super) fn try_apply_selector_marker(
             }
             return true;
         }
-    }
     false
 }
 
@@ -260,16 +258,14 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<ParsedExtend
         _ => {}
     }
 
-    if let Some(rest) = prefix.strip_prefix("min-") {
-        if let Some(px) = parse_query_length_px(rest) {
+    if let Some(rest) = prefix.strip_prefix("min-")
+        && let Some(px) = parse_query_length_px(rest) {
             return Some(ParsedExtendedVariant::VpMin(px));
         }
-    }
-    if let Some(rest) = prefix.strip_prefix("max-") {
-        if let Some(px) = parse_query_length_px(rest) {
+    if let Some(rest) = prefix.strip_prefix("max-")
+        && let Some(px) = parse_query_length_px(rest) {
             return Some(ParsedExtendedVariant::VpMax(px));
         }
-    }
 
     if let Some(rest) = prefix.strip_prefix('@') {
         let (cond, name) = split_named_suffix(rest)?;

@@ -158,12 +158,11 @@ where
             if let Some(msz) = msr.font_size() {
                 marker_font_size = msz;
             }
-            if msr.content_value() == Some(ContentValue::Text) {
-                if let Some(cs) = msr.content_str() {
+            if msr.content_value() == Some(ContentValue::Text)
+                && let Some(cs) = msr.content_str() {
                     list_type = ListStyleType::Custom;
                     custom_marker = cs.to_owned();
                 }
-            }
         }
     }
     let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
@@ -1482,11 +1481,10 @@ pub(crate) fn resolve_input_font(
             }
             iss_core::evaluate_pseudo(style, &eval_ctx)
         });
-        if let Some(ps) = resolved {
-            if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
+        if let Some(ps) = resolved
+            && let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
                 return Some(pfont);
             }
-        }
     }
     resolve_iced_font(style)
 }
@@ -1559,12 +1557,11 @@ pub(crate) fn measure_field_content_metrics<P: adv_text::Paragraph<Font = Font>>
             IssLength::Ch(c) => Some(c * zero_ch_px() + chrome),
             _ => None,
         };
-        if let Some(m) = max_px {
-            if w > m {
+        if let Some(m) = max_px
+            && w > m {
                 w = m;
                 clamped_by_max = true;
             }
-        }
     }
     let right_borrow = if clamped_by_max { 0.0 } else { max_borrow };
     (w.ceil(), right_borrow)

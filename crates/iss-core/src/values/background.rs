@@ -1157,11 +1157,10 @@ fn parse_angle_deg(tok: &str) -> Option<f32> {
 
 fn parse_stop_length(tok: &str, is_conic: bool) -> Option<LengthExpr<OwnedStorage>> {
     let t = tok.trim();
-    if is_conic {
-        if let Some(deg) = parse_angle_deg(t) {
+    if is_conic
+        && let Some(deg) = parse_angle_deg(t) {
             return Some(LengthExpr::Percent(deg / 3.6));
         }
-    }
     if t == "0" {
         return Some(LengthExpr::Px(0.0));
     }
@@ -1315,17 +1314,15 @@ fn parse_stops_and_hints(
             return None;
         }
         // Pure transition midpoint hint between two color stops: e.g. `25%` or `40px`.
-        if parts.len() == 1 {
-            if let Some(hint_len) = parse_stop_length(parts[0], is_conic) {
-                if let Some(prev) = stops.last_mut() {
-                    if prev.hint.is_none() {
+        if parts.len() == 1
+            && let Some(hint_len) = parse_stop_length(parts[0], is_conic) {
+                if let Some(prev) = stops.last_mut()
+                    && prev.hint.is_none() {
                         prev.hint = Some(hint_len);
                         continue;
                     }
-                }
                 return None;
             }
-        }
         let color = parse_stop_color_expr(parts[0])?;
         let position = if parts.len() >= 2 {
             Some(parse_stop_length(parts[1], is_conic)?)

@@ -347,9 +347,9 @@ pub(crate) fn draw_background<Renderer>(
         return;
     }
 
-    if !blend_solid_with_layer {
-        if let Some(color) = bg_color {
-            if color.a > 0.0 {
+    if !blend_solid_with_layer
+        && let Some(color) = bg_color
+            && color.a > 0.0 {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: clip_rect,
@@ -364,8 +364,6 @@ pub(crate) fn draw_background<Renderer>(
                     Background::Color(color),
                 );
             }
-        }
-    }
 
     if layers.is_empty() {
         return;

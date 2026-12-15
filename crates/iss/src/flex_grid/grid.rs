@@ -1007,16 +1007,14 @@ where
             b_pad.top + u_pad.top,
             b_pad.bottom + u_pad.bottom,
         );
-        if let Some(sg) = exp_cols.subgrid_gap {
-            if !self.has_explicit_gap_x && !has_dyn_gap_x {
+        if let Some(sg) = exp_cols.subgrid_gap
+            && !self.has_explicit_gap_x && !has_dyn_gap_x {
                 eff_gap_x = sg;
             }
-        }
-        if let Some(sg) = exp_rows.subgrid_gap {
-            if !self.has_explicit_gap_y && !has_dyn_gap_y {
+        if let Some(sg) = exp_rows.subgrid_gap
+            && !self.has_explicit_gap_y && !has_dyn_gap_y {
                 eff_gap_y = sg;
             }
-        }
         let explicit_cols = exp_cols
             .subgrid_sizes
             .as_ref()

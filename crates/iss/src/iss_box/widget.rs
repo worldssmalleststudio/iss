@@ -98,20 +98,16 @@ fn cursor_over_surface_or_pseudos(
     if rect_cursor_hit(cursor, surface_bounds, viewport) {
         return true;
     }
-    if !before_pe_none {
-        if let Some(b) = abs_before_bounds {
-            if rect_cursor_hit(cursor, b, viewport) {
+    if !before_pe_none
+        && let Some(b) = abs_before_bounds
+            && rect_cursor_hit(cursor, b, viewport) {
                 return true;
             }
-        }
-    }
-    if !after_pe_none {
-        if let Some(a) = abs_after_bounds {
-            if rect_cursor_hit(cursor, a, viewport) {
+    if !after_pe_none
+        && let Some(a) = abs_after_bounds
+            && rect_cursor_hit(cursor, a, viewport) {
                 return true;
             }
-        }
-    }
     false
 }
 
@@ -128,20 +124,16 @@ fn point_over_surface_or_pseudos(
     if rect_point_hit(point, surface_bounds, viewport) {
         return true;
     }
-    if !before_pe_none {
-        if let Some(b) = abs_before_bounds {
-            if rect_point_hit(point, b, viewport) {
+    if !before_pe_none
+        && let Some(b) = abs_before_bounds
+            && rect_point_hit(point, b, viewport) {
                 return true;
             }
-        }
-    }
-    if !after_pe_none {
-        if let Some(a) = abs_after_bounds {
-            if rect_point_hit(point, a, viewport) {
+    if !after_pe_none
+        && let Some(a) = abs_after_bounds
+            && rect_point_hit(point, a, viewport) {
                 return true;
             }
-        }
-    }
     false
 }
 
@@ -1188,9 +1180,9 @@ where
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                     if !is_suppressed_or_hidden =>
                 {
-                    if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode) {
-                        if let Some(pos) = eff_cursor.position() {
-                            if grip.contains(pos) {
+                    if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode)
+                        && let Some(pos) = eff_cursor.position()
+                            && grip.contains(pos) {
                                 let st = tree.state.downcast_mut::<IssBoxTreeState>();
                                 let cur_size = st
                                     .resize_state
@@ -1207,8 +1199,6 @@ where
                                 shell.request_redraw();
                                 return;
                             }
-                        }
-                    }
                 }
                 Event::Mouse(mouse::Event::CursorMoved { .. }) if is_dragging => {
                     if let Some(pos) = eff_cursor.position() {
@@ -1683,8 +1673,8 @@ where
         if shell.is_event_captured() {
             return;
         }
-        if let Some(delta) = wheel_delta {
-            if eff_cursor.is_over(surface_bounds) {
+        if let Some(delta) = wheel_delta
+            && eff_cursor.is_over(surface_bounds) {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => {
                         (x, y)
@@ -1696,7 +1686,6 @@ where
                     shell.capture_event();
                 }
             }
-        }
     }
 
     fn draw(
@@ -2020,8 +2009,7 @@ where
             }
             if let (Some(child_tree), Some(content_layout)) =
                 (tree.children.first(), surface_layout.children().next())
-            {
-                if super::read_subtree_flags(child_tree).has_escaping_abs() {
+                && super::read_subtree_flags(child_tree).has_escaping_abs() {
                     let child_style = renderer::Style {
                         text_color: cfg.text_color.unwrap_or(style.text_color),
                     };
@@ -2035,7 +2023,6 @@ where
                         viewport,
                     );
                 }
-            }
             return;
         }
         if cfg.meta.is_absolute
@@ -2386,13 +2373,11 @@ where
             if is_dragging {
                 return IssBoxConfig::resize_interaction(resize_mode);
             }
-            if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode) {
-                if let Some(pos) = eff_cursor.position() {
-                    if grip.contains(pos) {
+            if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode)
+                && let Some(pos) = eff_cursor.position()
+                    && grip.contains(pos) {
                         return IssBoxConfig::resize_interaction(resize_mode);
                     }
-                }
-            }
         }
 
         if suppressed && !subtree_has_pointer_events_auto(&tree.children[0]) {
@@ -2521,8 +2506,7 @@ where
                 before_pe_none,
                 after_pe_none,
             )
-        {
-            if let Some(cur) = cfg.cursor {
+            && let Some(cur) = cfg.cursor {
                 if cur != iss_core::Cursor::Auto {
                     crate::surface::report_cursor_explicit();
                     return cursor_with_custom_to_iced_interaction(cur, cfg.cursor_custom());
@@ -2532,7 +2516,6 @@ where
                     return child_interaction;
                 }
             }
-        }
         if child_interaction != mouse::Interaction::None {
             return child_interaction;
         }

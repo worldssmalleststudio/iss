@@ -1781,11 +1781,10 @@ fn fallback_cpu_text_shadow_cache() -> &'static Mutex<SubtreeCaptureCache> {
 /// safely by `device_epoch` and cleared automatically on `invalidate()`), or falls back to the
 /// Frame 0 CPU cache when no live GPU context is active yet.
 pub fn get_cached_text_shadow(key: u64) -> Option<CapturedSubtree> {
-    if let Some(ctx) = current_active_gpu_context() {
-        if let Some(hit) = ctx.get_text_shadow_cache(key) {
+    if let Some(ctx) = current_active_gpu_context()
+        && let Some(hit) = ctx.get_text_shadow_cache(key) {
             return Some(hit);
         }
-    }
     fallback_cpu_text_shadow_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2081,11 +2080,10 @@ impl SubRendererGuard {
             .renderer
             .as_mut()
             .expect("SubRendererGuard renderer present");
-        if let Some(ref ctx) = self.ctx {
-            if let Some(tex) = ctx.present_offscreen(r, phys_w, phys_h, scale) {
+        if let Some(ref ctx) = self.ctx
+            && let Some(tex) = ctx.present_offscreen(r, phys_w, phys_h, scale) {
                 return GpuPixelSource::GpuTexture(tex);
             }
-        }
         let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
         GpuPixelSource::cpu_rgba(Arc::from(fallback_screenshot(r, &vp, fallback_kind)))
     }
@@ -3021,8 +3019,8 @@ where
             })
             .ok()
             .flatten();
-            if let Some(frame) = popped {
-                if self.use_single_pass {
+            if let Some(frame) = popped
+                && self.use_single_pass {
                     // If `flush_active_gpu_backdrop` did NOT promote yet (e.g. panic or no glass),
                     // `frame.stashed_renderer` holds the main renderer and must be swapped back.
                     if !frame.promoted_to_main {
@@ -3037,7 +3035,6 @@ where
                     }
                     return;
                 }
-            }
             if let (Some(wgpu_r), Some(mut orig)) =
                 (downcast_wgpu_mut(self.renderer), self.saved.take())
             {
@@ -3054,8 +3051,8 @@ where
             })
             .ok()
             .flatten();
-            if self.use_single_pass {
-                if let Some(mut frame) = popped {
+            if self.use_single_pass
+                && let Some(mut frame) = popped {
                     if frame.promoted_to_main {
                         let unused_group = frame
                             .stashed_renderer
@@ -3073,7 +3070,6 @@ where
                     self.sub_guard.put_renderer(orig);
                     return false;
                 }
-            }
             let mut orig = self.saved.take().expect("saved main wgpu renderer");
             let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
             std::mem::swap(wgpu_r, &mut orig);

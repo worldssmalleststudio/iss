@@ -608,8 +608,8 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
     }
 
     // #174 scroll-padding
-    if !neg {
-        if let Some(after) = token.strip_prefix("scroll-p") {
+    if !neg
+        && let Some(after) = token.strip_prefix("scroll-p") {
             let (mask, rest) = if let Some(r) = after.strip_prefix('-') {
                 (0b1111u8, r)
             } else if let Some(r) = after.strip_prefix("x-") {
@@ -639,7 +639,6 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             push_scroll_padding(sink, mask, px);
             return Ok(true);
         }
-    }
 
     Ok(false)
 }

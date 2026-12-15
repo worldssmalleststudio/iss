@@ -222,26 +222,21 @@ fn is_viewport_length_literal(expr: &str) -> bool {
         "dvw", "dvh", "svw", "svh", "lvw", "lvh", "vmin", "vmax", "vw", "vh", "cqmin", "cqmax",
         "cqw", "cqh", "cqi", "cqb",
     ] {
-        if let Some(num) = s.strip_suffix(suffix) {
-            if let Ok(v) = num.trim().parse::<f32>() {
+        if let Some(num) = s.strip_suffix(suffix)
+            && let Ok(v) = num.trim().parse::<f32>() {
                 return v.is_finite();
             }
-        }
     }
-    if !s.ends_with("rlh") {
-        if let Some(num) = s.strip_suffix("lh") {
-            if let Ok(v) = num.trim().parse::<f32>() {
+    if !s.ends_with("rlh")
+        && let Some(num) = s.strip_suffix("lh")
+            && let Ok(v) = num.trim().parse::<f32>() {
                 return v.is_finite();
             }
-        }
-    }
-    if !s.ends_with("rem") {
-        if let Some(num) = s.strip_suffix("em") {
-            if let Ok(v) = num.trim().parse::<f32>() {
+    if !s.ends_with("rem")
+        && let Some(num) = s.strip_suffix("em")
+            && let Ok(v) = num.trim().parse::<f32>() {
                 return v.is_finite();
             }
-        }
-    }
     false
 }
 
@@ -344,13 +339,12 @@ fn extract_var_chain<'a>(first_name: &'a str, fallback: &'a str) -> (Vec<&'a str
     let mut names = vec![first_name];
     let mut cur = fallback.trim();
     for _ in 0..8 {
-        if let Some((next_var, next_fb)) = split_balanced_var_expr(cur) {
-            if is_valid_css_var_name(next_var) {
+        if let Some((next_var, next_fb)) = split_balanced_var_expr(cur)
+            && is_valid_css_var_name(next_var) {
                 names.push(next_var);
                 cur = next_fb.unwrap_or("").trim();
                 continue;
             }
-        }
         break;
     }
     (names, cur)
@@ -988,15 +982,14 @@ fn emit_var_target<T: StyleSink + ?Sized>(
         }
         VarTarget::LineHeight => {
             let fb = terminal_fallback(&v.fallback);
-            if let Ok(r) = fb.parse::<f32>() {
-                if r.is_finite() && r > 0.0 {
+            if let Ok(r) = fb.parse::<f32>()
+                && r.is_finite() && r > 0.0 {
                     sink.push_base_order(
                         PropValue::LineHeight(LineHeightExpr::Relative(r)),
                         PropertyOrder::LINE_HEIGHT,
                     );
                     return true;
                 }
-            }
             let Some(len) = parsed_var_to_length_expr(v, false) else {
                 return false;
             };
@@ -1145,8 +1138,7 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
                 .strip_prefix("grid-rows-")
                 .map(|r| (VarTarget::GridRowsTemplate, r))
         })
-    {
-        if looks_like_var_rhs(rest) {
+        && looks_like_var_rhs(rest) {
             if let Some(v) = parse_var_ref(rest, false) {
                 emit_var_target(sink, target, 0, false, &v);
                 return Ok(true);
@@ -1165,11 +1157,10 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             }
             return Err(ParseError::unknown(raw_token));
         }
-    }
 
     // `bg-(image:--*)` / `bg-(--*)`
-    if let Some(rest) = token.strip_prefix("bg-") {
-        if looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("bg-")
+        && looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if v.hint == VarTypeHint::Image {
                 VarTarget::BgImage
@@ -1179,11 +1170,10 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
-    }
 
     // `inset-shadow-(--*)` or `inset-shadow-[...var(--*)...]`
-    if let Some(rest) = token.strip_prefix("inset-shadow-") {
-        if looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("inset-shadow-")
+        && looks_like_var_rhs(rest) {
             if let Some(v) = parse_var_ref(rest, true) {
                 let target = if is_inset_box_shadow_var(&v) {
                     VarTarget::InsetBoxShadow
@@ -1202,7 +1192,6 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             }
             return Err(ParseError::unknown(raw_token));
         }
-    }
 
     // Filters, origin, animation variable bindings
     if let Some((target, rest)) = token
@@ -1229,19 +1218,17 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
                 .strip_prefix("animate-")
                 .map(|r| (VarTarget::Animation, r))
         })
-    {
-        if looks_like_var_rhs(rest) {
+        && looks_like_var_rhs(rest) {
             let allow_calc = matches!(target, VarTarget::BackdropBlur | VarTarget::FilterBlur);
             let v = parse_var_ref_or_calc(rest, false, allow_calc)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
             emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
-    }
 
     // Border width vs border color
-    if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token) {
-        if looks_like_var_rhs(rest) {
+    if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token)
+        && looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if is_border_width_var(&v) {
                 if is_logical {
@@ -1259,11 +1246,10 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             emit_var_target(sink, target, side_mask, false, &v);
             return Ok(true);
         }
-    }
 
     // Shadow color vs full box-shadow token
-    if let Some(rest) = token.strip_prefix("shadow-") {
-        if looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("shadow-")
+        && looks_like_var_rhs(rest) {
             if let Some(v) = parse_var_ref(rest, true) {
                 let target = if is_box_shadow_var(&v) {
                     VarTarget::BoxShadow
@@ -1282,18 +1268,16 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             }
             return Err(ParseError::unknown(raw_token));
         }
-    }
 
     // `text-shadow-` and `text-`
-    if let Some(rest) = token.strip_prefix("text-shadow-") {
-        if looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("text-shadow-")
+        && looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             emit_var_target(sink, VarTarget::TextShadowColor, 0, false, &v);
             return Ok(true);
         }
-    }
-    if let Some(rest) = token.strip_prefix("text-") {
-        if looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("text-")
+        && looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if v.hint == VarTypeHint::Length {
                 VarTarget::FontSize
@@ -1303,20 +1287,18 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
-    }
 
     // Remaining color utilities
-    if let Some((target, rest)) = match_color_prefix(token) {
-        if looks_like_var_rhs(rest) {
+    if let Some((target, rest)) = match_color_prefix(token)
+        && looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
-    }
 
     // `size-` emits both Width and Height with SIZE_SHORTHAND order
-    if let Some(rest) = token.strip_prefix("size-") {
-        if looks_like_var_rhs(rest) || looks_like_vp_math_rhs(rest, false) {
+    if let Some(rest) = token.strip_prefix("size-")
+        && (looks_like_var_rhs(rest) || looks_like_vp_math_rhs(rest, false)) {
             let v = parse_var_ref_or_calc(rest, false, true)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
             if emit_var_target(sink, VarTarget::Width, 1, false, &v)
@@ -1326,7 +1308,6 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             }
             return Err(ParseError::unknown(raw_token));
         }
-    }
 
     // Padding, gap, sizing, border-radius, typography, easing
     if let Some((target, mask, rest)) = match_length_or_font_prefix(token) {
@@ -1596,8 +1577,8 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         None => (false, token),
     };
 
-    if let Some(rest) = pos.strip_prefix("tracking-") {
-        if is_valid_theme_token_ident(rest) {
+    if let Some(rest) = pos.strip_prefix("tracking-")
+        && is_valid_theme_token_ident(rest) {
             let var = format!("--tracking-{rest}");
             if theme.has_var(&var) {
                 return Ok(push_named_var(
@@ -1611,7 +1592,6 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                 ));
             }
         }
-    }
     if neg {
         return Ok(false);
     }
@@ -1625,18 +1605,17 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
         ("leading-", "--leading-", VarTarget::LineHeight),
     ];
     for &(tok_p, var_p, target) in simple_theme_prefixes {
-        if let Some(rest) = token.strip_prefix(tok_p) {
-            if is_valid_theme_token_ident(rest) {
+        if let Some(rest) = token.strip_prefix(tok_p)
+            && is_valid_theme_token_ident(rest) {
                 let var = format!("{var_p}{rest}");
                 if theme.has_var(&var) {
                     return Ok(push_named_var(sink, theme, target, 0, false, None, &var));
                 }
             }
-        }
     }
 
-    if let Some((target, mask, rest)) = match_length_or_font_prefix(token) {
-        if matches!(
+    if let Some((target, mask, rest)) = match_length_or_font_prefix(token)
+        && matches!(
             target,
             VarTarget::BorderRadius | VarTarget::BorderRadiusLogical
         ) && is_valid_theme_token_ident(rest)
@@ -1646,11 +1625,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                 return Ok(push_named_var(sink, theme, target, mask, false, None, &var));
             }
         }
-    }
 
-    if let Some(rest) = token.strip_prefix("inset-shadow-") {
-        if let Some((name, alpha)) = split_named_alpha(rest) {
-            if is_valid_theme_token_ident(name) {
+    if let Some(rest) = token.strip_prefix("inset-shadow-")
+        && let Some((name, alpha)) = split_named_alpha(rest)
+            && is_valid_theme_token_ident(name) {
                 if alpha.is_none() {
                     let svar = format!("--inset-shadow-{name}");
                     if theme.has_var(&svar) {
@@ -1678,12 +1656,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     ));
                 }
             }
-        }
-    }
 
-    if let Some(rest) = token.strip_prefix("shadow-") {
-        if let Some((name, alpha)) = split_named_alpha(rest) {
-            if is_valid_theme_token_ident(name) {
+    if let Some(rest) = token.strip_prefix("shadow-")
+        && let Some((name, alpha)) = split_named_alpha(rest)
+            && is_valid_theme_token_ident(name) {
                 if alpha.is_none() {
                     let svar = format!("--shadow-{name}");
                     if theme.has_var(&svar) {
@@ -1711,12 +1687,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     ));
                 }
             }
-        }
-    }
 
-    if let Some(rest) = token.strip_prefix("text-shadow-") {
-        if let Some((name, alpha)) = split_named_alpha(rest) {
-            if is_valid_theme_token_ident(name) {
+    if let Some(rest) = token.strip_prefix("text-shadow-")
+        && let Some((name, alpha)) = split_named_alpha(rest)
+            && is_valid_theme_token_ident(name) {
                 let cvar = format!("--color-{name}");
                 if theme.has_var(&cvar) {
                     return Ok(push_named_var(
@@ -1730,12 +1704,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     ));
                 }
             }
-        }
-    }
 
-    if let Some(rest) = token.strip_prefix("text-") {
-        if let Some((name, alpha)) = split_named_alpha(rest) {
-            if is_valid_theme_token_ident(name) {
+    if let Some(rest) = token.strip_prefix("text-")
+        && let Some((name, alpha)) = split_named_alpha(rest)
+            && is_valid_theme_token_ident(name) {
                 let cvar = format!("--color-{name}");
                 if theme.has_var(&cvar) {
                     return Ok(push_named_var(
@@ -1776,12 +1748,10 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     }
                 }
             }
-        }
-    }
 
-    if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token) {
-        if let Some((name, alpha)) = split_named_alpha(rest) {
-            if is_valid_theme_token_ident(name) {
+    if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token)
+        && let Some((name, alpha)) = split_named_alpha(rest)
+            && is_valid_theme_token_ident(name) {
                 let cvar = format!("--color-{name}");
                 if theme.has_var(&cvar) {
                     let target = if is_uniform {
@@ -1802,19 +1772,15 @@ pub(super) fn try_apply_named_theme_token<T: StyleSink + ?Sized>(
                     ));
                 }
             }
-        }
-    }
 
-    if let Some((target, rest)) = match_color_prefix(token) {
-        if let Some((name, alpha)) = split_named_alpha(rest) {
-            if is_valid_theme_token_ident(name) {
+    if let Some((target, rest)) = match_color_prefix(token)
+        && let Some((name, alpha)) = split_named_alpha(rest)
+            && is_valid_theme_token_ident(name) {
                 let cvar = format!("--color-{name}");
                 if theme.has_var(&cvar) {
                     return Ok(push_named_var(sink, theme, target, 0, false, alpha, &cvar));
                 }
             }
-        }
-    }
 
     Ok(false)
 }

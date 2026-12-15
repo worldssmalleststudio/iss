@@ -1096,11 +1096,10 @@ impl ThemeCacheGuard {
 
     #[inline]
     pub(crate) fn is_valid(&self) -> bool {
-        if let Some(ref w) = self.first {
-            if !w.is_alive() {
+        if let Some(ref w) = self.first
+            && !w.is_alive() {
                 return false;
             }
-        }
         for w in &self.rest {
             if !w.is_alive() {
                 return false;

@@ -142,11 +142,10 @@ fn unknown_arbitrary_prop_error(raw_token: &str, prop: &str, raw_val: &str) -> P
     let max_d = if prop.len() <= 4 { 1 } else { 2 };
     let mut best: Option<(&str, usize)> = None;
     for &cand in SUPPORTED_ARBITRARY_PROPS {
-        if let Some(d) = levenshtein_bounded(prop, cand, max_d) {
-            if best.is_none_or(|(_, bd)| d < bd) {
+        if let Some(d) = levenshtein_bounded(prop, cand, max_d)
+            && best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((cand, d));
             }
-        }
     }
     if let Some((cand, _)) = best {
         return ParseError::invalid(
@@ -769,8 +768,8 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 let len = parse_css_length_expr(val).ok_or_else(|| {
                     invalid_arbitrary_val_error(raw_token, prop, val, "'none' or a positive CSS length like '220px'")
                 })?;
-                if let LengthExpr::Px(px) = len {
-                    if !px.is_finite() || px < 0.0 {
+                if let LengthExpr::Px(px) = len
+                    && (!px.is_finite() || px < 0.0) {
                         return Err(invalid_arbitrary_val_error(
                             raw_token,
                             prop,
@@ -778,7 +777,6 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                             "'none' or a non-negative CSS length like '220px'",
                         ));
                     }
-                }
                 sink.push_base(PropValue::Perspective(Some(len)));
             }
         }
@@ -1205,8 +1203,8 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                             "a non-negative CSS length like '10px' or '0.5rem'",
                         ));
                     };
-                    if let LengthExpr::Px(px) = l {
-                        if px < 0.0 || !px.is_finite() {
+                    if let LengthExpr::Px(px) = l
+                        && (px < 0.0 || !px.is_finite()) {
                             return Err(invalid_arbitrary_val_error(
                                 raw_token,
                                 prop,
@@ -1214,7 +1212,6 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                                 "a non-negative CSS length",
                             ));
                         }
-                    }
                     l
                 }
                 None => LengthExpr::Px(0.0),

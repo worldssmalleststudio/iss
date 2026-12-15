@@ -487,21 +487,18 @@ pub(crate) fn read_subtree_flags(tree: &Tree) -> SubtreeFlags {
         }
         return SubtreeFlags { bits, desc_states };
     }
-    if let Some(f) = crate::flex_grid::IssFlex::<'static, (), (), ()>::read_subtree_flags(inner) {
-        if f.is_populated() {
+    if let Some(f) = crate::flex_grid::IssFlex::<'static, (), (), ()>::read_subtree_flags(inner)
+        && f.is_populated() {
             return f;
         }
-    }
-    if let Some(f) = crate::decorators::read_stack_subtree_flags(inner) {
-        if f.is_populated() {
+    if let Some(f) = crate::decorators::read_stack_subtree_flags(inner)
+        && f.is_populated() {
             return f;
         }
-    }
-    if let Some(f) = crate::snap_scroll::read_snap_scroll_subtree_flags(inner) {
-        if f.is_populated() {
+    if let Some(f) = crate::snap_scroll::read_snap_scroll_subtree_flags(inner)
+        && f.is_populated() {
             return f;
         }
-    }
     if inner.children.is_empty() {
         return SubtreeFlags::NONE;
     }
@@ -2032,11 +2029,10 @@ pub(crate) fn is_opaque_box_surface(
         return true;
     }
     for layer in layers.iter() {
-        if let iss_core::values::PaintImage::Gradient(g) = &layer.source {
-            if !g.stops.is_empty() && g.stops.as_slice().iter().all(|s| s.color.a == 255) {
+        if let iss_core::values::PaintImage::Gradient(g) = &layer.source
+            && !g.stops.is_empty() && g.stops.as_slice().iter().all(|s| s.color.a == 255) {
                 return true;
             }
-        }
     }
     false
 }
@@ -2091,11 +2087,10 @@ pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
         if !read_subtree_flags(child).has_backdrop_filter() {
             continue;
         }
-        if let Some(st) = downcast_box_tree_state(child) {
-            if st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0 {
+        if let Some(st) = downcast_box_tree_state(child)
+            && (st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0) {
                 return true;
             }
-        }
         if subtree_needs_backdrop_filter(child) {
             return true;
         }
@@ -2480,8 +2475,8 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     None,
                     None,
                 );
-                if let Some(cached) = box_st.resolve_cache.borrow().as_ref() {
-                    if cached.env_key == base_env_key
+                if let Some(cached) = box_st.resolve_cache.borrow().as_ref()
+                    && cached.env_key == base_env_key
                         && (!want_pseudos || cached.has_pseudos_computed)
                         && cached.theme_guard.is_valid()
                     {
@@ -2491,7 +2486,6 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                             transition_target: None,
                         };
                     }
-                }
                 let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
                     self_states,
                     &[],
@@ -2706,9 +2700,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         .is_none_or(|tr| tr.last_env_key != base_env_key);
                 let need_pseudos_now = want_pseudos && (dyn_state.has_pseudo || inherited_active);
 
-                if !needs_transition_target {
-                    if let Some(cached) = box_st.resolve_cache.borrow().as_ref() {
-                        if cached.env_key == full_env_key
+                if !needs_transition_target
+                    && let Some(cached) = box_st.resolve_cache.borrow().as_ref()
+                        && cached.env_key == full_env_key
                             && (!need_pseudos_now || cached.has_pseudos_computed)
                             && cached.theme_guard.is_valid()
                         {
@@ -2718,8 +2712,6 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                                 transition_target: None,
                             };
                         }
-                    }
-                }
 
                 let (mut ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
                     self_states,
@@ -2846,8 +2838,8 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     } else {
                         None
                     };
-                    if let Some(tr) = box_st.transition.as_deref() {
-                        if let Some(ref act) = tr.active {
+                    if let Some(tr) = box_st.transition.as_deref()
+                        && let Some(ref act) = tr.active {
                             let elapsed_ms = match (act.started_at, tr.last_now) {
                                 (Some(start), Some(now)) => {
                                     now.saturating_duration_since(start).as_secs_f32() * 1000.0
@@ -2862,7 +2854,6 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                                 );
                             }
                         }
-                    }
                     target_snapshot
                 } else {
                     None

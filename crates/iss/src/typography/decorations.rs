@@ -259,12 +259,11 @@ pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
     intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f32, f32)> = Vec::with_capacity(intervals.len());
     for (a, b) in intervals {
-        if let Some(last) = merged.last_mut() {
-            if a <= last.1 + 1.0 {
+        if let Some(last) = merged.last_mut()
+            && a <= last.1 + 1.0 {
                 last.1 = last.1.max(b);
                 continue;
             }
-        }
         merged.push((a, b));
     }
     merged
@@ -578,8 +577,8 @@ fn draw_text_config<Theme, Renderer>(
                     fc.bg_clip_text_stack.borrow().last().cloned()
                 })
             };
-            if let Some(bg_ctx) = active_bg_clip_ctx {
-                if let Some((handle, dst_rect)) = crate::backgrounds::rasterize_bg_clip_text_handle(
+            if let Some(bg_ctx) = active_bg_clip_ctx
+                && let Some((handle, dst_rect)) = crate::backgrounds::rasterize_bg_clip_text_handle(
                     &raw.buffer,
                     raw_anchor,
                     bounds,
@@ -597,7 +596,6 @@ fn draw_text_config<Theme, Renderer>(
                         return;
                     }
                 }
-            }
         }
         if draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
             return;
@@ -1071,11 +1069,10 @@ fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<Tex
         };
         rules.push(Rule::base(PropValue::FontWeight(fw)));
     }
-    if let Some(st) = cfg.font_override.style {
-        if st == FontIcedStyle::Italic {
+    if let Some(st) = cfg.font_override.style
+        && st == FontIcedStyle::Italic {
             rules.push(Rule::base(PropValue::FontStyle(FontStyle::Italic)));
         }
-    }
     if let Some(c) = cfg.color {
         rules.push(Rule::base(PropValue::Color(ColorExpr::Solid(
             IssColor::rgba(

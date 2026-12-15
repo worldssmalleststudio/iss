@@ -268,50 +268,42 @@ impl<'a> ResolveCtx<'a> {
                         ops.push(FilterOp::Blur(px));
                     }
                 }
-                if let Some(v) = slots.brightness {
-                    if (v - 1.0).abs() > 1e-4 {
+                if let Some(v) = slots.brightness
+                    && (v - 1.0).abs() > 1e-4 {
                         ops.push(FilterOp::Brightness(v));
                     }
-                }
-                if let Some(v) = slots.contrast {
-                    if (v - 1.0).abs() > 1e-4 {
+                if let Some(v) = slots.contrast
+                    && (v - 1.0).abs() > 1e-4 {
                         ops.push(FilterOp::Contrast(v));
                     }
-                }
-                if let Some(v) = slots.grayscale {
-                    if v > 0.0 {
+                if let Some(v) = slots.grayscale
+                    && v > 0.0 {
                         ops.push(FilterOp::Grayscale(v));
                     }
-                }
-                if let Some(v) = slots.hue_rotate_deg {
-                    if v.abs() > 1e-4 {
+                if let Some(v) = slots.hue_rotate_deg
+                    && v.abs() > 1e-4 {
                         ops.push(FilterOp::HueRotateDeg(v));
                     }
-                }
-                if let Some(v) = slots.invert {
-                    if v > 0.0 {
+                if let Some(v) = slots.invert
+                    && v > 0.0 {
                         ops.push(FilterOp::Invert(v));
                     }
-                }
-                if let Some(v) = slots.opacity {
-                    if (v - 1.0).abs() > 1e-4 {
+                if let Some(v) = slots.opacity
+                    && (v - 1.0).abs() > 1e-4 {
                         ops.push(FilterOp::Opacity(v));
                     }
-                }
-                if let Some(v) = slots.saturate {
-                    if (v - 1.0).abs() > 1e-4 {
+                if let Some(v) = slots.saturate
+                    && (v - 1.0).abs() > 1e-4 {
                         ops.push(FilterOp::Saturate(v));
                     }
-                }
-                if let Some(v) = slots.sepia {
-                    if v > 0.0 {
+                if let Some(v) = slots.sepia
+                    && v > 0.0 {
                         ops.push(FilterOp::Sepia(v));
                     }
-                }
                 if let Some(ds) = slots.drop_shadow {
                     ops.push(FilterOp::DropShadow(ds));
-                } else if let Some(preset) = slots.drop_shadow_preset {
-                    if let Some((ox, oy, blur, default_alpha)) = preset.layer() {
+                } else if let Some(preset) = slots.drop_shadow_preset
+                    && let Some((ox, oy, blur, default_alpha)) = preset.layer() {
                         let base_col = slots
                             .drop_shadow_color
                             .as_ref()
@@ -331,7 +323,6 @@ impl<'a> ResolveCtx<'a> {
                             color,
                         }));
                     }
-                }
                 SmallCopyCow::from_vec(ops)
             }
         }
@@ -455,8 +446,8 @@ impl<'a> ResolveCtx<'a> {
             }
             BoxShadowDecl::Slots { slots, .. } => {
                 let mut out = Vec::new();
-                if let Some(preset) = slots.outer_preset {
-                    if !matches!(preset, ShadowPreset::None | ShadowPreset::Custom) {
+                if let Some(preset) = slots.outer_preset
+                    && !matches!(preset, ShadowPreset::None | ShadowPreset::Custom) {
                         let base_color = slots
                             .outer_color
                             .as_ref()
@@ -480,9 +471,8 @@ impl<'a> ResolveCtx<'a> {
                             });
                         }
                     }
-                }
-                if let Some(preset) = slots.inset_preset {
-                    if !matches!(preset, ShadowPreset::None | ShadowPreset::Custom) {
+                if let Some(preset) = slots.inset_preset
+                    && !matches!(preset, ShadowPreset::None | ShadowPreset::Custom) {
                         let base_color = slots
                             .inset_color
                             .as_ref()
@@ -506,7 +496,6 @@ impl<'a> ResolveCtx<'a> {
                             });
                         }
                     }
-                }
                 SmallCopyCow::from_vec(out)
             }
         }
@@ -1524,15 +1513,13 @@ pub fn compute_data_with_ctx<S: Storage>(
                 value: PropValue::Color(expr),
                 ..
             }) = w_color
-            {
-                if let Some(col) =
+                && let Some(col) =
                     expr.resolve_with_tokens(parent.text.color, parent.text.color, |id| {
                         tokens.get_color(id)
                     })
                 {
                     t.color = col;
                 }
-            }
             text_env_arc = Arc::new(t);
         }
     }
@@ -1605,11 +1592,10 @@ pub fn compute_data_with_ctx<S: Storage>(
                                 list.push(rule);
                             }
                         }
-                    } else if let WinningEntry::Single(prev) = winning_rules[idx] {
-                        if (rule.tier, &rule.predicate) >= (prev.tier, &prev.predicate) {
+                    } else if let WinningEntry::Single(prev) = winning_rules[idx]
+                        && (rule.tier, &rule.predicate) >= (prev.tier, &prev.predicate) {
                             winning_rules[idx] = WinningEntry::Single(rule);
                         }
-                    }
                 }
                 Err(idx) => winning_rules.insert(idx, WinningEntry::Single(rule)),
             }
@@ -1739,15 +1725,14 @@ pub fn compute_data_with_ctx<S: Storage>(
                 // === Band 2: Paint (Surface) ===
                 PropValue::BackgroundColor(v) => surface.background_color = ctx.color(v),
                 PropValue::BackgroundImage(v) => {
-                    if !*bg_clip_explicit {
-                        if let crate::values::BgImageSource::Explicit(layers) = &v.source {
+                    if !*bg_clip_explicit
+                        && let crate::values::BgImageSource::Explicit(layers) = &v.source {
                             let fallback_clip =
                                 layers.as_ref().first().map_or(BgClip::Border, |l| l.clip);
                             if fallback_clip != BgClip::Border {
                                 surface.background_clip = fallback_clip;
                             }
                         }
-                    }
                     surface.background_layers = ctx.bg_image_decl(v);
                 }
                 PropValue::BackgroundClip(v) => {

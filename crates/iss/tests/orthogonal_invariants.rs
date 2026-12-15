@@ -2385,11 +2385,10 @@ fn invariant_19_wgpu_opacity_propagation_and_live_css_transitions() {
         fn start_transformation(&mut self, _t: Transformation) {}
         fn end_transformation(&mut self) {}
         fn fill_quad(&mut self, _quad: renderer::Quad, background: impl Into<Background>) {
-            if let Background::Color(c) = background.into() {
-                if c.a > 0.0 {
+            if let Background::Color(c) = background.into()
+                && c.a > 0.0 {
                     self.quad_bg_alphas.push(c.a);
                 }
-            }
         }
         fn reset(&mut self, _new_bounds: Rectangle) {}
         fn allocate_image(
