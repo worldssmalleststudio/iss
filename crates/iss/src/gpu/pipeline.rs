@@ -5299,13 +5299,13 @@ impl primitive::Primitive for IssGpuPrimitive {
                 let sf = viewport.scale_factor();
                 let phys_w = (bounds.width * sf).round().max(1.0) as u32;
                 let phys_h = (bounds.height * sf).round().max(1.0) as u32;
-                let mask_info = mask_r8.as_ref().and_then(|m| {
-                    pipeline.resolve_mask_r8(device, queue, m, phys_w.max(1), phys_h.max(1))
-                });
+                let mask_info = mask_r8
+                    .as_ref()
+                    .and_then(|m| pipeline.resolve_mask_r8(device, queue, m, rw, rh));
                 let (has_mask, mask_uv_max, mask_vidx, mask_view_id) = match mask_info {
                     Some((vidx, mbw, mbh)) => (
                         true,
-                        [(phys_w as f32) / (mbw as f32), (phys_h as f32) / (mbh as f32)],
+                        [(rw as f32) / (mbw as f32), (rh as f32) / (mbh as f32)],
                         Some(vidx),
                         pipeline
                             .direct_view_ids
@@ -5435,14 +5435,16 @@ impl primitive::Primitive for IssGpuPrimitive {
                 }
 
                 // Resolve optional R8 clip mask and >16-stop Rgba32Float table.
-                let mask_info = mask_r8
-                    .as_ref()
-                    .and_then(|(bytes, mw, mh)| pipeline.resolve_mask_r8(device, queue, bytes, *mw, *mh));
+                let mask_info = mask_r8.as_ref().and_then(|(bytes, mw, mh)| {
+                    pipeline
+                        .resolve_mask_r8(device, queue, bytes, *mw, *mh)
+                        .map(|(vidx, mbw, mbh)| (vidx, *mw, *mh, mbw, mbh))
+                });
                 let has_clip_mask = mask_info.is_some();
                 let mask_uv_max = match mask_info {
-                    Some((_, mbw, mbh)) => [
-                        (phys_w as f32) / (mbw as f32),
-                        (phys_h as f32) / (mbh as f32),
+                    Some((_, mw, mh, mbw, mbh)) => [
+                        (mw as f32) / (mbw as f32),
+                        (mh as f32) / (mbh as f32),
                     ],
                     None => [1.0, 1.0],
                 };
@@ -5460,7 +5462,7 @@ impl primitive::Primitive for IssGpuPrimitive {
                         (None, FALLBACK_STOP_TABLE_VIEW_ID)
                     };
                     let (mask_vidx, mask_view_id) = match mask_info {
-                        Some((vidx, _, _)) => (
+                        Some((vidx, _, _, _, _)) => (
                             Some(vidx),
                             pipeline.direct_view_ids.get(vidx).copied().unwrap_or(0),
                         ),

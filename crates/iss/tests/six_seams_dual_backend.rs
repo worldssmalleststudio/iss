@@ -957,3 +957,137 @@ fn stage_h5_wgpu_text_shadow_clip_and_parent_rounded_clip() {
     };
     assert_parent_rounded_clip_straight_edge_no_dark_bleed(&mut r2, "wgpu");
 }
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_fractional_125x_filtered_masked_49x49_no_stride_shear<R>(
+    renderer: &mut R,
+    label: &str,
+    rescale_before_draw: bool,
+) where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    struct NoopClipboard;
+    impl Clipboard for NoopClipboard {
+        fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+    }
+
+    let log_w = 80.0f32;
+    let log_h = 80.0f32;
+    let scale = 1.25f32;
+    let phys_w = 100u32;
+    let phys_h = 100u32;
+
+    // 49x49 at 1.25x -> 49 * 1.25 = 61.25: capture buffer stride is ceil(61.25) = 62,
+    // whereas round(61.25) = 61. A sharp horizontal 50% mask over `brightness-110` detects
+    // both diagonal stride shear (Frame 1+ when cap.phys_w=62 vs phys_w=61) and silent mask
+    // drop (Frame 0 when cap.phys_w=49 < phys_w=61).
+    let mut root: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!(
+                "w-[49px] h-[49px] bg-red-600 brightness-110 [mask-image:linear-gradient(to_right,black_0%,black_50%,transparent_50%,transparent_100%)]"
+            ),
+        ),
+        tw!("w-[80px] h-[80px] bg-white"),
+    );
+
+    let vp_rect = Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h));
+    let mut tree = Tree::new(root.as_widget());
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, renderer, &Limits::new(Size::ZERO, Size::new(log_w, log_h)));
+    let layout = iced::advanced::Layout::new(&node);
+
+    let mut msgs = Vec::new();
+    let mut clip = NoopClipboard;
+    let initial_scale = if rescale_before_draw { scale } else { 1.0 };
+    {
+        let mut shell = Shell::new(&mut msgs);
+        root.as_widget_mut().update(
+            &mut tree,
+            &Event::Window(iced::window::Event::Rescaled(initial_scale)),
+            layout,
+            mouse::Cursor::Unavailable,
+            renderer,
+            &mut clip,
+            &mut shell,
+            &vp_rect,
+        );
+    }
+
+    root.as_widget().draw(
+        &tree,
+        renderer,
+        &Theme::Light,
+        &iced::advanced::renderer::Style::default(),
+        layout,
+        mouse::Cursor::Unavailable,
+        &vp_rect,
+    );
+    let rgba = renderer.screenshot(Size::new(phys_w, phys_h), scale, iced::Color::WHITE);
+
+    // Always restore thread-local scale to 1.0 before asserting.
+    {
+        let mut reset_shell = Shell::new(&mut msgs);
+        root.as_widget_mut().update(
+            &mut tree,
+            &Event::Window(iced::window::Event::Rescaled(1.0)),
+            layout,
+            mouse::Cursor::Unavailable,
+            renderer,
+            &mut clip,
+            &mut reset_shell,
+            &vp_rect,
+        );
+    }
+
+    assert_eq!(rgba.len(), (phys_w * phys_h * 4) as usize);
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * phys_w + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+
+    // Left half of the 61px physical box (x=12) must remain bright red from top to bottom.
+    // Right half (x=48) must remain masked out to pure white from top to bottom.
+    for y in [6u32, 20, 35, 50] {
+        let left = px(12, y);
+        assert!(
+            left[3] >= 254 && left[0] > 200 && left[1] < 90 && left[2] < 90,
+            "{label} (rescale={rescale_before_draw}): left masked half at (12,{y}) must stay bright red, got {left:?}"
+        );
+        let right = px(48, y);
+        assert!(
+            right[3] >= 254 && right[0] >= 248 && right[1] >= 248 && right[2] >= 248,
+            "{label} (rescale={rescale_before_draw}): right masked half at (48,{y}) must stay white (no shear/drop), got {right:?}"
+        );
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn stage_h6_p1_3_tiny_skia_fractional_125x_49x49_filtered_masked() {
+    let mut r = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_fractional_125x_filtered_masked_49x49_no_stride_shear(&mut r, "tiny-skia", true);
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn stage_h6_p1_3_wgpu_fractional_125x_49x49_filtered_masked() {
+    let Some(mut r1) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    assert_fractional_125x_filtered_masked_49x49_no_stride_shear(&mut r1, "wgpu", true);
+    drop(r1);
+
+    let Some(mut r0) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    assert_fractional_125x_filtered_masked_49x49_no_stride_shear(&mut r0, "wgpu", false);
+}
