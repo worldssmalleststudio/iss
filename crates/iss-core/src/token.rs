@@ -256,6 +256,11 @@ impl TokenSettable<ResolvedLength> for ResolvedLength {
                         ResolvedCalcOp::Min => CalcOp::Min,
                         ResolvedCalcOp::Max => CalcOp::Max,
                         ResolvedCalcOp::Clamp => CalcOp::Clamp,
+                        ResolvedCalcOp::Round(s) => CalcOp::Round(s),
+                        ResolvedCalcOp::Abs => CalcOp::Abs,
+                        ResolvedCalcOp::Sign => CalcOp::Sign,
+                        ResolvedCalcOp::Mod => CalcOp::Mod,
+                        ResolvedCalcOp::RemOp => CalcOp::RemOp,
                     })
                     .collect();
                 LengthExpr::Calc(Arc::from(converted))

@@ -30,8 +30,8 @@ use crate::values::{
     FontFamilyEntrySpec, FontFamilyStackSpec, FontFeatureListSpec, FontFeatureTag,
     GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
     LetterSpacingExpr, LineHeightExpr, ListStyleTypeSpec, MaskImageDecl, MaskLayerSpec, OffsetExpr,
-    PaintImageSpec, ResolvedLength, ScrollbarColorsSpec, SizeExpr, SvgPaintSpec, TransformDecl,
-    TransformOpSpec, TransitionTargetSpec, ViewportUnit,
+    PaintImageSpec, ResolvedLength, RoundStrategy, ScrollbarColorsSpec, SizeExpr, SvgPaintSpec,
+    TransformDecl, TransformOpSpec, TransitionTargetSpec, ViewportUnit,
 };
 
 use super::cursor::ParseCursor;
@@ -236,12 +236,19 @@ pub(crate) fn parse_css_length_expr(raw: &str) -> Option<LengthExpr<OwnedStorage
             });
         }
 
-    // Math function expression: `calc(...)`, `min(...)`, `max(...)`, `clamp(...)`
-    if s.get(..4)
-        .is_some_and(|p| p.eq_ignore_ascii_case("min(") || p.eq_ignore_ascii_case("max("))
-        || s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("calc("))
-        || s.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("clamp("))
-    {
+    // Math function expression: `calc(...)`, `min(...)`, `max(...)`, `clamp(...)`,
+    // `round(...)`, `abs(...)`, `sign(...)`, `mod(...)`, `rem(...)`
+    if s.get(..4).is_some_and(|p| {
+        p.eq_ignore_ascii_case("min(")
+            || p.eq_ignore_ascii_case("max(")
+            || p.eq_ignore_ascii_case("abs(")
+            || p.eq_ignore_ascii_case("mod(")
+            || p.eq_ignore_ascii_case("rem(")
+    }) || s.get(..5).is_some_and(|p| {
+        p.eq_ignore_ascii_case("calc(") || p.eq_ignore_ascii_case("sign(")
+    }) || s.get(..6).is_some_and(|p| {
+        p.eq_ignore_ascii_case("clamp(") || p.eq_ignore_ascii_case("round(")
+    }) {
         return parse_calc_to_length_expr(s);
     }
 
@@ -466,6 +473,70 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                     return None;
                 }
                 ops.push(CalcOp::Clamp);
+                return Some(());
+            }
+            if ident.eq_ignore_ascii_case("abs") || ident.eq_ignore_ascii_case("sign") {
+                let is_abs = ident.eq_ignore_ascii_case("abs");
+                parse_rpn_add_sub(cur, ops)?;
+                cur.skip_ws();
+                if !cur.eat(b')') {
+                    return None;
+                }
+                ops.push(if is_abs { CalcOp::Abs } else { CalcOp::Sign });
+                return Some(());
+            }
+            if ident.eq_ignore_ascii_case("mod") || ident.eq_ignore_ascii_case("rem") {
+                let is_mod = ident.eq_ignore_ascii_case("mod");
+                parse_rpn_add_sub(cur, ops)?;
+                cur.skip_ws();
+                if !cur.eat(b',') {
+                    return None;
+                }
+                parse_rpn_add_sub(cur, ops)?;
+                cur.skip_ws();
+                if !cur.eat(b')') {
+                    return None;
+                }
+                ops.push(if is_mod { CalcOp::Mod } else { CalcOp::RemOp });
+                return Some(());
+            }
+            if ident.eq_ignore_ascii_case("round") {
+                cur.skip_ws();
+                let mut strategy = RoundStrategy::Nearest;
+                let rem_after_open = cur.rest();
+                for (kw, strat) in [
+                    ("nearest", RoundStrategy::Nearest),
+                    ("up", RoundStrategy::Up),
+                    ("down", RoundStrategy::Down),
+                    ("to-zero", RoundStrategy::ToZero),
+                ] {
+                    if rem_after_open.len() > kw.len()
+                        && rem_after_open[..kw.len()].eq_ignore_ascii_case(kw)
+                    {
+                        let after = rem_after_open[kw.len()..].trim_start();
+                        if after.starts_with(',') {
+                            for _ in 0..kw.len() {
+                                cur.bump()?;
+                            }
+                            cur.skip_ws();
+                            cur.eat(b',');
+                            strategy = strat;
+                            break;
+                        }
+                    }
+                }
+                parse_rpn_add_sub(cur, ops)?;
+                cur.skip_ws();
+                if cur.eat(b',') {
+                    parse_rpn_add_sub(cur, ops)?;
+                    cur.skip_ws();
+                } else {
+                    ops.push(CalcOp::Px(1.0));
+                }
+                if !cur.eat(b')') {
+                    return None;
+                }
+                ops.push(CalcOp::Round(strategy));
                 return Some(());
             }
             if ident.eq_ignore_ascii_case("var") {

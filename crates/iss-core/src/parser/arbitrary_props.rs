@@ -26,6 +26,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "align-items",
     "align-self",
     "animation",
+    "appearance",
     "aspect-ratio",
     "backdrop-filter",
     "backface-visibility",
@@ -1644,6 +1645,18 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             })?;
             sink.push_base(PropValue::CaretColor(v));
         }
+        "appearance" => match val {
+            "none" => sink.push_base(PropValue::Appearance(Appearance::None)),
+            "auto" => sink.push_base(PropValue::Appearance(Appearance::Auto)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or 'auto'",
+                ));
+            }
+        },
         "animation" => {
             sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
                 parse_animation_spec(val),
@@ -1726,12 +1739,13 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         "container-type" => match val {
             "normal" => sink.push_base(PropValue::ContainerType(ContainerType::Normal)),
             "inline-size" => sink.push_base(PropValue::ContainerType(ContainerType::InlineSize)),
+            "size" => sink.push_base(PropValue::ContainerType(ContainerType::Size)),
             _ => {
                 return Err(invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "'normal' or 'inline-size'",
+                    "'normal', 'inline-size', or 'size'",
                 ));
             }
         },

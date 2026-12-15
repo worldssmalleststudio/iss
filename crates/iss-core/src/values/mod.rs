@@ -29,7 +29,7 @@ pub use filter::{
     FilterChain, FilterChainSpec, FilterDecl, FilterOp, FilterOpSpec, FilterPass, FilterSlots,
 };
 pub use length::{
-    CalcOp, ContainerUnit, LengthExpr, ResolvedCalcOp, ResolvedLength, ViewportUnit,
+    CalcOp, ContainerUnit, LengthExpr, ResolvedCalcOp, ResolvedLength, RoundStrategy, ViewportUnit,
 };
 pub use schema_types::{
     AnimationSpec, BorderImageOutsetDim, BorderImageOutsetSpec, BorderImageRepeatMode,

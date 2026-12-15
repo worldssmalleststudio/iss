@@ -134,6 +134,7 @@ struct ResolveCtx<'a> {
     line_height_px: f32,
     current_color: IssColor,
     inherited_color: IssColor,
+    inherited_accent_color: Option<IssColor>,
 }
 
 impl<'a> ResolveCtx<'a> {
@@ -1355,6 +1356,7 @@ fn compute_phase_0_tokens<S: Storage>(
             line_height_px: base_lh,
             current_color: parent.text.color,
             inherited_color: parent.text.color,
+            inherited_accent_color: parent.accent_color,
         };
         for &(id, rule) in &winners {
             match &rule.value {
@@ -1744,6 +1746,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 .to_abs_px(text_env_arc.font_size_px),
             current_color: text_env_arc.color,
             inherited_color: parent.text.color,
+            inherited_accent_color: parent.accent_color,
         };
 
         let mut text_env_mut: Option<crate::values::TextEnv> = None;
@@ -2375,6 +2378,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::AccentColor(v) => {
                     interaction.accent_color = match v {
                         ColorOrAuto::Auto => None,
+                        ColorOrAuto::Color(ColorExpr::Inherit) => ctx.inherited_accent_color,
                         ColorOrAuto::Color(c) => ctx.color(c),
                     };
                 }

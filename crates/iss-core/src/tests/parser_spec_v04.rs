@@ -672,3 +672,146 @@ fn arch_pass_a_arbitrary_bg_isolation_borders_and_masks() {
     assert!(parse_classes_spec("[mask-composite:bogus]").is_err());
     assert!(parse_classes_spec("[mask-mode:bogus]").is_err());
 }
+
+#[test]
+fn arch_pass_b_math_ir_containers_and_controls() {
+    use crate::style::compute::compute_data;
+    use crate::style::computed::{EvalEnv, InheritedEnv};
+    use crate::style::{AccentColor, Appearance, ContainerType, SelectorEvalContext};
+    use crate::token::{TokenId, TokenTable, TokenValue};
+    use crate::values::ResolvedLength;
+
+    // 1. >52-byte nested clamp() parses cleanly and resolves % against containing-block axis.
+    let nested = parse_classes_spec(
+        "w-[clamp(calc(32px+16px),calc(40%+12px),calc(96px+16px))]",
+    )
+    .expect(">52-byte nested clamp must parse");
+    let nested_c = compute_data(&nested, &InheritedEnv::default(), &EvalEnv::default());
+    let w_124 = nested_c
+        .layout
+        .width
+        .resolve_px(124.0, 0.0)
+        .expect("definite width");
+    assert!(
+        (w_124 - (0.4 * 124.0 + 12.0)).abs() < 0.05,
+        "expected 40%*124+12=61.6px, got {w_124}"
+    );
+    let w_300 = nested_c
+        .layout
+        .width
+        .resolve_px(300.0, 0.0)
+        .expect("definite width");
+    assert!(
+        (w_300 - 112.0).abs() < 0.05,
+        "expected clamp upper bound 112px at basis 300, got {w_300}"
+    );
+
+    // 2. CSS Values Level 4 round(), abs(), sign(), mod(), rem().
+    for (cls, expected) in [
+        ("w-[round(up,73px,16px)]", 80.0_f32),
+        ("w-[round(down,73px,16px)]", 64.0),
+        ("w-[round(nearest,73px,16px)]", 80.0),
+        ("w-[round(to-zero,-73px,16px)]", -64.0),
+        ("w-[abs(-64px)]", 64.0),
+        ("w-[calc(sign(-10px)*32px)]", -32.0),
+        ("w-[mod(73px,16px)]", 9.0),
+        ("w-[mod(-10px,16px)]", 6.0),
+        ("w-[rem(-10px,16px)]", -10.0),
+    ] {
+        let s = parse_classes_spec(cls).unwrap_or_else(|e| panic!("{cls} failed: {e}"));
+        let c = compute_data(&s, &InheritedEnv::default(), &EvalEnv::default());
+        let px = c.layout.width.resolve_px(200.0, 0.0).expect("width px");
+        assert!(
+            (px - expected).abs() < 0.05,
+            "{cls}: expected {expected}px, got {px}px"
+        );
+    }
+
+    // 3. Fluid text-[clamp(...)], [width:clamp(...)], [padding:calc(...)] with real 520x360 vp
+    //    AND zero premature folding of unresolved var(--unit) tokens during resolve_viewport.
+    use crate::parse_classes;
+    let mut vp_ctx = crate::ViewportResolveCtx::new(520.0);
+    vp_ctx.height = 360.0;
+    let fluid_text = parse_classes("text-[clamp(11px,3.2vw,20px)]")
+        .expect("text-[clamp(...)] must parse")
+        .resolve_viewport(&vp_ctx);
+    let fs = fluid_text.font_size().expect("resolved font size");
+    assert!(
+        (fs - 16.64).abs() < 0.05,
+        "expected 3.2% * 520 = 16.64px, got {fs}"
+    );
+
+    let var_calc = parse_classes("w-[calc(var(--unit)*3+12px)]")
+        .expect("var calc must parse")
+        .resolve_viewport(&vp_ctx);
+    let tokens = TokenTable::extend(
+        &TokenTable::empty(),
+        &[(TokenId::from_name("--unit"), TokenValue::Length(ResolvedLength::Px(28.0)))],
+    );
+    let var_c = var_calc.compute(&InheritedEnv::root(tokens), &EvalEnv::default());
+    let var_w = var_c.layout.width.resolve_px(124.0, 0.0).expect("var width");
+    assert!(
+        (var_w - 96.0).abs() < 0.05,
+        "resolve_viewport must preserve var(--unit) for runtime scope: expected 96px, got {var_w}"
+    );
+
+    // 4. em inside calc() resolves against element font-size (10px -> 52px, not 76px).
+    let em_calc = parse_classes_spec("text-[10px] w-[calc(4em+12px)]").unwrap();
+    let em_c = compute_data(&em_calc, &InheritedEnv::default(), &EvalEnv::default());
+    let em_w = em_c.layout.width.resolve_px(124.0, 0.0).expect("em width");
+    assert!(
+        (em_w - 52.0).abs() < 0.05,
+        "expected 4*10+12=52px, got {em_w}"
+    );
+
+    // 5. 2D container-type:size, @[130px]/shell: arbitrary shorthand, cqw/cqh/cqi/cqb/cqmin/cqmax.
+    let sz_ct = parse_classes("[container-type:size] [container-name:deck]").unwrap();
+    assert_eq!(sz_ct.container_type(), ContainerType::Size);
+    assert!(sz_ct.is_query_container());
+    assert!(sz_ct.is_size_container());
+    assert_eq!(sz_ct.container_name(), Some("deck"));
+
+    let cq_shorthand = parse_classes("@[130px]/shell:bg-amber-500 @[130px]/shell:text-zinc-950")
+        .expect("@[130px]/shell: shorthand must parse");
+    let mut sc_match = SelectorEvalContext::new();
+    sc_match.push_named_container("shell", 138.0);
+    let matched = cq_shorthand.resolve_with_selector_ctx(&sc_match);
+    assert!(matched.get_bg().is_some(), "@[130px]/shell: must match at 138px");
+    let mut sc_miss = SelectorEvalContext::new();
+    sc_miss.push_named_container("shell", 120.0);
+    let missed = cq_shorthand.resolve_with_selector_ctx(&sc_miss);
+    assert!(missed.get_bg().is_none(), "@[130px]/shell: must not match at 120px");
+
+    let cq_units = parse_classes_spec("w-[50cqw] h-[24cqh]").unwrap();
+    let cq_env = EvalEnv {
+        container_w_px: 120.0,
+        container_h_px: 84.0,
+        ..EvalEnv::default()
+    };
+    let cq_c = compute_data(&cq_units, &InheritedEnv::default(), &cq_env);
+    assert!((cq_c.layout.width.resolve_px(0.0, 0.0).unwrap() - 60.0).abs() < 0.05);
+    assert!((cq_c.layout.height.resolve_px(0.0, 0.0).unwrap() - 20.16).abs() < 0.05);
+
+    // 6. [appearance:none] / [appearance:auto], AccentColor::Inherit, and authored/dynamic width flags.
+    let app_none = parse_classes("[appearance:none]").unwrap();
+    assert_eq!(app_none.appearance(), Some(Appearance::None));
+    let app_auto = parse_classes("[appearance:auto]").unwrap();
+    assert_eq!(app_auto.appearance(), Some(Appearance::Auto));
+    assert!(parse_classes("[appearance:bogus]").is_err());
+
+    let acc_inh = parse_classes("accent-inherit").unwrap();
+    assert_eq!(acc_inh.accent_color(), Some(AccentColor::Inherit));
+    let parent_env = InheritedEnv {
+        accent_color: Some(crate::IssColor::hex(0xdc2626)),
+        ..InheritedEnv::default()
+    };
+    let acc_c = acc_inh.compute(&parent_env, &EvalEnv::default());
+    assert_eq!(
+        acc_c.interaction.accent_color,
+        Some(crate::IssColor::hex(0xdc2626))
+    );
+
+    assert!(parse_classes("w-(--my-w)").unwrap().has_authored_base_width());
+    assert!(parse_classes("w-[clamp(40px,50%,120px)]").unwrap().has_authored_base_width());
+    assert!(parse_classes("@min-[150px]:w-[68px]").unwrap().has_conditional_width());
+}

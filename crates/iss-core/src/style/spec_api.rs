@@ -534,6 +534,7 @@ fn fold_prop_tokens(
     vp_h: f32,
     cq_w: f32,
     cq_h: f32,
+    fold_tokens: bool,
     has_explicit_vp: bool,
 ) -> PropValue<OwnedStorage> {
     let fold_len = |expr: LengthExpr<OwnedStorage>| -> LengthExpr<OwnedStorage> {
@@ -544,6 +545,9 @@ fn fold_prop_tokens(
         };
         let has_vp = matches!(expr, LengthExpr::Viewport(_, _))
             || matches!(&expr, LengthExpr::Calc(ops) if ops.iter().any(|op| matches!(op, crate::values::CalcOp::Viewport(_, _))));
+        if has_tok && !fold_tokens {
+            return expr;
+        }
         if !has_tok && !(has_explicit_vp && has_vp) {
             return expr;
         }
@@ -578,6 +582,9 @@ fn fold_prop_tokens(
         }
     };
     let fold_col = |expr: ColorExpr<OwnedStorage>| -> ColorExpr<OwnedStorage> {
+        if !fold_tokens {
+            return expr;
+        }
         match &expr {
             ColorExpr::Token { .. } | ColorExpr::TokenChain { .. } => expr
                 .resolve_with_tokens(current_color, current_color, |id| tokens.get_color(id))
@@ -836,7 +843,7 @@ fn fold_prop_tokens(
             crate::values::ScrollbarColorsSpec::Auto => PropValue::ScrollbarColor(spec),
         },
         PropValue::TransitionDuration(d) => match d {
-            crate::values::DurationExpr::Token { .. } => {
+            crate::values::DurationExpr::Token { .. } if fold_tokens => {
                 PropValue::TransitionDuration(crate::values::DurationExpr::Ms(
                     d.resolve(tokens, 150.0).max(0.0),
                 ))
@@ -844,7 +851,7 @@ fn fold_prop_tokens(
             other => PropValue::TransitionDuration(other),
         },
         PropValue::TransitionDelay(d) => match d {
-            crate::values::DurationExpr::Token { .. } => {
+            crate::values::DurationExpr::Token { .. } if fold_tokens => {
                 PropValue::TransitionDelay(crate::values::DurationExpr::Ms(
                     d.resolve(tokens, 0.0),
                 ))
@@ -1506,20 +1513,21 @@ fn evaluate_spec_data<S: Storage>(
                 if ctx.drop_resolved_decls && !has_pseudo {
                     return;
                 }
-                let val = if fold_tokens {
+                let val = if fold_tokens || has_explicit_vp {
                     fold_prop_tokens(
-                rule.value,
-                &tokens,
-                ctx.themes,
-                current_color,
-                fold_font_px,
-                fold_lh_px,
-                vp_w,
-                vp_h,
-                cq_w,
-                cq_h,
-                has_explicit_vp,
-            )
+                        rule.value,
+                        &tokens,
+                        ctx.themes,
+                        current_color,
+                        fold_font_px,
+                        fold_lh_px,
+                        vp_w,
+                        vp_h,
+                        cq_w,
+                        cq_h,
+                        fold_tokens,
+                        has_explicit_vp,
+                    )
                 } else {
                     rule.value
                 };
@@ -1539,7 +1547,7 @@ fn evaluate_spec_data<S: Storage>(
         if is_target_pseudo {
             matched_pseudo = true;
         }
-        let val = if fold_tokens {
+        let val = if fold_tokens || has_explicit_vp {
             fold_prop_tokens(
                 rule.value,
                 &tokens,
@@ -1551,6 +1559,7 @@ fn evaluate_spec_data<S: Storage>(
                 vp_h,
                 cq_w,
                 cq_h,
+                fold_tokens,
                 has_explicit_vp,
             )
         } else {
@@ -1736,6 +1745,8 @@ pub fn evaluate_ref<'a>(style: StyleRef<'a>, ctx: &EvalCtx<'_>) -> StyleRef<'a> 
         && ctx.direction.is_ltr()
         && style.predicate_flags().is_pure_base()
         && !style.has_theme_tokens()
+        && !((ctx.viewport_width.is_some() || ctx.viewport_height.is_some())
+            && style.has_live_unit_deps())
     {
         return style;
     }
@@ -2288,7 +2299,15 @@ impl StyleSpec {
 
     #[inline]
     pub fn is_query_container(&self) -> bool {
-        matches!(self.container_type(), ContainerType::InlineSize)
+        matches!(
+            self.container_type(),
+            ContainerType::InlineSize | ContainerType::Size
+        )
+    }
+
+    #[inline]
+    pub fn is_size_container(&self) -> bool {
+        matches!(self.container_type(), ContainerType::Size)
     }
 
     #[inline]
@@ -3011,6 +3030,61 @@ impl StyleSpec {
     #[inline]
     pub fn effective_max_height(&self) -> Option<IssLength> {
         self.max_height()
+    }
+
+    /// Returns `true` when any base rule sets an authored non-`auto` `width` (including
+    /// `w-(--var)`, `w-[clamp(...)]`, `w-[calc(...)]`, `w-[50cqw]`, `w-fit`, etc.).
+    #[inline]
+    pub fn has_authored_base_width(&self) -> bool {
+        self.with_base_prop(PropId::Width, |v| match v {
+            BasePropRef::Static(PropValue::Width(s)) => !matches!(s, SizeExpr::Auto | SizeExpr::None),
+            BasePropRef::Owned(PropValue::Width(s)) => !matches!(s, SizeExpr::Auto | SizeExpr::None),
+            _ => false,
+        })
+        .unwrap_or(false)
+    }
+
+    /// Returns `true` when any base rule sets an authored non-`auto` `height`.
+    #[inline]
+    pub fn has_authored_base_height(&self) -> bool {
+        self.with_base_prop(PropId::Height, |v| match v {
+            BasePropRef::Static(PropValue::Height(s)) => !matches!(s, SizeExpr::Auto | SizeExpr::None),
+            BasePropRef::Owned(PropValue::Height(s)) => !matches!(s, SizeExpr::Auto | SizeExpr::None),
+            _ => false,
+        })
+        .unwrap_or(false)
+    }
+
+    /// Returns `true` when any conditional rule (such as `@container:w-*` or `dark:w-*`)
+    /// targets `PropId::Width`.
+    #[inline]
+    pub fn has_conditional_width(&self) -> bool {
+        fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
+            data.rules
+                .as_ref()
+                .iter()
+                .any(|r| r.prop == PropId::Width && !r.predicate.is_base())
+        }
+        match self {
+            Self::Static(s) => check(s),
+            Self::Owned(o) => check(o),
+        }
+    }
+
+    /// Returns `true` when any conditional rule (such as `@container:h-*` or `dark:h-*`)
+    /// targets `PropId::Height`.
+    #[inline]
+    pub fn has_conditional_height(&self) -> bool {
+        fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
+            data.rules
+                .as_ref()
+                .iter()
+                .any(|r| r.prop == PropId::Height && !r.predicate.is_base())
+        }
+        match self {
+            Self::Static(s) => check(s),
+            Self::Owned(o) => check(o),
+        }
     }
 
     // --- Insets ---
@@ -4162,10 +4236,14 @@ impl StyleSpec {
         self.with_base_prop(PropId::AccentColor, |v| match v {
             BasePropRef::Static(PropValue::AccentColor(c)) => match c {
                 ColorOrAuto::Auto => Some(AccentColor::Auto),
+                ColorOrAuto::Color(ColorExpr::Inherit) => Some(AccentColor::Inherit),
+                ColorOrAuto::Color(ColorExpr::CurrentColor { .. }) => Some(AccentColor::Current),
                 ColorOrAuto::Color(ce) => eval_color_literal(ce).map(AccentColor::Color),
             },
             BasePropRef::Owned(PropValue::AccentColor(c)) => match c {
                 ColorOrAuto::Auto => Some(AccentColor::Auto),
+                ColorOrAuto::Color(ColorExpr::Inherit) => Some(AccentColor::Inherit),
+                ColorOrAuto::Color(ColorExpr::CurrentColor { .. }) => Some(AccentColor::Current),
                 ColorOrAuto::Color(ce) => eval_color_literal(ce).map(AccentColor::Color),
             },
             _ => None,
@@ -4178,10 +4256,14 @@ impl StyleSpec {
         self.with_base_prop(PropId::CaretColor, |v| match v {
             BasePropRef::Static(PropValue::CaretColor(c)) => match c {
                 ColorOrAuto::Auto => Some(CaretColor::Auto),
+                ColorOrAuto::Color(ColorExpr::Inherit) => Some(CaretColor::Inherit),
+                ColorOrAuto::Color(ColorExpr::CurrentColor { .. }) => Some(CaretColor::Current),
                 ColorOrAuto::Color(ce) => eval_color_literal(ce).map(CaretColor::Color),
             },
             BasePropRef::Owned(PropValue::CaretColor(c)) => match c {
                 ColorOrAuto::Auto => Some(CaretColor::Auto),
+                ColorOrAuto::Color(ColorExpr::Inherit) => Some(CaretColor::Inherit),
+                ColorOrAuto::Color(ColorExpr::CurrentColor { .. }) => Some(CaretColor::Current),
                 ColorOrAuto::Color(ce) => eval_color_literal(ce).map(CaretColor::Color),
             },
             _ => None,

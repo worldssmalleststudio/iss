@@ -68,6 +68,7 @@ pub enum ContainerType {
     None = 0,
     InlineSize = 1,
     Normal = 2,
+    Size = 3,
 }
 
 /// Official Tailwind CSS v4 container query size scale (`@3xs` = `16rem`/`256px` .. `@7xl` = `80rem`/`1280px`).

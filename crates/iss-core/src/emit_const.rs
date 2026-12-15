@@ -829,6 +829,21 @@ impl EmitConst for CalcOp<OwnedStorage> {
             Self::Clamp => {
                 let _ = write!(out, "{p}::Clamp");
             }
+            Self::Round(s) => {
+                let _ = write!(out, "{p}::Round({root}::values::RoundStrategy::{s:?})");
+            }
+            Self::Abs => {
+                let _ = write!(out, "{p}::Abs");
+            }
+            Self::Sign => {
+                let _ = write!(out, "{p}::Sign");
+            }
+            Self::Mod => {
+                let _ = write!(out, "{p}::Mod");
+            }
+            Self::RemOp => {
+                let _ = write!(out, "{p}::RemOp");
+            }
         }
     }
 }

@@ -284,6 +284,9 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<ParsedExtend
         if let Some(cb) = ContainerBreakpoint::from_name(cond) {
             return Some(ParsedExtendedVariant::CqMin { px: cb.px(), name });
         }
+        if let Some(px) = parse_query_length_px(cond) {
+            return Some(ParsedExtendedVariant::CqMin { px, name });
+        }
         return None;
     }
 

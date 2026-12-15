@@ -210,7 +210,9 @@ fn is_math_fn_expr(expr: &str) -> bool {
     if !lower.ends_with(')') || !is_balanced_parens(lower) {
         return false;
     }
-    let prefixes = ["calc(", "clamp(", "min(", "max("];
+    let prefixes = [
+        "calc(", "clamp(", "min(", "max(", "round(", "abs(", "sign(", "mod(", "rem(",
+    ];
     prefixes
         .iter()
         .any(|p| lower.len() >= p.len() && lower[..p.len()].eq_ignore_ascii_case(p))
@@ -1276,8 +1278,8 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             emit_var_target(sink, VarTarget::TextShadowColor, 0, false, &v);
             return Ok(true);
         }
-    if let Some(rest) = token.strip_prefix("text-")
-        && looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("text-") {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if v.hint == VarTypeHint::Length {
                 VarTarget::FontSize
@@ -1287,6 +1289,15 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             emit_var_target(sink, target, 0, false, &v);
             return Ok(true);
         }
+        if looks_like_vp_math_rhs(rest, false) {
+            let v = parse_var_ref_or_calc(rest, false, true)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            if emit_var_target(sink, VarTarget::FontSize, 0, false, &v) {
+                return Ok(true);
+            }
+            return Err(ParseError::unknown(raw_token));
+        }
+    }
 
     // Remaining color utilities
     if let Some((target, rest)) = match_color_prefix(token)
@@ -1358,7 +1369,15 @@ fn looks_like_vp_math_rhs(rest: &str, allow_percent_calc: bool) -> bool {
         return false;
     }
     let has_fn = |p: &str| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
-    if has_fn("min(") || has_fn("max(") || has_fn("clamp(") {
+    if has_fn("min(")
+        || has_fn("max(")
+        || has_fn("clamp(")
+        || has_fn("round(")
+        || has_fn("abs(")
+        || has_fn("sign(")
+        || has_fn("mod(")
+        || has_fn("rem(")
+    {
         return true;
     }
     if has_fn("calc(") {
@@ -1372,6 +1391,14 @@ fn looks_like_vp_math_rhs(rest: &str, allow_percent_calc: bool) -> bool {
             || s.contains("cqb")
             || s.contains("cqmin")
             || s.contains("cqmax")
+            || s.contains("min(")
+            || s.contains("max(")
+            || s.contains("clamp(")
+            || s.contains("round(")
+            || s.contains("abs(")
+            || s.contains("sign(")
+            || s.contains("mod(")
+            || s.contains("rem(")
             || contains_live_em_or_lh(s)
             || (allow_percent_calc && s.contains('%'));
     }

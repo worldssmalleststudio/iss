@@ -1134,6 +1134,7 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 ContainerType::None => "normal",
                 ContainerType::InlineSize => "inline-size",
                 ContainerType::Normal => "normal",
+                ContainerType::Size => "size",
             }
         )),
         PropValue::ContainerName(v) => match &v.0 {
@@ -2334,6 +2335,37 @@ fn fmt_length_expr<S: Storage>(l: &LengthExpr<S>) -> String {
                             (stack.pop(), stack.pop(), stack.pop())
                         {
                             stack.push(format!("clamp({lo}, {val}, {hi})"));
+                        }
+                    }
+                    CalcOp::Round(strategy) => {
+                        if let (Some(step), Some(val)) = (stack.pop(), stack.pop()) {
+                            let kw = match strategy {
+                                crate::values::RoundStrategy::Nearest => "nearest",
+                                crate::values::RoundStrategy::Up => "up",
+                                crate::values::RoundStrategy::Down => "down",
+                                crate::values::RoundStrategy::ToZero => "to-zero",
+                            };
+                            stack.push(format!("round({kw}, {val}, {step})"));
+                        }
+                    }
+                    CalcOp::Abs => {
+                        if let Some(a) = stack.pop() {
+                            stack.push(format!("abs({a})"));
+                        }
+                    }
+                    CalcOp::Sign => {
+                        if let Some(a) = stack.pop() {
+                            stack.push(format!("sign({a})"));
+                        }
+                    }
+                    CalcOp::Mod => {
+                        if let (Some(b), Some(a)) = (stack.pop(), stack.pop()) {
+                            stack.push(format!("mod({a}, {b})"));
+                        }
+                    }
+                    CalcOp::RemOp => {
+                        if let (Some(b), Some(a)) = (stack.pop(), stack.pop()) {
+                            stack.push(format!("rem({a}, {b})"));
                         }
                     }
                 }

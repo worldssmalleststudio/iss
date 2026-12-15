@@ -32,7 +32,37 @@ pub enum ContainerUnit {
     Cqmax,
 }
 
-/// Flat RPN instruction for authored `calc()` / `min()` / `max()` / `clamp()` expressions.
+/// Rounding strategy for CSS Values Level 4 `round(<strategy>?, A, B?)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RoundStrategy {
+    Nearest,
+    Up,
+    Down,
+    ToZero,
+}
+
+impl RoundStrategy {
+    /// Applies CSS Values Level 4 stepped rounding of `a` to multiples of `b`.
+    #[inline]
+    pub fn apply(self, a: f32, b: f32) -> f32 {
+        let step = b.abs();
+        if !a.is_finite() || !step.is_finite() || step <= 1e-12 {
+            return 0.0;
+        }
+        let q = a / step;
+        let r = match self {
+            Self::Nearest => (q + 0.5).floor(),
+            Self::Up => q.ceil(),
+            Self::Down => q.floor(),
+            Self::ToZero => q.trunc(),
+        };
+        let out = r * step;
+        if out.is_finite() { out } else { 0.0 }
+    }
+}
+
+/// Flat RPN instruction for authored `calc()` / `min()` / `max()` / `clamp()` /
+/// `round()` / `abs()` / `sign()` / `mod()` / `rem()` expressions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CalcOp<S: Storage> {
     Px(f32),
@@ -57,6 +87,16 @@ pub enum CalcOp<S: Storage> {
     Min,
     Max,
     Clamp,
+    /// Pops `(step, value)` and rounds `value` to multiples of `step` per `RoundStrategy`.
+    Round(RoundStrategy),
+    /// Pops `value` and pushes `value.abs()`.
+    Abs,
+    /// Pops `value` and pushes `-1.0`, `0.0`, or `1.0`.
+    Sign,
+    /// Pops `(rhs, lhs)` and computes CSS Values 4 `mod(lhs, rhs)` (same sign as `rhs`).
+    Mod,
+    /// Pops `(rhs, lhs)` and computes CSS Values 4 `rem(lhs, rhs)` (same sign as `lhs`).
+    RemOp,
 }
 
 impl Copy for CalcOp<StaticStorage> {}
@@ -82,6 +122,11 @@ impl<S: Storage> CalcOp<S> {
             Self::Min => CalcOp::Min,
             Self::Max => CalcOp::Max,
             Self::Clamp => CalcOp::Clamp,
+            Self::Round(s) => CalcOp::Round(*s),
+            Self::Abs => CalcOp::Abs,
+            Self::Sign => CalcOp::Sign,
+            Self::Mod => CalcOp::Mod,
+            Self::RemOp => CalcOp::RemOp,
         }
     }
 }
@@ -484,6 +529,119 @@ impl<S: Storage> LengthExpr<S> {
                                 }
                             }
                         }
+                        CalcOp::Round(strategy) => {
+                            if stack.len() >= 2 {
+                                let step = stack.pop().unwrap();
+                                let val = stack.pop().unwrap();
+                                match (val, step) {
+                                    (
+                                        StackItem::Linear { pct: vp, px: vx },
+                                        StackItem::Linear { pct: sp, px: sx },
+                                    ) if vp == 0.0 && sp == 0.0 => {
+                                        stack.push(StackItem::Linear {
+                                            pct: 0.0,
+                                            px: strategy.apply(vx, sx),
+                                        })
+                                    }
+                                    (v, s) => {
+                                        let mut t = v.into_tape();
+                                        t.extend(s.into_tape());
+                                        t.push(ResolvedCalcOp::Round(*strategy));
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Abs => {
+                            if let Some(val) = stack.pop() {
+                                match val {
+                                    StackItem::Linear { pct: 0.0, px } => {
+                                        stack.push(StackItem::Linear {
+                                            pct: 0.0,
+                                            px: px.abs(),
+                                        })
+                                    }
+                                    other => {
+                                        let mut t = other.into_tape();
+                                        t.push(ResolvedCalcOp::Abs);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Sign => {
+                            if let Some(val) = stack.pop() {
+                                match val {
+                                    StackItem::Linear { pct: 0.0, px } => {
+                                        let s = if px > 0.0 {
+                                            1.0
+                                        } else if px < 0.0 {
+                                            -1.0
+                                        } else {
+                                            0.0
+                                        };
+                                        stack.push(StackItem::Linear { pct: 0.0, px: s });
+                                    }
+                                    other => {
+                                        let mut t = other.into_tape();
+                                        t.push(ResolvedCalcOp::Sign);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::Mod => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: rp, px: rx },
+                                    ) if lp == 0.0 && rp == 0.0 => {
+                                        let res = if rx.abs() > 1e-12 {
+                                            lx - rx * (lx / rx).floor()
+                                        } else {
+                                            0.0
+                                        };
+                                        stack.push(StackItem::Linear {
+                                            pct: 0.0,
+                                            px: if res.is_finite() { res } else { 0.0 },
+                                        });
+                                    }
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::Mod);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
+                        CalcOp::RemOp => {
+                            if stack.len() >= 2 {
+                                let rhs = stack.pop().unwrap();
+                                let lhs = stack.pop().unwrap();
+                                match (lhs, rhs) {
+                                    (
+                                        StackItem::Linear { pct: lp, px: lx },
+                                        StackItem::Linear { pct: rp, px: rx },
+                                    ) if lp == 0.0 && rp == 0.0 => {
+                                        let res = if rx.abs() > 1e-12 { lx % rx } else { 0.0 };
+                                        stack.push(StackItem::Linear {
+                                            pct: 0.0,
+                                            px: if res.is_finite() { res } else { 0.0 },
+                                        });
+                                    }
+                                    (l, r) => {
+                                        let mut t = l.into_tape();
+                                        t.extend(r.into_tape());
+                                        t.push(ResolvedCalcOp::RemOp);
+                                        stack.push(StackItem::Tape(t));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 match stack.pop() {
@@ -526,7 +684,8 @@ fn resolve_container(unit: ContainerUnit, val: f32, cq_w: f32, cq_h: f32) -> f32
     }
 }
 
-/// Resolved RPN op for non-linear `min()` / `max()` / `clamp()` mixing `%` and `px`.
+/// Resolved RPN op for non-linear `min()` / `max()` / `clamp()` / `round()` / `abs()` /
+/// `sign()` / `mod()` / `rem()` mixing `%` and `px`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ResolvedCalcOp {
     Px(f32),
@@ -540,6 +699,11 @@ pub enum ResolvedCalcOp {
     Min,
     Max,
     Clamp,
+    Round(RoundStrategy),
+    Abs,
+    Sign,
+    Mod,
+    RemOp,
 }
 
 impl Default for ResolvedCalcOp {
@@ -627,6 +791,11 @@ impl ResolvedLength {
                         ResolvedCalcOp::Min => CalcOp::Min,
                         ResolvedCalcOp::Max => CalcOp::Max,
                         ResolvedCalcOp::Clamp => CalcOp::Clamp,
+                        ResolvedCalcOp::Round(s) => CalcOp::Round(*s),
+                        ResolvedCalcOp::Abs => CalcOp::Abs,
+                        ResolvedCalcOp::Sign => CalcOp::Sign,
+                        ResolvedCalcOp::Mod => CalcOp::Mod,
+                        ResolvedCalcOp::RemOp => CalcOp::RemOp,
                     })
                     .collect();
                 LengthExpr::Calc(Arc::from(converted))
@@ -791,6 +960,51 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
                     let val = stack[sp];
                     let hi = stack[sp + 1];
                     stack[sp - 1] = val.max(lo).min(hi);
+                }
+            }
+            ResolvedCalcOp::Round(strategy) => {
+                if sp >= 2 {
+                    sp -= 1;
+                    stack[sp - 1] = strategy.apply(stack[sp - 1], stack[sp]);
+                }
+            }
+            ResolvedCalcOp::Abs => {
+                if sp >= 1 {
+                    stack[sp - 1] = stack[sp - 1].abs();
+                }
+            }
+            ResolvedCalcOp::Sign => {
+                if sp >= 1 {
+                    let v = stack[sp - 1];
+                    stack[sp - 1] = if v > 0.0 {
+                        1.0
+                    } else if v < 0.0 {
+                        -1.0
+                    } else {
+                        0.0
+                    };
+                }
+            }
+            ResolvedCalcOp::Mod => {
+                if sp >= 2 {
+                    sp -= 1;
+                    let a = stack[sp - 1];
+                    let b = stack[sp];
+                    let res = if b.abs() > 1e-12 {
+                        a - b * (a / b).floor()
+                    } else {
+                        0.0
+                    };
+                    stack[sp - 1] = if res.is_finite() { res } else { 0.0 };
+                }
+            }
+            ResolvedCalcOp::RemOp => {
+                if sp >= 2 {
+                    sp -= 1;
+                    let a = stack[sp - 1];
+                    let b = stack[sp];
+                    let res = if b.abs() > 1e-12 { a % b } else { 0.0 };
+                    stack[sp - 1] = if res.is_finite() { res } else { 0.0 };
                 }
             }
         }
