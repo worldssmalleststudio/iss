@@ -2913,6 +2913,21 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
         }
         crate::values::MaskImageSource::Slots { slots, .. } => {
             let mut imgs = Vec::new();
+            let fmt_stops = |es: Option<&crate::values::MaskEdgeStopSpec<S>>| {
+                let fc = es
+                    .and_then(|s| s.from_color.as_ref())
+                    .map_or_else(|| String::from("black"), fmt_color_expr);
+                let fp = es
+                    .and_then(|s| s.from_pos.as_ref())
+                    .map_or_else(|| String::from("0%"), fmt_length_expr);
+                let tc = es
+                    .and_then(|s| s.to_color.as_ref())
+                    .map_or_else(|| String::from("transparent"), fmt_color_expr);
+                let tp = es
+                    .and_then(|s| s.to_pos.as_ref())
+                    .map_or_else(|| String::from("100%"), fmt_length_expr);
+                (fc, fp, tc, tp)
+            };
             let edge_dirs = [
                 GradientDirection::ToT,
                 GradientDirection::ToR,
@@ -2921,109 +2936,57 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
             ];
             for (edge, opt_es) in slots.edge_stops.iter().enumerate() {
                 if let Some(es) = opt_es {
-                    let fc = es
-                        .from_color
-                        .as_ref()
-                        .map_or_else(|| String::from("black"), fmt_color_expr);
-                    let fp = es
-                        .from_pos
-                        .as_ref()
-                        .map_or_else(|| String::from("0%"), fmt_length_expr);
-                    let tc = es
-                        .to_color
-                        .as_ref()
-                        .map_or_else(|| String::from("transparent"), fmt_color_expr);
-                    let tp = es
-                        .to_pos
-                        .as_ref()
-                        .map_or_else(|| String::from("100%"), fmt_length_expr);
+                    let (fc, fp, tc, tp) = fmt_stops(Some(es));
                     imgs.push(format!(
                         "linear-gradient({}, {fc} {fp}, {tc} {tp})",
                         edge_dirs[edge].to_css()
                     ));
                 }
             }
-            let fallback_radial;
-            let eff_kind: Option<&GradientKind<S>> = if let Some(ref k) = slots.kind {
-                Some(k)
-            } else if let Some(ref k) = slots.implicit_kind {
-                Some(k)
-            } else if slots.radial_shape.is_some()
-                || slots.radial_extent.is_some()
-                || slots.radial_at.is_some()
-            {
-                fallback_radial = GradientKind::Radial {
-                    shape: RadialShape::Ellipse,
-                    size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                    center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                };
-                Some(&fallback_radial)
-            } else {
-                None
-            };
-            if let Some(kind) = eff_kind {
-                let fc = slots
-                    .from
-                    .as_ref()
-                    .map_or_else(|| String::from("black"), |s| fmt_color_expr(&s.color));
-                let fp = slots
-                    .from_pos
-                    .as_ref()
-                    .or_else(|| slots.from.as_ref().and_then(|s| s.position.as_ref()))
-                    .map_or_else(|| String::from("0%"), fmt_length_expr);
-                let tc = slots
-                    .to
-                    .as_ref()
-                    .map_or_else(|| String::from("transparent"), |s| fmt_color_expr(&s.color));
-                let tp = slots
-                    .to_pos
-                    .as_ref()
-                    .or_else(|| slots.to.as_ref().and_then(|s| s.position.as_ref()))
-                    .map_or_else(|| String::from("100%"), fmt_length_expr);
-                let img = match kind {
-                    GradientKind::Linear { direction } => {
-                        let dir = match direction {
-                            LinearDirection::AngleDeg(d) => format!("{}deg", fmt_num(*d)),
-                            LinearDirection::SideOrCorner(d) => d.to_css().to_owned(),
-                        };
-                        format!("linear-gradient({dir}, {fc} {fp}, {tc} {tp})")
-                    }
-                    GradientKind::Radial {
-                        shape,
-                        size,
-                        center,
-                    } => {
-                        let sh = slots.radial_shape.unwrap_or(*shape);
-                        let ex = match (slots.radial_extent, size) {
-                            (Some(e), _) => fmt_radial_extent(e).to_owned(),
-                            (None, RadialSizeSpec::Extent(e)) => fmt_radial_extent(*e).to_owned(),
-                            (None, RadialSizeSpec::ExplicitCircle(r)) => fmt_length_expr(r),
-                            (None, RadialSizeSpec::ExplicitEllipse(rx, ry)) => {
-                                format!("{} {}", fmt_length_expr(rx), fmt_length_expr(ry))
-                            }
-                        };
-                        let at = slots.radial_at.as_ref().unwrap_or(center);
-                        format!(
-                            "radial-gradient({} {ex} at {} {}, {fc} {fp}, {tc} {tp})",
-                            fmt_radial_shape(sh),
-                            fmt_length_expr(&at.0),
-                            fmt_length_expr(&at.1)
-                        )
-                    }
-                    GradientKind::Conic {
-                        from_angle_deg,
-                        center,
-                    } => {
-                        let at = slots.radial_at.as_ref().unwrap_or(center);
-                        format!(
-                            "conic-gradient(from {}deg at {} {}, {fc} {fp}, {tc} {tp})",
-                            fmt_num(*from_angle_deg),
-                            fmt_length_expr(&at.0),
-                            fmt_length_expr(&at.1)
-                        )
-                    }
-                };
-                imgs.push(img);
+            if slots.linear_angle.is_some() || slots.linear_stops.is_some() {
+                let deg = slots.linear_angle.unwrap_or(0.0);
+                let (fc, fp, tc, tp) = fmt_stops(slots.linear_stops.as_ref());
+                imgs.push(format!(
+                    "linear-gradient({}deg, {fc} {fp}, {tc} {tp})",
+                    fmt_num(deg)
+                ));
+            }
+            let has_radial = slots.radial_explicit
+                || slots.radial_stops.is_some()
+                || (slots.linear_angle.is_none()
+                    && slots.linear_stops.is_none()
+                    && slots.conic_angle.is_none()
+                    && slots.conic_stops.is_none()
+                    && slots.edge_stops.iter().all(Option::is_none)
+                    && (slots.radial_shape.is_some()
+                        || slots.radial_extent.is_some()
+                        || slots.radial_at.is_some()));
+            if has_radial {
+                let sh = slots.radial_shape.unwrap_or(RadialShape::Ellipse);
+                let ex = fmt_radial_extent(
+                    slots.radial_extent.unwrap_or(RadialExtent::FarthestCorner),
+                );
+                let default_at = (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0));
+                let at = slots.radial_at.as_ref().unwrap_or(&default_at);
+                let (fc, fp, tc, tp) = fmt_stops(slots.radial_stops.as_ref());
+                imgs.push(format!(
+                    "radial-gradient({} {ex} at {} {}, {fc} {fp}, {tc} {tp})",
+                    fmt_radial_shape(sh),
+                    fmt_length_expr(&at.0),
+                    fmt_length_expr(&at.1)
+                ));
+            }
+            if slots.conic_angle.is_some() || slots.conic_stops.is_some() {
+                let deg = slots.conic_angle.unwrap_or(0.0);
+                let default_at = (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0));
+                let at = slots.radial_at.as_ref().unwrap_or(&default_at);
+                let (fc, fp, tc, tp) = fmt_stops(slots.conic_stops.as_ref());
+                imgs.push(format!(
+                    "conic-gradient(from {}deg at {} {}, {fc} {fp}, {tc} {tp})",
+                    fmt_num(deg),
+                    fmt_length_expr(&at.0),
+                    fmt_length_expr(&at.1)
+                ));
             }
             if !imgs.is_empty() {
                 out.push(format!("mask-image: {}{imp}", imgs.join(", ")));
@@ -3037,7 +3000,17 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
         if let Some(t) = mods.mask_type {
             out.push(format!("mask-type: {}{imp}", t.to_css()));
         }
-        if let Some(c) = mods.composite {
+        if let Some(ref list) = mods.composite_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|c| c.to_css())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-composite: {joined}{imp}"));
+            }
+        } else if let Some(c) = mods.composite {
             out.push(format!("mask-composite: {}{imp}", c.to_css()));
         }
         if let Some(r) = mods.repeat {

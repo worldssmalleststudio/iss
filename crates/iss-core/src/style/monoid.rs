@@ -775,35 +775,9 @@ fn strip_mask_image_decl(
             },
         ) => {
             let mut out: MaskGradientSlots<OwnedStorage> = (**ls).clone();
-            if rs.kind.is_some() {
-                out.kind = None;
-            }
-            if rs.implicit_kind.is_some() {
-                out.implicit_kind = None;
-            }
-            if rs.radial_shape.is_some() {
-                out.radial_shape = None;
-            }
-            if rs.radial_extent.is_some() {
-                out.radial_extent = None;
-            }
-            if rs.radial_at.is_some() {
-                out.radial_at = None;
-            }
-            if rs.from.is_some() {
-                out.from = None;
-            }
-            if rs.from_pos.is_some() {
-                out.from_pos = None;
-            }
-            if rs.to.is_some() {
-                out.to = None;
-            }
-            if rs.to_pos.is_some() {
-                out.to_pos = None;
-            }
-            for i in 0..4 {
-                if let (Some(le), Some(re)) = (&mut out.edge_stops[i], &rs.edge_stops[i]) {
+            let diff_stop = |le_opt: &mut Option<crate::values::MaskEdgeStopSpec<OwnedStorage>>,
+                             re_opt: &Option<crate::values::MaskEdgeStopSpec<OwnedStorage>>| {
+                if let (Some(le), Some(re)) = (le_opt.as_mut(), re_opt.as_ref()) {
                     if re.from_color.is_some() {
                         le.from_color = None;
                     }
@@ -821,9 +795,33 @@ fn strip_mask_image_decl(
                         && le.to_color.is_none()
                         && le.to_pos.is_none()
                     {
-                        out.edge_stops[i] = None;
+                        *le_opt = None;
                     }
                 }
+            };
+            if rs.linear_angle.is_some() {
+                out.linear_angle = None;
+            }
+            diff_stop(&mut out.linear_stops, &rs.linear_stops);
+            if rs.radial_explicit {
+                out.radial_explicit = false;
+            }
+            if rs.radial_shape.is_some() {
+                out.radial_shape = None;
+            }
+            if rs.radial_extent.is_some() {
+                out.radial_extent = None;
+            }
+            if rs.radial_at.is_some() {
+                out.radial_at = None;
+            }
+            diff_stop(&mut out.radial_stops, &rs.radial_stops);
+            if rs.conic_angle.is_some() {
+                out.conic_angle = None;
+            }
+            diff_stop(&mut out.conic_stops, &rs.conic_stops);
+            for i in 0..4 {
+                diff_stop(&mut out.edge_stops[i], &rs.edge_stops[i]);
             }
             if out.is_empty() && !*resets_prior {
                 MaskImageSource::Unset
@@ -847,8 +845,9 @@ fn strip_mask_image_decl(
             if rm.mask_type.is_some() {
                 out.mask_type = None;
             }
-            if rm.composite.is_some() {
+            if rm.composite.is_some() || rm.composite_list.is_some() {
                 out.composite = None;
+                out.composite_list = None;
             }
             if rm.size.is_some() {
                 out.size = None;

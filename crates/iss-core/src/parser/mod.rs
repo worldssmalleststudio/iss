@@ -1460,6 +1460,16 @@ pub(crate) trait StyleSink {
         self.push_mask_mod(m);
     }
     #[inline]
+    fn set_mask_composite_list(&mut self, list: Vec<MaskComposite>) {
+        let mut m = crate::values::MaskModifiers::empty();
+        if list.len() == 1 {
+            m.composite = Some(list[0]);
+        } else {
+            m.composite_list = Some(Arc::from(list));
+        }
+        self.push_mask_mod(m);
+    }
+    #[inline]
     fn set_mask_mode(&mut self, mode: MaskMode) {
         let mut m = crate::values::MaskModifiers::empty();
         m.mode = Some(mode);
@@ -1514,9 +1524,7 @@ pub(crate) trait StyleSink {
     #[inline]
     fn set_mask_linear_angle(&mut self, deg: f32) {
         let mut s = MaskGradientSlots::empty();
-        s.kind = Some(GradientKind::Linear {
-            direction: LinearDirection::AngleDeg(deg),
-        });
+        s.linear_angle = Some(deg);
         self.push_base_order(
             PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
@@ -1525,11 +1533,7 @@ pub(crate) trait StyleSink {
     #[inline]
     fn set_mask_radial(&mut self) {
         let mut s = MaskGradientSlots::empty();
-        s.kind = Some(GradientKind::Radial {
-            shape: RadialShape::Ellipse,
-            size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-            center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-        });
+        s.radial_explicit = true;
         self.push_base_order(
             PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
@@ -1565,10 +1569,7 @@ pub(crate) trait StyleSink {
     #[inline]
     fn set_mask_conic_angle(&mut self, deg: f32) {
         let mut s = MaskGradientSlots::empty();
-        s.kind = Some(GradientKind::Conic {
-            from_angle_deg: deg,
-            center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-        });
+        s.conic_angle = Some(deg);
         self.push_base_order(
             PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
@@ -1577,47 +1578,28 @@ pub(crate) trait StyleSink {
     #[inline]
     fn set_mask_stop_color(&mut self, mask: u8, is_to: bool, color: IssColor) {
         let mut s = MaskGradientSlots::empty();
+        let make_stop = || {
+            let mut es = MaskEdgeStopSpec::empty();
+            if is_to {
+                es.to_color = Some(ColorExpr::Solid(color));
+            } else {
+                es.from_color = Some(ColorExpr::Solid(color));
+            }
+            es
+        };
         let edge_bits = mask & 0x0F;
         if edge_bits != 0 {
             for edge in 0..4usize {
                 if (edge_bits & (1 << edge)) != 0 {
-                    let mut es = MaskEdgeStopSpec::empty();
-                    if is_to {
-                        es.to_color = Some(ColorExpr::Solid(color));
-                    } else {
-                        es.from_color = Some(ColorExpr::Solid(color));
-                    }
-                    s.edge_stops[edge] = Some(es);
+                    s.edge_stops[edge] = Some(make_stop());
                 }
             }
-            self.push_base_order(
-                PropValue::MaskImage(MaskImageDecl::slots(s, false)),
-                PropertyOrder::MASK_STOP_AXIS,
-            );
-            return;
-        }
-        if (mask & (1 << 5)) != 0 {
-            s.implicit_kind = Some(GradientKind::Radial {
-                shape: RadialShape::Ellipse,
-                size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-            });
+        } else if (mask & (1 << 5)) != 0 {
+            s.radial_stops = Some(make_stop());
         } else if (mask & (1 << 6)) != 0 {
-            s.implicit_kind = Some(GradientKind::Conic {
-                from_angle_deg: 0.0,
-                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-            });
-        }
-        let stop = GradientStopSpec {
-            color: ColorExpr::Solid(color),
-            position: None,
-            position_end: None,
-            hint: None,
-        };
-        if is_to {
-            s.to = Some(stop);
+            s.conic_stops = Some(make_stop());
         } else {
-            s.from = Some(stop);
+            s.linear_stops = Some(make_stop());
         }
         self.push_base_order(
             PropValue::MaskImage(MaskImageDecl::slots(s, false)),
@@ -1632,41 +1614,28 @@ pub(crate) trait StyleSink {
         } else {
             LengthExpr::Percent(val)
         };
+        let make_stop = || {
+            let mut es = MaskEdgeStopSpec::empty();
+            if is_to {
+                es.to_pos = Some(pos.clone());
+            } else {
+                es.from_pos = Some(pos.clone());
+            }
+            es
+        };
         let edge_bits = mask & 0x0F;
         if edge_bits != 0 {
             for edge in 0..4usize {
                 if (edge_bits & (1 << edge)) != 0 {
-                    let mut es = MaskEdgeStopSpec::empty();
-                    if is_to {
-                        es.to_pos = Some(pos.clone());
-                    } else {
-                        es.from_pos = Some(pos.clone());
-                    }
-                    s.edge_stops[edge] = Some(es);
+                    s.edge_stops[edge] = Some(make_stop());
                 }
             }
-            self.push_base_order(
-                PropValue::MaskImage(MaskImageDecl::slots(s, false)),
-                PropertyOrder::MASK_STOP_AXIS,
-            );
-            return;
-        }
-        if (mask & (1 << 5)) != 0 {
-            s.implicit_kind = Some(GradientKind::Radial {
-                shape: RadialShape::Ellipse,
-                size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-            });
+        } else if (mask & (1 << 5)) != 0 {
+            s.radial_stops = Some(make_stop());
         } else if (mask & (1 << 6)) != 0 {
-            s.implicit_kind = Some(GradientKind::Conic {
-                from_angle_deg: 0.0,
-                center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-            });
-        }
-        if is_to {
-            s.to_pos = Some(pos);
+            s.conic_stops = Some(make_stop());
         } else {
-            s.from_pos = Some(pos);
+            s.linear_stops = Some(make_stop());
         }
         self.push_base_order(
             PropValue::MaskImage(MaskImageDecl::slots(s, false)),
@@ -2271,11 +2240,12 @@ fn push_prop_lint_slots(
                     resets_prior,
                 } => {
                     let flags = [
-                        slots.kind.is_some() || slots.implicit_kind.is_some(),
-                        slots.from.is_some(),
-                        slots.to.is_some(),
-                        slots.from_pos.is_some(),
-                        slots.to_pos.is_some(),
+                        slots.linear_angle.is_some(),
+                        slots.linear_stops.is_some(),
+                        slots.radial_explicit,
+                        slots.radial_stops.is_some(),
+                        slots.conic_angle.is_some(),
+                        slots.conic_stops.is_some(),
                         slots.edge_stops[0].is_some(),
                         slots.edge_stops[1].is_some(),
                         slots.edge_stops[2].is_some(),
@@ -2296,7 +2266,7 @@ fn push_prop_lint_slots(
                 let mflags = [
                     m.mode.is_some(),
                     m.mask_type.is_some(),
-                    m.composite.is_some(),
+                    m.composite.is_some() || m.composite_list.is_some(),
                     m.size.is_some(),
                     m.position.is_some(),
                     m.repeat.is_some(),

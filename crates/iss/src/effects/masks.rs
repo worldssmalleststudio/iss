@@ -408,6 +408,20 @@ fn hash_gpu_mask_key(
                     fnv1a_u64(&mut h, &f32_q(st.t).to_le_bytes());
                     fnv1a_u64(&mut h, &f32_q(st.hint_ratio).to_le_bytes());
                 }
+                if let Some(ref spec) = cg.tile_spec {
+                    match &spec.kind {
+                        iss_core::values::GradientKind::Linear { .. } => fnv1a_u64(&mut h, &[10]),
+                        iss_core::values::GradientKind::Radial { shape, size, .. } => {
+                            let ext_tag = match size {
+                                iss_core::values::RadialSizeSpec::Extent(e) => *e as u8,
+                                iss_core::values::RadialSizeSpec::ExplicitCircle(_) => 10,
+                                iss_core::values::RadialSizeSpec::ExplicitEllipse(_, _) => 11,
+                            };
+                            fnv1a_u64(&mut h, &[11, *shape as u8, ext_tag]);
+                        }
+                        iss_core::values::GradientKind::Conic { .. } => fnv1a_u64(&mut h, &[12]),
+                    }
+                }
             }
             PaintImage::Image(src) => {
                 fnv1a_u64(&mut h, &[2]);

@@ -1970,25 +1970,25 @@ impl EmitConst for MaskGradientSlots<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
         let _ = write!(
             out,
-            "{root}::values::MaskGradientSlots::<{root}::storage::StaticStorage> {{ kind: "
+            "{root}::values::MaskGradientSlots::<{root}::storage::StaticStorage> {{ linear_angle: "
         );
-        self.kind.emit_const(out, root);
-        out.push_str(", implicit_kind: ");
-        self.implicit_kind.emit_const(out, root);
+        self.linear_angle.emit_const(out, root);
+        out.push_str(", linear_stops: ");
+        self.linear_stops.emit_const(out, root);
+        out.push_str(", radial_explicit: ");
+        self.radial_explicit.emit_const(out, root);
         out.push_str(", radial_shape: ");
         self.radial_shape.emit_const(out, root);
         out.push_str(", radial_extent: ");
         self.radial_extent.emit_const(out, root);
         out.push_str(", radial_at: ");
         self.radial_at.emit_const(out, root);
-        out.push_str(", from: ");
-        self.from.emit_const(out, root);
-        out.push_str(", from_pos: ");
-        self.from_pos.emit_const(out, root);
-        out.push_str(", to: ");
-        self.to.emit_const(out, root);
-        out.push_str(", to_pos: ");
-        self.to_pos.emit_const(out, root);
+        out.push_str(", radial_stops: ");
+        self.radial_stops.emit_const(out, root);
+        out.push_str(", conic_angle: ");
+        self.conic_angle.emit_const(out, root);
+        out.push_str(", conic_stops: ");
+        self.conic_stops.emit_const(out, root);
         out.push_str(", edge_stops: ");
         self.edge_stops.emit_const(out, root);
         out.push_str(" }");
@@ -2006,6 +2006,8 @@ impl EmitConst for MaskModifiers<OwnedStorage> {
         self.mask_type.emit_const(out, root);
         out.push_str(", composite: ");
         self.composite.emit_const(out, root);
+        out.push_str(", composite_list: ");
+        self.composite_list.emit_const(out, root);
         out.push_str(", size: ");
         self.size.emit_const(out, root);
         out.push_str(", position: ");

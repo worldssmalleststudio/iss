@@ -162,9 +162,9 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn mask_contain(mut self) -> Self { self.push_mask_mod(|s| s.size = Some(BgSize::Contain)); self }
             #[inline] pub fn mask_type_alpha(mut self) -> Self { self.push_mask_mod(|s| s.mask_type = Some(MaskType::Alpha)); self }
             #[inline] pub fn mask_type_luminance(mut self) -> Self { self.push_mask_mod(|s| s.mask_type = Some(MaskType::Luminance)); self }
-            #[inline] pub fn mask_linear(mut self) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Linear { direction: LinearDirection::AngleDeg(0.0) })); self }
-            #[inline] pub fn mask_radial(mut self) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Radial { shape: RadialShape::Ellipse, size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner), center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)) })); self }
-            #[inline] pub fn mask_conic(mut self) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Conic { from_angle_deg: 0.0, center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)) })); self }
+            #[inline] pub fn mask_linear(mut self) -> Self { self.push_mask_slot(|s| s.linear_angle = Some(0.0)); self }
+            #[inline] pub fn mask_radial(mut self) -> Self { self.push_mask_slot(|s| s.radial_explicit = true); self }
+            #[inline] pub fn mask_conic(mut self) -> Self { self.push_mask_slot(|s| s.conic_angle = Some(0.0)); self }
             #[inline] pub fn mask_circle(mut self) -> Self { self.push_mask_slot(|s| s.radial_shape = Some(RadialShape::Circle)); self }
             #[inline] pub fn mask_ellipse(mut self) -> Self { self.push_mask_slot(|s| s.radial_shape = Some(RadialShape::Ellipse)); self }
             #[inline] pub fn mask_radial_circle(self) -> Self { self.mask_circle() }

@@ -27,7 +27,7 @@ use crate::style::{
     BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BorderStyle, GradientInterp,
     IssDirection,
     MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, OutlineStyle, PseudoElement,
-    RadialExtent, SelectorEvalContext, ShadowPreset,
+    RadialExtent, RadialShape, SelectorEvalContext, ShadowPreset,
 };
 use crate::token::{TokenExpr, TokenId, TokenTable, TokenValue};
 use crate::values::{
@@ -841,6 +841,15 @@ impl<'a> ResolveCtx<'a> {
             },
             other => other,
         });
+        let composite_for = |idx: usize, fallback: MaskComposite| -> MaskComposite {
+            if let Some(list) = mods.and_then(|m| m.composite_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.composite).unwrap_or(fallback)
+        };
         match &decl.source {
             crate::values::MaskImageSource::Unset | crate::values::MaskImageSource::None => {
                 MaskStack::EMPTY
@@ -849,10 +858,11 @@ impl<'a> ResolveCtx<'a> {
                 let resolved: Vec<ComputedMaskLayer> = layers
                     .as_ref()
                     .iter()
-                    .map(|l| ComputedMaskLayer {
+                    .enumerate()
+                    .map(|(idx, l)| ComputedMaskLayer {
                         source: self.paint_image(&l.source),
                         mode: mod_eff_mode.unwrap_or(l.mode),
-                        composite: mods.and_then(|m| m.composite).unwrap_or(l.composite),
+                        composite: composite_for(idx, l.composite),
                         size: mods.and_then(|m| m.size).unwrap_or(l.size),
                         position: mods
                             .and_then(|m| m.position.as_ref())
@@ -874,6 +884,71 @@ impl<'a> ResolveCtx<'a> {
                     .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
                         (self.length(x), self.length(y))
                     });
+                let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
+                let eff_size = mods.and_then(|m| m.size).unwrap_or(BgSize::Auto);
+                let eff_repeat = mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat);
+                let eff_origin = mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border);
+                let eff_clip = mods.and_then(|m| m.clip).unwrap_or(MaskClip::Border);
+
+                let resolve_stop_len = |opt: Option<&LengthExpr<S>>, default_pct: f32| -> (f32, LengthExpr<OwnedStorage>) {
+                    match opt {
+                        Some(p) => {
+                            let rl = self.length(p);
+                            let t = rl.resolve_px(100.0) * 0.01;
+                            let expr = match rl {
+                                ResolvedLength::Px(v) => LengthExpr::Px(v),
+                                ResolvedLength::Percent(pct) => LengthExpr::Percent(pct),
+                                ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+                                ResolvedLength::Calc(_) => LengthExpr::Px(rl.resolve_px(0.0)),
+                            };
+                            (t, expr)
+                        }
+                        None => (default_pct * 0.01, LengthExpr::Percent(default_pct)),
+                    }
+                };
+                let resolve_stop_pair = |opt_es: Option<&crate::values::MaskEdgeStopSpec<S>>| {
+                    let from_c = opt_es
+                        .and_then(|es| es.from_color.as_ref())
+                        .and_then(|c| self.color(c))
+                        .unwrap_or(IssColor::BLACK);
+                    let to_c = opt_es
+                        .and_then(|es| es.to_color.as_ref())
+                        .and_then(|c| self.color(c))
+                        .unwrap_or(IssColor::TRANSPARENT);
+                    let (from_t, from_expr) =
+                        resolve_stop_len(opt_es.and_then(|es| es.from_pos.as_ref()), 0.0);
+                    let (to_t, to_expr) =
+                        resolve_stop_len(opt_es.and_then(|es| es.to_pos.as_ref()), 100.0);
+                    let stops = SmallCopyCow::from_vec(vec![
+                        ResolvedGradientStop {
+                            color: from_c,
+                            t: from_t,
+                            hint_ratio: 0.5,
+                        },
+                        ResolvedGradientStop {
+                            color: to_c,
+                            t: to_t,
+                            hint_ratio: 0.5,
+                        },
+                    ]);
+                    let spec_stops: Arc<[GradientStopSpec<OwnedStorage>]> = Arc::from(vec![
+                        GradientStopSpec {
+                            color: ColorExpr::Solid(from_c),
+                            position: Some(from_expr),
+                            position_end: None,
+                            hint: None,
+                        },
+                        GradientStopSpec {
+                            color: ColorExpr::Solid(to_c),
+                            position: Some(to_expr),
+                            position_end: None,
+                            hint: None,
+                        },
+                    ]);
+                    (from_t, to_t, stops, spec_stops)
+                };
+
+                // 1. Edge masks `[top, right, bottom, left]` (`mask-{t,r,b,l,x,y}-*`).
                 let edge_dirs = [
                     crate::GradientDirection::ToT,
                     crate::GradientDirection::ToR,
@@ -885,24 +960,15 @@ impl<'a> ResolveCtx<'a> {
                         let rad = edge_dirs[edge].angle_deg().to_radians();
                         let dx = rad.sin();
                         let dy = -rad.cos();
-                        let from_c = es
-                            .from_color
-                            .as_ref()
-                            .and_then(|c| self.color(c))
-                            .unwrap_or(IssColor::BLACK);
-                        let to_c = es
-                            .to_color
-                            .as_ref()
-                            .and_then(|c| self.color(c))
-                            .unwrap_or(IssColor::TRANSPARENT);
-                        let from_t = es
-                            .from_pos
-                            .as_ref()
-                            .map_or(0.0, |p| self.length(p).resolve_px(100.0) * 0.01);
-                        let to_t = es
-                            .to_pos
-                            .as_ref()
-                            .map_or(1.0, |p| self.length(p).resolve_px(100.0) * 0.01);
+                        let (from_t, to_t, stops, spec_stops) = resolve_stop_pair(Some(es));
+                        let spec = GradientSpec {
+                            kind: GradientKind::Linear {
+                                direction: LinearDirection::SideOrCorner(edge_dirs[edge]),
+                            },
+                            repeating: false,
+                            interp: GradientInterp::Srgb,
+                            stops: spec_stops,
+                        };
                         let grad = ConcreteGradient {
                             kind: ResolvedGradientKind::Linear {
                                 p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
@@ -912,157 +978,209 @@ impl<'a> ResolveCtx<'a> {
                             interp: GradientInterp::Srgb,
                             repeat_start: from_t,
                             repeat_span: (to_t - from_t).max(1e-4),
-                            stops: SmallCopyCow::from_vec(vec![
-                                ResolvedGradientStop {
-                                    color: from_c,
-                                    t: from_t,
-                                    hint_ratio: 0.5,
-                                },
-                                ResolvedGradientStop {
-                                    color: to_c,
-                                    t: to_t,
-                                    hint_ratio: 0.5,
-                                },
-                            ]),
-                            tile_spec: None,
+                            stops,
+                            tile_spec: Some(Arc::new(spec)),
                         };
-                        let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
+                        let idx = layers.len();
                         layers.push(ComputedMaskLayer {
                             source: PaintImage::Gradient(grad),
                             mode: eff_mode,
-                            composite: mods
-                                .and_then(|m| m.composite)
-                                .unwrap_or(MaskComposite::Intersect),
-                            size: mods.and_then(|m| m.size).unwrap_or(BgSize::Auto),
+                            composite: composite_for(idx, MaskComposite::Intersect),
+                            size: eff_size,
                             position: pos.clone(),
-                            repeat: mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat),
-                            origin: mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border),
-                            clip: mods.and_then(|m| m.clip).unwrap_or(MaskClip::Border),
+                            repeat: eff_repeat,
+                            origin: eff_origin,
+                            clip: eff_clip,
                         });
                     }
                 }
-                let implicit_linear = slots.kind.is_none()
-                    && slots.implicit_kind.is_none()
-                    && (slots.from.is_some()
-                        || slots.to.is_some()
-                        || slots.from_pos.is_some()
-                        || slots.to_pos.is_some());
-                let eff_kind_owned = implicit_linear.then_some(GradientKind::Linear {
-                    direction: LinearDirection::AngleDeg(0.0),
-                });
-                if let Some(kind) = slots
-                    .kind
-                    .as_ref()
-                    .or(slots.implicit_kind.as_ref())
-                    .or(eff_kind_owned.as_ref())
-                {
-                    let mut stops = Vec::with_capacity(2);
-                    let mut from_st = match slots.from {
-                        Some(ref from) => self.resolve_stop_spec(from, 0.0),
-                        None => ResolvedGradientStop {
-                            color: IssColor::BLACK,
-                            t: 0.0,
-                            hint_ratio: 0.5,
+
+                // 2. Linear mask layer (`mask-linear-*`).
+                if slots.linear_angle.is_some() || slots.linear_stops.is_some() {
+                    let deg = slots.linear_angle.unwrap_or(0.0);
+                    let rad = deg.to_radians();
+                    let dx = rad.sin();
+                    let dy = -rad.cos();
+                    let (from_t, to_t, stops, spec_stops) =
+                        resolve_stop_pair(slots.linear_stops.as_ref());
+                    let spec = GradientSpec {
+                        kind: GradientKind::Linear {
+                            direction: LinearDirection::AngleDeg(deg),
                         },
-                    };
-                    if let Some(ref p) = slots.from_pos {
-                        from_st.t = self.length(p).resolve_px(100.0) * 0.01;
-                    }
-                    stops.push(from_st);
-                    let mut to_st = match slots.to {
-                        Some(ref to) => self.resolve_stop_spec(to, 1.0),
-                        None => ResolvedGradientStop {
-                            color: IssColor::TRANSPARENT,
-                            t: 1.0,
-                            hint_ratio: 0.5,
-                        },
-                    };
-                    if let Some(ref p) = slots.to_pos {
-                        to_st.t = self.length(p).resolve_px(100.0) * 0.01;
-                    }
-                    stops.push(to_st);
-                    let grad_kind = match kind {
-                        GradientKind::Linear { direction } => {
-                            let deg = match direction {
-                                LinearDirection::AngleDeg(d) => *d,
-                                LinearDirection::SideOrCorner(dir) => dir.angle_deg(),
-                            };
-                            let rad = deg.to_radians();
-                            let dx = rad.sin();
-                            let dy = -rad.cos();
-                            ResolvedGradientKind::Linear {
-                                p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
-                                p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
-                            }
-                        }
-                        GradientKind::Radial { size, center, .. } => {
-                            let c = slots.radial_at.as_ref().unwrap_or(center);
-                            let cx = self.length(&c.0).resolve_px(1.0);
-                            let cy = self.length(&c.1).resolve_px(1.0);
-                            let extent = slots.radial_extent.unwrap_or(match size {
-                                RadialSizeSpec::Extent(e) => *e,
-                                RadialSizeSpec::ExplicitCircle(_)
-                                | RadialSizeSpec::ExplicitEllipse(_, _) => {
-                                    RadialExtent::FarthestCorner
-                                }
-                            });
-                            let (rx, ry) = match extent {
-                                RadialExtent::ClosestSide => {
-                                    (cx.min(1.0 - cx).max(1e-4), cy.min(1.0 - cy).max(1e-4))
-                                }
-                                RadialExtent::FarthestSide => {
-                                    (cx.max(1.0 - cx).max(1e-4), cy.max(1.0 - cy).max(1e-4))
-                                }
-                                RadialExtent::ClosestCorner => {
-                                    let d = cx.min(1.0 - cx).hypot(cy.min(1.0 - cy)).max(1e-4);
-                                    (d, d)
-                                }
-                                RadialExtent::FarthestCorner => {
-                                    let d = cx.max(1.0 - cx).hypot(cy.max(1.0 - cy)).max(1e-4);
-                                    (d, d)
-                                }
-                            };
-                            ResolvedGradientKind::Radial {
-                                center: [cx, cy],
-                                rx,
-                                ry,
-                            }
-                        }
-                        GradientKind::Conic {
-                            from_angle_deg,
-                            center,
-                        } => {
-                            let c = slots.radial_at.as_ref().unwrap_or(center);
-                            ResolvedGradientKind::Conic {
-                                center: [
-                                    self.length(&c.0).resolve_px(1.0),
-                                    self.length(&c.1).resolve_px(1.0),
-                                ],
-                                from_angle_rad: from_angle_deg.to_radians(),
-                            }
-                        }
-                    };
-                    let grad = ConcreteGradient {
-                        kind: grad_kind,
                         repeating: false,
                         interp: GradientInterp::Srgb,
-                        repeat_start: 0.0,
-                        repeat_span: 1.0,
-                        stops: SmallCopyCow::from_vec(stops),
-                        tile_spec: None,
+                        stops: spec_stops,
                     };
-                    let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
+                    let grad = ConcreteGradient {
+                        kind: ResolvedGradientKind::Linear {
+                            p0: [0.5 - 0.5 * dx, 0.5 - 0.5 * dy],
+                            p1: [0.5 + 0.5 * dx, 0.5 + 0.5 * dy],
+                        },
+                        repeating: false,
+                        interp: GradientInterp::Srgb,
+                        repeat_start: from_t,
+                        repeat_span: (to_t - from_t).max(1e-4),
+                        stops,
+                        tile_spec: Some(Arc::new(spec)),
+                    };
+                    let idx = layers.len();
                     layers.push(ComputedMaskLayer {
                         source: PaintImage::Gradient(grad),
                         mode: eff_mode,
-                        composite: mods.and_then(|m| m.composite).unwrap_or(MaskComposite::Add),
-                        size: mods.and_then(|m| m.size).unwrap_or(BgSize::Auto),
-                        position: pos,
-                        repeat: mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat),
-                        origin: mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border),
-                        clip: mods.and_then(|m| m.clip).unwrap_or(MaskClip::Border),
+                        composite: composite_for(idx, MaskComposite::Intersect),
+                        size: eff_size,
+                        position: pos.clone(),
+                        repeat: eff_repeat,
+                        origin: eff_origin,
+                        clip: eff_clip,
                     });
                 }
+
+                // 3. Radial mask layer (`mask-radial-*`, `mask-circle`, `mask-ellipse`).
+                let has_radial = slots.radial_explicit
+                    || slots.radial_stops.is_some()
+                    || (layers.is_empty()
+                        && slots.conic_angle.is_none()
+                        && slots.conic_stops.is_none()
+                        && (slots.radial_shape.is_some()
+                            || slots.radial_extent.is_some()
+                            || slots.radial_at.is_some()));
+                if has_radial {
+                    let shape = slots.radial_shape.unwrap_or(RadialShape::Ellipse);
+                    let extent = slots.radial_extent.unwrap_or(RadialExtent::FarthestCorner);
+                    let default_center =
+                        (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0));
+                    let c = slots.radial_at.as_ref().unwrap_or(&default_center);
+                    let cx_rl = self.length(&c.0);
+                    let cy_rl = self.length(&c.1);
+                    let cx = cx_rl.resolve_px(1.0);
+                    let cy = cy_rl.resolve_px(1.0);
+                    let (rx, ry) = match extent {
+                        RadialExtent::ClosestSide => {
+                            (cx.min(1.0 - cx).max(1e-4), cy.min(1.0 - cy).max(1e-4))
+                        }
+                        RadialExtent::FarthestSide => {
+                            (cx.max(1.0 - cx).max(1e-4), cy.max(1.0 - cy).max(1e-4))
+                        }
+                        RadialExtent::ClosestCorner => {
+                            let d = cx.min(1.0 - cx).hypot(cy.min(1.0 - cy)).max(1e-4);
+                            (d, d)
+                        }
+                        RadialExtent::FarthestCorner => {
+                            let d = cx.max(1.0 - cx).hypot(cy.max(1.0 - cy)).max(1e-4);
+                            (d, d)
+                        }
+                    };
+                    let resolved_center = (
+                        match cx_rl {
+                            ResolvedLength::Px(v) => LengthExpr::Px(v),
+                            ResolvedLength::Percent(p) => LengthExpr::Percent(p),
+                            ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+                            ResolvedLength::Calc(_) => LengthExpr::Px(cx_rl.resolve_px(0.0)),
+                        },
+                        match cy_rl {
+                            ResolvedLength::Px(v) => LengthExpr::Px(v),
+                            ResolvedLength::Percent(p) => LengthExpr::Percent(p),
+                            ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+                            ResolvedLength::Calc(_) => LengthExpr::Px(cy_rl.resolve_px(0.0)),
+                        },
+                    );
+                    let (from_t, to_t, stops, spec_stops) =
+                        resolve_stop_pair(slots.radial_stops.as_ref());
+                    let spec = GradientSpec {
+                        kind: GradientKind::Radial {
+                            shape,
+                            size: RadialSizeSpec::Extent(extent),
+                            center: resolved_center,
+                        },
+                        repeating: false,
+                        interp: GradientInterp::Srgb,
+                        stops: spec_stops,
+                    };
+                    let grad = ConcreteGradient {
+                        kind: ResolvedGradientKind::Radial {
+                            center: [cx, cy],
+                            rx,
+                            ry,
+                        },
+                        repeating: false,
+                        interp: GradientInterp::Srgb,
+                        repeat_start: from_t,
+                        repeat_span: (to_t - from_t).max(1e-4),
+                        stops,
+                        tile_spec: Some(Arc::new(spec)),
+                    };
+                    let idx = layers.len();
+                    layers.push(ComputedMaskLayer {
+                        source: PaintImage::Gradient(grad),
+                        mode: eff_mode,
+                        composite: composite_for(idx, MaskComposite::Intersect),
+                        size: eff_size,
+                        position: pos.clone(),
+                        repeat: eff_repeat,
+                        origin: eff_origin,
+                        clip: eff_clip,
+                    });
+                }
+
+                // 4. Conic mask layer (`mask-conic-*`).
+                if slots.conic_angle.is_some() || slots.conic_stops.is_some() {
+                    let deg = slots.conic_angle.unwrap_or(0.0);
+                    let default_center =
+                        (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0));
+                    let c = slots.radial_at.as_ref().unwrap_or(&default_center);
+                    let cx_rl = self.length(&c.0);
+                    let cy_rl = self.length(&c.1);
+                    let resolved_center = (
+                        match cx_rl {
+                            ResolvedLength::Px(v) => LengthExpr::Px(v),
+                            ResolvedLength::Percent(p) => LengthExpr::Percent(p),
+                            ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+                            ResolvedLength::Calc(_) => LengthExpr::Px(cx_rl.resolve_px(0.0)),
+                        },
+                        match cy_rl {
+                            ResolvedLength::Px(v) => LengthExpr::Px(v),
+                            ResolvedLength::Percent(p) => LengthExpr::Percent(p),
+                            ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
+                            ResolvedLength::Calc(_) => LengthExpr::Px(cy_rl.resolve_px(0.0)),
+                        },
+                    );
+                    let (from_t, to_t, stops, spec_stops) =
+                        resolve_stop_pair(slots.conic_stops.as_ref());
+                    let spec = GradientSpec {
+                        kind: GradientKind::Conic {
+                            from_angle_deg: deg,
+                            center: resolved_center,
+                        },
+                        repeating: false,
+                        interp: GradientInterp::Srgb,
+                        stops: spec_stops,
+                    };
+                    let grad = ConcreteGradient {
+                        kind: ResolvedGradientKind::Conic {
+                            center: [cx_rl.resolve_px(1.0), cy_rl.resolve_px(1.0)],
+                            from_angle_rad: deg.to_radians(),
+                        },
+                        repeating: false,
+                        interp: GradientInterp::Srgb,
+                        repeat_start: from_t,
+                        repeat_span: (to_t - from_t).max(1e-4),
+                        stops,
+                        tile_spec: Some(Arc::new(spec)),
+                    };
+                    let idx = layers.len();
+                    layers.push(ComputedMaskLayer {
+                        source: PaintImage::Gradient(grad),
+                        mode: eff_mode,
+                        composite: composite_for(idx, MaskComposite::Intersect),
+                        size: eff_size,
+                        position: pos,
+                        repeat: eff_repeat,
+                        origin: eff_origin,
+                        clip: eff_clip,
+                    });
+                }
+
                 if layers.is_empty() {
                     MaskStack::EMPTY
                 } else {

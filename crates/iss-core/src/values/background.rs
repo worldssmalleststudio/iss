@@ -604,21 +604,29 @@ impl MaskEdgeStopSpec<OwnedStorage> {
     }
 }
 
-/// Composable Tailwind v4 mask gradient utility slots (`mask-linear-*`, `mask-t-from-*`, etc.).
+/// Composable Tailwind v4 mask gradient utility slots (`mask-linear-*`, `mask-radial-*`,
+/// `mask-conic-*`, `mask-t-from-*`, etc.) with independent per-layer stop colors and positions.
 ///
-/// Layer modifiers (`mode`, `mask_type`, `composite`, `size`, `position`, `repeat`, `origin`,
-/// `clip`) live orthogonally in [`MaskModifiers`] so image source resets never break associativity.
+/// Layer modifiers (`mode`, `mask_type`, `composite`, `composite_list`, `size`, `position`,
+/// `repeat`, `origin`, `clip`) live orthogonally in [`MaskModifiers`] so image source resets
+/// never break associativity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaskGradientSlots<S: Storage> {
-    pub kind: Option<GradientKind<S>>,
-    pub implicit_kind: Option<GradientKind<S>>,
+    /// Explicit angle for `mask-linear` / `mask-linear-<deg>`.
+    pub linear_angle: Option<f32>,
+    /// Independent from/to stops for `mask-linear-{from,to}-*`.
+    pub linear_stops: Option<MaskEdgeStopSpec<S>>,
+    /// Explicit activation for bare `mask-radial` / `mask-radial-[...]`.
+    pub radial_explicit: bool,
     pub radial_shape: Option<RadialShape>,
     pub radial_extent: Option<RadialExtent>,
     pub radial_at: Option<(LengthExpr<S>, LengthExpr<S>)>,
-    pub from: Option<GradientStopSpec<S>>,
-    pub from_pos: Option<LengthExpr<S>>,
-    pub to: Option<GradientStopSpec<S>>,
-    pub to_pos: Option<LengthExpr<S>>,
+    /// Independent from/to stops for `mask-radial-{from,to}-*`.
+    pub radial_stops: Option<MaskEdgeStopSpec<S>>,
+    /// Explicit starting angle for `mask-conic` / `mask-conic-<deg>`.
+    pub conic_angle: Option<f32>,
+    /// Independent from/to stops for `mask-conic-{from,to}-*`.
+    pub conic_stops: Option<MaskEdgeStopSpec<S>>,
     /// Per-edge masks `[top, right, bottom, left]` for Tailwind v4.1 `mask-{t,r,b,l,x,y}-*`.
     pub edge_stops: [Option<MaskEdgeStopSpec<S>>; 4],
 }
@@ -628,46 +636,46 @@ impl Copy for MaskGradientSlots<StaticStorage> {}
 impl<S: Storage> MaskGradientSlots<S> {
     pub const fn empty() -> Self {
         Self {
-            kind: None,
-            implicit_kind: None,
+            linear_angle: None,
+            linear_stops: None,
+            radial_explicit: false,
             radial_shape: None,
             radial_extent: None,
             radial_at: None,
-            from: None,
-            from_pos: None,
-            to: None,
-            to_pos: None,
+            radial_stops: None,
+            conic_angle: None,
+            conic_stops: None,
             edge_stops: [None, None, None, None],
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.kind.is_none()
-            && self.implicit_kind.is_none()
+        self.linear_angle.is_none()
+            && self.linear_stops.is_none()
+            && !self.radial_explicit
             && self.radial_shape.is_none()
             && self.radial_extent.is_none()
             && self.radial_at.is_none()
-            && self.from.is_none()
-            && self.from_pos.is_none()
-            && self.to.is_none()
-            && self.to_pos.is_none()
+            && self.radial_stops.is_none()
+            && self.conic_angle.is_none()
+            && self.conic_stops.is_none()
             && self.edge_stops.iter().all(Option::is_none)
     }
 
     pub fn to_owned_slots(&self) -> MaskGradientSlots<OwnedStorage> {
         MaskGradientSlots {
-            kind: self.kind.as_ref().map(GradientKind::to_owned_spec),
-            implicit_kind: self.implicit_kind.as_ref().map(GradientKind::to_owned_spec),
+            linear_angle: self.linear_angle,
+            linear_stops: self.linear_stops.as_ref().map(MaskEdgeStopSpec::to_owned_spec),
+            radial_explicit: self.radial_explicit,
             radial_shape: self.radial_shape,
             radial_extent: self.radial_extent,
             radial_at: self
                 .radial_at
                 .as_ref()
                 .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
-            from: self.from.as_ref().map(GradientStopSpec::to_owned_spec),
-            from_pos: self.from_pos.as_ref().map(LengthExpr::to_owned_expr),
-            to: self.to.as_ref().map(GradientStopSpec::to_owned_spec),
-            to_pos: self.to_pos.as_ref().map(LengthExpr::to_owned_expr),
+            radial_stops: self.radial_stops.as_ref().map(MaskEdgeStopSpec::to_owned_spec),
+            conic_angle: self.conic_angle,
+            conic_stops: self.conic_stops.as_ref().map(MaskEdgeStopSpec::to_owned_spec),
             edge_stops: [
                 self.edge_stops[0].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
                 self.edge_stops[1].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
@@ -680,7 +688,7 @@ impl<S: Storage> MaskGradientSlots<S> {
 
 impl MaskGradientSlots<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
-        let merge_edge = |a: &Option<MaskEdgeStopSpec<OwnedStorage>>,
+        let merge_stop = |a: &Option<MaskEdgeStopSpec<OwnedStorage>>,
                           b: &Option<MaskEdgeStopSpec<OwnedStorage>>| match (a, b) {
             (Some(x), Some(y)) => Some(x.overlay(y)),
             (None, Some(y)) => Some(y.clone()),
@@ -688,34 +696,35 @@ impl MaskGradientSlots<OwnedStorage> {
             (None, None) => None,
         };
         Self {
-            kind: other.kind.clone().or_else(|| self.kind.clone()),
-            implicit_kind: other
-                .implicit_kind
-                .clone()
-                .or_else(|| self.implicit_kind.clone()),
+            linear_angle: other.linear_angle.or(self.linear_angle),
+            linear_stops: merge_stop(&self.linear_stops, &other.linear_stops),
+            radial_explicit: other.radial_explicit || self.radial_explicit,
             radial_shape: other.radial_shape.or(self.radial_shape),
             radial_extent: other.radial_extent.or(self.radial_extent),
             radial_at: other.radial_at.clone().or_else(|| self.radial_at.clone()),
-            from: other.from.clone().or_else(|| self.from.clone()),
-            from_pos: other.from_pos.clone().or_else(|| self.from_pos.clone()),
-            to: other.to.clone().or_else(|| self.to.clone()),
-            to_pos: other.to_pos.clone().or_else(|| self.to_pos.clone()),
+            radial_stops: merge_stop(&self.radial_stops, &other.radial_stops),
+            conic_angle: other.conic_angle.or(self.conic_angle),
+            conic_stops: merge_stop(&self.conic_stops, &other.conic_stops),
             edge_stops: [
-                merge_edge(&self.edge_stops[0], &other.edge_stops[0]),
-                merge_edge(&self.edge_stops[1], &other.edge_stops[1]),
-                merge_edge(&self.edge_stops[2], &other.edge_stops[2]),
-                merge_edge(&self.edge_stops[3], &other.edge_stops[3]),
+                merge_stop(&self.edge_stops[0], &other.edge_stops[0]),
+                merge_stop(&self.edge_stops[1], &other.edge_stops[1]),
+                merge_stop(&self.edge_stops[2], &other.edge_stops[2]),
+                merge_stop(&self.edge_stops[3], &other.edge_stops[3]),
             ],
         }
     }
 }
 
-/// Orthogonal mask layer modifiers (`mode`, `mask_type`, `composite`, `size`, `position`, `repeat`, `origin`, `clip`).
+/// Orthogonal mask layer modifiers (`mode`, `mask_type`, `composite`, `composite_list`, `size`,
+/// `position`, `repeat`, `origin`, `clip`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaskModifiers<S: Storage> {
     pub mode: Option<MaskMode>,
     pub mask_type: Option<crate::MaskType>,
     pub composite: Option<MaskComposite>,
+    /// Multi-layer per-layer `mask-composite` list (e.g. `[mask-composite:add,exclude]`),
+    /// cyclically applied across layers per CSS Masking Level 1 7.13.
+    pub composite_list: Option<S::Slice<MaskComposite>>,
     pub size: Option<BgSize>,
     pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
     pub repeat: Option<MaskRepeat>,
@@ -731,6 +740,7 @@ impl<S: Storage> MaskModifiers<S> {
             mode: None,
             mask_type: None,
             composite: None,
+            composite_list: None,
             size: None,
             position: None,
             repeat: None,
@@ -743,6 +753,7 @@ impl<S: Storage> MaskModifiers<S> {
         self.mode.is_none()
             && self.mask_type.is_none()
             && self.composite.is_none()
+            && self.composite_list.is_none()
             && self.size.is_none()
             && self.position.is_none()
             && self.repeat.is_none()
@@ -755,6 +766,10 @@ impl<S: Storage> MaskModifiers<S> {
             mode: self.mode,
             mask_type: self.mask_type,
             composite: self.composite,
+            composite_list: self
+                .composite_list
+                .as_ref()
+                .map(|sl| Arc::from(sl.as_ref())),
             size: self.size,
             position: self
                 .position
@@ -769,10 +784,18 @@ impl<S: Storage> MaskModifiers<S> {
 
 impl MaskModifiers<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
+        let (composite, composite_list) = if other.composite_list.is_some() {
+            (None, other.composite_list.clone())
+        } else if other.composite.is_some() {
+            (other.composite, None)
+        } else {
+            (self.composite, self.composite_list.clone())
+        };
         Self {
             mode: other.mode.or(self.mode),
             mask_type: other.mask_type.or(self.mask_type),
-            composite: other.composite.or(self.composite),
+            composite,
+            composite_list,
             size: other.size.or(self.size),
             position: other.position.clone().or_else(|| self.position.clone()),
             repeat: other.repeat.or(self.repeat),

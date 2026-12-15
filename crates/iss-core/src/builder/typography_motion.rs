@@ -12,8 +12,8 @@ use crate::style::*;
 use crate::values::{
     AnimationSpec, ColorExpr,
     ColorOrAuto, CompositorHint, ContentSpec, CursorSpec, DropShadowOp, EasingSpec, FilterChainSpec,
-    FilterDecl, FontFamilyEntrySpec, GradientKind, GradientStopSpec, LengthExpr, LetterSpacingExpr,
-    LineHeightExpr, LinearDirection, ListStyleTypeSpec, RadialSizeSpec, RingDecl,
+    FilterDecl, FontFamilyEntrySpec, LengthExpr, LetterSpacingExpr,
+    LineHeightExpr, ListStyleTypeSpec, MaskEdgeStopSpec, RingDecl,
     ScrollbarColorsSpec, TransformDecl, TransitionTargetSpec,
 };
 
@@ -387,8 +387,8 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn mask_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_mask_mod(|m| m.position = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
             #[inline] pub fn mask_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_mask_mod(|m| m.size = Some(BgSize::Custom(w, h))); self }
             #[inline] pub fn mask_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_mask_mod(|m| m.size = Some(BgSize::Custom(BgSizeDim::Px(w.to_px_raw()), BgSizeDim::Px(h.to_px_raw())))); self }
-            #[inline] pub fn mask_linear_deg(mut self, deg: f32) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Linear { direction: LinearDirection::AngleDeg(deg) })); self }
-            #[inline] pub fn mask_conic_deg(mut self, deg: f32) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Conic { from_angle_deg: deg, center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)) })); self }
+            #[inline] pub fn mask_linear_deg(mut self, deg: f32) -> Self { self.push_mask_slot(|s| s.linear_angle = Some(deg)); self }
+            #[inline] pub fn mask_conic_deg(mut self, deg: f32) -> Self { self.push_mask_slot(|s| s.conic_angle = Some(deg)); self }
             #[inline] pub fn mask_radial_at(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_mask_slot(|s| s.radial_at = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
             #[inline] pub fn mask_radial_at_top_left(self) -> Self { self.mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(0.0)) }
             #[inline] pub fn mask_radial_at_top(self) -> Self { self.mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(0.0)) }
@@ -441,138 +441,24 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn mask_y_to_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_edge_stop((1 << 0) | (1 << 2), |e| e.to_pos = Some(LengthExpr::Px(v))); self }
             #[inline] pub fn mask_y_from_color(mut self, c: IssColor) -> Self { self.push_mask_edge_stop((1 << 0) | (1 << 2), |e| e.from_color = Some(ColorExpr::Solid(c))); self }
             #[inline] pub fn mask_y_to_color(mut self, c: IssColor) -> Self { self.push_mask_edge_stop((1 << 0) | (1 << 2), |e| e.to_color = Some(ColorExpr::Solid(c))); self }
-            #[inline] pub fn mask_linear_from_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.from_pos = Some(LengthExpr::Percent(pct))); self }
-            #[inline] pub fn mask_linear_to_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.to_pos = Some(LengthExpr::Percent(pct))); self }
-            #[inline] pub fn mask_linear_from_px(mut self, px: impl Px) -> Self { self.push_mask_slot(|s| s.from_pos = Some(LengthExpr::Px(px.to_px_raw()))); self }
-            #[inline] pub fn mask_linear_to_px(mut self, px: impl Px) -> Self { self.push_mask_slot(|s| s.to_pos = Some(LengthExpr::Px(px.to_px_raw()))); self }
-            #[inline] pub fn mask_linear_from_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.from = Some(GradientStopSpec { color: ColorExpr::Solid(c), position: None, position_end: None, hint: None })); self }
-            #[inline] pub fn mask_linear_to_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.to = Some(GradientStopSpec { color: ColorExpr::Solid(c), position: None, position_end: None, hint: None })); self }
-            #[inline] pub fn mask_radial_from_pct(mut self, pct: f32) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Radial {
-                        shape: RadialShape::Ellipse,
-                        size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.from_pos = Some(LengthExpr::Percent(pct));
-                });
-                self
-            }
-            #[inline] pub fn mask_radial_to_pct(mut self, pct: f32) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Radial {
-                        shape: RadialShape::Ellipse,
-                        size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.to_pos = Some(LengthExpr::Percent(pct));
-                });
-                self
-            }
-            #[inline] pub fn mask_radial_from_px(mut self, px: impl Px) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Radial {
-                        shape: RadialShape::Ellipse,
-                        size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.from_pos = Some(LengthExpr::Px(px.to_px_raw()));
-                });
-                self
-            }
-            #[inline] pub fn mask_radial_to_px(mut self, px: impl Px) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Radial {
-                        shape: RadialShape::Ellipse,
-                        size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.to_pos = Some(LengthExpr::Px(px.to_px_raw()));
-                });
-                self
-            }
-            #[inline] pub fn mask_radial_from_color(mut self, c: IssColor) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Radial {
-                        shape: RadialShape::Ellipse,
-                        size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.from = Some(GradientStopSpec { color: ColorExpr::Solid(c), position: None, position_end: None, hint: None });
-                });
-                self
-            }
-            #[inline] pub fn mask_radial_to_color(mut self, c: IssColor) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Radial {
-                        shape: RadialShape::Ellipse,
-                        size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner),
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.to = Some(GradientStopSpec { color: ColorExpr::Solid(c), position: None, position_end: None, hint: None });
-                });
-                self
-            }
-            #[inline] pub fn mask_conic_from_pct(mut self, pct: f32) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Conic {
-                        from_angle_deg: 0.0,
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.from_pos = Some(LengthExpr::Percent(pct));
-                });
-                self
-            }
-            #[inline] pub fn mask_conic_to_pct(mut self, pct: f32) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Conic {
-                        from_angle_deg: 0.0,
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.to_pos = Some(LengthExpr::Percent(pct));
-                });
-                self
-            }
-            #[inline] pub fn mask_conic_from_px(mut self, px: impl Px) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Conic {
-                        from_angle_deg: 0.0,
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.from_pos = Some(LengthExpr::Px(px.to_px_raw()));
-                });
-                self
-            }
-            #[inline] pub fn mask_conic_to_px(mut self, px: impl Px) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Conic {
-                        from_angle_deg: 0.0,
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.to_pos = Some(LengthExpr::Px(px.to_px_raw()));
-                });
-                self
-            }
-            #[inline] pub fn mask_conic_from_color(mut self, c: IssColor) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Conic {
-                        from_angle_deg: 0.0,
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.from = Some(GradientStopSpec { color: ColorExpr::Solid(c), position: None, position_end: None, hint: None });
-                });
-                self
-            }
-            #[inline] pub fn mask_conic_to_color(mut self, c: IssColor) -> Self {
-                self.push_mask_slot(|s| {
-                    s.implicit_kind = Some(GradientKind::Conic {
-                        from_angle_deg: 0.0,
-                        center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
-                    });
-                    s.to = Some(GradientStopSpec { color: ColorExpr::Solid(c), position: None, position_end: None, hint: None });
-                });
-                self
-            }
+            #[inline] pub fn mask_linear_from_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.linear_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_pos = Some(LengthExpr::Percent(pct))); self }
+            #[inline] pub fn mask_linear_to_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.linear_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_pos = Some(LengthExpr::Percent(pct))); self }
+            #[inline] pub fn mask_linear_from_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_slot(|s| s.linear_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_pos = Some(LengthExpr::Px(v))); self }
+            #[inline] pub fn mask_linear_to_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_slot(|s| s.linear_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_pos = Some(LengthExpr::Px(v))); self }
+            #[inline] pub fn mask_linear_from_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.linear_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_color = Some(ColorExpr::Solid(c))); self }
+            #[inline] pub fn mask_linear_to_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.linear_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_color = Some(ColorExpr::Solid(c))); self }
+            #[inline] pub fn mask_radial_from_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.radial_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_pos = Some(LengthExpr::Percent(pct))); self }
+            #[inline] pub fn mask_radial_to_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.radial_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_pos = Some(LengthExpr::Percent(pct))); self }
+            #[inline] pub fn mask_radial_from_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_slot(|s| s.radial_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_pos = Some(LengthExpr::Px(v))); self }
+            #[inline] pub fn mask_radial_to_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_slot(|s| s.radial_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_pos = Some(LengthExpr::Px(v))); self }
+            #[inline] pub fn mask_radial_from_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.radial_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_color = Some(ColorExpr::Solid(c))); self }
+            #[inline] pub fn mask_radial_to_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.radial_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_color = Some(ColorExpr::Solid(c))); self }
+            #[inline] pub fn mask_conic_from_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.conic_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_pos = Some(LengthExpr::Percent(pct))); self }
+            #[inline] pub fn mask_conic_to_pct(mut self, pct: f32) -> Self { self.push_mask_slot(|s| s.conic_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_pos = Some(LengthExpr::Percent(pct))); self }
+            #[inline] pub fn mask_conic_from_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_slot(|s| s.conic_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_pos = Some(LengthExpr::Px(v))); self }
+            #[inline] pub fn mask_conic_to_px(mut self, px: impl Px) -> Self { let v = px.to_px_raw(); self.push_mask_slot(|s| s.conic_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_pos = Some(LengthExpr::Px(v))); self }
+            #[inline] pub fn mask_conic_from_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.conic_stops.get_or_insert_with(MaskEdgeStopSpec::empty).from_color = Some(ColorExpr::Solid(c))); self }
+            #[inline] pub fn mask_conic_to_color(mut self, c: IssColor) -> Self { self.push_mask_slot(|s| s.conic_stops.get_or_insert_with(MaskEdgeStopSpec::empty).to_color = Some(ColorExpr::Solid(c))); self }
             #[inline] pub fn divide_y_w(mut self, px: impl Px) -> Self { self.push_prop(PropValue::DivideY(Some(LengthExpr::Px(px.to_px_raw())))); self }
             #[inline] pub fn divide_x_w(mut self, px: impl Px) -> Self { self.push_prop(PropValue::DivideX(Some(LengthExpr::Px(px.to_px_raw())))); self }
             #[inline] pub fn divide_color(mut self, c: IssColor) -> Self { self.push_prop(PropValue::DivideColor(ColorExpr::Solid(c))); self }
