@@ -338,10 +338,18 @@ pub(super) fn shape_raw_text_buffer(
     let shaping = ct::Shaping::Advanced;
     buffer.set_text(font_system.raw(), content, &attrs, shaping, None);
     let mut min_bounds = gtext::align(&mut buffer, font_system.raw(), align_x);
-    if min_bounds.width.is_finite() && min_bounds.width > 0.0 && eff_tracking > 0.0 {
-        // Include a small positive tracking tolerance without inflating single-word pills so
-        // subsequent flex layout passes constrained to `min_bounds.width` never wrap the last word.
-        min_bounds.width += eff_tracking.min(0.35);
+    if min_bounds.width.is_finite() && min_bounds.width > 0.0 {
+        // Include a small float-rounding safety margin (larger when positive tracking is active)
+        // without inflating widths past available bounds, so subsequent flex layout passes
+        // constrained to `min_bounds.width` never wrap the last word due to 1e-5 f32 drift.
+        let pad = if eff_tracking > 0.0 {
+            eff_tracking.min(0.35)
+        } else {
+            0.02
+        };
+        if !bounds.width.is_finite() || min_bounds.width + pad <= bounds.width {
+            min_bounds.width += pad;
+        }
     }
     RAW_TEXT_SHAPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(target_arch = "wasm32"))]

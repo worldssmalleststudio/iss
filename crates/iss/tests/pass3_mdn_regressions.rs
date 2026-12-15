@@ -238,6 +238,60 @@ where
     );
 }
 
+fn check_h4_flex_col_stretch_never_shrinks_subpixel_text<R>(renderer: &R)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // Regression caught by Scene 027 ("Release Ledger"): an auto-width flex-col inside a flex-row
+    // must never shrink a single-line text child via rounded-down `snap_lc < item_cross`, which
+    // would force its last word ("Verification") to wrap onto a clipped 2nd line.
+    let mut header: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            col_tw(
+                vec![
+                    text_tw(
+                        "Release Ledger",
+                        tw!("text-[15px] leading-5 font-bold tracking-tight text-stone-950"),
+                    )
+                    .into(),
+                    text_tw(
+                        "ISS v0.3.0 / Dec 15 Verification",
+                        tw!("text-[10px] leading-3.5 tabular-nums text-stone-500"),
+                    )
+                    .into(),
+                ],
+                tw!("gap-0.5"),
+            ),
+            box_tw(Space::new(), tw!("w-[96px] h-[24px] rounded-lg bg-stone-100")),
+        ],
+        tw!("w-[456px] items-center justify-between"),
+    );
+    let node = layout_root(&mut header, renderer, 520.0, 120.0);
+    // Find the subtitle text node (line-height 14px); if it wrapped onto 2 lines its height would be ~28px
+    // or its width would shrink below the 1-line unwrapped width (~140px+).
+    fn collect_heights(n: &iced::advanced::layout::Node, out: &mut Vec<Size>) {
+        if n.children().is_empty() {
+            out.push(n.size());
+        } else {
+            for c in n.children() {
+                collect_heights(c, out);
+            }
+        }
+    }
+    let mut leaves = Vec::new();
+    collect_heights(&node, &mut leaves);
+    let subtitle = leaves
+        .iter()
+        .find(|s| (s.height - 14.0).abs() <= 1.0 && s.width > 120.0);
+    assert!(
+        subtitle.is_some(),
+        "subtitle 'ISS v0.3.0 / Dec 15 Verification' must remain single-line (~14px tall, >120px wide), leaves={leaves:?}"
+    );
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_pass3 {
     use super::*;
@@ -269,6 +323,11 @@ mod skia_pass3 {
     #[test]
     fn pass3_023_flex_col_shrinks_146px_rows_to_145px_inside_332px_inner_height() {
         check_023_flex_col_shrink(&make_renderer());
+    }
+
+    #[test]
+    fn stage_h4_027_flex_col_stretch_never_shrinks_subpixel_text() {
+        check_h4_flex_col_stretch_never_shrinks_subpixel_text(&make_renderer());
     }
 }
 
@@ -303,5 +362,6 @@ mod wgpu_pass3 {
         check_014_flex_wrap_reverse_ml_auto(&renderer);
         check_015_aspect_ratio_and_image(&renderer);
         check_023_flex_col_shrink(&renderer);
+        check_h4_flex_col_stretch_never_shrinks_subpixel_text(&renderer);
     }
 }

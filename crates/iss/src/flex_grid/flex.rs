@@ -1396,11 +1396,20 @@ where
 
                 let needs_stretch =
                     eff_align == AlignItems::Stretch && !explicit_cross && !has_auto_cross;
+                // Stretching (`align-items: stretch`) expands items up to the snapped line cross
+                // size, but must never shrink an item below its measured intrinsic cross size
+                // (`snap_lc < item_cross[i]` when subpixel cross sizes round down), which would
+                // otherwise force single-line text children in auto-width flex columns to wrap and
+                // clip their last word.
+                let target_cross = if needs_stretch {
+                    snap_lc.max(item_cross[i])
+                } else {
+                    item_cross[i]
+                };
                 let already_stretched = node_stretched_to[i]
-                    .is_some_and(|s| (s - snap_lc).abs() < 1e-3)
-                    || (item_cross[i] - snap_lc).abs() < 1e-3;
+                    .is_some_and(|s| (s - target_cross).abs() < 1e-3)
+                    || (item_cross[i] - target_cross).abs() < 1e-3;
                 let node = if (needs_stretch && !already_stretched) || use_snapped_main {
-                    let target_cross = if needs_stretch { snap_lc } else { item_cross[i] };
                     let commit_limits = if is_row {
                         if needs_stretch {
                             layout::Limits::new(
