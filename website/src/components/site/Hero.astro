@@ -1,0 +1,81 @@
+---
+import Wordmark from './Wordmark.astro';
+import Ico from './Ico.astro';
+import BentoPlayer from './bento/BentoPlayer.astro';
+import BentoCardStack from './bento/BentoCardStack.astro';
+import BentoDepthGlass from './bento/BentoDepthGlass.astro';
+import { looks, bentoSnippets } from '../../data/landing';
+
+const byId = Object.fromEntries(bentoSnippets.map((b) => [b.id, b]));
+---
+
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <!-- Whisper-quiet geometric rings behind the mark, giving airy studio depth without clutter. -->
+  <svg class="hero-orbit" viewBox="0 0 1200 560" aria-hidden="true" focusable="false">
+    <circle cx="600" cy="210" r="190" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="600" cy="210" r="320" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="600" cy="210" r="460" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="888" cy="84" r="5" fill="none" stroke="currentColor" stroke-width="1" />
+    <circle cx="318" cy="356" r="7" fill="none" stroke="currentColor" stroke-width="1" />
+  </svg>
+
+  <div class="wrap hero-head" data-enter>
+    <div class="hero-mark">
+      <Wordmark variant="brand" class="hero-lockup when-default" label="ISS" />
+      <Wordmark variant="sticker" class="hero-sticker when-uwu" label="ISS" />
+      <span class="ver-pill" aria-label="Version 0.3">v0.3</span>
+    </div>
+    <h1 id="hero-title" class="display">Tailwind for Rust.</h1>
+    <p class="lede">Style native Iced apps with the Tailwind classes you already know, checked before your app compiles.</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="/guides/getting-started/">Read the setup guide <Ico name="arrow" size={16} /></a>
+      <button type="button" class="cmd" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
+        <code>cargo add iced iss</code>
+        <span class="cmd-icons" aria-hidden="true">
+          <Ico name="copy" size={15} class="ico-copy" />
+          <Ico name="check" size={15} class="ico-done" />
+        </span>
+      </button>
+      <a class="text-link" href="/utilities/">Browse 184 utilities <Ico name="arrow" size={15} /></a>
+    </div>
+  </div>
+
+  <!-- Same 1320px outer rail (.wrap) as every section below, 3 balanced frosted-glass cards -->
+  <div class="wrap bento-wrap">
+    <div class="bento-shell" data-bento>
+      <div class="bento-bar">
+        <div class="bento-looks" role="radiogroup" aria-label="Switch showcase theme">
+          {
+            looks.map((l, i) => (
+              <button
+                type="button"
+                class="look look-sm"
+                role="radio"
+                aria-checked={i === 0 ? 'true' : 'false'}
+                tabindex={i === 0 ? 0 : -1}
+                data-look-pick={l.id}
+              >
+                <span class="look-sw" aria-hidden="true">
+                  {l.swatch.map((c) => (
+                    <i style={`background:${c}`} />
+                  ))}
+                </span>
+                <span class="look-name">{l.name}</span>
+              </button>
+            ))
+          }
+        </div>
+        <span class="wasm-badge" title="All showcase widgets render live with Rust, Iced, and ISS compiled to WebAssembly">
+          <span class="wasm-dot" aria-hidden="true"></span>
+          Live Rust + ISS WASM
+        </span>
+      </div>
+
+      <div class="bento-grid">
+        <BentoPlayer meta={byId.player} />
+        <BentoCardStack meta={byId.stack} />
+        <BentoDepthGlass meta={byId.depth} />
+      </div>
+    </div>
+  </div>
+</section>

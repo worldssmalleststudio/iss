@@ -41,17 +41,17 @@ let style = IssStyle::new().p(5).bg(palette::WHITE.alpha(0.1)).backdrop_blur_md(
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `backdrop-filter-none` | `backdrop-filter: none;` | `.backdrop_filter_none()` |
 | `backdrop-filter-[blur(12px)_saturate(150%)]` | `Arbitrary backdrop pipeline;` | `.backdrop_filter_raw("blur(12px) saturate(150%)")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Requires the default `tiny-skia` Cargo feature and a translucent background (such as `bg-zinc-900/60`) so the filtered backdrop shows through.
 
-## Related Utilities
+## Related utilities
 
 [backdrop-blur](/utilities/backdrop-filter-blur/) · [backdrop-saturate](/utilities/backdrop-filter-saturate/) · [filter](/utilities/filter/)

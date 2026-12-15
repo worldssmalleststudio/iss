@@ -39,9 +39,9 @@ let style = IssStyle::new().w(64).shrink_0().bg(palette::ZINC_900);
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `w-<n> / size-<n>` | `width: calc(var(--spacing) * <n>);` | `.w(64) / .size(12)` |
 | `w-1/2 / w-2/3 / w-full` | `width: 50% / 66.667% / 100%;` | `.w_frac(1, 2) / .w_full()` |
@@ -50,6 +50,6 @@ let style = IssStyle::new().w(64).shrink_0().bg(palette::ZINC_900);
 | `w-screen / w-dvw / w-[280px]` | `Viewport units and arbitrary pixels;` | `.w_px(280)` |
 | `w-(--width-sidebar)` | `width: var(--width-sidebar);` | `.w_var("--width-sidebar")` |
 
-## Related Utilities
+## Related utilities
 
 [min-width](/utilities/min-width/) · [max-width](/utilities/max-width/) · [height](/utilities/height/) · [inline-size](/utilities/inline-size/)

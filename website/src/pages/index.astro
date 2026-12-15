@@ -1,0 +1,89 @@
+---
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/jetbrains-mono';
+import '../styles/site.css';
+import SiteNav from '../components/site/SiteNav.astro';
+import Hero from '../components/site/Hero.astro';
+import Curtain from '../components/site/Curtain.astro';
+import Looks from '../components/site/Looks.astro';
+import Proof from '../components/site/Proof.astro';
+import SiteFooter from '../components/site/SiteFooter.astro';
+import DitherBackdrop from '../components/site/DitherBackdrop.astro';
+
+const title = 'ISS: Tailwind for Rust';
+const description =
+  'ISS brings Tailwind CSS v4 classes to native Rust Iced apps. Every class is checked when your app compiles, and typed builders cover the same styles.';
+const site = 'https://iss.worldssmalleststudio.com';
+---
+
+<!doctype html>
+<html lang="en" data-look="cream" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={`${site}/`} />
+    <meta name="theme-color" content="#F6F9FC" data-theme-color />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ISS" />
+    <meta property="og:url" content={`${site}/`} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={`${site}/assets/og-card.png`} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={`${site}/assets/og-card.png`} />
+
+    <script is:inline>
+      // Pick the look before first paint: ?look=<id>, then the saved look, then the docs'
+      // light or dark choice ('starlight-theme'), which maps to Daylight Glass or Roki Midnight.
+      // ?uwu=true swaps the standard [Cat Mark] ISS lockup for the playful bubbly sticker easter egg.
+      (function () {
+        var LOOKS = { cream: ['light', '#F6F9FC'], roki: ['dark', '#0D0E12'], carbon: ['dark', '#111113'], swiss: ['light', '#FFFFFF'], paper: ['light', '#EEE8DB'] };
+        var root = document.documentElement;
+        var q = new URLSearchParams(location.search);
+        var look = q.get('look');
+        try {
+          var docs = localStorage.getItem('starlight-theme');
+          if (!LOOKS[look]) {
+            look = localStorage.getItem('iss-look');
+            if (LOOKS[look] && (docs === 'light' || docs === 'dark') && LOOKS[look][0] !== docs) look = null;
+          }
+          if (!LOOKS[look]) look = docs === 'dark' ? 'roki' : 'cream';
+        } catch (e) {
+          if (!LOOKS[look]) look = 'cream';
+        }
+        root.dataset.look = look;
+        root.dataset.theme = LOOKS[look][0];
+        root.style.colorScheme = LOOKS[look][0];
+        var meta = document.querySelector('[data-theme-color]');
+        if (meta) meta.setAttribute('content', LOOKS[look][1]);
+        if (q.get('uwu') === 'true') root.dataset.uwu = 'true';
+      })();
+    </script>
+  </head>
+  <body>
+    <DitherBackdrop />
+    <a class="skip" href="#main">Skip to content</a>
+    <SiteNav />
+    <main id="main">
+      <Hero />
+      <Curtain />
+      <Looks />
+      <Proof />
+    </main>
+    <SiteFooter />
+
+    <script>
+      import { boot } from '../scripts/site';
+      boot();
+    </script>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 ---
-title: Styling with Utilities
+title: Styling with utilities
 description: Compile-time tw!() validation, arbitrary values, calc(), /alpha color opacity, and trailing ! important modifiers.
 ---
 
@@ -7,7 +7,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 Compose native Iced interfaces from atomic Tailwind CSS v4 classes. Every `tw!()` call validates class names, arbitrary expressions, and variant chains at compile time.
 
-## Compile-Time Validation & Typo Diagnostics
+## Compile-time validation & typo diagnostics
 
 `tw!()` validates every class name during compilation. Misspelled utilities fail fast during `cargo check` with closest-match suggestions.
 
@@ -37,18 +37,18 @@ let card = IssStyle::new()
   </TabItem>
 </Tabs>
 
-## Arbitrary Values, `calc()`, and Custom Properties
+## Arbitrary values, `calc()`, and custom properties
 
-| Feature | `tw!()` Syntax | Meaning in ISS |
+| Feature | `tw!()` syntax | Meaning in ISS |
 | --- | --- | --- |
 | Arbitrary lengths | `w-[280px]`, `p-[1.25rem]`, `top-[12%]` | Exact pixel, rem (16px base), or percentage value |
 | CSS `calc()` | `w-[calc(100px+2rem)]`, `w-[calc(50%+25%)]`, `p-[calc(1rem+4px)]` | Folded at compile time for matching length or angle units |
 | Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Exact hex or RGB color parsed at compile time |
-| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales the color alpha channel |
+| Opacity modifier | `bg-sky-500/20`, `border-white/15`, `text-[#6cb8eb]/80` | Scales the color alpha channel |
 | Type disambiguation | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Tailwind v4 hint syntax for ambiguous property types |
 | Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Trailing `!` (or leading `!`) overrides base cascade rules |
 
-## Mixing `tw!()` with Typed Builders
+## Mixing `tw!()` with typed builders
 
 Static `TwStyle` handles and owned `IssStyle` builders both implement `IntoIss` and pass into any `.tw(...)` call or layout helper:
 

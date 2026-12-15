@@ -39,19 +39,19 @@ let style = IssStyle::new().text_sm().after(|s| s.content("*").ml(1).text_color(
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `content-none` | `content: none;` | `.content_none()` |
 | `content-['']` | `content: "";` | `.content("")` |
 | `content-['*']` | `content: "*";` | `.content("*")` |
 | `content-['NEW']` | `content: "NEW";` | `.content("NEW")` |
 
-## Behavior Notes
+## Behavior notes
 
 - `before:` and `after:` default to `content: ""` when styled without an explicit `content-[...]` class.
 
-## Related Utilities
+## Related utilities
 
 [list-style-type](/utilities/list-style-type/) · [position](/utilities/position/)

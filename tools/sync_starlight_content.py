@@ -3,11 +3,12 @@
 
 Reads structured utility metadata from tools/docs_data/, emits:
   - website/astro.config.mjs (with 15 collapsible utility sidebar groups)
-  - website/src/content/docs/index.mdx (Hero splash page)
+  - (the landing page lives in website/src/pages/index.astro and is not generated)
   - website/src/content/docs/guides/*.mdx (6 practical guides)
   - website/src/content/docs/core-concepts/*.mdx (5 core concepts)
   - website/src/content/docs/utilities/*.mdx (directory + all 184 utilities)
-  - website/public/assets/og-card.png (1200x630 Royal Orchid Dusk OG card, <= 80 KB)
+  - website/public/assets/og-card.png (1200x630 Daylight OG card, <= 80 KB)
+  - website/public/favicon.ico (16/32/48, matching website/public/favicon.svg)
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import brand_mark
+import sticker_mark
 from docs_data.utilities_a import SECTIONS_A, UTILITIES_A
 from docs_data.utilities_b import SECTIONS_B, UTILITIES_B
 
@@ -86,7 +89,7 @@ LIVE_UTILITY_DEMOS: dict[str, dict[str, object]] = {
     },
 }
 
-# Multi-frame interactive real iced_tiny_skia render sets for 17 key utilities.
+# Multi-frame interactive ISS render sets for 17 key utilities.
 INTERACTIVE_FRAMES: dict[str, list[dict[str, str]]] = {
     "padding": [
         {"label": "p-2", "src": "padding-p2.webp", "twClass": "p-2", "typedCall": ".p(2)"},
@@ -289,13 +292,15 @@ export default defineConfig({{
       title: 'ISS',
       description: 'Compile-time Tailwind CSS v4 utility classes and typed Rust builders for Iced.',
       logo: {{
-        src: './src/assets/iss-logo.svg',
+        light: './src/assets/iss-logo-light.svg',
+        dark: './src/assets/iss-logo-dark.svg',
         alt: 'ISS',
+        replacesTitle: true,
       }},
       favicon: '/favicon.svg',
       components: {{
-        ThemeSelect: './src/components/EmptyThemeSelect.astro',
-        ThemeProvider: './src/components/DuskThemeProvider.astro',
+        ThemeSelect: './src/components/ThemeToggle.astro',
+        ThemeProvider: './src/components/ThemeProvider.astro',
       }},
       social: [
         {{
@@ -304,7 +309,12 @@ export default defineConfig({{
           href: 'https://github.com/worldssmalleststudio/iss',
         }},
       ],
-      customCss: ['./src/styles/custom.css'],
+      customCss: [
+        '@fontsource-variable/fredoka',
+        '@fontsource-variable/plus-jakarta-sans',
+        '@fontsource-variable/jetbrains-mono',
+        './src/styles/custom.css',
+      ],
       head: [
         {{
           tag: 'link',
@@ -313,21 +323,6 @@ export default defineConfig({{
         {{
           tag: 'link',
           attrs: {{ rel: 'icon', href: '/favicon.ico', sizes: 'any' }},
-        }},
-        {{
-          tag: 'link',
-          attrs: {{ rel: 'preconnect', href: 'https://fonts.googleapis.com' }},
-        }},
-        {{
-          tag: 'link',
-          attrs: {{ rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }},
-        }},
-        {{
-          tag: 'link',
-          attrs: {{
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Reddit+Sans:wght@400..700&display=swap',
-          }},
         }},
         {{
           tag: 'meta',
@@ -373,19 +368,13 @@ export default defineConfig({{
 
 
 def write_home_page() -> None:
-    mdx = """---
-title: ISS - Tailwind for Rust Iced
-description: Compile-time Tailwind CSS v4 utility classes and typed Rust builders for Iced. Zero runtime parsing.
-template: splash
-tableOfContents: false
-pagefind: false
----
+    """The landing page is a standalone Astro page (website/src/pages/index.astro), not Starlight MDX.
 
-import HeroShowcase from '../../components/HeroShowcase.astro';
-
-<HeroShowcase />
-"""
-    write_text(os.path.join(DOCS_CONTENT_DIR, "index.mdx"), mdx)
+    Remove the old splash MDX if an older build left it behind, so the two never fight over `/`.
+    """
+    stale = os.path.join(DOCS_CONTENT_DIR, "index.mdx")
+    if os.path.exists(stale):
+        os.remove(stale)
 
 
 def write_guides() -> None:
@@ -1840,102 +1829,147 @@ import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
         write_text(os.path.join(DOCS_CONTENT_DIR, "utilities", f"{slug}.mdx"), page_mdx)
 
 
+def _site_font(package: str, file: str, weight: int, size: int):
+    """Loads a variable woff2 from the site's @fontsource-variable packages at one weight."""
+    from PIL import ImageFont
+
+    path = os.path.join(WEBSITE_DIR, "node_modules", "@fontsource-variable", package, "files", file)
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}: run `bun install` in website/ first.")
+    font = ImageFont.truetype(path, size)
+    font.set_variation_by_axes([weight])
+    return font
+
+
 def generate_og_card() -> None:
-    """Render a crisp 1200x630 Royal Orchid Dusk OG card (<= 80 KB) featuring real ISS art."""
-    from PIL import Image, ImageDraw, ImageFont
+    """Render the 1200x630 OG card (<= 80 KB) in the v5 sticker style: porcelain ground, the
+    sticker logo, a Fredoka headline and a tactile tw! card with pastel class pills."""
+    from PIL import Image, ImageDraw, features
 
     out_path = os.path.join(WEBSITE_DIR, "public", "assets", "og-card.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    W, H = 1200, 630
-    img = Image.new("RGBA", (W, H), (14, 13, 19, 255))
+    W, H, SS = 1200, 630, 2  # drawn at 2x and scaled down for clean edges
+    ink = (30, 32, 40, 255)
+    muted = (85, 90, 105, 255)
+    faint = (107, 111, 126, 255)
+    rule = (231, 225, 214, 255)
+    sky, peach, butter = (124, 196, 250, 255), (245, 163, 174, 255), (247, 211, 122, 255)
+    sky_ink, peach_ink, butter_ink = (31, 111, 174, 255), (178, 58, 80, 255), (138, 92, 10, 255)
+    white, cream = (255, 255, 255, 255), (255, 253, 249, 255)
 
-    # Soft Royal Orchid twilight radial glows (drawn on low-res and smoothly upscaled)
-    glow = Image.new("RGBA", (240, 126), (14, 13, 19, 255))
-    gpx = glow.load()
-    for y in range(126):
-        ny = y / 126.0
-        for x in range(240):
-            nx = x / 240.0
-            # Top-center violet aurora
-            d1 = ((nx - 0.50) / 0.55) ** 2 + ((ny + 0.08) / 0.58) ** 2
-            a1 = max(0.0, 1.0 - d1) ** 2 * 0.42
-            # Right orchid rose glow
-            d2 = ((nx - 0.85) / 0.45) ** 2 + ((ny - 0.35) / 0.50) ** 2
-            a2 = max(0.0, 1.0 - d2) ** 2 * 0.24
-            r = min(255, int(14 + 124 * a1 + 245 * a2))
-            g = min(255, int(13 + 58 * a1 + 208 * a2))
-            b = min(255, int(19 + 237 * a1 + 254 * a2))
-            gpx[x, y] = (r, g, b, 255)
-    img = glow.resize((W, H), Image.Resampling.BICUBIC)
+    img = Image.new("RGBA", (W * SS, H * SS), (252, 249, 244, 255))
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Subtle smoked outer glass frame (no bright white 1px wireframe!)
-    draw.rounded_rectangle([28, 28, W - 29, H - 29], radius=24, fill=(22, 20, 31, 130), outline=(56, 50, 76, 255), width=1)
+    f_h1 = _site_font("fredoka", "fredoka-latin-wght-normal.woff2", 600, 56 * SS)
+    f_title = _site_font("fredoka", "fredoka-latin-wght-normal.woff2", 600, 18 * SS)
+    f_pill = _site_font("fredoka", "fredoka-latin-wght-normal.woff2", 600, 19 * SS)
+    f_sub = _site_font("plus-jakarta-sans", "plus-jakarta-sans-latin-wght-normal.woff2", 500, 24 * SS)
+    f_label = _site_font("plus-jakarta-sans", "plus-jakarta-sans-latin-wght-normal.woff2", 600, 15 * SS)
+    f_mono = _site_font("jetbrains-mono", "jetbrains-mono-latin-wght-normal.woff2", 450, 19 * SS)
+    f_chip = _site_font("jetbrains-mono", "jetbrains-mono-latin-wght-normal.woff2", 500, 15 * SS)
 
-    # Royal Orchid (Variant B) SVG icon geometry at top-left
-    ix, iy, isz = 74, 74, 52
-    s = isz / 512.0
-    draw.rounded_rectangle([ix, iy, ix + isz, iy + isz], radius=12, fill=(124, 58, 237, 255))
-    draw.polygon([(ix + 154*s, iy + 116*s), (ix + 400*s, iy + 116*s), (ix + 346*s, iy + 236*s), (ix + 100*s, iy + 236*s)], fill=(255, 255, 255, 255))
-    draw.polygon([(ix + 166*s, iy + 276*s), (ix + 412*s, iy + 276*s), (ix + 358*s, iy + 396*s), (ix + 112*s, iy + 396*s)], fill=(245, 208, 254, 255))
-    draw.polygon([(ix + 222*s, iy + 236*s), (ix + 290*s, iy + 236*s), (ix + 274*s, iy + 276*s), (ix + 206*s, iy + 276*s)], fill=(255, 255, 255, 255))
+    def S(*v):  # noqa: N802
+        return [x * SS for x in v]
 
-    font_dir = os.path.join(REPO_ROOT, "crates", "iss-parity", "assets", "fonts")
-    f_brand = ImageFont.truetype(os.path.join(font_dir, "Inter-Bold.otf"), 32)
-    f_h1 = ImageFont.truetype(os.path.join(font_dir, "Inter-SemiBold.otf"), 64)
-    f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 25)
-    f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 20)
+    def sticker_box(x0, y0, x1, y1, r, fill, lip=4, edge=ink):
+        """A rounded box with an ink edge and a hard offset shadow, like the site's cards."""
+        draw.rounded_rectangle(S(x0, y0 + lip, x1, y1 + lip), radius=r * SS, fill=edge)
+        draw.rounded_rectangle(S(x0, y0, x1, y1), radius=r * SS, fill=fill, outline=edge, width=round(1.5 * SS))
 
-    draw.text((ix + 68, iy + 8), "ISS", font=f_brand, fill=(242, 240, 247, 255))
-    draw.text((74, 186), "Tailwind for", font=f_h1, fill=(242, 240, 247, 255))
-    draw.text((74, 260), "Rust Iced.", font=f_h1, fill=(224, 194, 254, 255))
-    draw.text((74, 360), "Compile-time classes and typed builders.", font=f_sub, fill=(168, 162, 188, 255))
-    draw.text((74, 396), "Zero runtime parsing.", font=f_sub, fill=(168, 162, 188, 255))
+    # The sticker logo, top left, with a tilted butter version pill.
+    logo = sticker_mark.render_sticker(150 * SS)
+    img.alpha_composite(logo, (68 * SS, 44 * SS))
+    draw = ImageDraw.Draw(img, "RGBA")
+    pill = Image.new("RGBA", (120 * SS, 70 * SS), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill, "RGBA")
+    pw = pd.textlength("v0.2", font=f_pill) / SS + 28
+    pd.rounded_rectangle(S(10, 13, 10 + pw, 47), radius=17 * SS, fill=ink)
+    pd.rounded_rectangle(S(10, 10, 10 + pw, 44), radius=17 * SS, fill=butter, outline=ink, width=round(1.5 * SS))
+    pd.text(((10 + pw / 2) * SS, 27 * SS), "v0.2", font=f_pill, fill=ink, anchor="mm")
+    pill = pill.rotate(8, resample=Image.Resampling.BICUBIC, expand=True)
+    img.alpha_composite(pill, (238 * SS, 70 * SS))
+    draw = ImageDraw.Draw(img, "RGBA")
 
-    # Clean cargo pill
-    draw.rounded_rectangle([74, 470, 320, 524], radius=12, fill=(11, 10, 16, 235), outline=(58, 52, 80, 255), width=1)
-    draw.text((96, 486), "$ cargo add iss", font=f_mono, fill=(218, 213, 234, 255))
+    # Headline, one line of copy and the install pill.
+    draw.text((80 * SS, 222 * SS), "Tailwind classes for", font=f_h1, fill=ink)
+    draw.text((80 * SS, 286 * SS), "native Rust apps.", font=f_h1, fill=ink)
+    draw.text((82 * SS, 384 * SS), "Tailwind classes on Iced widgets,", font=f_sub, fill=muted)
+    draw.text((82 * SS, 418 * SS), "checked when your app compiles.", font=f_sub, fill=muted)
+    cmd_w = 108 + draw.textlength("cargo add iced iss", font=f_mono) / SS
+    sticker_box(80, 476, 80 + cmd_w, 528, 26, white, lip=3)
+    draw.text((104 * SS, 502 * SS), "$", font=f_mono, fill=peach_ink, anchor="lm")
+    draw.text((126 * SS, 502 * SS), "cargo add iced iss", font=f_mono, fill=ink, anchor="lm")
+    bx = 80 + cmd_w - 44
+    draw.ellipse(S(bx, 486, bx + 32, 518), fill=butter, outline=ink, width=round(1.5 * SS))
+    # A copy glyph: two offset rounded sheets.
+    draw.rounded_rectangle(S(bx + 12, 494, bx + 22, 506), radius=2 * SS, outline=ink, width=round(1.5 * SS))
+    draw.rounded_rectangle(S(bx + 9, 497, bx + 19, 509), radius=2 * SS, fill=butter, outline=ink, width=round(1.5 * SS))
+    draw.text((80 * SS, 574 * SS), "iss.worldssmalleststudio.com", font=f_label, fill=faint)
 
-    # Composite the REAL iced_tiny_skia Now Playing render on the right side!
-    hero_webp = os.path.join(WEBSITE_DIR, "public", "renders", "hero-now-playing.webp")
-    if os.path.exists(hero_webp):
-        with Image.open(hero_webp) as raw_hero:
-            card = raw_hero.convert("RGBA").resize((520, 334), Image.Resampling.LANCZOS)
-            mask = Image.new("L", card.size, 0)
-            ImageDraw.Draw(mask).rounded_rectangle([0, 0, card.width - 1, card.height - 1], radius=18, fill=255)
-            px, py = 612, 148
-            draw.rounded_rectangle([px - 6, py - 6, px + card.width + 6, py + card.height + 6], radius=22, fill=(36, 31, 52, 200), outline=(86, 70, 128, 255), width=1)
-            img.paste(card, (px, py), mask)
+    # A tw! card: head bar, highlighted code and the class pills, colored by kind.
+    px0, py0, px1, py1 = 620, 92, 1124, 532
+    sticker_box(px0, py0, px1, py1, 22, white, lip=6)
+    draw.rounded_rectangle(S(px0 + 1.5, py0 + 1.5, px1 - 1.5, py0 + 54), radius=21 * SS, fill=cream, corners=(True, True, False, False))
+    draw.line(S(px0 + 1.5, py0 + 54, px1 - 1.5, py0 + 54), fill=rule, width=round(1.5 * SS))
+    draw.text(((px0 + 22) * SS, (py0 + 27) * SS), "src/main.rs", font=f_title, fill=ink, anchor="lm")
+    draw.rounded_rectangle(S(px1 - 112, py0 + 13, px1 - 18, py0 + 41), radius=14 * SS, fill=sky, outline=ink, width=round(1.5 * SS))
+    draw.text(((px1 - 65) * SS, (py0 + 27) * SS), "tw! macro", font=f_label, fill=ink, anchor="mm")
 
-    # Save quantized compact PNG <= 80 KB
-    rgb = img.convert("RGB").quantize(colors=192, method=Image.Quantize.MEDIANCUT)
-    rgb.save(out_path, format="PNG", optimize=True)
-    size_kb = os.path.getsize(out_path) / 1024.0
+    lh = 32
+    cx, cy = px0 + 26, py0 + 78
+    rows = [
+        [("use ", muted), ("iss", ink), ("::{", ink), ("tw", ink), (", ", ink), ("TwExt", butter_ink), ("};", ink)],
+        [],
+        [("container", ink), ("(card).", ink), ("tw", ink), ("(", ink), ("tw!", peach_ink), ("(", ink)],
+        [("    \"p-6 rounded-2xl shadow-lg", sky_ink)],
+        [("     bg-white/70 backdrop-blur-xl", sky_ink)],
+        [("     ", sky_ink), ("dark:", peach_ink), ("bg-zinc-900/70\"", sky_ink)],
+        [("))", ink)],
+    ]
+    for r, parts in enumerate(rows):
+        x = cx * SS
+        for text, color in parts:
+            draw.text((x, (cy + r * lh) * SS), text, font=f_mono, fill=color)
+            x += draw.textlength(text, font=f_mono)
+
+    sep_y = cy + len(rows) * lh + 8
+    draw.line(S(px0 + 1.5, sep_y, px1 - 1.5, sep_y), fill=rule, width=round(1.5 * SS))
+    chip_rows = [
+        [("p-6", sky), ("rounded-2xl", sky), ("bg-white/70", peach), ("shadow-lg", butter)],
+        [("backdrop-blur-xl", butter), ("dark:bg-zinc-900/70", butter)],
+    ]
+    y = sep_y + 16
+    for row in chip_rows:
+        x = px0 + 24
+        for text, fill in row:
+            w = draw.textlength(text, font=f_chip) / SS + 26
+            draw.rounded_rectangle(S(x, y + 2, x + w, y + 34), radius=17 * SS, fill=ink)
+            draw.rounded_rectangle(S(x, y, x + w, y + 32), radius=16 * SS, fill=fill, outline=ink, width=round(1.5 * SS))
+            draw.text(((x + w / 2) * SS, (y + 16) * SS), text, font=f_chip, fill=ink, anchor="mm")
+            x += w + 10
+        y += 44
+
+    img = img.resize((W, H), Image.Resampling.LANCZOS).convert("RGB")
+    # libimagequant keeps the ink edges and small code text crisp at a small palette.
+    method = Image.Quantize.LIBIMAGEQUANT if features.check_feature("libimagequant") else Image.Quantize.FASTOCTREE
+    for colors in (256, 192, 128, 96, 64):
+        img.quantize(colors=colors, method=method).save(out_path, format="PNG", optimize=True)
+        size_kb = os.path.getsize(out_path) / 1024.0
+        if size_kb <= 80.0:
+            break
     print(f"Generated {out_path} ({W}x{H}, {size_kb:.1f} KB)")
-    if size_kb > 80.0:
-        rgb2 = img.convert("RGB").quantize(colors=96, method=Image.Quantize.MEDIANCUT)
-        rgb2.save(out_path, format="PNG", optimize=True)
-        print(f"Re-quantized {out_path} ({os.path.getsize(out_path) / 1024.0:.1f} KB)")
 
 
 def generate_favicon_ico() -> None:
-    """Render a crisp multi-size (16/32/48) Royal Orchid favicon.ico matching favicon.svg."""
-    from PIL import Image, ImageDraw
-
+    """Render a multi-size (16/32/48) favicon.ico of the cat badge in website/public/favicon.svg."""
     out_path = os.path.join(WEBSITE_DIR, "public", "favicon.ico")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    # 4x supersampled 512x512 master matching website/public/favicon.svg geometry
-    sz = 512
-    img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, "RGBA")
-    draw.rounded_rectangle([24, 24, 488, 488], radius=144, fill=(124, 58, 237, 255))
-    draw.polygon([(154, 116), (400, 116), (346, 236), (100, 236)], fill=(255, 255, 255, 255))
-    draw.polygon([(166, 276), (412, 276), (358, 396), (112, 396)], fill=(245, 208, 254, 255))
-    draw.polygon([(222, 236), (290, 236), (274, 276), (206, 276)], fill=(255, 255, 255, 255))
-
-    img.save(out_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+    # Each size is drawn on its own so the small ones stay crisp.
+    sizes = (16, 32, 48)
+    frames = [sticker_mark.render_badge(n) for n in sizes]
+    frames[-1].save(out_path, format="ICO", sizes=[(n, n) for n in sizes], append_images=frames[:-1])
     print(f"Generated {out_path} ({os.path.getsize(out_path)} bytes)")
 
 
@@ -1951,6 +1985,7 @@ def main() -> None:
             shutil.rmtree(p)
 
     write_astro_config(utilities_by_section)
+    brand_mark.write_brand_assets(WEBSITE_DIR)
     write_home_page()
     write_guides()
     write_core_concepts()
@@ -1958,7 +1993,7 @@ def main() -> None:
     generate_favicon_ico()
     generate_og_card()
     print(
-        f"Synced Starlight content: 1 home + 6 guides + 5 core concepts + 1 utilities index + {len(ALL_UTILITIES)} utility pages."
+        f"Synced Starlight content: 6 guides + 5 core concepts + 1 utilities index + {len(ALL_UTILITIES)} utility pages."
     )
 
 

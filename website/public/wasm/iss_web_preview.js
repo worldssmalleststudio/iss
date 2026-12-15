@@ -1,3 +1,5 @@
+/* @ts-self-types="./iss_web_preview.d.ts" */
+
 /**
  * Interactive Iced + ISS preview instance mounted onto a single HTML5 `<canvas>`.
  */
@@ -20,16 +22,12 @@ export class PreviewApp {
         let deferred1_0;
         let deferred1_1;
         try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.previewapp_cursor(retptr, this.__wbg_ptr);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            deferred1_0 = r0;
-            deferred1_1 = r1;
-            return getStringFromWasm0(r0, r1);
+            const ret = wasm.previewapp_cursor(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
         } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
     }
     /**
@@ -62,6 +60,14 @@ export class PreviewApp {
         return ret >>> 0;
     }
     /**
+     * Alias of [`Self::needs_animation`] for clarity at JS bridge call sites.
+     * @returns {boolean}
+     */
+    has_active_motion() {
+        const ret = wasm.previewapp_has_active_motion(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * @returns {boolean}
      */
     is_dirty() {
@@ -83,13 +89,13 @@ export class PreviewApp {
         const val6 = +meta;
         let ptr0, len0, ptr1, len1;
         try {
-            ptr0 = passStringToWasm0(key_name, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
+            ptr0 = passStringToWasm0(key_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(text, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
+            ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len1 = WASM_VECTOR_LEN;
         } catch (e) {
-            if (ptr1) { wasm.__wbindgen_export3(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
         wasm.previewapp_key_down(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, val5, val6);
@@ -109,6 +115,15 @@ export class PreviewApp {
         return ret;
     }
     /**
+     * Returns `true` while 60fps active motion (CSS transitions, springs, 3D tilt, EQ) is running.
+     * @returns {boolean}
+     */
+    needs_animation() {
+        const ret = wasm.previewapp_needs_animation(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Returns `true` while any CSS transition/animation, Rust spring, or scheduled timer is active.
      * @returns {boolean}
      */
     needs_tick() {
@@ -123,26 +138,29 @@ export class PreviewApp {
      * @param {number} dpr
      */
     constructor(demo_id, logical_width, logical_height, dpr) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val2 = +logical_width;
-            const val3 = +logical_height;
-            const val4 = +dpr;
-            const ptr0 = passStringToWasm0(demo_id, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
-            const len0 = WASM_VECTOR_LEN;
-            wasm.previewapp_new(retptr, ptr0, len0, val2, val3, val4);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            if (r2) {
-                throw takeFromExternrefTable0(r1);
-            }
-            this.__wbg_ptr = r0;
-            PreviewAppFinalization.register(this, this.__wbg_ptr, this);
-            return this;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
+        const val2 = +logical_width;
+        const val3 = +logical_height;
+        const val4 = +dpr;
+        const ptr0 = passStringToWasm0(demo_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.previewapp_new(ptr0, len0, val2, val3, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
         }
+        this.__wbg_ptr = ret[0];
+        PreviewAppFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Suggested delay before the next tick in milliseconds:
+     * - `0`: run on the next rAF (60fps+ for springs, 3D tilt, `IssBox` CSS transitions, EQ)
+     * - `> 0` and `< u32::MAX`: low-frequency wakeup (e.g. 1Hz playback clock or 1500ms timer)
+     * - `u32::MAX`: fully idle (cancel rAF and timers -> 0.0% CPU)
+     * @returns {number}
+     */
+    next_tick_ms() {
+        const ret = wasm.previewapp_next_tick_ms(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * @returns {number}
@@ -230,26 +248,34 @@ export class PreviewApp {
         return ret >>> 0;
     }
     /**
+     * Updates the live backdrop blur radius (`0..=32` px) on `landing-glass-pass`.
+     * @param {number} blur_px
+     */
+    set_blur_px(blur_px) {
+        wasm.previewapp_set_blur_px(this.__wbg_ptr, blur_px);
+    }
+    /**
      * Switches the active demo on this canvas (e.g. Hero tab switch).
      * @param {string} demo_id
      */
     set_demo(demo_id) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const ptr0 = passStringToWasm0(demo_id, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
-            const len0 = WASM_VECTOR_LEN;
-            wasm.previewapp_set_demo(retptr, this.__wbg_ptr, ptr0, len0);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            if (r1) {
-                throw takeFromExternrefTable0(r0);
-            }
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
+        const ptr0 = passStringToWasm0(demo_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.previewapp_set_demo(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
     }
     /**
-     * Updates demo-specific runtime parameters (glass utility flags, palette index, focus target).
+     * Switches the active landing look (`0..=4`: Daylight Glass, Midnight, WSS Carbon,
+     * Swiss Vermilion, Archival Paper) without rebuilding the canvas.
+     * @param {number} look_idx
+     */
+    set_look(look_idx) {
+        wasm.previewapp_set_look(this.__wbg_ptr, look_idx);
+    }
+    /**
+     * Updates demo-specific runtime parameters (hero toggle mask, blur radius, deck state).
      * @param {number} a
      * @param {number} b
      */
@@ -257,8 +283,27 @@ export class PreviewApp {
         wasm.previewapp_set_params(this.__wbg_ptr, a, b);
     }
     /**
-     * Lightweight bitmask describing live interactive widget states (hover/active/focus/group
-     * for Band 1, glass flags for Band 2, palette/enabled for Band 3).
+     * Forwards the host `prefers-reduced-motion: reduce` setting to active demos.
+     * @param {boolean} reduced
+     */
+    set_reduced_motion(reduced) {
+        wasm.previewapp_set_reduced_motion(this.__wbg_ptr, reduced);
+    }
+    /**
+     * Applies a live `tw!()` class override to `landing-soft-static` or `landing-kibby-review`.
+     * Returns `true` when all classes parse cleanly, or `false` when a diagnostic is recorded
+     * (readable via `tw_diagnostic()`).
+     * @param {string} classes
+     * @returns {boolean}
+     */
+    set_tw_classes(classes) {
+        const ptr0 = passStringToWasm0(classes, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.previewapp_set_tw_classes(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
+     * Lightweight bitmask describing live interactive widget states.
      * @returns {number}
      */
     state_mask() {
@@ -266,13 +311,29 @@ export class PreviewApp {
         return ret >>> 0;
     }
     /**
-     * Advances running animations (e.g. `Now Playing` progress bar). Returns `true` if dirty.
+     * Advances running Rust springs/timers AND flags repaint for active `IssBox` CSS transitions.
      * @param {number} dt_ms
      * @returns {boolean}
      */
     tick(dt_ms) {
         const ret = wasm.previewapp_tick(this.__wbg_ptr, dt_ms);
         return ret !== 0;
+    }
+    /**
+     * Returns the most recent `iss::parse_classes` diagnostic message (empty string when valid).
+     * @returns {string}
+     */
+    tw_diagnostic() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.previewapp_tw_diagnostic(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
 }
 if (Symbol.dispose) PreviewApp.prototype[Symbol.dispose] = PreviewApp.prototype.free;
@@ -282,7 +343,7 @@ if (Symbol.dispose) PreviewApp.prototype[Symbol.dispose] = PreviewApp.prototype.
  * @param {Uint8Array | number[]} bytes
  */
 export function load_font(bytes) {
-    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_export2);
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
     wasm.load_font(ptr0, len0);
 }
@@ -345,17 +406,9 @@ const PreviewAppFinalization = (typeof FinalizationRegistry === 'undefined')
     : new FinalizationRegistry(ptr => wasm.__wbg_previewapp_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
-    const idx = wasm.__wbindgen_export();
+    const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
     return idx;
-}
-
-let cachedDataViewMemory0 = null;
-function getDataViewMemory0() {
-    if (cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined && cachedDataViewMemory0.buffer !== wasm.memory.buffer)) {
-        cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
-    }
-    return cachedDataViewMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -421,7 +474,7 @@ function passStringToWasm0(arg, malloc, realloc) {
 
 function takeFromExternrefTable0(idx) {
     const value = wasm.__wbindgen_externrefs.get(idx);
-    wasm.__wbindgen_export5(idx);
+    wasm.__externref_table_dealloc(idx);
     return value;
 }
 
@@ -459,7 +512,6 @@ function __wbg_finalize_init(instance, module) {
     wasmInstance = instance;
     wasm = instance.exports;
     wasmModule = module;
-    cachedDataViewMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;

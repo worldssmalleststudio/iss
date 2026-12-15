@@ -39,17 +39,17 @@ let style = IssStyle::new().blur_xs().grayscale().hover(|s| s.filter_none());
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `filter-none` | `filter: none;` | `.filter_none()` |
 | `filter-[blur(4px)_contrast(120%)]` | `Arbitrary filter pipeline;` | `.filter_raw("blur(4px) contrast(120%)")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Clear inherited filters in a state variant with `hover:filter-none`; requires the default `tiny-skia` Cargo feature.
 
-## Related Utilities
+## Related utilities
 
 [blur](/utilities/filter-blur/) · [brightness](/utilities/filter-brightness/) · [backdrop-filter](/utilities/backdrop-filter/)

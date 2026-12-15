@@ -39,15 +39,15 @@ let style = IssStyle::new().underline().decoration_color(palette::SKY_400).decor
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `decoration-<color>-<shade>` | `text-decoration-color: <palette>;` | `.decoration_color(palette::SKY_400)` |
 | `decoration-sky-400/70` | `Alpha-modified decoration color;` | `.decoration_color(palette::SKY_400.alpha(0.7))` |
 | `decoration-inherit / current / transparent` | `Keyword decoration colors;` | `.decoration_current()` |
 | `decoration-(--color-accent)` | `text-decoration-color: var(--color-accent);` | `.decoration_color_var("--color-accent")` |
 
-## Related Utilities
+## Related utilities
 
 [text-decoration-line](/utilities/text-decoration-line/) · [text-decoration-style](/utilities/text-decoration-style/) · [text-decoration-thickness](/utilities/text-decoration-thickness/)

@@ -38,9 +38,9 @@ let style = IssStyle::new().p(5).md(|s| s.p(6)).bg(palette::ZINC_900);
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `p-<n> / px-<n> / py-<n>` | `padding / padding-inline / padding-block;` | `.p(4) / .px(4) / .py(2)` |
 | `pt-<n> / pr-<n> / pb-<n> / pl-<n>` | `padding-top / right / bottom / left;` | `.pt(2) / .pr(3) / .pb(2) / .pl(3)` |
@@ -48,10 +48,10 @@ let style = IssStyle::new().p(5).md(|s| s.p(6)).bg(palette::ZINC_900);
 | `p-[18px] / px-[1.5rem]` | `Arbitrary pixel or rem padding;` | `.p_px(18)` |
 | `p-(--spacing-card)` | `padding: var(--spacing-card);` | `.p_var("--spacing-card")` |
 
-## Behavior Notes
+## Behavior notes
 
 - `ps-*` and `pe-*` flip automatically inside `dir_rtl(...)`.
 
-## Related Utilities
+## Related utilities
 
 [margin](/utilities/margin/) · [gap](/utilities/gap/) · [box-sizing](/utilities/box-sizing/)

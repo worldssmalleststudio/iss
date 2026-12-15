@@ -39,9 +39,9 @@ let style = IssStyle::new().absolute().top(0).right(0).translate_x_frac(1, 2).tr
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `translate-x-<n> / translate-y-<n>` | `translate: <x> <y>;` | `.translate_x(4) / .translate_y(-2)` |
 | `translate-x-1/2 / -translate-x-1/2 / full` | `Percentage/fractional shifts;` | `.translate_x_frac(-1, 2)` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().absolute().top(0).right(0).translate_x_frac(1, 2).tr
 | `translate-none` | `translate: none;` | `.translate_none()` |
 | `translate-x-[18px]` | `Arbitrary pixel shift;` | `.translate_x_px(18)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Fractional offsets like `-translate-x-1/2` resolve against the element's own measured size.
 
-## Related Utilities
+## Related utilities
 
 [top / right / bottom / left](/utilities/top-right-bottom-left/) · [rotate](/utilities/rotate/) · [scale](/utilities/scale/)

@@ -1,0 +1,75 @@
+---
+import { heroTokens, heroToggles, type BentoSnippet } from '../../../data/landing';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const toggleBitByTw = new Map(heroToggles.map((t, idx) => [t.tw, idx]));
+---
+
+<div
+  class="bcard bcard-stage bcard-fill bcard-wasm"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+>
+  <div
+    class="bstage-well bstage-wasm home-wasm-host"
+    data-home-wasm="landing-soft-static"
+    data-wasm-eager="1"
+    data-wasm-w="480"
+    data-wasm-h="320"
+    data-wasm-min-w="340"
+    data-base={base}
+  >
+    <div class="wasm-skel" aria-hidden="true">
+      <div class="wasm-skel-card">
+        <div class="wasm-skel-row">
+          <span class="wasm-skel-sq"></span>
+          <span class="wasm-skel-lines">
+            <span class="wasm-skel-bar w-44"></span>
+            <span class="wasm-skel-bar w-64"></span>
+          </span>
+        </div>
+        <span class="wasm-skel-bar w-full"></span>
+        <div class="wasm-skel-ctrls">
+          <span class="wasm-skel-dot"></span>
+          <span class="wasm-skel-dot wasm-skel-dot-lg"></span>
+          <span class="wasm-skel-dot"></span>
+        </div>
+      </div>
+    </div>
+    <canvas
+      class="home-wasm-canvas"
+      tabindex="0"
+      aria-label="Live Rust and Iced Soft Static audio player rendered with ISS in WebAssembly"
+      data-iss-canvas
+    ></canvas>
+  </div>
+
+  <div class="tokbar" role="group" aria-label="Toggle classes on the live Rust media player card">
+    <span class="tok-mac" aria-hidden="true">tw!("</span>
+    {
+      heroTokens.map((t) =>
+        t.toggle ? (
+          <button
+            type="button"
+            class="tok"
+            data-tone={t.tone}
+            data-tok={t.tw}
+            data-tok-bit={toggleBitByTw.get(t.tw)}
+            aria-pressed="true"
+          >
+            {t.tw}
+          </button>
+        ) : (
+          <span class="tok-fixed">{t.tw}</span>
+        ),
+      )
+    }
+    <span class="tok-mac" aria-hidden="true">")</span>
+  </div>
+</div>

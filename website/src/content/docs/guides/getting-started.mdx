@@ -1,5 +1,5 @@
 ---
-title: Getting Started
+title: Getting started
 description: Install ISS in a Rust Iced app, configure Cargo features, and style your first interactive widget with tw!() or iss::typed.
 ---
 
@@ -10,41 +10,41 @@ Style native Rust Iced widgets with compile-time validated Tailwind CSS v4 utili
 
 ## 1. Install ISS
 
-`iss 0.2` targets **Iced 0.14**. Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iced iss`.
+`iss 0.3` targets **Iced 0.14**. Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iced iss`.
 
 ```toml
 [dependencies]
 iced = "0.14"
-iss = "0.2"
+iss = "0.3"
 ```
 
 :::note[Using Iced 0.13?]
 If your project is still on Iced 0.13, use `iss = "0.1"` (`v0.1.0` stays on crates.io for Iced 0.13).
 :::
 
-### Cargo Features
+### Cargo features
 
 Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass (`backdrop-blur-*`), masks, and filters work out of the box.
 
-| Feature | Included by Default | What It Enables |
+| Feature | Included by default | What it enables |
 | --- | --- | --- |
 | `default` (`wgpu` + `tiny-skia`) | Yes | GPU rendering plus frosted glass (`backdrop-blur-*`), blur filters, blend modes, CSS masks, and rounded child clipping |
 | `wgpu` | Yes | Minimal GPU-only build (`default-features = false, features = ["wgpu"]`) if your app does not need blur or masks |
 | `tiny-skia` | Yes | Software renderer (`default-features = false, features = ["tiny-skia"]`) for CPU-only, headless, or WebAssembly builds |
 
 :::tip[Frosted glass (`backdrop-blur-*`)]
-To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#120f1d]/62 backdrop-blur-xl`.
+To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#10131a]/65 backdrop-blur-xl`.
 :::
 
-## 2. Style Your First Widget
+## 2. Style your first widget
 
 Import `TwExt` and call `.tw(...)` directly on built-in Iced widgets (`container`, `text`, `button`, `text_input`, `checkbox`, `scrollable`). Hover and click **Unlock** below to test the live Iced widget in your browser.
 
 <IssLiveCanvas
   demoId="vault-card"
   poster="getting-started-vault-card.webp"
-  width={520}
-  height={176}
+  width={680}
+  height={224}
   alt="Interactive Vault card widget with Unlock button rendered live by Rust Iced and ISS"
   caption="Hover and click Unlock to toggle locked and unlocked state"
 />
@@ -62,32 +62,32 @@ enum Message {
 
 fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let status = if unlocked {
-        text("Unlocked · 48 items").tw(tw!("text-xs font-medium text-[#f5d0fe]"))
+        text("Unlocked · 48 items").tw(tw!("text-xs font-medium text-amber-400"))
     } else {
-        text("Locked · 48 items").tw(tw!("text-xs text-[#a5a0b8]"))
+        text("Locked · 48 items").tw(tw!("text-xs text-slate-400"))
     };
 
     let action = if unlocked {
-        button(text("Lock").tw(tw!("text-sm font-semibold text-[#f2f0f7]")))
+        button(text("Lock").tw(tw!("text-sm font-semibold text-slate-100")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-[#2a2442] hover:bg-[#362e54] active:bg-[#221d36] border border-violet-400/35 rounded-xl cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-slate-800 hover:bg-slate-700 active:bg-slate-900 border border-amber-400/40 rounded-xl cursor-pointer"))
     } else {
         button(text("Unlock").tw(tw!("text-sm font-semibold text-white")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-xl shadow-lg shadow-violet-600/35 cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-sky-600 hover:bg-sky-500 active:bg-sky-700 rounded-xl shadow-lg shadow-sky-600/35 cursor-pointer"))
     };
 
     container(row_tw(
         [
-            col_tw([text("Vault").tw(tw!("text-base font-bold text-[#f2f0f7]")), status], tw!("gap-0.5")),
+            col_tw([text("Vault").tw(tw!("text-base font-bold text-slate-100")), status], tw!("gap-0.5")),
             action,
         ],
         tw!("w-full items-center justify-between gap-3.5"),
     ))
     .tw(if unlocked {
-        tw!("w-[412px] p-5 bg-[#1a1826] border border-violet-400/40 rounded-2xl shadow-2xl")
+        tw!("w-[412px] p-5 bg-[#171b24] border border-amber-400/40 rounded-2xl shadow-2xl")
     } else {
-        tw!("w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl")
+        tw!("w-[412px] p-5 bg-[#171b24] border border-white/10 rounded-2xl shadow-2xl")
     })
 }
 ```
@@ -106,9 +106,9 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let card = IssStyle::new()
         .w_px(412.0)
         .p(5)
-        .bg(IssColor::hex(0x1a1826))
+        .bg(IssColor::hex(0x171b24))
         .border()
-        .border_color(if unlocked { palette::VIOLET_400.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
+        .border_color(if unlocked { palette::AMBER_400.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
         .rounded_2xl()
         .shadow_2xl();
 
@@ -116,37 +116,37 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(IssColor::hex(0x2a2442))
-            .hover(|s| s.bg(IssColor::hex(0x362e54)))
-            .active(|s| s.bg(IssColor::hex(0x221d36)))
+            .bg(palette::SLATE_800)
+            .hover(|s| s.bg(palette::SLATE_700))
+            .active(|s| s.bg(palette::SLATE_900))
             .border()
-            .border_color(palette::VIOLET_400.alpha(0.35))
+            .border_color(palette::AMBER_400.alpha(0.4))
             .rounded_xl()
             .cursor_pointer()
     } else {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(palette::VIOLET_600)
-            .hover(|s| s.bg(palette::VIOLET_500))
-            .active(|s| s.bg(palette::VIOLET_700))
+            .bg(palette::SKY_600)
+            .hover(|s| s.bg(palette::SKY_500))
+            .active(|s| s.bg(palette::SKY_700))
             .rounded_xl()
             .shadow_lg()
-            .shadow_color(palette::VIOLET_600.alpha(0.35))
+            .shadow_color(palette::SKY_600.alpha(0.35))
             .cursor_pointer()
     };
 
     let status = if unlocked {
-        text("Unlocked · 48 items").tw(IssStyle::new().text_xs().font_medium().text_color(IssColor::hex(0xf5d0fe)))
+        text("Unlocked · 48 items").tw(IssStyle::new().text_xs().font_medium().text_color(palette::AMBER_400))
     } else {
-        text("Locked · 48 items").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa5a0b8)))
+        text("Locked · 48 items").tw(IssStyle::new().text_xs().text_color(palette::SLATE_400))
     };
 
     container(row_tw(
         [
             col_tw(
                 [
-                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(IssColor::hex(0xf2f0f7))),
+                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(palette::SLATE_100)),
                     status,
                 ],
                 IssStyle::new().gap(0.5),
@@ -163,7 +163,7 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
   </TabItem>
 </Tabs>
 
-## 3. Compile-Time Validation
+## 3. Compile-time validation
 
 `tw!()` parses and validates every class name at compile time, so typos fail during `cargo check` with closest-match suggestions instead of failing silently at runtime.
 
@@ -176,26 +176,26 @@ const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl sha
 // let bad = tw!("p-4 bg-banana-500");
 ```
 
-## Next Steps
+## Next steps
 
 <CardGrid>
   <LinkCard
-    title="Styling Native Widgets"
+    title="Styling native widgets"
     description="Cheat sheet for container, button, text, text_input, checkbox, scrollable, svg, and multi-child layouts."
     href="/guides/native-tw/"
   />
   <LinkCard
-    title="Reusable Styles & .mix()"
+    title="Reusable styles & .mix()"
     description="Share const styles, compose button variants with .mix(), and build clean widget helpers."
     href="/guides/reusable-styles/"
   />
   <LinkCard
-    title="Arbitrary Values & Escape Hatches"
+    title="Arbitrary values & escape hatches"
     description="Use exact pixels, hex colors, calc(), opacity modifiers, and raw Iced overrides."
     href="/guides/arbitrary-values/"
   />
   <LinkCard
-    title="Browse Utilities"
+    title="Browse utilities"
     description="Look up any Tailwind CSS v4 utility class and its iss::typed equivalent."
     href="/utilities/"
   />

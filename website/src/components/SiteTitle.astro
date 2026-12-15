@@ -1,0 +1,24 @@
+---
+import Wordmark from './site/Wordmark.astro';
+
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title sl-flex" aria-label={`${siteTitle} home`}>
+  <Wordmark variant="brand" class="docs-brand-lockup when-default" label="" />
+  <Wordmark variant="sticker" class="docs-brand-sticker when-uwu" label="" />
+  <span class="sr-only" translate="no">{siteTitle}</span>
+</a>
+
+<style>
+  @layer starlight.core {
+    .site-title {
+      align-items: center;
+      gap: 0.5rem;
+      color: var(--iss-ink);
+      text-decoration: none;
+      white-space: nowrap;
+      min-width: 0;
+    }
+  }
+</style>

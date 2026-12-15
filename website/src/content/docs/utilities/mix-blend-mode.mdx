@@ -39,9 +39,9 @@ let style = IssStyle::new().size(24).rounded_full().bg(palette::CYAN_400).mix_bl
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `mix-blend-normal` | `mix-blend-mode: normal;` | `.mix_blend_normal()` |
 | `mix-blend-multiply / screen / overlay` | `Standard photographic blend modes;` | `.mix_blend_multiply() / .mix_blend_screen()` |
@@ -50,10 +50,10 @@ let style = IssStyle::new().size(24).rounded_full().bg(palette::CYAN_400).mix_bl
 | `mix-blend-hue / saturation / color / luminosity` | `HSL non-separable blend modes;` | `.mix_blend_luminosity()` |
 | `mix-blend-plus-darker / plus-lighter` | `CSS Compositing L2 additive modes;` | `.mix_blend_plus_lighter()` |
 
-## Behavior Notes
+## Behavior notes
 
 - Wrap the parent container in `isolate` to bound blending; requires the default `tiny-skia` Cargo feature.
 
-## Related Utilities
+## Related utilities
 
 [background-blend-mode](/utilities/background-blend-mode/) · [isolation](/utilities/isolation/) · [opacity](/utilities/opacity/)

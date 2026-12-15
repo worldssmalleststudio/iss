@@ -1,0 +1,96 @@
+---
+// The ISS marks, drawn from src/data/brand.json.
+// brand: the official default identity, [Cat Mark] + crisp Inter Bold "ISS" lockup.
+// cat: the standalone flat-fill Cat Mark (square 64x64 viewBox).
+// sticker: the playful pastel bubbly sticker easter egg, shown with ?uwu=true.
+// badge / lockup / wordmark: legacy auxiliary variants.
+import brand from '../../data/brand.json';
+
+interface Props {
+  variant?: 'brand' | 'cat' | 'sticker' | 'badge' | 'lockup' | 'wordmark';
+  class?: string;
+  label?: string;
+}
+
+const { variant = 'brand', class: className = '', label = 'ISS' } = Astro.props;
+const w = brand.paths.wordmark;
+const e = brand.paths.emblem;
+const [, , ww, wh] = w.viewBox.split(' ').map(Number);
+// Lockup: 32 unit emblem, 10 unit gap, wordmark 24 units tall.
+const wk = 24 / wh;
+const lockW = 42 + ww * wk;
+const wy = (32 - wh * wk) / 2 + 1;
+// An empty label marks the mark as decoration.
+const a11y = label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' };
+---
+
+{
+  variant === 'brand' && (
+    <span class={`iss-lockup ${className}`} {...a11y}>
+      <svg
+        class="iss-cat"
+        viewBox={brand.cat.viewBox}
+        aria-hidden="true"
+        focusable="false"
+        xmlns="http://www.w3.org/2000/svg"
+        set:html={brand.cat.body}
+      />
+      <span class="iss-lockup-word" translate="no" aria-hidden="true">ISS</span>
+    </span>
+  )
+}
+{
+  variant === 'cat' && (
+    <svg
+      class={`iss-cat ${className}`}
+      viewBox={brand.cat.viewBox}
+      {...a11y}
+      xmlns="http://www.w3.org/2000/svg"
+      set:html={brand.cat.body}
+    />
+  )
+}
+{
+  variant === 'sticker' && (
+    <svg
+      class={`sticker ${className}`}
+      viewBox={brand.sticker.viewBox}
+      {...a11y}
+      xmlns="http://www.w3.org/2000/svg"
+      set:html={brand.sticker.body}
+    />
+  )
+}
+{
+  variant === 'badge' && (
+    <svg
+      class={`badge-mark ${className}`}
+      viewBox={brand.badge.viewBox}
+      {...a11y}
+      xmlns="http://www.w3.org/2000/svg"
+      set:html={brand.badge.body}
+    />
+  )
+}
+{
+  variant === 'lockup' && (
+    <svg class={`mark mark-lockup ${className}`} viewBox={`0 0 ${lockW.toFixed(3)} 32`} role="img" aria-label={label} xmlns="http://www.w3.org/2000/svg">
+      <rect class="mark-tile" width="32" height="32" rx={e.radius} />
+      <path class="mark-back" d={e.back} />
+      <path class="mark-front" d={e.front} />
+      <path class="mark-glass" d={e.overlap} />
+      <g transform={`translate(42 ${wy.toFixed(3)}) scale(${wk.toFixed(4)})`}>
+        <path class="mark-ink" d={w.ink} />
+        <path class="mark-dot" d={w.dot} />
+      </g>
+    </svg>
+  )
+}
+{
+  variant === 'wordmark' && (
+    <svg class={`mark mark-wordmark ${className}`} viewBox={w.viewBox} role="img" aria-label={label} xmlns="http://www.w3.org/2000/svg">
+      <path class="mark-ink" d={w.ink} />
+      <path class="mark-dot" d={w.dot} />
+    </svg>
+  )
+}

@@ -1,0 +1,66 @@
+---
+import type { BentoSnippet } from '../../../data/landing';
+
+interface Props {
+  meta: BentoSnippet;
+}
+const { meta } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const blurPresets = [
+  { px: 0, token: 'blur-none' },
+  { px: 8, token: 'blur-sm' },
+  { px: 16, token: 'blur-lg' },
+  { px: 24, token: 'blur-xl' },
+  { px: 32, token: 'blur-2xl' },
+];
+---
+
+<article
+  class="bcard bcard-stage bcard-depth bcard-fill bcard-wasm bcard-wasm-glass"
+  data-bento-card={meta.id}
+  data-bento-label={meta.label}
+  data-bento-widget={meta.widget}
+  data-bento-tw={meta.tw}
+>
+  <div
+    class="depth-stage depth-stage-wasm home-wasm-host"
+    data-home-wasm="landing-glass-pass"
+    data-wasm-eager="1"
+    data-wasm-w="480"
+    data-wasm-h="320"
+    data-wasm-min-w="340"
+    data-base={base}
+  >
+    <div class="wasm-skel wasm-skel-glass" aria-hidden="true">
+      <div class="wasm-skel-card">
+        <span class="wasm-skel-pill w-28"></span>
+        <span class="wasm-skel-bar w-44"></span>
+        <span class="wasm-skel-bar w-72"></span>
+      </div>
+      <span class="wasm-skel-bar w-full"></span>
+    </div>
+    <canvas
+      class="home-wasm-canvas"
+      tabindex="0"
+      aria-label="Live Rust and Iced frosted backdrop blur pass with interactive optical blur slider rendered in WebAssembly"
+      data-iss-canvas
+    ></canvas>
+  </div>
+
+  <div class="blur-presets" role="group" aria-label="Backdrop blur presets for live Rust glass pass" data-blur-presets>
+    <span class="blur-presets-lbl" aria-hidden="true">backdrop-</span>
+    {
+      blurPresets.map((p) => (
+        <button
+          type="button"
+          class="blur-preset"
+          data-blur-px={p.px}
+          aria-pressed={p.px === 24 ? 'true' : 'false'}
+        >
+          {p.token}
+        </button>
+      ))
+    }
+  </div>
+</article>

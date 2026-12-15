@@ -1,0 +1,183 @@
+---
+import Ico from './Ico.astro';
+import { looks, themeBlock, sandboxStart, presets } from '../../data/landing';
+import { highlightRust } from '../../lib/highlight-rust';
+import { classSpans } from '../../lib/receipt';
+import { typedChain } from '../../lib/typed-builder';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const lookData = JSON.stringify(looks.map((l) => ({ id: l.id, name: l.name, scheme: l.scheme, ground: l.ground, block: themeBlock(l) })));
+const presetData = JSON.stringify(presets);
+const initCount = sandboxStart.trim().split(/\s+/).filter(Boolean).length;
+---
+
+<section class="sec looks-sec" id="themes" aria-labelledby="looks-title">
+  <div class="wrap sec-head sec-head-looks">
+    <span class="eyebrow eyebrow-warm">Live theming</span>
+    <h2 id="looks-title" class="title">Swap the theme. Keep every class.</h2>
+    <p class="sec-lede">
+      Each look is one <code class="ic">@theme</code> block. Edit <code class="ic">tw!</code> classes, inspect the
+      generated typed builder, or swap themes in one place while every live Rust canvas follows.
+    </p>
+  </div>
+
+  <!-- One unified fluid workbench: themes, tw!() editor, @theme, typed builder, and live Rust WASM preview -->
+  <div class="wrap">
+    <div class="wb-shell" data-sandbox data-presets={presetData} data-start={sandboxStart}>
+      <div class="wb-bar">
+        <div class="wb-looks" role="radiogroup" aria-label="Page theme" data-looks={lookData}>
+          {
+            looks.map((l, i) => (
+              <button
+                type="button"
+                class="look look-sm"
+                role="radio"
+                aria-checked={i === 0 ? 'true' : 'false'}
+                tabindex={i === 0 ? 0 : -1}
+                data-look-pick={l.id}
+              >
+                <span class="look-sw" aria-hidden="true">
+                  {l.swatch.map((c) => (
+                    <i style={`background:${c}`} />
+                  ))}
+                </span>
+                <span class="look-name">{l.name}</span>
+              </button>
+            ))
+          }
+        </div>
+        <div class="wb-bar-meta">
+          <span class="wasm-badge" title="Parsed by real iss::parse_classes and rendered by Rust Iced in WebAssembly">
+            <span class="wasm-dot" aria-hidden="true"></span>
+            Live Rust + ISS WASM
+          </span>
+          <button type="button" class="wb-status" id="sb-diag" aria-live="polite" data-sb-diag data-state="ok">
+            <span class="wb-dot" aria-hidden="true"></span>
+            <span class="wb-status-txt" data-diag-badge>{initCount} classes ok</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="wb-grid">
+        <!-- Left: single fluid Monokai inspector with spring-gliding tabs -->
+        <div class="ed-pane wb-inspector">
+          <div class="wb-head">
+            <div class="wb-tabs" role="tablist" aria-label="Inspector view" data-wb-tabs>
+              <span class="wb-glide" data-wb-glide aria-hidden="true"></span>
+              <button type="button" class="wb-tab is-active" role="tab" id="wb-tab-tw" aria-selected="true" aria-controls="wb-panel-tw" data-wb-tab="tw">
+                tw!()
+              </button>
+              <button type="button" class="wb-tab" role="tab" id="wb-tab-theme" aria-selected="false" aria-controls="wb-panel-theme" data-wb-tab="theme">
+                @theme
+              </button>
+              <button type="button" class="wb-tab" role="tab" id="wb-tab-typed" aria-selected="false" aria-controls="wb-panel-typed" data-wb-tab="typed">
+                Typed
+              </button>
+            </div>
+            <div class="wb-head-acts">
+              <button type="button" class="ed-copy" data-wb-copy aria-label="Copy active code snippet">
+                <Ico name="copy" size={13} class="ico-copy" />
+                <Ico name="check" size={13} class="ico-done" />
+                <span>Copy</span>
+              </button>
+              <button type="button" class="wb-reset" data-sb-reset aria-label="Reset classes to default">
+                <Ico name="refresh" size={13} />
+                <span>Reset</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="wb-panes">
+            <!-- Tab 1: Live tw!() class editor + real Rust iss::parse_classes diagnostic + quick chips -->
+            <div class="wb-pane is-active" role="tabpanel" id="wb-panel-tw" aria-labelledby="wb-tab-tw" data-wb-panel="tw">
+              <div class="wb-editor" data-sb-bar>
+                <div class="wb-code-edge" aria-hidden="true">
+                  <span class="t-kw">let</span> card = <span class="t-fn">container</span>(body).<span class="t-fn">tw</span>(<span class="t-mac">tw!</span>(
+                </div>
+                <div class="wb-field">
+                  <span class="wb-q" aria-hidden="true">"</span>
+                  <div class="wb-field-inner">
+                    <div class="wb-mirror" aria-hidden="true"><span data-sb-mirror set:html={classSpans(sandboxStart)} /></div>
+                    <textarea
+                      id="sb-input"
+                      class="wb-input"
+                      rows="3"
+                      spellcheck="false"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      aria-label="Live tw! class string"
+                      aria-describedby="wb-diag-detail"
+                      data-sb-input
+                    >{sandboxStart}</textarea>
+                  </div>
+                  <span class="wb-q wb-q-end" aria-hidden="true">"</span>
+                </div>
+                <div class="wb-code-edge" aria-hidden="true">));</div>
+              </div>
+
+              <div class="wb-diag" id="wb-diag-detail" data-wb-diag data-state="ok">
+                <span class="wb-diag-tag" data-diag-tag>ok</span>
+                <code class="wb-diag-msg" data-diag-msg>All {initCount} classes parse at compile time.</code>
+                <button type="button" class="wb-fix" data-diag-fix hidden>Use fix</button>
+              </div>
+
+              <div class="wb-chips" role="group" aria-label="Try a class or typo">
+                {
+                  presets.map((p) => (
+                    <button type="button" class={`wb-chip${p.message ? ' wb-chip-typo' : ''}`} data-chip={p.tw} aria-pressed="false">
+                      {p.tw}
+                    </button>
+                  ))
+                }
+              </div>
+            </div>
+
+            <!-- Tab 2: Live @theme block synced to the selected look -->
+            <div class="wb-pane" role="tabpanel" id="wb-panel-theme" aria-labelledby="wb-tab-theme" data-wb-panel="theme" aria-hidden="true">
+              <pre class="ed-code wb-code-pane" aria-label="The @theme block for the current look"><code data-theme-block set:html={highlightRust(themeBlock(looks[0]))} /></pre>
+            </div>
+
+            <!-- Tab 3: Live Typed Rust builder synced 1:1 with tw!() -->
+            <div class="wb-pane" role="tabpanel" id="wb-panel-typed" aria-labelledby="wb-tab-typed" data-wb-panel="typed" data-sb-typed aria-hidden="true">
+              <pre class="ed-code wb-code-pane"><code set:html={highlightRust(`use iss::typed::*;\n\nlet card = ${typedChain(sandboxStart)};`)} /></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Live Rust + Iced + ISS Kibby review card rendered in WebAssembly -->
+        <div
+          class="sb-scene wb-stage wb-stage-wasm home-wasm-host"
+          data-home-wasm="landing-kibby-review"
+          data-wasm-w="480"
+          data-wasm-h="320"
+          data-wasm-min-w="360"
+          data-base={base}
+        >
+          <div class="wasm-skel" aria-hidden="true">
+            <div class="wasm-skel-card">
+              <div class="wasm-skel-row">
+                <span class="wasm-skel-dot wasm-skel-dot-lg"></span>
+                <span class="wasm-skel-lines">
+                  <span class="wasm-skel-bar w-36"></span>
+                  <span class="wasm-skel-bar w-64"></span>
+                </span>
+              </div>
+              <span class="wasm-skel-bar w-full"></span>
+              <span class="wasm-skel-bar w-72"></span>
+              <div class="wasm-skel-acts">
+                <span class="wasm-skel-pill w-20"></span>
+                <span class="wasm-skel-pill w-24"></span>
+              </div>
+            </div>
+          </div>
+          <canvas
+            class="home-wasm-canvas"
+            tabindex="0"
+            aria-label="Live Rust and Iced Kibby review card styled by the tw! class string in WebAssembly"
+            data-iss-canvas
+          ></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

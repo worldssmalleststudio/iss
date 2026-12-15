@@ -1,0 +1,162 @@
+---
+import Ico from './site/Ico.astro';
+import { GITHUB_REPO, GITHUB_URL, formatStars, getBuildTimeStars } from '../lib/github-stars';
+
+const stars = await getBuildTimeStars();
+const starsLabel = formatStars(stars);
+---
+
+<a
+  class="iss-docs-star"
+  href={GITHUB_URL}
+  target="_blank"
+  rel="noopener noreferrer"
+  aria-label={`Star us on GitHub (${stars} stars)`}
+  data-docs-gh-link
+  data-repo={GITHUB_REPO}
+>
+  <span class="iss-docs-star-main">
+    <Ico name="github" size={15} />
+    <span class="iss-docs-star-lbl">Star us</span>
+  </span>
+  <span class="iss-docs-star-count" aria-hidden="true">
+    <Ico name="star" size={12} class="iss-docs-star-ico" />
+    <span data-docs-gh-stars>{starsLabel}</span>
+  </span>
+</a>
+
+<script>
+  const CACHE_KEY = 'iss:gh-stars:v1';
+  const TTL_MS = 15 * 60 * 1000;
+
+  function fmt(n: number): string {
+    return n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(n);
+  }
+
+  function apply(count: number) {
+    const label = fmt(count);
+    document.querySelectorAll<HTMLElement>('[data-docs-gh-stars]').forEach((el) => {
+      el.textContent = label;
+    });
+    document.querySelectorAll<HTMLAnchorElement>('[data-docs-gh-link]').forEach((el) => {
+      el.setAttribute('aria-label', `Star us on GitHub (${count} stars)`);
+    });
+  }
+
+  async function refresh() {
+    const link = document.querySelector<HTMLAnchorElement>('[data-docs-gh-link]');
+    const repo = link?.dataset.repo ?? 'worldssmalleststudio/iss';
+    try {
+      const raw = sessionStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { count?: number; ts?: number };
+        if (typeof parsed.count === 'number' && typeof parsed.ts === 'number' && Date.now() - parsed.ts < TTL_MS) {
+          apply(parsed.count);
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { stargazers_count?: unknown };
+      if (typeof data.stargazers_count === 'number' && Number.isFinite(data.stargazers_count)) {
+        apply(data.stargazers_count);
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify({ count: data.stargazers_count, ts: Date.now() }));
+        } catch {
+          // Ignore storage quota errors.
+        }
+      }
+    } catch {
+      // Keep build-time star count when offline or rate-limited.
+    }
+  }
+
+  refresh();
+</script>
+
+<style>
+  .iss-docs-star {
+    display: inline-flex;
+    align-items: center;
+    height: 2.1rem;
+    border-radius: 999px;
+    border: 1px solid var(--iss-line);
+    background: var(--iss-surface);
+    color: var(--iss-ink);
+    text-decoration: none;
+    box-shadow: var(--iss-shadow);
+    overflow: hidden;
+    transition:
+      border-color 160ms var(--iss-ease),
+      box-shadow 180ms var(--iss-ease),
+      transform 140ms var(--iss-ease);
+  }
+
+  .iss-docs-star:hover {
+    border-color: var(--iss-line-hi);
+    box-shadow: var(--iss-shadow-hi);
+    transform: translateY(-0.5px);
+  }
+
+  .iss-docs-star:active {
+    transform: scale(0.965);
+  }
+
+  .iss-docs-star-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    padding: 0 0.68rem 0 0.72rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+
+  .iss-docs-star-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    height: 100%;
+    padding: 0 0.68rem 0 0.56rem;
+    border-left: 1px solid var(--iss-line);
+    background: transparent;
+    font-size: 0.78rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--iss-ink);
+    white-space: nowrap;
+  }
+
+  .iss-docs-star-ico {
+    color: var(--iss-ink-2);
+    fill: none;
+    transition:
+      transform 220ms cubic-bezier(0.22, 1.12, 0.36, 1),
+      color 160ms var(--iss-ease);
+  }
+
+  .iss-docs-star:hover .iss-docs-star-ico {
+    color: #d99b1c;
+    transform: scale(1.12) rotate(-8deg);
+  }
+
+  :global([data-theme='dark']) .iss-docs-star:hover .iss-docs-star-ico {
+    color: #f4cd4b;
+  }
+
+  @media (max-width: 50rem) {
+    .iss-docs-star-lbl {
+      display: none;
+    }
+    .iss-docs-star-main {
+      padding: 0 0.55rem;
+    }
+  }
+</style>

@@ -1,0 +1,42 @@
+---
+import Wordmark from './Wordmark.astro';
+import Ico from './Ico.astro';
+import { GITHUB_URL, formatStars, getBuildTimeStars } from '../../lib/github-stars';
+
+const stars = await getBuildTimeStars();
+const starsLabel = formatStars(stars);
+---
+
+<header class="nav" data-site-nav>
+  <div class="wrap nav-row">
+    <a class="brand" href="/" aria-label="ISS home">
+      <Wordmark variant="brand" class="brand-lockup when-default" label="" />
+      <Wordmark variant="sticker" class="brand-sticker when-uwu" label="" />
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a class="nav-link" href="/guides/getting-started/">Docs</a>
+      <a class="nav-link" href="/utilities/">Utilities</a>
+      <a
+        class="nav-star"
+        href={GITHUB_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`Star us on GitHub (${stars} stars)`}
+        data-gh-stars-link
+      >
+        <span class="nav-star-main">
+          <Ico name="github" size={16} />
+          <span class="nav-star-lbl">Star us</span>
+        </span>
+        <span class="nav-star-count" aria-hidden="true">
+          <Ico name="star" size={13} class="nav-star-ico" />
+          <span data-gh-stars>{starsLabel}</span>
+        </span>
+      </a>
+      <button type="button" class="theme-btn" data-theme-toggle aria-label="Switch to the dark theme">
+        <Ico name="sun" size={18} class="ico-sun" />
+        <Ico name="moon" size={18} class="ico-moon" />
+      </button>
+    </nav>
+  </div>
+</header>

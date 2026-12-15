@@ -1,0 +1,335 @@
+---
+// Seamless full-document monochrome ordered-Bayer-dithered architectural backdrop.
+// Single coarse-pixel canvas (14px desktop / 12px tablet / 10px mobile, 4x4 Bayer matrix,
+// 0% idle CPU, zero rAF) with every geometric shape anchored flush to the real outer
+// document edges and corners so zero floating shapes or horizontal section cuts ever appear.
+---
+
+<div class="dither-layer" data-dither-backdrop aria-hidden="true">
+  <canvas class="dither-canvas" data-dither-canvas></canvas>
+</div>
+
+<style is:global>
+  body {
+    position: relative;
+  }
+
+  main,
+  .cta-sec,
+  .foot {
+    position: relative;
+    z-index: 1;
+    background: transparent;
+  }
+</style>
+
+<style>
+  .dither-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    overflow-x: clip;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .dither-canvas {
+    display: block;
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+    pointer-events: none;
+  }
+</style>
+
+<script>
+  type LookId = 'cream' | 'roki' | 'carbon' | 'swiss' | 'paper';
+
+  // Single monochrome ink per active look at balanced alpha so frosted cards
+  // and body copy remain crystal-readable over chunky architectural pixels.
+  const LOOK_INK: Record<LookId, { rgb: [number, number, number]; alpha: number }> = {
+    cream: { rgb: [0x1e, 0x78, 0xb8], alpha: 0.18 },
+    roki: { rgb: [0x9f, 0xb4, 0xd6], alpha: 0.17 },
+    carbon: { rgb: [0xf5, 0xe0, 0x27], alpha: 0.14 },
+    swiss: { rgb: [0xd6, 0x3a, 0x24], alpha: 0.16 },
+    paper: { rgb: [0xb4, 0x53, 0x09], alpha: 0.17 },
+  };
+
+  // Standard 4x4 ordered Bayer threshold matrix (16 discrete tonal steps).
+  const BAYER4 = new Uint8Array([
+    0, 8, 2, 10,
+    12, 4, 14, 6,
+    3, 11, 1, 9,
+    15, 7, 13, 5,
+  ]);
+
+  interface TopRightTriangle {
+    kind: 'top-right';
+    // Flush to x = width (u = 1) and y = 0 (v = 0).
+    // Diagonal hypotenuse runs from (u0, 0) to (1, v0).
+    u0: number;
+    v0: number;
+    base: number;
+    peak: number;
+    gamma: number;
+  }
+
+  interface LeftEdgeWedge {
+    kind: 'left-edge';
+    // Flush to x = 0 (u = 0) between (0, vTop) and (0, vBot),
+    // tapering inward along two slanted diagonals to apex (uTip, vTip).
+    vTop: number;
+    vBot: number;
+    uTip: number;
+    vTip: number;
+    base: number;
+    peak: number;
+    gamma: number;
+  }
+
+  interface BottomRightTriangle {
+    kind: 'bottom-right';
+    // Flush to x = width (u = 1) and y = docHeight (v = 1).
+    // Diagonal hypotenuse runs from (u0, 1) to (1, v0).
+    u0: number;
+    v0: number;
+    base: number;
+    peak: number;
+    gamma: number;
+  }
+
+  type EdgeShape = TopRightTriangle | LeftEdgeWedge | BottomRightTriangle;
+
+  // Every shape is anchored flush against a real outer edge or corner of the full-document canvas
+  // (x = 0, x = width, y = 0, or y = docHeight) with purely diagonal interior edges so zero
+  // floating polygons and zero horizontal section-cut lines exist anywhere on the page.
+  const SHAPES: EdgeShape[] = [
+    // (1) TOP-RIGHT CORNER & RIGHT EDGE (flush to x = width and y = 0):
+    // Two massive overlapping diagonal Bayer triangles sweeping 42%-52% inward across the right
+    // side and tapering diagonally downward across the hero-to-compare/themes transition.
+    {
+      kind: 'top-right',
+      u0: 0.50,
+      v0: 0.26,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
+    },
+    {
+      kind: 'top-right',
+      u0: 0.58,
+      v0: 0.46,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
+    },
+
+    // (2) MID-PAGE LEFT EDGE (flush to x = 0):
+    // Two overlapping sweeping wedges emerging straight out of the left browser border across
+    // the compare/themes transition, with slanted top and bottom edges tapering 37%-44% inward.
+    {
+      kind: 'left-edge',
+      vTop: 0.33,
+      vBot: 0.67,
+      uTip: 0.44,
+      vTip: 0.52,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.82,
+    },
+    {
+      kind: 'left-edge',
+      vTop: 0.44,
+      vBot: 0.78,
+      uTip: 0.37,
+      vTip: 0.64,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.82,
+    },
+
+    // (3) BOTTOM-RIGHT CORNER OF THE ENTIRE PAGE (flush to x = width and y = docHeight):
+    // Two large overlapping diagonal Bayer triangles emerging straight out of the true
+    // bottom-right corner and sweeping generously up and left across the footer and lower band.
+    {
+      kind: 'bottom-right',
+      u0: 0.44,
+      v0: 0.79,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
+    },
+    {
+      kind: 'bottom-right',
+      u0: 0.60,
+      v0: 0.67,
+      base: 0.08,
+      peak: 0.46,
+      gamma: 0.85,
+    },
+  ];
+
+  function evalShape(shape: EdgeShape, u: number, v: number): number {
+    if (shape.kind === 'top-right') {
+      // Exact linear progress from 0 along diagonal (u0, 0) -> (1, v0) to 1 at corner (1, 0).
+      const t = (u - shape.u0) / (1 - shape.u0) - v / shape.v0;
+      if (t <= 0) return 0;
+      const clamped = t > 1 ? 1 : t;
+      return shape.base + (shape.peak - shape.base) * Math.pow(clamped, shape.gamma);
+    }
+
+    if (shape.kind === 'bottom-right') {
+      // Exact linear progress from 0 along diagonal (u0, 1) -> (1, v0) to 1 at corner (1, 1).
+      const t = (u - shape.u0) / (1 - shape.u0) - (1 - v) / (1 - shape.v0);
+      if (t <= 0) return 0;
+      const clamped = t > 1 ? 1 : t;
+      return shape.base + (shape.peak - shape.base) * Math.pow(clamped, shape.gamma);
+    }
+
+    // Left-edge triangle with vertices T = (0, vTop), B = (0, vBot), P = (uTip, vTip).
+    // Barycentric coordinates guarantee flush coverage along u = 0 and crisp diagonal edges.
+    if (u >= shape.uTip) return 0;
+    const lP = u / shape.uTip;
+    const span = shape.vBot - shape.vTop;
+    const lB = ((v - shape.vTop) - lP * (shape.vTip - shape.vTop)) / span;
+    const lT = 1 - lP - lB;
+    if (lB <= 0 || lT <= 0) return 0;
+    const t = Math.min(1, 2 * Math.sqrt(lT * lB));
+    return shape.base + (shape.peak - shape.base) * Math.pow(t, shape.gamma);
+  }
+
+  function sampleField(u: number, v: number): number {
+    let sum = 0;
+    let hits = 0;
+    for (let i = 0; i < SHAPES.length; i++) {
+      const d = evalShape(SHAPES[i], u, v);
+      if (d > 0) {
+        sum += d;
+        hits++;
+      }
+    }
+    if (hits === 0) return 0;
+    // Overlapping zones step up cleanly in Bayer density for a two-pass architectural print feel.
+    return hits > 1 ? Math.min(0.94, sum + 0.16 * (hits - 1)) : sum;
+  }
+
+  function initDitherBackdrop() {
+    const layer = document.querySelector<HTMLElement>('[data-dither-backdrop]');
+    const canvas = layer?.querySelector<HTMLCanvasElement>('[data-dither-canvas]');
+    if (!layer || !canvas) return;
+
+    const getLook = (): LookId => {
+      const id = document.documentElement.dataset.look as LookId | undefined;
+      return id && id in LOOK_INK ? id : 'cream';
+    };
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let lastLook: LookId | null = null;
+    let lastCols = 0;
+    let lastRows = 0;
+    let lastCell = 0;
+
+    // Fast path for theme switches: recolor the existing Bayer mask in one GPU fillRect
+    // with zero scrollHeight reads (no forced reflow) and zero JS pixel loops.
+    const recolorOnly = () => {
+      const look = getLook();
+      if (look === lastLook) return;
+      if (lastCols <= 0 || lastRows <= 0) {
+        renderGeometry(true);
+        return;
+      }
+      lastLook = look;
+      const { rgb, alpha } = LOOK_INK[look];
+      const [r, g, b] = rgb;
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      ctx.fillRect(0, 0, lastCols, lastRows);
+      ctx.globalCompositeOperation = 'source-over';
+      canvas.style.opacity = String(alpha);
+    };
+
+    const renderGeometry = (force = false) => {
+      const look = getLook();
+      const docW = Math.max(320, layer.clientWidth || document.documentElement.clientWidth);
+      const docH = Math.max(
+        layer.clientHeight,
+        document.body.scrollHeight,
+        document.documentElement.scrollHeight,
+      );
+      const cell = docW <= 768 ? 10 : docW <= 1120 ? 12 : 14;
+      const cols = Math.ceil(docW / cell);
+      const rows = Math.ceil(docH / cell);
+
+      if (!force && cols === lastCols && rows === lastRows && cell === lastCell) {
+        if (look !== lastLook) recolorOnly();
+        return;
+      }
+
+      lastLook = look;
+      lastCols = cols;
+      lastRows = rows;
+      lastCell = cell;
+
+      canvas.width = cols;
+      canvas.height = rows;
+      canvas.style.width = `${cols * cell}px`;
+      canvas.style.height = `${rows * cell}px`;
+
+      const { rgb, alpha } = LOOK_INK[look];
+      const [r, g, b] = rgb;
+      const img = ctx.createImageData(cols, rows);
+      const data = img.data;
+
+      for (let y = 0; y < rows; y++) {
+        // Map cell center into exact document coordinates clamped to [0, 1] so outer
+        // edge/corner rows stay 100% flush with y = 0 and y = docH even when docH % cell != 0.
+        const vRaw = ((y + 0.5) * cell) / docH;
+        const v = vRaw < 0 ? 0 : vRaw > 1 ? 1 : vRaw;
+        const rowOff = (y & 3) * 4;
+        for (let x = 0; x < cols; x++) {
+          const uRaw = ((x + 0.5) * cell) / docW;
+          const u = uRaw < 0 ? 0 : uRaw > 1 ? 1 : uRaw;
+          const density = sampleField(u, v);
+          if (density <= 0) continue;
+          const threshold = (BAYER4[rowOff + (x & 3)] + 0.5) / 16;
+          if (density > threshold) {
+            const idx = (y * cols + x) * 4;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+          }
+        }
+      }
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.putImageData(img, 0, 0);
+      canvas.style.opacity = String(alpha);
+    };
+
+    let resizeTimer: number | undefined;
+    const scheduleRender = () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => renderGeometry(), 120);
+    };
+
+    renderGeometry(true);
+
+    // Zero-reflow instant recolor on data-look mutation and iss-look-sync event.
+    const mo = new MutationObserver(() => recolorOnly());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-look'] });
+    document.addEventListener('iss-look-sync', () => recolorOnly());
+
+    // Debounced resize and document height sync with zero rAF loops.
+    window.addEventListener('resize', scheduleRender, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(scheduleRender);
+      ro.observe(document.body);
+    }
+    window.addEventListener('load', () => renderGeometry(), { once: true });
+  }
+
+  initDitherBackdrop();
+</script>

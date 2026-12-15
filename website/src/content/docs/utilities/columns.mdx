@@ -38,20 +38,20 @@ let masonry = columns_tw(cards, IssStyle::new().columns(3).gap(4));
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `columns-1 .. columns-12` | `columns: 1 .. 12;` | `.columns(3)` |
 | `columns-auto` | `columns: auto;` | `.columns_auto()` |
 | `columns-3xs .. columns-7xl` | `columns: 16rem .. 80rem;` | `.columns_xs()` |
 | `columns-[140px]` | `columns: 140px;` | `.columns_width(140)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Use `columns_tw(children, style)` to flow children into balanced multi-column tracks.
 - Use `gap-*` for horizontal column gutters and child `mb-*` margins for vertical spacing inside each column.
 
-## Related Utilities
+## Related utilities
 
 [break-after](/utilities/break-after/) · [break-before](/utilities/break-before/) · [break-inside](/utilities/break-inside/) · [gap](/utilities/gap/)

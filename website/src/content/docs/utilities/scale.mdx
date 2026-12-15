@@ -16,8 +16,8 @@ Utilities for scaling elements uniformly or independently along X, Y, and Z axes
 <IssLiveCanvas
   demoId="util-scale"
   poster="scale-110.webp"
-  width={520}
-  height={188}
+  width={680}
+  height={252}
   alt="Iced + ISS preview demonstrating scale"
   caption="Click scale presets to transform the live Iced widget"
 />
@@ -42,19 +42,19 @@ let style = IssStyle::new().hover(|s| s.scale(105)).active(|s| s.scale(95));
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `scale-<n> / -scale-<n>` | `scale: <n>% <n>%;` | `.scale(95) / .scale(105)` |
 | `scale-x-<n> / scale-y-<n> / scale-z-<n>` | `Per-axis scaling;` | `.scale_x(110) / .scale_y(90)` |
 | `scale-3d / scale-none` | `3D scaling or reset;` | `.scale_none()` |
 | `scale-[1.08]` | `Arbitrary scale factor;` | `.scale_factor(1.08)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Visual scaling does not change layout dimensions; use `zoom-*` if surrounding layout should reflow with the scaled size.
 
-## Related Utilities
+## Related utilities
 
 [zoom](/utilities/zoom/) · [rotate](/utilities/rotate/) · [translate](/utilities/translate/) · [transform-origin](/utilities/transform-origin/)

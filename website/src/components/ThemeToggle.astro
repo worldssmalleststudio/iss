@@ -1,0 +1,260 @@
+---
+// 5-look theme picker for the docs header (synced 1:1 with the home page's 'iss-look' & 'starlight-theme').
+const LOOKS = [
+  { id: 'cream', name: 'Daylight Glass', scheme: 'light', swatch: ['#F6F9FC', '#1E78B8', '#111622'] },
+  { id: 'roki', name: 'Midnight', scheme: 'dark', swatch: ['#0D0E12', '#F3F4F6', '#717684'] },
+  { id: 'carbon', name: 'WSS Carbon', scheme: 'dark', swatch: ['#111113', '#F5E027', '#F4F4F6'] },
+  { id: 'swiss', name: 'Swiss Vermilion', scheme: 'light', swatch: ['#FFFFFF', '#D63A24', '#141414'] },
+  { id: 'paper', name: 'Archival Paper', scheme: 'light', swatch: ['#EEE8DB', '#B45309', '#261E16'] },
+] as const;
+---
+
+<iss-theme-toggle class="iss-look-wrap">
+  <button
+    type="button"
+    class="iss-look-trigger"
+    aria-haspopup="menu"
+    aria-expanded="false"
+    aria-label="Switch documentation theme"
+    data-look-trigger
+  >
+    <span class="iss-look-dots" data-look-dots aria-hidden="true">
+      <i style="background:#F6F9FC"></i>
+      <i style="background:#1E78B8"></i>
+    </span>
+    <span class="iss-look-current" data-look-current>Daylight Glass</span>
+    <svg class="iss-look-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  </button>
+
+  <div class="iss-look-menu" role="menu" aria-label="Choose theme" data-look-menu hidden>
+    {
+      LOOKS.map((l) => (
+        <button
+          type="button"
+          class="iss-look-opt"
+          role="menuitemradio"
+          aria-checked="false"
+          data-look-opt={l.id}
+          data-look-scheme={l.scheme}
+          data-look-name={l.name}
+          data-look-c0={l.swatch[0]}
+          data-look-c1={l.swatch[1]}
+        >
+          <span class="iss-look-dots" aria-hidden="true">
+            {l.swatch.map((c) => (
+              <i style={`background:${c}`} />
+            ))}
+          </span>
+          <span>{l.name}</span>
+        </button>
+      ))
+    }
+  </div>
+</iss-theme-toggle>
+
+<script>
+  const LOOK_SCHEME: Record<string, 'light' | 'dark'> = {
+    cream: 'light',
+    roki: 'dark',
+    carbon: 'dark',
+    swiss: 'light',
+    paper: 'light',
+  };
+
+  function syncAll() {
+    const look = document.documentElement.dataset.look || (document.documentElement.dataset.theme === 'dark' ? 'roki' : 'cream');
+    document.querySelectorAll<HTMLElement>('iss-theme-toggle').forEach((host) => {
+      const opts = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-look-opt]'));
+      const curName = host.querySelector<HTMLElement>('[data-look-current]');
+      const curDots = host.querySelector<HTMLElement>('[data-look-dots]');
+      let active: HTMLButtonElement | undefined;
+      opts.forEach((btn) => {
+        const on = btn.dataset.lookOpt === look;
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+        btn.classList.toggle('is-active', on);
+        if (on) active = btn;
+      });
+      if (active) {
+        if (curName) curName.textContent = active.dataset.lookName ?? 'Daylight Glass';
+        if (curDots) {
+          const dots = curDots.querySelectorAll<HTMLElement>('i');
+          if (dots[0] && active.dataset.lookC0) dots[0].style.background = active.dataset.lookC0;
+          if (dots[1] && active.dataset.lookC1) dots[1].style.background = active.dataset.lookC1;
+        }
+      }
+    });
+  }
+
+  function applyLook(look: string) {
+    const scheme = LOOK_SCHEME[look] ?? 'light';
+    const root = document.documentElement;
+    root.dataset.look = look;
+    root.dataset.theme = scheme;
+    root.style.colorScheme = scheme;
+    try {
+      localStorage.setItem('iss-look', look);
+      localStorage.setItem('starlight-theme', scheme);
+    } catch {
+      // Ignore storage errors.
+    }
+    syncAll();
+  }
+
+  class IssThemeToggle extends HTMLElement {
+    connectedCallback() {
+      const trigger = this.querySelector<HTMLButtonElement>('[data-look-trigger]');
+      const menu = this.querySelector<HTMLElement>('[data-look-menu]');
+      if (!trigger || !menu) return;
+
+      const close = () => {
+        menu.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+      };
+
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = menu.hidden;
+        document.querySelectorAll<HTMLElement>('iss-theme-toggle [data-look-menu]').forEach((m) => (m.hidden = true));
+        document.querySelectorAll<HTMLButtonElement>('iss-theme-toggle [data-look-trigger]').forEach((t) => t.setAttribute('aria-expanded', 'false'));
+        menu.hidden = !open;
+        trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+
+      this.querySelectorAll<HTMLButtonElement>('[data-look-opt]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.lookOpt) applyLook(btn.dataset.lookOpt);
+          close();
+        });
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!this.contains(e.target as Node)) close();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') close();
+      });
+      document.addEventListener('iss-look-sync', syncAll);
+      syncAll();
+    }
+  }
+
+  if (!customElements.get('iss-theme-toggle')) {
+    customElements.define('iss-theme-toggle', IssThemeToggle);
+  }
+</script>
+
+<style>
+  .iss-look-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .iss-look-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    height: 2.1rem;
+    padding: 0 0.72rem 0 0.62rem;
+    border-radius: 999px;
+    border: 1px solid var(--iss-line);
+    background: var(--iss-surface);
+    color: var(--iss-ink);
+    font-size: 0.8rem;
+    font-weight: 500;
+    box-shadow: var(--iss-shadow);
+    cursor: pointer;
+    transition: border-color 150ms var(--iss-ease), box-shadow 160ms var(--iss-ease), transform 140ms var(--iss-ease);
+  }
+
+  .iss-look-trigger:hover {
+    border-color: var(--iss-line-hi);
+    box-shadow: var(--iss-shadow-hi);
+  }
+
+  .iss-look-trigger:active {
+    transform: scale(0.965);
+  }
+
+  .iss-look-dots {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .iss-look-dots i {
+    display: block;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(15, 23, 42, 0.22);
+  }
+
+  .iss-look-dots i + i {
+    margin-left: -3px;
+  }
+
+  .iss-look-current {
+    white-space: nowrap;
+  }
+
+  .iss-look-chev {
+    opacity: 0.6;
+  }
+
+  .iss-look-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 80;
+    min-width: 11.5rem;
+    padding: 5px;
+    border-radius: 14px;
+    border: 1px solid var(--iss-line-hi);
+    background: var(--iss-surface);
+    box-shadow: var(--iss-shadow-hi);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transform-origin: top right;
+  }
+
+  .iss-look-menu[hidden] {
+    display: none;
+  }
+
+  .iss-look-opt {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.48rem 0.65rem;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--iss-ink-2);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms var(--iss-ease), color 140ms var(--iss-ease);
+  }
+
+  .iss-look-opt:hover {
+    background: var(--sl-color-gray-6);
+    color: var(--iss-ink);
+  }
+
+  .iss-look-opt.is-active {
+    background: var(--iss-current-bg);
+    color: var(--iss-current-ink);
+    font-weight: 600;
+  }
+
+  @media (max-width: 50rem) {
+    .iss-look-current {
+      display: none;
+    }
+  }
+</style>

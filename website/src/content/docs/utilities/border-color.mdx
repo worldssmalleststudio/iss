@@ -39,9 +39,9 @@ let style = IssStyle::new().border().border_color(palette::ZINC_800).hover(|s| s
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `border-<color>-<shade>` | `border-color: <palette>;` | `.border_color(palette::ZINC_800)` |
 | `border-t-* / r-* / b-* / l-* / x-* / y-*` | `Per-side border colors;` | `.border_t_color(palette::BLUE_500)` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().border().border_color(palette::ZINC_800).hover(|s| s
 | `divide-<color>-<shade>` | `Divider stroke color;` | `.divide_color(palette::ZINC_800)` |
 | `border-white/15 / border-(--color-border)` | `Alpha modifier and @theme tokens;` | `.border_color_var("--color-border")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Defaults to `currentColor` when `border` is set without an explicit color, matching Tailwind v4.
 
-## Related Utilities
+## Related utilities
 
 [border-width](/utilities/border-width/) · [border-style](/utilities/border-style/) · [outline-color](/utilities/outline-color/)

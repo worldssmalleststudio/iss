@@ -36,13 +36,17 @@ export default defineConfig({
       title: 'ISS',
       description: 'Compile-time Tailwind CSS v4 utility classes and typed Rust builders for Iced.',
       logo: {
-        src: './src/assets/iss-logo.svg',
+        light: './src/assets/iss-logo-light.svg',
+        dark: './src/assets/iss-logo-dark.svg',
         alt: 'ISS',
+        replacesTitle: true,
       },
       favicon: '/favicon.svg',
       components: {
-        ThemeSelect: './src/components/EmptyThemeSelect.astro',
-        ThemeProvider: './src/components/DuskThemeProvider.astro',
+        SiteTitle: './src/components/SiteTitle.astro',
+        ThemeSelect: './src/components/ThemeToggle.astro',
+        ThemeProvider: './src/components/ThemeProvider.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
       },
       social: [
         {
@@ -51,7 +55,12 @@ export default defineConfig({
           href: 'https://github.com/worldssmalleststudio/iss',
         },
       ],
-      customCss: ['./src/styles/custom.css'],
+      customCss: [
+        '@fontsource-variable/fredoka',
+        '@fontsource-variable/plus-jakarta-sans',
+        '@fontsource-variable/jetbrains-mono',
+        './src/styles/custom.css',
+      ],
       head: [
         {
           tag: 'link',
@@ -60,21 +69,6 @@ export default defineConfig({
         {
           tag: 'link',
           attrs: { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
-        },
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        },
-        {
-          tag: 'link',
-          attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Reddit+Sans:wght@400..700&display=swap',
-          },
         },
         {
           tag: 'meta',
@@ -117,53 +111,53 @@ export default defineConfig({
     "collapsed": false,
     "items": [
       {
-        "label": "Getting Started",
+        "label": "Getting started",
         "slug": "guides/getting-started"
       },
       {
-        "label": "Styling Native Widgets",
+        "label": "Styling native widgets",
         "slug": "guides/native-tw"
       },
       {
-        "label": "Reusable Styles & .mix()",
+        "label": "Reusable styles & .mix()",
         "slug": "guides/reusable-styles"
       },
       {
-        "label": "Arbitrary Values & Escape Hatches",
+        "label": "Arbitrary values & escape hatches",
         "slug": "guides/arbitrary-values"
       },
       {
-        "label": "Typed Rust Builders",
+        "label": "Typed Rust builders",
         "slug": "guides/typed-builders"
       },
       {
-        "label": "Troubleshooting & Compiler Errors",
+        "label": "Troubleshooting & compiler errors",
         "slug": "guides/troubleshooting"
       }
     ]
   },
   {
-    "label": "Core Concepts",
+    "label": "Core concepts",
     "collapsed": false,
     "items": [
       {
-        "label": "Styling with Utilities",
+        "label": "Styling with utilities",
         "slug": "core-concepts/styling-with-utilities"
       },
       {
-        "label": "Hover, Focus & States",
+        "label": "Hover, focus & states",
         "slug": "core-concepts/hover-focus-and-other-states"
       },
       {
-        "label": "Responsive & Container Queries",
+        "label": "Responsive & container queries",
         "slug": "core-concepts/responsive-design"
       },
       {
-        "label": "Dark Mode",
+        "label": "Dark mode",
         "slug": "core-concepts/dark-mode"
       },
       {
-        "label": "Theme Variables",
+        "label": "Theme variables",
         "slug": "core-concepts/theme-variables"
       }
     ]
@@ -259,7 +253,7 @@ export default defineConfig({
         ]
       },
       {
-        "label": "Flexbox & Grid",
+        "label": "Flexbox & grid",
         "collapsed": false,
         "items": [
           {
@@ -809,7 +803,7 @@ export default defineConfig({
         ]
       },
       {
-        "label": "Transitions & Animation",
+        "label": "Transitions & animation",
         "collapsed": false,
         "items": [
           {

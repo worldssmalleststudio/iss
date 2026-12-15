@@ -27,7 +27,7 @@ Utilities for controlling the vertical alignment of inline boxes and table cells
 use iced::widget::text;
 use iss::{tw, TwExt};
 
-let cell = text("Active").tw(tw!("align-middle text-sm text-emerald-400"));
+let cell = text("Active").tw(tw!("align-middle text-sm text-sky-400"));
 ```
   </TabItem>
   <TabItem label="iss::typed">
@@ -39,9 +39,9 @@ let style = IssStyle::new().align_middle().text_sm();
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `align-baseline` | `vertical-align: baseline;` | `.align_baseline()` |
 | `align-top / align-middle / align-bottom` | `vertical-align: top / middle / bottom;` | `.align_middle()` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().align_middle().text_sm();
 | `align-sub / align-super` | `vertical-align: sub / super;` | `.align_sub() / .align_super()` |
 | `align-[4px]` | `vertical-align: 4px;` | `.align_px(4)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Applies inside inline boxes and `table_cell_tw` cells to align mixed-height rows.
 
-## Related Utilities
+## Related utilities
 
 [text-align](/utilities/text-align/) · [align-items](/utilities/align-items/) · [table-layout](/utilities/table-layout/)

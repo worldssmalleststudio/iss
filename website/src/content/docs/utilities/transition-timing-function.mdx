@@ -39,9 +39,9 @@ let style = IssStyle::new().transition_transform().duration(300).ease_cubic_bezi
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `ease-linear` | `transition-timing-function: linear;` | `.ease_linear()` |
 | `ease-in / ease-out / ease-in-out` | `Standard Tailwind v4 cubic-bezier presets;` | `.ease_in_out()` |
@@ -49,10 +49,10 @@ let style = IssStyle::new().transition_transform().duration(300).ease_cubic_bezi
 | `ease-[cubic-bezier(0.22,1,0.36,1)]` | `Custom cubic-bezier curve;` | `.ease_cubic_bezier(0.22, 1.0, 0.36, 1.0)` |
 | `ease-[steps(4,end)]` | `Discrete stepped easing;` | `.ease_steps(4, StepPosition::End)` |
 
-## Behavior Notes
+## Behavior notes
 
 - `eval_cubic_bezier` and `eval_steps` are exported from `iss` if you drive custom animations manually.
 
-## Related Utilities
+## Related utilities
 
 [transition-duration](/utilities/transition-duration/) · [transition-property](/utilities/transition-property/) · [animation](/utilities/animation/)

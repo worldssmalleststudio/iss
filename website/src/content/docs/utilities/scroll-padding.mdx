@@ -38,19 +38,19 @@ let style = IssStyle::new().overflow_x_auto().snap_x().snap_mandatory().scroll_p
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `scroll-p-<n> / scroll-px-<n> / scroll-py-<n>` | `scroll-padding offsets;` | `.scroll_p(4) / .scroll_px(4)` |
 | `scroll-pt / pr / pb / pl-<n>` | `Per-side scroll padding;` | `.scroll_pt(6)` |
 | `scroll-ps-<n> / scroll-pe-<n>` | `Logical inline scroll padding;` | `.scroll_ps(4) / .scroll_pe(4)` |
 | `scroll-p-[16px]` | `Arbitrary scroll padding;` | `.scroll_p_px(16)` |
 
-## Behavior Notes
+## Behavior notes
 
 - Use with `scroll_box_tw` and `snap_offset_for_items`; logical `scroll-ps/pe-*` flip automatically inside `dir_rtl(...)`.
 
-## Related Utilities
+## Related utilities
 
 [scroll-margin](/utilities/scroll-margin/) · [scroll-snap-type](/utilities/scroll-snap-type/) · [padding](/utilities/padding/)

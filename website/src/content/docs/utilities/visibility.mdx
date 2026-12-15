@@ -27,7 +27,7 @@ Utilities for controlling element visibility without removing the element from l
 use iced::widget::text;
 use iss::{tw, TwExt};
 
-let hint = text("Saved").tw(tw!("invisible group-hover:visible text-xs text-emerald-400"));
+let hint = text("Saved").tw(tw!("invisible group-hover:visible text-xs text-sky-400"));
 ```
   </TabItem>
   <TabItem label="iss::typed">
@@ -39,18 +39,18 @@ let style = IssStyle::new().invisible().group_hover(|s| s.visible());
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `visible` | `visibility: visible;` | `.visible()` |
 | `invisible` | `visibility: hidden;` | `.invisible()` |
 | `collapse` | `visibility: collapse;` | `.collapse()` |
 
-## Behavior Notes
+## Behavior notes
 
 - `invisible` skips painting while preserving layout space; use `hidden` to collapse layout size to zero.
 
-## Related Utilities
+## Related utilities
 
 [display](/utilities/display/) · [opacity](/utilities/opacity/) · [pointer-events](/utilities/pointer-events/)

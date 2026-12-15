@@ -37,20 +37,20 @@ let bar = flex_tw(items, IssStyle::new().w_full().flex_col().cq_sm(|s| s.flex_ro
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `flex-row` | `flex-direction: row;` | `.flex_row()` |
 | `flex-row-reverse` | `flex-direction: row-reverse;` | `.flex_row_reverse()` |
 | `flex-col` | `flex-direction: column;` | `.flex_col()` |
 | `flex-col-reverse` | `flex-direction: column-reverse;` | `.flex_col_reverse()` |
 
-## Behavior Notes
+## Behavior notes
 
 - `flex-row` automatically reverses item order inside `dir_rtl(...)`.
 - Use `flex_tw` when switching between row and column via responsive or `@container` variants.
 
-## Related Utilities
+## Related utilities
 
 [flex-wrap](/utilities/flex-wrap/) · [justify-content](/utilities/justify-content/) · [align-items](/utilities/align-items/) · [gap](/utilities/gap/)

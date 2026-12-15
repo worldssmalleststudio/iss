@@ -39,19 +39,19 @@ let icon = svg_tw(scene, IssStyle::new().size(8).fill(palette::BLUE_500.alpha(0.
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `fill-<color>-<shade>` | `fill: <palette>;` | `.fill(palette::BLUE_500)` |
 | `fill-sky-500/30` | `Alpha-modified vector fill;` | `.fill(palette::SKY_500.alpha(0.3))` |
 | `fill-none / current / inherit / transparent` | `Keyword SVG fills;` | `.fill_none() / .fill_current()` |
 | `fill-[#2563eb] / fill-(--color-primary)` | `Arbitrary and @theme fills;` | `.fill_var("--color-primary")` |
 
-## Behavior Notes
+## Behavior notes
 
 - Use `svg_tw` or `svg_handle_tw` to apply CSS `fill-*` and `stroke-*` classes to vector icons.
 
-## Related Utilities
+## Related utilities
 
 [stroke](/utilities/stroke/) · [stroke-width](/utilities/stroke-width/) · [drop-shadow](/utilities/filter-drop-shadow/)

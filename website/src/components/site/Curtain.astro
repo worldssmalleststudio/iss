@@ -1,0 +1,129 @@
+---
+import Ico from './Ico.astro';
+import { xray, rawIcedCode, rawIcedLines } from '../../data/landing';
+import { highlightRust } from '../../lib/highlight-rust';
+
+const by = Object.fromEntries(xray.map((x) => [x.id, x]));
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const issSnippet = [
+  'use iss::prelude::*;',
+  '',
+  'let pill = container(text("3 ready")).tw(tw!(',
+  `    "${by.pill.tw}"`,
+  '));',
+  '',
+  'let card = container(crates).tw(tw!(',
+  `    "${by.card.tw}"`,
+  '));',
+  '',
+  'let publish = button("Publish").tw(tw!(',
+  `    "${by.publish.tw}"`,
+  '));',
+  '',
+  'let panel = column![header, card].tw(tw!(',
+  `    "${by.window.tw}"`,
+  '));',
+].join('\n');
+
+const issLines = issSnippet.split('\n').length;
+---
+
+<section class="sec cmp-sec" id="compare" aria-labelledby="cmp-title">
+  <div class="wrap sec-head sec-head-cmp">
+    <div class="sec-eyebrow-row">
+      <span class="eyebrow">Same native look</span>
+      <span class="wasm-badge" title="Rendered live with Rust, Iced, and ISS compiled to WebAssembly">
+        <span class="wasm-dot" aria-hidden="true"></span>
+        Live Rust + ISS WASM
+      </span>
+    </div>
+    <h2 id="cmp-title" class="title">Same UI. A fraction of the Rust.</h2>
+    <p class="sec-lede">
+      Iced draws this exact panel when you write style closures by hand. ISS replaces those closures with checked
+      <code class="ic">tw!</code> calls. Hover any widget on the left to X-ray its <code class="ic">tw!</code> string,
+      or switch tabs to compare the Rust code.
+    </p>
+  </div>
+
+  <div class="wrap cmp-grid">
+    <!-- Left: Live Rust + Iced + ISS Releases panel rendered in WebAssembly -->
+    <div
+      class="cmp-stage cmp-stage-wasm home-wasm-host"
+      data-home-wasm="landing-releases-panel"
+      data-wasm-w="480"
+      data-wasm-h="360"
+      data-wasm-min-w="360"
+      data-base={base}
+    >
+      <div class="wasm-skel" aria-hidden="true">
+        <div class="wasm-skel-panel">
+          <div class="wasm-skel-head">
+            <span class="wasm-skel-bar w-36"></span>
+            <span class="wasm-skel-pill w-20"></span>
+          </div>
+          <div class="wasm-skel-card">
+            <span class="wasm-skel-bar w-full"></span>
+            <span class="wasm-skel-bar w-full"></span>
+            <span class="wasm-skel-bar w-full"></span>
+            <div class="wasm-skel-acts">
+              <span class="wasm-skel-pill w-20"></span>
+              <span class="wasm-skel-pill w-24"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <canvas
+        class="home-wasm-canvas"
+        tabindex="0"
+        aria-label="Live Rust and Iced Releases panel with interactive Cancel and Publish buttons rendered with ISS in WebAssembly"
+        data-iss-canvas
+      ></canvas>
+    </div>
+
+    <!-- Right: Single fluid Monokai code pane switching cleanly between idiomatic ISS Rust and Stock Iced -->
+    <div class="ed-pane cmp-ed" data-cmp-tabs>
+      <div class="wb-head">
+        <div class="wb-tabs" role="tablist" aria-label="Rust implementation comparison" data-tab-bar>
+          <span class="wb-glide" data-tab-glide aria-hidden="true"></span>
+          <button
+            type="button"
+            class="wb-tab is-active"
+            role="tab"
+            id="cmp-tab-iss"
+            aria-selected="true"
+            aria-controls="cmp-panel-iss"
+            data-tab-btn="iss"
+          >
+            With ISS <span class="tab-cnt">{issLines} lines</span>
+          </button>
+          <button
+            type="button"
+            class="wb-tab"
+            role="tab"
+            id="cmp-tab-stock"
+            aria-selected="false"
+            aria-controls="cmp-panel-stock"
+            data-tab-btn="stock"
+          >
+            Stock Iced <span class="tab-cnt">{rawIcedLines} lines</span>
+          </button>
+        </div>
+        <button type="button" class="ed-copy" data-cmp-copy aria-label="Copy active Rust snippet">
+          <Ico name="copy" size={13} class="ico-copy" />
+          <Ico name="check" size={13} class="ico-done" />
+          <span>Copy</span>
+        </button>
+      </div>
+
+      <div class="wb-panes cmp-panes">
+        <div class="wb-pane is-active" role="tabpanel" id="cmp-panel-iss" aria-labelledby="cmp-tab-iss" data-tab-panel="iss">
+          <pre class="ed-code ed-wrap cmp-code" data-copy-src={issSnippet}><code set:html={highlightRust(issSnippet)} /></pre>
+        </div>
+        <div class="wb-pane" role="tabpanel" id="cmp-panel-stock" aria-labelledby="cmp-tab-stock" data-tab-panel="stock" aria-hidden="true">
+          <pre class="ed-code cmp-code cmp-code-scroll" data-copy-src={rawIcedCode}><code set:html={highlightRust(rawIcedCode)} /></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

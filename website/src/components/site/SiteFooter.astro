@@ -1,0 +1,51 @@
+---
+import Wordmark from './Wordmark.astro';
+import Ico from './Ico.astro';
+import Kibby from './Kibby.astro';
+---
+
+<section class="sec cta-sec" aria-labelledby="cta-title">
+  <div class="wrap">
+    <div class="cta" data-cta>
+      <Kibby class="cta-cat" />
+      <div class="cta-copy">
+        <h2 id="cta-title" class="cta-title">Add ISS to your Iced app.</h2>
+        <p>One crate. The Tailwind classes you already know, verified every time you build.</p>
+      </div>
+      <div class="cta-actions">
+        <button type="button" class="cmd cmd-lg" data-copy="cargo add iced iss" aria-label="Copy the install command: cargo add iced iss">
+          <code>cargo add iced iss</code>
+          <span class="cmd-icons" aria-hidden="true">
+            <Ico name="copy" size={16} class="ico-copy" />
+            <Ico name="check" size={16} class="ico-done" />
+          </span>
+        </button>
+        <div class="cta-links">
+          <a class="btn btn-primary" href="/guides/getting-started/">Read the docs <Ico name="arrow" size={16} /></a>
+          <a class="btn btn-secondary" href="/utilities/">Browse 184 utilities</a>
+          <a class="btn btn-secondary" href="https://github.com/worldssmalleststudio/iss"><Ico name="github" size={16} /> View source</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <div class="foot-brand">
+      <Wordmark variant="brand" class="foot-lockup when-default" label="ISS" />
+      <Wordmark variant="sticker" class="foot-sticker when-uwu" label="ISS" />
+      <span>By World's Smallest Studio. MIT licensed.</span>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="/guides/getting-started/">Docs</a>
+      <a href="/utilities/">Utilities</a>
+      <a href="https://github.com/worldssmalleststudio/iss">GitHub</a>
+      <a href="https://crates.io/crates/iss">crates.io</a>
+      <a href="/?uwu=true" data-uwu-toggle>
+        <span class="when-default">Sticker logo</span>
+        <span class="when-uwu">Standard logo</span>
+      </a>
+    </nav>
+  </div>
+</footer>

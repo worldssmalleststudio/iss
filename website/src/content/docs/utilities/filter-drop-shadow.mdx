@@ -38,19 +38,19 @@ let style = IssStyle::new().size(10).fill(palette::BLUE_500).drop_shadow_md().dr
   </TabItem>
 </Tabs>
 
-## Class Reference
+## Class reference
 
-| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| Tailwind class | CSS property / effect | `iss::typed` builder |
 | --- | --- | --- |
 | `drop-shadow-xs / sm / md / lg / xl / 2xl` | `Tailwind v4 drop-shadow presets;` | `.drop_shadow_md()` |
 | `drop-shadow-none / initial` | `Clear drop shadow;` | `.drop_shadow_none()` |
 | `drop-shadow-sky-500/50` | `Colored + alpha drop shadow;` | `.drop_shadow_color(palette::SKY_500.alpha(0.5))` |
 | `drop-shadow-[0_4px_12px_rgba(37,99,235,0.45)]` | `Arbitrary custom drop shadow;` | `.drop_shadow_custom(0.0, 4.0, 12.0, palette::BLUE_600.alpha(0.45))` |
 
-## Behavior Notes
+## Behavior notes
 
 - Unlike `box-shadow`, `drop-shadow-*` follows the alpha silhouette of transparent icons and SVGs.
 
-## Related Utilities
+## Related utilities
 
 [box-shadow](/utilities/box-shadow/) · [blur](/utilities/filter-blur/) · [fill](/utilities/fill/)
