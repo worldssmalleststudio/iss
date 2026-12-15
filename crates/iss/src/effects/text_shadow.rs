@@ -136,17 +136,43 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                 };
 
                 if let Some(cap) = cap_opt {
+                    let emit_shadow_layer =
+                        |r: &mut Renderer, draw_rect: Rectangle, sigma_phys: f32, color: Color| {
+                            let needs_clip = draw_rect.x < clip.x - 0.25
+                                || draw_rect.y < clip.y - 0.25
+                                || draw_rect.x + draw_rect.width > clip.x + clip.width + 0.25
+                                || draw_rect.y + draw_rect.height > clip.y + clip.height + 0.25;
+                            let tint = Some([color.r, color.g, color.b, color.a]);
+                            if needs_clip {
+                                iced::advanced::Renderer::with_layer(r, clip, |r| {
+                                    crate::gpu::draw_gpu_gaussian_blur(
+                                        r,
+                                        draw_rect,
+                                        cap.pixels.clone(),
+                                        cap.phys_w,
+                                        cap.phys_h,
+                                        cap.is_srgb,
+                                        sigma_phys,
+                                        tint,
+                                        false,
+                                    );
+                                });
+                            } else {
+                                crate::gpu::draw_gpu_gaussian_blur(
+                                    r,
+                                    draw_rect,
+                                    cap.pixels.clone(),
+                                    cap.phys_w,
+                                    cap.phys_h,
+                                    cap.is_srgb,
+                                    sigma_phys,
+                                    tint,
+                                    false,
+                                );
+                            }
+                        };
                     for &(dx, dy, blur, color) in layers.iter().rev() {
                         if color.a <= 1e-4 {
-                            continue;
-                        }
-                        if blur <= 0.35 {
-                            renderer.fill_paragraph(
-                                para,
-                                Point::new(pos.x + dx, pos.y + dy),
-                                color,
-                                clip,
-                            );
                             continue;
                         }
                         let draw_rect = Rectangle {
@@ -158,18 +184,15 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                         if draw_rect.intersection(&clip).is_none() {
                             continue;
                         }
-                        let sigma_phys = (blur * 0.5) * cap.scale;
-                        crate::gpu::draw_gpu_gaussian_blur(
-                            renderer,
-                            draw_rect,
-                            cap.pixels.clone(),
-                            cap.phys_w,
-                            cap.phys_h,
-                            cap.is_srgb,
-                            sigma_phys,
-                            Some([color.r, color.g, color.b, color.a]),
-                            false,
-                        );
+                        // Route BOTH blurred and sharp layers through the GPU primitive queue so
+                        // mixed sharp+blurred multi-layer shadows preserve exact CSS reverse order
+                        // (instead of Iced batching all text draws on top of all custom primitives).
+                        let sigma_phys = if blur <= 0.35 {
+                            0.0
+                        } else {
+                            (blur * 0.5) * cap.scale
+                        };
+                        emit_shadow_layer(renderer, draw_rect, sigma_phys, color);
                     }
                     return;
                 }
@@ -540,21 +563,43 @@ pub(crate) fn draw_raw_text_shadow<Renderer>(
             };
 
             if let Some(cap) = cap_opt {
+                let emit_shadow_layer =
+                    |r: &mut Renderer, draw_rect: Rectangle, sigma_phys: f32, color: Color| {
+                        let needs_clip = draw_rect.x < clip.x - 0.25
+                            || draw_rect.y < clip.y - 0.25
+                            || draw_rect.x + draw_rect.width > clip.x + clip.width + 0.25
+                            || draw_rect.y + draw_rect.height > clip.y + clip.height + 0.25;
+                        let tint = Some([color.r, color.g, color.b, color.a]);
+                        if needs_clip {
+                            iced::advanced::Renderer::with_layer(r, clip, |r| {
+                                crate::gpu::draw_gpu_gaussian_blur(
+                                    r,
+                                    draw_rect,
+                                    cap.pixels.clone(),
+                                    cap.phys_w,
+                                    cap.phys_h,
+                                    cap.is_srgb,
+                                    sigma_phys,
+                                    tint,
+                                    false,
+                                );
+                            });
+                        } else {
+                            crate::gpu::draw_gpu_gaussian_blur(
+                                r,
+                                draw_rect,
+                                cap.pixels.clone(),
+                                cap.phys_w,
+                                cap.phys_h,
+                                cap.is_srgb,
+                                sigma_phys,
+                                tint,
+                                false,
+                            );
+                        }
+                    };
                 for &(dx, dy, blur, color) in layers.iter().rev() {
                     if color.a <= 1e-4 {
-                        continue;
-                    }
-                    if blur <= 0.35 {
-                        crate::frame_context::FrameContext::with(|fc| {
-                            let _ = crate::backend::draw_raw_text(
-                                renderer,
-                                buffer,
-                                Point::new(pos.x + dx, pos.y + dy),
-                                color,
-                                clip,
-                                fc,
-                            );
-                        });
                         continue;
                     }
                     let draw_rect = Rectangle {
@@ -566,18 +611,14 @@ pub(crate) fn draw_raw_text_shadow<Renderer>(
                     if draw_rect.intersection(&clip).is_none() {
                         continue;
                     }
-                    let sigma_phys = (blur * 0.5) * cap.scale;
-                    crate::gpu::draw_gpu_gaussian_blur(
-                        renderer,
-                        draw_rect,
-                        cap.pixels.clone(),
-                        cap.phys_w,
-                        cap.phys_h,
-                        cap.is_srgb,
-                        sigma_phys,
-                        Some([color.r, color.g, color.b, color.a]),
-                        false,
-                    );
+                    // Route BOTH blurred and sharp layers through the GPU primitive queue so
+                    // mixed sharp+blurred multi-layer shadows preserve exact CSS reverse order.
+                    let sigma_phys = if blur <= 0.35 {
+                        0.0
+                    } else {
+                        (blur * 0.5) * cap.scale
+                    };
+                    emit_shadow_layer(renderer, draw_rect, sigma_phys, color);
                 }
                 return;
             }

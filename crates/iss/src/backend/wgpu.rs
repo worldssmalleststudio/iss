@@ -267,9 +267,9 @@ impl CompositorBackend for WgpuBackend<'_> {
                 to,
                 width,
                 color,
-                style: _,
+                style,
             } => {
-                paint_divider_quad(self.target.as_wgpu_mut(), *from, *to, *width, *color);
+                paint_divider_quad(self.target.as_wgpu_mut(), *from, *to, *width, *color, *style);
             }
         }
     }

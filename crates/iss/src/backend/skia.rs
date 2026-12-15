@@ -297,9 +297,9 @@ impl CompositorBackend for SkiaBackend<'_> {
                 to,
                 width,
                 color,
-                style: _,
+                style,
             } => {
-                paint_divider_quad(self.target.as_skia_mut(), *from, *to, *width, *color);
+                paint_divider_quad(self.target.as_skia_mut(), *from, *to, *width, *color, *style);
             }
         }
     }

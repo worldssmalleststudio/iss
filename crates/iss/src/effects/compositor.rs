@@ -1141,6 +1141,11 @@ fn can_replay_skia_layers(layers: &[iced_tiny_skia::Layer]) -> bool {
                             return false;
                         }
                     }
+                    Text::Raw { raw, .. } => {
+                        if raw.buffer.upgrade().is_none() {
+                            return false;
+                        }
+                    }
                     _ => return false,
                 }
             }
@@ -1217,6 +1222,19 @@ fn replay_skia_layers(dst: &mut iced_tiny_skia::Renderer, layers: &[iced_tiny_sk
                                 if let Some(e) = editor.upgrade() {
                                     r.with_transformation(item_tf * *transformation, |r| {
                                         r.fill_editor(&e, *position, *color, *clip_bounds);
+                                    });
+                                }
+                            }
+                            Text::Raw {
+                                raw,
+                                transformation,
+                            } => {
+                                if let Some(buf) = raw.buffer.upgrade() {
+                                    FrameContext::with(|fc| fc.pin_text_buffer(&buf));
+                                    let mut raw_copy = raw.clone();
+                                    raw_copy.buffer = std::sync::Arc::downgrade(&buf);
+                                    r.with_transformation(item_tf * *transformation, |r| {
+                                        iced_graphics::text::Renderer::fill_raw(r, raw_copy);
                                     });
                                 }
                             }

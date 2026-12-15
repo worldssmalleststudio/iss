@@ -258,11 +258,13 @@ where
             );
         }
         BorderImageSrcData::Image(img) => {
+            use std::hash::{Hash, Hasher};
             fnv1a_u64(&mut spec_hash, &[2]);
             fnv1a_u64(&mut spec_hash, &img.width.to_le_bytes());
             fnv1a_u64(&mut spec_hash, &img.height.to_le_bytes());
-            let sample_len = img.rgba.len().min(64);
-            fnv1a_u64(&mut spec_hash, &img.rgba[..sample_len]);
+            let mut dh = std::collections::hash_map::DefaultHasher::new();
+            img.handle.id().hash(&mut dh);
+            fnv1a_u64(&mut spec_hash, &dh.finish().to_le_bytes());
         }
     }
     for v in slice_log {

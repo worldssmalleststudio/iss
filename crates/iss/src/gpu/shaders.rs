@@ -1173,8 +1173,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let local_p = (px_p - params.ops[0].xy) - box_half;
         let dist = rounded_rect_sdf(local_p, box_half, params.border_radius);
         let clip_cov = clamp(0.5 - dist, 0.0, 1.0);
-        let out_a = clamp(a0 * params.phys_size_opacity.z * op_alpha_mul, 0.0, 1.0);
-        return vec4<f32>(out_rgb * clip_cov * out_a, out_a);
+        let out_a = clamp(a0 * params.phys_size_opacity.z * op_alpha_mul * clip_cov, 0.0, 1.0);
+        return vec4<f32>(out_rgb * out_a, out_a);
     } else {
         let radii = params.border_radius;
         if (max(max(radii.x, radii.y), max(radii.z, radii.w)) > 0.05) {

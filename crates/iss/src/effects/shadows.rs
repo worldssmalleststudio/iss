@@ -338,18 +338,10 @@ pub(crate) fn gaussian_blur_alpha(
         return;
     }
 
-    // Pad `(w, h)` symmetrically up to the next multiple of `factor` using `edge_fill` so
-    // 8x/4x/2x decimation hits 100% of the time (even on arbitrary unaligned pixel dimensions)
-    // while preserving exact left/right and top/bottom mirror symmetry.
-    let factor = if sigma >= 20.0 && w >= 128 && h >= 128 {
-        8usize
-    } else if sigma >= 14.0 && w >= 64 && h >= 64 {
-        4usize
-    } else if sigma >= 8.0 && w >= 32 && h >= 32 {
-        2usize
-    } else {
-        1usize
-    };
+    // Share the unified `BlurSchedule` decimation thresholds (4/12/32) and box-filter
+    // variance compensation with `wgpu` so both backends match identically.
+    let sched = crate::backend::blur_math::BlurSchedule::compute_region(w as u32, h as u32, sigma);
+    let factor = sched.downscale as usize;
 
     if factor > 1 {
         let pw = w.div_ceil(factor) * factor;
@@ -403,7 +395,7 @@ pub(crate) fn gaussian_blur_alpha(
             }
         }
 
-        let sigma_ds = sigma / (factor as f32);
+        let sigma_ds = sched.sigma_ds;
         gaussian_blur_alpha_full(&mut ds_buf, tmp, kernel, dw, dh, sigma_ds, edge_fill);
 
         let inv_f = 1.0 / (factor as f32);

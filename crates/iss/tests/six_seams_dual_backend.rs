@@ -249,3 +249,149 @@ where
         "clicking strictly inside the before: bridge rect must fire Button::on_press on this backend, got {msgs:?}"
     );
 }
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn render_element_rgba_for_backend<R>(
+    renderer: &mut R,
+    mut elem: Element<'_, (), Theme, R>,
+    w: u32,
+    h: u32,
+    bg: iced::Color,
+) -> Vec<u8>
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let size = Size::new(w as f32, h as f32);
+    let vp_rect = Rectangle::new(Point::ORIGIN, size);
+    let limits = Limits::new(Size::ZERO, size);
+    let mut tree = Tree::new(elem.as_widget());
+    let node = elem.as_widget_mut().layout(&mut tree, renderer, &limits);
+    let layout = iced::advanced::Layout::new(&node);
+    elem.as_widget().draw(
+        &tree,
+        renderer,
+        &Theme::Light,
+        &iced::advanced::renderer::Style::default(),
+        layout,
+        mouse::Cursor::Unavailable,
+        &vp_rect,
+    );
+    renderer.screenshot(Size::new(w, h), 1.0, bg)
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_white_canvas_rounded_backdrop_no_dark_halo<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let w = 160u32;
+    let h = 160u32;
+    // White canvas (#FFFFFF) -> rounded-3xl overflow-hidden bg-white parent -> backdrop-blur-md
+    // child. Before the pre-blur alpha fix, clipped-out corner pixels turned opaque black [0,0,0,1]
+    // and bled a dark fringe into the rounded corners of the white card.
+    let child: Element<'_, (), Theme, R> =
+        box_tw(Space::new(), tw!("w-full h-full backdrop-blur-md bg-white/40"));
+    let card: Element<'_, (), Theme, R> = box_tw(
+        child,
+        tw!("w-[120px] h-[120px] rounded-3xl overflow-hidden bg-white"),
+    );
+    let root: Element<'_, (), Theme, R> = backdrop_host(box_tw(
+        card,
+        tw!("w-[160px] h-[160px] bg-white flex items-center justify-center"),
+    ));
+    let rgba = render_element_rgba_for_backend(renderer, root, w, h, iced::Color::WHITE);
+    assert_eq!(rgba.len(), (w * h * 4) as usize);
+    let mut min_rgb = 255u8;
+    let mut worst = (0u32, 0u32, [255u8; 4]);
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 4) as usize;
+            let px = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+            let m = px[0].min(px[1]).min(px[2]);
+            if m < min_rgb {
+                min_rgb = m;
+                worst = (x, y, px);
+            }
+        }
+    }
+    assert!(
+        min_rgb >= 245,
+        "{label}: rounded overflow-hidden backdrop-blur on #FFFFFF canvas bled dark corner halo: min_rgb={min_rgb} at ({},{}) rgba={:?}",
+        worst.0,
+        worst.1,
+        worst.2
+    );
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_ten_op_color_filter_chain<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let w = 80u32;
+    let h = 80u32;
+    // 10-op ColorSequence: 9 identity brightness(1) ops followed by 10th op invert(100%).
+    // If the GPU backend silently truncates at 8 ops, op #10 (invert) is dropped and the
+    // box stays red instead of inverting to cyan.
+    let root: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!(
+            "w-[80px] h-[80px] bg-[#dc2828] [filter:brightness(1)_brightness(1)_brightness(1)_brightness(1)_brightness(1)_brightness(1)_brightness(1)_brightness(1)_brightness(1)_invert(100%)]"
+        ),
+    );
+    let rgba = render_element_rgba_for_backend(renderer, root, w, h, iced::Color::BLACK);
+    let cx = (w / 2) as usize;
+    let cy = (h / 2) as usize;
+    let idx = (cy * (w as usize) + cx) * 4;
+    let [r, g, b, a] = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+    assert!(
+        a >= 250 && r < 60 && g > 190 && b > 190,
+        "{label}: 10th color filter op invert(100%) on #dc2828 must produce cyan (~[35,215,215]), got [{r},{g},{b},{a}]"
+    );
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn dual_backend_tiny_skia_white_canvas_backdrop_and_ten_op_color_filter() {
+    let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_white_canvas_rounded_backdrop_no_dark_halo(&mut renderer, "tiny-skia");
+    let mut renderer2 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_ten_op_color_filter_chain(&mut renderer2, "tiny-skia");
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn dual_backend_wgpu_white_canvas_backdrop_and_ten_op_color_filter() {
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+    assert_white_canvas_rounded_backdrop_no_dark_halo(&mut renderer, "wgpu");
+    let Some(mut renderer2) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+    assert_ten_op_color_filter_chain(&mut renderer2, "wgpu");
+}

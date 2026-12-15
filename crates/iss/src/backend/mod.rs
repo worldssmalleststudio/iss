@@ -408,6 +408,7 @@ pub(crate) fn paint_divider_quad<R: iced::advanced::Renderer>(
     to: Point,
     width: f32,
     color: Color,
+    style: iss_core::BorderStyle,
 ) {
     if width <= 0.0 || color.a <= 0.0 {
         return;
@@ -416,7 +417,8 @@ pub(crate) fn paint_divider_quad<R: iced::advanced::Renderer>(
     let min_y = from.y.min(to.y);
     let dx = (to.x - from.x).abs();
     let dy = (to.y - from.y).abs();
-    let bounds = if dx >= dy {
+    let horizontal = dx >= dy;
+    let bounds = if horizontal {
         Rectangle {
             x: min_x,
             y: min_y,
@@ -431,14 +433,15 @@ pub(crate) fn paint_divider_quad<R: iced::advanced::Renderer>(
             height: dy,
         }
     };
-    renderer.fill_quad(
-        renderer::Quad {
-            bounds,
-            border: Border::default(),
-            shadow: Shadow::default(),
-            snap: true,
-        },
-        Background::Color(color),
+    crate::borders::draw_divider_rect(
+        renderer,
+        bounds,
+        width,
+        horizontal,
+        Some(color),
+        color,
+        1.0,
+        style,
     );
 }
 
@@ -968,9 +971,9 @@ fn replay_minimal_core_fallback<R, F>(
                     to,
                     width,
                     color,
-                    style: _,
+                    style,
                 } => {
-                    paint_divider_quad(renderer, *from, *to, *width, *color);
+                    paint_divider_quad(renderer, *from, *to, *width, *color, *style);
                 }
             },
             PaintOp::DrawText(TextPaintOp::RawBuffer {

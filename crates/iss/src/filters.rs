@@ -121,29 +121,21 @@ impl FiltersScratch {
 // 1. Separable 2D Gaussian Blur on Premultiplied RGBA
 // ============================================================================
 
-/// Exact `SkTileMode::kMirror` index reflection matching Chromium `viz::SkiaRenderer` `backdrop-filter`.
+/// Edge sampling mode for separable 2D Gaussian blur, unified with `GAUSSIAN_BLUR_WGSL`.
 #[cfg(feature = "tiny-skia")]
-#[inline]
-fn mirror_index(idx: isize, len: isize) -> usize {
-    if len <= 1 {
-        return 0;
-    }
-    let period = len * 2;
-    let m = idx.rem_euclid(period);
-    if m >= len {
-        (period - 1 - m) as usize
-    } else {
-        m as usize
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlurEdgeMode {
+    /// Out-of-bounds samples are transparent `[0, 0, 0, 0]` (used by element `filter: blur(...)`).
+    Zero,
+    /// Out-of-bounds samples clamp strictly to the nearest edge pixel (`SkTileMode::kClamp`,
+    /// matching `wgpu` `edge_mode = 1` and Chromium `backdrop-filter: blur(...)`).
+    Clamp,
 }
 
 /// Separable 2D Gaussian blur on a 4-channel premultiplied `[r, g, b, a]` buffer.
 /// Automatically downsamples by 2x/4x/8x for large sigmas (matching Skia's `SkBlurEngine`
 /// pyramid decimation for 64x-512x speedup with sub-1/255 error) before running the exact
 /// separable Gaussian pass and bilinearly upsampling back to `(w, h)`.
-/// When `mirror_edge` is `true`, out-of-bounds samples mirror-reflect at the border (`SkTileMode::kMirror`,
-/// matching Chromium's `backdrop-filter: blur(...)` to prevent edge darkening or neighbor bleed).
-/// When `false`, out-of-bounds samples are `[0, 0, 0, 0]` (used by element `filter: blur(...)`).
 #[cfg(feature = "tiny-skia")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gaussian_blur_rgba_premul(
@@ -154,7 +146,7 @@ pub(crate) fn gaussian_blur_rgba_premul(
     w: usize,
     h: usize,
     sigma: f32,
-    mirror_edge: bool,
+    edge_mode: BlurEdgeMode,
 ) {
     if sigma < 0.15 || w == 0 || h == 0 {
         return;
@@ -196,7 +188,7 @@ pub(crate) fn gaussian_blur_rgba_premul(
 
         // Exact box-filter variance-compensated residual sigma shared with `wgpu`.
         let sigma_ds = sched.sigma_ds;
-        gaussian_blur_rgba_premul_full(ds_buf, tmp, kernel, dw, dh, sigma_ds, mirror_edge);
+        gaussian_blur_rgba_premul_full(ds_buf, tmp, kernel, dw, dh, sigma_ds, edge_mode);
 
         // Bilinear upsample back into `buf[w * h]`.
         let inv_f = 1.0 / (factor as f32);
@@ -240,7 +232,7 @@ pub(crate) fn gaussian_blur_rgba_premul(
         return;
     }
 
-    gaussian_blur_rgba_premul_full(buf, tmp, kernel, w, h, sigma, mirror_edge);
+    gaussian_blur_rgba_premul_full(buf, tmp, kernel, w, h, sigma, edge_mode);
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -251,7 +243,7 @@ fn gaussian_blur_rgba_premul_full(
     w: usize,
     h: usize,
     sigma: f32,
-    mirror_edge: bool,
+    edge_mode: BlurEdgeMode,
 ) {
     if sigma < 0.15 || w == 0 || h == 0 {
         return;
@@ -294,24 +286,27 @@ fn gaussian_blur_rgba_premul_full(
         for x in 0..interior_x_start {
             let mut acc = [0.0f32; 4];
             let xi = x as isize;
-            if mirror_edge {
-                for (ki, &kv) in kernel.iter().enumerate() {
-                    let sx = mirror_index(xi + (ki as isize) - r_isize, w_isize);
-                    let s = buf[row + sx];
-                    acc[0] += s[0] * kv;
-                    acc[1] += s[1] * kv;
-                    acc[2] += s[2] * kv;
-                    acc[3] += s[3] * kv;
-                }
-            } else {
-                for (ki, &kv) in kernel.iter().enumerate() {
-                    let sx = xi + (ki as isize) - r_isize;
-                    if sx >= 0 && sx < w_isize {
-                        let s = buf[row + sx as usize];
+            match edge_mode {
+                BlurEdgeMode::Clamp => {
+                    for (ki, &kv) in kernel.iter().enumerate() {
+                        let sx = (xi + (ki as isize) - r_isize).clamp(0, w_isize - 1) as usize;
+                        let s = buf[row + sx];
                         acc[0] += s[0] * kv;
                         acc[1] += s[1] * kv;
                         acc[2] += s[2] * kv;
                         acc[3] += s[3] * kv;
+                    }
+                }
+                BlurEdgeMode::Zero => {
+                    for (ki, &kv) in kernel.iter().enumerate() {
+                        let sx = xi + (ki as isize) - r_isize;
+                        if sx >= 0 && sx < w_isize {
+                            let s = buf[row + sx as usize];
+                            acc[0] += s[0] * kv;
+                            acc[1] += s[1] * kv;
+                            acc[2] += s[2] * kv;
+                            acc[3] += s[3] * kv;
+                        }
                     }
                 }
             }
@@ -334,24 +329,27 @@ fn gaussian_blur_rgba_premul_full(
         for x in interior_x_end..w {
             let mut acc = [0.0f32; 4];
             let xi = x as isize;
-            if mirror_edge {
-                for (ki, &kv) in kernel.iter().enumerate() {
-                    let sx = mirror_index(xi + (ki as isize) - r_isize, w_isize);
-                    let s = buf[row + sx];
-                    acc[0] += s[0] * kv;
-                    acc[1] += s[1] * kv;
-                    acc[2] += s[2] * kv;
-                    acc[3] += s[3] * kv;
-                }
-            } else {
-                for (ki, &kv) in kernel.iter().enumerate() {
-                    let sx = xi + (ki as isize) - r_isize;
-                    if sx >= 0 && sx < w_isize {
-                        let s = buf[row + sx as usize];
+            match edge_mode {
+                BlurEdgeMode::Clamp => {
+                    for (ki, &kv) in kernel.iter().enumerate() {
+                        let sx = (xi + (ki as isize) - r_isize).clamp(0, w_isize - 1) as usize;
+                        let s = buf[row + sx];
                         acc[0] += s[0] * kv;
                         acc[1] += s[1] * kv;
                         acc[2] += s[2] * kv;
                         acc[3] += s[3] * kv;
+                    }
+                }
+                BlurEdgeMode::Zero => {
+                    for (ki, &kv) in kernel.iter().enumerate() {
+                        let sx = xi + (ki as isize) - r_isize;
+                        if sx >= 0 && sx < w_isize {
+                            let s = buf[row + sx as usize];
+                            acc[0] += s[0] * kv;
+                            acc[1] += s[1] * kv;
+                            acc[2] += s[2] * kv;
+                            acc[3] += s[3] * kv;
+                        }
                     }
                 }
             }
@@ -381,24 +379,27 @@ fn gaussian_blur_rgba_premul_full(
             let yi = y as isize;
             for x in 0..w {
                 let mut acc = [0.0f32; 4];
-                if mirror_edge {
-                    for (ki, &kv) in kernel.iter().enumerate() {
-                        let sy = mirror_index(yi + (ki as isize) - r_isize, h_isize);
-                        let s = tmp_slice[sy * w + x];
-                        acc[0] += s[0] * kv;
-                        acc[1] += s[1] * kv;
-                        acc[2] += s[2] * kv;
-                        acc[3] += s[3] * kv;
-                    }
-                } else {
-                    for (ki, &kv) in kernel.iter().enumerate() {
-                        let sy = yi + (ki as isize) - r_isize;
-                        if sy >= 0 && sy < h_isize {
-                            let s = tmp_slice[(sy as usize) * w + x];
+                match edge_mode {
+                    BlurEdgeMode::Clamp => {
+                        for (ki, &kv) in kernel.iter().enumerate() {
+                            let sy = (yi + (ki as isize) - r_isize).clamp(0, h_isize - 1) as usize;
+                            let s = tmp_slice[sy * w + x];
                             acc[0] += s[0] * kv;
                             acc[1] += s[1] * kv;
                             acc[2] += s[2] * kv;
                             acc[3] += s[3] * kv;
+                        }
+                    }
+                    BlurEdgeMode::Zero => {
+                        for (ki, &kv) in kernel.iter().enumerate() {
+                            let sy = yi + (ki as isize) - r_isize;
+                            if sy >= 0 && sy < h_isize {
+                                let s = tmp_slice[(sy as usize) * w + x];
+                                acc[0] += s[0] * kv;
+                                acc[1] += s[1] * kv;
+                                acc[2] += s[2] * kv;
+                                acc[3] += s[3] * kv;
+                            }
                         }
                     }
                 }
@@ -1183,7 +1184,7 @@ where
                                     w,
                                     h,
                                     sigma_phys,
-                                    false,
+                                    BlurEdgeMode::Zero,
                                 );
                             }
                         }
@@ -1609,6 +1610,7 @@ where
                                 p[0] *= cov;
                                 p[1] *= cov;
                                 p[2] *= cov;
+                                p[3] *= cov;
                             }
                         }
                     }
@@ -1631,7 +1633,7 @@ where
                                     ew,
                                     eh,
                                     sigma_phys,
-                                    true,
+                                    BlurEdgeMode::Clamp,
                                 );
                             }
                         }
