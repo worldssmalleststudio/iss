@@ -67,9 +67,9 @@ export const xray: XrayTarget[] = [
 ];
 
 export const crates = [
-  { name: 'iss', size: '0.2.0' },
-  { name: 'iss-core', size: '0.2.0' },
-  { name: 'iss-macros', size: '0.2.0' },
+  { name: 'iss', size: '0.3.0' },
+  { name: 'iss-core', size: '0.3.0' },
+  { name: 'iss-macros', size: '0.3.0' },
 ];
 
 // What the right half costs in plain Iced: style closures for the pill, the card and the
@@ -232,7 +232,7 @@ export const stats: Stat[] = [
   { value: '184', label: 'of 184 Tailwind CSS v4 utility pages covered' },
   { value: '98.92', unit: '%', label: 'mean pixel match with headless Chromium, over 63 runs' },
   { value: '27', label: 'cups of coffee consumed building this' },
-  { value: '0.14', lead: 'Iced', label: 'supported by ISS 0.2, MIT licensed' },
+  { value: '0.14', lead: 'Iced', label: 'supported by ISS 0.3, MIT licensed' },
 ];
 
 /** Every class string on the page, for the verifier. */

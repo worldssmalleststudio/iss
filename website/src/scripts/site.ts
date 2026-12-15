@@ -30,11 +30,13 @@ function onHomeWasmReady(demoId: string, cb: (ctrl: MountedController) => void) 
 function syncBlurPresetButtons(blurPx: number) {
   const btns = $$<HTMLButtonElement>('[data-blur-presets] [data-blur-px]');
   if (!btns.length) return;
+  const targetPx =
+    blurPx <= 1 ? 0 : blurPx <= 12 ? 8 : blurPx <= 18 ? 16 : blurPx <= 26 ? 24 : 32;
   let best: HTMLButtonElement | null = null;
   let bestDist = Infinity;
   for (const b of btns) {
     const px = Number(b.dataset.blurPx ?? '0');
-    const dist = Math.abs(px - blurPx);
+    const dist = Math.abs(px - targetPx);
     if (dist < bestDist) {
       bestDist = dist;
       best = b;

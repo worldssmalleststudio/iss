@@ -64,6 +64,14 @@ export class PreviewApp {
         return ret >>> 0;
     }
     /**
+     * Alias of [`Self::needs_animation`] for clarity at JS bridge call sites.
+     * @returns {boolean}
+     */
+    has_active_motion() {
+        const ret = wasm.previewapp_has_active_motion(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * @returns {boolean}
      */
     is_dirty() {
@@ -111,6 +119,15 @@ export class PreviewApp {
         return ret;
     }
     /**
+     * Returns `true` while 60fps active motion (CSS transitions, springs, 3D tilt, EQ) is running.
+     * @returns {boolean}
+     */
+    needs_animation() {
+        const ret = wasm.previewapp_needs_animation(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Returns `true` while any CSS transition/animation, Rust spring, or scheduled timer is active.
      * @returns {boolean}
      */
     needs_tick() {
@@ -145,6 +162,17 @@ export class PreviewApp {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+    /**
+     * Suggested delay before the next tick in milliseconds:
+     * - `0`: run on the next rAF (60fps+ for springs, 3D tilt, `IssBox` CSS transitions, EQ)
+     * - `> 0` and `< u32::MAX`: low-frequency wakeup (e.g. 1Hz playback clock or 1500ms timer)
+     * - `u32::MAX`: fully idle (cancel rAF and timers -> 0.0% CPU)
+     * @returns {number}
+     */
+    next_tick_ms() {
+        const ret = wasm.previewapp_next_tick_ms(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * @returns {number}
@@ -274,6 +302,13 @@ export class PreviewApp {
         wasm.previewapp_set_params(this.__wbg_ptr, a, b);
     }
     /**
+     * Forwards the host `prefers-reduced-motion: reduce` setting to active demos.
+     * @param {boolean} reduced
+     */
+    set_reduced_motion(reduced) {
+        wasm.previewapp_set_reduced_motion(this.__wbg_ptr, reduced);
+    }
+    /**
      * Applies a live `tw!()` class override to `landing-soft-static` or `landing-kibby-review`.
      * Returns `true` when all classes parse cleanly, or `false` when a diagnostic is recorded
      * (readable via `tw_diagnostic()`).
@@ -295,7 +330,7 @@ export class PreviewApp {
         return ret >>> 0;
     }
     /**
-     * Advances running animations (e.g. `Now Playing` progress bar). Returns `true` if dirty.
+     * Advances running Rust springs/timers AND flags repaint for active `IssBox` CSS transitions.
      * @param {number} dt_ms
      * @returns {boolean}
      */

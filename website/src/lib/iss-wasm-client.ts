@@ -26,6 +26,10 @@ export interface IssPreviewInstance {
   logical_height(): number;
   is_dirty(): boolean;
   needs_tick(): boolean;
+  needs_animation?(): boolean;
+  has_active_motion?(): boolean;
+  next_tick_ms?(): number;
+  set_reduced_motion?(reduced: boolean): void;
   state_mask(): number;
   set_params(a: number, b: number): void;
   set_tw_classes?(classes: string): boolean;
@@ -178,10 +182,12 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let destroyed = false;
   let hydrating = false;
   let tickRafId = 0;
+  let tickTimerId = 0;
   let moveRafId = 0;
   let resizeRafId = 0;
   let ro: ResizeObserver | null = null;
   let lookMo: MutationObserver | null = null;
+  let reducedMotionMql: MediaQueryList | null = null;
   let observedDevicePx: { w: number; h: number } | null = null;
   let lastIcedScale = 0;
   let pendingMove: [number, number] | null = null;
@@ -190,6 +196,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let pendingBlurPx: number | null = null;
   let lastStateMask = -1;
   let lastTickTs = 0;
+  let paintedFrames = 0;
   let pointerFocusing = false;
   let activePointerId: number | null = null;
 
@@ -233,6 +240,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       lastIcedScale = icedScale;
       app.resize_physical(physW, physH, icedScale);
       renderAndBlit();
+      scheduleTick();
     }
   }
 
@@ -251,6 +259,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       currentLook = nextLook;
       app.set_look(nextLook);
       renderAndBlit();
+      scheduleTick();
     }
   }
 
@@ -265,8 +274,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   }
 
   function applyCursor(cursor: string) {
-    if (canvas.style.cursor !== cursor) {
-      canvas.style.cursor = cursor;
+    const resolved = cursor || 'default';
+    if (canvas.style.cursor !== resolved) {
+      canvas.style.cursor = resolved;
     }
   }
 
@@ -309,10 +319,12 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           ctx.putImageData(imgData, 0, 0, dx, dy, dw, dh);
         }
       }
+      paintedFrames += 1;
     }
     const elapsed = performance.now() - t0;
     canvas.dataset.lastFrameMs = elapsed.toFixed(2);
     canvas.dataset.lastPainted = painted ? '1' : '0';
+    canvas.dataset.frameCount = String(paintedFrames);
     syncStateMask();
   }
 
@@ -337,27 +349,91 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         pendingMove = null;
         app.pointer_move(x, y);
         renderAndBlit();
+        scheduleTick();
       }
     });
   }
 
-  function scheduleTick() {
-    if (tickRafId || destroyed || !app || !visible || document.hidden) return;
-    if (!app.needs_tick()) return;
-    lastTickTs = performance.now();
+  function cancelScheduledTick() {
+    if (tickRafId) {
+      cancelAnimationFrame(tickRafId);
+      tickRafId = 0;
+    }
+    if (tickTimerId) {
+      window.clearTimeout(tickTimerId);
+      tickTimerId = 0;
+    }
+    canvas.dataset.animActive = '0';
+  }
+
+  function hasActiveMotion(inst: IssPreviewInstance): boolean {
+    if (typeof inst.has_active_motion === 'function') {
+      return Boolean(inst.has_active_motion());
+    }
+    if (typeof inst.needs_animation === 'function') {
+      return Boolean(inst.needs_animation());
+    }
+    return false;
+  }
+
+  function scheduleTick(fromStep = false) {
+    if (destroyed || !app || !visible || document.hidden) return;
+    const fastMotion = hasActiveMotion(app);
+    const needsTick = app.needs_tick();
+    if (!needsTick && !fastMotion) {
+      cancelScheduledTick();
+      return;
+    }
+    const delay = fastMotion
+      ? 0
+      : typeof app.next_tick_ms === 'function'
+        ? app.next_tick_ms() >>> 0
+        : 0;
+    if (delay === 0xffffffff) {
+      cancelScheduledTick();
+      return;
+    }
+    if (delay > 0) {
+      if (tickRafId || tickTimerId) return;
+      canvas.dataset.animActive = '0';
+      lastTickTs = performance.now();
+      tickTimerId = window.setTimeout(() => {
+        tickTimerId = 0;
+        if (destroyed || !app || !visible || document.hidden) return;
+        const now = performance.now();
+        const dt = Math.max(0, now - lastTickTs);
+        lastTickTs = now;
+        if (app.tick(dt)) {
+          renderAndBlit();
+        }
+        scheduleTick(false);
+      }, delay);
+      return;
+    }
+    // Full 60fps+ adaptive animation loop (no 30fps cap; sleeps at 0% idle CPU when settled).
+    if (tickTimerId) {
+      window.clearTimeout(tickTimerId);
+      tickTimerId = 0;
+    }
+    if (tickRafId) return;
+    if (!fromStep) {
+      lastTickTs = performance.now();
+    }
+    canvas.dataset.animActive = '1';
     const step = (now: number) => {
       tickRafId = 0;
-      if (destroyed || !app || !visible || document.hidden) return;
+      if (destroyed || !app || !visible || document.hidden) {
+        canvas.dataset.animActive = '0';
+        return;
+      }
       const dt = now - lastTickTs;
-      if (dt >= 33) {
+      if (dt >= 4) {
         lastTickTs = now;
         if (app.tick(dt)) {
           renderAndBlit();
         }
       }
-      if (app.needs_tick()) {
-        tickRafId = requestAnimationFrame(step);
-      }
+      scheduleTick(true);
     };
     tickRafId = requestAnimationFrame(step);
   }
@@ -427,6 +503,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     app.pointer_up(x, y, e.button);
     app.pointer_leave();
     renderAndBlit();
+    applyCursor('default');
+    scheduleTick();
   };
 
   const onPointerLeave = () => {
@@ -438,18 +516,22 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     }
     app.pointer_leave();
     renderAndBlit();
+    applyCursor('default');
+    scheduleTick();
   };
 
   const onFocus = () => {
     if (!app || !enableTabFocus || pointerFocusing) return;
     app.set_params(1, 0);
     renderAndBlit();
+    scheduleTick();
   };
 
   const onBlur = () => {
     if (!app || !enableTabFocus) return;
     app.set_params(0, 0);
     renderAndBlit();
+    scheduleTick();
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -459,6 +541,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       e.preventDefault();
       app.key_down('Tab', '', false, e.shiftKey, false, false);
       renderAndBlit();
+      scheduleTick();
       return;
     }
     const text = e.key.length === 1 ? e.key : '';
@@ -467,6 +550,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       e.key === 'Backspace' ||
       e.key === 'Delete' ||
       e.key === 'Enter' ||
+      e.key === 'Escape' ||
       e.key === 'ArrowLeft' ||
       e.key === 'ArrowRight' ||
       e.key === 'Home' ||
@@ -475,14 +559,21 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     e.preventDefault();
     app.key_down(e.key, text, e.ctrlKey, e.shiftKey, e.altKey, e.metaKey);
     renderAndBlit();
+    scheduleTick();
+  };
+
+  const onReducedMotionChange = (e: MediaQueryListEvent) => {
+    if (!app || destroyed) return;
+    app.set_reduced_motion?.(e.matches);
+    renderAndBlit();
+    scheduleTick();
   };
 
   const onVisibility = () => {
     if (!document.hidden && visible) {
       scheduleTick();
-    } else if (tickRafId) {
-      cancelAnimationFrame(tickRafId);
-      tickRafId = 0;
+    } else {
+      cancelScheduledTick();
     }
   };
 
@@ -505,6 +596,11 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       app.resize_physical(physW, physH, icedScale);
       currentLook = getActiveLookIdx();
       app.set_look(currentLook);
+      if (typeof window.matchMedia === 'function') {
+        reducedMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+        app.set_reduced_motion?.(reducedMotionMql.matches);
+        reducedMotionMql.addEventListener('change', onReducedMotionChange);
+      }
       if (pendingParams) {
         app.set_params(pendingParams[0], pendingParams[1]);
         pendingParams = null;
@@ -578,9 +674,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           } else {
             scheduleTick();
           }
-        } else if (tickRafId) {
-          cancelAnimationFrame(tickRafId);
-          tickRafId = 0;
+        } else {
+          cancelScheduledTick();
         }
       }
     },
@@ -655,10 +750,11 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       ro = null;
       lookMo?.disconnect();
       lookMo = null;
-      if (tickRafId) cancelAnimationFrame(tickRafId);
+      reducedMotionMql?.removeEventListener('change', onReducedMotionChange);
+      reducedMotionMql = null;
+      cancelScheduledTick();
       if (moveRafId) cancelAnimationFrame(moveRafId);
       if (resizeRafId) cancelAnimationFrame(resizeRafId);
-      tickRafId = 0;
       moveRafId = 0;
       resizeRafId = 0;
       pendingMove = null;

@@ -18,15 +18,33 @@ export class PreviewApp {
      */
     dirty_x(): number;
     dirty_y(): number;
+    /**
+     * Alias of [`Self::needs_animation`] for clarity at JS bridge call sites.
+     */
+    has_active_motion(): boolean;
     is_dirty(): boolean;
     key_down(key_name: string, text: string, ctrl: boolean, shift: boolean, alt: boolean, meta: boolean): void;
     logical_height(): number;
     logical_width(): number;
+    /**
+     * Returns `true` while 60fps active motion (CSS transitions, springs, 3D tilt, EQ) is running.
+     */
+    needs_animation(): boolean;
+    /**
+     * Returns `true` while any CSS transition/animation, Rust spring, or scheduled timer is active.
+     */
     needs_tick(): boolean;
     /**
      * Creates a new live interactive Iced + ISS preview for `demo_id`.
      */
     constructor(demo_id: string, logical_width: number, logical_height: number, dpr: number);
+    /**
+     * Suggested delay before the next tick in milliseconds:
+     * - `0`: run on the next rAF (60fps+ for springs, 3D tilt, `IssBox` CSS transitions, EQ)
+     * - `> 0` and `< u32::MAX`: low-frequency wakeup (e.g. 1Hz playback clock or 1500ms timer)
+     * - `u32::MAX`: fully idle (cancel rAF and timers -> 0.0% CPU)
+     */
+    next_tick_ms(): number;
     physical_height(): number;
     physical_width(): number;
     pointer_down(x: number, y: number, button: number): void;
@@ -74,6 +92,10 @@ export class PreviewApp {
      */
     set_params(a: number, b: number): void;
     /**
+     * Forwards the host `prefers-reduced-motion: reduce` setting to active demos.
+     */
+    set_reduced_motion(reduced: boolean): void;
+    /**
      * Applies a live `tw!()` class override to `landing-soft-static` or `landing-kibby-review`.
      * Returns `true` when all classes parse cleanly, or `false` when a diagnostic is recorded
      * (readable via `tw_diagnostic()`).
@@ -84,7 +106,7 @@ export class PreviewApp {
      */
     state_mask(): number;
     /**
-     * Advances running animations (e.g. `Now Playing` progress bar). Returns `true` if dirty.
+     * Advances running Rust springs/timers AND flags repaint for active `IssBox` CSS transitions.
      */
     tick(dt_ms: number): boolean;
     /**
@@ -109,12 +131,15 @@ export interface InitOutput {
     readonly previewapp_dirty_w: (a: number) => number;
     readonly previewapp_dirty_x: (a: number) => number;
     readonly previewapp_dirty_y: (a: number) => number;
+    readonly previewapp_has_active_motion: (a: number) => number;
     readonly previewapp_is_dirty: (a: number) => number;
     readonly previewapp_key_down: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly previewapp_logical_height: (a: number) => number;
     readonly previewapp_logical_width: (a: number) => number;
+    readonly previewapp_needs_animation: (a: number) => number;
     readonly previewapp_needs_tick: (a: number) => number;
     readonly previewapp_new: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly previewapp_next_tick_ms: (a: number) => number;
     readonly previewapp_physical_height: (a: number) => number;
     readonly previewapp_physical_width: (a: number) => number;
     readonly previewapp_pointer_down: (a: number, b: number, c: number, d: number) => void;
@@ -130,6 +155,7 @@ export interface InitOutput {
     readonly previewapp_set_demo: (a: number, b: number, c: number, d: number) => void;
     readonly previewapp_set_look: (a: number, b: number) => void;
     readonly previewapp_set_params: (a: number, b: number, c: number) => void;
+    readonly previewapp_set_reduced_motion: (a: number, b: number) => void;
     readonly previewapp_set_tw_classes: (a: number, b: number, c: number) => number;
     readonly previewapp_state_mask: (a: number) => number;
     readonly previewapp_tick: (a: number, b: number) => number;
