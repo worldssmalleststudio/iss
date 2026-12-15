@@ -2115,6 +2115,29 @@ impl Drop for SubRendererGuard {
     }
 }
 
+struct OffscreenCaptureDepthGuard;
+
+impl OffscreenCaptureDepthGuard {
+    #[inline]
+    fn enter() -> Self {
+        crate::frame_context::FrameContext::with(|fc| {
+            let d = &fc.backend.wgpu.offscreen_capture_depth;
+            d.set(d.get().saturating_add(1));
+        });
+        Self
+    }
+}
+
+impl Drop for OffscreenCaptureDepthGuard {
+    #[inline]
+    fn drop(&mut self) {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
+            let d = &fc.backend.wgpu.offscreen_capture_depth;
+            d.set(d.get().saturating_sub(1));
+        });
+    }
+}
+
 /// RAII guard unwinding `active_ops` layers/transforms (and optional base translation) from an
 /// `iced_wgpu::Renderer` on construction and guaranteeing balanced restoration on `Drop`
 /// (normal exit, early return, or panic unwind), unless explicitly disarmed via [`Self::disarm`]
@@ -2332,25 +2355,6 @@ impl GpuSubtreeCapture {
             saved: Some(main_saved),
             sub_guard: &mut sub_guard,
         };
-        struct OffscreenCaptureDepthGuard;
-        impl OffscreenCaptureDepthGuard {
-            fn enter() -> Self {
-                crate::frame_context::FrameContext::with(|fc| {
-                    let d = &fc.backend.wgpu.offscreen_capture_depth;
-                    d.set(d.get().saturating_add(1));
-                });
-                Self
-            }
-        }
-        impl Drop for OffscreenCaptureDepthGuard {
-            fn drop(&mut self) {
-                crate::frame_context::FrameContext::with(|fc| {
-                    let d = &fc.backend.wgpu.offscreen_capture_depth;
-                    d.set(d.get().saturating_sub(1));
-                });
-            }
-        }
-
         let _depth_guard = OffscreenCaptureDepthGuard::enter();
         guard
             .renderer
@@ -3290,6 +3294,7 @@ where
         saved: Option<iced_wgpu::Renderer>,
         ox: f32,
         oy: f32,
+        post_replace_rect: Option<Rectangle>,
         active_ops: Vec<GpuBackdropStackOp>,
         elem_guard: &'a mut SubRendererGuard,
     }
@@ -3298,11 +3303,16 @@ where
             if let (Some(wgpu_r), Some(mut orig)) =
                 (downcast_wgpu_mut(self.renderer), self.saved.take())
             {
+                if let Some(rect) = self.post_replace_rect {
+                    orig.start_layer(rect);
+                }
                 orig.start_transformation(Transformation::translate(-self.ox, -self.oy));
                 replay_gpu_backdrop_ops(&mut orig, &self.active_ops);
                 std::mem::swap(wgpu_r, &mut orig);
-                unwind_gpu_backdrop_ops(&mut orig, &self.active_ops);
-                orig.end_transformation();
+                if !std::thread::panicking() {
+                    unwind_gpu_backdrop_ops(&mut orig, &self.active_ops);
+                    orig.end_transformation();
+                }
                 self.elem_guard.put_renderer(orig);
             }
         }
@@ -3364,11 +3374,14 @@ where
         saved: Some(prior_r),
         ox,
         oy,
+        post_replace_rect: has_post_replace_layer.then_some(local_rect),
         active_ops: saved_ops,
         elem_guard: &mut elem_guard,
     };
 
+    let _depth_guard = OffscreenCaptureDepthGuard::enter();
     draw_fn(guard.renderer, viewport);
+    drop(_depth_guard);
 
     let restored_ops = guard.finish();
     unwind_gpu_backdrop_ops(elem_guard.renderer_mut(), &restored_ops);
