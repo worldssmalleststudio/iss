@@ -231,7 +231,23 @@ pub fn compose_box_shadow_decl(
     match (lhs, rhs) {
         (_, BoxShadowDecl::None) => BoxShadowDecl::None,
         (_, BoxShadowDecl::Explicit(items)) => BoxShadowDecl::Explicit(Arc::clone(items)),
-        (BoxShadowDecl::None, BoxShadowDecl::Slots { slots, .. }) => {
+        (
+            _,
+            BoxShadowDecl::Slots {
+                slots,
+                resets_prior: true,
+            },
+        ) => BoxShadowDecl::Slots {
+            slots: Arc::clone(slots),
+            resets_prior: true,
+        },
+        (
+            BoxShadowDecl::None,
+            BoxShadowDecl::Slots {
+                slots,
+                resets_prior: false,
+            },
+        ) => {
             let mut s = (**slots).clone();
             if s.outer_preset.is_none() {
                 s.outer_preset = Some(crate::ShadowPreset::None);
@@ -241,17 +257,11 @@ pub fn compose_box_shadow_decl(
                 resets_prior: true,
             }
         }
-        (BoxShadowDecl::Explicit(_), BoxShadowDecl::Slots { slots, .. }) => {
-            BoxShadowDecl::Slots {
-                slots: Arc::clone(slots),
-                resets_prior: true,
-            }
-        }
         (
-            BoxShadowDecl::Slots { .. },
+            BoxShadowDecl::Explicit(_),
             BoxShadowDecl::Slots {
                 slots,
-                resets_prior: true,
+                resets_prior: false,
             },
         ) => BoxShadowDecl::Slots {
             slots: Arc::clone(slots),
@@ -458,12 +468,15 @@ fn transform_slots_is_empty(s: &TransformSlots<OwnedStorage>) -> bool {
     s.translate_x.is_none()
         && s.translate_y.is_none()
         && s.translate_z.is_none()
+        && !s.translate_resets_prior
         && s.scale_x.is_none()
         && s.scale_y.is_none()
         && s.scale_z.is_none()
+        && !s.scale_resets_prior
         && s.rotate_x_deg.is_none()
         && s.rotate_y_deg.is_none()
         && s.rotate_z_deg.is_none()
+        && !s.rotate_resets_prior
         && s.skew_x_deg.is_none()
         && s.skew_y_deg.is_none()
 }
@@ -492,32 +505,53 @@ fn strip_transform_decl(
             },
         ) => {
             let mut out = (**ls).clone();
-            if rs.translate_x.is_some() {
+            if rs.translate_resets_prior {
                 out.translate_x = None;
-            }
-            if rs.translate_y.is_some() {
                 out.translate_y = None;
-            }
-            if rs.translate_z.is_some() {
                 out.translate_z = None;
+                out.translate_resets_prior = false;
+            } else {
+                if rs.translate_x.is_some() {
+                    out.translate_x = None;
+                }
+                if rs.translate_y.is_some() {
+                    out.translate_y = None;
+                }
+                if rs.translate_z.is_some() {
+                    out.translate_z = None;
+                }
             }
-            if rs.scale_x.is_some() {
+            if rs.scale_resets_prior {
                 out.scale_x = None;
-            }
-            if rs.scale_y.is_some() {
                 out.scale_y = None;
-            }
-            if rs.scale_z.is_some() {
                 out.scale_z = None;
+                out.scale_resets_prior = false;
+            } else {
+                if rs.scale_x.is_some() {
+                    out.scale_x = None;
+                }
+                if rs.scale_y.is_some() {
+                    out.scale_y = None;
+                }
+                if rs.scale_z.is_some() {
+                    out.scale_z = None;
+                }
             }
-            if rs.rotate_x_deg.is_some() {
+            if rs.rotate_resets_prior {
                 out.rotate_x_deg = None;
-            }
-            if rs.rotate_y_deg.is_some() {
                 out.rotate_y_deg = None;
-            }
-            if rs.rotate_z_deg.is_some() {
                 out.rotate_z_deg = None;
+                out.rotate_resets_prior = false;
+            } else {
+                if rs.rotate_x_deg.is_some() {
+                    out.rotate_x_deg = None;
+                }
+                if rs.rotate_y_deg.is_some() {
+                    out.rotate_y_deg = None;
+                }
+                if rs.rotate_z_deg.is_some() {
+                    out.rotate_z_deg = None;
+                }
             }
             if rs.skew_x_deg.is_some() {
                 out.skew_x_deg = None;
@@ -936,6 +970,12 @@ fn strip_prop_value_slots(
             }
             _ => None,
         },
+        (PropValue::FontVariantNumeric(a), PropValue::FontVariantNumeric(b)) => {
+            a.strip(*b).map(PropValue::FontVariantNumeric)
+        }
+        (PropValue::TouchAction(a), PropValue::TouchAction(b)) => {
+            a.strip(*b).map(PropValue::TouchAction)
+        }
         _ => None,
     }
 }
@@ -1945,36 +1985,53 @@ impl StyleSpec {
             }
         }
 
-        let token_stripped_for_dir = |lt: &TokenRule<OwnedStorage>, dir: DirMask| -> bool {
-            rhs.tokens.iter().any(|rt| {
-                rt.token.id == lt.token.id
-                    && (dir as u8 & rt.dir as u8) != 0
-                    && (rt.predicate.is_base() || rt.predicate == lt.predicate)
-            })
-        };
+        let strip_token_for_dir =
+            |lt: &TokenRule<OwnedStorage>, dir: DirMask| -> Option<IntraTier> {
+                let mut cur_tier = lt.tier;
+                for rt in rhs.tokens.iter() {
+                    if rt.token.id != lt.token.id || (dir as u8 & rt.dir as u8) == 0 {
+                        continue;
+                    }
+                    if rt.predicate.is_base() || rt.predicate == lt.predicate {
+                        return None;
+                    } else if lt.predicate < rt.predicate && cur_tier == IntraTier::Important {
+                        // Demote lower-specificity `!important` so caller's conditional override wins.
+                        cur_tier = IntraTier::Normal;
+                    }
+                }
+                Some(cur_tier)
+            };
 
         let mut stripped_tokens: Vec<TokenRule<OwnedStorage>> =
             Vec::with_capacity(lhs.tokens.len());
         for lt in lhs.tokens.iter() {
             if lt.dir == DirMask::Both {
-                let strip_ltr = token_stripped_for_dir(lt, DirMask::Ltr);
-                let strip_rtl = token_stripped_for_dir(lt, DirMask::Rtl);
-                match (strip_ltr, strip_rtl) {
-                    (false, false) => stripped_tokens.push(lt.clone()),
-                    (true, false) => {
-                        let mut narrowed = lt.clone();
-                        narrowed.dir = DirMask::Rtl;
-                        stripped_tokens.push(narrowed);
+                let ltr = strip_token_for_dir(lt, DirMask::Ltr);
+                let rtl = strip_token_for_dir(lt, DirMask::Rtl);
+                if ltr == rtl {
+                    if let Some(tier) = ltr {
+                        let mut kept = lt.clone();
+                        kept.tier = tier;
+                        stripped_tokens.push(kept);
                     }
-                    (false, true) => {
+                } else {
+                    if let Some(tier) = ltr {
                         let mut narrowed = lt.clone();
                         narrowed.dir = DirMask::Ltr;
+                        narrowed.tier = tier;
                         stripped_tokens.push(narrowed);
                     }
-                    (true, true) => {}
+                    if let Some(tier) = rtl {
+                        let mut narrowed = lt.clone();
+                        narrowed.dir = DirMask::Rtl;
+                        narrowed.tier = tier;
+                        stripped_tokens.push(narrowed);
+                    }
                 }
-            } else if !token_stripped_for_dir(lt, lt.dir) {
-                stripped_tokens.push(lt.clone());
+            } else if let Some(tier) = strip_token_for_dir(lt, lt.dir) {
+                let mut kept = lt.clone();
+                kept.tier = tier;
+                stripped_tokens.push(kept);
             }
         }
 

@@ -1742,3 +1742,223 @@ fn stage_h5_compute_token_font_stack_line_height_number_and_chained_aliases() {
     let cycle_comp = cycle_spec.compute(&InheritedEnv::default(), &EvalEnv::default());
     assert_eq!(cycle_comp.surface.background_color, None);
 }
+
+#[test]
+fn stage_h6_p1_1_box_shadow_none_explicit_slots_associativity() {
+    let a = crate::parser::parse_classes("shadow-none").unwrap();
+    let b = crate::parser::parse_classes("shadow-[0_1px_2px_#000]").unwrap();
+    let c = crate::parser::parse_classes("shadow-red-500").unwrap();
+    assert_monoid_laws_triple(&a, &b, &c, "box-shadow-none-explicit-slots");
+
+    let left = a.with(&b).with(&c);
+    let right = a.with(b.with(&c));
+    assert_eq!(left, right);
+    assert_eq!(left.shadow(), right.shadow());
+    assert_eq!(left.shadow(), None);
+
+    // Exhaustive pool covering None, Explicit, Slots(resets_prior=false), and Slots(resets_prior=true).
+    let d = b.with(&c);
+    let e = a.with(&c);
+    let f = crate::parser::parse_classes("shadow-md").unwrap();
+    let pool = [&a, &b, &c, &d, &e, &f];
+    for (i, x) in pool.iter().enumerate() {
+        for (j, y) in pool.iter().enumerate() {
+            for (k, z) in pool.iter().enumerate() {
+                assert_monoid_laws_triple(x, y, z, &format!("box-shadow-pool[{i},{j},{k}]"));
+            }
+        }
+    }
+}
+
+#[test]
+fn stage_h6_p1_2_transform_per_channel_reset_barriers_in_with_override() {
+    use crate::values::TransformOp;
+
+    let hover = EvalEnv::default().with_states(NodeStateFlags::HOVER);
+    let base_env = EvalEnv::default();
+    let root = InheritedEnv::default();
+
+    // 1. `hover:rotate-45` overridden by base `rotate-none` must strip the hover rotation.
+    let rot_over = crate::parser::parse_classes("hover:rotate-45")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("rotate-none").unwrap());
+    let rot_hover = rot_over.compute(&root, &hover);
+    assert!(
+        rot_hover.effects.as_ref().is_none_or(|e| e.transforms.is_empty()),
+        "rotate-none override must strip hover:rotate-45, got {:?}",
+        rot_hover.effects.as_ref().map(|e| e.transforms.as_slice())
+    );
+
+    // Same for translate-none and scale-none.
+    let tr_over = crate::parser::parse_classes("hover:translate-x-4")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("translate-none").unwrap());
+    let tr_hover = tr_over.compute(&root, &hover);
+    assert!(tr_hover.effects.as_ref().is_none_or(|e| e.transforms.is_empty()));
+
+    let sc_over = crate::parser::parse_classes("hover:scale-110")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("scale-none").unwrap());
+    let sc_hover = sc_over.compute(&root, &hover);
+    assert!(sc_hover.effects.as_ref().is_none_or(|e| e.transforms.is_empty()));
+
+    // 2. `hover:rotate-none` overridden by unrelated `scale-110` must preserve `hover:rotate-none`.
+    let kept = crate::parser::parse_classes("rotate-45 hover:rotate-none")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("scale-110").unwrap());
+    let kept_base = kept.compute(&root, &base_env);
+    let kept_hover = kept.compute(&root, &hover);
+    let base_ops = kept_base
+        .effects
+        .as_ref()
+        .expect("base transform should have rotate-45 + scale-110")
+        .transforms
+        .as_slice();
+    assert!(
+        base_ops
+            .iter()
+            .any(|op| matches!(op, TransformOp::Rotate3d(_, _, z, deg) if (*z - 1.0).abs() < 1e-3 && (*deg - 45.0).abs() < 1e-3)),
+        "expected rotate-45 in base ops, got {base_ops:?}"
+    );
+    assert!(
+        base_ops
+            .iter()
+            .any(|op| matches!(op, TransformOp::Scale3d(sx, sy, _) if (*sx - 1.1).abs() < 1e-3 && (*sy - 1.1).abs() < 1e-3)),
+        "expected scale-110 in base ops, got {base_ops:?}"
+    );
+    let hover_ops = kept_hover
+        .effects
+        .as_ref()
+        .expect("hover transform should keep scale-110")
+        .transforms
+        .as_slice();
+    assert!(
+        !hover_ops
+            .iter()
+            .any(|op| matches!(op, TransformOp::Rotate3d(_, _, _, deg) if deg.abs() > 1e-3)),
+        "hover:rotate-none must survive scale-110 override, got {hover_ops:?}"
+    );
+    assert!(
+        hover_ops
+            .iter()
+            .any(|op| matches!(op, TransformOp::Scale3d(sx, sy, _) if (*sx - 1.1).abs() < 1e-3 && (*sy - 1.1).abs() < 1e-3)),
+        "scale-110 must remain active on hover, got {hover_ops:?}"
+    );
+
+    // Direct standalone `hover:rotate-none` + `scale-110` also retains the hover rule in the spec.
+    let standalone = crate::parser::parse_classes("hover:rotate-none")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("scale-110").unwrap());
+    let with_base_rot = crate::parser::parse_classes("rotate-45").unwrap().with(&standalone);
+    let with_base_hover = with_base_rot.compute(&root, &hover);
+    let ops = with_base_hover
+        .effects
+        .as_ref()
+        .expect("scale-110 remains active")
+        .transforms
+        .as_slice();
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, TransformOp::Rotate3d(_, _, _, deg) if deg.abs() > 1e-3)),
+        "standalone hover:rotate-none must survive scale-110 override, got {ops:?}"
+    );
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, TransformOp::Scale3d(sx, sy, _) if (*sx - 1.1).abs() < 1e-3 && (*sy - 1.1).abs() < 1e-3)),
+        "scale-110 must remain active, got {ops:?}"
+    );
+}
+
+#[test]
+fn stage_h6_p2_2_strip_prop_value_slots_fvn_and_touch_action() {
+    use crate::{FontVariantNumeric, TouchAction};
+
+    let root = InheritedEnv::default();
+    let base_env = EvalEnv::default();
+    let hover_env = EvalEnv::default().with_states(NodeStateFlags::HOVER);
+
+    // 1. FontVariantNumeric: orthogonal flags preserved, mutually exclusive flags stripped.
+    let fvn = crate::parser::parse_classes("tabular-nums")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("slashed-zero").unwrap());
+    let fvn_comp = fvn.compute(&root, &base_env);
+    assert!(fvn_comp
+        .text
+        .env
+        .font_variant_numeric
+        .contains(FontVariantNumeric::TABULAR_NUMS));
+    assert!(fvn_comp
+        .text
+        .env
+        .font_variant_numeric
+        .contains(FontVariantNumeric::SLASHED_ZERO));
+
+    let fvn_mutex = crate::parser::parse_classes("hover:tabular-nums")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("proportional-nums").unwrap());
+    let fvn_mutex_comp = fvn_mutex.compute(&root, &hover_env);
+    assert_eq!(
+        fvn_mutex_comp.text.env.font_variant_numeric,
+        FontVariantNumeric::PROPORTIONAL_NUMS
+    );
+
+    let fvn_reset = crate::parser::parse_classes("hover:tabular-nums")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("normal-nums").unwrap());
+    assert_eq!(
+        fvn_reset.compute(&root, &hover_env).text.env.font_variant_numeric,
+        FontVariantNumeric::NORMAL
+    );
+
+    // 2. TouchAction: orthogonal axes preserved across base and hover, same-axis/exclusive stripped.
+    let ta = crate::parser::parse_classes("touch-pan-x hover:touch-pinch-zoom")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("touch-pan-y").unwrap());
+    let ta_base = ta.compute(&root, &base_env).interaction.touch_action;
+    assert_eq!(ta_base.0, TouchAction::PAN_X.0 | TouchAction::PAN_Y.0);
+    let ta_hover = ta.compute(&root, &hover_env).interaction.touch_action;
+    assert_eq!(
+        ta_hover.0,
+        TouchAction::PAN_X.0 | TouchAction::PAN_Y.0 | TouchAction::PINCH_ZOOM.0
+    );
+
+    let ta_collide = crate::parser::parse_classes("touch-pan-x hover:touch-pan-left")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("touch-pan-right").unwrap());
+    assert_eq!(
+        ta_collide.compute(&root, &hover_env).interaction.touch_action,
+        TouchAction::PAN_RIGHT
+    );
+
+    let ta_reset = crate::parser::parse_classes("touch-pan-x hover:touch-pinch-zoom")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("touch-none").unwrap());
+    assert_eq!(
+        ta_reset.compute(&root, &hover_env).interaction.touch_action,
+        TouchAction::NONE
+    );
+}
+
+#[test]
+fn stage_h6_p2_3_with_override_demotes_lower_specificity_important_on_tokens() {
+    let root = InheritedEnv::default();
+    let base_env = EvalEnv::default();
+    let hover_env = EvalEnv::default().with_states(NodeStateFlags::HOVER);
+
+    let spec = crate::parser::parse_classes("[--brand:#ff0000]!")
+        .unwrap()
+        .with_override(crate::parser::parse_classes("hover:[--brand:#0000ff]").unwrap());
+
+    let brand_id = TokenId::from_name("--brand");
+    let base_comp = spec.compute(&root, &base_env);
+    assert_eq!(
+        base_comp.tokens.get_color(brand_id),
+        Some(IssColor::hex(0xff0000))
+    );
+    let hover_comp = spec.compute(&root, &hover_env);
+    assert_eq!(
+        hover_comp.tokens.get_color(brand_id),
+        Some(IssColor::hex(0x0000ff)),
+        "hover:[--brand:#0000ff] override must beat demoted base [--brand:#ff0000]!"
+    );
+}

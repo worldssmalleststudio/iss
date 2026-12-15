@@ -146,6 +146,35 @@ impl FontVariantNumeric {
     }
 
     #[inline]
+    pub(crate) const fn strip(self, rhs: Self) -> Option<Self> {
+        if rhs.resets_prior() || (self.0 & Self::NORMAL.0) != 0 {
+            return None;
+        }
+        let mut out = self.0;
+        let r = rhs.0 & !Self::RESETS_PRIOR;
+        if (r & Self::ORDINAL.0) != 0 {
+            out &= !Self::ORDINAL.0;
+        }
+        if (r & Self::SLASHED_ZERO.0) != 0 {
+            out &= !Self::SLASHED_ZERO.0;
+        }
+        if (r & (Self::LINING_NUMS.0 | Self::OLDSTYLE_NUMS.0)) != 0 {
+            out &= !(Self::LINING_NUMS.0 | Self::OLDSTYLE_NUMS.0);
+        }
+        if (r & (Self::PROPORTIONAL_NUMS.0 | Self::TABULAR_NUMS.0)) != 0 {
+            out &= !(Self::PROPORTIONAL_NUMS.0 | Self::TABULAR_NUMS.0);
+        }
+        if (r & (Self::DIAGONAL_FRACTIONS.0 | Self::STACKED_FRACTIONS.0)) != 0 {
+            out &= !(Self::DIAGONAL_FRACTIONS.0 | Self::STACKED_FRACTIONS.0);
+        }
+        if out == 0 {
+            None
+        } else {
+            Some(Self(out))
+        }
+    }
+
+    #[inline]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }

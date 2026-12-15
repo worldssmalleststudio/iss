@@ -350,6 +350,29 @@ impl TouchAction {
     }
 
     #[inline]
+    pub(crate) const fn strip(self, rhs: Self) -> Option<Self> {
+        if rhs.resets_prior() || (self.0 & Self::EXCL_MASK) != 0 {
+            return None;
+        }
+        let mut out = self.0;
+        let r = rhs.0 & !Self::RESETS_PRIOR;
+        if (r & Self::PAN_X_MASK) != 0 {
+            out &= !Self::PAN_X_MASK;
+        }
+        if (r & Self::PAN_Y_MASK) != 0 {
+            out &= !Self::PAN_Y_MASK;
+        }
+        if (r & Self::PINCH_MASK) != 0 {
+            out &= !Self::PINCH_MASK;
+        }
+        if out == 0 {
+            None
+        } else {
+            Some(Self(out))
+        }
+    }
+
+    #[inline]
     pub const fn apply(self, other: Self) -> Self {
         if other.0 == 0 {
             return self;
