@@ -721,7 +721,7 @@ impl SoftStaticDemo {
                                     tw!("absolute inset-0 w-[46px] h-[46px] fill-[#142b47]/34 stroke-none"),
                                 ),
                             ],
-                            tw!("w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 shadow-[0_4px_12px_rgba(15,23,42,0.16)] bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2]"),
+                            tw!("relative w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 shadow-[0_4px_12px_rgba(15,23,42,0.16)] bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2]"),
                         ),
                         col_tw(
                             vec![
@@ -1120,7 +1120,7 @@ impl NotifDeckDemo {
                         .on_press(Msg::NotifDeckToggleExpand)
                         .tw(cn![
                             tw!("px-2.5 py-1 rounded-full bg-(--color-card)/80 hover:bg-(--color-card)/95 backdrop-blur-md cursor-pointer active:scale-95 transition-[transform,background-color] duration-[140ms] ease-[cubic-bezier(0.23,1,0.32,1)]"),
-                            rim,
+                            rim.clone(),
                         ]),
                     ],
                     tw!("w-full items-center justify-between z-30"),
@@ -1128,12 +1128,24 @@ impl NotifDeckDemo {
                 stack_tw(deck_cards, tw!("w-full h-[244px]")),
                 row_tw(
                     vec![
-                        text("Notification deck")
-                            .tw(tw!("text-xs font-semibold text-(--color-ink)")),
-                        text(if self.expanded { "Expanded" } else { "3 layers" })
-                            .tw(tw!("text-[11px] font-medium text-(--color-ink)/65")),
+                        box_tw(
+                            text("Notification deck")
+                                .tw(tw!("text-[11px] font-semibold text-(--color-ink)")),
+                            cn![
+                                tw!("px-2.5 py-1 rounded-full bg-(--color-card)/78 backdrop-blur-md"),
+                                rim.clone(),
+                            ],
+                        ),
+                        box_tw(
+                            text(if self.expanded { "Expanded" } else { "3 layers" })
+                                .tw(tw!("text-[11px] font-semibold text-(--color-ink)/80 tabular-nums")),
+                            cn![
+                                tw!("px-2.5 py-1 rounded-full bg-(--color-card)/78 backdrop-blur-md"),
+                                rim,
+                            ],
+                        ),
                     ],
-                    tw!("w-full items-center justify-between px-1"),
+                    tw!("w-full items-center justify-between"),
                 ),
             ],
             tw!("absolute inset-0 p-4 justify-between"),

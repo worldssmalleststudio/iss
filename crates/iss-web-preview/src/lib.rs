@@ -1571,4 +1571,122 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn landing_interactive_transforms_and_filters_never_panic_across_all_5_looks() {
+        // (a) landing-kibby-review: hover + pointerdown/render/mid-transition tick/pointerup on
+        // Review & Later across all 5 looks (exercises active:scale-[0.96] + hover:brightness-[1.08]
+        // and near-identity transition translation fast-path inside backdrop-capturing stack_tw).
+        let mut kibby = PreviewApp::new_native("landing-kibby-review", 480, 320, 1.0)
+            .expect("init landing-kibby-review");
+        assert!(kibby.render_frame());
+        let mut review_pos = None;
+        let mut later_pos = None;
+        for y in (200..=260).step_by(8) {
+            if review_pos.is_none() {
+                kibby.pointer_move(345.0, y as f32);
+                let _ = kibby.render_frame();
+                if kibby.cursor() == "pointer" {
+                    review_pos = Some((345.0, y as f32));
+                }
+            }
+            if later_pos.is_none() {
+                kibby.pointer_move(275.0, y as f32);
+                let _ = kibby.render_frame();
+                if kibby.cursor() == "pointer" {
+                    later_pos = Some((275.0, y as f32));
+                }
+            }
+            if review_pos.is_some() && later_pos.is_some() {
+                break;
+            }
+        }
+        let (rx, ry) = review_pos.expect("Review button hit");
+        let (lx, ly) = later_pos.expect("Later button hit");
+
+        for look in 0..5 {
+            kibby.set_look(look);
+            let _ = kibby.render_frame();
+
+            // Click Review and sweep off mid-transition (16ms + 30ms) so brightness/scale overlap.
+            kibby.pointer_move(rx, ry);
+            let _ = kibby.render_frame();
+            kibby.pointer_down(rx, ry, 0);
+            let _ = kibby.render_frame();
+            kibby.tick(16.0);
+            let _ = kibby.render_frame();
+            kibby.pointer_up(rx, ry, 0);
+            let _ = kibby.render_frame();
+            kibby.pointer_move(rx, ry + 40.0);
+            let _ = kibby.render_frame();
+            kibby.tick(30.0);
+            let _ = kibby.render_frame();
+
+            // Click Later and advance past 1500ms timer.
+            kibby.pointer_move(lx, ly);
+            let _ = kibby.render_frame();
+            kibby.pointer_down(lx, ly, 0);
+            let _ = kibby.render_frame();
+            kibby.tick(16.0);
+            let _ = kibby.render_frame();
+            kibby.pointer_up(lx, ly, 0);
+            let _ = kibby.render_frame();
+            kibby.tick(1550.0);
+            let _ = kibby.render_frame();
+        }
+
+        // (b) landing-glass-pass: pointermove 3D tilt (rotate-x/y) + blur scrubber drag across all 5 looks.
+        let mut glass = PreviewApp::new_native("landing-glass-pass", 480, 360, 1.0)
+            .expect("init landing-glass-pass");
+        assert!(glass.render_frame());
+        for look in 0..5 {
+            glass.set_look(look);
+            let _ = glass.render_frame();
+            for &(px, py) in &[(140.0_f32, 95.0_f32), (340.0, 175.0)] {
+                glass.pointer_move(px, py);
+                let _ = glass.render_frame();
+                glass.tick(24.0);
+                let _ = glass.render_frame();
+            }
+            glass.pointer_move(240.0, 290.0);
+            let _ = glass.render_frame();
+            glass.pointer_down(240.0, 290.0, 0);
+            let _ = glass.render_frame();
+            for sx in [140.0_f32, 340.0] {
+                glass.pointer_move(sx, 290.0);
+                let _ = glass.render_frame();
+                glass.tick(16.0);
+                let _ = glass.render_frame();
+            }
+            glass.pointer_up(340.0, 290.0, 0);
+            let _ = glass.render_frame();
+            glass.pointer_leave();
+            let _ = glass.render_frame();
+            glass.tick(200.0);
+            let _ = glass.render_frame();
+        }
+
+        // (c) landing-soft-static: scale-105 toggle + look switches + button press across all 5 looks.
+        let mut soft = PreviewApp::new_native("landing-soft-static", 480, 340, 1.0)
+            .expect("init landing-soft-static");
+        assert!(soft.render_frame());
+        for look in 0..5 {
+            soft.set_look(look);
+            let _ = soft.render_frame();
+            soft.set_params(0x3f & !(1 << 5), 0);
+            let _ = soft.render_frame();
+            soft.tick(40.0);
+            let _ = soft.render_frame();
+            soft.set_params(0x3f, 0);
+            let _ = soft.render_frame();
+            soft.tick(40.0);
+            let _ = soft.render_frame();
+            soft.pointer_move(240.0, 232.0);
+            let _ = soft.render_frame();
+            soft.pointer_down(240.0, 232.0, 0);
+            let _ = soft.render_frame();
+            soft.pointer_up(240.0, 232.0, 0);
+            let _ = soft.render_frame();
+        }
+    }
 }
