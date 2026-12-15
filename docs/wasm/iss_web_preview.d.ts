@@ -126,7 +126,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_previewapp_free: (a: number, b: number) => void;
     readonly load_font: (a: number, b: number) => void;
-    readonly previewapp_cursor: (a: number, b: number) => void;
+    readonly previewapp_cursor: (a: number) => [number, number];
     readonly previewapp_dirty_h: (a: number) => number;
     readonly previewapp_dirty_w: (a: number) => number;
     readonly previewapp_dirty_x: (a: number) => number;
@@ -138,7 +138,7 @@ export interface InitOutput {
     readonly previewapp_logical_width: (a: number) => number;
     readonly previewapp_needs_animation: (a: number) => number;
     readonly previewapp_needs_tick: (a: number) => number;
-    readonly previewapp_new: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly previewapp_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly previewapp_next_tick_ms: (a: number) => number;
     readonly previewapp_physical_height: (a: number) => number;
     readonly previewapp_physical_width: (a: number) => number;
@@ -152,21 +152,20 @@ export interface InitOutput {
     readonly previewapp_rgba_len: (a: number) => number;
     readonly previewapp_rgba_ptr: (a: number) => number;
     readonly previewapp_set_blur_px: (a: number, b: number) => void;
-    readonly previewapp_set_demo: (a: number, b: number, c: number, d: number) => void;
+    readonly previewapp_set_demo: (a: number, b: number, c: number) => [number, number];
     readonly previewapp_set_look: (a: number, b: number) => void;
     readonly previewapp_set_params: (a: number, b: number, c: number) => void;
     readonly previewapp_set_reduced_motion: (a: number, b: number) => void;
     readonly previewapp_set_tw_classes: (a: number, b: number, c: number) => number;
     readonly previewapp_state_mask: (a: number) => number;
     readonly previewapp_tick: (a: number, b: number) => number;
-    readonly previewapp_tw_diagnostic: (a: number, b: number) => void;
-    readonly __wbindgen_export: () => number;
+    readonly previewapp_tw_diagnostic: (a: number) => [number, number];
+    readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __wbindgen_export2: (a: number, b: number) => number;
-    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
-    readonly __wbindgen_export4: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_export5: (a: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

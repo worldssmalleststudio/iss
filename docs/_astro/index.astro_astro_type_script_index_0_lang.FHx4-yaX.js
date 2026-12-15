@@ -1,4 +1,4 @@
-import{m as Se,s as se}from"./iss-wasm-client.BFc-0DFM.js";const Le=["w-full","p-5","rounded-3xl","bg-(--color-card)/75","backdrop-blur-xl","shadow-xl","scale-105","text-(--color-ink)"],xe=[{tw:"p-5",tone:"a1"},{tw:"rounded-3xl",tone:"a1"},{tw:"bg-(--color-card)/75",tone:"a2"},{tw:"backdrop-blur-xl",tone:"a3"},{tw:"shadow-xl",tone:"a3"},{tw:"scale-105",tone:"a1"}],Ce=new Set(xe.map(t=>t.tw));Le.map(t=>({tw:t,toggle:Ce.has(t),tone:xe.find(e=>e.tw===t)?.tone}));const Te=`use iced::widget::{button, container, text};
+import{m as Se,s as se}from"./iss-wasm-client.g5cv4Vjn.js";const Le=["w-full","p-5","rounded-3xl","bg-(--color-card)/75","backdrop-blur-xl","shadow-xl","scale-105","text-(--color-ink)"],xe=[{tw:"p-5",tone:"a1"},{tw:"rounded-3xl",tone:"a1"},{tw:"bg-(--color-card)/75",tone:"a2"},{tw:"backdrop-blur-xl",tone:"a3"},{tw:"shadow-xl",tone:"a3"},{tw:"scale-105",tone:"a1"}],Ce=new Set(xe.map(t=>t.tw));Le.map(t=>({tw:t,toggle:Ce.has(t),tone:xe.find(e=>e.tw===t)?.tone}));const Te=`use iced::widget::{button, container, text};
 use iced::{border, Background, Color, Shadow, Theme, Vector};
 
 let pill = container(text("3 ready").size(14))
