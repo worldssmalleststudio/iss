@@ -134,11 +134,21 @@ impl FuzzNode {
     /// rejected `(token, error_message)` pairs.
     pub fn collect_parse_errors(&self, out: &mut Vec<(String, String)>) {
         let check = |classes: &str, out: &mut Vec<(String, String)>| {
+            let mut found_token_err = false;
             for tok in classes.split_whitespace() {
                 if let Err(err) = iss_core::parse_classes(tok) {
+                    found_token_err = true;
                     let msg = err.to_string();
                     if !out.iter().any(|(t, _)| t == tok) {
                         out.push((tok.to_owned(), msg));
+                    }
+                }
+            }
+            if !found_token_err {
+                if let Err(err) = iss_core::parse_classes(classes) {
+                    let msg = err.to_string();
+                    if !out.iter().any(|(t, _)| t == classes) {
+                        out.push((classes.to_owned(), msg));
                     }
                 }
             }
@@ -289,7 +299,8 @@ pub fn compute_diff_stats(html: &RgbaImage, iss: &RgbaImage) -> DiffStats {
         let dr = html.data[base].abs_diff(iss.data[base]);
         let dg = html.data[base + 1].abs_diff(iss.data[base + 1]);
         let db = html.data[base + 2].abs_diff(iss.data[base + 2]);
-        let px_max = dr.max(dg).max(db);
+        let da = html.data[base + 3].abs_diff(iss.data[base + 3]);
+        let px_max = dr.max(dg).max(db).max(da);
         err_sum += u64::from(dr) + u64::from(dg) + u64::from(db);
         if px_max > max_diff {
             max_diff = px_max;

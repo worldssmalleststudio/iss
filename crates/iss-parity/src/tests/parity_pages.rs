@@ -656,3 +656,144 @@ use super::{assert_fixture_parity, optional_out_dir};
             failures.join("\n")
         );
     }
+
+    #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
+    fn parity_light_canvas_rounded_overflow_backdrop_blur() {
+        use crate::fixtures::{ParityFixture, ParityNode};
+        use crate::harness::{
+            compare_images, render_html_scaled_with_bg, render_iced_scaled_opts,
+            render_iced_wgpu_scaled_opts,
+        };
+        if !cfg!(feature = "web-colors") {
+            panic!(
+                "parity_light_canvas_rounded_overflow_backdrop_blur requires `web-colors`; run: cargo test -p iss-parity --features web-colors --lib parity_light_canvas_rounded_overflow_backdrop_blur -- --ignored --nocapture --test-threads=1"
+            );
+        }
+
+        let white = iss::IssColor::from_hex_u32(0xFFFFFF);
+        let fx = ParityFixture {
+            id: "stage_h4_light_canvas_rounded_backdrop_blur",
+            title: "Light Canvas (#FFFFFF) Rounded Overflow-Hidden Backdrop Blur",
+            width: 320,
+            height: 220,
+            is_dark: false,
+            min_match_pct: 97.5,
+            root: ParityNode::box_with(
+                "w-[320px] h-[220px] bg-white flex items-center justify-center p-6",
+                ParityNode::box_with(
+                    "w-[240px] h-[148px] rounded-3xl overflow-hidden bg-white border border-stone-200 flex items-center justify-center p-4",
+                    ParityNode::box_with(
+                        "w-full h-full rounded-2xl backdrop-blur-md bg-white/60 border border-stone-200/80 flex items-center justify-center",
+                        ParityNode::text("PURE WHITE GLASS", "text-xs font-semibold tracking-wider text-stone-800"),
+                    ),
+                ),
+            ),
+        };
+
+        let html = render_html_scaled_with_bg(&fx, 1.0, white);
+        let skia = render_iced_scaled_opts(&fx, 1.0, white, false);
+        let wgpu = render_iced_wgpu_scaled_opts(&fx, 1.0, white, false);
+
+        for (label, img) in [("tiny-skia", &skia), ("wgpu", &wgpu)] {
+            let (m, _) = compare_images(&fx, &html, img, 8);
+            println!(
+                "[LIGHT-CANVAS][{label}] match={:.2}% exact={:.2}% mae={:.3} max_diff={}",
+                m.tol_match_pct, m.exact_match_pct, m.mae_rgb, m.max_channel_diff
+            );
+            assert!(
+                m.passed,
+                "{label}: light-canvas rounded backdrop-blur parity failed: {:.2}% < {:.1}%",
+                m.tol_match_pct, m.min_required_pct
+            );
+            // Explicitly assert zero opaque-black corner bleed and opaque alpha around the outer
+            // rounded corners of the 240x148 card (sitting at x=40..280, y=36..184).
+            for &(cx, cy) in &[(42u32, 38u32), (277, 38), (42, 181), (277, 181)] {
+                let px = img.pixel(cx, cy);
+                assert!(
+                    px[3] >= 254 && px[0] >= 220 && px[1] >= 220 && px[2] >= 220,
+                    "{label}: light-canvas corner ({cx},{cy}) must stay bright white with full alpha, got RGBA={px:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires local Chromium + tailwindcss@4"]
+    fn parity_auto_hidpi_2x_without_scale_scope() {
+        use crate::fixtures::{ParityFixture, ParityNode};
+        use crate::harness::{
+            compare_images, render_html_scaled_with_bg, render_iced_scaled_opts,
+            render_iced_wgpu_scaled_opts,
+        };
+        if !cfg!(feature = "web-colors") {
+            panic!(
+                "parity_auto_hidpi_2x_without_scale_scope requires `web-colors`; run: cargo test -p iss-parity --features web-colors --lib parity_auto_hidpi_2x_without_scale_scope -- --ignored --nocapture --test-threads=1"
+            );
+        }
+
+        let canvas = iss::IssColor::from_hex_u32(0xF7F6F3);
+        let fx = ParityFixture {
+            id: "stage_h4_auto_hidpi_2x",
+            title: "Un-wrapped Automatic @2x HiDPI Render",
+            width: 400,
+            height: 260,
+            is_dark: false,
+            min_match_pct: 96.5,
+            root: ParityNode::box_with(
+                "w-[400px] h-[260px] bg-[#f7f6f3] flex items-center justify-center p-6",
+                ParityNode::col(
+                    "w-[296px] rounded-2xl bg-white border border-stone-200 shadow-md p-5 gap-3",
+                    vec![
+                        ParityNode::row(
+                            "w-full items-center justify-between",
+                            vec![
+                                ParityNode::text("AUTO @2X", "text-[11px] leading-4 font-bold tracking-wider text-stone-500"),
+                                ParityNode::box_with(
+                                    "px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300",
+                                    ParityNode::text("HIDPI", "text-[10px] leading-4 font-semibold text-amber-900"),
+                                ),
+                            ],
+                        ),
+                        ParityNode::text("Crisp Retina Scale", "text-[16px] leading-5 font-semibold text-stone-900"),
+                        ParityNode::box_with(
+                            "w-full h-9 rounded-xl overflow-hidden bg-stone-100 border border-stone-200 flex items-center px-3",
+                            ParityNode::text("No manual scale_scope", "text-[12px] leading-4 font-medium text-stone-700"),
+                        ),
+                    ],
+                ),
+            ),
+        };
+
+        let html = render_html_scaled_with_bg(&fx, 2.0, canvas);
+        // `use_explicit_scale_scope = false` verifies automatic HiDPI without `iss::with_render_scale`.
+        let skia = render_iced_scaled_opts(&fx, 2.0, canvas, false);
+        let wgpu = render_iced_wgpu_scaled_opts(&fx, 2.0, canvas, false);
+
+        if let Some(dir) = optional_out_dir() {
+            let (skia_m, _) = compare_images(&fx, &html, &skia, 8);
+            let (wgpu_m, _) = compare_images(&fx, &html, &wgpu, 8);
+            write_png_rgba(
+                &dir.join("auto_2x_skia.png"),
+                &crate::harness::compose_labeled_diff_x4(&html, &skia, "ISS SKIA AUTO @2X", &skia_m),
+            );
+            write_png_rgba(
+                &dir.join("auto_2x_wgpu.png"),
+                &crate::harness::compose_labeled_diff_x4(&html, &wgpu, "ISS WGPU AUTO @2X", &wgpu_m),
+            );
+        }
+
+        for (label, img) in [("tiny-skia", &skia), ("wgpu", &wgpu)] {
+            assert_eq!((img.width, img.height), (800, 520), "{label} must render at @2x physical size");
+            let (m, _) = compare_images(&fx, &html, img, 8);
+            println!(
+                "[AUTO-@2X][{label}] match={:.2}% exact={:.2}% mae={:.3} max_diff={}",
+                m.tol_match_pct, m.exact_match_pct, m.mae_rgb, m.max_channel_diff
+            );
+            assert!(
+                m.passed,
+                "{label}: un-wrapped automatic @2x HiDPI parity failed: {:.2}% < {:.1}%",
+                m.tol_match_pct, m.min_required_pct
+            );
+        }
+    }

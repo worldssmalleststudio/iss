@@ -215,11 +215,17 @@ def main():
     export_layers_raw = report.get("export_layers_dir")
     export_layers_dir = Path(export_layers_raw) if export_layers_raw else None
 
+    always_sheet = bool(report.get("always_sheet", False))
+    sheet_path = report.get("wave_sheet_path")
+
     failing_cards = []
+    all_cards = []
     for item in report["results"]:
         need_export = export_layers_dir is not None
-        if item["needs_diff_png"] or need_export:
+        need_card = item["needs_diff_png"] or need_export or (always_sheet and sheet_path is not None)
+        if need_card:
             card, diff_img = compose_scene_card(repo_root, item)
+            all_cards.append(card)
             if item["needs_diff_png"]:
                 out_path = Path(item["diff_png_path"])
                 out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,14 +244,14 @@ def main():
                     skia_diff = make_diff_x4_image(html_img, skia_img, tol=16)
                     skia_diff.save(scene_dir / "diff_skia_x4.png", format="PNG")
 
-    sheet_path = report.get("wave_sheet_path")
-    if sheet_path and len(failing_cards) > 1:
+    sheet_cards = all_cards if always_sheet else failing_cards
+    if sheet_path and (len(sheet_cards) >= 1 if always_sheet else len(sheet_cards) > 1):
         gap = 12
-        max_w = max(c.width for c in failing_cards)
-        total_h = sum(c.height for c in failing_cards) + gap * (len(failing_cards) - 1)
+        max_w = max(c.width for c in sheet_cards)
+        total_h = sum(c.height for c in sheet_cards) + gap * (len(sheet_cards) - 1)
         sheet = Image.new("RGB", (max_w, total_h), (9, 9, 11))
         y = 0
-        for c in failing_cards:
+        for c in sheet_cards:
             sheet.paste(c, ((max_w - c.width) // 2, y))
             y += c.height + gap
         Path(sheet_path).parent.mkdir(parents=True, exist_ok=True)

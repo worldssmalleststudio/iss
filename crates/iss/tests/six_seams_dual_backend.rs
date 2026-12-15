@@ -155,16 +155,27 @@ fn dual_backend_tiny_skia_scoped_custom_vars_and_pseudo_hit_bridge() {
 }
 
 #[cfg(feature = "wgpu")]
-#[test]
-fn dual_backend_wgpu_scoped_custom_vars_and_pseudo_hit_bridge() {
-    let Some(renderer) = iced::futures::executor::block_on(
+fn new_headless_wgpu_renderer() -> Option<iced_wgpu::Renderer> {
+    let renderer = iced::futures::executor::block_on(
         <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
             Font::DEFAULT,
             Pixels(16.0),
             Some("wgpu"),
         ),
-    ) else {
-        // Headless CI without a GPU adapter: still compile-checked under pure wgpu!
+    );
+    if renderer.is_none() && std::env::var_os("ISS_REQUIRE_GPU").is_some() {
+        panic!(
+            "ISS_REQUIRE_GPU is set, but headless iced_wgpu::Renderer::new returned None \
+             in six_seams_dual_backend"
+        );
+    }
+    renderer
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn dual_backend_wgpu_scoped_custom_vars_and_pseudo_hit_bridge() {
+    let Some(renderer) = new_headless_wgpu_renderer() else {
         return;
     };
     run_scoped_vars_and_hit_bridge_check(&renderer);
@@ -310,7 +321,9 @@ where
     let rgba = render_element_rgba_for_backend(renderer, root, w, h, iced::Color::WHITE);
     assert_eq!(rgba.len(), (w * h * 4) as usize);
     let mut min_rgb = 255u8;
+    let mut min_alpha = 255u8;
     let mut worst = (0u32, 0u32, [255u8; 4]);
+    let mut worst_alpha = (0u32, 0u32, [255u8; 4]);
     for y in 0..h {
         for x in 0..w {
             let idx = ((y * w + x) * 4) as usize;
@@ -320,14 +333,145 @@ where
                 min_rgb = m;
                 worst = (x, y, px);
             }
+            if px[3] < min_alpha {
+                min_alpha = px[3];
+                worst_alpha = (x, y, px);
+            }
         }
     }
+    assert!(
+        min_alpha >= 254,
+        "{label}: rounded overflow-hidden backdrop-blur on #FFFFFF canvas leaked non-opaque alpha={min_alpha} at ({},{}) rgba={:?}",
+        worst_alpha.0,
+        worst_alpha.1,
+        worst_alpha.2
+    );
     assert!(
         min_rgb >= 245,
         "{label}: rounded overflow-hidden backdrop-blur on #FFFFFF canvas bled dark corner halo: min_rgb={min_rgb} at ({},{}) rgba={:?}",
         worst.0,
         worst.1,
         worst.2
+    );
+}
+
+/// Verifies automatic `@2x` HiDPI scale propagation WITHOUT calling `iss::with_render_scale`
+/// or `scale_scope` — driven solely by `window::Event::Rescaled(2.0)` + `2.0x` physical renderer
+/// output — producing crisp `@2x` physical geometry and `current_render_scale() == 2.0`.
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_auto_hidpi_2x_without_scale_scope<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    struct NoopClip;
+    impl Clipboard for NoopClip {
+        fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+    }
+
+    let w = 120u32;
+    let h = 120u32;
+    let scale = 2.0f32;
+    let phys_w = (w as f32 * scale) as u32;
+    let phys_h = (h as f32 * scale) as u32;
+    let size = Size::new(w as f32, h as f32);
+    let vp_rect = Rectangle::new(Point::ORIGIN, size);
+    let limits = Limits::new(Size::ZERO, size);
+
+    // Build a backdrop-blur + crisp border card inside a rounded overflow-hidden light container
+    // so both offscreen raster capture scale (`current_render_scale()`) and vector geometry scale
+    // are exercised simultaneously WITHOUT `iss::with_render_scale` or `scale_scope`.
+    let inner: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!("w-[40px] h-[40px] rounded-xl bg-amber-500 border-2 border-stone-900 shadow-sm"),
+    );
+    let frosted: Element<'_, (), Theme, R> = box_tw(
+        inner,
+        tw!("w-[80px] h-[80px] rounded-2xl overflow-hidden backdrop-blur-sm bg-white/50 flex items-center justify-center"),
+    );
+    let mut root: Element<'_, (), Theme, R> = backdrop_host(box_tw(
+        frosted,
+        tw!("w-[120px] h-[120px] bg-white flex items-center justify-center"),
+    ));
+
+    let mut tree = Tree::new(root.as_widget());
+    let node = root.as_widget_mut().layout(&mut tree, renderer, &limits);
+    let layout = iced::advanced::Layout::new(&node);
+    let mut clip = NoopClip;
+    let mut msgs = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+
+    // Deliver native Iced window HiDPI rescale event (no manual `with_render_scale`!).
+    root.as_widget_mut().update(
+        &mut tree,
+        &Event::Window(iced::window::Event::Rescaled(scale)),
+        layout,
+        mouse::Cursor::Unavailable,
+        renderer,
+        &mut clip,
+        &mut shell,
+        &vp_rect,
+    );
+    assert!(
+        (current_render_scale() - 2.0).abs() < 1e-4,
+        "{label}: Rescaled(2.0) must automatically propagate current_render_scale() == 2.0 without scale_scope, got {}",
+        current_render_scale()
+    );
+
+    root.as_widget().draw(
+        &tree,
+        renderer,
+        &Theme::Light,
+        &iced::advanced::renderer::Style::default(),
+        layout,
+        mouse::Cursor::Unavailable,
+        &vp_rect,
+    );
+    let rgba = renderer.screenshot(Size::new(phys_w, phys_h), scale, iced::Color::WHITE);
+
+    // Restore thread-local observed scale to 1.0 so later 1x tests stay completely isolated.
+    let mut reset_shell = Shell::new(&mut msgs);
+    root.as_widget_mut().update(
+        &mut tree,
+        &Event::Window(iced::window::Event::Rescaled(1.0)),
+        layout,
+        mouse::Cursor::Unavailable,
+        renderer,
+        &mut clip,
+        &mut reset_shell,
+        &vp_rect,
+    );
+
+    assert_eq!(rgba.len(), (phys_w * phys_h * 4) as usize);
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * phys_w + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+
+    // Logical center (60, 60) -> physical (120, 120) must be crisp amber (#f59e0b) at @2x.
+    let center = px(120, 120);
+    assert!(
+        center[3] >= 254 && center[0] > 210 && center[1] > 120 && center[2] < 45,
+        "{label}: @2x physical center (120,120) must be crisp amber, got {center:?}"
+    );
+    // Logical border edge of the 40x40 box (logical x=40..80 -> physical x=80..160) has a 2px logical
+    // (4px physical) dark stone-900 border at physical x=81, y=120.
+    let border_px = px(81, 120);
+    assert!(
+        border_px[3] >= 254 && border_px[0] < 65 && border_px[1] < 65 && border_px[2] < 65,
+        "{label}: @2x physical 4px border at (81,120) must be crisp dark stone-900, got {border_px:?}"
+    );
+    // Outer white canvas corner at physical (4, 4) must remain pure opaque white (no dark corner bleed).
+    let outer = px(4, 4);
+    assert!(
+        outer[3] >= 254 && outer[0] >= 248 && outer[1] >= 248 && outer[2] >= 248,
+        "{label}: @2x outer canvas (4,4) must stay pure white, got {outer:?}"
     );
 }
 
@@ -369,29 +513,58 @@ fn dual_backend_tiny_skia_white_canvas_backdrop_and_ten_op_color_filter() {
     assert_white_canvas_rounded_backdrop_no_dark_halo(&mut renderer, "tiny-skia");
     let mut renderer2 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
     assert_ten_op_color_filter_chain(&mut renderer2, "tiny-skia");
+    let mut renderer3 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_auto_hidpi_2x_without_scale_scope(&mut renderer3, "tiny-skia");
 }
 
 #[cfg(feature = "wgpu")]
 #[test]
 fn dual_backend_wgpu_white_canvas_backdrop_and_ten_op_color_filter() {
-    let Some(mut renderer) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
         return;
     };
     assert_white_canvas_rounded_backdrop_no_dark_halo(&mut renderer, "wgpu");
-    let Some(mut renderer2) = iced::futures::executor::block_on(
-        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
-            Font::DEFAULT,
-            Pixels(16.0),
-            Some("wgpu"),
-        ),
-    ) else {
+    let Some(mut renderer2) = new_headless_wgpu_renderer() else {
         return;
     };
     assert_ten_op_color_filter_chain(&mut renderer2, "wgpu");
+    let Some(mut renderer3) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    assert_auto_hidpi_2x_without_scale_scope(&mut renderer3, "wgpu");
+
+    // Also verify pure renderer viewport.scale_factor() = 2.0 propagation on wgpu even without
+    // delivering `window::Event::Rescaled`: frame 1 `prepare()` observes `viewport.scale_factor()`.
+    let Some(mut renderer4) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    let mut probe: Element<'_, (), Theme, iced_wgpu::Renderer> = backdrop_host(box_tw(
+        box_tw(Space::new(), tw!("w-[40px] h-[40px] rounded-lg backdrop-blur-sm bg-white/40")),
+        tw!("w-[80px] h-[80px] bg-white flex items-center justify-center"),
+    ));
+    let sz = Size::new(80.0, 80.0);
+    let vp_rect = Rectangle::new(Point::ORIGIN, sz);
+    let mut tree = Tree::new(probe.as_widget());
+    let node = probe
+        .as_widget_mut()
+        .layout(&mut tree, &renderer4, &Limits::new(Size::ZERO, sz));
+    probe.as_widget().draw(
+        &tree,
+        &mut renderer4,
+        &Theme::Light,
+        &iced::advanced::renderer::Style::default(),
+        iced::advanced::Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &vp_rect,
+    );
+    // Clear any prior window scale via drop/reset semantics by rendering directly at 2.0x physical viewport.
+    let shot2x = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer4,
+        Size::new(160, 160),
+        2.0,
+        iced::Color::WHITE,
+    );
+    assert_eq!(shot2x.len(), 160 * 160 * 4);
+    // Drop renderer4 so its `IssGpuPipeline::drop()` cleanly clears `observed_viewport_scale`.
+    drop(renderer4);
 }

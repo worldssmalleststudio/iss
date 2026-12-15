@@ -151,6 +151,39 @@ pub fn render_iced_element_scaled(
     height: u32,
     scale: f32,
 ) -> RgbaImage {
+    render_iced_element_scaled_opts(element, width, height, scale, CANVAS_BG, true)
+}
+
+/// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at `scale` with an explicit
+/// root canvas background color, optionally skipping `iss::with_render_scale` so automatic HiDPI
+/// scale propagation (`window::Event::Rescaled`) is exercised directly.
+pub fn render_iced_scaled_opts(
+    fixture: &ParityFixture,
+    scale: f32,
+    canvas_bg: iss::IssColor,
+    use_explicit_scale_scope: bool,
+) -> RgbaImage {
+    let elem = fixture.root.to_iced_with(fixture.width as f32, fixture.is_dark);
+    render_iced_element_scaled_opts(
+        elem,
+        fixture.width,
+        fixture.height,
+        scale,
+        canvas_bg,
+        use_explicit_scale_scope,
+    )
+}
+
+/// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` with
+/// explicit canvas background and optional explicit `with_render_scale` wrapping.
+pub fn render_iced_element_scaled_opts(
+    element: crate::fixtures::ParityElement,
+    width: u32,
+    height: u32,
+    scale: f32,
+    canvas_bg: iss::IssColor,
+    use_explicit_scale_scope: bool,
+) -> RgbaImage {
     ensure_pinned_fonts_loaded();
 
     let scale = scale.max(0.25);
@@ -167,16 +200,32 @@ pub fn render_iced_element_scaled(
     );
     let mut clipboard = iced::advanced::clipboard::Null;
     let mut messages = Vec::new();
+    let mut events = Vec::with_capacity(2);
+    if !use_explicit_scale_scope {
+        events.push(iced::Event::Window(iced::window::Event::Rescaled(scale)));
+    }
+    events.push(iced::Event::Window(iced::window::Event::RedrawRequested(
+        iced::time::Instant::now(),
+    )));
     let _ = ui.update(
-        &[iced::Event::Window(iced::window::Event::RedrawRequested(
-            iced::time::Instant::now(),
-        ))],
+        &events,
         mouse::Cursor::Unavailable,
         &mut renderer,
         &mut clipboard,
         &mut messages,
     );
-    iss::with_render_scale(scale, || {
+    if use_explicit_scale_scope {
+        iss::with_render_scale(scale, || {
+            ui.draw(
+                &mut renderer,
+                &Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                mouse::Cursor::Unavailable,
+            );
+        });
+    } else {
         ui.draw(
             &mut renderer,
             &Theme::Dark,
@@ -185,12 +234,20 @@ pub fn render_iced_element_scaled(
             },
             mouse::Cursor::Unavailable,
         );
-    });
+        // Reset thread-local observed window scale back to 1.0 so subsequent 1x tests stay isolated.
+        let _ = ui.update(
+            &[iced::Event::Window(iced::window::Event::Rescaled(1.0))],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut clipboard,
+            &mut messages,
+        );
+    }
 
     let mut pixmap = tiny_skia::Pixmap::new(phys_w, phys_h).expect("allocate tiny-skia pixmap");
     let mut clip_mask = tiny_skia::Mask::new(phys_w, phys_h).expect("allocate tiny-skia mask");
     let damage = Rectangle::with_size(viewport.logical_size());
-    let bg = to_iced_color(CANVAS_BG);
+    let bg = to_iced_color(canvas_bg);
 
     renderer.draw(
         &mut pixmap.as_mut(),
@@ -258,6 +315,41 @@ pub fn render_iced_wgpu_element_scaled(
     height: u32,
     scale: f32,
 ) -> RgbaImage {
+    render_iced_wgpu_element_scaled_opts(element, width, height, scale, CANVAS_BG, true)
+}
+
+/// Renders a fixture's Iced widget tree offscreen via headless `iced_wgpu::Renderer` at `scale`
+/// with an explicit canvas background color, optionally skipping `iss::with_render_scale` to test
+/// automatic HiDPI scale propagation.
+pub fn render_iced_wgpu_scaled_opts(
+    fixture: &ParityFixture,
+    scale: f32,
+    canvas_bg: iss::IssColor,
+    use_explicit_scale_scope: bool,
+) -> RgbaImage {
+    let elem = fixture
+        .root
+        .to_iced_wgpu_with(fixture.width as f32, fixture.is_dark);
+    render_iced_wgpu_element_scaled_opts(
+        elem,
+        fixture.width,
+        fixture.height,
+        scale,
+        canvas_bg,
+        use_explicit_scale_scope,
+    )
+}
+
+/// Renders an arbitrary [`ParityWgpuElement`] offscreen via headless `iced_wgpu::Renderer` with
+/// explicit canvas background and optional explicit `with_render_scale` wrapping.
+pub fn render_iced_wgpu_element_scaled_opts(
+    element: ParityWgpuElement,
+    width: u32,
+    height: u32,
+    scale: f32,
+    canvas_bg: iss::IssColor,
+    use_explicit_scale_scope: bool,
+) -> RgbaImage {
     ensure_pinned_fonts_loaded();
 
     let scale = scale.max(0.25);
@@ -292,16 +384,32 @@ pub fn render_iced_wgpu_element_scaled(
         );
         let mut clipboard = iced::advanced::clipboard::Null;
         let mut messages = Vec::new();
+        let mut events = Vec::with_capacity(2);
+        if !use_explicit_scale_scope {
+            events.push(iced::Event::Window(iced::window::Event::Rescaled(scale)));
+        }
+        events.push(iced::Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )));
         let _ = ui.update(
-            &[iced::Event::Window(iced::window::Event::RedrawRequested(
-                iced::time::Instant::now(),
-            ))],
+            &events,
             mouse::Cursor::Unavailable,
             renderer,
             &mut clipboard,
             &mut messages,
         );
-        iss::with_render_scale(scale, || {
+        if use_explicit_scale_scope {
+            iss::with_render_scale(scale, || {
+                ui.draw(
+                    renderer,
+                    &Theme::Dark,
+                    &renderer::Style {
+                        text_color: Color::WHITE,
+                    },
+                    mouse::Cursor::Unavailable,
+                );
+            });
+        } else {
             ui.draw(
                 renderer,
                 &Theme::Dark,
@@ -310,9 +418,17 @@ pub fn render_iced_wgpu_element_scaled(
                 },
                 mouse::Cursor::Unavailable,
             );
-        });
+            // Reset thread-local observed window scale back to 1.0 after draw so later tests stay isolated.
+            let _ = ui.update(
+                &[iced::Event::Window(iced::window::Event::Rescaled(1.0))],
+                mouse::Cursor::Unavailable,
+                renderer,
+                &mut clipboard,
+                &mut messages,
+            );
+        }
 
-        let bg = to_iced_color(CANVAS_BG);
+        let bg = to_iced_color(canvas_bg);
         renderer.screenshot(&viewport, bg)
     };
     assert_eq!(
@@ -396,6 +512,16 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
 
 /// Renders a fixture's HTML document via a headless Chromium-family browser at `scale` (e.g. `1.0` or `2.0`).
 pub fn render_html_scaled(fixture: &ParityFixture, scale: f32) -> RgbaImage {
+    render_html_scaled_with_bg(fixture, scale, CANVAS_BG)
+}
+
+/// Renders a fixture's HTML document via a headless Chromium-family browser at `scale` with an
+/// explicit root canvas background color (e.g. `#FFFFFF`).
+pub fn render_html_scaled_with_bg(
+    fixture: &ParityFixture,
+    scale: f32,
+    canvas_bg: iss::IssColor,
+) -> RgbaImage {
     let scale = scale.max(0.25);
     let phys_w = ((fixture.width as f32) * scale).round().max(1.0) as u32;
     let phys_h = ((fixture.height as f32) * scale).round().max(1.0) as u32;
@@ -427,9 +553,12 @@ pub fn render_html_scaled(fixture: &ParityFixture, scale: f32) -> RgbaImage {
 
     let html_path = temp.path().join("fixture.html");
     let png_path = temp.path().join("html.png");
-    let html_doc = fixture
-        .root
-        .to_html_document_sized(fixture.width, fixture.height, fixture.is_dark);
+    let html_doc = fixture.root.to_html_document_with_bg(
+        fixture.width,
+        fixture.height,
+        fixture.is_dark,
+        canvas_bg,
+    );
     fs::write(&html_path, html_doc).expect("write fixture HTML");
 
     let browser = resolve_headless_browser();
@@ -550,7 +679,8 @@ pub fn compare_images(
         let dr = html.data[base].abs_diff(iced.data[base]);
         let dg = html.data[base + 1].abs_diff(iced.data[base + 1]);
         let db = html.data[base + 2].abs_diff(iced.data[base + 2]);
-        let px_max = dr.max(dg).max(db);
+        let da = html.data[base + 3].abs_diff(iced.data[base + 3]);
+        let px_max = dr.max(dg).max(db).max(da);
 
         abs_err_sum += u64::from(dr) + u64::from(dg) + u64::from(db);
         if px_max > max_diff {

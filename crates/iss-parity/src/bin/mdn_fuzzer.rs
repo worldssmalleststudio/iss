@@ -238,6 +238,8 @@ fn main() -> ExitCode {
     let mut wave_sheet: Option<PathBuf> = None;
     let mut json_out: Option<PathBuf> = None;
     let mut browser_arg: Option<String> = None;
+    let mut allow_fail = false;
+    let mut always_sheet = false;
 
     let mut idx = 0;
     while idx < args.len() {
@@ -285,6 +287,12 @@ fn main() -> ExitCode {
             "--browser" => {
                 idx += 1;
                 browser_arg = Some(args.get(idx).expect("--browser expects a path").clone());
+            }
+            "--allow-fail" => {
+                allow_fail = true;
+            }
+            "--always-sheet" => {
+                always_sheet = true;
             }
             other => {
                 eprintln!("Unknown argument: {other}");
@@ -554,11 +562,12 @@ fn main() -> ExitCode {
     };
 
     let report_json = format!(
-        "{{\"repo_root\":{},\"diff_out_dir\":{},\"export_layers_dir\":{},\"wave_sheet_path\":{},\"results\":[{}]}}",
+        "{{\"repo_root\":{},\"diff_out_dir\":{},\"export_layers_dir\":{},\"wave_sheet_path\":{},\"always_sheet\":{},\"results\":[{}]}}",
         json_escape(&root.to_string_lossy()),
         json_escape(&out_diff_dir.to_string_lossy()),
         export_layers_json,
         wave_sheet_json,
+        if always_sheet { "true" } else { "false" },
         result_entries.join(",")
     );
 
@@ -572,7 +581,7 @@ fn main() -> ExitCode {
     }
 
     // 4. Compose crisp labeled 3-panel diff PNGs + CRT layer exports + optional wave sheet.
-    if failing_count > 0 || export_layers_dir.is_some() {
+    if failing_count > 0 || export_layers_dir.is_some() || (always_sheet && wave_sheet.is_some()) {
         let compose_script = root.join("tools").join("mdn_compose_diff.py");
         let comp_status = Command::new("python3")
             .arg(&compose_script)
@@ -587,12 +596,19 @@ fn main() -> ExitCode {
 
     println!();
     println!(
-        "Completed {} scene(s): {} failing (<{:.1}% or MAE>{:.1} or parse error), diffs saved in {}",
+        "Completed {} scene(s): {} failing (<{:.1}% or MAE>{:.1} or parse error or panic), diffs saved in {}",
         scenes.len(),
         failing_count,
         PASS_MIN_TOL16_PCT,
         PASS_MAX_MAE,
         out_diff_dir.display()
     );
-    ExitCode::SUCCESS
+    if failing_count > 0 && !allow_fail {
+        eprintln!(
+            "FAIL CLOSED: {failing_count} scene(s) failed visual parity, parsing, or backend execution (pass --allow-fail for exploratory discovery waves)."
+        );
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }

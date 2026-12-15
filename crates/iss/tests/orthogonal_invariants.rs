@@ -4,8 +4,10 @@
 //! `IssPseudoBox` 3-way wrapper split + `ScopedOverlay` propagation + inverse-transformed
 //! hit-testing + bidirectional hover redraws) makes every prior combination bug impossible.
 
-#![cfg(feature = "tiny-skia")]
+#![cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 
+#[cfg(feature = "tiny-skia")]
+mod skia_orthogonal_invariants {
 use std::sync::Arc;
 
 use iced::advanced::layout::{self, Layout};
@@ -6506,4 +6508,282 @@ fn iss_surface_wave5a_p1_2_pointer_events_translate_active_and_static_forwarding
         fwd_px.0 > 200 && fwd_px.2 < 100,
         "static IssSurface must forward *:*:bg-red-500 combinator, got {fwd_px:?}"
     );
+}
+}
+
+#[cfg(feature = "wgpu")]
+mod wgpu_orthogonal_invariants {
+    use iced::advanced::layout::{self, Layout};
+    use iced::advanced::renderer::{self, Headless};
+    use iced::advanced::widget::tree::Tree;
+    use iced::advanced::{Clipboard, Renderer as _, Shell};
+    use iced::widget::Space;
+    use iced::{
+        mouse, window, Color, Element, Event, Font, Pixels, Point, Rectangle, Size, Theme,
+    };
+
+    use iss::*;
+
+    struct DummyClipboard;
+    impl Clipboard for DummyClipboard {
+        fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> {
+            None
+        }
+        fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+    }
+
+    fn new_wgpu_renderer() -> Option<iced_wgpu::Renderer> {
+        let renderer = iced::futures::executor::block_on(
+            <iced_wgpu::Renderer as Headless>::new(Font::DEFAULT, Pixels(16.0), Some("wgpu")),
+        );
+        if renderer.is_none() && std::env::var_os("ISS_REQUIRE_GPU").is_some() {
+            panic!(
+                "ISS_REQUIRE_GPU is set, but headless iced_wgpu::Renderer::new returned None \
+                 in orthogonal_invariants"
+            );
+        }
+        renderer
+    }
+
+    fn render_wgpu_rgba(
+        renderer: &mut iced_wgpu::Renderer,
+        elem: &Element<'_, (), Theme, iced_wgpu::Renderer>,
+        tree: &Tree,
+        node: &layout::Node,
+        w: u32,
+        h: u32,
+        scale: f32,
+        cursor: mouse::Cursor,
+        bg: Color,
+    ) -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        elem.as_widget().draw(
+            tree,
+            renderer,
+            &Theme::Light,
+            &renderer::Style {
+                text_color: Color::BLACK,
+            },
+            Layout::new(node),
+            cursor,
+            &vp,
+        );
+        let phys_w = ((w as f32) * scale).round() as u32;
+        let phys_h = ((h as f32) * scale).round() as u32;
+        Headless::screenshot(renderer, Size::new(phys_w, phys_h), scale, bg)
+    }
+
+    #[test]
+    fn wgpu_orthogonal_translate_active_in_hover_and_nested_combinators() {
+        let Some(mut renderer) = new_wgpu_renderer() else {
+            return;
+        };
+        let limits = layout::Limits::new(Size::ZERO, Size::new(100.0, 60.0));
+        let vp = Rectangle::with_size(Size::new(100.0, 60.0));
+        let mut clipboard = DummyClipboard;
+
+        // 1. Translated pointer-events-auto active:bg-rose-600 inside pointer-events-none parent.
+        let mut tx_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = surface_tw(
+            surface_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] pointer-events-auto translate-x-10 bg-sky-500 active:bg-rose-600"),
+            ),
+            tw!("w-[100px] h-[60px] pointer-events-none"),
+        );
+        let mut tx_tree = Tree::new(&tx_elem);
+        let tx_node = tx_elem.as_widget_mut().layout(&mut tx_tree, &renderer, &limits);
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let translated_cursor = mouse::Cursor::Available(Point::new(60.0, 20.0));
+        tx_elem.as_widget_mut().update(
+            &mut tx_tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&tx_node),
+            translated_cursor,
+            &renderer,
+            &mut clipboard,
+            &mut shell,
+            &vp,
+        );
+        let tx_rgba = render_wgpu_rgba(
+            &mut renderer,
+            &tx_elem,
+            &tx_tree,
+            &tx_node,
+            100,
+            60,
+            1.0,
+            translated_cursor,
+            Color::BLACK,
+        );
+        let i = (20 * 100 + 60) * 4;
+        let px = [tx_rgba[i], tx_rgba[i + 1], tx_rgba[i + 2], tx_rgba[i + 3]];
+        assert!(
+            px[3] >= 254 && px[0] > 180 && px[2] < 120,
+            "wgpu translated pointer-events-auto must activate active:bg-rose-600, got {px:?}"
+        );
+
+        // 2. Static IssSurface forwards in-hover:bg-blue-500 and requests NextFrame redraw.
+        let mut hover_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = surface_tw(
+            box_tw(
+                Space::new().width(20).height(20),
+                tw!("w-[20px] h-[20px] bg-slate-800 in-hover:bg-blue-500"),
+            ),
+            tw!("w-[40px] h-[40px] p-2"),
+        );
+        let mut hover_tree = Tree::new(&hover_elem);
+        let hover_node = hover_elem
+            .as_widget_mut()
+            .layout(&mut hover_tree, &renderer, &limits);
+        let inside_cursor = mouse::Cursor::Available(Point::new(20.0, 20.0));
+        let mut hover_shell = Shell::new(&mut msgs);
+        hover_elem.as_widget_mut().update(
+            &mut hover_tree,
+            &Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(20.0, 20.0),
+            }),
+            Layout::new(&hover_node),
+            inside_cursor,
+            &renderer,
+            &mut clipboard,
+            &mut hover_shell,
+            &vp,
+        );
+        assert!(
+            hover_shell.redraw_request() == window::RedrawRequest::NextFrame,
+            "wgpu static IssSurface with in-hover: descendant must request redraw"
+        );
+        let hover_rgba = render_wgpu_rgba(
+            &mut renderer,
+            &hover_elem,
+            &hover_tree,
+            &hover_node,
+            40,
+            40,
+            1.0,
+            inside_cursor,
+            Color::BLACK,
+        );
+        let hi = (18 * 40 + 18) * 4;
+        let hpx = [
+            hover_rgba[hi],
+            hover_rgba[hi + 1],
+            hover_rgba[hi + 2],
+            hover_rgba[hi + 3],
+        ];
+        assert!(
+            hpx[3] >= 254 && hpx[2] > 190 && hpx[0] < 110,
+            "wgpu static IssSurface must forward in-hover:bg-blue-500, got {hpx:?}"
+        );
+
+        // 3. Nested *:*:bg-red-500 combinator forwarding.
+        let mut fwd_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            surface_tw(
+                box_tw(
+                    Space::new().width(20).height(20),
+                    tw!("w-[20px] h-[20px] bg-slate-800"),
+                ),
+                tw!("w-[40px] h-[40px] p-2"),
+            ),
+            tw!("w-[40px] h-[40px] *:*:bg-red-500"),
+        );
+        let mut fwd_tree = Tree::new(&fwd_elem);
+        let fwd_node = fwd_elem
+            .as_widget_mut()
+            .layout(&mut fwd_tree, &renderer, &limits);
+        let fwd_rgba = render_wgpu_rgba(
+            &mut renderer,
+            &fwd_elem,
+            &fwd_tree,
+            &fwd_node,
+            40,
+            40,
+            1.0,
+            mouse::Cursor::Unavailable,
+            Color::BLACK,
+        );
+        let fi = (18 * 40 + 18) * 4;
+        let fpx = [
+            fwd_rgba[fi],
+            fwd_rgba[fi + 1],
+            fwd_rgba[fi + 2],
+            fwd_rgba[fi + 3],
+        ];
+        assert!(
+            fpx[3] >= 254 && fpx[0] > 190 && fpx[2] < 110,
+            "wgpu static IssSurface must forward *:*:bg-red-500, got {fpx:?}"
+        );
+    }
+
+    #[test]
+    fn wgpu_orthogonal_white_canvas_rounded_backdrop_blur_and_auto_hidpi_2x() {
+        let Some(mut renderer) = new_wgpu_renderer() else {
+            return;
+        };
+        let limits = layout::Limits::new(Size::ZERO, Size::new(140.0, 140.0));
+        let vp = Rectangle::with_size(Size::new(140.0, 140.0));
+        let mut clipboard = DummyClipboard;
+        let mut msgs = Vec::new();
+
+        // White #FFFFFF canvas + rounded-3xl overflow-hidden + backdrop-blur-md at auto @2x
+        // (zero manual `iss::with_render_scale`!).
+        let mut root: Element<'_, (), Theme, iced_wgpu::Renderer> = backdrop_host(box_tw(
+            box_tw(
+                box_tw(
+                    Space::new(),
+                    tw!("w-full h-full backdrop-blur-md bg-white/50"),
+                ),
+                tw!("w-[100px] h-[100px] rounded-3xl overflow-hidden bg-white"),
+            ),
+            tw!("w-[140px] h-[140px] bg-white flex items-center justify-center"),
+        ));
+        let mut tree = Tree::new(&root);
+        let node = root.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let mut shell = Shell::new(&mut msgs);
+        root.as_widget_mut().update(
+            &mut tree,
+            &Event::Window(window::Event::Rescaled(2.0)),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut clipboard,
+            &mut shell,
+            &vp,
+        );
+        let rgba = render_wgpu_rgba(
+            &mut renderer,
+            &root,
+            &tree,
+            &node,
+            140,
+            140,
+            2.0,
+            mouse::Cursor::Unavailable,
+            Color::WHITE,
+        );
+        let mut reset_shell = Shell::new(&mut msgs);
+        root.as_widget_mut().update(
+            &mut tree,
+            &Event::Window(window::Event::Rescaled(1.0)),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut clipboard,
+            &mut reset_shell,
+            &vp,
+        );
+
+        assert_eq!(rgba.len(), 280 * 280 * 4);
+        let mut min_rgb = 255u8;
+        let mut min_a = 255u8;
+        for px in rgba.chunks_exact(4) {
+            min_rgb = min_rgb.min(px[0]).min(px[1]).min(px[2]);
+            min_a = min_a.min(px[3]);
+        }
+        assert!(
+            min_a >= 254 && min_rgb >= 245,
+            "wgpu @2x white-canvas rounded overflow-hidden backdrop-blur must have zero dark corner bleed and full alpha, got min_rgb={min_rgb}, min_a={min_a}"
+        );
+    }
 }

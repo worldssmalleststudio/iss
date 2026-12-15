@@ -968,6 +968,18 @@ impl ParityNode {
     /// styled exclusively by real compiled Tailwind CSS v4 (`tailwindcss@4.x`) and the exact
     /// pinned SIL OFL `Inter`, `Liberation Serif`, and `Liberation Mono` fonts.
     pub fn to_html_document_sized(&self, width: u32, height: u32, is_dark: bool) -> String {
+        self.to_html_document_with_bg(width, height, is_dark, CANVAS_BG)
+    }
+
+    /// Same as [`Self::to_html_document_sized`] with an explicit root canvas background color
+    /// (e.g. `#FFFFFF` for light-canvas parity checks).
+    pub fn to_html_document_with_bg(
+        &self,
+        width: u32,
+        height: u32,
+        is_dark: bool,
+        canvas_bg: iss::IssColor,
+    ) -> String {
         let mut ctx = HtmlEmitCtx::new();
         if is_dark {
             ctx.has_dark_class_scope = true;
@@ -975,7 +987,7 @@ impl ParityNode {
         let body = self.emit_tw4_html(&mut ctx, None);
         let extra_directives = build_custom_variants_css(&ctx);
         let tw4_css = compile_tailwind_v4(&extra_directives, &ctx.candidates);
-        let bg = CANVAS_BG.to_css();
+        let bg = canvas_bg.to_css();
         let html_class = if is_dark && ctx.data_theme_mode.is_none() {
             r#" class="dark""#
         } else {
