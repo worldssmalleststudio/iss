@@ -660,7 +660,9 @@ pub(crate) struct FrameContext {
     pub(crate) draw_abs_escape_cb: Cell<Option<Rectangle>>,
 
     // 2. Render scale, fallback opacity, and overlay draw scopes
-    pub(crate) render_scale: Cell<f32>,
+    pub(crate) explicit_render_scale: Cell<Option<f32>>,
+    pub(crate) observed_window_scale: Cell<Option<f32>>,
+    pub(crate) observed_viewport_scale: Cell<Option<f32>>,
     pub(crate) inherited_fallback_opacity: Cell<f32>,
     pub(crate) force_fallback_opacity: Cell<bool>,
     pub(crate) overlay_draw_depth: Cell<u32>,
@@ -745,7 +747,9 @@ impl FrameContext {
             draw_has_abs_cb: Cell::new(false),
             draw_in_static_clip: Cell::new(false),
             draw_abs_escape_cb: Cell::new(None),
-            render_scale: Cell::new(1.0),
+            explicit_render_scale: Cell::new(None),
+            observed_window_scale: Cell::new(None),
+            observed_viewport_scale: Cell::new(None),
             inherited_fallback_opacity: Cell::new(1.0),
             force_fallback_opacity: Cell::new(false),
             overlay_draw_depth: Cell::new(0),
@@ -888,18 +892,68 @@ impl FrameContext {
         )
     }
 
-    /// Updates keyboard-vs-pointer focus modality for W3C `:focus-visible` semantics.
+    /// Returns the effective HiDPI render scale: explicit `with_render_scale`/`scale_scope`
+    /// override first, then observed `window::Event::Rescaled`, then observed renderer
+    /// `viewport.scale_factor()`, falling back to `1.0`.
     #[inline]
-    pub(crate) fn record_input_modality(&self, event: &iced::Event) {
+    pub(crate) fn effective_render_scale(&self) -> f32 {
+        self.explicit_render_scale
+            .get()
+            .or_else(|| self.observed_window_scale.get())
+            .or_else(|| self.observed_viewport_scale.get())
+            .unwrap_or(1.0)
+    }
+
+    /// Records the window HiDPI scale factor from `Event::Window(window::Event::Rescaled(sf))`.
+    /// Returns `true` when the clamped scale changed.
+    #[inline]
+    pub(crate) fn observe_window_scale(&self, scale: f32) -> bool {
+        if !scale.is_finite() || scale < 0.5 {
+            return false;
+        }
+        let clamped = scale.clamp(0.5, 4.0);
+        let prev = self.observed_window_scale.replace(Some(clamped));
+        prev.is_none_or(|p| (p - clamped).abs() > 1e-4)
+    }
+
+    /// Records the renderer viewport HiDPI scale factor observed during GPU `prepare()`.
+    /// Returns `true` when the clamped scale changed.
+    #[inline]
+    pub(crate) fn observe_viewport_scale(&self, scale: f32) -> bool {
+        if !scale.is_finite() || scale < 0.5 {
+            return false;
+        }
+        let clamped = scale.clamp(0.5, 4.0);
+        let prev = self.observed_viewport_scale.replace(Some(clamped));
+        prev.is_none_or(|p| (p - clamped).abs() > 1e-4)
+    }
+
+    /// Clears renderer-observed viewport scale when an `IssGpuPipeline` is dropped so
+    /// subsequent renderers on the same thread start cleanly at their own scale factor.
+    #[cfg(feature = "wgpu")]
+    #[inline]
+    pub(crate) fn clear_viewport_scale(&self) {
+        self.observed_viewport_scale.set(None);
+    }
+
+    /// Updates keyboard-vs-pointer focus modality for W3C `:focus-visible` semantics and
+    /// automatically propagates HiDPI scale changes from `window::Event::Rescaled`.
+    #[inline]
+    pub(crate) fn record_input_modality(&self, event: &iced::Event) -> bool {
         match event {
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
             | iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => {
                 self.last_input_was_keyboard.set(false);
+                false
             }
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => {
                 self.last_input_was_keyboard.set(true);
+                false
             }
-            _ => {}
+            iced::Event::Window(iced::window::Event::Rescaled(sf)) => {
+                self.observe_window_scale(*sf)
+            }
+            _ => false,
         }
     }
 
@@ -917,5 +971,43 @@ impl FrameContext {
         } else {
             eprintln!("[iss] asset error ({}): {}", err.source, err.message);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidpi_scale_propagates_automatically_with_explicit_override_precedence() {
+        FrameContext::with(|fc| {
+            let prev_explicit = fc.explicit_render_scale.replace(None);
+            let prev_window = fc.observed_window_scale.replace(None);
+            let prev_viewport = fc.observed_viewport_scale.replace(None);
+
+            // Default starts at 1.0.
+            assert!((fc.effective_render_scale() - 1.0).abs() < 1e-5);
+
+            // Renderer viewport observation propagates automatically (e.g. wgpu prepare()).
+            assert!(fc.observe_viewport_scale(2.0));
+            assert!(!fc.observe_viewport_scale(2.0));
+            assert!((crate::effects::current_render_scale() - 2.0).abs() < 1e-5);
+
+            // Window Rescaled event propagates automatically and overrides viewport scale.
+            let rescaled = iced::Event::Window(iced::window::Event::Rescaled(1.5));
+            assert!(fc.record_input_modality(&rescaled));
+            assert!(!fc.record_input_modality(&rescaled));
+            assert!((crate::effects::current_render_scale() - 1.5).abs() < 1e-5);
+
+            // Explicit with_render_scale override wins temporarily and restores cleanly.
+            let inside = crate::effects::with_render_scale(3.0, crate::effects::current_render_scale);
+            assert!((inside - 3.0).abs() < 1e-5);
+            assert!((crate::effects::current_render_scale() - 1.5).abs() < 1e-5);
+
+            // Restore thread-local state cleanly.
+            fc.explicit_render_scale.set(prev_explicit);
+            fc.observed_window_scale.set(prev_window);
+            fc.observed_viewport_scale.set(prev_viewport);
+        });
     }
 }

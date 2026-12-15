@@ -159,6 +159,7 @@ fn cached_adapter() -> Option<&'static wgpu::Adapter> {
 pub(crate) struct GpuTextureSlot {
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
+    pub(crate) view_id: u64,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) format: wgpu::TextureFormat,
     pub(crate) bucket_w: u32,
@@ -784,6 +785,7 @@ impl GpuDeviceContext {
         let slot = Arc::new(GpuTextureSlot {
             texture,
             view,
+            view_id: super::pool::next_view_id(),
             bind_group,
             format: self.format,
             bucket_w: bw,

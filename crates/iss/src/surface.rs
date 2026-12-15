@@ -1786,7 +1786,11 @@ where
         };
         let surface_bounds = surface_layout.bounds();
         let is_cursor_left = matches!(event, Event::Mouse(mouse::Event::CursorLeft));
-        crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
+        let scale_changed =
+            crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
+        if scale_changed {
+            shell.request_redraw();
+        }
         if let Event::Window(iced::window::Event::RedrawRequested(now)) = event {
             crate::frame_context::FrameContext::with(|fc| {
                 fc.maybe_rotate_text_frame_on_redraw(*now);

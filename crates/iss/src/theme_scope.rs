@@ -674,6 +674,9 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event)) {
+            shell.request_redraw();
+        }
         let _g = ThemeScopeGuard::enter(self.is_dark);
         self.content.as_widget_mut().update(
             &mut tree.children[0],

@@ -19,10 +19,8 @@ mod widget;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-#[cfg(feature = "wgpu")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(feature = "wgpu")]
 static NEXT_BOX_NODE_ID: AtomicU64 = AtomicU64::new(1);
 
 use iced::advanced::image as adv_image;
@@ -721,7 +719,6 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) subtree_flags: SubtreeFlags,
     pub(crate) cond_flags: u8,
     pub(crate) last_rtl: bool,
-    #[cfg(feature = "wgpu")]
     pub(crate) node_id: u64,
     pub(crate) diff_epoch: u64,
     pub(crate) last_diff_style: Option<IssStyle>,
@@ -748,7 +745,6 @@ impl IssBoxTreeState {
             subtree_flags: SubtreeFlags::NONE,
             cond_flags: 0,
             last_rtl: false,
-            #[cfg(feature = "wgpu")]
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
             last_diff_style: None,
@@ -779,7 +775,6 @@ impl IssBoxTreeState {
             subtree_flags: SubtreeFlags::NONE,
             cond_flags,
             last_rtl: false,
-            #[cfg(feature = "wgpu")]
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
             last_diff_style: None,

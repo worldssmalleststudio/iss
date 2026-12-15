@@ -82,8 +82,9 @@ impl Drop for OverlayDrawGuard {
 
 /// RAII guard setting the active physical pixel scale factor (`0.5..=4.0`, default `1.0`)
 /// on the current thread and restoring the previous value on drop.
+/// Scoped RAII guard setting the active explicit HiDPI physical pixel scale factor.
 pub(crate) struct RenderScaleGuard {
-    prev: f32,
+    prev: Option<f32>,
 }
 
 impl RenderScaleGuard {
@@ -94,7 +95,7 @@ impl RenderScaleGuard {
         } else {
             1.0
         };
-        let prev = FrameContext::with(|ctx| ctx.render_scale.replace(clamped));
+        let prev = FrameContext::with(|ctx| ctx.explicit_render_scale.replace(Some(clamped)));
         Self { prev }
     }
 }
@@ -102,7 +103,7 @@ impl RenderScaleGuard {
 impl Drop for RenderScaleGuard {
     #[inline]
     fn drop(&mut self) {
-        FrameContext::with(|ctx| ctx.render_scale.set(self.prev));
+        FrameContext::with(|ctx| ctx.explicit_render_scale.set(self.prev));
     }
 }
 
@@ -114,11 +115,19 @@ pub fn with_render_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Returns the active HiDPI physical pixel scale factor set by [`crate::scale_scope`] or
-/// [`with_render_scale`] (default `1.0`).
+/// Returns the active HiDPI physical pixel scale factor (automatically propagated from
+/// `window::Event::Rescaled` and renderer `viewport.scale_factor()`, or overridden by
+/// [`crate::scale_scope`] / [`with_render_scale`]; default `1.0`).
 #[inline]
 pub fn current_render_scale() -> f32 {
-    FrameContext::with(|ctx| ctx.render_scale.get())
+    FrameContext::with(FrameContext::effective_render_scale)
+}
+
+/// Records the renderer `viewport.scale_factor()` observed during `wgpu` `prepare()`.
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn observe_viewport_scale(scale: f32) -> bool {
+    FrameContext::with(|ctx| ctx.observe_viewport_scale(scale))
 }
 
 /// Returns the active inherited fallback opacity multiplier (`1.0` whenever offscreen compositing
@@ -770,6 +779,13 @@ impl OffscreenBuffer {
         })
     }
 
+    /// Returns a structural hash over the recorded offscreen `iced_tiny_skia` layers when all
+    /// commands are cache-hashable (quads, raster/SVG images, `Text::Raw`, `Text::Cached`).
+    #[inline]
+    pub(crate) fn layers_hash(&mut self) -> Option<u64> {
+        hash_skia_layers_with_text(self.offscreen.layers())
+    }
+
     /// Blits a pre-built image handle into logical `(x0, y0, draw_w, draw_h)` with HiDPI-aware
     /// filtering (`Linear` when `scale > 1.05` or unaligned, `Nearest` when `@1x` aligned).
     pub(crate) fn blit_handle<Renderer>(
@@ -1272,6 +1288,116 @@ fn hash_bytes_u64(mut h: u64, bytes: &[u8]) -> u64 {
         h = (h.rotate_left(5) ^ u64::from_le_bytes(tail)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     h
+}
+
+/// Structural hash over an `iced_tiny_skia` layer stack including `Text::Raw` (by pinned
+/// `Arc<ct::Buffer>` pointer identity) and `Text::Cached`, used by the bounded `tiny-skia`
+/// transform/zoom warp LRU cache to skip full CPU rasterization and warping on warm frames.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Option<u64> {
+    use iced_graphics::text::Text;
+    use std::hash::{Hash, Hasher};
+
+    #[inline]
+    fn mix(h: u64, v: u64) -> u64 {
+        (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95)
+    }
+    #[inline]
+    fn mix_rect(mut h: u64, r: Rectangle) -> u64 {
+        h = mix(h, u64::from(r.x.to_bits()));
+        h = mix(h, u64::from(r.y.to_bits()));
+        h = mix(h, u64::from(r.width.to_bits()));
+        mix(h, u64::from(r.height.to_bits()))
+    }
+    #[inline]
+    fn mix_color(mut h: u64, c: Color) -> u64 {
+        h = mix(h, u64::from(c.r.to_bits()));
+        h = mix(h, u64::from(c.g.to_bits()));
+        h = mix(h, u64::from(c.b.to_bits()));
+        mix(h, u64::from(c.a.to_bits()))
+    }
+
+    let mut h = 0x517c_c1b7_2722_0a95u64;
+    h = mix(h, layers.len() as u64);
+    for layer in layers {
+        if !layer.primitives.is_empty() {
+            return None;
+        }
+        h = mix_rect(h, layer.bounds);
+        h = mix(h, layer.quads.len() as u64);
+        for (q, bg) in &layer.quads {
+            h = mix_rect(h, q.bounds);
+            h = mix_color(h, q.border.color);
+            h = mix(h, u64::from(q.border.width.to_bits()));
+            h = mix(h, u64::from(q.border.radius.top_left.to_bits()));
+            h = mix(h, u64::from(q.border.radius.top_right.to_bits()));
+            h = mix(h, u64::from(q.border.radius.bottom_right.to_bits()));
+            h = mix(h, u64::from(q.border.radius.bottom_left.to_bits()));
+            h = mix_color(h, q.shadow.color);
+            h = mix(h, u64::from(q.shadow.blur_radius.to_bits()));
+            match bg {
+                iced::Background::Color(c) => h = mix_color(h, *c),
+                iced::Background::Gradient(_) => return None,
+            }
+        }
+        h = mix(h, layer.images.len() as u64);
+        for img in &layer.images {
+            match img {
+                iced_graphics::Image::Raster { image, bounds, .. } => {
+                    h = mix_rect(h, *bounds);
+                    let mut dh = std::collections::hash_map::DefaultHasher::new();
+                    image.handle.id().hash(&mut dh);
+                    h = mix(h, dh.finish());
+                }
+                iced_graphics::Image::Vector { svg, bounds, .. } => {
+                    h = mix_rect(h, *bounds);
+                    h = mix(h, svg.handle.id());
+                    if let Some(c) = svg.color {
+                        h = mix_color(h, c);
+                    }
+                }
+            }
+        }
+        h = mix(h, layer.text.len() as u64);
+        for item in &layer.text {
+            h = mix_rect(h, item.clip_bounds());
+            for t in item.as_slice() {
+                match t {
+                    Text::Raw { raw, .. } => {
+                        let ptr = raw.buffer.as_ptr() as usize as u64;
+                        if ptr == 0 || raw.buffer.strong_count() == 0 {
+                            return None;
+                        }
+                        h = mix(h, 0x5241_5701);
+                        h = mix(h, ptr);
+                        h = mix(h, u64::from(raw.position.x.to_bits()));
+                        h = mix(h, u64::from(raw.position.y.to_bits()));
+                        h = mix_color(h, raw.color);
+                        h = mix_rect(h, raw.clip_bounds);
+                    }
+                    Text::Cached {
+                        content,
+                        bounds,
+                        color,
+                        size,
+                        line_height,
+                        clip_bounds,
+                        ..
+                    } => {
+                        h = mix(h, 0x4341_4348);
+                        h = hash_bytes_u64(h, content.as_bytes());
+                        h = mix_rect(h, *bounds);
+                        h = mix_color(h, *color);
+                        h = mix(h, u64::from(size.0.to_bits()));
+                        h = mix(h, u64::from(line_height.0.to_bits()));
+                        h = mix_rect(h, *clip_bounds);
+                    }
+                    Text::Paragraph { .. } | Text::Editor { .. } => return None,
+                }
+            }
+        }
+    }
+    Some(h)
 }
 
 /// Fast structural hash over an `iced_tiny_skia` layer stack (quads, image handles, text/primitive

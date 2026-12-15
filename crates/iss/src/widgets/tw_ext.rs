@@ -1507,7 +1507,11 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
+        let scale_changed =
+            crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
+        if scale_changed {
+            shell.request_redraw();
+        }
         Widget::update(
             self.inner.as_mut().expect("inner TextInput"),
             tree,

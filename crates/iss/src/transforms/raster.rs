@@ -102,6 +102,62 @@ fn write_unpremul_pixel(out: &mut [u8], base: usize, acc: [f32; 4]) {
     out[base + 3] = out_a;
 }
 
+#[cfg(feature = "tiny-skia")]
+const MAX_SKIA_WARP_CACHE_ENTRIES: usize = 32;
+
+/// Bounded LRU entry caching a warped or zoomed `tiny-skia` subtree image handle across frames
+/// so static/warm transformed cards avoid per-frame CPU rasterization and 4-tap RGSS warping.
+#[cfg(feature = "tiny-skia")]
+pub(crate) struct CachedSkiaWarpEntry {
+    pub(crate) key: u64,
+    pub(crate) handle: widget_image::Handle,
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn lookup_skia_warp_cache(key: u64) -> Option<widget_image::Handle> {
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.skia.warp_cache.borrow_mut();
+        let pos = cache.iter().position(|e| e.key == key)?;
+        let last = cache.len() - 1;
+        if pos != last {
+            cache[pos..].rotate_left(1);
+        }
+        Some(cache[last].handle.clone())
+    })
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn insert_skia_warp_cache(key: u64, handle: widget_image::Handle) {
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.backend.skia.warp_cache.borrow_mut();
+        if let Some(pos) = cache.iter().position(|e| e.key == key) {
+            cache.remove(pos);
+        } else if cache.len() >= MAX_SKIA_WARP_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push(CachedSkiaWarpEntry { key, handle });
+    });
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn hash_warp_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+    let mut chunks = bytes.chunks_exact(8);
+    for c in &mut chunks {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..rem.len()].copy_from_slice(rem);
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(tail)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    h
+}
+
 /// Warps premultiplied BGRA8 source pixmap `(cap_w, cap_h)` into RGBA8 destination `(dst_w, dst_h)`
 /// using pre-folded `h_pix = S(ss) * T(-src_x0, -src_y0) * H_inv`:
 /// - Uses a **division-free 2D affine fast path** with hoisted incremental stepping when `w == const`
@@ -1196,19 +1252,65 @@ where
 
         let cap_w = buf.phys_w;
         let cap_h = buf.phys_h;
-        let rgba = buf.rasterize_bgra(|src| {
-            warp_pixmap_into_rgba(src, cap_w, cap_h, 0.0, 0.0, dst_w, dst_h, ss, h_pix)
-        });
+        let mut warp_spec_hash: u64 = 0x5741_5250_534b_4941;
+        crate::effects::fnv1a_u64(&mut warp_spec_hash, &dst_w.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut warp_spec_hash, &dst_h.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut warp_spec_hash, &ss.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut warp_spec_hash, &cap_w.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut warp_spec_hash, &cap_h.to_le_bytes());
+        for v in h_pix.0 {
+            crate::effects::fnv1a_u64(&mut warp_spec_hash, &v.to_bits().to_le_bytes());
+        }
 
-        if let Some(rgba) = rgba {
-            crate::effects::OffscreenBuffer::blit_rgba(
+        // Tier-1 pre-rasterization LRU check: skips both CPU rasterization and 4-tap RGSS warp.
+        let tier1_key = buf.layers_hash().map(|lh| {
+            let mut k = warp_spec_hash ^ 0x1111_2222_3333_4444;
+            crate::effects::fnv1a_u64(&mut k, &lh.to_le_bytes());
+            k
+        });
+        let draw_w_log = (dst_w as f32) / render_scale;
+        let draw_h_log = (dst_h as f32) / render_scale;
+        if let Some(handle) = tier1_key.and_then(lookup_skia_warp_cache) {
+            crate::effects::OffscreenBuffer::blit_handle(
                 renderer,
                 dst_x0,
                 dst_y0,
-                dst_w,
-                dst_h,
+                draw_w_log,
+                draw_h_log,
                 render_scale,
-                rgba,
+                handle,
+            );
+            return true;
+        }
+
+        // Tier-2 post-rasterization LRU check: skips 4-tap RGSS warp when captured pixmap matches.
+        let handle = buf.rasterize_bgra(|src| {
+            let mut tier2_key = warp_spec_hash ^ 0x5555_6666_7777_8888;
+            tier2_key = hash_warp_bytes(tier2_key, src);
+            if let Some(hit) = lookup_skia_warp_cache(tier2_key) {
+                if let Some(t1) = tier1_key {
+                    insert_skia_warp_cache(t1, hit.clone());
+                }
+                return hit;
+            }
+            let rgba = warp_pixmap_into_rgba(src, cap_w, cap_h, 0.0, 0.0, dst_w, dst_h, ss, h_pix);
+            let h = widget_image::Handle::from_rgba(dst_w, dst_h, rgba);
+            insert_skia_warp_cache(tier2_key, h.clone());
+            if let Some(t1) = tier1_key {
+                insert_skia_warp_cache(t1, h.clone());
+            }
+            h
+        });
+
+        if let Some(handle) = handle {
+            crate::effects::OffscreenBuffer::blit_handle(
+                renderer,
+                dst_x0,
+                dst_y0,
+                draw_w_log,
+                draw_h_log,
+                render_scale,
+                handle,
             );
         }
         true
@@ -1345,7 +1447,38 @@ where
 
         let phys_w = buf.phys_w;
         let phys_h = buf.phys_h;
-        let rgba = buf.rasterize_bgra(|src| {
+        let mut zoom_spec_hash: u64 = 0x5a4f_4f4d_534b_4941;
+        crate::effects::fnv1a_u64(&mut zoom_spec_hash, &phys_w.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut zoom_spec_hash, &phys_h.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut zoom_spec_hash, &total_scale.to_bits().to_le_bytes());
+
+        let tier1_key = buf.layers_hash().map(|lh| {
+            let mut k = zoom_spec_hash ^ 0x9999_aaaa_bbbb_cccc;
+            crate::effects::fnv1a_u64(&mut k, &lh.to_le_bytes());
+            k
+        });
+        if let Some(handle) = tier1_key.and_then(lookup_skia_warp_cache) {
+            crate::effects::OffscreenBuffer::blit_handle(
+                renderer,
+                unzoomed_bounds.x.round(),
+                unzoomed_bounds.y.round(),
+                draw_w,
+                draw_h,
+                render_scale,
+                handle,
+            );
+            return true;
+        }
+
+        let handle = buf.rasterize_bgra(|src| {
+            let mut tier2_key = zoom_spec_hash ^ 0xdddd_eeee_ffff_0001;
+            tier2_key = hash_warp_bytes(tier2_key, src);
+            if let Some(hit) = lookup_skia_warp_cache(tier2_key) {
+                if let Some(t1) = tier1_key {
+                    insert_skia_warp_cache(t1, hit.clone());
+                }
+                return hit;
+            }
             let byte_len = src.len();
             let mut out = vec![0u8; byte_len];
             for i in (0..byte_len).step_by(4) {
@@ -1366,11 +1499,15 @@ where
                     out[i + 3] = a;
                 }
             }
-            out
+            let h = widget_image::Handle::from_rgba(phys_w, phys_h, out);
+            insert_skia_warp_cache(tier2_key, h.clone());
+            if let Some(t1) = tier1_key {
+                insert_skia_warp_cache(t1, h.clone());
+            }
+            h
         });
 
-        if let Some(rgba) = rgba {
-            let handle = widget_image::Handle::from_rgba(phys_w, phys_h, rgba);
+        if let Some(handle) = handle {
             crate::effects::OffscreenBuffer::blit_handle(
                 renderer,
                 unzoomed_bounds.x.round(),
@@ -1387,5 +1524,27 @@ where
     {
         let _ = (renderer, unzoomed_bounds, zoom, draw_fn);
         false
+    }
+}
+
+#[cfg(all(test, feature = "tiny-skia"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skia_warp_cache_hits_and_enforces_lru_cap() {
+        let h0 = widget_image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+        let base_key = 0xDEAD_BEEF_0000_0000u64;
+        insert_skia_warp_cache(base_key, h0.clone());
+        let hit = lookup_skia_warp_cache(base_key).expect("expected warp cache hit");
+        assert_eq!(hit.id(), h0.id());
+
+        // Fill past SKIA_WARP_CACHE_MAX (32) and verify bounded size and oldest eviction.
+        for i in 1..=40u64 {
+            let h = widget_image::Handle::from_rgba(1, 1, vec![i as u8, 0, 0, 255]);
+            insert_skia_warp_cache(base_key + i, h);
+        }
+        assert!(lookup_skia_warp_cache(base_key).is_none());
+        assert!(lookup_skia_warp_cache(base_key + 40).is_some());
     }
 }

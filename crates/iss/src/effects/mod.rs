@@ -22,7 +22,7 @@ pub(crate) use compositor::{
     with_active_backdrop, with_overlay_skia_backdrop, OffscreenBuffer, SkiaBackdropClipGuard,
 };
 #[cfg(feature = "wgpu")]
-pub(crate) use compositor::current_overlay_confirmed_device_epoch;
+pub(crate) use compositor::{current_overlay_confirmed_device_epoch, observe_viewport_scale};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(crate) use compositor::{current_overlay_draw_bounds, flush_active_backdrop};
 pub(crate) use compositor::{

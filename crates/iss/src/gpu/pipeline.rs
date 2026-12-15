@@ -17,8 +17,8 @@ use iced::Rectangle;
 use iss_core::ResolvedCorners;
 
 use super::pool::{
-    bucket_dim, bytes_per_pixel, physical_size, GpuTexturePool, PoolStats, PooledTextureHandle,
-    DEFAULT_MAX_IDLE_FRAMES,
+    bucket_dim, bytes_per_pixel, next_view_id, physical_size, GpuTexturePool, PoolStats,
+    PooledTextureHandle, DEFAULT_MAX_IDLE_FRAMES,
 };
 use super::shaders::{
     BlitUniforms, ColorFilterUniforms, GaussianBlurUniforms, GradientUniforms,
@@ -110,12 +110,31 @@ const MAX_BLUR_CACHE_ENTRIES: usize = 128;
 const MAX_BLUR_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MASK_CACHE_ENTRIES: usize = 64;
 const MAX_MASK_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_GRADIENT_STOP_CACHE_ENTRIES: usize = 64;
+const MAX_DUAL_BG_CACHE_ENTRIES: usize = 256;
+
+const FALLBACK_WHITE_VIEW_ID: u64 = 1;
+const FALLBACK_STOP_TABLE_VIEW_ID: u64 = 2;
 
 type MaskCacheKey = (usize, u32, u32);
+type DualBgCacheKey = (u8, u64, u64);
+
+struct CachedDualBindGroup {
+    bg: wgpu::BindGroup,
+    last_used_frame: u64,
+}
+
+struct CachedGradientStopTex {
+    _tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    view_id: u64,
+    last_used_frame: u64,
+}
 
 struct BlurTexSlot {
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
+    view_id: u64,
     bind_group: wgpu::BindGroup,
     bucket_w: u32,
     bucket_h: u32,
@@ -134,6 +153,7 @@ struct CachedMaskTex {
     _keep_alive: Arc<[u8]>,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
+    view_id: u64,
     bucket_w: u32,
     bucket_h: u32,
     byte_size: usize,
@@ -277,10 +297,12 @@ pub struct IssGpuPipeline {
     color_filter_uniform_cursor: usize,
     gradient_uniform_pool: Vec<LinearUniformSlot>,
     gradient_uniform_cursor: usize,
-    gradient_stop_textures: Vec<wgpu::Texture>,
+    gradient_stop_cache: HashMap<u64, CachedGradientStopTex>,
+    dual_bg_cache: HashMap<DualBgCacheKey, CachedDualBindGroup>,
     dual_bind_groups: Vec<wgpu::BindGroup>,
     direct_bind_groups: Vec<wgpu::BindGroup>,
     direct_views: Vec<wgpu::TextureView>,
+    direct_view_ids: Vec<u64>,
     prepared: HashMap<u64, PreparedDraw>,
     blur_cache: HashMap<BlurCacheKey, CachedBlurOutput>,
     blur_cache_bytes: usize,
@@ -555,6 +577,7 @@ impl IssGpuPipeline {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view_id = next_view_id();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("iss::gpu pooled blur_cache bind group"),
             layout: &self.texture_layout,
@@ -566,6 +589,7 @@ impl IssGpuPipeline {
         BlurTexSlot {
             _tex: texture,
             view,
+            view_id,
             bind_group,
             bucket_w: bw,
             bucket_h: bh,
@@ -665,6 +689,7 @@ impl IssGpuPipeline {
             entry.last_used_frame = cur_frame;
             let view_idx = self.direct_views.len();
             self.direct_views.push(entry.view.clone());
+            self.direct_view_ids.push(entry.view_id);
             return Some((view_idx, entry.bucket_w, entry.bucket_h));
         }
 
@@ -707,8 +732,10 @@ impl IssGpuPipeline {
             },
         );
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let view_id = next_view_id();
         let view_idx = self.direct_views.len();
         self.direct_views.push(view.clone());
+        self.direct_view_ids.push(view_id);
 
         if byte_size <= MAX_MASK_CACHE_BYTES {
             if let Some(old) = self.mask_cache.remove(&cache_key) {
@@ -737,6 +764,7 @@ impl IssGpuPipeline {
                     _keep_alive: Arc::clone(mask_r8),
                     _tex: tex,
                     view,
+                    view_id,
                     bucket_w: bw,
                     bucket_h: bh,
                     byte_size,
@@ -1014,6 +1042,7 @@ impl IssGpuPipeline {
                     self.direct_bind_groups.push(tex.slot.bind_group.clone());
                     let view_idx = self.direct_views.len();
                     self.direct_views.push(tex.slot.view.clone());
+                    self.direct_view_ids.push(tex.slot.view_id);
                     return Some(ResolvedSource::Direct {
                         bg_idx,
                         view_idx,
@@ -1122,6 +1151,168 @@ impl IssGpuPipeline {
             ResolvedSource::Direct { view_idx, .. } => self.direct_views.get(view_idx),
             ResolvedSource::Pooled { handle, .. } => self.pool.get(handle).map(|t| &t.view),
         }
+    }
+
+    #[inline]
+    fn resolved_view_id(&self, src: ResolvedSource) -> u64 {
+        match src {
+            ResolvedSource::Direct { view_idx, .. } => {
+                self.direct_view_ids.get(view_idx).copied().unwrap_or(0)
+            }
+            ResolvedSource::Pooled { handle, .. } => {
+                self.pool.get(handle).map_or(0, |t| t.view_id)
+            }
+        }
+    }
+
+    #[inline]
+    fn lookup_cached_dual_bg(&mut self, key: DualBgCacheKey) -> Option<usize> {
+        if key.1 == 0 || key.2 == 0 {
+            return None;
+        }
+        let cur_frame = self.frame_index;
+        let bg = self.dual_bg_cache.get_mut(&key).map(|entry| {
+            entry.last_used_frame = cur_frame;
+            entry.bg.clone()
+        })?;
+        let idx = self.dual_bind_groups.len();
+        self.dual_bind_groups.push(bg);
+        Some(idx)
+    }
+
+    #[inline]
+    fn push_and_cache_dual_bg(&mut self, key: DualBgCacheKey, bg: wgpu::BindGroup) -> usize {
+        if key.1 != 0 && key.2 != 0 {
+            let cur_frame = self.frame_index;
+            if self.dual_bg_cache.len() >= MAX_DUAL_BG_CACHE_ENTRIES
+                && !self.dual_bg_cache.contains_key(&key)
+            {
+                if let Some(oldest_k) = self
+                    .dual_bg_cache
+                    .iter()
+                    .min_by_key(|(_, v)| (v.last_used_frame == cur_frame, v.last_used_frame))
+                    .map(|(k, _)| *k)
+                {
+                    self.dual_bg_cache.remove(&oldest_k);
+                }
+            }
+            self.dual_bg_cache.insert(
+                key,
+                CachedDualBindGroup {
+                    bg: bg.clone(),
+                    last_used_frame: cur_frame,
+                },
+            );
+        }
+        let idx = self.dual_bind_groups.len();
+        self.dual_bind_groups.push(bg);
+        idx
+    }
+
+    /// Resolves a >16-stop `Rgba32Float` gradient stop table via bounded cross-frame GPU cache,
+    /// returning `(direct_view_idx, view_id)` with zero texture alloc or upload on warm frames.
+    fn resolve_gradient_stop_table(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        interp: iss_core::GradientInterp,
+        stops: &[iss_core::values::ResolvedGradientStop],
+    ) -> (usize, u64) {
+        let stop_count = stops.len().min(1024) as u32;
+        let interp_code = crate::backgrounds::gpu_interp_code(interp);
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        crate::effects::fnv1a_u64(&mut h, &interp_code.to_le_bytes());
+        crate::effects::fnv1a_u64(&mut h, &stop_count.to_le_bytes());
+        for st in stops.iter().take(stop_count as usize) {
+            crate::effects::fnv1a_u64(
+                &mut h,
+                &[st.color.r, st.color.g, st.color.b, st.color.a],
+            );
+            crate::effects::fnv1a_u64(&mut h, &st.t.to_bits().to_le_bytes());
+            crate::effects::fnv1a_u64(&mut h, &st.hint_ratio.to_bits().to_le_bytes());
+        }
+
+        let cur_frame = self.frame_index;
+        if let Some(entry) = self.gradient_stop_cache.get_mut(&h) {
+            entry.last_used_frame = cur_frame;
+            let vidx = self.direct_views.len();
+            self.direct_views.push(entry.view.clone());
+            self.direct_view_ids.push(entry.view_id);
+            return (vidx, entry.view_id);
+        }
+
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("iss::gpu cached gradient stop table rgba32float"),
+            size: wgpu::Extent3d {
+                width: stop_count,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let row_bytes = (stop_count as usize) * 16;
+        let mut table_bytes = vec![0u8; row_bytes * 2];
+        for (i, st) in stops.iter().take(stop_count as usize).enumerate() {
+            let c = crate::backgrounds::prepare_gpu_stop_color(st.color, interp);
+            let base0 = i * 16;
+            for (k, v) in c.into_iter().enumerate() {
+                table_bytes[base0 + k * 4..base0 + k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            let base1 = row_bytes + i * 16;
+            for (k, v) in [st.t, st.hint_ratio, 0.0, 0.0].into_iter().enumerate() {
+                table_bytes[base1 + k * 4..base1 + k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &table_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row_bytes as u32),
+                rows_per_image: Some(2),
+            },
+            wgpu::Extent3d {
+                width: stop_count,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let view_id = next_view_id();
+        let vidx = self.direct_views.len();
+        self.direct_views.push(view.clone());
+        self.direct_view_ids.push(view_id);
+
+        if self.gradient_stop_cache.len() >= MAX_GRADIENT_STOP_CACHE_ENTRIES {
+            if let Some(oldest_k) = self
+                .gradient_stop_cache
+                .iter()
+                .min_by_key(|(_, v)| (v.last_used_frame == cur_frame, v.last_used_frame))
+                .map(|(k, _)| *k)
+            {
+                self.gradient_stop_cache.remove(&oldest_k);
+            }
+        }
+        self.gradient_stop_cache.insert(
+            h,
+            CachedGradientStopTex {
+                _tex: tex,
+                view,
+                view_id,
+                last_used_frame: cur_frame,
+            },
+        );
+        (vidx, view_id)
     }
 
     #[inline]
@@ -1680,10 +1871,12 @@ impl primitive::Pipeline for IssGpuPipeline {
             color_filter_uniform_cursor: 0,
             gradient_uniform_pool: Vec::new(),
             gradient_uniform_cursor: 0,
-            gradient_stop_textures: Vec::new(),
+            gradient_stop_cache: HashMap::new(),
+            dual_bg_cache: HashMap::new(),
             dual_bind_groups: Vec::new(),
             direct_bind_groups: Vec::new(),
             direct_views: Vec::new(),
+            direct_view_ids: Vec::new(),
             prepared: HashMap::new(),
             blur_cache: HashMap::new(),
             blur_cache_bytes: 0,
@@ -1699,21 +1892,27 @@ impl primitive::Pipeline for IssGpuPipeline {
     fn trim(&mut self) {
         self.frame_index = self.frame_index.wrapping_add(1);
         let cur = self.frame_index;
-        let expired_blur_keys: Vec<BlurCacheKey> = self
+        if self
             .blur_cache
-            .iter()
-            .filter(|(_, v)| cur.saturating_sub(v.last_used_frame) > 4)
-            .map(|(k, _)| *k)
-            .collect();
-        for k in expired_blur_keys {
-            if let Some(evicted) = self.blur_cache.remove(&k) {
-                self.blur_cache_bytes = self
-                    .blur_cache_bytes
-                    .saturating_sub(evicted.slot.byte_size);
-                let mut recycled = evicted.slot;
-                recycled.last_used_frame = cur;
-                self.blur_free_bytes = self.blur_free_bytes.saturating_add(recycled.byte_size);
-                self.blur_free_pool.push(recycled);
+            .values()
+            .any(|v| cur.saturating_sub(v.last_used_frame) > 4)
+        {
+            let expired_blur_keys: Vec<BlurCacheKey> = self
+                .blur_cache
+                .iter()
+                .filter(|(_, v)| cur.saturating_sub(v.last_used_frame) > 4)
+                .map(|(k, _)| *k)
+                .collect();
+            for k in expired_blur_keys {
+                if let Some(evicted) = self.blur_cache.remove(&k) {
+                    self.blur_cache_bytes = self
+                        .blur_cache_bytes
+                        .saturating_sub(evicted.slot.byte_size);
+                    let mut recycled = evicted.slot;
+                    recycled.last_used_frame = cur;
+                    self.blur_free_bytes = self.blur_free_bytes.saturating_add(recycled.byte_size);
+                    self.blur_free_pool.push(recycled);
+                }
             }
         }
         let mut i = self.blur_free_pool.len();
@@ -1738,17 +1937,19 @@ impl primitive::Pipeline for IssGpuPipeline {
             let dropped = self.blur_free_pool.swap_remove(pos);
             self.blur_free_bytes = self.blur_free_bytes.saturating_sub(dropped.byte_size);
         }
-        let expired_mask_keys: Vec<MaskCacheKey> = self
-            .mask_cache
-            .iter()
-            .filter(|(_, v)| cur.saturating_sub(v.last_used_frame) > DEFAULT_MAX_IDLE_FRAMES)
-            .map(|(k, _)| *k)
-            .collect();
-        for k in expired_mask_keys {
-            if let Some(evicted) = self.mask_cache.remove(&k) {
-                self.mask_cache_bytes = self.mask_cache_bytes.saturating_sub(evicted.byte_size);
+        let mut evicted_mask_bytes = 0usize;
+        self.mask_cache.retain(|_, v| {
+            let keep = cur.saturating_sub(v.last_used_frame) <= DEFAULT_MAX_IDLE_FRAMES;
+            if !keep {
+                evicted_mask_bytes = evicted_mask_bytes.saturating_add(v.byte_size);
             }
-        }
+            keep
+        });
+        self.mask_cache_bytes = self.mask_cache_bytes.saturating_sub(evicted_mask_bytes);
+        self.gradient_stop_cache
+            .retain(|_, v| cur.saturating_sub(v.last_used_frame) <= DEFAULT_MAX_IDLE_FRAMES);
+        self.dual_bg_cache
+            .retain(|_, v| cur.saturating_sub(v.last_used_frame) <= DEFAULT_MAX_IDLE_FRAMES);
         if let Some(ctx) = self.ctx.main_ctx() {
             ctx.clear_pending_blur_jobs();
             ctx.end_frame_evict_idle_textures();
@@ -1757,11 +1958,11 @@ impl primitive::Pipeline for IssGpuPipeline {
         self.dual_bind_groups.clear();
         self.direct_bind_groups.clear();
         self.direct_views.clear();
+        self.direct_view_ids.clear();
         self.uniform_cursor = 0;
         self.warp_uniform_cursor = 0;
         self.color_filter_uniform_cursor = 0;
         self.gradient_uniform_cursor = 0;
-        self.gradient_stop_textures.clear();
         self.pool.end_frame();
         crate::frame_context::FrameContext::with(
             crate::frame_context::FrameContext::end_gpu_text_frame,
@@ -1771,6 +1972,7 @@ impl primitive::Pipeline for IssGpuPipeline {
 
 impl Drop for IssGpuPipeline {
     fn drop(&mut self) {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| fc.clear_viewport_scale());
         if let Some(ctx) = self.ctx.main_ctx() {
             release_live_gpu_device(ctx);
         }
@@ -2307,7 +2509,9 @@ impl primitive::Primitive for IssGpuPrimitive {
         viewport: &Viewport,
     ) {
         let device_epoch = pipeline.ctx.ensure_active();
-        let scale = viewport.scale_factor().max(crate::effects::current_render_scale());
+        let vp_scale = viewport.scale_factor();
+        crate::effects::observe_viewport_scale(vp_scale);
+        let scale = vp_scale.clamp(0.5, 4.0);
         let (phys_w, phys_h) = physical_size(bounds.width, bounds.height, scale);
         let eff_scale = scale.clamp(1.0, 3.0);
 
@@ -2485,28 +2689,40 @@ impl primitive::Primitive for IssGpuPrimitive {
                 else {
                     return;
                 };
-                let (Some(src_view), Some(mask_view)) = (
-                    pipeline.resolved_view(src),
-                    pipeline.direct_views.get(mask_view_idx),
-                ) else {
-                    return;
+                let bg_key = (
+                    0u8,
+                    pipeline.resolved_view_id(src),
+                    pipeline
+                        .direct_view_ids
+                        .get(mask_view_idx)
+                        .copied()
+                        .unwrap_or(0),
+                );
+                let dual_bg_idx = if let Some(hit) = pipeline.lookup_cached_dual_bg(bg_key) {
+                    hit
+                } else {
+                    let (Some(src_view), Some(mask_view)) = (
+                        pipeline.resolved_view(src),
+                        pipeline.direct_views.get(mask_view_idx),
+                    ) else {
+                        return;
+                    };
+                    let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("iss::gpu mask dual texture bind group"),
+                        layout: &pipeline.dual_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(src_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(mask_view),
+                            },
+                        ],
+                    });
+                    pipeline.push_and_cache_dual_bg(bg_key, dual_bg)
                 };
-                let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("iss::gpu mask dual texture bind group"),
-                    layout: &pipeline.dual_texture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(src_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(mask_view),
-                        },
-                    ],
-                });
-                let dual_bg_idx = pipeline.dual_bind_groups.len();
-                pipeline.dual_bind_groups.push(dual_bg);
 
                 let (src_bw, src_bh) = src.bucket_dims();
                 let uniforms = MaskCompositeUniforms {
@@ -2573,28 +2789,36 @@ impl primitive::Primitive for IssGpuPrimitive {
                 ) else {
                     return;
                 };
-                let (Some(src_view), Some(dst_view)) = (
-                    pipeline.resolved_view(src),
-                    pipeline.resolved_view(dst),
-                ) else {
-                    return;
+                let bg_key = (
+                    0u8,
+                    pipeline.resolved_view_id(src),
+                    pipeline.resolved_view_id(dst),
+                );
+                let dual_bg_idx = if let Some(hit) = pipeline.lookup_cached_dual_bg(bg_key) {
+                    hit
+                } else {
+                    let (Some(src_view), Some(dst_view)) = (
+                        pipeline.resolved_view(src),
+                        pipeline.resolved_view(dst),
+                    ) else {
+                        return;
+                    };
+                    let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("iss::gpu mix blend dual texture bind group"),
+                        layout: &pipeline.dual_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(src_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(dst_view),
+                            },
+                        ],
+                    });
+                    pipeline.push_and_cache_dual_bg(bg_key, dual_bg)
                 };
-                let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("iss::gpu mix blend dual texture bind group"),
-                    layout: &pipeline.dual_texture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(src_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(dst_view),
-                        },
-                    ],
-                });
-                let dual_bg_idx = pipeline.dual_bind_groups.len();
-                pipeline.dual_bind_groups.push(dual_bg);
 
                 let (src_bw, src_bh) = src.bucket_dims();
                 let (dst_bw, dst_bh) = dst.bucket_dims();
@@ -3128,6 +3352,7 @@ impl primitive::Primitive for IssGpuPrimitive {
                             .push(cached.slot.bind_group.clone());
                         let view_idx = pipeline.direct_views.len();
                         pipeline.direct_views.push(cached.slot.view.clone());
+                        pipeline.direct_view_ids.push(cached.slot.view_id);
                         let bw = cached.slot.bucket_w;
                         let bh = cached.slot.bucket_h;
                         let tex_u_scale = (cached.w as f32) / (bw as f32);
@@ -3949,35 +4174,45 @@ impl primitive::Primitive for IssGpuPrimitive {
                     return;
                 }
 
-                let Some(active_view) = pipeline.resolved_view(final_src) else {
-                    return;
-                };
-                let (mask_view, has_mask, mask_uv_max) = match mask_info
-                    .and_then(|(vidx, mbw, mbh)| pipeline.direct_views.get(vidx).map(|v| (v, mbw, mbh)))
-                {
-                    Some((mview, mbw, mbh)) => (
-                        mview,
+                let (has_mask, mask_uv_max, mask_vidx, mask_view_id) = match mask_info {
+                    Some((vidx, mbw, mbh)) => (
                         true,
                         [(rw as f32) / (mbw as f32), (rh as f32) / (mbh as f32)],
+                        Some(vidx),
+                        pipeline
+                            .direct_view_ids
+                            .get(vidx)
+                            .copied()
+                            .unwrap_or(0),
                     ),
-                    None => (&pipeline.fallback_white_view, false, [1.0, 1.0]),
+                    None => (false, [1.0, 1.0], None, FALLBACK_WHITE_VIEW_ID),
                 };
-                let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("iss::gpu color filter dual texture bind group"),
-                    layout: &pipeline.dual_texture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(active_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(mask_view),
-                        },
-                    ],
-                });
-                let dual_bg_idx = pipeline.dual_bind_groups.len();
-                pipeline.dual_bind_groups.push(dual_bg);
+                let bg_key = (0u8, pipeline.resolved_view_id(final_src), mask_view_id);
+                let dual_bg_idx = if let Some(hit) = pipeline.lookup_cached_dual_bg(bg_key) {
+                    hit
+                } else {
+                    let Some(active_view) = pipeline.resolved_view(final_src) else {
+                        return;
+                    };
+                    let mask_view = mask_vidx
+                        .and_then(|vidx| pipeline.direct_views.get(vidx))
+                        .unwrap_or(&pipeline.fallback_white_view);
+                    let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("iss::gpu color filter dual texture bind group"),
+                        layout: &pipeline.dual_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(active_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(mask_view),
+                            },
+                        ],
+                    });
+                    pipeline.push_and_cache_dual_bg(bg_key, dual_bg)
+                };
 
                 let uniforms = ColorFilterUniforms {
                     color_matrix: final_color_matrix,
@@ -4814,35 +5049,45 @@ impl primitive::Primitive for IssGpuPrimitive {
                 let mask_info = mask_r8.as_ref().and_then(|m| {
                     pipeline.resolve_mask_r8(device, queue, m, phys_w.max(1), phys_h.max(1))
                 });
-                let Some(final_view) = pipeline.resolved_view(cur_src) else {
-                    return;
-                };
-                let (mask_view, has_mask, mask_uv_max) = match mask_info
-                    .and_then(|(vidx, mbw, mbh)| pipeline.direct_views.get(vidx).map(|v| (v, mbw, mbh)))
-                {
-                    Some((mview, mbw, mbh)) => (
-                        mview,
+                let (has_mask, mask_uv_max, mask_vidx, mask_view_id) = match mask_info {
+                    Some((vidx, mbw, mbh)) => (
                         true,
                         [(phys_w as f32) / (mbw as f32), (phys_h as f32) / (mbh as f32)],
+                        Some(vidx),
+                        pipeline
+                            .direct_view_ids
+                            .get(vidx)
+                            .copied()
+                            .unwrap_or(0),
                     ),
-                    None => (&pipeline.fallback_white_view, false, [1.0, 1.0]),
+                    None => (false, [1.0, 1.0], None, FALLBACK_WHITE_VIEW_ID),
                 };
-                let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("iss::gpu ordered filter terminal dual bg"),
-                    layout: &pipeline.dual_texture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(final_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(mask_view),
-                        },
-                    ],
-                });
-                let dual_bg_idx = pipeline.dual_bind_groups.len();
-                pipeline.dual_bind_groups.push(dual_bg);
+                let bg_key = (0u8, pipeline.resolved_view_id(cur_src), mask_view_id);
+                let dual_bg_idx = if let Some(hit) = pipeline.lookup_cached_dual_bg(bg_key) {
+                    hit
+                } else {
+                    let Some(final_view) = pipeline.resolved_view(cur_src) else {
+                        return;
+                    };
+                    let mask_view = mask_vidx
+                        .and_then(|vidx| pipeline.direct_views.get(vidx))
+                        .unwrap_or(&pipeline.fallback_white_view);
+                    let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("iss::gpu ordered filter terminal dual bg"),
+                        layout: &pipeline.dual_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(final_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(mask_view),
+                            },
+                        ],
+                    });
+                    pipeline.push_and_cache_dual_bg(bg_key, dual_bg)
+                };
 
                 // Apply `crop_rect` inside `cur_uv` (maps expanded 3*sigma capture to element box).
                 let final_uv = [
@@ -4950,89 +5195,50 @@ impl primitive::Primitive for IssGpuPrimitive {
                 };
 
                 let dual_bg_idx = if stop_count > 16 || has_clip_mask {
-                    let stop_view_opt = if stop_count > 16 {
-                        let tex = device.create_texture(&wgpu::TextureDescriptor {
-                            label: Some("iss::gpu gradient stop table rgba32float"),
-                            size: wgpu::Extent3d {
-                                width: stop_count,
-                                height: 2,
-                                depth_or_array_layers: 1,
-                            },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: wgpu::TextureFormat::Rgba32Float,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                                | wgpu::TextureUsages::COPY_DST,
-                            view_formats: &[],
-                        });
-                        // Row 0: stop colors (N * 16 bytes), Row 1: (t, hint, 0, 0) (N * 16 bytes).
-                        let row_bytes = (stop_count as usize) * 16;
-                        let mut table_bytes = vec![0u8; row_bytes * 2];
-                        for (i, st) in stops.iter().take(stop_count as usize).enumerate() {
-                            let c = crate::backgrounds::prepare_gpu_stop_color(
-                                st.color,
-                                gradient.interp,
-                            );
-                            let base0 = i * 16;
-                            for (k, v) in c.into_iter().enumerate() {
-                                table_bytes[base0 + k * 4..base0 + k * 4 + 4]
-                                    .copy_from_slice(&v.to_le_bytes());
-                            }
-                            let base1 = row_bytes + i * 16;
-                            for (k, v) in [st.t, st.hint_ratio, 0.0, 0.0].into_iter().enumerate() {
-                                table_bytes[base1 + k * 4..base1 + k * 4 + 4]
-                                    .copy_from_slice(&v.to_le_bytes());
-                            }
-                        }
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo {
-                                texture: &tex,
-                                mip_level: 0,
-                                origin: wgpu::Origin3d::ZERO,
-                                aspect: wgpu::TextureAspect::All,
-                            },
-                            &table_bytes,
-                            wgpu::TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(row_bytes as u32),
-                                rows_per_image: Some(2),
-                            },
-                            wgpu::Extent3d {
-                                width: stop_count,
-                                height: 2,
-                                depth_or_array_layers: 1,
-                            },
+                    let (stop_vidx, stop_view_id) = if stop_count > 16 {
+                        let (vidx, vid) = pipeline.resolve_gradient_stop_table(
+                            device,
+                            queue,
+                            gradient.interp,
+                            stops,
                         );
-                        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-                        pipeline.gradient_stop_textures.push(tex);
-                        Some(view)
+                        (Some(vidx), vid)
                     } else {
-                        None
+                        (None, FALLBACK_STOP_TABLE_VIEW_ID)
                     };
-                    let stop_view = stop_view_opt
-                        .as_ref()
-                        .unwrap_or(&pipeline.fallback_stop_table_view);
-                    let mask_view = mask_info
-                        .and_then(|(vidx, _, _)| pipeline.direct_views.get(vidx))
-                        .unwrap_or(&pipeline.fallback_white_view);
-                    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("iss::gpu gradient textures bind group"),
-                        layout: &pipeline.gradient_textures_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(stop_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(mask_view),
-                            },
-                        ],
-                    });
-                    let idx = pipeline.dual_bind_groups.len();
-                    pipeline.dual_bind_groups.push(bg);
-                    Some(idx)
+                    let (mask_vidx, mask_view_id) = match mask_info {
+                        Some((vidx, _, _)) => (
+                            Some(vidx),
+                            pipeline.direct_view_ids.get(vidx).copied().unwrap_or(0),
+                        ),
+                        None => (None, FALLBACK_WHITE_VIEW_ID),
+                    };
+                    let bg_key = (1u8, stop_view_id, mask_view_id);
+                    if let Some(hit) = pipeline.lookup_cached_dual_bg(bg_key) {
+                        Some(hit)
+                    } else {
+                        let stop_view = stop_vidx
+                            .and_then(|vidx| pipeline.direct_views.get(vidx))
+                            .unwrap_or(&pipeline.fallback_stop_table_view);
+                        let mask_view = mask_vidx
+                            .and_then(|vidx| pipeline.direct_views.get(vidx))
+                            .unwrap_or(&pipeline.fallback_white_view);
+                        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("iss::gpu gradient textures bind group"),
+                            layout: &pipeline.gradient_textures_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(stop_view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::TextureView(mask_view),
+                                },
+                            ],
+                        });
+                        Some(pipeline.push_and_cache_dual_bg(bg_key, bg))
+                    }
                 } else {
                     None
                 };

@@ -13,6 +13,8 @@ pub(crate) use raster::{
     draw_subtree_with_transform, draw_subtree_with_zoom, has_active_scene_3d, Scene3DFrame,
     Scene3DModelGuard, Scene3DRootGuard,
 };
+#[cfg(feature = "tiny-skia")]
+pub(crate) use raster::CachedSkiaWarpEntry;
 
 #[cfg(test)]
 mod tests {

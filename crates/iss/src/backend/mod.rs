@@ -103,6 +103,7 @@ pub(crate) struct SkiaFrameState {
     pub(crate) offscreen_renderer_pool: RefCell<Vec<iced_tiny_skia::Renderer>>,
     pub(crate) filters_scratch: RefCell<crate::filters::FiltersScratch>,
     pub(crate) svg_raster_cache: RefCell<Vec<crate::svg::CachedSvgEntry>>,
+    pub(crate) warp_cache: RefCell<Vec<crate::transforms::CachedSkiaWarpEntry>>,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -118,6 +119,7 @@ impl SkiaFrameState {
             offscreen_renderer_pool: RefCell::new(Vec::new()),
             filters_scratch: RefCell::new(crate::filters::FiltersScratch::default()),
             svg_raster_cache: RefCell::new(Vec::new()),
+            warp_cache: RefCell::new(Vec::new()),
         }
     }
 }

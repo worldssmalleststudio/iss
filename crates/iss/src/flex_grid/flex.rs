@@ -1740,6 +1740,9 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event)) {
+            shell.request_redraw();
+        }
         let n = self.children.len();
         let direct_ops = take_pending_direct_ops();
         let peer_snaps = collect_preceding_peers_flat(&tree.children);

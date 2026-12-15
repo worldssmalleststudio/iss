@@ -890,12 +890,17 @@ where
             | iss_core::WillChange::Contents
             | iss_core::WillChange::Scroll
             | iss_core::WillChange::Custom => {
+                // Key `will-change` GPU texture pins by stable widget node identity + 64px-bucketed
+                // size instead of screen `(x, y)` so scrolling/translating elements reuse their
+                // pinned pool slot without thrashing the 64 MiB VRAM cap.
+                let node_id = tree.state.downcast_ref::<super::IssBoxTreeState>().node_id;
+                let bw_bucket = (bounds.width.round().max(1.0) as u32).div_ceil(64) * 64;
+                let bh_bucket = (bounds.height.round().max(1.0) as u32).div_ceil(64) * 64;
                 let mut h: u64 = 0xcbf2_9ce4_8422_2325;
                 crate::effects::fnv1a_u64(&mut h, &[wc as u8]);
-                crate::effects::fnv1a_u64(&mut h, &bounds.x.round().to_bits().to_le_bytes());
-                crate::effects::fnv1a_u64(&mut h, &bounds.y.round().to_bits().to_le_bytes());
-                crate::effects::fnv1a_u64(&mut h, &bounds.width.round().to_bits().to_le_bytes());
-                crate::effects::fnv1a_u64(&mut h, &bounds.height.round().to_bits().to_le_bytes());
+                crate::effects::fnv1a_u64(&mut h, &node_id.to_le_bytes());
+                crate::effects::fnv1a_u64(&mut h, &bw_bucket.to_le_bytes());
+                crate::effects::fnv1a_u64(&mut h, &bh_bucket.to_le_bytes());
                 Some(crate::interactivity::WillChangePinGuard::enter(Some(h)))
             }
         });

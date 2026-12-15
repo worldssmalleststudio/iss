@@ -966,7 +966,11 @@ where
             viewport.width,
             viewport.height,
         );
-        crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
+        let scale_changed =
+            crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
+        if scale_changed {
+            shell.request_redraw();
+        }
         let mut l_children = layout.children();
         let Some(surface_layout) = l_children.next() else {
             return;

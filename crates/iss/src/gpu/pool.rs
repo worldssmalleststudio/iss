@@ -4,7 +4,17 @@
 //! render targets, bind groups, and samplers are allocated once and reused across frames with
 //! zero per-frame pipeline recompiles and bounded laptop GPU memory.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use iced_wgpu::wgpu;
+
+static NEXT_GPU_VIEW_ID: AtomicU64 = AtomicU64::new(16);
+
+/// Allocates a globally unique, monotonic ABA-free ID for a GPU `wgpu::TextureView`.
+#[inline]
+pub(crate) fn next_view_id() -> u64 {
+    NEXT_GPU_VIEW_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Default hard VRAM cap for pooled offscreen GPU textures (64 MiB).
 pub const DEFAULT_MAX_VRAM_BYTES: usize = 64 * 1024 * 1024;
@@ -299,6 +309,7 @@ impl Default for PoolAccounting {
 pub struct PooledGpuTexture {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    pub view_id: u64,
     pub bind_group: wgpu::BindGroup,
     pub bucket_w: u32,
     pub bucket_h: u32,
@@ -392,6 +403,7 @@ impl GpuTexturePool {
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let view_id = next_view_id();
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("iss::gpu pooled texture bind group"),
                 layout: texture_layout,
@@ -404,6 +416,7 @@ impl GpuTexturePool {
             self.resources.push(PooledGpuTexture {
                 texture,
                 view,
+                view_id,
                 bind_group,
                 bucket_w,
                 bucket_h,
