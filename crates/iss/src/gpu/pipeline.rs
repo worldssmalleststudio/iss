@@ -1763,6 +1763,9 @@ impl primitive::Pipeline for IssGpuPipeline {
         self.gradient_uniform_cursor = 0;
         self.gradient_stop_textures.clear();
         self.pool.end_frame();
+        crate::frame_context::FrameContext::with(
+            crate::frame_context::FrameContext::end_gpu_text_frame,
+        );
     }
 }
 

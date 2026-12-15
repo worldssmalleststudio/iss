@@ -731,6 +731,8 @@ where
                 child.as_widget_mut().operate(child_tree, child_layout, renderer, operation);
             }
         });
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state.downcast_mut::<StackState>().subtree_flags = flags;
     }
 
     fn update(
@@ -777,6 +779,8 @@ where
                     viewport,
                 );
             }
+            let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+            tree.state.downcast_mut::<StackState>().subtree_flags = flags;
             return;
         }
         let order = self.z_sorted_indices(tree);
@@ -797,6 +801,8 @@ where
                 viewport,
             );
         }
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state.downcast_mut::<StackState>().subtree_flags = flags;
     }
 
     fn draw(

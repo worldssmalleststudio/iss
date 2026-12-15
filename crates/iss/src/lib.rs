@@ -127,8 +127,8 @@ pub use crate::theme_scope::{
     IssThemeProvider, IssThemeScope, ThemeTokensInput,
 };
 pub use crate::typography::{
-    resolve_iced_font, resolve_iced_font_with_default, to_iced_family, to_iced_font_style,
-    to_iced_stretch, to_iced_weight, IssList, IssText,
+    end_text_frame, resolve_iced_font, resolve_iced_font_with_default, to_iced_family,
+    to_iced_font_style, to_iced_stretch, to_iced_weight, IssList, IssText,
 };
 #[doc(hidden)]
 pub use iss_core as __private_core;

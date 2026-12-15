@@ -270,53 +270,85 @@ where
 
     fn diff(&self, tree: &mut Tree) {
         let st = tree.state.downcast_mut::<IssBoxTreeState>();
-        st.diff_epoch = st.diff_epoch.wrapping_add(1);
         match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
                 let rtl = crate::selector_ctx::is_current_direction_rtl();
                 let cfg = self.mode.static_cfg().expect("static cfg");
-                st.meta = cfg.meta;
-                st.cond_flags = 0;
-                st.visual_hash = cfg.visual_hash(true, true, true);
-                st.last_rtl = rtl;
-                st.selector = None;
-                st.transition = None;
-                st.animation = None;
-                *st.resolve_cache.borrow_mut() = None;
+                let opts_hash =
+                    super::compute_static_diff_opts_hash(cfg, self.has_wrapped_scrollable);
+                let unchanged = st.selector.is_none()
+                    && st.last_rtl == rtl
+                    && st.last_diff_opts_hash == opts_hash
+                    && st.last_diff_style.as_ref() == Some(&cfg.source_spec);
+                if !unchanged {
+                    st.diff_epoch = st.diff_epoch.wrapping_add(1);
+                    st.meta = cfg.meta;
+                    st.cond_flags = 0;
+                    st.visual_hash = cfg.visual_hash(true, true, true);
+                    st.last_rtl = rtl;
+                    st.last_diff_style = Some(cfg.source_spec.clone());
+                    st.last_diff_opts_hash = opts_hash;
+                    st.selector = None;
+                    st.transition = None;
+                    st.animation = None;
+                    *st.resolve_cache.borrow_mut() = None;
+                }
             }
             IssBoxMode::Dynamic(dyn_state) => {
-                st.meta = dyn_state.initial_meta();
-                st.cond_flags = dyn_state.cond_flags;
-                if !dyn_state.has_transition {
-                    st.transition = None;
-                }
-                if !dyn_state.has_animation {
-                    st.animation = None;
-                }
-                let attrs = if dyn_state.forced_state.attrs().is_empty() {
-                    None
-                } else {
-                    Some(dyn_state.forced_state.attrs().into())
-                };
-                if let Some(sel) = st.selector.as_deref_mut() {
-                    sel.markers = dyn_state.base_style.selector_markers();
-                    sel.forced_states = dyn_state.forced_state.flags();
-                    sel.forced_attrs = attrs;
-                    sel.is_empty = dyn_state.is_empty;
-                    sel.may_be_hidden = style_may_be_hidden(&dyn_state.base_style);
-                    sel.hover_sensitive = dyn_state.has_hover_effect;
-                    sel.has_single_pass_hazard = dyn_state.has_single_pass_hazard;
-                } else {
-                    st.selector = Some(Box::new(
-                        crate::selector_ctx::IssSelectorTreeState::new(
-                            dyn_state.base_style.selector_markers(),
-                            dyn_state.forced_state.flags(),
-                            attrs,
-                            dyn_state.is_empty,
-                            style_may_be_hidden(&dyn_state.base_style),
-                        )
-                        .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard),
-                    ));
+                let opts_hash = super::compute_dynamic_diff_opts_hash(
+                    &dyn_state.forced_state,
+                    dyn_state.align_x_override,
+                    dyn_state.align_y_override,
+                    dyn_state.skip_user_padding,
+                    dyn_state.is_empty,
+                    dyn_state.has_pseudo,
+                    dyn_state.content_is_layout_delegate,
+                    dyn_state.is_direct_child_host,
+                    self.has_wrapped_scrollable,
+                );
+                let unchanged = st.selector.is_some()
+                    && st.last_diff_opts_hash == opts_hash
+                    && st.last_diff_style.as_ref() == Some(dyn_state.base_style.as_ref());
+                if !unchanged {
+                    st.diff_epoch = st.diff_epoch.wrapping_add(1);
+                    st.meta = dyn_state.initial_meta();
+                    st.cond_flags = dyn_state.cond_flags;
+                    st.last_diff_style = Some((*dyn_state.base_style).clone());
+                    st.last_diff_opts_hash = opts_hash;
+                    if !dyn_state.has_transition {
+                        st.transition = None;
+                    }
+                    if !dyn_state.has_animation {
+                        st.animation = None;
+                    }
+                    let attrs = if dyn_state.forced_state.attrs().is_empty() {
+                        None
+                    } else {
+                        Some(dyn_state.forced_state.attrs().into())
+                    };
+                    if let Some(sel) = st.selector.as_deref_mut() {
+                        sel.markers = dyn_state.base_style.selector_markers();
+                        sel.forced_states = dyn_state.forced_state.flags();
+                        sel.forced_attrs = attrs;
+                        sel.is_empty = dyn_state.is_empty;
+                        sel.may_be_hidden = style_may_be_hidden(&dyn_state.base_style);
+                        sel.hover_sensitive = dyn_state.has_hover_effect;
+                        sel.has_single_pass_hazard = dyn_state.has_single_pass_hazard;
+                    } else {
+                        st.selector = Some(Box::new(
+                            crate::selector_ctx::IssSelectorTreeState::new(
+                                dyn_state.base_style.selector_markers(),
+                                dyn_state.forced_state.flags(),
+                                attrs,
+                                dyn_state.is_empty,
+                                style_may_be_hidden(&dyn_state.base_style),
+                            )
+                            .with_hints(
+                                dyn_state.has_hover_effect,
+                                dyn_state.has_single_pass_hazard,
+                            ),
+                        ));
+                    }
                 }
             }
         }
@@ -415,7 +447,8 @@ where
                 st.reconcile_animation(active_anim_opt, None);
             }
             if is_hidden || is_collapse {
-                st.subtree_flags = super::SubtreeFlags(super::SubtreeFlags::POPULATED);
+                let desc = st.subtree_desc_states(&tree.children);
+                st.subtree_flags = super::SubtreeFlags::populated_with_desc(desc);
                 return layout::Node::new(Size::ZERO);
             }
             cached
@@ -481,8 +514,8 @@ where
                             iss_core::NodeStateFlags::NONE,
                             Vec::new(),
                             Vec::new(),
-                            Vec::new(),
-                            Vec::new(),
+                            crate::selector_ctx::SharedRules::empty(),
+                            crate::selector_ctx::SharedRules::empty(),
                             false,
                             0,
                         )
@@ -839,8 +872,8 @@ where
                             resolved.desc_states(),
                             Vec::new(),
                             resolved.desc_attrs().to_vec(),
-                            resolved.desc_entries().to_vec(),
-                            resolved.direct_entries().to_vec(),
+                            resolved.desc_entries(),
+                            resolved.direct_entries(),
                             cfg.content_is_layout_delegate,
                             0,
                         )
@@ -873,8 +906,8 @@ where
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
                     resolved.desc_attrs().to_vec(),
-                    resolved.desc_entries().to_vec(),
-                    resolved.direct_entries().to_vec(),
+                    resolved.desc_entries(),
+                    resolved.direct_entries(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
@@ -911,6 +944,11 @@ where
             is_dynamic,
             is_layout_delegate,
         );
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
     }
 
     fn update(
@@ -940,7 +978,12 @@ where
         let surface_bounds = surface_layout.bounds();
         let is_cursor_left = matches!(event, Event::Mouse(mouse::Event::CursorLeft));
         let redraw_now = match event {
-            Event::Window(iced::window::Event::RedrawRequested(now)) => Some(*now),
+            Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                crate::frame_context::FrameContext::with(|fc| {
+                    fc.maybe_rotate_text_frame_on_redraw(*now);
+                });
+                Some(*now)
+            }
             _ => None,
         };
 
@@ -1290,6 +1333,11 @@ where
             if self.has_animation() {
                 tree.state.downcast_mut::<IssBoxTreeState>().animation = None;
             }
+            let flags = tree
+                .state
+                .downcast_ref::<IssBoxTreeState>()
+                .compute_subtree_flags(&tree.children);
+            tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
             return;
         }
         if suppressed
@@ -1329,6 +1377,11 @@ where
                     shell.request_redraw();
                 }
             }
+            let flags = tree
+                .state
+                .downcast_ref::<IssBoxTreeState>()
+                .compute_subtree_flags(&tree.children);
+            tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
             return;
         }
 
@@ -1386,8 +1439,8 @@ where
                             iss_core::NodeStateFlags::NONE,
                             Vec::new(),
                             Vec::new(),
-                            Vec::new(),
-                            Vec::new(),
+                            crate::selector_ctx::SharedRules::empty(),
+                            crate::selector_ctx::SharedRules::empty(),
                             false,
                             0,
                         )
@@ -1616,6 +1669,12 @@ where
             }
         }
 
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
+
         if shell.is_event_captured() {
             return;
         }
@@ -1791,8 +1850,8 @@ where
                         resolved.desc_states(),
                         Vec::new(),
                         resolved.desc_attrs().to_vec(),
-                        resolved.desc_entries().to_vec(),
-                        resolved.direct_entries().to_vec(),
+                        resolved.desc_entries(),
+                        resolved.direct_entries(),
                         cfg.content_is_layout_delegate,
                         0,
                     )
@@ -1812,8 +1871,8 @@ where
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
                     resolved.desc_attrs().to_vec(),
-                    resolved.desc_entries().to_vec(),
-                    resolved.direct_entries().to_vec(),
+                    resolved.desc_entries(),
+                    resolved.direct_entries(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
@@ -2359,8 +2418,8 @@ where
                         resolved.desc_states(),
                         Vec::new(),
                         resolved.desc_attrs().to_vec(),
-                        resolved.desc_entries().to_vec(),
-                        resolved.direct_entries().to_vec(),
+                        resolved.desc_entries(),
+                        resolved.direct_entries(),
                         cfg.content_is_layout_delegate,
                         0,
                     )
@@ -2380,8 +2439,8 @@ where
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
                     resolved.desc_attrs().to_vec(),
-                    resolved.desc_entries().to_vec(),
-                    resolved.direct_entries().to_vec(),
+                    resolved.desc_entries(),
+                    resolved.direct_entries(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
@@ -2520,8 +2579,8 @@ where
                 let self_states = resolved.self_states();
                 let desc_states = resolved.desc_states();
                 let desc_attrs = resolved.desc_attrs().to_vec();
-                let desc_ops = resolved.desc_entries().to_vec();
-                let direct_ops = resolved.direct_entries().to_vec();
+                let desc_ops = resolved.desc_entries();
+                let direct_ops = resolved.direct_entries();
                 let self_attrs = dyn_state.forced_state.attrs().to_vec();
                 let theme_scope_raw = dyn_state.forced_state.theme_scope_raw();
                 let cq = if resolved.is_query_container() {

@@ -714,6 +714,8 @@ where
             st.content_bounds = probe.content_bounds;
             st.last_offset = probe.translation;
         }
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state.downcast_mut::<SnapScrollState>().subtree_flags = flags;
     }
 
     fn update(
@@ -1070,6 +1072,8 @@ where
                 shell.request_redraw_at(wake_at);
             }
         }
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state.downcast_mut::<SnapScrollState>().subtree_flags = flags;
     }
 
     fn draw(

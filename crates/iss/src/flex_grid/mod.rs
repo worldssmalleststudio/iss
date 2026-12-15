@@ -8,6 +8,8 @@ pub(crate) use flex::{IssBlockFlexTag, IssFlexDivider};
 #[cfg(feature = "wgpu")]
 pub(crate) use flex::{flex_grid_divider_hash, flex_grid_surface_hash, is_flex_grid_tree};
 pub use grid::IssGrid;
+#[cfg(test)]
+pub(crate) use grid::OccupancyGrid;
 
 use iced::advanced::widget::tree::Tree;
 use iced::{Element, Length};

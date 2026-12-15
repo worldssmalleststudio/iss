@@ -17,7 +17,7 @@ use crate::style::spec::{
 };
 use crate::style::{
     AccentColor, AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, AuthoredCorners,
-    BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgOrigin, BgRepeat,
+    BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgRepeat,
     BgSize, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
     BreakEdge, BreakInside, CaptionSide, CaretColor, ColorScheme, Columns, ContainerType, Cursor,
     Display, FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,

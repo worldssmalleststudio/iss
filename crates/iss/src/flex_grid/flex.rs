@@ -388,8 +388,7 @@ where
             st.ordered_indices.clear();
             st.sr_only_indices.clear();
             st.is_identity_order = true;
-            st.subtree_flags =
-                crate::iss_box::SubtreeFlags(crate::iss_box::SubtreeFlags::POPULATED);
+            st.subtree_flags = crate::iss_box::SubtreeFlags::populated_empty();
             st.divider_rects.clear();
             let resolved = limits.resolve(eff_w_spec, eff_h_spec, Size::ZERO);
             return layout::Node::new(resolved);
@@ -432,9 +431,11 @@ where
             let probe_limits = layout::Limits::new(Size::ZERO, limits.max());
             for (i, slot) in hidden_mask.iter_mut().enumerate() {
                 if crate::selector_ctx::is_selector_tree_may_hide(&tree.children[i]) {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                    let _sel_guard =
-                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers);
+                    let _sel_guard = ChildSelectorGuard::enter(
+                        ChildPosition::new(i, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, i)),
+                    );
                     let _ = self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
                         renderer,
@@ -538,8 +539,11 @@ where
                     if abs_mask[i] {
                         let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(false);
                         let _sel_guard = need_sel.then(|| {
-                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                            ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                            ChildSelectorGuard::enter(
+                                ChildPosition::new(i, n),
+                                &direct_ops,
+                                peer_snaps.as_ref().map(|p| (p, i)),
+                            )
                         });
                         self.children[i]
                             .as_widget_mut()
@@ -565,14 +569,25 @@ where
 
         // Per-child main-axis margins (`space-x/y` + `space-*-reverse`) and divider thickness
         // (`divide-x/y` + `divide-*-reverse`) following Tailwind CSS v4 `& > :not(:last-child)`.
+        // Reuse pooled per-thread numeric/bool scratch Vecs to avoid per-layout heap allocations.
+        let mut scratch = crate::frame_context::FlexScratchGuard::acquire();
+        let scratch = &mut *scratch;
         let is_rtl_row = is_row && (tls_rtl || eff_rtl_flipped);
         let last_visible_dom_idx = (0..n)
             .rev()
             .find(|&i| !hidden_mask[i] && !sr_only_mask[i] && !abs_mask[i]);
-        let mut pre_extra = vec![0.0_f32; n];
-        let mut post_extra = vec![0.0_f32; n];
-        let mut pre_div = vec![0.0_f32; n];
-        let mut post_div = vec![0.0_f32; n];
+        let pre_extra = &mut scratch.pre_extra;
+        pre_extra.clear();
+        pre_extra.resize(n, 0.0);
+        let post_extra = &mut scratch.post_extra;
+        post_extra.clear();
+        post_extra.resize(n, 0.0);
+        let pre_div = &mut scratch.pre_div;
+        pre_div.clear();
+        pre_div.resize(n, 0.0);
+        let post_div = &mut scratch.post_div;
+        post_div.clear();
+        post_div.resize(n, 0.0);
         if ordered.len() >= 2 && (eff_space_main > 0.0 || self.divider.is_some()) {
             let space_on_phys_start = if is_row {
                 eff_space_reverse ^ is_rtl_row
@@ -618,10 +633,18 @@ where
 
         // 2. Compute each item's flex base size and hypothetical main size,
         // caching probe layout nodes so unshrunk/ungrown items skip redundant Pass 2 re-layout.
-        let mut base_main = vec![0.0_f32; n];
-        let mut hypo_main = vec![0.0_f32; n];
-        let mut item_min_main = vec![0.0_f32; n];
-        let mut item_max_main = vec![f32::INFINITY; n];
+        let base_main = &mut scratch.base_main;
+        base_main.clear();
+        base_main.resize(n, 0.0);
+        let hypo_main = &mut scratch.hypo_main;
+        hypo_main.clear();
+        hypo_main.resize(n, 0.0);
+        let item_min_main = &mut scratch.item_min_main;
+        item_min_main.clear();
+        item_min_main.resize(n, 0.0);
+        let item_max_main = &mut scratch.item_max_main;
+        item_max_main.clear();
+        item_max_main.resize(n, f32::INFINITY);
         let mut probe_nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
         let mut probe_stretched_to: Vec<Option<f32>> = vec![None; n];
         let single_line_definite_cross = eff_wrap == FlexWrap::Nowrap && definite_cross;
@@ -703,8 +726,11 @@ where
                     };
                     let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                     let _sel_guard = need_sel.then(|| {
-                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                        ChildSelectorGuard::enter(
+                            ChildPosition::new(i, n),
+                            &direct_ops,
+                            peer_snaps.as_ref().map(|p| (p, i)),
+                        )
                     });
                     let probe = self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
@@ -742,8 +768,11 @@ where
                 };
                 let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                    ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(i, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, i)),
+                    )
                 });
                 let probe = self.children[i].as_widget_mut().layout(
                     &mut tree.children[i],
@@ -826,8 +855,15 @@ where
         };
 
         // 4. Resolve flexible lengths per line (W3C CSS Flexbox Section 9.7).
-        let mut final_main = hypo_main.clone();
-        let mut shrunk_below_probe = vec![false; n];
+        let final_main = &mut scratch.final_main;
+        final_main.clear();
+        final_main.extend_from_slice(hypo_main);
+        let shrunk_below_probe = &mut scratch.shrunk_below_probe;
+        shrunk_below_probe.clear();
+        shrunk_below_probe.resize(n, false);
+        let frozen = &mut scratch.frozen;
+        let target = &mut scratch.target;
+        let clamped = &mut scratch.clamped;
         for line in &lines {
             let k = line.len();
             if k == 0 {
@@ -897,8 +933,12 @@ where
                 }
             }
 
-            let mut frozen = vec![false; k];
-            let mut target = vec![0.0_f32; k];
+            frozen.clear();
+            frozen.resize(k, false);
+            target.clear();
+            target.resize(k, 0.0);
+            clamped.clear();
+            clamped.resize(k, 0.0);
 
             for (pos, &i) in line.iter().enumerate() {
                 let g = metas[i].flex_grow.unwrap_or(0.0);
@@ -993,7 +1033,6 @@ where
 
                 // Clamp violations
                 let mut total_violation: f32 = 0.0;
-                let mut clamped = vec![0.0_f32; k];
                 for (pos, &i) in line.iter().enumerate() {
                     if !frozen[pos] {
                         let c = target[pos].clamp(item_min_main[i], item_max_main[i]);
@@ -1038,8 +1077,12 @@ where
         // reusing Pass 1 probe nodes whenever `final_main == base_main` (eliminates O(3^D) blowup).
         let mut nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
         let mut node_stretched_to: Vec<Option<f32>> = vec![None; n];
-        let mut item_cross = vec![0.0_f32; n];
-        let mut item_baseline = vec![0.0_f32; n];
+        let item_cross = &mut scratch.item_cross;
+        item_cross.clear();
+        item_cross.resize(n, 0.0);
+        let item_baseline = &mut scratch.item_baseline;
+        item_baseline.clear();
+        item_baseline.resize(n, 0.0);
 
         for line in &lines {
             for &i in line {
@@ -1088,8 +1131,11 @@ where
                     };
                     let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                     let _sel_guard = need_sel.then(|| {
-                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                        ChildSelectorGuard::enter(
+                            ChildPosition::new(i, n),
+                            &direct_ops,
+                            peer_snaps.as_ref().map(|p| (p, i)),
+                        )
                     });
                     if pre_stretch_cross {
                         node_stretched_to[i] = Some(avail_cross);
@@ -1380,8 +1426,11 @@ where
                     };
                     let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(true);
                     let _sel_guard = need_sel.then(|| {
-                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                        ChildSelectorGuard::enter(
+                            ChildPosition::new(i, n),
+                            &direct_ops,
+                            peer_snaps.as_ref().map(|p| (p, i)),
+                        )
                     });
                     self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
@@ -1612,8 +1661,11 @@ where
                     if abs_mask[i] {
                         let _flex_guard = crate::frame_context::FlexItemLayoutGuard::enter(false);
                         let _sel_guard = need_sel.then(|| {
-                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
-                            ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                            ChildSelectorGuard::enter(
+                                ChildPosition::new(i, n),
+                                &direct_ops,
+                                peer_snaps.as_ref().map(|p| (p, i)),
+                            )
                         });
                         self.children[i]
                             .as_widget_mut()
@@ -1660,14 +1712,21 @@ where
                 .enumerate()
             {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
+                    )
                 });
                 child
                     .as_widget_mut()
                     .operate(child_tree, child_layout, renderer, operation);
             }
         });
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state
+            .downcast_mut::<FlexPaintOrderState>()
+            .subtree_flags = flags;
     }
 
     fn update(
@@ -1696,8 +1755,11 @@ where
             let count = n.min(tree.children.len()).min(layout_len);
             for idx in (0..count).rev() {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
+                    )
                 });
                 self.children[idx].as_widget_mut().update(
                     &mut tree.children[idx],
@@ -1710,6 +1772,10 @@ where
                     viewport,
                 );
             }
+            let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+            tree.state
+                .downcast_mut::<FlexPaintOrderState>()
+                .subtree_flags = flags;
             return;
         }
         let (order, sr_only) = {
@@ -1719,8 +1785,11 @@ where
         for &idx in order.iter().rev() {
             if idx < n && idx < tree.children.len() && idx < layout_len {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
+                    )
                 });
                 self.children[idx].as_widget_mut().update(
                     &mut tree.children[idx],
@@ -1738,8 +1807,11 @@ where
         for &idx in sr_only.iter().rev() {
             if idx < n && idx < tree.children.len() && idx < layout_len {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
+                    )
                 });
                 self.children[idx].as_widget_mut().update(
                     &mut tree.children[idx],
@@ -1753,6 +1825,10 @@ where
                 );
             }
         }
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state
+            .downcast_mut::<FlexPaintOrderState>()
+            .subtree_flags = flags;
     }
 
     fn draw(
@@ -1775,8 +1851,11 @@ where
             || tree.children.iter().any(is_selector_tree);
         let draw_one = |idx: usize, child_layout: Layout<'_>, renderer: &mut Renderer| {
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                ChildSelectorGuard::enter(
+                    ChildPosition::new(idx, n),
+                    &direct_ops,
+                    peer_snaps.as_ref().map(|p| (p, idx)),
+                )
             });
             let _r = if clip_active {
                 Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
@@ -1875,8 +1954,11 @@ where
             let count = n.min(tree.children.len()).min(layout_len);
             for idx in (0..count).rev() {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
+                    )
                 });
                 let inter = self.children[idx].as_widget().mouse_interaction(
                     &tree.children[idx],
@@ -1894,8 +1976,11 @@ where
         for &idx in st.ordered_indices.iter().rev() {
             if idx < n && idx < tree.children.len() && idx < layout_len {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
-                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                    ChildSelectorGuard::enter(
+                        ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
+                    )
                 });
                 let inter = self.children[idx].as_widget().mouse_interaction(
                     &tree.children[idx],
@@ -1946,7 +2031,7 @@ where
                 let _sel_guard = ChildSelectorGuard::enter(
                     ChildPosition::new(idx, n),
                     &direct_ops,
-                    peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx)),
+                    peer_snaps.as_ref().map(|p| (p, idx)),
                 );
                 child.as_widget_mut().overlay(
                     child_tree,

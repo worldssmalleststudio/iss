@@ -187,43 +187,90 @@ fn parse_axis_placement(
     }
 }
 
-struct OccupancyGrid {
-    cells: Vec<Vec<bool>>,
+pub(crate) struct OccupancyGrid {
+    words: Vec<u64>,
+    stride_words: usize,
     rows: usize,
     cols: usize,
 }
 
 impl OccupancyGrid {
-    fn new(rows: usize, cols: usize) -> Self {
+    pub(crate) fn new(rows: usize, cols: usize) -> Self {
         let r = rows.max(1);
         let c = cols.max(1);
+        let stride_words = c.div_ceil(64);
         Self {
-            cells: vec![vec![false; c]; r],
+            words: vec![0u64; r * stride_words],
+            stride_words,
             rows: r,
             cols: c,
         }
     }
 
     fn ensure_size(&mut self, rows: usize, cols: usize) {
-        if cols > self.cols {
-            for row in &mut self.cells {
-                row.resize(cols, false);
+        let target_cols = self.cols.max(cols);
+        let target_rows = self.rows.max(rows);
+        let new_stride = target_cols.div_ceil(64);
+        if new_stride != self.stride_words {
+            let mut next = vec![0u64; target_rows * new_stride];
+            for r in 0..self.rows {
+                let src_off = r * self.stride_words;
+                let dst_off = r * new_stride;
+                next[dst_off..dst_off + self.stride_words]
+                    .copy_from_slice(&self.words[src_off..src_off + self.stride_words]);
             }
-            self.cols = cols;
-        }
-        if rows > self.rows {
-            self.cells.resize_with(rows, || vec![false; self.cols]);
-            self.rows = rows;
+            self.words = next;
+            self.stride_words = new_stride;
+            self.rows = target_rows;
+            self.cols = target_cols;
+        } else {
+            if target_rows > self.rows {
+                self.words.resize(target_rows * self.stride_words, 0);
+                self.rows = target_rows;
+            }
+            self.cols = target_cols;
         }
     }
 
-    fn is_free(&self, r0: usize, c0: usize, rspan: usize, cspan: usize) -> bool {
-        for r in r0..(r0 + rspan) {
-            if r >= self.rows {
-                continue;
-            }
-            for c in c0..(c0 + cspan) {
-                if c < self.cols && self.cells[r][c] {
+    #[inline]
+    pub(crate) fn is_free(&self, r0: usize, c0: usize, rspan: usize, cspan: usize) -> bool {
+        let r_end = (r0 + rspan).min(self.rows);
+        let c_end = (c0 + cspan).min(self.cols);
+        if r0 >= r_end || c0 >= c_end {
+            return true;
+        }
+        let first_word = c0 >> 6;
+        let last_word = (c_end - 1) >> 6;
+        let first_bit = c0 & 63;
+        let last_bit = (c_end - 1) & 63;
+        for r in r0..r_end {
+            let row_off = r * self.stride_words;
+            if first_word == last_word {
+                let width = last_bit - first_bit + 1;
+                let mask = if width == 64 {
+                    u64::MAX
+                } else {
+                    ((1u64 << width) - 1) << first_bit
+                };
+                if (self.words[row_off + first_word] & mask) != 0 {
+                    return false;
+                }
+            } else {
+                let head_mask = u64::MAX << first_bit;
+                if (self.words[row_off + first_word] & head_mask) != 0 {
+                    return false;
+                }
+                for w in (first_word + 1)..last_word {
+                    if self.words[row_off + w] != 0 {
+                        return false;
+                    }
+                }
+                let tail_mask = if last_bit == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (last_bit + 1)) - 1
+                };
+                if (self.words[row_off + last_word] & tail_mask) != 0 {
                     return false;
                 }
             }
@@ -231,11 +278,38 @@ impl OccupancyGrid {
         true
     }
 
-    fn occupy(&mut self, r0: usize, c0: usize, rspan: usize, cspan: usize) {
+    pub(crate) fn occupy(&mut self, r0: usize, c0: usize, rspan: usize, cspan: usize) {
+        if rspan == 0 || cspan == 0 {
+            return;
+        }
         self.ensure_size(r0 + rspan, c0 + cspan);
-        for r in r0..(r0 + rspan) {
-            for c in c0..(c0 + cspan) {
-                self.cells[r][c] = true;
+        let r_end = r0 + rspan;
+        let c_end = c0 + cspan;
+        let first_word = c0 >> 6;
+        let last_word = (c_end - 1) >> 6;
+        let first_bit = c0 & 63;
+        let last_bit = (c_end - 1) & 63;
+        for r in r0..r_end {
+            let row_off = r * self.stride_words;
+            if first_word == last_word {
+                let width = last_bit - first_bit + 1;
+                let mask = if width == 64 {
+                    u64::MAX
+                } else {
+                    ((1u64 << width) - 1) << first_bit
+                };
+                self.words[row_off + first_word] |= mask;
+            } else {
+                self.words[row_off + first_word] |= u64::MAX << first_bit;
+                for w in (first_word + 1)..last_word {
+                    self.words[row_off + w] = u64::MAX;
+                }
+                let tail_mask = if last_bit == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (last_bit + 1)) - 1
+                };
+                self.words[row_off + last_word] |= tail_mask;
             }
         }
     }
@@ -759,8 +833,7 @@ where
             st.sr_only_indices.clear();
             st.is_identity_order = true;
             st.needs_layered_paint = false;
-            st.subtree_flags =
-                crate::iss_box::SubtreeFlags(crate::iss_box::SubtreeFlags::POPULATED);
+            st.subtree_flags = crate::iss_box::SubtreeFlags::populated_empty();
             let resolved = limits.resolve(self.width, self.height, Size::ZERO);
             return layout::Node::new(resolved);
         }
@@ -773,11 +846,10 @@ where
             let probe_limits = layout::Limits::new(Size::ZERO, limits.max());
             for (i, slot) in hidden_mask.iter_mut().enumerate() {
                 if crate::selector_ctx::is_selector_tree_may_hide(&tree.children[i]) {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                     let _sel_guard = crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(i, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, i)),
                     );
                     let _ = self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
@@ -880,11 +952,10 @@ where
                 .map(|i| {
                     if abs_mask[i] {
                         let _sel_guard = need_sel.then(|| {
-                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                             crate::selector_ctx::ChildSelectorGuard::enter(
                                 iss_core::ChildPosition::new(i, n),
                                 &direct_ops,
-                                peers,
+                                peer_snaps.as_ref().map(|p| (p, i)),
                             )
                         });
                         self.children[i]
@@ -1358,11 +1429,10 @@ where
                 for &i in &ordered {
                     let cell = cells[i];
                     let _sel_guard = need_sel.then(|| {
-                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                         crate::selector_ctx::ChildSelectorGuard::enter(
                             iss_core::ChildPosition::new(i, n),
                             &direct_ops,
-                            peers,
+                            peer_snaps.as_ref().map(|p| (p, i)),
                         )
                     });
                     if needs_col_max {
@@ -1509,11 +1579,10 @@ where
                 },
             );
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                 crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(i, n),
                     &direct_ops,
-                    peers,
+                    peer_snaps.as_ref().map(|p| (p, i)),
                 )
             });
             let node = self.children[i].as_widget_mut().layout(
@@ -1694,11 +1763,10 @@ where
                     },
                 );
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(i, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, i)),
                     )
                 });
                 self.children[i].as_widget_mut().layout(
@@ -1759,11 +1827,10 @@ where
                 opt.unwrap_or_else(|| {
                     if abs_mask[i] {
                         let _sel_guard = need_sel.then(|| {
-                            let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(i));
                             crate::selector_ctx::ChildSelectorGuard::enter(
                                 iss_core::ChildPosition::new(i, n),
                                 &direct_ops,
-                                peers,
+                                peer_snaps.as_ref().map(|p| (p, i)),
                             )
                         });
                         self.children[i]
@@ -1811,11 +1878,10 @@ where
                 .enumerate()
             {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(idx, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
                     )
                 });
                 child
@@ -1823,6 +1889,10 @@ where
                     .operate(child_tree, child_layout, renderer, operation);
             }
         });
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state
+            .downcast_mut::<FlexPaintOrderState>()
+            .subtree_flags = flags;
     }
 
     fn update(
@@ -1851,11 +1921,10 @@ where
             let count = n.min(tree.children.len()).min(layout_len);
             for idx in (0..count).rev() {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(idx, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
                     )
                 });
                 self.children[idx].as_widget_mut().update(
@@ -1869,6 +1938,10 @@ where
                     viewport,
                 );
             }
+            let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+            tree.state
+                .downcast_mut::<FlexPaintOrderState>()
+                .subtree_flags = flags;
             return;
         }
         let (order, sr_only) = {
@@ -1878,11 +1951,10 @@ where
         for &idx in order.iter().rev() {
             if idx < n && idx < tree.children.len() && idx < layout_len {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(idx, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
                     )
                 });
                 self.children[idx].as_widget_mut().update(
@@ -1901,11 +1973,10 @@ where
         for &idx in sr_only.iter().rev() {
             if idx < n && idx < tree.children.len() && idx < layout_len {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(idx, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
                     )
                 });
                 self.children[idx].as_widget_mut().update(
@@ -1920,6 +1991,10 @@ where
                 );
             }
         }
+        let flags = crate::iss_box::SubtreeFlags::aggregate_children(&tree.children);
+        tree.state
+            .downcast_mut::<FlexPaintOrderState>()
+            .subtree_flags = flags;
     }
 
     fn draw(
@@ -1942,11 +2017,10 @@ where
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         let draw_one = |idx: usize, child_layout: Layout<'_>, renderer: &mut Renderer| {
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                 crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(idx, n),
                     &direct_ops,
-                    peers,
+                    peer_snaps.as_ref().map(|p| (p, idx)),
                 )
             });
             let _r = if clip_active {
@@ -2022,11 +2096,10 @@ where
             let count = n.min(tree.children.len()).min(layout_len);
             for idx in (0..count).rev() {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(idx, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
                     )
                 });
                 let inter = self.children[idx].as_widget().mouse_interaction(
@@ -2045,11 +2118,10 @@ where
         for &idx in st.ordered_indices.iter().rev() {
             if idx < n && idx < tree.children.len() && idx < layout_len {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx));
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(idx, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, idx)),
                     )
                 });
                 let inter = self.children[idx].as_widget().mouse_interaction(
@@ -2101,7 +2173,7 @@ where
                 let _sel_guard = crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(idx, n),
                     &direct_ops,
-                    peer_snaps.as_ref().map_or(&[][..], |v| v.for_child(idx)),
+                    peer_snaps.as_ref().map(|p| (p, idx)),
                 );
                 child.as_widget_mut().overlay(
                     child_tree,

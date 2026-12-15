@@ -147,6 +147,40 @@ pub(crate) struct RawTextCacheKey {
 }
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+impl RawTextCacheKey {
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn matches(
+        &self,
+        content: &str,
+        font: Font,
+        font_size_bits: u32,
+        abs_lh_bits: u32,
+        letter_spacing_bits: u32,
+        bounds_w_bits: u32,
+        bounds_h_bits: u32,
+        wrapping: u8,
+        align_x: u8,
+        align_y: u8,
+        smoothing: u8,
+        features_sig: u64,
+    ) -> bool {
+        self.features_sig == features_sig
+            && self.font_size_bits == font_size_bits
+            && self.abs_lh_bits == abs_lh_bits
+            && self.bounds_w_bits == bounds_w_bits
+            && self.bounds_h_bits == bounds_h_bits
+            && self.letter_spacing_bits == letter_spacing_bits
+            && self.wrapping == wrapping
+            && self.align_x == align_x
+            && self.align_y == align_y
+            && self.smoothing == smoothing
+            && self.font == font
+            && self.content == content
+    }
+}
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 const MAX_RAW_TEXT_CACHE: usize = 256;
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -246,23 +280,29 @@ pub(super) fn shape_raw_text_buffer(
         features_sig ^= u64::from(feat.value);
         features_sig = features_sig.wrapping_mul(0x0100_0000_01b3);
     }
-    let key = RawTextCacheKey {
-        content: content.to_owned(),
-        font,
-        font_size_bits: f32_norm_bits(font_size),
-        abs_lh_bits: f32_norm_bits(abs_lh),
-        letter_spacing_bits: f32_norm_bits(eff_tracking),
-        bounds_w_bits: f32_norm_bits(bounds.width),
-        bounds_h_bits: f32_norm_bits(bounds.height),
-        wrapping: wrap_tag,
-        align_x: ax_tag,
-        align_y: ay_tag,
-        smoothing: sm_tag,
-        features_sig,
-    };
+    let font_size_bits = f32_norm_bits(font_size);
+    let abs_lh_bits = f32_norm_bits(abs_lh);
+    let letter_spacing_bits = f32_norm_bits(eff_tracking);
+    let bounds_w_bits = f32_norm_bits(bounds.width);
+    let bounds_h_bits = f32_norm_bits(bounds.height);
     if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
         let mut cache = ctx.raw_text_cache.borrow_mut();
-        let pos = cache.iter().position(|(k, _)| *k == key)?;
+        let pos = cache.iter().position(|(k, _)| {
+            k.matches(
+                content,
+                font,
+                font_size_bits,
+                abs_lh_bits,
+                letter_spacing_bits,
+                bounds_w_bits,
+                bounds_h_bits,
+                wrap_tag,
+                ax_tag,
+                ay_tag,
+                sm_tag,
+                features_sig,
+            )
+        })?;
         let entry = cache.remove(pos);
         let out = entry.1.clone();
         cache.push(entry);
@@ -326,6 +366,20 @@ pub(super) fn shape_raw_text_buffer(
         align_x,
         align_y,
         blink_y_offset,
+    };
+    let key = RawTextCacheKey {
+        content: content.to_owned(),
+        font,
+        font_size_bits,
+        abs_lh_bits,
+        letter_spacing_bits,
+        bounds_w_bits,
+        bounds_h_bits,
+        wrapping: wrap_tag,
+        align_x: ax_tag,
+        align_y: ay_tag,
+        smoothing: sm_tag,
+        features_sig,
     };
     crate::frame_context::FrameContext::with(|ctx| {
         let mut cache = ctx.raw_text_cache.borrow_mut();

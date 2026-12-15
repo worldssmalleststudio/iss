@@ -53,7 +53,7 @@ use crate::selector_ctx::{
     compute_resolve_env_key, resolve_cascaded_style, snapshot_current_selector_env_with_theme,
     style_has_focus_within, style_has_hover_or_active_dependency, subtree_node_attrs,
     subtree_node_states, IssNativeStyleHint, IssNodeState, IssSelectorTreeState, OwnedMarkers,
-    OwnedRule,
+    SharedRules,
 };
 
 /// Unified layout & paint metadata exposed to parent containers (`IssStack`, `IssFlex`, `IssGrid`,
@@ -301,14 +301,23 @@ impl IssItemMeta {
     }
 }
 
-/// Compact bottom-up subtree summary bitmask propagated in `diff()` and `layout()` so
-/// backdrop, mix-blend, and z-index checks run in O(1) instead of O(N * depth) per frame.
+/// Compact bottom-up subtree summary bitmask propagated in `diff()`, `layout()`, and `update()`
+/// so backdrop, mix-blend, z-index, and `has-*` descendant state/attr checks run in O(1)
+/// instead of O(N * depth) per frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[repr(transparent)]
-pub(crate) struct SubtreeFlags(pub(crate) u8);
+pub(crate) struct SubtreeFlags {
+    pub(crate) bits: u8,
+    /// Low 32 bits hold the union of `NodeStateFlags::0` across all `IssBox`/`IssSurface` nodes
+    /// in this subtree. Bit 63 (`DESC_HAS_ATTRS`) indicates at least one node in this subtree
+    /// carries non-empty ARIA/data attributes.
+    pub(crate) desc_states: u64,
+}
 
 impl SubtreeFlags {
-    pub(crate) const NONE: Self = Self(0);
+    pub(crate) const NONE: Self = Self {
+        bits: 0,
+        desc_states: 0,
+    };
     pub(crate) const HAS_BACKDROP_FILTER: u8 = 1 << 0;
     pub(crate) const HAS_MIX_BLEND: u8 = 1 << 1;
     pub(crate) const HAS_EXPLICIT_Z: u8 = 1 << 2;
@@ -317,60 +326,90 @@ impl SubtreeFlags {
     pub(crate) const HAS_CONDITIONAL_LAYOUT: u8 = 1 << 5;
     pub(crate) const HAS_IN_HOVER_DESC: u8 = 1 << 6;
     pub(crate) const HAS_ESCAPING_ABS: u8 = 1 << 7;
+    pub(crate) const DESC_HAS_ATTRS: u64 = 1u64 << 63;
+
+    #[inline]
+    pub(crate) const fn populated_empty() -> Self {
+        Self {
+            bits: Self::POPULATED,
+            desc_states: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn populated_with_desc(desc_states: u64) -> Self {
+        Self {
+            bits: Self::POPULATED,
+            desc_states,
+        }
+    }
 
     #[inline]
     pub(crate) const fn is_populated(self) -> bool {
-        (self.0 & Self::POPULATED) != 0
+        (self.bits & Self::POPULATED) != 0
     }
 
     #[inline]
     pub(crate) const fn has_backdrop_filter(self) -> bool {
-        (self.0 & Self::HAS_BACKDROP_FILTER) != 0
+        (self.bits & Self::HAS_BACKDROP_FILTER) != 0
     }
 
     #[inline]
     pub(crate) const fn has_mix_blend(self) -> bool {
-        (self.0 & Self::HAS_MIX_BLEND) != 0
+        (self.bits & Self::HAS_MIX_BLEND) != 0
     }
 
     #[inline]
     pub(crate) const fn has_backdrop_or_blend(self) -> bool {
-        (self.0 & (Self::HAS_BACKDROP_FILTER | Self::HAS_MIX_BLEND)) != 0
+        (self.bits & (Self::HAS_BACKDROP_FILTER | Self::HAS_MIX_BLEND)) != 0
     }
 
     #[inline]
     pub(crate) const fn has_explicit_z(self) -> bool {
-        (self.0 & Self::HAS_EXPLICIT_Z) != 0
+        (self.bits & Self::HAS_EXPLICIT_Z) != 0
     }
 
     #[cfg(feature = "wgpu")]
     #[inline]
     pub(crate) const fn has_single_pass_hazard(self) -> bool {
-        (self.0 & Self::HAS_SINGLE_PASS_HAZARD) != 0
+        (self.bits & Self::HAS_SINGLE_PASS_HAZARD) != 0
     }
 
     #[inline]
     pub(crate) const fn has_conditional_layout(self) -> bool {
-        (self.0 & Self::HAS_CONDITIONAL_LAYOUT) != 0
+        (self.bits & Self::HAS_CONDITIONAL_LAYOUT) != 0
     }
 
     #[inline]
     pub(crate) const fn has_in_hover_desc(self) -> bool {
-        (self.0 & Self::HAS_IN_HOVER_DESC) != 0
+        (self.bits & Self::HAS_IN_HOVER_DESC) != 0
     }
 
     #[inline]
     pub(crate) const fn has_escaping_abs(self) -> bool {
-        (self.0 & Self::HAS_ESCAPING_ABS) != 0
+        (self.bits & Self::HAS_ESCAPING_ABS) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn desc_node_states(self) -> NodeStateFlags {
+        NodeStateFlags((self.desc_states & 0xFFFF_FFFF) as u32)
+    }
+
+    #[inline]
+    pub(crate) const fn has_desc_attrs(self) -> bool {
+        (self.desc_states & Self::DESC_HAS_ATTRS) != 0
     }
 
     #[inline]
     pub(crate) fn aggregate_children(children: &[Tree]) -> Self {
         let mut bits = Self::POPULATED;
+        let mut desc_states = 0u64;
         for c in children {
-            bits |= read_subtree_flags(c).0 & !Self::POPULATED;
+            let cf = read_subtree_flags(c);
+            bits |= cf.bits & !Self::POPULATED;
+            desc_states |= cf.desc_states;
         }
-        Self(bits)
+        Self { bits, desc_states }
     }
 }
 
@@ -442,10 +481,13 @@ pub(crate) fn read_subtree_flags(tree: &Tree) -> SubtreeFlags {
         {
             bits |= SubtreeFlags::HAS_SINGLE_PASS_HAZARD;
         }
+        let mut desc_states = st.self_desc_state_mask();
         if let Some(c) = inner.children.first() {
-            bits |= read_subtree_flags(c).0 & !SubtreeFlags::POPULATED;
+            let cf = read_subtree_flags(c);
+            bits |= cf.bits & !SubtreeFlags::POPULATED;
+            desc_states |= cf.desc_states;
         }
-        return SubtreeFlags(bits);
+        return SubtreeFlags { bits, desc_states };
     }
     if let Some(f) = crate::flex_grid::IssFlex::<'static, (), (), ()>::read_subtree_flags(inner) {
         if f.is_populated() {
@@ -466,10 +508,13 @@ pub(crate) fn read_subtree_flags(tree: &Tree) -> SubtreeFlags {
         return SubtreeFlags::NONE;
     }
     let mut bits = 0u8;
+    let mut desc_states = 0u64;
     for child in &inner.children {
-        bits |= read_subtree_flags(child).0 & !SubtreeFlags::POPULATED;
+        let cf = read_subtree_flags(child);
+        bits |= cf.bits & !SubtreeFlags::POPULATED;
+        desc_states |= cf.desc_states;
     }
-    SubtreeFlags(bits)
+    SubtreeFlags { bits, desc_states }
 }
 
 /// Returns `true` if any conditional declaration on `style` can set `mix-blend-*`, `isolate`,
@@ -560,8 +605,8 @@ pub(crate) struct CachedResolvedBox {
     pub(crate) self_states: NodeStateFlags,
     pub(crate) desc_states: NodeStateFlags,
     pub(crate) desc_attrs: Vec<NodeAttr>,
-    pub(crate) desc_entries: Vec<OwnedRule>,
-    pub(crate) direct_entries: Vec<OwnedRule>,
+    pub(crate) desc_entries: SharedRules,
+    pub(crate) direct_entries: SharedRules,
     pub(crate) suppress_native_child: bool,
     pub(crate) active_animation: Option<iss_core::AnimationPreset>,
 }
@@ -575,6 +620,100 @@ impl std::fmt::Debug for CachedResolvedBox {
     }
 }
 
+/// Computes a fast deterministic 64-bit hash of non-style dynamic box diff options
+/// (`forced_state`, alignment overrides, padding/pseudo/delegate flags) so `Widget::diff` skips
+/// cache invalidation and `initial_meta()` when inputs are unchanged.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_dynamic_diff_opts_hash(
+    forced_state: &IssNodeState,
+    align_x: Option<alignment::Horizontal>,
+    align_y: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    is_empty: bool,
+    has_pseudo: bool,
+    content_is_layout_delegate: bool,
+    is_direct_child_host: bool,
+    has_wrapped_scrollable: bool,
+) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(u64::from(forced_state.flags().0));
+    let ax = match align_x {
+        None => 0u64,
+        Some(alignment::Horizontal::Left) => 1,
+        Some(alignment::Horizontal::Center) => 2,
+        Some(alignment::Horizontal::Right) => 3,
+    };
+    let ay = match align_y {
+        None => 0u64,
+        Some(alignment::Vertical::Top) => 1,
+        Some(alignment::Vertical::Center) => 2,
+        Some(alignment::Vertical::Bottom) => 3,
+    };
+    mix(
+        u64::from(forced_state.theme_scope_raw())
+            | (ax << 2)
+            | (ay << 4)
+            | (u64::from(skip_user_padding) << 6)
+            | (u64::from(is_empty) << 7)
+            | (u64::from(has_pseudo) << 8)
+            | (u64::from(content_is_layout_delegate) << 9)
+            | (u64::from(is_direct_child_host) << 10)
+            | (u64::from(has_wrapped_scrollable) << 11),
+    );
+    let attrs = forced_state.attrs();
+    if !attrs.is_empty() {
+        mix(attrs.len() as u64);
+        for a in attrs {
+            mix((a.kind as u64) | (u64::from(a.has_value) << 8));
+            for &b in a.key.as_bytes() {
+                mix(u64::from(b));
+            }
+            mix(0xFF);
+            for &b in a.value.as_bytes() {
+                mix(u64::from(b));
+            }
+        }
+    }
+    h
+}
+
+/// Computes a fast 64-bit hash of non-style static box options for `Widget::diff` unchanged checks.
+pub(crate) fn compute_static_diff_opts_hash(
+    cfg: &IssBoxConfig,
+    has_wrapped_scrollable: bool,
+) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    let ax = match cfg.align_x {
+        None => 0u64,
+        Some(alignment::Horizontal::Left) => 1,
+        Some(alignment::Horizontal::Center) => 2,
+        Some(alignment::Horizontal::Right) => 3,
+    };
+    let ay = match cfg.align_y {
+        None => 0u64,
+        Some(alignment::Vertical::Top) => 1,
+        Some(alignment::Vertical::Center) => 2,
+        Some(alignment::Vertical::Bottom) => 3,
+    };
+    mix(
+        ax
+            | (ay << 2)
+            | (u64::from(cfg.content_is_layout_delegate) << 4)
+            | (u64::from(has_wrapped_scrollable) << 5),
+    );
+    mix(u64::from(cfg.user_pad.top.to_bits()) | (u64::from(cfg.user_pad.right.to_bits()) << 32));
+    mix(u64::from(cfg.user_pad.bottom.to_bits()) | (u64::from(cfg.user_pad.left.to_bits()) << 32));
+    h
+}
+
 /// Unified `Tree::state` stored by every [`IssBox`] (both static and dynamic).
 #[derive(Debug, Clone)]
 pub(crate) struct IssBoxTreeState {
@@ -585,6 +724,8 @@ pub(crate) struct IssBoxTreeState {
     #[cfg(feature = "wgpu")]
     pub(crate) node_id: u64,
     pub(crate) diff_epoch: u64,
+    pub(crate) last_diff_style: Option<IssStyle>,
+    pub(crate) last_diff_opts_hash: u64,
     pub(crate) visual_hash: u64,
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
@@ -610,6 +751,8 @@ impl IssBoxTreeState {
             #[cfg(feature = "wgpu")]
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
+            last_diff_style: None,
+            last_diff_opts_hash: 0,
             visual_hash: 0,
             live_hover: false,
             live_pressed: false,
@@ -639,6 +782,8 @@ impl IssBoxTreeState {
             #[cfg(feature = "wgpu")]
             node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
             diff_epoch: 0,
+            last_diff_style: None,
+            last_diff_opts_hash: 0,
             visual_hash: 0,
             live_hover: false,
             live_pressed: false,
@@ -654,7 +799,29 @@ impl IssBoxTreeState {
         }
     }
 
-    /// Aggregates bottom-up [`SubtreeFlags`] from `self.meta`, `self.cond_flags`, `self.selector`, and `children[0]`.
+    /// Returns this node's own contribution to [`SubtreeFlags::desc_states`]: low 32 bits are
+    /// `effective_self_states().0`, bit 63 is set when this node carries ARIA/data attributes.
+    #[inline]
+    pub(crate) fn self_desc_state_mask(&self) -> u64 {
+        let mut mask = u64::from(self.effective_self_states().0);
+        if !self.attrs_slice().is_empty() {
+            mask |= SubtreeFlags::DESC_HAS_ATTRS;
+        }
+        mask
+    }
+
+    /// Computes this subtree's `desc_states` mask (own states/attrs OR first child subtree).
+    #[inline]
+    pub(crate) fn subtree_desc_states(&self, children: &[Tree]) -> u64 {
+        let mut desc_states = self.self_desc_state_mask();
+        if let Some(c) = children.first() {
+            desc_states |= read_subtree_flags(c).desc_states;
+        }
+        desc_states
+    }
+
+    /// Aggregates bottom-up [`SubtreeFlags`] from `self.meta`, `self.cond_flags`, `self.selector`,
+    /// live states/attrs, and `children[0]`.
     #[inline]
     pub(crate) fn compute_subtree_flags(&self, children: &[Tree]) -> SubtreeFlags {
         let mut bits = SubtreeFlags::POPULATED;
@@ -685,10 +852,13 @@ impl IssBoxTreeState {
         {
             bits |= SubtreeFlags::HAS_SINGLE_PASS_HAZARD;
         }
+        let mut desc_states = self.self_desc_state_mask();
         if let Some(c) = children.first() {
-            bits |= read_subtree_flags(c).0 & !SubtreeFlags::POPULATED;
+            let cf = read_subtree_flags(c);
+            bits |= cf.bits & !SubtreeFlags::POPULATED;
+            desc_states |= cf.desc_states;
         }
-        SubtreeFlags(bits)
+        SubtreeFlags { bits, desc_states }
     }
 
     /// Fast-path clock advance for an active transition when `env_key == tr.last_env_key`
@@ -1736,18 +1906,18 @@ impl<'c> ResolvedBox<'c> {
     }
 
     #[inline]
-    pub(super) fn desc_entries(&self) -> &[OwnedRule] {
+    pub(super) fn desc_entries(&self) -> SharedRules {
         match &self.data {
-            ResolvedBoxData::Static(_) => &[],
-            ResolvedBoxData::Cached(c) => &c.desc_entries,
+            ResolvedBoxData::Static(_) => SharedRules::empty(),
+            ResolvedBoxData::Cached(c) => c.desc_entries.clone(),
         }
     }
 
     #[inline]
-    pub(super) fn direct_entries(&self) -> &[OwnedRule] {
+    pub(super) fn direct_entries(&self) -> SharedRules {
         match &self.data {
-            ResolvedBoxData::Static(_) => &[],
-            ResolvedBoxData::Cached(c) => &c.direct_entries,
+            ResolvedBoxData::Static(_) => SharedRules::empty(),
+            ResolvedBoxData::Cached(c) => c.direct_entries.clone(),
         }
     }
 
@@ -2217,7 +2387,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         } else {
             NodeStateFlags::NONE
         };
-        let desc_attrs = if dyn_state.needs_desc_attrs || inherited_active {
+        let desc_attrs = if dyn_state.needs_desc_attrs
+            || crate::selector_ctx::has_active_inherited_has_attr_ops()
+        {
             subtree_node_attrs(child_tree)
         } else {
             Vec::new()
@@ -2283,7 +2455,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 }
                 let child_tree = &tree.children[0];
                 let desc_states = subtree_node_states(child_tree);
-                let desc_attrs = subtree_node_attrs(child_tree);
+                let desc_attrs = if crate::selector_ctx::has_active_inherited_has_attr_ops() {
+                    subtree_node_attrs(child_tree)
+                } else {
+                    Vec::new()
+                };
                 let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
                 let self_states = match cursor_hover_override {
                     Some(over) => box_st.effective_self_states_for_draw(over),
@@ -2431,8 +2607,8 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     self_states,
                     desc_states,
                     desc_attrs,
-                    desc_entries,
-                    direct_entries,
+                    desc_entries: SharedRules::from_vec(desc_entries),
+                    direct_entries: SharedRules::from_vec(direct_entries),
                     suppress_native_child: false,
                     active_animation: None,
                 });
@@ -2451,7 +2627,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 } else {
                     NodeStateFlags::NONE
                 };
-                let desc_attrs = if dyn_state.needs_desc_attrs || inherited_active {
+                let desc_attrs = if dyn_state.needs_desc_attrs
+                    || crate::selector_ctx::has_active_inherited_has_attr_ops()
+                {
                     subtree_node_attrs(child_tree)
                 } else {
                     Vec::new()
@@ -2581,8 +2759,8 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         self_states: NodeStateFlags::NONE,
                         desc_states: NodeStateFlags::NONE,
                         desc_attrs: Vec::new(),
-                        desc_entries: Vec::new(),
-                        direct_entries: direct_ops,
+                        desc_entries: SharedRules::empty(),
+                        direct_entries: SharedRules::from_vec(direct_ops),
                         suppress_native_child: false,
                         active_animation: None,
                     });
@@ -2823,8 +3001,8 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     self_states,
                     desc_states,
                     desc_attrs,
-                    desc_entries,
-                    direct_entries,
+                    desc_entries: SharedRules::from_vec(desc_entries),
+                    direct_entries: SharedRules::from_vec(direct_entries),
                     suppress_native_child: child_hint.is_some(),
                     active_animation,
                 });
@@ -2844,6 +3022,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             IssBoxMode::Static(cfg) => {
                 let mut st = IssBoxTreeState::new_static(cfg.meta);
                 st.visual_hash = cfg.visual_hash(true, true, true);
+                st.last_diff_style = Some(cfg.source_spec.clone());
+                st.last_diff_opts_hash =
+                    compute_static_diff_opts_hash(cfg, self.has_wrapped_scrollable);
                 st
             }
             IssBoxMode::StaticLogical(pair) => {
@@ -2852,6 +3033,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 let mut st = IssBoxTreeState::new_static(cfg.meta);
                 st.visual_hash = cfg.visual_hash(true, true, true);
                 st.last_rtl = rtl;
+                st.last_diff_style = Some(cfg.source_spec.clone());
+                st.last_diff_opts_hash =
+                    compute_static_diff_opts_hash(cfg, self.has_wrapped_scrollable);
                 st
             }
             IssBoxMode::Dynamic(dyn_state) => {
@@ -2868,11 +3052,24 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     style_may_be_hidden(&dyn_state.base_style),
                 )
                 .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard);
-                IssBoxTreeState::new_dynamic(
+                let mut st = IssBoxTreeState::new_dynamic(
                     dyn_state.initial_meta(),
                     sel,
                     dyn_state.cond_flags,
-                )
+                );
+                st.last_diff_style = Some((*dyn_state.base_style).clone());
+                st.last_diff_opts_hash = compute_dynamic_diff_opts_hash(
+                    &dyn_state.forced_state,
+                    dyn_state.align_x_override,
+                    dyn_state.align_y_override,
+                    dyn_state.skip_user_padding,
+                    dyn_state.is_empty,
+                    dyn_state.has_pseudo,
+                    dyn_state.content_is_layout_delegate,
+                    dyn_state.is_direct_child_host,
+                    self.has_wrapped_scrollable,
+                );
+                st
             }
         }
     }

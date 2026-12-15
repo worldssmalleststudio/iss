@@ -275,17 +275,16 @@ where
 
         let n = self.items.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
-        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers_flat(&tree.children);
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         for i in 0..n {
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                 crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(i, n),
                     &direct_ops,
-                    peers,
+                    peer_snaps.as_ref().map(|p| (p, i)),
                 )
             });
             let shaped_marker = if has_img_marker {
@@ -360,7 +359,7 @@ where
 
         let n = self.items.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
-        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers_flat(&tree.children);
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
@@ -372,11 +371,10 @@ where
             .enumerate()
         {
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                 crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(i, n),
                     &direct_ops,
-                    peers,
+                    peer_snaps.as_ref().map(|p| (p, i)),
                 )
             });
             let cb = child_layout.bounds();
@@ -492,7 +490,7 @@ where
     ) {
         let n = self.items.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
-        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers_flat(&tree.children);
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
@@ -505,11 +503,10 @@ where
                 .enumerate()
             {
                 let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                     crate::selector_ctx::ChildSelectorGuard::enter(
                         iss_core::ChildPosition::new(i, n),
                         &direct_ops,
-                        peers,
+                        peer_snaps.as_ref().map(|p| (p, i)),
                     )
                 });
                 child
@@ -532,18 +529,17 @@ where
     ) {
         let n = self.items.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
-        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers_flat(&tree.children);
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         let count = n.min(tree.children.len()).min(layout.children().len());
         for i in (0..count).rev() {
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                 crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(i, n),
                     &direct_ops,
-                    peers,
+                    peer_snaps.as_ref().map(|p| (p, i)),
                 )
             });
             self.items[i].as_widget_mut().update(
@@ -569,18 +565,17 @@ where
     ) -> mouse::Interaction {
         let n = self.items.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
-        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers_flat(&tree.children);
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         let count = n.min(tree.children.len()).min(layout.children().len());
         for i in (0..count).rev() {
             let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                 crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(i, n),
                     &direct_ops,
-                    peers,
+                    peer_snaps.as_ref().map(|p| (p, i)),
                 )
             });
             let inter = self.items[i].as_widget().mouse_interaction(
@@ -607,7 +602,7 @@ where
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let n = self.items.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
-        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers_flat(&tree.children);
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
@@ -631,7 +626,7 @@ where
                 let _sel_guard = crate::selector_ctx::ChildSelectorGuard::enter(
                     iss_core::ChildPosition::new(i, n),
                     &direct_ops,
-                    peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice()),
+                    peer_snaps.as_ref().map(|p| (p, i)),
                 );
                 child.as_widget_mut().overlay(
                     child_tree,

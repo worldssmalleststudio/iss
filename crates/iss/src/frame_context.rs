@@ -570,6 +570,76 @@ pub(crate) fn current_live_unit_fingerprint() -> u64 {
     })
 }
 
+/// Reusable scratch buffers for [`crate::IssFlex::layout`] pooled on [`FrameContext`] so
+/// repeated flex layouts avoid per-frame temporary `Vec` allocations while remaining recursion-safe.
+#[derive(Default)]
+pub(crate) struct FlexLayoutScratch {
+    pub(crate) pre_extra: Vec<f32>,
+    pub(crate) post_extra: Vec<f32>,
+    pub(crate) pre_div: Vec<f32>,
+    pub(crate) post_div: Vec<f32>,
+    pub(crate) base_main: Vec<f32>,
+    pub(crate) hypo_main: Vec<f32>,
+    pub(crate) item_min_main: Vec<f32>,
+    pub(crate) item_max_main: Vec<f32>,
+    pub(crate) final_main: Vec<f32>,
+    pub(crate) shrunk_below_probe: Vec<bool>,
+    pub(crate) frozen: Vec<bool>,
+    pub(crate) target: Vec<f32>,
+    pub(crate) clamped: Vec<f32>,
+    pub(crate) item_cross: Vec<f32>,
+    pub(crate) item_baseline: Vec<f32>,
+}
+
+/// RAII handle borrowing a pooled [`FlexLayoutScratch`] and recycling it on drop.
+pub(crate) struct FlexScratchGuard {
+    scratch: Option<FlexLayoutScratch>,
+}
+
+impl FlexScratchGuard {
+    #[inline]
+    pub(crate) fn acquire() -> Self {
+        let scratch = FrameContext::with(|fc| {
+            fc.flex_scratch_pool
+                .borrow_mut()
+                .pop()
+                .unwrap_or_default()
+        });
+        Self {
+            scratch: Some(scratch),
+        }
+    }
+}
+
+impl core::ops::Deref for FlexScratchGuard {
+    type Target = FlexLayoutScratch;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.scratch.as_ref().expect("scratch present until drop")
+    }
+}
+
+impl core::ops::DerefMut for FlexScratchGuard {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.scratch.as_mut().expect("scratch present until drop")
+    }
+}
+
+impl Drop for FlexScratchGuard {
+    fn drop(&mut self) {
+        if let Some(scratch) = self.scratch.take() {
+            let _ = FrameContext::try_with(|fc| {
+                let mut pool = fc.flex_scratch_pool.borrow_mut();
+                if pool.len() < 16 {
+                    pool.push(scratch);
+                }
+            });
+        }
+    }
+}
+
 /// Consolidated per-thread traversal, compositor, text, and scratch state for `crates/iss`.
 pub(crate) struct FrameContext {
     // 1. Geometric clip, z-pass, and rounded-clip scopes
@@ -634,8 +704,12 @@ pub(crate) struct FrameContext {
     pub(crate) raw_text_cache: RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>>,
     pub(crate) frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
     pub(crate) prev_frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
+    pub(crate) last_text_frame_redraw: Cell<Option<iced::time::Instant>>,
+    pub(crate) gpu_trim_seen: Cell<bool>,
     pub(crate) measure_width_cache: RefCell<HashMap<u64, MeasureWidthEntry>>,
+    pub(crate) measure_width_tick: Cell<u64>,
     pub(crate) field_content_width_cache: RefCell<Vec<(FieldWidthCacheKey, f32)>>,
+    pub(crate) flex_scratch_pool: RefCell<Vec<FlexLayoutScratch>>,
 
     // 5. Backend-agnostic raster caches and CPU scratch buffers
     pub(crate) bg_raster_cache: RefCell<BgRasterCache>,
@@ -715,8 +789,12 @@ impl FrameContext {
             raw_text_cache: RefCell::new(Vec::new()),
             frame_pinned_buffers: RefCell::new(Vec::new()),
             prev_frame_pinned_buffers: RefCell::new(Vec::new()),
+            last_text_frame_redraw: Cell::new(None),
+            gpu_trim_seen: Cell::new(false),
             measure_width_cache: RefCell::new(HashMap::new()),
+            measure_width_tick: Cell::new(0),
             field_content_width_cache: RefCell::new(Vec::new()),
+            flex_scratch_pool: RefCell::new(Vec::new()),
             bg_raster_cache: RefCell::new(BgRasterCache::new()),
             border_raster_cache: RefCell::new(Vec::new()),
             shadow_cache: RefCell::new(ShadowCache::new()),
@@ -780,6 +858,32 @@ impl FrameContext {
         let mut prev = self.prev_frame_pinned_buffers.borrow_mut();
         std::mem::swap(&mut *prev, &mut *cur);
         cur.clear();
+    }
+
+    /// Marks that `IssGpuPipeline::trim()` owns end-of-frame text pin rotation on this thread
+    /// and rotates pins immediately.
+    #[cfg(feature = "wgpu")]
+    pub(crate) fn end_gpu_text_frame(&self) {
+        self.gpu_trim_seen.set(true);
+        self.end_frame();
+    }
+
+    /// Rotates L1 text pins once per distinct `RedrawRequested(now)` timestamp on CPU/tiny-skia
+    /// runs where `IssGpuPipeline::trim()` does not run.
+    #[inline]
+    pub(crate) fn maybe_rotate_text_frame_on_redraw(&self, now: iced::time::Instant) {
+        if !self.gpu_trim_seen.get() && self.last_text_frame_redraw.get() != Some(now) {
+            self.last_text_frame_redraw.set(Some(now));
+            self.end_frame();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_pin_counts(&self) -> (usize, usize) {
+        (
+            self.frame_pinned_buffers.borrow().len(),
+            self.prev_frame_pinned_buffers.borrow().len(),
+        )
     }
 
     /// Reports a runtime asset error to the configured hook (or stderr in debug builds).

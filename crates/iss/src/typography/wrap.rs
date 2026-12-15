@@ -14,7 +14,9 @@ use super::extended::{PlacedSpan, SpanExtra};
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use super::shaper::shape_raw_text_buffer;
 
-pub(crate) type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32);
+pub(crate) type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32, u64);
+
+pub(crate) const MEASURE_WIDTH_CACHE_CAP: usize = 2048;
 
 #[inline]
 fn hash_measure_key(
@@ -101,7 +103,7 @@ pub(super) fn measure_str_plain<P: Paragraph<Font = Font>>(
     (w, p)
 }
 
-pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
+pub(crate) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
     s: &str,
     font: Font,
     size: f32,
@@ -118,8 +120,8 @@ pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
     };
     let h = hash_measure_key(p_name, font, size_bits, lh_tag, lh_bits, s);
     if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
-        let map = ctx.measure_width_cache.borrow();
-        map.get(&h).and_then(|e| {
+        let mut map = ctx.measure_width_cache.borrow_mut();
+        map.get_mut(&h).and_then(|e| {
             if e.0 == p_name
                 && e.1 == font
                 && e.2 == size_bits
@@ -127,6 +129,9 @@ pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
                 && e.4 == lh_bits
                 && e.5 == s
             {
+                let tick = ctx.measure_width_tick.get().wrapping_add(1);
+                ctx.measure_width_tick.set(tick);
+                e.7 = tick;
                 Some(e.6)
             } else {
                 None
@@ -138,10 +143,28 @@ pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
     let (w, _) = measure_str_plain::<P>(s, font, size, line_height);
     crate::frame_context::FrameContext::with(|ctx| {
         let mut map = ctx.measure_width_cache.borrow_mut();
-        if map.len() >= 2048 {
-            map.clear();
+        if map.len() >= MEASURE_WIDTH_CACHE_CAP {
+            let mut ticks: Vec<u64> = map.values().map(|e| e.7).collect();
+            let half = ticks.len() / 2;
+            let (_, &mut cutoff, _) = ticks.select_nth_unstable(half);
+            map.retain(|_, e| e.7 > cutoff);
+            if map.len() >= MEASURE_WIDTH_CACHE_CAP {
+                map.retain(|_, e| e.7 >= cutoff);
+                while map.len() >= MEASURE_WIDTH_CACHE_CAP {
+                    if let Some(&k) = map.keys().next() {
+                        map.remove(&k);
+                    } else {
+                        break;
+                    }
+                }
+            }
         }
-        map.insert(h, (p_name, font, size_bits, lh_tag, lh_bits, s.to_owned(), w));
+        let tick = ctx.measure_width_tick.get().wrapping_add(1);
+        ctx.measure_width_tick.set(tick);
+        map.insert(
+            h,
+            (p_name, font, size_bits, lh_tag, lh_bits, s.to_owned(), w, tick),
+        );
     });
     w
 }

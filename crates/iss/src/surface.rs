@@ -688,18 +688,18 @@ impl<'c> ResolvedSurface<'c> {
     }
 
     #[inline]
-    fn desc_entries(&self) -> &[crate::selector_ctx::OwnedRule] {
+    fn desc_entries(&self) -> crate::selector_ctx::SharedRules {
         match self {
-            Self::Static(_) => &[],
-            Self::Cached(c) => &c.desc_entries,
+            Self::Static(_) => crate::selector_ctx::SharedRules::empty(),
+            Self::Cached(c) => c.desc_entries.clone(),
         }
     }
 
     #[inline]
-    fn direct_entries(&self) -> &[crate::selector_ctx::OwnedRule] {
+    fn direct_entries(&self) -> crate::selector_ctx::SharedRules {
         match self {
-            Self::Static(_) => &[],
-            Self::Cached(c) => &c.direct_entries,
+            Self::Static(_) => crate::selector_ctx::SharedRules::empty(),
+            Self::Cached(c) => c.direct_entries.clone(),
         }
     }
 
@@ -821,6 +821,8 @@ where
             SurfaceMode::Static(cfg) => {
                 let mut st = IssBoxTreeState::new_static(cfg.meta);
                 st.visual_hash = cfg.visual_hash(true, true, true);
+                st.last_diff_style = Some(cfg.source_spec.clone());
+                st.last_diff_opts_hash = crate::iss_box::compute_static_diff_opts_hash(cfg, false);
                 st
             }
             SurfaceMode::StaticLogical(pair) => {
@@ -829,6 +831,8 @@ where
                 let mut st = IssBoxTreeState::new_static(cfg.meta);
                 st.visual_hash = cfg.visual_hash(true, true, true);
                 st.last_rtl = rtl;
+                st.last_diff_style = Some(cfg.source_spec.clone());
+                st.last_diff_opts_hash = crate::iss_box::compute_static_diff_opts_hash(cfg, false);
                 st
             }
             SurfaceMode::Dynamic(dyn_state) => {
@@ -845,11 +849,24 @@ where
                     style_may_be_hidden(&dyn_state.base_style),
                 )
                 .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard);
-                IssBoxTreeState::new_dynamic(
+                let mut st = IssBoxTreeState::new_dynamic(
                     dyn_state.initial_meta(),
                     sel,
                     crate::iss_box::compute_style_cond_flags(&dyn_state.base_style),
-                )
+                );
+                st.last_diff_style = Some((*dyn_state.base_style).clone());
+                st.last_diff_opts_hash = crate::iss_box::compute_dynamic_diff_opts_hash(
+                    &dyn_state.forced_state,
+                    dyn_state.align_x_override,
+                    dyn_state.align_y_override,
+                    false,
+                    dyn_state.is_empty,
+                    false,
+                    dyn_state.content_is_layout_delegate,
+                    false,
+                    false,
+                );
+                st
             }
         }
     }
@@ -867,7 +884,9 @@ where
                 } else {
                     NodeStateFlags::NONE
                 };
-                let desc_attrs = if dyn_state.needs_desc_attrs || inherited_active {
+                let desc_attrs = if dyn_state.needs_desc_attrs
+                    || crate::selector_ctx::has_active_inherited_has_attr_ops()
+                {
                     subtree_node_attrs(child_tree)
                 } else {
                     Vec::new()
@@ -975,8 +994,8 @@ where
                     self_states,
                     desc_states,
                     desc_attrs,
-                    desc_entries,
-                    direct_entries,
+                    desc_entries: crate::selector_ctx::SharedRules::from_vec(desc_entries),
+                    direct_entries: crate::selector_ctx::SharedRules::from_vec(direct_entries),
                     suppress_native_child: false,
                     active_animation: None,
                 });
@@ -1324,45 +1343,77 @@ where
 
     fn diff(&self, tree: &mut Tree) {
         let st = tree.state.downcast_mut::<IssBoxTreeState>();
-        st.diff_epoch = st.diff_epoch.wrapping_add(1);
         match &self.mode {
             SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
                 let rtl = crate::selector_ctx::is_current_direction_rtl();
                 let cfg = self.mode.static_cfg().expect("static cfg");
-                st.meta = cfg.meta;
-                st.cond_flags = 0;
-                st.visual_hash = cfg.visual_hash(true, true, true);
-                st.last_rtl = rtl;
-                st.selector = None;
-                *st.resolve_cache.borrow_mut() = None;
+                let opts_hash = crate::iss_box::compute_static_diff_opts_hash(cfg, false);
+                let unchanged = st.selector.is_none()
+                    && st.last_rtl == rtl
+                    && st.last_diff_opts_hash == opts_hash
+                    && st.last_diff_style.as_ref() == Some(&cfg.source_spec);
+                if !unchanged {
+                    st.diff_epoch = st.diff_epoch.wrapping_add(1);
+                    st.meta = cfg.meta;
+                    st.cond_flags = 0;
+                    st.visual_hash = cfg.visual_hash(true, true, true);
+                    st.last_rtl = rtl;
+                    st.last_diff_style = Some(cfg.source_spec.clone());
+                    st.last_diff_opts_hash = opts_hash;
+                    st.selector = None;
+                    *st.resolve_cache.borrow_mut() = None;
+                }
             }
             SurfaceMode::Dynamic(dyn_state) => {
-                st.meta = dyn_state.initial_meta();
-                st.cond_flags = crate::iss_box::compute_style_cond_flags(&dyn_state.base_style);
-                let attrs = if dyn_state.forced_state.attrs().is_empty() {
-                    None
-                } else {
-                    Some(dyn_state.forced_state.attrs().into())
-                };
-                if let Some(sel) = st.selector.as_deref_mut() {
-                    sel.markers = dyn_state.base_style.selector_markers();
-                    sel.forced_states = dyn_state.forced_state.flags();
-                    sel.forced_attrs = attrs;
-                    sel.is_empty = dyn_state.is_empty;
-                    sel.may_be_hidden = style_may_be_hidden(&dyn_state.base_style);
-                    sel.hover_sensitive = dyn_state.has_hover_effect;
-                    sel.has_single_pass_hazard = dyn_state.has_single_pass_hazard;
-                } else {
-                    st.selector = Some(Box::new(
-                        IssSelectorTreeState::new(
-                            dyn_state.base_style.selector_markers(),
-                            dyn_state.forced_state.flags(),
-                            attrs,
-                            dyn_state.is_empty,
-                            style_may_be_hidden(&dyn_state.base_style),
-                        )
-                        .with_hints(dyn_state.has_hover_effect, dyn_state.has_single_pass_hazard),
-                    ));
+                let opts_hash = crate::iss_box::compute_dynamic_diff_opts_hash(
+                    &dyn_state.forced_state,
+                    dyn_state.align_x_override,
+                    dyn_state.align_y_override,
+                    false,
+                    dyn_state.is_empty,
+                    false,
+                    dyn_state.content_is_layout_delegate,
+                    false,
+                    false,
+                );
+                let unchanged = st.selector.is_some()
+                    && st.last_diff_opts_hash == opts_hash
+                    && st.last_diff_style.as_ref() == Some(dyn_state.base_style.as_ref());
+                if !unchanged {
+                    st.diff_epoch = st.diff_epoch.wrapping_add(1);
+                    st.meta = dyn_state.initial_meta();
+                    st.cond_flags =
+                        crate::iss_box::compute_style_cond_flags(&dyn_state.base_style);
+                    st.last_diff_style = Some((*dyn_state.base_style).clone());
+                    st.last_diff_opts_hash = opts_hash;
+                    let attrs = if dyn_state.forced_state.attrs().is_empty() {
+                        None
+                    } else {
+                        Some(dyn_state.forced_state.attrs().into())
+                    };
+                    if let Some(sel) = st.selector.as_deref_mut() {
+                        sel.markers = dyn_state.base_style.selector_markers();
+                        sel.forced_states = dyn_state.forced_state.flags();
+                        sel.forced_attrs = attrs;
+                        sel.is_empty = dyn_state.is_empty;
+                        sel.may_be_hidden = style_may_be_hidden(&dyn_state.base_style);
+                        sel.hover_sensitive = dyn_state.has_hover_effect;
+                        sel.has_single_pass_hazard = dyn_state.has_single_pass_hazard;
+                    } else {
+                        st.selector = Some(Box::new(
+                            IssSelectorTreeState::new(
+                                dyn_state.base_style.selector_markers(),
+                                dyn_state.forced_state.flags(),
+                                attrs,
+                                dyn_state.is_empty,
+                                style_may_be_hidden(&dyn_state.base_style),
+                            )
+                            .with_hints(
+                                dyn_state.has_hover_effect,
+                                dyn_state.has_single_pass_hazard,
+                            ),
+                        ));
+                    }
                 }
             }
         }
@@ -1431,7 +1482,8 @@ where
                 sel.last_hidden = is_hidden;
             }
             if is_hidden || is_collapse {
-                st.subtree_flags = SubtreeFlags(SubtreeFlags::POPULATED);
+                let desc = st.subtree_desc_states(&tree.children);
+                st.subtree_flags = SubtreeFlags::populated_with_desc(desc);
                 return layout::Node::new(Size::ZERO);
             }
             cached
@@ -1670,8 +1722,8 @@ where
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
                     resolved.desc_attrs().to_vec(),
-                    resolved.desc_entries().to_vec(),
-                    resolved.direct_entries().to_vec(),
+                    resolved.desc_entries(),
+                    resolved.direct_entries(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
@@ -1708,6 +1760,11 @@ where
             is_dynamic,
             is_layout_delegate,
         );
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
     }
 
     fn update(
@@ -1729,6 +1786,11 @@ where
         };
         let surface_bounds = surface_layout.bounds();
         let is_cursor_left = matches!(event, Event::Mouse(mouse::Event::CursorLeft));
+        if let Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            crate::frame_context::FrameContext::with(|fc| {
+                fc.maybe_rotate_text_frame_on_redraw(*now);
+            });
+        }
 
         let (prev_hover, prev_pressed) = {
             let st = tree.state.downcast_ref::<IssBoxTreeState>();
@@ -1831,12 +1893,22 @@ where
         };
 
         if is_hidden || cfg_ref.visibility != Visibility::Visible {
+            let flags = tree
+                .state
+                .downcast_ref::<IssBoxTreeState>()
+                .compute_subtree_flags(&tree.children);
+            tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
             return;
         }
         if suppressed
             && matches!(event, Event::Mouse(_) | Event::Touch(_))
             && !subtree_has_pointer_events_auto(&tree.children[0])
         {
+            let flags = tree
+                .state
+                .downcast_ref::<IssBoxTreeState>()
+                .compute_subtree_flags(&tree.children);
+            tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
             return;
         }
 
@@ -1921,6 +1993,11 @@ where
                 shell.request_redraw();
             }
         }
+        let flags = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .compute_subtree_flags(&tree.children);
+        tree.state.downcast_mut::<IssBoxTreeState>().subtree_flags = flags;
     }
 
     fn draw(
@@ -2001,8 +2078,8 @@ where
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
                     resolved.desc_attrs().to_vec(),
-                    resolved.desc_entries().to_vec(),
-                    resolved.direct_entries().to_vec(),
+                    resolved.desc_entries(),
+                    resolved.direct_entries(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
@@ -2190,8 +2267,8 @@ where
                     resolved.desc_states(),
                     dyn_state.forced_state.attrs().to_vec(),
                     resolved.desc_attrs().to_vec(),
-                    resolved.desc_entries().to_vec(),
-                    resolved.direct_entries().to_vec(),
+                    resolved.desc_entries(),
+                    resolved.direct_entries(),
                     dyn_state.content_is_layout_delegate,
                     dyn_state.forced_state.theme_scope_raw(),
                 );
@@ -2291,8 +2368,8 @@ where
                 let self_states = resolved.self_states();
                 let desc_states = resolved.desc_states();
                 let desc_attrs = resolved.desc_attrs().to_vec();
-                let desc_ops = resolved.desc_entries().to_vec();
-                let direct_ops = resolved.direct_entries().to_vec();
+                let desc_ops = resolved.desc_entries();
+                let direct_ops = resolved.direct_entries();
                 let self_attrs = dyn_state.forced_state.attrs().to_vec();
                 let theme_scope_raw = dyn_state.forced_state.theme_scope_raw();
                 let cq = if resolved.is_query_container() {

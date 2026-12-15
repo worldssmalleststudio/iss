@@ -303,3 +303,206 @@ fn live_eval_env_resolves_clamp_min_max_vw_cqw_em_lh_and_calc_var() {
         rt.overflow_clip_margin_px
     );
 }
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn resolve_cache_hits_100_percent_across_repeated_identical_diffs() {
+    use std::rc::Rc;
+
+    let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let limits = Limits::new(Size::ZERO, Size::new(400.0, 200.0));
+
+    // 1. Dynamic `IssBox` with `TwStyle` static spec: 100% cache hit across repeated `diff()`.
+    let make_static_dyn = || -> Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> {
+        box_tw(Space::new(), tw!("w-[120px] h-[40px] bg-blue-500 hover:bg-red-500"))
+    };
+    let mut elem = make_static_dyn();
+    let mut tree = Tree::new(&elem);
+    let _ = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let (epoch0, ptr0) = {
+        let st = tree.state.downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        let ptr = Rc::as_ptr(st.resolve_cache.borrow().as_ref().expect("cached box"));
+        (st.diff_epoch, ptr)
+    };
+    for _ in 0..5 {
+        let mut next = make_static_dyn();
+        tree.diff(&next);
+        let _ = next.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let st = tree.state.downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        assert_eq!(st.diff_epoch, epoch0, "identical diff must not bump diff_epoch");
+        let ptr = Rc::as_ptr(st.resolve_cache.borrow().as_ref().expect("cached box"));
+        assert_eq!(ptr, ptr0, "resolve_cache Rc must be reused with 100% hit rate");
+    }
+
+    // Mutating the style MUST bump `diff_epoch` and invalidate the cached resolution.
+    let mut changed: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> =
+        box_tw(Space::new(), tw!("w-[120px] h-[40px] bg-emerald-500 hover:bg-red-500"));
+    tree.diff(&changed);
+    let _ = changed.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let st_changed = tree.state.downcast_ref::<crate::iss_box::IssBoxTreeState>();
+    assert_eq!(st_changed.diff_epoch, epoch0 + 1, "changed style must bump diff_epoch");
+
+    // 2. Dynamic `IssBox` with freshly rebuilt `Owned` `IssStyle` (`.with()`): also 100% hit.
+    let make_owned_dyn = || -> Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> {
+        let composed = tw!("w-[100px] h-[32px]").with(tw!("bg-indigo-500 hover:bg-indigo-600"));
+        box_tw(Space::new(), composed)
+    };
+    let mut owned_elem = make_owned_dyn();
+    let mut owned_tree = Tree::new(&owned_elem);
+    let _ = owned_elem.as_widget_mut().layout(&mut owned_tree, &renderer, &limits);
+    let (owned_epoch0, owned_ptr0) = {
+        let st = owned_tree
+            .state
+            .downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        let ptr = Rc::as_ptr(st.resolve_cache.borrow().as_ref().expect("cached owned box"));
+        (st.diff_epoch, ptr)
+    };
+    for _ in 0..5 {
+        let mut next = make_owned_dyn();
+        owned_tree.diff(&next);
+        let _ = next.as_widget_mut().layout(&mut owned_tree, &renderer, &limits);
+        let st = owned_tree
+            .state
+            .downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        assert_eq!(st.diff_epoch, owned_epoch0, "equal Owned style diff must not bump diff_epoch");
+        let ptr = Rc::as_ptr(st.resolve_cache.borrow().as_ref().expect("cached owned box"));
+        assert_eq!(ptr, owned_ptr0, "equal Owned style must hit resolve_cache");
+    }
+
+    // 3. Dynamic `IssSurface`: 100% cache hit across repeated identical `diff()` cycles.
+    let make_surf = || -> Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> {
+        crate::surface_tw(
+            Space::new(),
+            tw!("w-[96px] h-[32px] bg-slate-800 hover:bg-slate-700"),
+        )
+    };
+    let mut surf = make_surf();
+    let mut surf_tree = Tree::new(&surf);
+    let _ = surf.as_widget_mut().layout(&mut surf_tree, &renderer, &limits);
+    let (surf_epoch0, surf_ptr0) = {
+        let st = surf_tree
+            .state
+            .downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        let ptr = Rc::as_ptr(st.resolve_cache.borrow().as_ref().expect("cached surface"));
+        (st.diff_epoch, ptr)
+    };
+    for _ in 0..5 {
+        let mut next = make_surf();
+        surf_tree.diff(&next);
+        let _ = next.as_widget_mut().layout(&mut surf_tree, &renderer, &limits);
+        let st = surf_tree
+            .state
+            .downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        assert_eq!(st.diff_epoch, surf_epoch0, "identical surface diff must not bump diff_epoch");
+        let ptr = Rc::as_ptr(st.resolve_cache.borrow().as_ref().expect("cached surface"));
+        assert_eq!(ptr, surf_ptr0, "identical surface must reuse resolve_cache");
+    }
+}
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[test]
+fn end_text_frame_rotates_l1_cosmic_text_pins() {
+    use iced_graphics::text as gtext;
+    use iced_graphics::text::cosmic_text as ct;
+
+    crate::end_text_frame();
+    crate::end_text_frame();
+    assert_eq!(
+        crate::frame_context::FrameContext::with(crate::frame_context::FrameContext::text_pin_counts),
+        (0, 0)
+    );
+
+    let buf = {
+        let mut fs = gtext::font_system().write().expect("font system");
+        Arc::new(ct::Buffer::new(fs.raw(), ct::Metrics::new(16.0, 24.0)))
+    };
+    let weak = Arc::downgrade(&buf);
+    crate::typography::shaper::pin_text_buffer(&buf);
+    drop(buf);
+
+    assert_eq!(
+        crate::frame_context::FrameContext::with(crate::frame_context::FrameContext::text_pin_counts),
+        (1, 0)
+    );
+    assert!(weak.upgrade().is_some());
+
+    crate::end_text_frame();
+    assert_eq!(
+        crate::frame_context::FrameContext::with(crate::frame_context::FrameContext::text_pin_counts),
+        (0, 1)
+    );
+    assert!(weak.upgrade().is_some());
+
+    crate::end_text_frame();
+    assert_eq!(
+        crate::frame_context::FrameContext::with(crate::frame_context::FrameContext::text_pin_counts),
+        (0, 0)
+    );
+    assert!(weak.upgrade().is_none(), "buffer must drop after 2 frame rotations");
+}
+
+#[test]
+fn occupancy_grid_bitset_handles_word_boundaries_and_growth() {
+    let mut g = crate::flex_grid::OccupancyGrid::new(2, 4);
+    assert!(g.is_free(0, 0, 2, 4));
+    g.occupy(0, 1, 2, 2);
+    assert!(!g.is_free(0, 2, 1, 1));
+    assert!(!g.is_free(1, 1, 1, 1));
+    assert!(g.is_free(0, 0, 2, 1));
+    assert!(g.is_free(0, 3, 2, 1));
+
+    // Grow across 64-bit word boundary (col 62..68 spans words 0 and 1).
+    g.occupy(3, 62, 2, 6);
+    assert!(!g.is_free(3, 63, 1, 1));
+    assert!(!g.is_free(4, 64, 1, 1));
+    assert!(!g.is_free(3, 67, 1, 1));
+    assert!(g.is_free(3, 61, 2, 1));
+    assert!(g.is_free(3, 68, 2, 1));
+    assert!(!g.is_free(0, 1, 1, 1));
+    assert!(g.is_free(0, 0, 1, 1));
+
+    // Span across 3 words (col 2..140).
+    g.occupy(5, 2, 1, 138);
+    assert!(g.is_free(5, 0, 1, 2));
+    assert!(!g.is_free(5, 70, 1, 1));
+    assert!(!g.is_free(5, 139, 1, 1));
+    assert!(g.is_free(5, 140, 1, 1));
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn measure_width_cache_bounded_eviction_keeps_hot_entries() {
+    use iced::advanced::text as adv_text;
+
+    crate::frame_context::FrameContext::with(|fc| {
+        fc.measure_width_cache.borrow_mut().clear();
+        fc.measure_width_tick.set(0);
+    });
+    let lh = adv_text::LineHeight::Absolute(Pixels(20.0));
+    let hot = "hot-label-stage-h2";
+    let _ = crate::typography::wrap::measure_str_plain_width::<
+        iced_graphics::text::Paragraph,
+    >(hot, Font::DEFAULT, 16.0, lh);
+
+    for i in 0..2050u32 {
+        if i == 2040 {
+            let _ = crate::typography::wrap::measure_str_plain_width::<
+                iced_graphics::text::Paragraph,
+            >(hot, Font::DEFAULT, 16.0, lh);
+        }
+        let s = format!("w{i}");
+        let _ = crate::typography::wrap::measure_str_plain_width::<
+            iced_graphics::text::Paragraph,
+        >(&s, Font::DEFAULT, 16.0, lh);
+    }
+    let (len, has_hot) = crate::frame_context::FrameContext::with(|fc| {
+        let map = fc.measure_width_cache.borrow();
+        let has_hot = map.values().any(|e| e.5 == hot);
+        (map.len(), has_hot)
+    });
+    assert!(
+        len < crate::typography::wrap::MEASURE_WIDTH_CACHE_CAP && len >= 900,
+        "bounded half eviction must keep ~half cache instead of clearing to 0, got {len}"
+    );
+    assert!(has_hot, "recently accessed hot entry must survive half eviction");
+}

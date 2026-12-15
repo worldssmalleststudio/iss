@@ -616,6 +616,7 @@ impl PreviewApp {
             &[damage_logical],
             bg,
         );
+        iss::end_text_frame();
 
         // Un-premultiply ONLY the damaged physical sub-rectangle from tiny-skia BGRA into straight
         // RGBA8 inside `self.rgba_buf` (zero heap allocations, integer reciprocal LUT).

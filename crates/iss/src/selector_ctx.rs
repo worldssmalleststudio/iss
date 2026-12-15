@@ -380,18 +380,142 @@ pub(crate) struct PeerSnapshot {
     pub(crate) self_attrs: Vec<NodeAttr>,
 }
 
-#[derive(Debug, Clone, Default)]
+static NEXT_SHARED_RULES_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+const SHARED_RULES_HOVER: u8 = 1 << 0;
+const SHARED_RULES_COMB: u8 = 1 << 1;
+const SHARED_RULES_HAS_ATTR: u8 = 1 << 2;
+
+/// Immutable reference-counted rule slice with a monotonic ABA-free ID and precomputed
+/// predicate flags (`hover`, nested combinators, `has-aria-*`/`has-data-*`) so
+/// `ChildSelectorGuard::enter` and `compute_resolve_env_key` run in O(1) with zero clones
+/// and zero `fmt::Debug` formatting.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedRules {
+    id: u64,
+    flags: u8,
+    rules: std::sync::Arc<[OwnedRule]>,
+}
+
+impl Default for SharedRules {
+    #[inline]
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl SharedRules {
+    #[inline]
+    pub(crate) fn empty() -> Self {
+        static EMPTY: std::sync::OnceLock<std::sync::Arc<[OwnedRule]>> =
+            std::sync::OnceLock::new();
+        let rules = EMPTY.get_or_init(|| std::sync::Arc::from(Vec::<OwnedRule>::new()));
+        Self {
+            id: 0,
+            flags: 0,
+            rules: std::sync::Arc::clone(rules),
+        }
+    }
+
+    pub(crate) fn from_vec(rules: Vec<OwnedRule>) -> Self {
+        if rules.is_empty() {
+            return Self::empty();
+        }
+        let mut flags = 0u8;
+        for r in &rules {
+            if r.predicate.state_mask.contains(NodeStateFlags::HOVER)
+                || r.predicate.state_mask.contains(NodeStateFlags::ACTIVE)
+                || r.predicate
+                    .chain
+                    .iter()
+                    .any(iss_core::style::spec_api::atom_is_hover_or_active)
+            {
+                flags |= SHARED_RULES_HOVER;
+            }
+            for a in r.predicate.chain.iter() {
+                if matches!(a, SelectorAtom::DirectChild | SelectorAtom::AllDescendants) {
+                    flags |= SHARED_RULES_COMB;
+                }
+                if matches!(
+                    a,
+                    SelectorAtom::HasArbitrary(_)
+                        | SelectorAtom::GroupHasArbitrary { .. }
+                        | SelectorAtom::PeerHasArbitrary { .. }
+                        | SelectorAtom::Attr {
+                            target: iss_core::AttrTarget::HasDescendant
+                                | iss_core::AttrTarget::NotHasDescendant,
+                            ..
+                        }
+                ) {
+                    flags |= SHARED_RULES_HAS_ATTR;
+                }
+            }
+        }
+        let id = NEXT_SHARED_RULES_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self {
+            id,
+            flags,
+            rules: std::sync::Arc::from(rules),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn id(&self) -> u64 {
+        self.id
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[OwnedRule] {
+        &self.rules
+    }
+
+    #[inline]
+    pub(crate) const fn has_hover(&self) -> bool {
+        (self.flags & SHARED_RULES_HOVER) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_combinator(&self) -> bool {
+        (self.flags & SHARED_RULES_COMB) != 0
+    }
+
+    #[inline]
+    pub(crate) const fn has_attr_selector(&self) -> bool {
+        (self.flags & SHARED_RULES_HAS_ATTR) != 0
+    }
+}
+
+#[inline]
+fn empty_peers_arc() -> std::sync::Arc<[PeerSnapshot]> {
+    static EMPTY: std::sync::OnceLock<std::sync::Arc<[PeerSnapshot]>> = std::sync::OnceLock::new();
+    std::sync::Arc::clone(EMPTY.get_or_init(|| std::sync::Arc::from(Vec::<PeerSnapshot>::new())))
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct DirectChildFrame {
     pub(crate) pos: Option<ChildPosition>,
-    pub(crate) direct_ops: Vec<OwnedRule>,
-    pub(crate) peers: Vec<PeerSnapshot>,
+    pub(crate) direct_ops: SharedRules,
+    pub(crate) peers: std::sync::Arc<[PeerSnapshot]>,
+    pub(crate) peers_len: usize,
+}
+
+impl DirectChildFrame {
+    #[inline]
+    pub(crate) fn peers_slice(&self) -> &[PeerSnapshot] {
+        &self.peers[..self.peers_len]
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct SelectorTls {
     ancestors: Vec<AncestorFrame>,
-    descendant_ops_stack: Vec<Vec<OwnedRule>>,
-    pending_direct_ops: Vec<OwnedRule>,
+    descendant_ops_stack: Vec<SharedRules>,
+    pending_direct_ops: SharedRules,
     current_direct: Option<DirectChildFrame>,
     pub(crate) media_override: Option<ViewportResolveCtx>,
 }
@@ -710,21 +834,30 @@ pub(crate) fn has_active_inherited_hover_ops() -> bool {
     }
     crate::frame_context::FrameContext::with(|ctx| {
         let st = ctx.selector_tls.borrow();
-        let rule_has_hover = |r: &OwnedRule| -> bool {
-            r.predicate.state_mask.contains(NodeStateFlags::HOVER)
-                || r.predicate.state_mask.contains(NodeStateFlags::ACTIVE)
-                || r.predicate
-                    .chain
-                    .iter()
-                    .any(iss_core::style::spec_api::atom_is_hover_or_active)
-        };
-        st.descendant_ops_stack
-            .iter()
-            .any(|ops| ops.iter().any(rule_has_hover))
+        st.descendant_ops_stack.iter().any(SharedRules::has_hover)
             || st
                 .current_direct
                 .as_ref()
-                .is_some_and(|frame| frame.direct_ops.iter().any(rule_has_hover))
+                .is_some_and(|frame| frame.direct_ops.has_hover())
+    })
+}
+
+/// Returns `true` when an enclosing ancestor pushed `*:*`/`**:*` ops with `has-aria-*` or
+/// `has-data-*` descendant attribute selectors.
+#[inline]
+pub(crate) fn has_active_inherited_has_attr_ops() -> bool {
+    if !has_active_selector_context() {
+        return false;
+    }
+    crate::frame_context::FrameContext::with(|ctx| {
+        let st = ctx.selector_tls.borrow();
+        st.descendant_ops_stack
+            .iter()
+            .any(SharedRules::has_attr_selector)
+            || st
+                .current_direct
+                .as_ref()
+                .is_some_and(|frame| frame.direct_ops.has_attr_selector())
     })
 }
 
@@ -875,21 +1008,23 @@ impl Drop for DirectionGuard {
     }
 }
 
-/// Walks a child widget [`Tree`] to collect the union of descendant [`NodeStateFlags`] (for `has-*` / `group-has-*`).
+/// Returns the union of descendant [`NodeStateFlags`] across `tree` in O(1) via bottom-up
+/// [`crate::iss_box::SubtreeFlags::desc_states`] (for `has-*` / `group-has-*` / `focus-within`).
+#[inline]
 pub(crate) fn subtree_node_states(tree: &Tree) -> NodeStateFlags {
-    let mut flags = NodeStateFlags::NONE;
-    if let Some(st) = crate::iss_box::downcast_box_tree_state(tree) {
-        flags = flags.union(st.effective_self_states());
-    }
-    for child in &tree.children {
-        flags = flags.union(subtree_node_states(child));
-    }
-    flags
+    crate::iss_box::read_subtree_flags(tree).desc_node_states()
 }
 
-/// Walks a child widget [`Tree`] to collect descendant ARIA/data attributes (for `has-aria-*` / `has-data-*`).
+/// Collects descendant ARIA/data attributes (for `has-aria-*` / `has-data-*`), pruning every
+/// subtree whose bottom-up `SubtreeFlags` reports zero attributes in O(1).
 pub(crate) fn subtree_node_attrs(tree: &Tree) -> Vec<NodeAttr> {
+    if !crate::iss_box::read_subtree_flags(tree).has_desc_attrs() {
+        return Vec::new();
+    }
     fn collect(tree: &Tree, out: &mut Vec<NodeAttr>) {
+        if !crate::iss_box::read_subtree_flags(tree).has_desc_attrs() {
+            return;
+        }
         if let Some(st) = crate::iss_box::downcast_box_tree_state(tree) {
             let attrs = st.attrs_slice();
             if !attrs.is_empty() {
@@ -926,18 +1061,19 @@ pub(crate) fn sibling_peer_snapshot(tree: &Tree) -> Option<PeerSnapshot> {
     None
 }
 
-/// Flat O(P + N) preceding-peer storage avoiding O(P * N) `Vec<Vec<PeerSnapshot>>` cloning.
+/// Flat O(P + N) preceding-peer storage backed by `Arc<[PeerSnapshot]>` so entering a child
+/// scope clones only an `Arc` handle + `usize` prefix length (O(1), zero `Vec` clones).
 #[derive(Debug, Clone)]
 pub(crate) struct PrecedingPeers {
-    peers: Vec<PeerSnapshot>,
+    peers: std::sync::Arc<[PeerSnapshot]>,
     prefix_lens: Vec<usize>,
 }
 
 impl PrecedingPeers {
     #[inline]
-    pub(crate) fn for_child(&self, idx: usize) -> &[PeerSnapshot] {
+    pub(crate) fn slice_arc_for_child(&self, idx: usize) -> (std::sync::Arc<[PeerSnapshot]>, usize) {
         let len = self.prefix_lens.get(idx).copied().unwrap_or(0);
-        &self.peers[..len]
+        (std::sync::Arc::clone(&self.peers), len)
     }
 }
 
@@ -960,18 +1096,10 @@ pub(crate) fn collect_preceding_peers_flat(child_trees: &[Tree]) -> Option<Prece
     if peers.is_empty() {
         return None;
     }
-    Some(PrecedingPeers { peers, prefix_lens })
-}
-
-/// Precomputes preceding peer snapshots for each child index `0..n`.
-/// Returns `None` with zero allocations when no sibling is marked as a `peer`.
-pub(crate) fn collect_preceding_peers(child_trees: &[Tree]) -> Option<Vec<Vec<PeerSnapshot>>> {
-    let flat = collect_preceding_peers_flat(child_trees)?;
-    Some(
-        (0..child_trees.len())
-            .map(|i| flat.for_child(i).to_vec())
-            .collect(),
-    )
+    Some(PrecedingPeers {
+        peers: std::sync::Arc::from(peers),
+        prefix_lens,
+    })
 }
 
 /// Returns `true` if a child tree (unwrapping transparent theme/dir scopes) is a dynamic [`crate::IssBox`].
@@ -982,9 +1110,9 @@ pub(crate) fn is_selector_tree(tree: &Tree) -> bool {
 }
 
 /// Takes any pending `*:*` direct-child entries handed off by an enclosing container box.
-pub(crate) fn take_pending_direct_ops() -> Vec<OwnedRule> {
+pub(crate) fn take_pending_direct_ops() -> SharedRules {
     if !has_active_selector_context() {
-        return Vec::new();
+        return SharedRules::empty();
     }
     crate::frame_context::FrameContext::with(|ctx| {
         core::mem::take(&mut ctx.selector_tls.borrow_mut().pending_direct_ops)
@@ -997,7 +1125,7 @@ pub(crate) struct AncestorScopeGuard {
     pushed_desc_ops: bool,
     prev_dir_rtl: Option<bool>,
     _theme_guard: crate::theme_scope::ThemeScopeGuard,
-    prev_pending_direct: Vec<OwnedRule>,
+    prev_pending_direct: SharedRules,
     prev_current_direct: Option<DirectChildFrame>,
 }
 
@@ -1009,8 +1137,8 @@ impl AncestorScopeGuard {
         desc_states: NodeStateFlags,
         self_attrs: Vec<NodeAttr>,
         desc_attrs: Vec<NodeAttr>,
-        descendant_ops: Vec<OwnedRule>,
-        direct_ops: Vec<OwnedRule>,
+        descendant_ops: SharedRules,
+        direct_ops: SharedRules,
         content_is_layout_delegate: bool,
         theme_scope_raw: u8,
     ) -> Self {
@@ -1067,7 +1195,8 @@ impl AncestorScopeGuard {
                 st.current_direct = Some(DirectChildFrame {
                     pos: Some(ChildPosition::new(0, 1)),
                     direct_ops,
-                    peers: Vec::new(),
+                    peers: empty_peers_arc(),
+                    peers_len: 0,
                 });
             }
             Self {
@@ -1144,18 +1273,13 @@ impl StaticForwardGuard {
         let has_nested = has_active_selector_context()
             && crate::frame_context::FrameContext::with(|ctx| {
                 let st = ctx.selector_tls.borrow();
-                let rule_has_comb = |r: &OwnedRule| {
-                    r.predicate.chain.iter().any(|a| {
-                        matches!(a, SelectorAtom::DirectChild | SelectorAtom::AllDescendants)
-                    })
-                };
                 st.descendant_ops_stack
                     .iter()
-                    .any(|ops| ops.iter().any(rule_has_comb))
+                    .any(SharedRules::has_combinator)
                     || st
                         .current_direct
                         .as_ref()
-                        .is_some_and(|frame| frame.direct_ops.iter().any(rule_has_comb))
+                        .is_some_and(|frame| frame.direct_ops.has_combinator())
             });
         let mut desc_entries = Vec::new();
         let mut direct_entries = Vec::new();
@@ -1189,8 +1313,8 @@ impl StaticForwardGuard {
                 NodeStateFlags::EMPTY,
                 Vec::new(),
                 Vec::new(),
-                desc_entries,
-                direct_entries,
+                SharedRules::from_vec(desc_entries),
+                SharedRules::from_vec(direct_entries),
                 content_is_layout_delegate,
                 0,
             )),
@@ -1198,18 +1322,23 @@ impl StaticForwardGuard {
     }
 }
 
-/// RAII guard pushing a direct child's structural position, parent `*:*` ops, and preceding peers.
+/// RAII guard pushing a direct child's structural position, parent `*:*` ops, and preceding peers
+/// in O(1) via `Arc` handles (zero `Vec` clones).
 pub(crate) struct ChildSelectorGuard {
     prev_direct: Option<DirectChildFrame>,
-    prev_pending: Vec<OwnedRule>,
+    prev_pending: SharedRules,
 }
 
 impl ChildSelectorGuard {
     pub(crate) fn enter(
         pos: ChildPosition,
-        direct_ops: &[OwnedRule],
-        peers: &[PeerSnapshot],
+        direct_ops: &SharedRules,
+        peers: Option<(&PrecedingPeers, usize)>,
     ) -> Self {
+        let (peers_arc, peers_len) = match peers {
+            Some((p, idx)) => p.slice_arc_for_child(idx),
+            None => (empty_peers_arc(), 0),
+        };
         crate::frame_context::FrameContext::with(|ctx| {
             ctx.selector_active_depth
                 .set(ctx.selector_active_depth.get() + 1);
@@ -1218,8 +1347,9 @@ impl ChildSelectorGuard {
             let prev_pending = core::mem::take(&mut st.pending_direct_ops);
             st.current_direct = Some(DirectChildFrame {
                 pos: Some(pos),
-                direct_ops: direct_ops.to_vec(),
-                peers: peers.to_vec(),
+                direct_ops: direct_ops.clone(),
+                peers: peers_arc,
+                peers_len,
             });
             Self {
                 prev_direct,
@@ -1366,7 +1496,7 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
         }
         let mut desc_ops = Vec::new();
         for layer in &st.descendant_ops_stack {
-            desc_ops.extend(layer.iter().cloned());
+            desc_ops.extend_from_slice(layer.as_slice());
         }
         let mut direct_ops = Vec::new();
         if let Some(cur) = &st.current_direct {
@@ -1374,8 +1504,8 @@ pub(crate) fn snapshot_current_selector_env_with_theme(
                 pos.is_empty = pos.is_empty || is_empty;
                 ctx.child_pos = Some(pos);
             }
-            direct_ops.extend_from_slice(&cur.direct_ops);
-            for peer in &cur.peers {
+            direct_ops.extend_from_slice(cur.direct_ops.as_slice());
+            for peer in cur.peers_slice() {
                 if peer.markers.is_peer {
                     ctx.has_peer = true;
                     ctx.peer_states = ctx.peer_states.union(peer.self_states);
@@ -1423,7 +1553,6 @@ pub(crate) fn compute_resolve_env_key(
     child_scope_rtl: Option<bool>,
     child_hint: Option<IssNativeStyleHint>,
 ) -> u64 {
-    use std::fmt::Write as _;
     use std::hash::Hash as _;
 
     struct Fnv(u64);
@@ -1471,12 +1600,6 @@ pub(crate) fn compute_resolve_env_key(
         #[inline]
         fn write(&mut self, bytes: &[u8]) {
             self.bytes(bytes);
-        }
-    }
-    impl std::fmt::Write for Fnv {
-        fn write_str(&mut self, s: &str) -> std::fmt::Result {
-            self.bytes(s.as_bytes());
-            Ok(())
         }
     }
 
@@ -1582,10 +1705,7 @@ pub(crate) fn compute_resolve_env_key(
             h.u64(0xDE5C);
             h.u64(st.descendant_ops_stack.len() as u64);
             for layer in &st.descendant_ops_stack {
-                h.u64(layer.len() as u64);
-                for d in layer {
-                    let _ = write!(&mut h, "{d:?}");
-                }
+                h.u64(layer.id());
             }
         }
         if let Some(cur) = &st.current_direct {
@@ -1598,15 +1718,13 @@ pub(crate) fn compute_resolve_env_key(
                 h.u64(u64::from(pos.is_empty));
             }
             if !cur.direct_ops.is_empty() {
-                h.u64(cur.direct_ops.len() as u64);
-                for d in &cur.direct_ops {
-                    let _ = write!(&mut h, "{d:?}");
-                }
+                h.u64(cur.direct_ops.id());
             }
-            if !cur.peers.is_empty() {
+            let peers = cur.peers_slice();
+            if !peers.is_empty() {
                 h.u64(0x9EE2);
-                h.u64(cur.peers.len() as u64);
-                for peer in &cur.peers {
+                h.u64(peers.len() as u64);
+                for peer in peers {
                     h.markers(&peer.markers);
                     h.u64(u64::from(peer.self_states.0) | (u64::from(peer.desc_states.0) << 32));
                     if !peer.self_attrs.is_empty() {
@@ -1687,7 +1805,7 @@ pub fn resolve_style_in_scope<'s>(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CapturedSelectorSnapshot {
     pub(crate) ancestors: Vec<AncestorFrame>,
-    pub(crate) descendant_ops_stack: Vec<Vec<OwnedRule>>,
+    pub(crate) descendant_ops_stack: Vec<SharedRules>,
     pub(crate) media_override: Option<ViewportResolveCtx>,
 }
 
@@ -1825,8 +1943,8 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
             state.ancestor_attrs.clone()
         },
         Vec::new(),
-        Vec::new(),
-        Vec::new(),
+        SharedRules::empty(),
+        SharedRules::empty(),
         false,
         0,
     );
@@ -1845,8 +1963,8 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
             NodeStateFlags::NONE,
             nattrs,
             Vec::new(),
-            Vec::new(),
-            Vec::new(),
+            SharedRules::empty(),
+            SharedRules::empty(),
             false,
             0,
         ));
