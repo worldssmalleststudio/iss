@@ -421,6 +421,60 @@ pub enum Clear {
     End = 6,
 }
 
+/// CSS Shapes Level 1 `shape-outside` value (`none`, `circle(...)`, `ellipse(...)`, `margin-box`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ShapeOutside {
+    #[default]
+    None,
+    /// Circular float wrap with radius in basis points of reference box min-dimension (`5000 = 50%`).
+    Circle(u16),
+    /// Elliptical float wrap inscribed in the reference box.
+    Ellipse,
+    /// Rectangular margin-box wrap.
+    MarginBox,
+}
+
+impl ShapeOutside {
+    /// Returns the circle radius fraction (`0.0..=1.0`, e.g. `0.5` for `circle(50%)`) when `Circle`.
+    #[inline]
+    pub fn circle_fraction(self) -> Option<f32> {
+        match self {
+            Self::Circle(bp) => Some((f32::from(bp) / 10000.0).clamp(0.0, 1.0)),
+            _ => None,
+        }
+    }
+}
+
+/// CSS Writing Modes Level 4 `writing-mode` value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum WritingMode {
+    #[default]
+    HorizontalTb = 0,
+    VerticalRl = 1,
+    VerticalLr = 2,
+    SidewaysRl = 3,
+    SidewaysLr = 4,
+}
+
+impl WritingMode {
+    /// Returns `true` when inline progression runs vertically (`vertical-*` or `sideways-*`).
+    #[inline]
+    pub const fn is_vertical(self) -> bool {
+        !matches!(self, Self::HorizontalTb)
+    }
+}
+
+/// CSS Writing Modes Level 4 `text-orientation` value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum TextOrientation {
+    #[default]
+    Mixed = 0,
+    Upright = 1,
+    Sideways = 2,
+}
+
 /// CSS stacking-context isolation (`isolate`, `isolation-auto`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]

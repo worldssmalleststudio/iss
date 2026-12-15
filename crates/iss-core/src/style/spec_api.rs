@@ -6,6 +6,7 @@ use core::ops::Deref;
 use std::sync::Arc;
 
 use crate::color::IssColor;
+use crate::{ShapeOutside, TextOrientation, WritingMode};
 use crate::schema::{PropBitSet, PropId, PropValue};
 use crate::storage::{OwnedStorage, RefSpec, StaticStorage, Storage};
 use crate::style::compute::compute_data_with_ctx;
@@ -2563,10 +2564,13 @@ impl StyleSpec {
             || mask.contains(PropId::FontFeatures)
             || mask.contains(PropId::Content)
             || mask.contains(PropId::TextShadow)
+            || mask.contains(PropId::WritingMode)
+            || mask.contains(PropId::TextOrientation)
         {
             f = f.union(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY);
         }
         if pf.contains(PredicateFlags::HAS_DIR_SENSITIVE)
+            || mask.contains(PropId::Direction)
             || matches!(self.text_align(), Some(TextAlign::Start | TextAlign::End))
             || matches!(self.float(), Some(Float::Start | Float::End))
             || matches!(
@@ -2700,6 +2704,46 @@ impl StyleSpec {
     pub fn clear(&self) -> Option<crate::style::Clear> {
         self.with_base_prop(PropId::Clear, |v| match v {
             BasePropRef::Static(PropValue::Clear(x)) | BasePropRef::Owned(PropValue::Clear(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn shape_outside(&self) -> Option<ShapeOutside> {
+        self.with_base_prop(PropId::ShapeOutside, |v| match v {
+            BasePropRef::Static(PropValue::ShapeOutside(x))
+            | BasePropRef::Owned(PropValue::ShapeOutside(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn direction(&self) -> Option<IssDirection> {
+        self.with_base_prop(PropId::Direction, |v| match v {
+            BasePropRef::Static(PropValue::Direction(x))
+            | BasePropRef::Owned(PropValue::Direction(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn writing_mode(&self) -> Option<WritingMode> {
+        self.with_base_prop(PropId::WritingMode, |v| match v {
+            BasePropRef::Static(PropValue::WritingMode(x))
+            | BasePropRef::Owned(PropValue::WritingMode(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn text_orientation(&self) -> Option<TextOrientation> {
+        self.with_base_prop(PropId::TextOrientation, |v| match v {
+            BasePropRef::Static(PropValue::TextOrientation(x))
+            | BasePropRef::Owned(PropValue::TextOrientation(x)) => Some(*x),
             _ => None,
         })
         .flatten()

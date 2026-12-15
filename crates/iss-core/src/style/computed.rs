@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use crate::ShapeOutside;
 use crate::color::IssColor;
 use crate::storage::{CowStr, SmallCopyCow};
 use crate::style::{
@@ -188,6 +189,7 @@ pub struct ComputedLayout {
     pub overscroll_y: OverscrollBehavior,
     pub float: Float,
     pub clear: Clear,
+    pub shape_outside: ShapeOutside,
     pub object_fit: ObjectFit,
     pub object_position: ObjectPosition,
     pub columns: Columns,
@@ -273,6 +275,7 @@ impl Default for ComputedLayout {
             overscroll_y: OverscrollBehavior::Auto,
             float: Float::None,
             clear: Clear::None,
+            shape_outside: ShapeOutside::None,
             object_fit: ObjectFit::Fill,
             object_position: ObjectPosition::CENTER,
             columns: Columns::Auto,

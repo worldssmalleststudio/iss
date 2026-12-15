@@ -485,9 +485,11 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn tracking_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::LetterSpacing(LetterSpacingExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
             #[inline] pub fn line_clamp(mut self, lines: u16) -> Self { self.push_prop(PropValue::LineClamp(LineClamp::Lines(lines.max(1)))); self }
             #[inline] pub fn list_type_custom(mut self, marker: &str) -> Self {
-                self.push_prop(PropValue::ListStyleType(
-                    crate::parser::spec_ast::parse_list_style_type_spec(marker),
-                ));
+                let spec = crate::parser::spec_ast::parse_list_style_type_spec(marker)
+                    .unwrap_or_else(|| {
+                        crate::values::ListStyleTypeSpec::Literal(std::sync::Arc::from(marker))
+                    });
+                self.push_prop(PropValue::ListStyleType(spec));
                 self
             }
             #[inline] pub fn list_image(mut self, image: &str) -> Self {

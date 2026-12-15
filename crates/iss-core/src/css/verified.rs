@@ -11,6 +11,7 @@
 
 use core::fmt::Write as _;
 
+use crate::{ShapeOutside, TextOrientation, WritingMode};
 use crate::color::IssColor;
 use crate::schema::{PropId, PropValue, VerifiedRuntime};
 use crate::storage::{OwnedStorage, Storage};
@@ -1019,6 +1020,15 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 Clear::None => "none",
             }
         )),
+        PropValue::ShapeOutside(v) => out.push(format!(
+            "shape-outside: {}{imp}",
+            match v {
+                ShapeOutside::None => String::from("none"),
+                ShapeOutside::Circle(bp) => format!("circle({}%)", f32::from(*bp) / 100.0),
+                ShapeOutside::Ellipse => String::from("ellipse()"),
+                ShapeOutside::MarginBox => String::from("margin-box"),
+            }
+        )),
         PropValue::ObjectFit(v) => out.push(format!(
             "object-fit: {}{imp}",
             match v {
@@ -1645,6 +1655,24 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
             match v {
                 IssDirection::Ltr => "ltr",
                 IssDirection::Rtl => "rtl",
+            }
+        )),
+        PropValue::WritingMode(v) => out.push(format!(
+            "writing-mode: {}{imp}",
+            match v {
+                WritingMode::HorizontalTb => "horizontal-tb",
+                WritingMode::VerticalRl => "vertical-rl",
+                WritingMode::VerticalLr => "vertical-lr",
+                WritingMode::SidewaysRl => "sideways-rl",
+                WritingMode::SidewaysLr => "sideways-lr",
+            }
+        )),
+        PropValue::TextOrientation(v) => out.push(format!(
+            "text-orientation: {}{imp}",
+            match v {
+                TextOrientation::Mixed => "mixed",
+                TextOrientation::Upright => "upright",
+                TextOrientation::Sideways => "sideways",
             }
         )),
         PropValue::FontSize(v) => out.push(format!("font-size: {}{imp}", fmt_length_expr(v))),

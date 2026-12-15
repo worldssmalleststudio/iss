@@ -1844,6 +1844,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::OverscrollY(v) => layout.overscroll_y = *v,
                 PropValue::Float(v) => layout.float = *v,
                 PropValue::Clear(v) => layout.clear = *v,
+                PropValue::ShapeOutside(v) => layout.shape_outside = *v,
                 PropValue::ObjectFit(v) => layout.object_fit = *v,
                 PropValue::ObjectPosition(v) => layout.object_position = *v,
                 PropValue::Columns(v) => layout.columns = *v,
@@ -2363,6 +2364,12 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::ListStyleImage(v) => {
                     get_text_env(&mut text_env_mut, text_env_arc).list_style_image =
                         v.as_ref().map(resolve_image_source);
+                }
+                PropValue::WritingMode(v) => {
+                    get_text_env(&mut text_env_mut, text_env_arc).writing_mode = *v;
+                }
+                PropValue::TextOrientation(v) => {
+                    get_text_env(&mut text_env_mut, text_env_arc).text_orientation = *v;
                 }
 
                 // === Band 5: Interaction (Inherited) ===

@@ -87,7 +87,8 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         let val = decode_tailwind_arbitrary_str(inner);
-        style.push_base(PropValue::ListStyleType(parse_list_style_type_spec(&val)));
+        let spec = parse_list_style_type_spec(&val).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.push_base(PropValue::ListStyleType(spec));
         return Ok(true);
     }
 

@@ -50,11 +50,11 @@ use iss_core::{
     IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp, ListStylePosition,
     MixBlendMode, ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap,
     OverscrollBehavior, PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign,
-    ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth, SvgPaint,
-    TableLayout, TextAlign, TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
-    TouchAction, TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
-    WhiteSpace, WordBreak, ZIndex,
+    ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
+    ShapeOutside, SvgPaint, TableLayout, TextAlign, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationStyle, TextDecorationThickness, TextOrientation, TextOverflow, TextTransform,
+    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior, UserSelect,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak, WritingMode, ZIndex,
 };
 
 /// Sole runtime witness constructor permitted outside `iss-core/src/schema.rs`.
@@ -314,6 +314,7 @@ impl IssRuntime {
         let _ = self.overscroll_y(&l.overscroll_y);
         let _ = self.float(&l.float);
         let _ = self.clear(&l.clear);
+        let _ = self.shape_outside(&l.shape_outside);
         let _ = self.object_fit(&l.object_fit);
         let _ = self.object_position(&l.object_position);
         let _ = self.columns(&l.columns);
@@ -427,6 +428,8 @@ impl IssRuntime {
         let _ = self.list_style_type(&te.list_style_type);
         let _ = self.list_style_position(&te.list_style_position);
         let _ = self.list_style_image(&te.list_style_image);
+        let _ = self.writing_mode(&te.writing_mode);
+        let _ = self.text_orientation(&te.text_orientation);
         if let Some(ref tr) = computed.text.reset {
             let _ = self.text_decoration_line(&tr.decoration_line);
             let _ = self.text_decoration_style(&tr.decoration_style);
@@ -772,6 +775,10 @@ impl LayoutStyleSink for IssRuntime {
     }
     fn clear(&mut self, v: &Clear) -> Handled<prop_tags::Clear> {
         self.clear = *v;
+        Handled::prove(runtime_witness())
+    }
+    fn shape_outside(&mut self, v: &ShapeOutside) -> Handled<prop_tags::ShapeOutside> {
+        self.note(*v != ShapeOutside::None, 30);
         Handled::prove(runtime_witness())
     }
     fn object_fit(&mut self, v: &ObjectFit) -> Handled<prop_tags::ObjectFit> {
@@ -1297,6 +1304,14 @@ impl TextStyleSink for IssRuntime {
         v: &Option<ResolvedImageSource>,
     ) -> Handled<prop_tags::ListStyleImage> {
         self.note(v.is_some(), 19);
+        Handled::prove(runtime_witness())
+    }
+    fn writing_mode(&mut self, v: &WritingMode) -> Handled<prop_tags::WritingMode> {
+        self.note(*v != WritingMode::HorizontalTb, 20);
+        Handled::prove(runtime_witness())
+    }
+    fn text_orientation(&mut self, v: &TextOrientation) -> Handled<prop_tags::TextOrientation> {
+        self.note(*v != TextOrientation::Mixed, 21);
         Handled::prove(runtime_witness())
     }
 }

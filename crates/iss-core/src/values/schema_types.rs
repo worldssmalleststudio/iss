@@ -467,6 +467,168 @@ pub enum ResolvedListStyleType {
     Literal(CowStr),
 }
 
+/// CSS Counter Styles Level 3 predefined counter style table plus custom string markers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CounterStyle {
+    None,
+    Disc,
+    Circle,
+    Square,
+    Decimal,
+    DecimalLeadingZero,
+    LowerAlpha,
+    UpperAlpha,
+    LowerRoman,
+    UpperRoman,
+    LowerGreek,
+    DisclosureOpen,
+    DisclosureClosed,
+    CustomString(CowStr),
+}
+
+impl CounterStyle {
+    /// Parses a standard CSS Counter Styles Level 3 predefined keyword identifier.
+    /// Returns `None` for unknown unquoted identifiers so invalid `list-[foo]` tokens fail cleanly.
+    pub fn from_keyword(kw: &str) -> Option<Self> {
+        match kw.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "disc" => Some(Self::Disc),
+            "circle" => Some(Self::Circle),
+            "square" => Some(Self::Square),
+            "decimal" => Some(Self::Decimal),
+            "decimal-leading-zero" => Some(Self::DecimalLeadingZero),
+            "lower-alpha" | "lower-latin" => Some(Self::LowerAlpha),
+            "upper-alpha" | "upper-latin" => Some(Self::UpperAlpha),
+            "lower-roman" => Some(Self::LowerRoman),
+            "upper-roman" => Some(Self::UpperRoman),
+            "lower-greek" => Some(Self::LowerGreek),
+            "disclosure-open" => Some(Self::DisclosureOpen),
+            "disclosure-closed" => Some(Self::DisclosureClosed),
+            _ => None,
+        }
+    }
+
+    /// Converts a [`ResolvedListStyleType`] into a typed [`CounterStyle`].
+    pub fn from_resolved(resolved: &ResolvedListStyleType) -> Self {
+        match resolved {
+            ResolvedListStyleType::None => Self::None,
+            ResolvedListStyleType::Disc => Self::Disc,
+            ResolvedListStyleType::Decimal => Self::Decimal,
+            ResolvedListStyleType::CounterName(name) => {
+                Self::from_keyword(name.as_ref()).unwrap_or(Self::None)
+            }
+            ResolvedListStyleType::Literal(lit) => Self::CustomString(lit.clone()),
+        }
+    }
+
+    /// Returns `true` for vector-drawn symbolic shapes (`disc`, `circle`, `square`).
+    #[inline]
+    pub const fn is_symbolic_shape(&self) -> bool {
+        matches!(self, Self::Disc | Self::Circle | Self::Square)
+    }
+
+    /// Formats the 0-based list item index `idx` into its rendered marker string (including
+    /// CSS suffix `.` for numeric/alphabetic/roman/greek counters, and RTL visual punctuation).
+    pub fn format_marker(&self, idx: usize, is_rtl: bool) -> Option<String> {
+        let n = idx + 1;
+        let with_dot = |body: String| {
+            if is_rtl {
+                format!(".{body}")
+            } else {
+                format!("{body}.")
+            }
+        };
+        match self {
+            Self::None => None,
+            Self::Disc => Some(String::from("\u{2022}")),
+            Self::Circle => Some(String::from("\u{25E6}")),
+            Self::Square => Some(String::from("\u{25AA}")),
+            Self::Decimal => Some(with_dot(n.to_string())),
+            Self::DecimalLeadingZero => Some(with_dot(format!("{n:02}"))),
+            Self::LowerAlpha => Some(with_dot(format_alpha(n, false))),
+            Self::UpperAlpha => Some(with_dot(format_alpha(n, true))),
+            Self::LowerRoman => Some(with_dot(format_roman(n, false))),
+            Self::UpperRoman => Some(with_dot(format_roman(n, true))),
+            Self::LowerGreek => Some(with_dot(format_lower_greek(n))),
+            Self::DisclosureOpen => Some(String::from("\u{25BE}")),
+            Self::DisclosureClosed => Some(if is_rtl {
+                String::from("\u{25C2}")
+            } else {
+                String::from("\u{25B8}")
+            }),
+            Self::CustomString(s) => Some(s.as_ref().to_owned()),
+        }
+    }
+}
+
+fn format_alpha(mut n: usize, upper: bool) -> String {
+    if n == 0 {
+        return String::from("0");
+    }
+    let base = if upper { b'A' } else { b'a' };
+    let mut chars = Vec::new();
+    while n > 0 {
+        n -= 1;
+        chars.push((base + (n % 26) as u8) as char);
+        n /= 26;
+    }
+    chars.reverse();
+    chars.into_iter().collect()
+}
+
+fn format_lower_greek(mut n: usize) -> String {
+    const GREEK: [char; 24] = [
+        '\u{03B1}', '\u{03B2}', '\u{03B3}', '\u{03B4}', '\u{03B5}', '\u{03B6}',
+        '\u{03B7}', '\u{03B8}', '\u{03B9}', '\u{03BA}', '\u{03BB}', '\u{03BC}',
+        '\u{03BD}', '\u{03BE}', '\u{03BF}', '\u{03C0}', '\u{03C1}', '\u{03C3}',
+        '\u{03C4}', '\u{03C5}', '\u{03C6}', '\u{03C7}', '\u{03C8}', '\u{03C9}',
+    ];
+    if n == 0 {
+        return String::from("0");
+    }
+    let mut chars = Vec::new();
+    while n > 0 {
+        n -= 1;
+        chars.push(GREEK[n % 24]);
+        n /= 24;
+    }
+    chars.reverse();
+    chars.into_iter().collect()
+}
+
+fn format_roman(mut n: usize, upper: bool) -> String {
+    if n == 0 || n >= 4000 {
+        return n.to_string();
+    }
+    const TABLE: &[(usize, &str)] = &[
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut out = String::new();
+    for &(val, sym) in TABLE {
+        while n >= val {
+            out.push_str(sym);
+            n -= val;
+        }
+    }
+    if upper {
+        out
+    } else {
+        out.to_ascii_lowercase()
+    }
+}
+
 // ============================================================================
 // Interactivity & Motion Expressions
 // ============================================================================

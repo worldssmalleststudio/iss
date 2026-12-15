@@ -55,14 +55,14 @@ pub use style::{
     ResolvedLineHeight,
     ResolvedStyle, Rule, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
     ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, SelectorAtom,
-    SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, Sides, SimpleState,
-    StaticStyleSpec, StepPosition, StyleRef, StyleSpec, StyleSpecData, SvgPaint, TableLayout,
-    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle,
-    TextDecorationThickness,
-    TextEnv, TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap,
-    TokenRule, TouchAction, TransformStyle, TransitionBehavior, TransitionProperty,
-    TransitionTiming, TwStyle, UserSelect, VariantKey, VerticalAlign, ViewportResolveCtx,
-    Visibility, WhiteSpace, WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, ShapeOutside, Sides,
+    SimpleState, StaticStyleSpec, StepPosition, StyleRef, StyleSpec, StyleSpecData, SvgPaint,
+    TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationSkipInk,
+    TextDecorationStyle, TextDecorationThickness, TextEnv, TextOrientation, TextOverflow,
+    TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TokenRule, TouchAction,
+    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle, UserSelect,
+    VariantKey, VerticalAlign, ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak,
+    WritingMode, ZIndex, DEFAULT_BORDER_COLOR,
     DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use theme::{IntoThemeEase, IssTheme, ThemeValue};
@@ -70,7 +70,7 @@ pub use token::{
     Token, TokenExpr, TokenId, TokenRef, TokenSettable, TokenTable, TokenTyped, TokenValue,
 };
 pub use values::length::builders as length;
-pub use values::{EasingSpec, LengthExpr, ResolvedLength};
+pub use values::{CounterStyle, EasingSpec, LengthExpr, ResolvedLength};
 
 #[cfg(test)]
 mod tests;

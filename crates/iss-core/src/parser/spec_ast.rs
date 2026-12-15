@@ -2323,22 +2323,29 @@ pub(crate) fn parse_outline_shorthand(raw: &str) -> Option<ParsedOutlineShorthan
 }
 
 /// Parses CSS `list-style-type` value into [`ListStyleTypeSpec<OwnedStorage>`].
-pub(crate) fn parse_list_style_type_spec(raw: &str) -> ListStyleTypeSpec<OwnedStorage> {
+/// Distinguishes quoted custom string literals (`'>>'`, `"*"`) from unquoted CSS Counter Styles
+/// Level 3 predefined keywords (`lower-alpha`, `decimal-leading-zero`, `square`, etc.), returning
+/// `None` for unknown unquoted identifiers so invalid tokens fail cleanly at parse time.
+pub(crate) fn parse_list_style_type_spec(raw: &str) -> Option<ListStyleTypeSpec<OwnedStorage>> {
     let t = raw.trim();
-    match t {
-        "none" => ListStyleTypeSpec::None,
-        "disc" => ListStyleTypeSpec::Disc,
-        "decimal" => ListStyleTypeSpec::Decimal,
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(unq) = t
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+    {
+        return Some(ListStyleTypeSpec::Literal(Arc::from(unq)));
+    }
+    let lower = t.to_ascii_lowercase();
+    match lower.as_str() {
+        "none" => Some(ListStyleTypeSpec::None),
+        "disc" => Some(ListStyleTypeSpec::Disc),
+        "decimal" => Some(ListStyleTypeSpec::Decimal),
         _ => {
-            if let Some(unq) = t
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-            {
-                ListStyleTypeSpec::Literal(Arc::from(unq))
-            } else {
-                ListStyleTypeSpec::CounterName(Arc::from(t))
-            }
+            crate::values::CounterStyle::from_keyword(&lower)?;
+            Some(ListStyleTypeSpec::CounterName(Arc::from(lower.as_str())))
         }
     }
 }

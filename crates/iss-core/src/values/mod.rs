@@ -35,7 +35,8 @@ pub use schema_types::{
     AnimationSpec, BorderImageOutsetDim, BorderImageOutsetSpec, BorderImageRepeatMode,
     BorderImageRepeatSpec, BorderImageSliceDim, BorderImageSliceSpec, BorderImageSourceSpec,
     BorderImageWidthDim, BorderImageWidthSpec, BoxShadowDecl, BoxShadowItemSpec, BoxShadowList,
-    BoxShadowSlots, ClipPathSpec, ColorOrAuto, ContainerNameSpec, ContentSpec, CursorSpec,
+    BoxShadowSlots, ClipPathSpec, ColorOrAuto, ContainerNameSpec, ContentSpec, CounterStyle,
+    CursorSpec,
     DurationExpr, EasingSpec, FontFamilyEntrySpec, FontFamilyStackSpec, FontFeatureListSpec,
     GridAutoRepeatKind, GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, LetterSpacingExpr,
     LineHeightExpr,
@@ -57,8 +58,8 @@ use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage
 use crate::token::{TokenId, TokenRef};
 use crate::{
     Cursor, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, Hyphens,
-    IssDirection, ListStylePosition, OverflowWrap, PointerEvents, TextAlign, TextTransform,
-    TextWrap, Visibility, WhiteSpace, WordBreak,
+    IssDirection, ListStylePosition, OverflowWrap, PointerEvents, TextAlign, TextOrientation,
+    TextTransform, TextWrap, Visibility, WhiteSpace, WordBreak, WritingMode,
 };
 
 /// Alpha modifier attached to an authored color expression (`/80`, `/[0.37]`).
@@ -302,6 +303,8 @@ pub struct TextEnv {
     pub list_style_position: ListStylePosition,
     pub list_style_image: Option<ResolvedImageSource>,
     pub direction: IssDirection,
+    pub writing_mode: WritingMode,
+    pub text_orientation: TextOrientation,
 }
 
 impl TextEnv {
@@ -332,6 +335,8 @@ impl TextEnv {
         list_style_position: ListStylePosition::Outside,
         list_style_image: None,
         direction: IssDirection::Ltr,
+        writing_mode: WritingMode::HorizontalTb,
+        text_orientation: TextOrientation::Mixed,
     };
 }
 

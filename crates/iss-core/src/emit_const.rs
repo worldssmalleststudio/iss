@@ -340,6 +340,26 @@ macro_rules! impl_emit_const_newtype_bits {
     };
 }
 
+impl EmitConst for ShapeOutside {
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::None => {
+                let _ = write!(out, "{root}::ShapeOutside::None");
+            }
+            Self::Circle(bp) => {
+                let _ = write!(out, "{root}::ShapeOutside::Circle({bp}u16)");
+            }
+            Self::Ellipse => {
+                let _ = write!(out, "{root}::ShapeOutside::Ellipse");
+            }
+            Self::MarginBox => {
+                let _ = write!(out, "{root}::ShapeOutside::MarginBox");
+            }
+        }
+    }
+}
+
 impl_emit_const_unit_enum!(
     Display => "Display",
     BoxSizing => "BoxSizing",
@@ -357,6 +377,8 @@ impl_emit_const_unit_enum!(
     OverscrollBehavior => "OverscrollBehavior",
     Float => "Float",
     Clear => "Clear",
+    WritingMode => "WritingMode",
+    TextOrientation => "TextOrientation",
     ObjectFit => "ObjectFit",
     BreakEdge => "BreakEdge",
     BreakInside => "BreakInside",

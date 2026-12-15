@@ -39,6 +39,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "background-position",
     "background-repeat",
     "background-size",
+    "block-size",
     "border-bottom-style",
     "border-collapse",
     "border-color",
@@ -59,6 +60,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "box-sizing",
     "caption-side",
     "caret-color",
+    "clear",
     "clip-path",
     "color",
     "color-scheme",
@@ -76,24 +78,39 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "container-type",
     "content",
     "cursor",
+    "direction",
     "filter",
     "flex-basis",
     "flex-flow",
     "flex-grow",
     "flex-shrink",
     "flex-wrap",
+    "float",
     "font-feature-settings",
     "gap",
     "grid-template-columns",
     "grid-template-rows",
     "height",
+    "hyphens",
+    "inline-size",
+    "inset-block-end",
+    "inset-block-start",
+    "inset-inline-end",
+    "inset-inline-start",
     "isolation",
     "justify-content",
     "justify-items",
     "justify-self",
     "letter-spacing",
     "line-clamp",
+    "list-style-image",
+    "list-style-position",
+    "list-style-type",
     "margin",
+    "margin-block-end",
+    "margin-block-start",
+    "margin-inline-end",
+    "margin-inline-start",
     "mask",
     "mask-clip",
     "mask-composite",
@@ -103,9 +120,13 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "mask-position",
     "mask-repeat",
     "mask-size",
+    "max-block-size",
     "max-height",
+    "max-inline-size",
     "max-width",
+    "min-block-size",
     "min-height",
+    "min-inline-size",
     "min-width",
     "object-fit",
     "object-position",
@@ -118,9 +139,14 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "outline-width",
     "overflow",
     "overflow-clip-margin",
+    "overflow-wrap",
     "overflow-x",
     "overflow-y",
     "padding",
+    "padding-block-end",
+    "padding-block-start",
+    "padding-inline-end",
+    "padding-inline-start",
     "perspective",
     "perspective-origin",
     "place-content",
@@ -130,6 +156,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "scrollbar-color",
     "scrollbar-gutter",
     "scrollbar-width",
+    "shape-outside",
     "table-layout",
     "text-decoration",
     "text-decoration-color",
@@ -137,9 +164,11 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "text-decoration-skip-ink",
     "text-decoration-style",
     "text-decoration-thickness",
+    "text-orientation",
     "text-overflow",
     "text-shadow",
     "text-underline-offset",
+    "text-wrap",
     "transform",
     "transform-origin",
     "transform-style",
@@ -149,9 +178,12 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "transition-timing-function",
     "user-select",
     "visibility",
+    "white-space",
     "width",
     "will-change",
+    "word-break",
     "word-spacing",
+    "writing-mode",
     "z-index",
 ];
 
@@ -581,6 +613,291 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
     }
 
     match prop {
+        "float" => match val {
+            "left" => sink.push_base(PropValue::Float(Float::Left)),
+            "right" => sink.push_base(PropValue::Float(Float::Right)),
+            "inline-start" => sink.push_base(PropValue::Float(Float::Start)),
+            "inline-end" => sink.push_base(PropValue::Float(Float::End)),
+            "none" => sink.push_base(PropValue::Float(Float::None)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'left', 'right', 'inline-start', 'inline-end', or 'none'",
+                ));
+            }
+        },
+        "clear" => match val {
+            "left" => sink.push_base(PropValue::Clear(Clear::Left)),
+            "right" => sink.push_base(PropValue::Clear(Clear::Right)),
+            "both" => sink.push_base(PropValue::Clear(Clear::Both)),
+            "inline-start" => sink.push_base(PropValue::Clear(Clear::Start)),
+            "inline-end" => sink.push_base(PropValue::Clear(Clear::End)),
+            "none" => sink.push_base(PropValue::Clear(Clear::None)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'left', 'right', 'both', 'inline-start', 'inline-end', or 'none'",
+                ));
+            }
+        },
+        "shape-outside" => {
+            let trimmed = val.trim();
+            let shape = if trimmed == "none" {
+                Some(ShapeOutside::None)
+            } else if trimmed == "margin-box" {
+                Some(ShapeOutside::MarginBox)
+            } else if let Some(inner) = trimmed
+                .strip_prefix("circle(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let arg = inner.trim();
+                if arg.is_empty() || arg == "closest-side" {
+                    Some(ShapeOutside::Circle(5000))
+                } else if let Some(pct) = arg
+                    .split_whitespace()
+                    .next()
+                    .and_then(|tok| tok.strip_suffix('%'))
+                    .and_then(|n| n.parse::<f32>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                {
+                    let bp = (pct * 100.0).round().clamp(0.0, 10000.0) as u16;
+                    Some(ShapeOutside::Circle(bp))
+                } else {
+                    None
+                }
+            } else if trimmed.starts_with("ellipse(") && trimmed.ends_with(')') {
+                Some(ShapeOutside::Ellipse)
+            } else {
+                None
+            };
+            let shape = shape.ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'margin-box', 'circle(50%)', or 'ellipse(...)'",
+                )
+            })?;
+            sink.push_base(PropValue::ShapeOutside(shape));
+        }
+        "writing-mode" => match val {
+            "horizontal-tb" => sink.push_base(PropValue::WritingMode(WritingMode::HorizontalTb)),
+            "vertical-rl" => sink.push_base(PropValue::WritingMode(WritingMode::VerticalRl)),
+            "vertical-lr" => sink.push_base(PropValue::WritingMode(WritingMode::VerticalLr)),
+            "sideways-rl" => sink.push_base(PropValue::WritingMode(WritingMode::SidewaysRl)),
+            "sideways-lr" => sink.push_base(PropValue::WritingMode(WritingMode::SidewaysLr)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'horizontal-tb', 'vertical-rl', 'vertical-lr', 'sideways-rl', or 'sideways-lr'",
+                ));
+            }
+        },
+        "text-orientation" => match val {
+            "mixed" => sink.push_base(PropValue::TextOrientation(TextOrientation::Mixed)),
+            "upright" => sink.push_base(PropValue::TextOrientation(TextOrientation::Upright)),
+            "sideways" => sink.push_base(PropValue::TextOrientation(TextOrientation::Sideways)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'mixed', 'upright', or 'sideways'",
+                ));
+            }
+        },
+        "direction" => match val {
+            "ltr" => sink.push_base(PropValue::Direction(IssDirection::Ltr)),
+            "rtl" => sink.push_base(PropValue::Direction(IssDirection::Rtl)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'ltr' or 'rtl'",
+                ));
+            }
+        },
+        "list-style-type" => {
+            let spec = parse_list_style_type_spec(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS counter style ('disc', 'circle', 'square', 'decimal', 'decimal-leading-zero', 'lower-alpha', 'upper-roman', 'none', ...) or a quoted string",
+                )
+            })?;
+            sink.push_base(PropValue::ListStyleType(spec));
+        }
+        "list-style-position" => match val {
+            "inside" => sink.push_base(PropValue::ListStylePosition(ListStylePosition::Inside)),
+            "outside" => sink.push_base(PropValue::ListStylePosition(ListStylePosition::Outside)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'inside' or 'outside'",
+                ));
+            }
+        },
+        "list-style-image" => {
+            if val.eq_ignore_ascii_case("none") {
+                sink.push_base(PropValue::ListStyleImage(None));
+            } else {
+                let img = parse_list_style_image_spec(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "'none' or url(...)")
+                })?;
+                sink.push_base(PropValue::ListStyleImage(Some(img)));
+            }
+        }
+        "text-wrap" => match val {
+            "wrap" => sink.push_base(PropValue::TextWrap(TextWrap::Wrap)),
+            "nowrap" => sink.push_base(PropValue::TextWrap(TextWrap::Nowrap)),
+            "balance" => sink.push_base(PropValue::TextWrap(TextWrap::Balance)),
+            "pretty" => sink.push_base(PropValue::TextWrap(TextWrap::Pretty)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'wrap', 'nowrap', 'balance', or 'pretty'",
+                ));
+            }
+        },
+        "word-break" => match val {
+            "normal" => sink.push_base(PropValue::WordBreak(WordBreak::Normal)),
+            "break-all" => sink.push_base(PropValue::WordBreak(WordBreak::All)),
+            "keep-all" => sink.push_base(PropValue::WordBreak(WordBreak::Keep)),
+            "break-word" => sink.push_base(PropValue::OverflowWrap(OverflowWrap::BreakWord)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal', 'break-all', 'keep-all', or 'break-word'",
+                ));
+            }
+        },
+        "overflow-wrap" => match val {
+            "normal" => sink.push_base(PropValue::OverflowWrap(OverflowWrap::Normal)),
+            "break-word" => sink.push_base(PropValue::OverflowWrap(OverflowWrap::BreakWord)),
+            "anywhere" => sink.push_base(PropValue::OverflowWrap(OverflowWrap::Anywhere)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal', 'break-word', or 'anywhere'",
+                ));
+            }
+        },
+        "hyphens" => match val {
+            "none" => sink.push_base(PropValue::Hyphens(Hyphens::None)),
+            "manual" => sink.push_base(PropValue::Hyphens(Hyphens::Manual)),
+            "auto" => sink.push_base(PropValue::Hyphens(Hyphens::Auto)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'manual', or 'auto'",
+                ));
+            }
+        },
+        "white-space" => match val {
+            "normal" => sink.push_base(PropValue::WhiteSpace(WhiteSpace::Normal)),
+            "nowrap" => sink.push_base(PropValue::WhiteSpace(WhiteSpace::Nowrap)),
+            "pre" => sink.push_base(PropValue::WhiteSpace(WhiteSpace::Pre)),
+            "pre-line" => sink.push_base(PropValue::WhiteSpace(WhiteSpace::PreLine)),
+            "pre-wrap" => sink.push_base(PropValue::WhiteSpace(WhiteSpace::PreWrap)),
+            "break-spaces" => sink.push_base(PropValue::WhiteSpace(WhiteSpace::BreakSpaces)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'normal', 'nowrap', 'pre', 'pre-line', 'pre-wrap', or 'break-spaces'",
+                ));
+            }
+        },
+        "padding-inline-start" | "padding-inline-end" | "padding-block-start" | "padding-block-end" => {
+            let len = parse_css_length_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a CSS length, percentage, or calc(...)")
+            })?;
+            match prop {
+                "padding-inline-start" => {
+                    sink.push_prop(PropValue::PaddingLeft(len.clone()), DirMask::Ltr, PropertyOrder::PADDING_SIDE);
+                    sink.push_prop(PropValue::PaddingRight(len), DirMask::Rtl, PropertyOrder::PADDING_SIDE);
+                }
+                "padding-inline-end" => {
+                    sink.push_prop(PropValue::PaddingRight(len.clone()), DirMask::Ltr, PropertyOrder::PADDING_SIDE);
+                    sink.push_prop(PropValue::PaddingLeft(len), DirMask::Rtl, PropertyOrder::PADDING_SIDE);
+                }
+                "padding-block-start" => {
+                    sink.push_base_order(PropValue::PaddingTop(len), PropertyOrder::PADDING_SIDE);
+                }
+                _ => {
+                    sink.push_base_order(PropValue::PaddingBottom(len), PropertyOrder::PADDING_SIDE);
+                }
+            }
+        }
+        "margin-inline-start" | "margin-inline-end" | "margin-block-start" | "margin-block-end" => {
+            let off = if val == "auto" {
+                OffsetExpr::Auto
+            } else {
+                OffsetExpr::Length(parse_css_length_expr(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "'auto', a CSS length, percentage, or calc(...)")
+                })?)
+            };
+            match prop {
+                "margin-inline-start" => {
+                    sink.push_prop(PropValue::MarginLeft(off.clone()), DirMask::Ltr, PropertyOrder::MARGIN_SIDE);
+                    sink.push_prop(PropValue::MarginRight(off), DirMask::Rtl, PropertyOrder::MARGIN_SIDE);
+                }
+                "margin-inline-end" => {
+                    sink.push_prop(PropValue::MarginRight(off.clone()), DirMask::Ltr, PropertyOrder::MARGIN_SIDE);
+                    sink.push_prop(PropValue::MarginLeft(off), DirMask::Rtl, PropertyOrder::MARGIN_SIDE);
+                }
+                "margin-block-start" => {
+                    sink.push_base_order(PropValue::MarginTop(off), PropertyOrder::MARGIN_SIDE);
+                }
+                _ => {
+                    sink.push_base_order(PropValue::MarginBottom(off), PropertyOrder::MARGIN_SIDE);
+                }
+            }
+        }
+        "inset-inline-start" | "inset-inline-end" | "inset-block-start" | "inset-block-end" => {
+            let off = if val == "auto" {
+                OffsetExpr::Auto
+            } else {
+                OffsetExpr::Length(parse_css_length_expr(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "'auto', a CSS length, percentage, or calc(...)")
+                })?)
+            };
+            match prop {
+                "inset-inline-start" => {
+                    sink.push_prop(PropValue::InsetLeft(off.clone()), DirMask::Ltr, PropertyOrder::INSET_SIDE);
+                    sink.push_prop(PropValue::InsetRight(off), DirMask::Rtl, PropertyOrder::INSET_SIDE);
+                }
+                "inset-inline-end" => {
+                    sink.push_prop(PropValue::InsetRight(off.clone()), DirMask::Ltr, PropertyOrder::INSET_SIDE);
+                    sink.push_prop(PropValue::InsetLeft(off), DirMask::Rtl, PropertyOrder::INSET_SIDE);
+                }
+                "inset-block-start" => {
+                    sink.push_base_order(PropValue::InsetTop(off), PropertyOrder::INSET_SIDE);
+                }
+                _ => {
+                    sink.push_base_order(PropValue::InsetBottom(off), PropertyOrder::INSET_SIDE);
+                }
+            }
+        }
         "border-collapse" => match val {
             "collapse" => sink.push_base(PropValue::BorderCollapse(BorderCollapse::Collapse)),
             "separate" => sink.push_base(PropValue::BorderCollapse(BorderCollapse::Separate)),
@@ -1467,7 +1784,7 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 ));
             }
         }
-        "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" => {
+        "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" | "inline-size" | "block-size" | "min-inline-size" | "max-inline-size" | "min-block-size" | "max-block-size" => {
             let size = match val {
                 "auto" => SizeExpr::Auto,
                 "none" => SizeExpr::None,
@@ -1484,11 +1801,11 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 })?),
             };
             let pv = match prop {
-                "width" => PropValue::Width(size),
-                "height" => PropValue::Height(size),
-                "min-width" => PropValue::MinWidth(size),
-                "max-width" => PropValue::MaxWidth(size),
-                "min-height" => PropValue::MinHeight(size),
+                "width" | "inline-size" => PropValue::Width(size),
+                "height" | "block-size" => PropValue::Height(size),
+                "min-width" | "min-inline-size" => PropValue::MinWidth(size),
+                "max-width" | "max-inline-size" => PropValue::MaxWidth(size),
+                "min-height" | "min-block-size" => PropValue::MinHeight(size),
                 _ => PropValue::MaxHeight(size),
             };
             sink.push_base(pv);
