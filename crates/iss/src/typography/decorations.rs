@@ -701,7 +701,18 @@ fn draw_text_config<Theme, Renderer>(
             deco.draw_fragments(renderer, &fragments, &clip);
         }
         for (idx, line) in state.lines.iter().enumerate() {
-            let avail_w = (bounds.width - line.indent).max(0.0);
+            let (col_origin_x, col_avail_w, row_idx) = if let Some(mc) = state.multicol_layout {
+                let col_idx = idx / mc.lines_per_col;
+                let row = idx % mc.lines_per_col;
+                (
+                    bounds.x + (col_idx as f32) * (mc.col_w + mc.col_gap),
+                    (mc.col_w - line.indent).max(0.0),
+                    row,
+                )
+            } else {
+                (bounds.x, (bounds.width - line.indent).max(0.0), idx)
+            };
+            let avail_w = col_avail_w;
             let (align_x, deco_left) = if let Some(ref deco) = cfg.inline_deco {
                 let (pl, pr, bl, br, _) = deco.fragment_edges(idx, state.lines.len());
                 let fw = bl + pl + line.width + pr + br;
@@ -719,8 +730,8 @@ fn draw_text_config<Theme, Renderer>(
                 };
                 (ax, 0.0)
             };
-            let lx = bounds.x + line.indent + align_x + deco_left;
-            let ly = bounds.y.floor() + (idx as f32) * state.line_h_px;
+            let lx = col_origin_x + line.indent + align_x + deco_left;
+            let ly = bounds.y.floor() + (row_idx as f32) * state.line_h_px;
             let ty = ly;
             for (span_idx, span) in line.spans.iter().enumerate() {
                 if let Some((bg, pad, rad, bw, bh)) = span.bg_box {

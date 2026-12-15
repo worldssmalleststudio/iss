@@ -101,6 +101,7 @@ pub(super) struct TextStylePropsKey {
     pub(super) font_smoothing: u8,
     pub(super) font_features_sig: u64,
     pub(super) inline_deco_sig: u64,
+    pub(super) multicol_sig: u64,
 }
 
 /// Complete `#[derive(Hash, PartialEq, Eq)]` cache key covering text content AND every
@@ -227,6 +228,19 @@ impl TextStylePropsKey {
         } else {
             0
         };
+        let multicol_sig = crate::frame_context::FrameContext::with(|fc| {
+            if let Some(mc) = fc.multicol_text_ctx.get() {
+                let mut h = FnvHasher::new();
+                mc.col_count.hash(&mut h);
+                f32_bits(mc.col_w).hash(&mut h);
+                f32_bits(mc.col_gap).hash(&mut h);
+                mc.max_col_h.map(f32_bits).hash(&mut h);
+                mc.balance.hash(&mut h);
+                h.finish()
+            } else {
+                0
+            }
+        });
         Self {
             native_mode,
             font_size_bits: f32_bits(font_sz_px),
@@ -258,6 +272,7 @@ impl TextStylePropsKey {
             font_smoothing: cfg.font_smoothing.map_or(0, |s| s as u8),
             font_features_sig,
             inline_deco_sig,
+            multicol_sig,
         }
     }
 }
@@ -359,6 +374,14 @@ pub(super) struct MeasuredLine<P: Paragraph> {
     pub(super) spans: Vec<PlacedSpan<P>>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct MultiColLinesLayout {
+    pub(super) col_w: f32,
+    pub(super) col_gap: f32,
+    pub(super) lines_per_col: usize,
+    pub(super) cols_used: usize,
+}
+
 /// Unified `Tree` state for [`crate::IssText`] caching shaped native paragraphs, multi-line
 /// spans, full derived [`TextStyleKey`], and `tabular-nums` digit-width measurements.
 pub(crate) struct IssTextState<P: Paragraph> {
@@ -366,6 +389,7 @@ pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) raw_buffer: Option<RawTextBuffer>,
     pub(super) drop_cap: Option<PlacedDropCap<P>>,
     pub(super) lines: Vec<MeasuredLine<P>>,
+    pub(super) multicol_layout: Option<MultiColLinesLayout>,
     pub(super) total_size: Size,
     pub(super) line_h_px: f32,
     pub(super) font_sz_px: f32,
@@ -379,6 +403,7 @@ pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) alt_raw_buffer: Option<RawTextBuffer>,
     pub(super) alt_drop_cap: Option<PlacedDropCap<P>>,
     pub(super) alt_lines: Vec<MeasuredLine<P>>,
+    pub(super) alt_multicol_layout: Option<MultiColLinesLayout>,
     pub(super) alt_total_size: Size,
     pub(super) alt_key: Option<TextStyleKey>,
     pub(super) alt_hash: u64,
@@ -393,6 +418,7 @@ impl<P: Paragraph> Default for IssTextState<P> {
             raw_buffer: None,
             drop_cap: None,
             lines: Vec::new(),
+            multicol_layout: None,
             total_size: Size::ZERO,
             line_h_px: 24.0,
             font_sz_px: 16.0,
@@ -404,6 +430,7 @@ impl<P: Paragraph> Default for IssTextState<P> {
             alt_raw_buffer: None,
             alt_drop_cap: None,
             alt_lines: Vec::new(),
+            alt_multicol_layout: None,
             alt_total_size: Size::ZERO,
             alt_key: None,
             alt_hash: 0,
@@ -628,7 +655,10 @@ impl<'a> TextConfig<'a> {
             return layout::Node::new(sz);
         }
 
-        if self.can_use_native_paragraph(inside_indent) {
+        let multicol_ctx = crate::frame_context::FrameContext::with(|fc| fc.multicol_text_ctx.get())
+            .filter(|mc| mc.col_count > 1 && mc.col_w > 0.0);
+
+        if multicol_ctx.is_none() && self.can_use_native_paragraph(inside_indent) {
             let eff_w = resolve_text_axis_len(self.style_width, self.fast_width, limits.max().width);
             let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
             let resolved_size = self
@@ -734,7 +764,7 @@ impl<'a> TextConfig<'a> {
         let eff_w = resolve_text_axis_len(self.style_width, self.width, limits.max().width);
         let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
         let limits = limits.width(eff_w).height(eff_h);
-        let max_w = limits.max().width;
+        let max_w = multicol_ctx.map_or(limits.max().width, |mc| mc.col_w);
         let font_sz = self
             .font_size
             .unwrap_or_else(|| renderer.default_size().0);
@@ -753,6 +783,12 @@ impl<'a> TextConfig<'a> {
         );
         if state.native_para.is_none() && state.matches_key(&self.content, props) {
             state.cached_rtl = rtl;
+            if let Some(mc_out) = state.multicol_layout {
+                crate::frame_context::FrameContext::with(|fc| {
+                    fc.multicol_text_used_cols.set(mc_out.cols_used);
+                });
+                return layout::Node::new(state.total_size);
+            }
             let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
         }
@@ -765,12 +801,19 @@ impl<'a> TextConfig<'a> {
         {
             std::mem::swap(&mut state.lines, &mut state.alt_lines);
             std::mem::swap(&mut state.drop_cap, &mut state.alt_drop_cap);
+            std::mem::swap(&mut state.multicol_layout, &mut state.alt_multicol_layout);
             std::mem::swap(&mut state.total_size, &mut state.alt_total_size);
             std::mem::swap(&mut state.cached_key, &mut state.alt_key);
             std::mem::swap(&mut state.cached_hash, &mut state.alt_hash);
             state.native_para = None;
             state.raw_buffer = None;
             state.cached_rtl = rtl;
+            if let Some(mc_out) = state.multicol_layout {
+                crate::frame_context::FrameContext::with(|fc| {
+                    fc.multicol_text_used_cols.set(mc_out.cols_used);
+                });
+                return layout::Node::new(state.total_size);
+            }
             let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
         }
@@ -780,6 +823,7 @@ impl<'a> TextConfig<'a> {
             state.alt_raw_buffer = None;
             state.alt_lines = std::mem::take(&mut state.lines);
             state.alt_drop_cap = state.drop_cap.take();
+            state.alt_multicol_layout = state.multicol_layout.take();
             state.alt_total_size = state.total_size;
             state.alt_key = state.cached_key.take();
             state.alt_hash = state.cached_hash;
@@ -788,6 +832,7 @@ impl<'a> TextConfig<'a> {
         state.native_para = None;
         state.raw_buffer = None;
         state.drop_cap = None;
+        state.multicol_layout = None;
 
         let line_h_px = resolve_line_height_px(self.line_height, font_sz);
         let iced_lh = adv_text::LineHeight::Absolute(Pixels(line_h_px));
@@ -1335,10 +1380,39 @@ impl<'a> TextConfig<'a> {
         } else {
             final_w
         };
-        let resolved = limits.resolve(eff_w, eff_h, Size::new(final_w, total_h));
+        let (resolved, out_total_size) = if let Some(mc) = multicol_ctx
+            && measured.len() > 1
+        {
+            let total_lines_n = measured.len();
+            let lines_per_col = if !mc.balance
+                && let Some(cap_h) = mc.max_col_h
+            {
+                ((cap_h / line_h_px).floor() as usize).max(1)
+            } else {
+                total_lines_n.div_ceil(mc.col_count).max(1)
+            };
+            let cols_used = total_lines_n.div_ceil(lines_per_col).max(1);
+            let span_w = (mc.col_count as f32) * mc.col_w
+                + (mc.col_count.saturating_sub(1) as f32) * mc.col_gap;
+            let span_h = (lines_per_col as f32) * line_h_px;
+            state.multicol_layout = Some(MultiColLinesLayout {
+                col_w: mc.col_w,
+                col_gap: mc.col_gap,
+                lines_per_col,
+                cols_used,
+            });
+            crate::frame_context::FrameContext::with(|fc| {
+                fc.multicol_text_used_cols.set(cols_used);
+            });
+            let sz = Size::new(span_w, span_h);
+            (sz, sz)
+        } else {
+            let sz = Size::new(final_w, total_h);
+            (limits.resolve(eff_w, eff_h, sz), sz)
+        };
 
         state.lines = measured;
-        state.total_size = Size::new(final_w, total_h);
+        state.total_size = out_total_size;
         state.line_h_px = line_h_px;
         state.font_sz_px = font_sz;
         state.resolved_font = resolved_font;

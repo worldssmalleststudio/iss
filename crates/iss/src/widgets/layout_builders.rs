@@ -744,6 +744,8 @@ where
         .collect();
     let cols_spec = style.columns().unwrap_or(Columns::Auto);
     let col_gap = style.gap_x().unwrap_or(16.0);
+    let col_fill = style.column_fill().unwrap_or(ColumnFill::Balance);
+    let col_rule = style.resolved_column_rule();
     let (_, box_h, _) = resolve_box_lengths(&style);
     let inner_h = if !matches!(box_h, Length::Shrink) {
         Length::Fill
@@ -751,7 +753,9 @@ where
         Length::Shrink
     };
 
-    let multicol = IssColumns::new(children_vec, cols_spec, col_gap, Length::Fill, inner_h);
+    let multicol = IssColumns::new(children_vec, cols_spec, col_gap, Length::Fill, inner_h)
+        .with_column_fill(col_fill)
+        .with_column_rule(col_rule);
     wrap_in_styled_container_with_state(
         multicol.into(),
         &style,
@@ -991,6 +995,7 @@ where
             break_before: style.break_before(),
             break_after: style.break_after(),
             break_inside: style.break_inside(),
+            column_span: style.column_span().unwrap_or(ColumnSpan::None),
             margin_bottom: margin[2],
             has_flex_grid,
             flex_grid: if has_flex_grid {

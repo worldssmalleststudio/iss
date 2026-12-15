@@ -52,6 +52,52 @@ pub(crate) enum LayoutProbeMode {
     FlexContentMinMain { is_row: bool },
 }
 
+/// Scoped multi-column text fragmentation context passed from [`crate::IssColumns`] into
+/// [`crate::IssText`] so a multi-line paragraph flows naturally across columns instead of
+/// behaving as an indivisible monolith.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MultiColTextCtx {
+    pub(crate) col_count: usize,
+    pub(crate) col_w: f32,
+    pub(crate) col_gap: f32,
+    pub(crate) max_col_h: Option<f32>,
+    pub(crate) balance: bool,
+}
+
+/// Scoped RAII guard for [`FrameContext::multicol_text_ctx`].
+pub(crate) struct MultiColTextGuard {
+    prev_ctx: Option<MultiColTextCtx>,
+    prev_used: usize,
+}
+
+impl MultiColTextGuard {
+    #[inline]
+    pub(crate) fn enter(ctx: MultiColTextCtx) -> Self {
+        FrameContext::with(|fc| {
+            let prev_ctx = fc.multicol_text_ctx.replace(Some(ctx));
+            let prev_used = fc.multicol_text_used_cols.replace(0);
+            Self {
+                prev_ctx,
+                prev_used,
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn used_cols(&self) -> usize {
+        FrameContext::with(|fc| fc.multicol_text_used_cols.get())
+    }
+}
+
+impl Drop for MultiColTextGuard {
+    fn drop(&mut self) {
+        let _ = FrameContext::try_with(|fc| {
+            fc.multicol_text_ctx.set(self.prev_ctx);
+            fc.multicol_text_used_cols.set(self.prev_used);
+        });
+    }
+}
+
 /// Scoped RAII guard for [`FrameContext::layout_probe_mode`].
 pub(crate) struct LayoutProbeGuard {
     prev: LayoutProbeMode,
@@ -650,6 +696,8 @@ pub(crate) struct FrameContext {
     pub(crate) child_clamp_radius: Cell<Option<ResolvedCorners>>,
     pub(crate) layout_cb_stack: RefCell<Vec<iced::Size>>,
     pub(crate) layout_probe_mode: Cell<LayoutProbeMode>,
+    pub(crate) multicol_text_ctx: Cell<Option<MultiColTextCtx>>,
+    pub(crate) multicol_text_used_cols: Cell<usize>,
     pub(crate) scroll_flex_cross_h: Cell<Option<f32>>,
     pub(crate) delegate_insets: Cell<Option<DelegateInsets>>,
     pub(crate) in_flex_item_layout: Cell<bool>,
@@ -740,6 +788,8 @@ impl FrameContext {
             child_clamp_radius: Cell::new(None),
             layout_cb_stack: RefCell::new(Vec::new()),
             layout_probe_mode: Cell::new(LayoutProbeMode::Normal),
+            multicol_text_ctx: Cell::new(None),
+            multicol_text_used_cols: Cell::new(0),
             scroll_flex_cross_h: Cell::new(None),
             delegate_insets: Cell::new(None),
             in_flex_item_layout: Cell::new(false),

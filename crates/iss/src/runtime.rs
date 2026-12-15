@@ -43,7 +43,8 @@ use iss_core::values::{
 use iss_core::{
     AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility, BgClip,
     BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    CaptionSide, Clear, ColorScheme, Columns, ContainerType, Cursor, Display, FieldSizing,
+    CaptionSide, Clear, ColorScheme, ColumnFill, ColumnSpan, Columns, ContainerType, Cursor,
+    Display, FieldSizing,
     FlexDirection, FlexWrap, Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
     FontWeight, ForcedColorAdjust, GridAutoFlow, GridLine, Hyphens, Isolation, IssColor,
     IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp, ListStylePosition,
@@ -314,6 +315,8 @@ impl IssRuntime {
         let _ = self.object_fit(&l.object_fit);
         let _ = self.object_position(&l.object_position);
         let _ = self.columns(&l.columns);
+        let _ = self.column_fill(&l.column_fill);
+        let _ = self.column_span(&l.column_span);
         let _ = self.break_before(&l.break_before);
         let _ = self.break_after(&l.break_after);
         let _ = self.break_inside(&l.break_inside);
@@ -357,6 +360,11 @@ impl IssRuntime {
             let _ = self.outline_style(&ol.style);
             let _ = self.outline_color(&ol.color);
             let _ = self.outline_offset(&ol.offset_px);
+        }
+        if let Some(ref cr) = s.column_rule {
+            let _ = self.column_rule_width(&cr.width_px);
+            let _ = self.column_rule_style(&cr.style);
+            let _ = self.column_rule_color(&cr.color);
         }
         let _ = self.ring(&s.ring);
         let _ = self.divide_x(&s.divide_x);
@@ -771,6 +779,14 @@ impl LayoutStyleSink for IssRuntime {
         self.note(*v != Columns::Auto, 17);
         Handled::prove(runtime_witness())
     }
+    fn column_fill(&mut self, v: &ColumnFill) -> Handled<prop_tags::ColumnFill> {
+        self.note(*v != ColumnFill::Balance, 40);
+        Handled::prove(runtime_witness())
+    }
+    fn column_span(&mut self, v: &ColumnSpan) -> Handled<prop_tags::ColumnSpan> {
+        self.note(*v != ColumnSpan::None, 41);
+        Handled::prove(runtime_witness())
+    }
     fn break_before(&mut self, v: &BreakEdge) -> Handled<prop_tags::BreakBefore> {
         self.break_before = *v;
         Handled::prove(runtime_witness())
@@ -962,6 +978,18 @@ impl PaintStyleSink for IssRuntime {
     }
     fn outline_offset(&mut self, v: &f32) -> Handled<prop_tags::OutlineOffset> {
         self.outline_offset = *v;
+        Handled::prove(runtime_witness())
+    }
+    fn column_rule_width(&mut self, v: &f32) -> Handled<prop_tags::ColumnRuleWidth> {
+        self.note(*v > 0.0, 42);
+        Handled::prove(runtime_witness())
+    }
+    fn column_rule_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::ColumnRuleStyle> {
+        self.note(!matches!(v, BorderStyle::None | BorderStyle::Hidden), 43);
+        Handled::prove(runtime_witness())
+    }
+    fn column_rule_color(&mut self, v: &IssColor) -> Handled<prop_tags::ColumnRuleColor> {
+        self.note(v.a > 0, 44);
         Handled::prove(runtime_witness())
     }
     fn ring(&mut self, v: &Option<ResolvedRing>) -> Handled<prop_tags::Ring> {

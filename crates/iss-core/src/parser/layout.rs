@@ -642,26 +642,8 @@ fn parse_columns(token: &str) -> Option<Columns> {
     }
 
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        if let Some(px_str) = inner.strip_suffix("px") {
-            let px: f32 = px_str.parse().ok()?;
-            if px.is_finite() && px > 0.0 {
-                return Some(Columns::Width(px));
-            }
-            return None;
-        }
-        if let Some(rem_str) = inner.strip_suffix("rem") {
-            let rem: f32 = rem_str.parse().ok()?;
-            let px = rem * 16.0;
-            if px.is_finite() && px > 0.0 {
-                return Some(Columns::Width(px));
-            }
-            return None;
-        }
-        let n: u16 = inner.parse().ok()?;
-        if n >= 1 {
-            return Some(Columns::Count(n));
-        }
-        return None;
+        let decoded = decode_tailwind_arbitrary_str(inner);
+        return parse_css_columns_value(decoded.trim());
     }
 
     let n: u16 = token.parse().ok()?;
@@ -669,6 +651,63 @@ fn parse_columns(token: &str) -> Option<Columns> {
         Some(Columns::Count(n))
     } else {
         None
+    }
+}
+
+/// Parses a CSS `columns` shorthand value (`auto`, `<count>`, `<width>`, `<count> <width>`, or `<width> <count>`).
+pub(super) fn parse_css_columns_value(val: &str) -> Option<Columns> {
+    let parts: Vec<&str> = val.split_whitespace().collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return None;
+    }
+    let parse_width_px = |s: &str| -> Option<f32> {
+        if let Some(px_str) = s.strip_suffix("px") {
+            let px: f32 = px_str.parse().ok()?;
+            return (px.is_finite() && px > 0.0).then_some(px);
+        }
+        if let Some(rem_str) = s.strip_suffix("rem") {
+            let rem: f32 = rem_str.parse().ok()?;
+            let px = rem * 16.0;
+            return (px.is_finite() && px > 0.0).then_some(px);
+        }
+        if let Some(em_str) = s.strip_suffix("em") {
+            let em: f32 = em_str.parse().ok()?;
+            let px = em * 16.0;
+            return (px.is_finite() && px > 0.0).then_some(px);
+        }
+        None
+    };
+    let parse_count = |s: &str| -> Option<u16> {
+        let n: u16 = s.parse().ok()?;
+        (n >= 1).then_some(n)
+    };
+
+    let mut count: Option<u16> = None;
+    let mut width: Option<f32> = None;
+    let mut auto_seen = false;
+    for tok in parts {
+        if tok.eq_ignore_ascii_case("auto") {
+            auto_seen = true;
+        } else if let Some(px) = parse_width_px(tok) {
+            if width.is_some() {
+                return None;
+            }
+            width = Some(px);
+        } else if let Some(n) = parse_count(tok) {
+            if count.is_some() {
+                return None;
+            }
+            count = Some(n);
+        } else {
+            return None;
+        }
+    }
+    match (count, width) {
+        (Some(n), Some(w)) => Some(Columns::CountAndWidth(n, w)),
+        (Some(n), None) => Some(Columns::Count(n)),
+        (None, Some(w)) => Some(Columns::Width(w)),
+        (None, None) if auto_seen => Some(Columns::Auto),
+        (None, None) => None,
     }
 }
 

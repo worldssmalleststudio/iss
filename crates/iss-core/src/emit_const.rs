@@ -34,7 +34,8 @@ use crate::{
     AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility,
     BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderCollapse,
     BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, CaptionSide, Clear,
-    ColorScheme, Columns, ContainerType, Cursor, Display, FieldSizing, FlexDirection, FlexWrap,
+    ColorScheme, ColumnFill, ColumnSpan, Columns, ContainerType, Cursor, Display, FieldSizing,
+    FlexDirection, FlexWrap,
     Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
     ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, Hyphens,
     Isolation, IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp,
@@ -360,6 +361,8 @@ impl_emit_const_unit_enum!(
     ObjectPosition => "ObjectPosition",
     BreakEdge => "BreakEdge",
     BreakInside => "BreakInside",
+    ColumnFill => "ColumnFill",
+    ColumnSpan => "ColumnSpan",
     BoxDecorationBreak => "BoxDecorationBreak",
     BorderCollapse => "BorderCollapse",
     TableLayout => "TableLayout",
@@ -474,6 +477,11 @@ impl EmitConst for Columns {
             }
             Self::Width(w) => {
                 let _ = write!(out, "{root}::Columns::Width(");
+                emit_f32(*w, out);
+                out.push(')');
+            }
+            Self::CountAndWidth(n, w) => {
+                let _ = write!(out, "{root}::Columns::CountAndWidth({n}_u16, ");
                 emit_f32(*w, out);
                 out.push(')');
             }

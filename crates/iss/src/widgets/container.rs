@@ -1783,6 +1783,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
             break_before: mask.contains(PropId::BreakBefore).then_some(rt.break_before),
             break_after: mask.contains(PropId::BreakAfter).then_some(rt.break_after),
             break_inside: mask.contains(PropId::BreakInside).then_some(rt.break_inside),
+            column_span: style.column_span().unwrap_or(ColumnSpan::None),
             margin_bottom: margin[2],
             has_flex_grid,
             flex_grid,

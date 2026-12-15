@@ -582,6 +582,185 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 ));
             }
         },
+        "columns" => {
+            let c = super::layout::parse_css_columns_value(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', <count>, <width>, or '<count> <width>' (e.g. '2 40px')",
+                )
+            })?;
+            sink.push_base(PropValue::Columns(c));
+        }
+        "column-count" => {
+            let c = if val.eq_ignore_ascii_case("auto") {
+                Columns::Auto
+            } else {
+                let n: u16 = val.parse().map_err(|_| {
+                    invalid_arbitrary_val_error(raw_token, prop, val, "'auto' or a positive integer")
+                })?;
+                if n == 0 {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'auto' or a positive integer >= 1",
+                    ));
+                }
+                Columns::Count(n)
+            };
+            sink.push_base(PropValue::Columns(c));
+        }
+        "column-width" => {
+            let c = if val.eq_ignore_ascii_case("auto") {
+                Columns::Auto
+            } else {
+                match super::layout::parse_css_columns_value(val) {
+                    Some(Columns::Width(px)) => Columns::Width(px),
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'auto' or a positive CSS length (e.g. '44px')",
+                        ));
+                    }
+                }
+            };
+            sink.push_base(PropValue::Columns(c));
+        }
+        "column-gap" => {
+            let len = if val.eq_ignore_ascii_case("normal") {
+                LengthExpr::Px(16.0)
+            } else {
+                parse_css_length_expr(val).ok_or_else(|| {
+                    invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'normal' or a non-negative CSS length like '12px'",
+                    )
+                })?
+            };
+            sink.push_base_order(PropValue::GapX(len), PropertyOrder::GAP_AXIS);
+        }
+        "column-fill" => match val.to_ascii_lowercase().as_str() {
+            "balance" | "balance-all" => {
+                sink.push_base(PropValue::ColumnFill(ColumnFill::Balance))
+            }
+            "auto" => sink.push_base(PropValue::ColumnFill(ColumnFill::Auto)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'balance' or 'auto'",
+                ));
+            }
+        },
+        "column-span" => match val.to_ascii_lowercase().as_str() {
+            "none" => sink.push_base(PropValue::ColumnSpan(ColumnSpan::None)),
+            "all" => sink.push_base(PropValue::ColumnSpan(ColumnSpan::All)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or 'all'",
+                ));
+            }
+        },
+        "column-rule" => {
+            let (width, style, color) = parse_outline_shorthand(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "CSS column-rule shorthand like '2px solid #f59e0b' or 'none'",
+                )
+            })?;
+            let eff_style = match style.unwrap_or(OutlineStyle::None) {
+                OutlineStyle::Solid => BorderStyle::Solid,
+                OutlineStyle::Dashed => BorderStyle::Dashed,
+                OutlineStyle::Dotted => BorderStyle::Dotted,
+                OutlineStyle::Double => BorderStyle::Double,
+                OutlineStyle::Hidden => BorderStyle::Hidden,
+                OutlineStyle::None => BorderStyle::None,
+            };
+            sink.push_base_order(
+                PropValue::ColumnRuleStyle(eff_style),
+                PropertyOrder::OUTLINE_SHORTHAND,
+            );
+            if let Some(w) = width {
+                sink.push_base_order(
+                    PropValue::ColumnRuleWidth(w),
+                    PropertyOrder::OUTLINE_SHORTHAND,
+                );
+            } else if matches!(eff_style, BorderStyle::None | BorderStyle::Hidden) {
+                sink.push_base_order(
+                    PropValue::ColumnRuleWidth(LengthExpr::Px(0.0)),
+                    PropertyOrder::OUTLINE_SHORTHAND,
+                );
+            } else {
+                sink.push_base_order(
+                    PropValue::ColumnRuleWidth(LengthExpr::Px(3.0)),
+                    PropertyOrder::OUTLINE_SHORTHAND,
+                );
+            }
+            if let Some(c) = color {
+                sink.push_base_order(
+                    PropValue::ColumnRuleColor(c),
+                    PropertyOrder::OUTLINE_SHORTHAND,
+                );
+            }
+        }
+        "column-rule-width" => {
+            let w = parse_outline_width_expr(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'thin', 'medium', 'thick', or a non-negative CSS length",
+                )
+            })?;
+            sink.push_base_order(PropValue::ColumnRuleWidth(w), PropertyOrder::OUTLINE_LONGHAND);
+        }
+        "column-rule-style" => {
+            let st = match parse_outline_style_kw(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'hidden', 'solid', 'dashed', 'dotted', or 'double'",
+                )
+            })? {
+                OutlineStyle::Solid => BorderStyle::Solid,
+                OutlineStyle::Dashed => BorderStyle::Dashed,
+                OutlineStyle::Dotted => BorderStyle::Dotted,
+                OutlineStyle::Double => BorderStyle::Double,
+                OutlineStyle::Hidden => BorderStyle::Hidden,
+                OutlineStyle::None => BorderStyle::None,
+            };
+            sink.push_base_order(
+                PropValue::ColumnRuleStyle(st),
+                PropertyOrder::OUTLINE_LONGHAND,
+            );
+        }
+        "column-rule-color" => {
+            let c = parse_css_color_expr(val, None).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a valid CSS color or 'currentColor'",
+                )
+            })?;
+            sink.push_base_order(
+                PropValue::ColumnRuleColor(c),
+                PropertyOrder::OUTLINE_LONGHAND,
+            );
+        }
         "opacity" => {
             let v: f32 = if let Some(p) = val.strip_suffix('%') {
                 p.trim().parse::<f32>().map(|n| n / 100.0).map_err(|_| {

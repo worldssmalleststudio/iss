@@ -19,7 +19,8 @@ use crate::style::{
     AccentColor, AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, AuthoredCorners,
     BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgRepeat,
     BgSize, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
-    BreakEdge, BreakInside, CaptionSide, CaretColor, ColorScheme, Columns, ContainerType, Cursor,
+    BreakEdge, BreakInside, CaptionSide, CaretColor, ColorScheme, ColumnFill, ColumnSpan, Columns,
+    ContainerType, Cursor,
     Display, FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
     FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust, GridAutoFlow,
     GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, IssContrast, IssDirection,
@@ -723,6 +724,8 @@ fn fold_prop_tokens(
         PropValue::OutlineWidth(v) => PropValue::OutlineWidth(fold_len(v)),
         PropValue::OutlineOffset(v) => PropValue::OutlineOffset(fold_len(v)),
         PropValue::OutlineColor(c) => PropValue::OutlineColor(fold_col(c)),
+        PropValue::ColumnRuleWidth(v) => PropValue::ColumnRuleWidth(fold_len(v)),
+        PropValue::ColumnRuleColor(c) => PropValue::ColumnRuleColor(fold_col(c)),
         PropValue::DivideColor(c) => PropValue::DivideColor(fold_col(c)),
         PropValue::FontSize(v) => PropValue::FontSize(fold_len(v)),
         PropValue::FontFamily(crate::values::FontFamilyStackSpec(entries)) => {
@@ -2402,6 +2405,8 @@ impl StyleSpec {
             f = f.union(FeatureFlags::HAS_FLOAT_OR_CLEAR);
         }
         if mask.contains(PropId::Columns)
+            || mask.contains(PropId::ColumnFill)
+            || mask.contains(PropId::ColumnSpan)
             || mask.contains(PropId::BreakAfter)
             || mask.contains(PropId::BreakBefore)
             || mask.contains(PropId::BreakInside)
@@ -2759,6 +2764,36 @@ impl StyleSpec {
             _ => None,
         })
         .flatten()
+    }
+
+    #[inline]
+    pub fn column_fill(&self) -> Option<ColumnFill> {
+        self.with_base_prop(PropId::ColumnFill, |v| match v {
+            BasePropRef::Static(PropValue::ColumnFill(x))
+            | BasePropRef::Owned(PropValue::ColumnFill(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    #[inline]
+    pub fn column_span(&self) -> Option<ColumnSpan> {
+        self.with_base_prop(PropId::ColumnSpan, |v| match v {
+            BasePropRef::Static(PropValue::ColumnSpan(x))
+            | BasePropRef::Owned(PropValue::ColumnSpan(x)) => Some(*x),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    pub fn resolved_column_rule(&self) -> Option<crate::values::ResolvedColumnRule> {
+        if !self.prop_mask().contains(PropId::ColumnRuleStyle)
+            && !self.prop_mask().contains(PropId::ColumnRuleWidth)
+            && !self.prop_mask().contains(PropId::ColumnRuleColor)
+        {
+            return None;
+        }
+        self.compute_default().surface.column_rule
     }
 
     #[inline]
@@ -4378,6 +4413,7 @@ fn extract_len_px<S: Storage>(pv: &PropValue<S>) -> Option<f32> {
         | PropValue::BorderLeftWidth(v)
         | PropValue::OutlineWidth(v)
         | PropValue::OutlineOffset(v)
+        | PropValue::ColumnRuleWidth(v)
         | PropValue::FontSize(v)
         | PropValue::TextIndent(v)
         | PropValue::BorderSpacingX(v)
@@ -4473,6 +4509,7 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::BorderLeftWidth(v)
         | PropValue::OutlineWidth(v)
         | PropValue::OutlineOffset(v)
+        | PropValue::ColumnRuleWidth(v)
         | PropValue::FontSize(v)
         | PropValue::TextIndent(v)
         | PropValue::ScrollMarginTop(v)
@@ -4511,6 +4548,7 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::BorderBottomColor(c)
         | PropValue::BorderLeftColor(c) => col_has_var(c),
         PropValue::OutlineColor(c)
+        | PropValue::ColumnRuleColor(c)
         | PropValue::TextDecorationColor(c)
         | PropValue::DivideColor(c)
         | PropValue::AccentColor(ColorOrAuto::Color(c))
@@ -5313,6 +5351,7 @@ impl StyleSpec {
                     | PropValue::BorderLeftWidth(l)
                     | PropValue::OutlineWidth(l)
                     | PropValue::OutlineOffset(l)
+                    | PropValue::ColumnRuleWidth(l)
                     | PropValue::FontSize(l)
                     | PropValue::TextIndent(l)
                     | PropValue::WordSpacing(l)
@@ -6264,6 +6303,9 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn flex_wrap(&self) -> Option<FlexWrap> { self.inner.get_flex_wrap() }
     #[inline] pub fn aspect_ratio(&self) -> Option<AspectRatio> { self.inner.get_aspect_ratio() }
     #[inline] pub fn columns(&self) -> Option<Columns> { self.inner.get_columns() }
+    #[inline] pub fn column_fill(&self) -> Option<ColumnFill> { self.inner.column_fill() }
+    #[inline] pub fn column_span(&self) -> Option<ColumnSpan> { self.inner.column_span() }
+    #[inline] pub fn resolved_column_rule(&self) -> Option<crate::values::ResolvedColumnRule> { self.inner.resolved_column_rule() }
     #[inline] pub fn order(&self) -> Option<i32> { self.inner.get_order() }
     #[inline] pub fn bg(&self) -> Option<IssColor> { self.inner.get_bg() }
     #[inline] pub fn bg_size(&self) -> Option<BgSize> { self.inner.get_bg_size() }

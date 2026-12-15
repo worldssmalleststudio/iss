@@ -33,7 +33,8 @@ use crate::{
     AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, AttrKind, AttrTarget,
     BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BgSizeDim,
     BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    CaptionSide, Clear, ColorScheme, Columns, ContainerType, Cursor, Display, FieldSizing,
+    CaptionSide, Clear, ColorScheme, ColumnFill, ColumnSpan, Columns, ContainerType, Cursor,
+    Display, FieldSizing,
     FlexDirection, FlexWrap, Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
     FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
     Hyphens, Isolation, IssDirection, IssThemeMode, JustifyContent, JustifyItems, JustifySelf,
@@ -1036,6 +1037,21 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 Columns::Auto => String::from("auto"),
                 Columns::Count(n) => format!("{n}"),
                 Columns::Width(px) => fmt_px(*px),
+                Columns::CountAndWidth(n, px) => format!("{n} {}", fmt_px(*px)),
+            }
+        )),
+        PropValue::ColumnFill(v) => out.push(format!(
+            "column-fill: {}{imp}",
+            match v {
+                ColumnFill::Balance => "balance",
+                ColumnFill::Auto => "auto",
+            }
+        )),
+        PropValue::ColumnSpan(v) => out.push(format!(
+            "column-span: {}{imp}",
+            match v {
+                ColumnSpan::None => "none",
+                ColumnSpan::All => "all",
             }
         )),
         PropValue::BreakBefore(v) => {
@@ -1255,6 +1271,23 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
         }
         PropValue::OutlineOffset(v) => {
             out.push(format!("outline-offset: {}{imp}", fmt_length_expr(v)))
+        }
+        PropValue::ColumnRuleWidth(v) => {
+            out.push(format!("column-rule-width: {}{imp}", fmt_length_expr(v)))
+        }
+        PropValue::ColumnRuleStyle(v) => out.push(format!(
+            "column-rule-style: {}{imp}",
+            match v {
+                BorderStyle::Solid => "solid",
+                BorderStyle::Dashed => "dashed",
+                BorderStyle::Dotted => "dotted",
+                BorderStyle::Double => "double",
+                BorderStyle::Hidden => "hidden",
+                BorderStyle::None => "none",
+            }
+        )),
+        PropValue::ColumnRuleColor(v) => {
+            out.push(format!("column-rule-color: {}{imp}", fmt_color_expr(v)))
         }
         PropValue::Ring(decl) => emit_ring_decl(decl, imp, out),
         PropValue::DivideX(v) => {

@@ -540,6 +540,25 @@ pub enum Columns {
     Count(u16),
     /// Ideal column width in pixels (`columns-3xs`..`columns-7xl`, `columns-[140px]`).
     Width(f32),
+    /// Combined CSS `columns: <count> <width>` shorthand (e.g. `[columns:2_40px]`).
+    CountAndWidth(u16, f32),
+}
+
+/// CSS `column-fill` balancing mode (`[column-fill:balance]` | `[column-fill:auto]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ColumnFill {
+    Balance = 1,
+    Auto = 2,
+}
+
+/// CSS `column-span` spanning mode (`[column-span:none]` | `[column-span:all]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ColumnSpan {
+    #[default]
+    None = 1,
+    All = 2,
 }
 
 /// Column/page break behavior before or after an element (`break-before-*`, `break-after-*`).

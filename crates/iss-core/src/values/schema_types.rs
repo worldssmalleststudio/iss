@@ -1035,6 +1035,14 @@ pub struct ResolvedOutline {
     pub offset_px: f32,
 }
 
+/// Resolved CSS `column-rule` stored in `ComputedSurface`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedColumnRule {
+    pub width_px: f32,
+    pub style: crate::style::BorderStyle,
+    pub color: IssColor,
+}
+
 /// Resolved ring stored in `ComputedSurface`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedRing {

@@ -24,7 +24,8 @@ use crate::style::spec::{
     MediaFlags, Predicate, Rule, StyleSpec, StyleSpecData, TokenRule,
 };
 use crate::style::{
-    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, GradientInterp, IssDirection,
+    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BorderStyle, GradientInterp,
+    IssDirection,
     MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, OutlineStyle, PseudoElement,
     RadialExtent, SelectorEvalContext, ShadowPreset,
 };
@@ -40,7 +41,8 @@ use crate::values::{
     LineHeightExpr, LinearDirection, MaskImageDecl, MaskStack, OffsetExpr, PaintImage,
     PaintImageSpec, RadialSizeSpec, ResolvedBorderImage, ResolvedBorderImageOutset,
     ResolvedBorderImageOutsetDim, ResolvedBorderImageWidth, ResolvedBorderImageWidthDim,
-    ResolvedBoxShadow, ResolvedCornerRadius, ResolvedGradientKind, ResolvedGradientStop,
+    ResolvedBoxShadow, ResolvedColumnRule, ResolvedCornerRadius, ResolvedGradientKind,
+    ResolvedGradientStop,
     ResolvedGridTemplate, ResolvedGridTrack, ResolvedGridTrackBound, ResolvedLength,
     ResolvedLineHeight, ResolvedOffset, ResolvedOutline, ResolvedRing, ResolvedScrollbarColors,
     ResolvedSize, RingDecl, ScrollbarColorsSpec, SizeExpr, TransformDecl, TransformList,
@@ -1551,6 +1553,20 @@ pub fn compute_data_with_ctx<S: Storage>(
         offset_px: 0.0_f32,
         touched: false,
     };
+    struct ColumnRuleAcc {
+        width_px: f32,
+        width_set: bool,
+        style: BorderStyle,
+        color: IssColor,
+        touched: bool,
+    }
+    let mut column_rule = ColumnRuleAcc {
+        width_px: 0.0_f32,
+        width_set: false,
+        style: BorderStyle::None,
+        color: text_env_arc.color,
+        touched: false,
+    };
     let mut bg_clip_explicit = false;
 
     if !rules.is_empty() {
@@ -1624,6 +1640,7 @@ pub fn compute_data_with_ctx<S: Storage>(
             text_reset: &mut Option<ComputedTextReset>,
             animation: &mut Option<ComputedAnimation>,
             outline: &mut OutlineAcc,
+            column_rule: &mut ColumnRuleAcc,
             bg_clip_explicit: &mut bool,
             mut text_env_mut: &mut Option<crate::values::TextEnv>,
             text_env_arc: &Arc<crate::values::TextEnv>,
@@ -1709,6 +1726,8 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::ObjectFit(v) => layout.object_fit = *v,
                 PropValue::ObjectPosition(v) => layout.object_position = *v,
                 PropValue::Columns(v) => layout.columns = *v,
+                PropValue::ColumnFill(v) => layout.column_fill = *v,
+                PropValue::ColumnSpan(v) => layout.column_span = *v,
                 PropValue::BreakBefore(v) => layout.break_before = *v,
                 PropValue::BreakAfter(v) => layout.break_after = *v,
                 PropValue::BreakInside(v) => layout.break_inside = *v,
@@ -1875,6 +1894,21 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::OutlineOffset(v) => {
                     outline.offset_px = ctx.length_px(v);
                     outline.touched = true;
+                }
+                PropValue::ColumnRuleWidth(v) => {
+                    column_rule.width_px = ctx.length_px(v).max(0.0);
+                    column_rule.width_set = true;
+                    column_rule.touched = true;
+                }
+                PropValue::ColumnRuleStyle(v) => {
+                    column_rule.style = *v;
+                    column_rule.touched = true;
+                }
+                PropValue::ColumnRuleColor(v) => {
+                    if let Some(c) = ctx.color(v) {
+                        column_rule.color = c;
+                    }
+                    column_rule.touched = true;
                 }
                 PropValue::Ring(v) => surface.ring = ctx.ring_decl(v),
                 PropValue::DivideX(v) => {
@@ -2271,6 +2305,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                     &mut text_reset,
                     &mut animation,
                     &mut outline,
+                    &mut column_rule,
                     &mut bg_clip_explicit,
                     &mut text_env_mut,
                     &text_env_arc,
@@ -2293,6 +2328,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                         &mut text_reset,
                         &mut animation,
                         &mut outline,
+                        &mut column_rule,
                         &mut bg_clip_explicit,
                         &mut text_env_mut,
                         &text_env_arc,
@@ -2337,6 +2373,22 @@ pub fn compute_data_with_ctx<S: Storage>(
             style: outline.style,
             color: outline.color,
             offset_px: outline.offset_px,
+        });
+    }
+    if column_rule.touched
+        && !column_rule.width_set
+        && !matches!(column_rule.style, BorderStyle::None | BorderStyle::Hidden)
+    {
+        column_rule.width_px = 3.0;
+    }
+    if column_rule.touched
+        && !matches!(column_rule.style, BorderStyle::None | BorderStyle::Hidden)
+        && column_rule.width_px > 0.0
+    {
+        surface.column_rule = Some(ResolvedColumnRule {
+            width_px: column_rule.width_px,
+            style: column_rule.style,
+            color: column_rule.color,
         });
     }
 
