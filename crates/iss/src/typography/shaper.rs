@@ -299,7 +299,12 @@ pub(super) fn shape_raw_text_buffer(
     let t0 = iced::time::Instant::now();
     let mut font_system = gtext::font_system().write().expect("Write font system");
     let mut buffer = ct::Buffer::new(font_system.raw(), ct::Metrics::new(font_size, abs_lh));
-    buffer.set_size(font_system.raw(), Some(bounds.width), Some(bounds.height));
+    // Pass `None` for non-finite axes rather than `Some(f32::INFINITY)`: `iced_tiny_skia`
+    // computes `Rectangle::new(pos, buffer.size()) * transformation`, and multiplying a 4x4
+    // matrix by `INFINITY` yields `0.0 * INF = NaN`, silently culling the text draw call.
+    let buf_w = bounds.width.is_finite().then_some(bounds.width);
+    let buf_h = bounds.height.is_finite().then_some(bounds.height);
+    buffer.set_size(font_system.raw(), buf_w, buf_h);
     buffer.set_wrap(font_system.raw(), gtext::to_wrap(wrapping));
 
     let mut attrs = gtext::to_attributes(font);

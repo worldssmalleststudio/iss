@@ -134,13 +134,24 @@ impl Drop for FirstBaselineProbeGuard {
 /// Scoped RAII guard for [`FrameContext::layout_probe_mode`].
 pub(crate) struct LayoutProbeGuard {
     prev: LayoutProbeMode,
+    entered_probe: bool,
 }
 
 impl LayoutProbeGuard {
     #[inline]
     pub(crate) fn enter(mode: LayoutProbeMode) -> Self {
-        let prev = FrameContext::with(|ctx| ctx.layout_probe_mode.replace(mode));
-        Self { prev }
+        let entered_probe = mode != LayoutProbeMode::Normal;
+        let prev = FrameContext::with(|ctx| {
+            if entered_probe {
+                ctx.throwaway_probe_depth
+                    .set(ctx.throwaway_probe_depth.get().saturating_add(1));
+            }
+            ctx.layout_probe_mode.replace(mode)
+        });
+        Self {
+            prev,
+            entered_probe,
+        }
     }
 }
 
@@ -148,6 +159,10 @@ impl Drop for LayoutProbeGuard {
     fn drop(&mut self) {
         let _ = FrameContext::try_with(|ctx| {
             ctx.layout_probe_mode.set(self.prev);
+            if self.entered_probe {
+                ctx.throwaway_probe_depth
+                    .set(ctx.throwaway_probe_depth.get().saturating_sub(1));
+            }
         });
     }
 }
@@ -849,6 +864,7 @@ pub(crate) struct FrameContext {
     pub(crate) child_clamp_radius: Cell<Option<ResolvedCorners>>,
     pub(crate) layout_cb_stack: RefCell<Vec<iced::Size>>,
     pub(crate) layout_probe_mode: Cell<LayoutProbeMode>,
+    pub(crate) throwaway_probe_depth: Cell<u32>,
     pub(crate) multicol_text_ctx: Cell<Option<MultiColTextCtx>>,
     pub(crate) multicol_text_used_cols: Cell<usize>,
     pub(crate) first_baseline_probe_active: Cell<bool>,
@@ -945,6 +961,7 @@ impl FrameContext {
             child_clamp_radius: Cell::new(None),
             layout_cb_stack: RefCell::new(Vec::new()),
             layout_probe_mode: Cell::new(LayoutProbeMode::Normal),
+            throwaway_probe_depth: Cell::new(0),
             multicol_text_ctx: Cell::new(None),
             multicol_text_used_cols: Cell::new(0),
             first_baseline_probe_active: Cell::new(false),

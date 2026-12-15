@@ -985,11 +985,13 @@ where
             let line_extra: f32 = line.iter().map(|&i| pre_extra[i] + post_extra[i]).sum();
             let line_gaps = gap_main * ((k - 1) as f32) + line_extra;
             let sum_hypo: f32 = line.iter().map(|&i| hypo_main[i]).sum();
-            let growing = container_main - line_gaps - sum_hypo > 0.0;
+            let free_space = container_main - line_gaps - sum_hypo;
+            let growing = free_space > 0.0;
+            let shrinking = free_space < -1e-3;
 
             // CSS Flexbox Level 1 Section 4.5 automatic minimum main size (`min-width: auto` /
             // `min-height: auto`) evaluated lazily ONLY when a line actually shrinks.
-            if !growing && definite_main {
+            if shrinking && definite_main {
                 for &i in line {
                     let m = metas[i];
                     let min_m_opt = if is_row { m.min_width } else { m.min_height };

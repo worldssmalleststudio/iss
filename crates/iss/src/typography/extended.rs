@@ -623,8 +623,12 @@ impl<'a> TextConfig<'a> {
         let rtl = crate::selector_ctx::is_current_direction_rtl();
         let resolved_font = self.font_override.resolve(renderer.default_font());
 
-        let probe_mode =
-            crate::frame_context::FrameContext::with(|fc| fc.layout_probe_mode.get());
+        let (probe_mode, in_throwaway_probe) = crate::frame_context::FrameContext::with(|fc| {
+            (
+                fc.layout_probe_mode.get(),
+                fc.throwaway_probe_depth.get() > 0,
+            )
+        });
         if matches!(
             probe_mode,
             crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: true }
@@ -748,30 +752,32 @@ impl<'a> TextConfig<'a> {
                 if has_primary && state.matches_key(&self.content, props) {
                     return state.total_size;
                 }
-                let has_alt = state.alt_native_para.is_some() || state.alt_raw_buffer.is_some();
-                if has_alt
-                    && state
-                        .alt_key
-                        .as_ref()
-                        .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
-                {
-                    std::mem::swap(&mut state.native_para, &mut state.alt_native_para);
-                    std::mem::swap(&mut state.raw_buffer, &mut state.alt_raw_buffer);
-                    std::mem::swap(&mut state.total_size, &mut state.alt_total_size);
-                    std::mem::swap(&mut state.cached_key, &mut state.alt_key);
-                    std::mem::swap(&mut state.cached_hash, &mut state.alt_hash);
-                    state.font_sz_px = resolved_size.0;
-                    state.resolved_font = resolved_font;
-                    state.cached_rtl = rtl;
-                    return state.total_size;
-                }
-                // Demote previous primary slot into secondary probe/final slot before shaping.
-                if has_primary {
-                    state.alt_native_para = state.native_para.take();
-                    state.alt_raw_buffer = state.raw_buffer.take();
-                    state.alt_total_size = state.total_size;
-                    state.alt_key = state.cached_key.take();
-                    state.alt_hash = state.cached_hash;
+                if !in_throwaway_probe {
+                    let has_alt = state.alt_native_para.is_some() || state.alt_raw_buffer.is_some();
+                    if has_alt
+                        && state
+                            .alt_key
+                            .as_ref()
+                            .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
+                    {
+                        std::mem::swap(&mut state.native_para, &mut state.alt_native_para);
+                        std::mem::swap(&mut state.raw_buffer, &mut state.alt_raw_buffer);
+                        std::mem::swap(&mut state.total_size, &mut state.alt_total_size);
+                        std::mem::swap(&mut state.cached_key, &mut state.alt_key);
+                        std::mem::swap(&mut state.cached_hash, &mut state.alt_hash);
+                        state.font_sz_px = resolved_size.0;
+                        state.resolved_font = resolved_font;
+                        state.cached_rtl = rtl;
+                        return state.total_size;
+                    }
+                    // Demote previous primary slot into secondary probe/final slot before shaping.
+                    if has_primary {
+                        state.alt_native_para = state.native_para.take();
+                        state.alt_raw_buffer = state.raw_buffer.take();
+                        state.alt_total_size = state.total_size;
+                        state.alt_key = state.cached_key.take();
+                        state.alt_hash = state.cached_hash;
+                    }
                 }
                 let shaping = adv_text::Shaping::Advanced;
                 let raw_buf = crate::backend::renderer_supports_raw_text::<Renderer>().then(|| {
@@ -822,16 +828,18 @@ impl<'a> TextConfig<'a> {
                         eff_min_b.width = eff_min_b.width.max(bounds.width);
                     }
                 }
-                state.native_para = para;
-                state.raw_buffer = raw_buf;
-                state.drop_cap = None;
-                state.lines.clear();
-                state.total_size = eff_min_b;
-                state.font_sz_px = resolved_size.0;
-                state.resolved_font = resolved_font;
-                state.cached_rtl = rtl;
-                state.store_key(&self.content, props);
-                state.shape_count = state.shape_count.saturating_add(1);
+                if !in_throwaway_probe {
+                    state.native_para = para;
+                    state.raw_buffer = raw_buf;
+                    state.drop_cap = None;
+                    state.lines.clear();
+                    state.total_size = eff_min_b;
+                    state.font_sz_px = resolved_size.0;
+                    state.resolved_font = resolved_font;
+                    state.cached_rtl = rtl;
+                    state.store_key(&self.content, props);
+                    state.shape_count = state.shape_count.saturating_add(1);
+                }
                 eff_min_b
             });
         }
@@ -1627,14 +1635,16 @@ impl<'a> TextConfig<'a> {
             (rsz, sz)
         };
 
-        state.lines = measured;
-        state.total_size = out_total_size;
-        state.line_h_px = line_h_px;
-        state.font_sz_px = font_sz;
-        state.resolved_font = resolved_font;
-        state.cached_rtl = rtl;
-        state.store_key(&self.content, props);
-        state.shape_count = state.shape_count.saturating_add(1);
+        if !in_throwaway_probe {
+            state.lines = measured;
+            state.total_size = out_total_size;
+            state.line_h_px = line_h_px;
+            state.font_sz_px = font_sz;
+            state.resolved_font = resolved_font;
+            state.cached_rtl = rtl;
+            state.store_key(&self.content, props);
+            state.shape_count = state.shape_count.saturating_add(1);
+        }
         layout::Node::new(resolved)
     }
 

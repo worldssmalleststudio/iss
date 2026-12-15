@@ -2835,17 +2835,26 @@ pub fn rasterize_skia_layers_fast(
                         } => {
                             if let Some(p) = paragraph.upgrade() {
                                 let full_tf = scale_tf * item_tf * *transformation;
-                                let cb = *clip_bounds * full_tf;
-                                let cx0 = cb.x.floor().max(item_clip_phys.0 as f32) as usize;
-                                let cy0 = cb.y.floor().max(item_clip_phys.1 as f32) as usize;
-                                let cx1 = (cb.x + cb.width)
-                                    .ceil()
-                                    .min(item_clip_phys.2 as f32)
-                                    .max(0.0) as usize;
-                                let cy1 = (cb.y + cb.height)
-                                    .ceil()
-                                    .min(item_clip_phys.3 as f32)
-                                    .max(0.0) as usize;
+                                let (cx0, cy0, cx1, cy1) = if clip_bounds.x.is_finite()
+                                    && clip_bounds.y.is_finite()
+                                    && clip_bounds.width.is_finite()
+                                    && clip_bounds.height.is_finite()
+                                {
+                                    let cb = *clip_bounds * full_tf;
+                                    let cx0 = cb.x.floor().max(item_clip_phys.0 as f32) as usize;
+                                    let cy0 = cb.y.floor().max(item_clip_phys.1 as f32) as usize;
+                                    let cx1 = (cb.x + cb.width)
+                                        .ceil()
+                                        .min(item_clip_phys.2 as f32)
+                                        .max(0.0) as usize;
+                                    let cy1 = (cb.y + cb.height)
+                                        .ceil()
+                                        .min(item_clip_phys.3 as f32)
+                                        .max(0.0) as usize;
+                                    (cx0, cy0, cx1, cy1)
+                                } else {
+                                    item_clip_phys
+                                };
                                 if cx0 >= cx1 || cy0 >= cy1 {
                                     continue;
                                 }
@@ -2895,17 +2904,26 @@ pub fn rasterize_skia_layers_fast(
                         } => {
                             if let Some(buf) = raw.buffer.upgrade() {
                                 let full_tf = scale_tf * item_tf * *transformation;
-                                let cb = raw.clip_bounds * full_tf;
-                                let cx0 = cb.x.floor().max(item_clip_phys.0 as f32) as usize;
-                                let cy0 = cb.y.floor().max(item_clip_phys.1 as f32) as usize;
-                                let cx1 = (cb.x + cb.width)
-                                    .ceil()
-                                    .min(item_clip_phys.2 as f32)
-                                    .max(0.0) as usize;
-                                let cy1 = (cb.y + cb.height)
-                                    .ceil()
-                                    .min(item_clip_phys.3 as f32)
-                                    .max(0.0) as usize;
+                                let (cx0, cy0, cx1, cy1) = if raw.clip_bounds.x.is_finite()
+                                    && raw.clip_bounds.y.is_finite()
+                                    && raw.clip_bounds.width.is_finite()
+                                    && raw.clip_bounds.height.is_finite()
+                                {
+                                    let cb = raw.clip_bounds * full_tf;
+                                    let cx0 = cb.x.floor().max(item_clip_phys.0 as f32) as usize;
+                                    let cy0 = cb.y.floor().max(item_clip_phys.1 as f32) as usize;
+                                    let cx1 = (cb.x + cb.width)
+                                        .ceil()
+                                        .min(item_clip_phys.2 as f32)
+                                        .max(0.0) as usize;
+                                    let cy1 = (cb.y + cb.height)
+                                        .ceil()
+                                        .min(item_clip_phys.3 as f32)
+                                        .max(0.0) as usize;
+                                    (cx0, cy0, cx1, cy1)
+                                } else {
+                                    item_clip_phys
+                                };
                                 if cx0 >= cx1 || cy0 >= cy1 {
                                     continue;
                                 }
