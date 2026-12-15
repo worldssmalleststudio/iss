@@ -394,6 +394,10 @@ impl PaintStyleSink for PaintPlanBuilder {
         self.surface.background_layers = v.clone();
         Handled::prove(runtime_witness())
     }
+    fn background_clip(&mut self, v: &iss_core::BgClip) -> Handled<prop_tags::BackgroundClip> {
+        self.surface.background_clip = *v;
+        Handled::prove(runtime_witness())
+    }
     fn border_top_width(&mut self, v: &f32) -> Handled<prop_tags::BorderTopWidth> {
         self.surface.border_widths.top = *v;
         Handled::prove(runtime_witness())
@@ -1161,6 +1165,7 @@ impl IssRuntime {
         let s = &computed.surface;
         let _ = self.background_color(&s.background_color);
         let _ = self.background_image(&s.background_layers);
+        let _ = self.background_clip(&s.background_clip);
         let _ = self.border_top_width(&s.border_widths.top);
         let _ = self.border_right_width(&s.border_widths.right);
         let _ = self.border_bottom_width(&s.border_widths.bottom);
@@ -1547,6 +1552,9 @@ impl PaintStyleSink for IssRuntime {
     }
     fn background_image(&mut self, v: &BackgroundStack) -> Handled<prop_tags::BackgroundImage> {
         self.paint.background_image(v)
+    }
+    fn background_clip(&mut self, v: &iss_core::BgClip) -> Handled<prop_tags::BackgroundClip> {
+        self.paint.background_clip(v)
     }
     fn border_top_width(&mut self, v: &f32) -> Handled<prop_tags::BorderTopWidth> {
         self.paint.border_top_width(v)

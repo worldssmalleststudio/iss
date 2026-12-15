@@ -1126,6 +1126,15 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
             out.push(format!("background-color: {}{imp}", fmt_color_expr(v)))
         }
         PropValue::BackgroundImage(decl) => emit_bg_image_decl(decl, imp, out),
+        PropValue::BackgroundClip(c) => out.push(format!(
+            "background-clip: {}{imp}",
+            match c {
+                BgClip::Border => "border-box",
+                BgClip::Padding => "padding-box",
+                BgClip::Content => "content-box",
+                BgClip::Text => "text",
+            }
+        )),
         PropValue::BorderTopWidth(v) => {
             out.push(format!("border-top-width: {}{imp}", fmt_length_expr(v)))
         }

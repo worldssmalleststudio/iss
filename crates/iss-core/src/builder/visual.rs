@@ -38,10 +38,10 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn bg_fixed(mut self) -> Self { self.push_bg_slot(|s| s.attachment = Some(BgAttachment::Fixed)); self }
             #[inline] pub fn bg_local(mut self) -> Self { self.push_bg_slot(|s| s.attachment = Some(BgAttachment::Local)); self }
             #[inline] pub fn bg_scroll(mut self) -> Self { self.push_bg_slot(|s| s.attachment = Some(BgAttachment::Scroll)); self }
-            #[inline] pub fn bg_clip_border(mut self) -> Self { self.push_bg_slot(|s| s.clip = Some(BgClip::Border)); self }
-            #[inline] pub fn bg_clip_padding(mut self) -> Self { self.push_bg_slot(|s| s.clip = Some(BgClip::Padding)); self }
-            #[inline] pub fn bg_clip_content(mut self) -> Self { self.push_bg_slot(|s| s.clip = Some(BgClip::Content)); self }
-            #[inline] pub fn bg_clip_text(mut self) -> Self { self.push_bg_slot(|s| s.clip = Some(BgClip::Text)); self }
+            #[inline] pub fn bg_clip_border(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Border)); self }
+            #[inline] pub fn bg_clip_padding(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Padding)); self }
+            #[inline] pub fn bg_clip_content(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Content)); self }
+            #[inline] pub fn bg_clip_text(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Text)); self }
             #[inline] pub fn bg_origin_border(mut self) -> Self { self.push_bg_slot(|s| s.origin = Some(BgOrigin::Border)); self }
             #[inline] pub fn bg_origin_padding(mut self) -> Self { self.push_bg_slot(|s| s.origin = Some(BgOrigin::Padding)); self }
             #[inline] pub fn bg_origin_content(mut self) -> Self { self.push_bg_slot(|s| s.origin = Some(BgOrigin::Content)); self }

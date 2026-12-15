@@ -31,7 +31,7 @@ use crate::values::{
     TransitionTargetSpec,
 };
 use crate::{
-    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility,
+    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility, BgClip,
     BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
     CaptionSide, Clear, ColorScheme, Columns, ContainerType, Display, FieldSizing, FlexDirection,
     FlexWrap, Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
@@ -180,6 +180,7 @@ impl_copy_to_owned_prop!(
     TableLayout,
     CaptionSide,
     ContainerType,
+    BgClip,
     BorderStyle,
     OutlineStyle,
     MixBlendMode,
@@ -2333,6 +2334,19 @@ define_css_properties! {
             css: "background-image",
             initial: BackgroundStack::EMPTY,
         },
+        background_clip => BackgroundClip {
+            authored: BgClip,
+            resolved: BgClip,
+            order: BG_MISC,
+            anim: Discrete,
+            affects_layout: false,
+            affects_effects: false,
+            affects_stacking: false,
+            affects_hit_test: false,
+            phase: Standard,
+            css: "background-clip",
+            initial: BgClip::Border,
+        },
         border_top_width => BorderTopWidth {
             authored: LengthExpr<S>,
             resolved: f32,
@@ -3916,6 +3930,28 @@ impl TransitionMask {
         .union(Self::TRANSFORM)
         .with(PropId::Filter)
         .with(PropId::BackdropFilter);
+}
+
+impl PropId {
+    /// Returns `true` for slot-packed / bitflag CSS properties whose matching rules across
+    /// different predicates must fold via `compose_prop_values` rather than last-rule replace.
+    #[inline]
+    pub const fn is_composable_slot_family(self) -> bool {
+        matches!(
+            self,
+            Self::Filter
+                | Self::BackdropFilter
+                | Self::Transform
+                | Self::BackgroundImage
+                | Self::MaskImage
+                | Self::BoxShadow
+                | Self::TextShadow
+                | Self::Ring
+                | Self::ScrollbarColor
+                | Self::FontVariantNumeric
+                | Self::TouchAction
+        )
+    }
 }
 
 // Compile-time invariants verifying contiguous consumer bands, contiguous inherited band,

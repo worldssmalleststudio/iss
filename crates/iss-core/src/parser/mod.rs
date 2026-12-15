@@ -658,9 +658,7 @@ pub(crate) trait StyleSink {
     }
     #[inline]
     fn set_bg_clip(&mut self, c: BgClip) {
-        let mut s = BgGradientSlots::empty();
-        s.clip = Some(c);
-        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
+        self.push_base_order(PropValue::BackgroundClip(c), PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_origin(&mut self, o: BgOrigin) {

@@ -3150,6 +3150,15 @@ impl StyleSpec {
 
     #[inline]
     pub fn bg_clip(&self) -> Option<BgClip> {
+        if let Some(c) = self.with_base_prop(PropId::BackgroundClip, |v| match v {
+            BasePropRef::Static(PropValue::BackgroundClip(c)) => Some(*c),
+            BasePropRef::Owned(PropValue::BackgroundClip(c)) => Some(*c),
+            _ => None,
+        })
+        .flatten()
+        {
+            return Some(c);
+        }
         self.with_base_prop(PropId::BackgroundImage, |v| match v {
             BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.clip,
             BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.clip,

@@ -1239,15 +1239,7 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     "'border-box', 'padding-box', 'content-box', or 'text'",
                 ));
             }
-            let mut s = crate::values::BgGradientSlots::empty();
-            s.clip = Some(clips[0]);
-            sink.push_base_order(
-                PropValue::BackgroundImage(crate::values::BgImageDecl::Slots {
-                    slots: Arc::new(s),
-                    resets_prior: false,
-                }),
-                PropertyOrder::BG_MISC,
-            );
+            sink.push_base_order(PropValue::BackgroundClip(clips[0]), PropertyOrder::BG_MISC);
         }
         "background-blend-mode" => {
             let parse_bm = |s: &str| match s.trim() {

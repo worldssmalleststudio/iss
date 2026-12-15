@@ -1453,31 +1453,72 @@ pub fn compute_data_with_ctx<S: Storage>(
     let mut animation: Option<ComputedAnimation> = None;
 
     // Outline longhands accumulate and materialize into `surface.outline` if active.
-    let mut outline_width_px = 0.0_f32;
-    let mut outline_width_set = false;
-    let mut outline_style = OutlineStyle::None;
-    let mut outline_style_set = false;
-    let mut outline_color = text_env_arc.color;
-    let mut outline_offset_px = 0.0_f32;
-    let mut outline_touched = false;
+    struct OutlineAcc {
+        width_px: f32,
+        width_set: bool,
+        style: OutlineStyle,
+        style_set: bool,
+        color: IssColor,
+        offset_px: f32,
+        touched: bool,
+    }
+    let mut outline = OutlineAcc {
+        width_px: 0.0_f32,
+        width_set: false,
+        style: OutlineStyle::None,
+        style_set: false,
+        color: text_env_arc.color,
+        offset_px: 0.0_f32,
+        touched: false,
+    };
+    let mut bg_clip_explicit = false;
 
     if !rules.is_empty() {
-        // Select winning rule per PropId in ONE linear pass over sorted `rules`.
-        let mut winning_rules: Vec<&Rule<S>> = Vec::with_capacity(rules.len().min(32));
+        enum WinningEntry<'a, S: Storage> {
+            Single(&'a Rule<S>),
+            Multiple(PropId, Vec<&'a Rule<S>>),
+        }
+        impl<'a, S: Storage> WinningEntry<'a, S> {
+            #[inline]
+            fn prop(&self) -> PropId {
+                match self {
+                    Self::Single(r) => r.prop,
+                    Self::Multiple(p, _) => *p,
+                }
+            }
+        }
+
+        // Select winning rule(s) per PropId in ONE linear pass over sorted `rules`.
+        // Composable slot-packed PropIds collect all matching rules and fold them in ascending
+        // `(tier, predicate)` order via `compose_prop_values` so cross-predicate hover/responsive
+        // rules preserve base slots instead of dropping them.
+        let mut winning_rules: Vec<WinningEntry<'_, S>> = Vec::with_capacity(rules.len().min(32));
         for rule in rules {
             if !rule.dir.matches(active_dir)
                 || !rule.predicate.matches_with_ctx(env, sel_ctx, target_pseudo)
             {
                 continue;
             }
-            match winning_rules.binary_search_by_key(&rule.prop, |r| r.prop) {
+            match winning_rules.binary_search_by_key(&rule.prop, WinningEntry::prop) {
                 Ok(idx) => {
-                    let prev = winning_rules[idx];
-                    if (rule.tier, &rule.predicate) >= (prev.tier, &prev.predicate) {
-                        winning_rules[idx] = rule;
+                    if rule.prop.is_composable_slot_family() {
+                        match &mut winning_rules[idx] {
+                            WinningEntry::Single(prev) => {
+                                let prev_ref = *prev;
+                                winning_rules[idx] =
+                                    WinningEntry::Multiple(rule.prop, vec![prev_ref, rule]);
+                            }
+                            WinningEntry::Multiple(_, list) => {
+                                list.push(rule);
+                            }
+                        }
+                    } else if let WinningEntry::Single(prev) = winning_rules[idx] {
+                        if (rule.tier, &rule.predicate) >= (prev.tier, &prev.predicate) {
+                            winning_rules[idx] = WinningEntry::Single(rule);
+                        }
                     }
                 }
-                Err(idx) => winning_rules.insert(idx, rule),
+                Err(idx) => winning_rules.insert(idx, WinningEntry::Single(rule)),
             }
         }
 
@@ -1493,15 +1534,31 @@ pub fn compute_data_with_ctx<S: Storage>(
         };
 
         let mut text_env_mut: Option<crate::values::TextEnv> = None;
-        fn get_text_env<'a>(
-            slot: &'a mut Option<crate::values::TextEnv>,
-            base: &Arc<crate::values::TextEnv>,
-        ) -> &'a mut crate::values::TextEnv {
-            slot.get_or_insert_with(|| (**base).clone())
-        }
 
-        for rule in winning_rules {
-            match &rule.value {
+        #[allow(clippy::too_many_arguments)]
+        fn apply_phase2_value<S: Storage>(
+            value: &PropValue<S>,
+            layout: &mut ComputedLayout,
+            surface: &mut ComputedSurface,
+            interaction: &mut ComputedInteraction,
+            effects: &mut Option<ComputedEffects>,
+            text_reset: &mut Option<ComputedTextReset>,
+            animation: &mut Option<ComputedAnimation>,
+            outline: &mut OutlineAcc,
+            bg_clip_explicit: &mut bool,
+            mut text_env_mut: &mut Option<crate::values::TextEnv>,
+            text_env_arc: &Arc<crate::values::TextEnv>,
+            tokens: &Arc<TokenTable>,
+            ctx: &ResolveCtx<'_>,
+        ) {
+            fn get_text_env<'a>(
+                slot: &'a mut &mut Option<crate::values::TextEnv>,
+                base: &Arc<crate::values::TextEnv>,
+            ) -> &'a mut crate::values::TextEnv {
+                slot.get_or_insert_with(|| (**base).clone())
+            }
+
+            match value {
                 // Phase 1 properties already resolved above.
                 PropValue::Direction(_)
                 | PropValue::FontSize(_)
@@ -1589,17 +1646,26 @@ pub fn compute_data_with_ctx<S: Storage>(
                 // === Band 2: Paint (Surface) ===
                 PropValue::BackgroundColor(v) => surface.background_color = ctx.color(v),
                 PropValue::BackgroundImage(v) => {
-                    surface.background_clip = match v {
-                        BgImageDecl::None => BgClip::Border,
-                        BgImageDecl::Explicit(layers) => layers
-                            .as_ref()
-                            .first()
-                            .map_or(BgClip::Border, |l| l.clip),
-                        BgImageDecl::Slots { slots, .. } => {
-                            slots.clip.unwrap_or(BgClip::Border)
+                    if !*bg_clip_explicit {
+                        let fallback_clip = match v {
+                            BgImageDecl::None => BgClip::Border,
+                            BgImageDecl::Explicit(layers) => layers
+                                .as_ref()
+                                .first()
+                                .map_or(BgClip::Border, |l| l.clip),
+                            BgImageDecl::Slots { slots, .. } => {
+                                slots.clip.unwrap_or(BgClip::Border)
+                            }
+                        };
+                        if fallback_clip != BgClip::Border {
+                            surface.background_clip = fallback_clip;
                         }
-                    };
+                    }
                     surface.background_layers = ctx.bg_image_decl(v);
+                }
+                PropValue::BackgroundClip(v) => {
+                    surface.background_clip = *v;
+                    *bg_clip_explicit = true;
                 }
                 PropValue::BorderTopWidth(v) => surface.border_widths.top = ctx.length_px(v).max(0.0),
                 PropValue::BorderRightWidth(v) => {
@@ -1719,24 +1785,24 @@ pub fn compute_data_with_ctx<S: Storage>(
                 }
                 PropValue::BoxShadow(v) => surface.box_shadows = ctx.box_shadow_decl(v),
                 PropValue::OutlineWidth(v) => {
-                    outline_width_px = ctx.length_px(v).max(0.0);
-                    outline_width_set = true;
-                    outline_touched = true;
+                    outline.width_px = ctx.length_px(v).max(0.0);
+                    outline.width_set = true;
+                    outline.touched = true;
                 }
                 PropValue::OutlineStyle(v) => {
-                    outline_style = *v;
-                    outline_style_set = true;
-                    outline_touched = true;
+                    outline.style = *v;
+                    outline.style_set = true;
+                    outline.touched = true;
                 }
                 PropValue::OutlineColor(v) => {
                     if let Some(c) = ctx.color(v) {
-                        outline_color = c;
+                        outline.color = c;
                     }
-                    outline_touched = true;
+                    outline.touched = true;
                 }
                 PropValue::OutlineOffset(v) => {
-                    outline_offset_px = ctx.length_px(v);
-                    outline_touched = true;
+                    outline.offset_px = ctx.length_px(v);
+                    outline.touched = true;
                 }
                 PropValue::Ring(v) => surface.ring = ctx.ring_decl(v),
                 PropValue::DivideX(v) => {
@@ -2072,26 +2138,83 @@ pub fn compute_data_with_ctx<S: Storage>(
             }
         }
 
+        for entry in winning_rules {
+            match entry {
+                WinningEntry::Single(rule) => apply_phase2_value(
+                    &rule.value,
+                    &mut layout,
+                    &mut surface,
+                    &mut interaction,
+                    &mut effects,
+                    &mut text_reset,
+                    &mut animation,
+                    &mut outline,
+                    &mut bg_clip_explicit,
+                    &mut text_env_mut,
+                    &text_env_arc,
+                    &tokens,
+                    &ctx,
+                ),
+                WinningEntry::Multiple(_, mut list) => {
+                    list.sort_by(|a, b| (a.tier, &a.predicate).cmp(&(b.tier, &b.predicate)));
+                    let mut folded = list[0].value.to_owned_value();
+                    for r in &list[1..] {
+                        let rhs = r.value.to_owned_value();
+                        folded = crate::style::monoid::compose_prop_values(&folded, &rhs);
+                    }
+                    apply_phase2_value(
+                        &folded,
+                        &mut layout,
+                        &mut surface,
+                        &mut interaction,
+                        &mut effects,
+                        &mut text_reset,
+                        &mut animation,
+                        &mut outline,
+                        &mut bg_clip_explicit,
+                        &mut text_env_mut,
+                        &text_env_arc,
+                        &tokens,
+                        &ctx,
+                    );
+                }
+            }
+        }
+
+        if bg_clip_explicit && !surface.background_layers.is_empty() {
+            let clip = surface.background_clip;
+            let updated: Vec<_> = surface
+                .background_layers
+                .iter()
+                .cloned()
+                .map(|mut layer| {
+                    layer.clip = clip;
+                    layer
+                })
+                .collect();
+            surface.background_layers = SmallCow::from_vec(updated);
+        }
+
         if let Some(updated_text) = text_env_mut {
             text_env_arc = Arc::new(updated_text);
         }
     }
 
-    if outline_touched && !outline_style_set && outline_width_px > 0.0 {
-        outline_style = OutlineStyle::Solid;
+    if outline.touched && !outline.style_set && outline.width_px > 0.0 {
+        outline.style = OutlineStyle::Solid;
     }
-    if outline_touched
-        && !outline_width_set
-        && !matches!(outline_style, OutlineStyle::None | OutlineStyle::Hidden)
+    if outline.touched
+        && !outline.width_set
+        && !matches!(outline.style, OutlineStyle::None | OutlineStyle::Hidden)
     {
-        outline_width_px = 3.0;
+        outline.width_px = 3.0;
     }
-    if outline_touched && !matches!(outline_style, OutlineStyle::None) && outline_width_px > 0.0 {
+    if outline.touched && !matches!(outline.style, OutlineStyle::None) && outline.width_px > 0.0 {
         surface.outline = Some(ResolvedOutline {
-            width_px: outline_width_px,
-            style: outline_style,
-            color: outline_color,
-            offset_px: outline_offset_px,
+            width_px: outline.width_px,
+            style: outline.style,
+            color: outline.color,
+            offset_px: outline.offset_px,
         });
     }
 
