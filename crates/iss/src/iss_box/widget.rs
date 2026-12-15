@@ -15,7 +15,7 @@ use iced::{mouse, Event, Length, Point, Rectangle, Size, Vector};
 use iss_core::{PointerEvents, Resize, UserSelect, Visibility};
 
 use crate::container_query::{
-    compute_container_content_width, ContainerQueryGuard, PendingLayoutOverrideGuard,
+    compute_container_content_size, ContainerQueryGuard, PendingLayoutOverrideGuard,
 };
 use crate::decorators::{current_z_pass, subtree_has_escaping_z, ZPassGuard};
 use crate::interactivity::{
@@ -364,6 +364,10 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let _vp_guard = crate::frame_context::LiveViewportGuard::enter_if_unset(
+            limits.max().width,
+            limits.max().height,
+        );
         // Resolve style in one pass (zero-cost borrow on static path; env-keyed cache on dynamic).
         let cached_rc = {
             let mut resolved = self.resolve(tree, None, true, self.has_transition());
@@ -511,8 +515,12 @@ where
                     dyn_state.forced_state.theme_scope_raw(),
                 );
                 let cq = if cached.is_query_container {
-                    let cq_w = compute_container_content_width(&cached.cfg, limits);
-                    ContainerQueryGuard::enter(cq_w, cached.container_name.as_deref())
+                    let (cq_w, cq_h) = compute_container_content_size(&cached.cfg, limits);
+                    ContainerQueryGuard::enter_with_size(
+                        cq_w,
+                        cq_h,
+                        cached.container_name.as_deref(),
+                    )
                 } else {
                     ContainerQueryGuard::none()
                 };
@@ -553,6 +561,17 @@ where
             _ => unreachable!(),
         };
         let _lh_guard = crate::typography::shaper::TextEnvLineHeightGuard::push(cfg_ref.line_height);
+        let _text_env_guard = if cfg_ref
+            .source_spec
+            .prop_mask()
+            .intersects(iss_core::schema::PropBitSet::INHERITED_TEXT)
+        {
+            crate::frame_context::TextEnvGuard::push(std::sync::Arc::clone(
+                &cfg_ref.computed.text.env,
+            ))
+        } else {
+            crate::frame_context::TextEnvGuard::none()
+        };
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg_ref.inherited_typo.as_deref());
         let inflow_pseudos = cached_rc.as_deref().and_then(|c| c.inflow_pseudos.as_ref());
@@ -622,17 +641,18 @@ where
                             let ref_size = limits.max();
                             let (snode, outer_size) =
                                 layout_surface_outer(&mut tree.children, limits);
+                            let inset = &cfg_ref.computed.layout.inset;
                             let dx = match (
-                                cfg_ref.pos_left.and_then(|o| o.resolve(ref_size.width)),
-                                cfg_ref.pos_right.and_then(|o| o.resolve(ref_size.width)),
+                                inset.left.resolve_px(ref_size.width),
+                                inset.right.resolve_px(ref_size.width),
                             ) {
                                 (Some(l), _) => l,
                                 (None, Some(r)) => -r,
                                 (None, None) => 0.0,
                             };
                             let dy = match (
-                                cfg_ref.pos_top.and_then(|o| o.resolve(ref_size.height)),
-                                cfg_ref.pos_bottom.and_then(|o| o.resolve(ref_size.height)),
+                                inset.top.resolve_px(ref_size.height),
+                                inset.bottom.resolve_px(ref_size.height),
                             ) {
                                 (Some(t), _) => t,
                                 (None, Some(b)) => -b,
@@ -664,12 +684,11 @@ where
                                 },
                             );
                             let child_hint = Self::surface_size_hint(cfg_ref);
-                            let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
-                            let right_px =
-                                cfg_ref.pos_right.and_then(|o| o.resolve(stack_size.width));
-                            let top_px = cfg_ref.pos_top.and_then(|o| o.resolve(stack_size.height));
-                            let bottom_px =
-                                cfg_ref.pos_bottom.and_then(|o| o.resolve(stack_size.height));
+                            let inset = &cfg_ref.computed.layout.inset;
+                            let left_px = inset.left.resolve_px(stack_size.width);
+                            let right_px = inset.right.resolve_px(stack_size.width);
+                            let top_px = inset.top.resolve_px(stack_size.height);
+                            let bottom_px = inset.bottom.resolve_px(stack_size.height);
 
                             let has_def_w = matches!(child_hint.width, Length::Fixed(_))
                                 || cfg_ref.style_width.is_some();
@@ -905,6 +924,10 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let _vp_guard = crate::frame_context::LiveViewportGuard::enter_if_unset(
+            viewport.width,
+            viewport.height,
+        );
         let mut l_children = layout.children();
         let Some(surface_layout) = l_children.next() else {
             return;
@@ -1622,6 +1645,10 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let _vp_guard = crate::frame_context::LiveViewportGuard::enter_if_unset(
+            viewport.width,
+            viewport.height,
+        );
         let mut l_children = layout.children();
         let Some(surface_layout) = l_children.next() else {
             return;
@@ -2164,6 +2191,10 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        let _vp_guard = crate::frame_context::LiveViewportGuard::enter_if_unset(
+            viewport.width,
+            viewport.height,
+        );
         let mut l_children = layout.children();
         let Some(surface_layout) = l_children.next() else {
             return mouse::Interaction::None;

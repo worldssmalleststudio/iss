@@ -770,8 +770,7 @@ pub(crate) fn transition_total_ms(from_ref: &StyleRef<'_>, to_ref: &StyleRef<'_>
     if matches!(prop_opt, Some(ResolvedTransitionTarget::None)) {
         return 0.0;
     }
-    let parent = iss_core::InheritedEnv::root(crate::theme_scope::current_active_token_table());
-    let eval_env = iss_core::EvalEnv::default();
+    let (parent, eval_env) = crate::frame_context::current_live_compute_env(None);
     let resolve_dur = |s: &StyleRef<'_>| -> Option<f32> {
         if !s.prop_mask().contains(iss_core::schema::PropId::TransitionDuration) {
             return None;

@@ -2516,7 +2516,8 @@ where
                     let own_scroll = crate::snap_scroll::find_child_scroll_context(tree);
                     let dynamic_bg_layers;
                     let bg_layers = if let Some(ref src) = cfg.bg_current_color_source {
-                        let mut parent = iss_core::InheritedEnv::default();
+                        let (mut parent, eval_env) =
+                            crate::frame_context::current_live_compute_env(None);
                         let cur_iss = iss_core::IssColor::rgba(
                             (resolved_text_color.r * 255.0).round().clamp(0.0, 255.0) as u8,
                             (resolved_text_color.g * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -2527,7 +2528,7 @@ where
                         text.color = cur_iss;
                         parent.text = std::sync::Arc::new(text);
                         dynamic_bg_layers = src
-                            .compute(&parent, &iss_core::EvalEnv::default())
+                            .compute(&parent, &eval_env)
                             .surface
                             .background_layers;
                         &dynamic_bg_layers

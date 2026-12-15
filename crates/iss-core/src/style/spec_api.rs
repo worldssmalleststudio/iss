@@ -519,36 +519,50 @@ fn build_token_table_from_themes(themes: &[&IssTheme], vp_w: f32, vp_h: f32) -> 
     combined
 }
 
-/// Resolves token expressions inside a single `PropValue<OwnedStorage>` against `tokens`.
+/// Resolves token expressions inside a single `PropValue<OwnedStorage>` against `tokens` and
+/// the live `(font_px, lh_px, vp_w, vp_h, cq_w, cq_h)` dimensions.
+#[allow(clippy::too_many_arguments)]
 fn fold_prop_tokens(
     val: PropValue<OwnedStorage>,
     tokens: &TokenTable,
     themes: &[&IssTheme],
     current_color: IssColor,
+    font_px: f32,
+    lh_px: f32,
     vp_w: f32,
     vp_h: f32,
+    cq_w: f32,
+    cq_h: f32,
+    has_explicit_vp: bool,
 ) -> PropValue<OwnedStorage> {
     let fold_len = |expr: LengthExpr<OwnedStorage>| -> LengthExpr<OwnedStorage> {
-        let needs_fold = matches!(
-            expr,
-            LengthExpr::Token { .. }
-                | LengthExpr::Calc(_)
-                | LengthExpr::Viewport(_, _)
-        );
-        if !needs_fold {
+        let has_tok = match &expr {
+            LengthExpr::Token { .. } => true,
+            LengthExpr::Calc(ops) => ops.iter().any(|op| matches!(op, crate::values::CalcOp::Token(_))),
+            _ => false,
+        };
+        let has_vp = matches!(expr, LengthExpr::Viewport(_, _))
+            || matches!(&expr, LengthExpr::Calc(ops) if ops.iter().any(|op| matches!(op, crate::values::CalcOp::Viewport(_, _))));
+        if !has_tok && !(has_explicit_vp && has_vp) {
             return expr;
         }
-        let r = expr.resolve_with_tokens(16.0, 16.0, 24.0, vp_w, vp_h, vp_w, vp_h, |id| {
+        // Preserve live container / em / lh units inside `calc()` when no token is present.
+        if !has_tok
+            && matches!(&expr, LengthExpr::Calc(ops) if ops.iter().any(|op| matches!(
+                op,
+                crate::values::CalcOp::Container(_, _)
+                    | crate::values::CalcOp::Em(_)
+                    | crate::values::CalcOp::Lh(_)
+            )))
+        {
+            return expr;
+        }
+        let r = expr.resolve_with_tokens(16.0, font_px, lh_px, vp_w, vp_h, cq_w, cq_h, |id| {
             tokens
                 .get_length(id)
                 .or_else(|| tokens.get_number(id).map(ResolvedLength::Px))
         });
-        match r {
-            crate::values::ResolvedLength::Px(px) => LengthExpr::Px(px),
-            crate::values::ResolvedLength::Percent(p) => LengthExpr::Percent(p),
-            crate::values::ResolvedLength::Linear { pct, px } => LengthExpr::Linear { pct, px },
-            crate::values::ResolvedLength::Calc(_) => expr,
-        }
+        r.to_length_expr()
     };
     let fold_size = |expr: SizeExpr<OwnedStorage>| -> SizeExpr<OwnedStorage> {
         match expr {
@@ -1054,6 +1068,29 @@ fn fold_prop_tokens(
                 resets_prior,
             })
         }
+        PropValue::TextShadow(BoxShadowDecl::Explicit(items)) => {
+            let folded: Vec<crate::values::BoxShadowItemSpec<OwnedStorage>> = items
+                .iter()
+                .map(|it| crate::values::BoxShadowItemSpec {
+                    inset: it.inset,
+                    offset_x: fold_len(it.offset_x.clone()),
+                    offset_y: fold_len(it.offset_y.clone()),
+                    blur: fold_len(it.blur.clone()),
+                    spread: fold_len(it.spread.clone()),
+                    color: fold_col(it.color.clone()),
+                })
+                .collect();
+            PropValue::TextShadow(BoxShadowDecl::Explicit(Arc::from(folded)))
+        }
+        PropValue::OverflowClipMargin(v) => PropValue::OverflowClipMargin(fold_len(v)),
+        PropValue::BorderSpacingX(v) => PropValue::BorderSpacingX(fold_len(v)),
+        PropValue::BorderSpacingY(v) => PropValue::BorderSpacingY(fold_len(v)),
+        PropValue::TextIndent(v) => PropValue::TextIndent(fold_len(v)),
+        PropValue::WordSpacing(v) => PropValue::WordSpacing(fold_len(v)),
+        PropValue::Perspective(Some(v)) => PropValue::Perspective(Some(fold_len(v))),
+        PropValue::SvgStrokeWidth(Some(v)) => PropValue::SvgStrokeWidth(Some(fold_len(v))),
+        PropValue::DivideX(Some(v)) => PropValue::DivideX(Some(fold_len(v))),
+        PropValue::DivideY(Some(v)) => PropValue::DivideY(Some(fold_len(v))),
         PropValue::ScrollMarginTop(v) => PropValue::ScrollMarginTop(fold_len(v)),
         PropValue::ScrollMarginRight(v) => PropValue::ScrollMarginRight(fold_len(v)),
         PropValue::ScrollMarginBottom(v) => PropValue::ScrollMarginBottom(fold_len(v)),
@@ -1419,6 +1456,15 @@ fn evaluate_spec_data<S: Storage>(
     let current_color = computed_for_tokens
         .as_ref()
         .map_or(IssColor::BLACK, |c| c.text.env.color);
+    let fold_font_px = computed_for_tokens
+        .as_ref()
+        .map_or(16.0, |c| c.text.env.font_size_px);
+    let fold_lh_px = computed_for_tokens
+        .as_ref()
+        .map_or(24.0, |c| c.text.env.line_height.to_abs_px(c.text.env.font_size_px));
+    let cq_w = env.container_w_px;
+    let cq_h = env.container_h_px;
+    let has_explicit_vp = ctx.viewport_width.is_some() || ctx.viewport_height.is_some();
 
     type WinningRuleEntry = (
         PropId,
@@ -1464,7 +1510,19 @@ fn evaluate_spec_data<S: Storage>(
                     return;
                 }
                 let val = if fold_tokens {
-                    fold_prop_tokens(rule.value, &tokens, ctx.themes, current_color, vp_w, vp_h)
+                    fold_prop_tokens(
+                rule.value,
+                &tokens,
+                ctx.themes,
+                current_color,
+                fold_font_px,
+                fold_lh_px,
+                vp_w,
+                vp_h,
+                cq_w,
+                cq_h,
+                has_explicit_vp,
+            )
                 } else {
                     rule.value
                 };
@@ -1485,7 +1543,19 @@ fn evaluate_spec_data<S: Storage>(
             matched_pseudo = true;
         }
         let val = if fold_tokens {
-            fold_prop_tokens(rule.value, &tokens, ctx.themes, current_color, vp_w, vp_h)
+            fold_prop_tokens(
+                rule.value,
+                &tokens,
+                ctx.themes,
+                current_color,
+                fold_font_px,
+                fold_lh_px,
+                vp_w,
+                vp_h,
+                cq_w,
+                cq_h,
+                has_explicit_vp,
+            )
         } else {
             rule.value
         };
@@ -1751,7 +1821,7 @@ pub fn forward_nested_inherited(parent: &StyleSpec) -> (Option<StyleSpec>, Optio
     }
 }
 
-/// Evaluates `LengthExpr` to a concrete px value (16px root font, 1280x720 default viewport).
+/// Evaluates `LengthExpr` to a concrete px fallback value (only for legacy non-layout helpers).
 #[inline]
 fn eval_len_px<S: Storage>(expr: &LengthExpr<S>) -> Option<f32> {
     match expr {
@@ -1764,12 +1834,21 @@ fn eval_len_px<S: Storage>(expr: &LengthExpr<S>) -> Option<f32> {
             crate::values::ViewportUnit::Vw
             | crate::values::ViewportUnit::Svw
             | crate::values::ViewportUnit::Lvw
-            | crate::values::ViewportUnit::Dvw => *v * 12.8,
-            _ => *v * 7.2,
+            | crate::values::ViewportUnit::Dvw
+            | crate::values::ViewportUnit::Vmax => *v * 12.8,
+            crate::values::ViewportUnit::Vh
+            | crate::values::ViewportUnit::Svh
+            | crate::values::ViewportUnit::Lvh
+            | crate::values::ViewportUnit::Dvh
+            | crate::values::ViewportUnit::Vmin => *v * 7.2,
         }),
         LengthExpr::Container(u, v) => Some(match u {
-            crate::values::ContainerUnit::Cqw | crate::values::ContainerUnit::Cqi => *v * 12.8,
-            _ => *v * 7.2,
+            crate::values::ContainerUnit::Cqw
+            | crate::values::ContainerUnit::Cqi
+            | crate::values::ContainerUnit::Cqmax => *v * 12.8,
+            crate::values::ContainerUnit::Cqh
+            | crate::values::ContainerUnit::Cqb
+            | crate::values::ContainerUnit::Cqmin => *v * 7.2,
         }),
         LengthExpr::Linear { px, .. } => Some(*px),
         LengthExpr::Token { fallback_px, .. } => *fallback_px,
@@ -1798,7 +1877,7 @@ fn eval_size_to_iss_length<S: Storage>(expr: &SizeExpr<S>) -> IssLength {
                 IssLength::CalcLinear((*pct * 100.0).round() as i16, (*px * 8.0).round() as i16)
             }
             LengthExpr::Calc(_) => {
-                let rl = l.resolve_to_length(16.0, 16.0, 24.0, 1280.0, 800.0, 1280.0, 800.0);
+                let rl = l.resolve_to_length(16.0, 16.0, 24.0, 1280.0, 720.0, 1280.0, 720.0);
                 let b = rl.resolve_px(0.0);
                 let f100 = rl.resolve_px(100.0);
                 let pct = f100 - b;
@@ -3197,20 +3276,6 @@ impl StyleSpec {
         self.with_base_prop(PropId::BackgroundClip, |v| match v {
             BasePropRef::Static(PropValue::BackgroundClip(c)) => Some(*c),
             BasePropRef::Owned(PropValue::BackgroundClip(c)) => Some(*c),
-            _ => None,
-        })
-        .flatten()
-    }
-
-    #[inline]
-    pub fn bg_origin(&self) -> Option<BgOrigin> {
-        self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(decl)) => {
-                decl.modifiers.as_ref().and_then(|m| m.origin)
-            }
-            BasePropRef::Owned(PropValue::BackgroundImage(decl)) => {
-                decl.modifiers.as_ref().and_then(|m| m.origin)
-            }
             _ => None,
         })
         .flatten()
@@ -5145,11 +5210,6 @@ impl StyleSpec {
         matches!(self.white_space(), Some(WhiteSpace::Nowrap | WhiteSpace::Pre))
     }
 
-    /// Returns `true` if any rule uses a `var(--...)` token expression.
-    pub fn has_custom_vars(&self) -> bool {
-        self.has_theme_tokens()
-    }
-
     #[inline]
     pub fn pad_top(&self) -> Option<f32> {
         self.p_top()
@@ -5179,14 +5239,169 @@ impl StyleSpec {
             || self.prop_mask().contains(PropId::BorderLeftWidth)
     }
 
-    /// Returns `true` when any border radius corner is authored as a percentage.
+    /// Returns `true` when any border radius corner is authored as a percentage (O(1) fast-skip).
     pub fn has_percent_border_radius(&self) -> bool {
-        let c = self.compute_default();
-        let r = &c.surface.border_radius;
-        r.top_left.has_percent()
-            || r.top_right.has_percent()
-            || r.bottom_right.has_percent()
-            || r.bottom_left.has_percent()
+        let mask = self.prop_mask();
+        if !mask.contains(PropId::BorderTopLeftRadius)
+            && !mask.contains(PropId::BorderTopRightRadius)
+            && !mask.contains(PropId::BorderBottomRightRadius)
+            && !mask.contains(PropId::BorderBottomLeftRadius)
+        {
+            return false;
+        }
+        fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
+            for r in data.rules.as_ref() {
+                if !r.predicate.is_base() {
+                    continue;
+                }
+                match &r.value {
+                    PropValue::BorderTopLeftRadius(c)
+                    | PropValue::BorderTopRightRadius(c)
+                    | PropValue::BorderBottomRightRadius(c)
+                    | PropValue::BorderBottomLeftRadius(c) => {
+                        if matches!(
+                            c.x,
+                            LengthExpr::Percent(_) | LengthExpr::Linear { .. } | LengthExpr::Calc(_)
+                        ) || c.y.as_ref().is_some_and(|y| {
+                            matches!(
+                                &**y,
+                                LengthExpr::Percent(_)
+                                    | LengthExpr::Linear { .. }
+                                    | LengthExpr::Calc(_)
+                            )
+                        }) {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        match self {
+            Self::Static(s) => check(s),
+            Self::Owned(o) => check(o),
+        }
+    }
+
+    /// Returns `true` when any rule carries live viewport (`vw`/`vh`/`vmin`/`vmax`), container
+    /// (`cqw`/`cqh`/`cqi`/`cqb`), inherited font (`em`/`lh`), or `var(--*)` length/calc units
+    /// that must evaluate against live `EvalEnv` during widget layout/draw.
+    pub fn has_live_unit_deps(&self) -> bool {
+        fn check_len<S: Storage>(l: &LengthExpr<S>) -> bool {
+            l.has_live_unit()
+        }
+        fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
+            for r in data.rules.as_ref() {
+                let hit = match &r.value {
+                    PropValue::Width(SizeExpr::Length(l))
+                    | PropValue::Height(SizeExpr::Length(l))
+                    | PropValue::MinWidth(SizeExpr::Length(l))
+                    | PropValue::MaxWidth(SizeExpr::Length(l))
+                    | PropValue::MinHeight(SizeExpr::Length(l))
+                    | PropValue::MaxHeight(SizeExpr::Length(l))
+                    | PropValue::FlexBasis(SizeExpr::Length(l))
+                    | PropValue::PaddingTop(l)
+                    | PropValue::PaddingRight(l)
+                    | PropValue::PaddingBottom(l)
+                    | PropValue::PaddingLeft(l)
+                    | PropValue::MarginTop(OffsetExpr::Length(l))
+                    | PropValue::MarginRight(OffsetExpr::Length(l))
+                    | PropValue::MarginBottom(OffsetExpr::Length(l))
+                    | PropValue::MarginLeft(OffsetExpr::Length(l))
+                    | PropValue::InsetTop(OffsetExpr::Length(l))
+                    | PropValue::InsetRight(OffsetExpr::Length(l))
+                    | PropValue::InsetBottom(OffsetExpr::Length(l))
+                    | PropValue::InsetLeft(OffsetExpr::Length(l))
+                    | PropValue::GapX(l)
+                    | PropValue::GapY(l)
+                    | PropValue::SpaceX(l)
+                    | PropValue::SpaceY(l)
+                    | PropValue::OverflowClipMargin(l)
+                    | PropValue::BorderTopWidth(l)
+                    | PropValue::BorderRightWidth(l)
+                    | PropValue::BorderBottomWidth(l)
+                    | PropValue::BorderLeftWidth(l)
+                    | PropValue::OutlineWidth(l)
+                    | PropValue::OutlineOffset(l)
+                    | PropValue::FontSize(l)
+                    | PropValue::TextIndent(l)
+                    | PropValue::WordSpacing(l)
+                    | PropValue::ScrollMarginTop(l)
+                    | PropValue::ScrollMarginRight(l)
+                    | PropValue::ScrollMarginBottom(l)
+                    | PropValue::ScrollMarginLeft(l)
+                    | PropValue::ScrollPaddingTop(l)
+                    | PropValue::ScrollPaddingRight(l)
+                    | PropValue::ScrollPaddingBottom(l)
+                    | PropValue::ScrollPaddingLeft(l) => check_len(l),
+                    PropValue::BorderTopLeftRadius(c)
+                    | PropValue::BorderTopRightRadius(c)
+                    | PropValue::BorderBottomRightRadius(c)
+                    | PropValue::BorderBottomLeftRadius(c) => {
+                        check_len(&c.x) || c.y.as_ref().is_some_and(|y| check_len(&**y))
+                    }
+                    PropValue::LineHeight(crate::values::LineHeightExpr::Length(l)) => check_len(l),
+                    PropValue::LetterSpacing(crate::values::LetterSpacingExpr::Length(l)) => {
+                        check_len(l)
+                    }
+                    _ => false,
+                };
+                if hit {
+                    return true;
+                }
+            }
+            false
+        }
+        match self {
+            Self::Static(s) => check(s),
+            Self::Owned(o) => check(o),
+        }
+    }
+
+    /// Returns `true` when any box sizing, padding, margin, or inset rule carries `calc()`,
+    /// `min()`, `max()`, `clamp()`, percentage padding/margin, or live viewport/container/em/lh
+    /// units that cannot be represented by a flat native `iced::widget::Container`.
+    pub fn has_non_px_box_math(&self) -> bool {
+        fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
+            for r in data.rules.as_ref() {
+                if !r.predicate.is_base() {
+                    continue;
+                }
+                let hit = match &r.value {
+                    PropValue::Width(SizeExpr::Length(l))
+                    | PropValue::Height(SizeExpr::Length(l))
+                    | PropValue::MinWidth(SizeExpr::Length(l))
+                    | PropValue::MaxWidth(SizeExpr::Length(l))
+                    | PropValue::MinHeight(SizeExpr::Length(l))
+                    | PropValue::MaxHeight(SizeExpr::Length(l)) => {
+                        matches!(l, LengthExpr::Calc(_) | LengthExpr::Linear { .. })
+                            || l.has_live_unit()
+                    }
+                    PropValue::PaddingTop(l)
+                    | PropValue::PaddingRight(l)
+                    | PropValue::PaddingBottom(l)
+                    | PropValue::PaddingLeft(l)
+                    | PropValue::MarginTop(OffsetExpr::Length(l))
+                    | PropValue::MarginRight(OffsetExpr::Length(l))
+                    | PropValue::MarginBottom(OffsetExpr::Length(l))
+                    | PropValue::MarginLeft(OffsetExpr::Length(l))
+                    | PropValue::InsetTop(OffsetExpr::Length(l))
+                    | PropValue::InsetRight(OffsetExpr::Length(l))
+                    | PropValue::InsetBottom(OffsetExpr::Length(l))
+                    | PropValue::InsetLeft(OffsetExpr::Length(l)) => l.has_non_px_math(),
+                    _ => false,
+                };
+                if hit {
+                    return true;
+                }
+            }
+            false
+        }
+        match self {
+            Self::Static(s) => check(s),
+            Self::Owned(o) => check(o),
+        }
     }
 
     /// Returns `true` when either axis has `overflow: auto` or `overflow: scroll`.
@@ -5464,65 +5679,6 @@ impl StyleSpec {
             Self::Static(s) => !s.tokens.is_empty(),
             Self::Owned(o) => !o.tokens.is_empty(),
         }
-    }
-
-    /// Converts scoped CSS custom properties (`[--k:v]`) into an [`IssTheme`] for descendant
-    /// `IssThemeTokenGuard` propagation.
-    pub fn scoped_tokens_theme(&self) -> Option<IssTheme> {
-        if !self.has_scoped_tokens() {
-            return None;
-        }
-        let computed = self.compute_default();
-        let mut theme = IssTheme::new();
-        let mut any = false;
-        fn collect<S: Storage>(
-            data: &StyleSpecData<S>,
-            table: &TokenTable,
-            theme: &mut IssTheme,
-            any: &mut bool,
-        ) {
-            for tr in data.tokens.as_ref() {
-                if !tr.predicate.is_base() {
-                    continue;
-                }
-                let name = tr.token.name.as_ref();
-                if let Some(val) = table.get(tr.token.id) {
-                    let tv = match val {
-                        TokenValue::Color(c) => Some(crate::theme::ThemeValue::Color(*c)),
-                        TokenValue::Length(ResolvedLength::Px(px)) => {
-                            Some(crate::theme::ThemeValue::LengthPx(*px))
-                        }
-                        TokenValue::Number(n) => Some(crate::theme::ThemeValue::Number(*n)),
-                        TokenValue::Easing(crate::values::EasingSpec::CubicBezier(b)) => {
-                            Some(crate::theme::ThemeValue::Ease(*b))
-                        }
-                        TokenValue::FontStack(fs) => {
-                            let s = fs
-                                .iter()
-                                .map(|e| match e {
-                                    crate::values::FontFamilyEntry::Named(n) => n.as_str(),
-                                    crate::values::FontFamilyEntry::Sans => "sans-serif",
-                                    crate::values::FontFamilyEntry::Serif => "serif",
-                                    crate::values::FontFamilyEntry::Mono => "monospace",
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            Some(crate::theme::ThemeValue::Font(s))
-                        }
-                        _ => None,
-                    };
-                    if let Some(tv) = tv {
-                        *theme = core::mem::take(theme).var(name, tv);
-                        *any = true;
-                    }
-                }
-            }
-        }
-        match self {
-            Self::Static(s) => collect(s, &computed.tokens, &mut theme, &mut any),
-            Self::Owned(o) => collect(o, &computed.tokens, &mut theme, &mut any),
-        }
-        any.then_some(theme)
     }
 
     /// Returns `true` if any rule sets a live keyframe animation (`animate-spin`/`ping`/`pulse`/`bounce`/custom).

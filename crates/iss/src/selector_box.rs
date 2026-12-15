@@ -22,7 +22,7 @@ use crate::selector_ctx::{
     snapshot_current_selector_env_with_theme, IssNativeStyleHint, StaticForwardGuard,
     SuppressNativeChildSurfaceGuard,
 };
-use crate::widgets::build_iss_box_config_and_inner;
+use crate::widgets::{build_iss_box_config_and_inner, build_iss_box_config_with_ctx};
 
 /// Backwards-compatible type alias for unified [`crate::IssBox`].
 pub type IssSelectorBox<'a, Message, Theme, Renderer> =
@@ -53,6 +53,33 @@ pub(crate) fn build_selector_box_cfg(
     });
     build_iss_box_config_and_inner(
         &sref,
+        eff_align_x,
+        align_y_override,
+        skip_user_padding,
+        content_is_layout_delegate,
+    )
+}
+
+/// Like [`build_selector_box_cfg`], passing the live [`iss_core::SelectorEvalContext`] straight
+/// into the single `StyleSpec::compute_with_ctx` pass.
+pub(crate) fn build_selector_box_cfg_with_ctx(
+    effective: &IssStyle,
+    sel_ctx: &iss_core::SelectorEvalContext,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    rtl: bool,
+    content_is_layout_delegate: bool,
+) -> IssBoxConfig {
+    let sref = effective.as_style_ref();
+    let eff_align_x = align_x_override.or(if rtl && !content_is_layout_delegate {
+        Some(alignment::Horizontal::Right)
+    } else {
+        None
+    });
+    build_iss_box_config_with_ctx(
+        &sref,
+        Some(sel_ctx),
         eff_align_x,
         align_y_override,
         skip_user_padding,

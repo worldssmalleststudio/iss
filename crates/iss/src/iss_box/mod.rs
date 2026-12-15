@@ -46,7 +46,9 @@ use iss_core::{
 use crate::container_query::DynamicLayoutOverride;
 use crate::flex_grid::FlexGridItemMeta;
 use crate::pseudo::{is_pseudo_absolute, is_pseudo_block, resolve_generated_pseudo_style};
-use crate::selector_box::{build_selector_box_cfg, style_may_be_hidden};
+use crate::selector_box::{
+    build_selector_box_cfg, build_selector_box_cfg_with_ctx, style_may_be_hidden,
+};
 use crate::selector_ctx::{
     compute_resolve_env_key, resolve_cascaded_style, snapshot_current_selector_env_with_theme,
     style_has_focus_within, style_has_hover_or_active_dependency, subtree_node_attrs,
@@ -214,7 +216,7 @@ impl IssItemMeta {
                 ..FlexGridItemMeta::default()
             }
         };
-        let computed = style.compute_default();
+        let computed = crate::frame_context::compute_style_live(style, None);
         let has_mix_blend = computed
             .effects
             .as_deref()
@@ -223,14 +225,23 @@ impl IssItemMeta {
             .effects
             .as_deref()
             .is_some_and(|e| !e.backdrop_filters.is_empty());
-        let opacity = style.opacity().unwrap_or(1.0);
-        let raw_bg = style.bg().map(crate::to_iced_color);
-        let margin = style.resolved_margin();
-        let sm = style.scroll_margin();
-        let sm_px = |l: Option<IssLength>| match l {
-            Some(IssLength::Px(px)) => px,
-            _ => 0.0,
-        };
+        let opacity = computed
+            .effects
+            .as_deref()
+            .map_or(1.0, |e| e.opacity);
+        let raw_bg = computed.surface.background_color.map(crate::to_iced_color);
+        let margin = [
+            computed.layout.margin.top.resolve_px(0.0).unwrap_or(0.0),
+            computed.layout.margin.right.resolve_px(0.0).unwrap_or(0.0),
+            computed.layout.margin.bottom.resolve_px(0.0).unwrap_or(0.0),
+            computed.layout.margin.left.resolve_px(0.0).unwrap_or(0.0),
+        ];
+        let scroll_margin = [
+            computed.interaction.scroll_margin.top.resolve_px(0.0),
+            computed.interaction.scroll_margin.right.resolve_px(0.0),
+            computed.interaction.scroll_margin.bottom.resolve_px(0.0),
+            computed.interaction.scroll_margin.left.resolve_px(0.0),
+        ];
         let block_auto_width = block_auto_width_candidate
             && matches!(style.effective_width(), None | Some(IssLength::Auto))
             && style.display() != Some(iss_core::Display::InlineFlex);
@@ -283,12 +294,7 @@ impl IssItemMeta {
             flex_grid,
             scroll_snap_align: style.scroll_snap_align(),
             scroll_snap_stop: style.scroll_snap_stop(),
-            scroll_margin: [
-                sm_px(sm.top),
-                sm_px(sm.right),
-                sm_px(sm.bottom),
-                sm_px(sm.left),
-            ],
+            scroll_margin,
             block_auto_width,
             is_sr_only: style.is_sr_only(),
         }
@@ -1017,6 +1023,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) max_height: f32,
     pub(crate) border_pad: Padding,
     pub(crate) user_pad: Padding,
+    pub(crate) has_percent_padding: bool,
     pub(crate) align_x: Option<alignment::Horizontal>,
     pub(crate) align_y: Option<alignment::Vertical>,
     pub(crate) content_is_layout_delegate: bool,
@@ -1082,6 +1089,7 @@ pub(crate) struct IssBoxConfig {
     // Outer Margin
     pub(crate) margin: [f32; 4],
     pub(crate) has_margin: bool,
+    pub(crate) has_percent_margin: bool,
     pub(crate) margin_auto_mask: u8,
 
     // Positioning
@@ -1526,6 +1534,7 @@ pub(crate) struct DynamicBoxState {
     pub(crate) has_hover_effect: bool,
     pub(crate) has_focus_variant: bool,
     pub(crate) has_single_pass_hazard: bool,
+    pub(crate) has_live_units: bool,
     pub(crate) cond_flags: u8,
 }
 
@@ -1537,7 +1546,15 @@ impl DynamicBoxState {
         viewport: &Rectangle,
         bounds: Rectangle,
     ) -> (mouse::Cursor, Rectangle) {
-        let computed = self.base_style.compute_default();
+        let mask = self.base_style.prop_mask();
+        if !mask.contains(iss_core::schema::PropId::Transform)
+            && !mask.contains(iss_core::schema::PropId::Zoom)
+            && !mask.contains(iss_core::schema::PropId::Perspective)
+            && !mask.contains(iss_core::schema::PropId::BackfaceVisibility)
+        {
+            return (cursor, *viewport);
+        }
+        let computed = crate::frame_context::compute_style_live(&self.base_style.as_style_ref(), None);
         let zoom = ((computed.layout.zoom - 1.0).abs() > 1e-4).then_some(computed.layout.zoom);
         crate::transforms::inverse_map_cursor_and_viewport(
             cursor,
@@ -2073,6 +2090,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             || is_group_or_peer
             || (vku & (iss_core::VariantKey::FOCUS.0 | iss_core::VariantKey::FOCUS_VISIBLE.0)) != 0;
         let has_single_pass_hazard = style_has_conditional_single_pass_hazard(&base_style);
+        let has_live_units = base_style.has_live_unit_deps();
         let cond_flags = compute_style_cond_flags(&base_style);
         let content_is_block_auto_width = content_is_layout_delegate
             && !has_wrapped_scrollable
@@ -2104,6 +2122,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 has_hover_effect,
                 has_focus_variant,
                 has_single_pass_hazard,
+                has_live_units,
                 cond_flags,
             })),
             has_wrapped_scrollable,
@@ -2134,6 +2153,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 has_hover_effect: false,
                 has_focus_variant: true,
                 has_single_pass_hazard: false,
+                has_live_units: false,
                 cond_flags: 0,
             })),
             has_wrapped_scrollable: false,
@@ -2376,8 +2396,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     (None, None)
                 };
                 let has_inflow_pseudos = inflow_pseudos.as_ref().is_some_and(|p| !p.is_empty());
-                let mut cfg = build_selector_box_cfg(
+                let mut cfg = build_selector_box_cfg_with_ctx(
                     &effective,
+                    &ctx,
                     static_cfg.align_x,
                     static_cfg.align_y,
                     false,
@@ -2463,7 +2484,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     Some(false) => 1,
                     None => dyn_state.forced_state.theme_scope_raw(),
                 };
-                let base_env_key = compute_resolve_env_key(
+                let mut base_env_key = compute_resolve_env_key(
                     box_st.diff_epoch,
                     self_states,
                     dyn_state.forced_state.attrs(),
@@ -2474,6 +2495,13 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     child_scope_rtl,
                     child_hint,
                 );
+                if dyn_state.has_live_units {
+                    let live_fp = crate::frame_context::current_live_unit_fingerprint();
+                    if live_fp != 0 {
+                        base_env_key ^= live_fp;
+                        base_env_key = base_env_key.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                }
                 let mut full_env_key = base_env_key;
                 if let Some(tr) = box_st.transition.as_deref() {
                     full_env_key ^=
@@ -2752,8 +2780,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 } else {
                     (dyn_state.align_x_override, dyn_state.align_y_override)
                 };
-                let mut cfg = build_selector_box_cfg(
+                let mut cfg = build_selector_box_cfg_with_ctx(
                     &effective,
+                    &ctx,
                     eff_ax,
                     eff_ay,
                     dyn_state.skip_user_padding,

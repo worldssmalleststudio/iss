@@ -7,9 +7,9 @@ mod tw_ext;
 mod tw_ext_more;
 
 pub(crate) use container::{
-    build_iss_box_config_and_inner, is_live_animation_preset, resolve_box_alignment,
-    resolve_box_lengths_pub, style_has_active_animation, style_has_transition,
-    wrap_in_styled_container,
+    build_iss_box_config_and_inner, build_iss_box_config_with_ctx, is_live_animation_preset,
+    resolve_box_alignment, resolve_box_lengths_pub, style_has_active_animation,
+    style_has_transition, wrap_in_styled_container,
 };
 pub(crate) use text_and_controls::ControlVisuals;
 #[cfg(test)]

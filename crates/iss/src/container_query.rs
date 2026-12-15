@@ -14,8 +14,8 @@ use iced::advanced::layout;
 
 use iss_core::values::ResolvedGridTemplate;
 use iss_core::{
-    AlignContent, AlignItems, FlexDirection, FlexWrap, GridAutoFlow, GridTrack, IssLength,
-    IssStyle, JustifyContent, JustifyItems, SelectorEvalContext,
+    AlignContent, AlignItems, FlexDirection, FlexWrap, GridAutoFlow, GridTrack, IssStyle,
+    JustifyContent, JustifyItems, SelectorEvalContext,
 };
 
 use crate::iss_box::IssBoxConfig;
@@ -25,6 +25,8 @@ use crate::iss_box::IssBoxConfig;
 pub struct ContainerQueryFrame {
     /// Resolved content-box inline width of the query container in CSS pixels.
     pub width: f32,
+    /// Resolved content-box block height of the query container in CSS pixels (`0.0` when indefinite).
+    pub height: f32,
     /// Optional container name from `@container/<name>`.
     pub name: Option<String>,
 }
@@ -32,8 +34,14 @@ pub struct ContainerQueryFrame {
 impl ContainerQueryFrame {
     #[inline]
     pub fn new(width: f32, name: Option<&str>) -> Self {
+        Self::with_size(width, 0.0, name)
+    }
+
+    #[inline]
+    pub fn with_size(width: f32, height: f32, name: Option<&str>) -> Self {
         Self {
             width: width.max(0.0),
+            height: if height.is_finite() { height.max(0.0) } else { 0.0 },
             name: name.filter(|s| !s.is_empty()).map(str::to_owned),
         }
     }
@@ -162,6 +170,18 @@ pub(crate) fn has_active_container_query() -> bool {
     crate::frame_context::FrameContext::with(|ctx| ctx.cq_depth.get() > 0)
 }
 
+/// Returns `(width, height)` of the nearest active `@container` ancestor in O(1),
+/// or `None` when no `@container` scope is active.
+#[inline]
+pub(crate) fn current_nearest_container_dims() -> Option<(f32, f32)> {
+    if !has_active_container_query() {
+        return None;
+    }
+    crate::frame_context::FrameContext::with(|fc| {
+        fc.cq_stack.borrow().last().map(|f| (f.width, f.height))
+    })
+}
+
 /// Copies the active container query stack widths into `ctx` (zero work when stack is empty).
 #[inline]
 pub(crate) fn snapshot_containers_into(ctx: &mut SelectorEvalContext) {
@@ -189,6 +209,11 @@ pub(crate) struct ContainerQueryGuard {
 impl ContainerQueryGuard {
     #[inline]
     pub(crate) fn enter(width: f32, name: Option<&str>) -> Self {
+        Self::enter_with_size(width, 0.0, name)
+    }
+
+    #[inline]
+    pub(crate) fn enter_with_size(width: f32, height: f32, name: Option<&str>) -> Self {
         crate::frame_context::FrameContext::with(|ctx| {
             ctx.cq_depth.set(ctx.cq_depth.get() + 1);
         });
@@ -196,7 +221,7 @@ impl ContainerQueryGuard {
         crate::frame_context::FrameContext::with(|ctx| {
             ctx.cq_stack
                 .borrow_mut()
-                .push(ContainerQueryFrame::new(width, name));
+                .push(ContainerQueryFrame::with_size(width, height, name));
         });
         Self { active: true }
     }
@@ -263,6 +288,50 @@ pub(crate) fn take_pending_layout_override() -> Option<DynamicLayoutOverride> {
     crate::frame_context::FrameContext::with(|ctx| ctx.pending_layout_override.borrow_mut().take())
 }
 
+/// Computes the CSS content-box `(width, height)` of a `@container` box from its [`IssBoxConfig`]
+/// and incoming Iced layout [`layout::Limits`], reading `ResolvedSize` directly from `ComputedLayout`.
+pub(crate) fn compute_container_content_size(
+    cfg: &IssBoxConfig,
+    limits: &layout::Limits,
+) -> (f32, f32) {
+    let w = compute_container_content_width(cfg, limits);
+    let avail_outer_h = limits.max().height;
+    let margin_v = cfg.margin[0] + cfg.margin[2];
+    let avail_h = if avail_outer_h.is_finite() {
+        (avail_outer_h - margin_v).max(0.0)
+    } else {
+        f32::INFINITY
+    };
+    let mut surface_h = cfg
+        .computed
+        .layout
+        .height
+        .resolve_px(avail_h, cfg.content_extra.height)
+        .unwrap_or(0.0);
+    if surface_h > 0.0 {
+        if let Some(m) = cfg
+            .computed
+            .layout
+            .max_height
+            .resolve_px(avail_h, cfg.content_extra.height)
+        {
+            surface_h = surface_h.min(m);
+        }
+        if let Some(m) = cfg
+            .computed
+            .layout
+            .min_height
+            .resolve_px(avail_h, cfg.content_extra.height)
+        {
+            surface_h = surface_h.max(m);
+        }
+        let insets_v =
+            cfg.border_pad.top + cfg.border_pad.bottom + cfg.user_pad.top + cfg.user_pad.bottom;
+        surface_h = (surface_h - insets_v).max(0.0);
+    }
+    (w, surface_h)
+}
+
 /// Computes the CSS content-box inline width of a `@container` box from its [`IssBoxConfig`] and
 /// incoming Iced layout [`layout::Limits`], matching CSS Containment Level 3 (`container-type: inline-size`).
 pub(crate) fn compute_container_content_width(cfg: &IssBoxConfig, limits: &layout::Limits) -> f32 {
@@ -274,86 +343,42 @@ pub(crate) fn compute_container_content_width(cfg: &IssBoxConfig, limits: &layou
         f32::INFINITY
     };
 
-    let mut surface_w = match cfg.style_width {
-        Some(IssLength::Px(px)) => px + cfg.content_extra.width,
-        Some(IssLength::Ch(ch)) => ch * 8.0 + cfg.content_extra.width,
-        Some(IssLength::Percent(p)) if avail_surface.is_finite() => {
-            avail_surface * (p / 100.0) + cfg.content_extra.width
-        }
-        Some(IssLength::CalcLinear(p, x)) if avail_surface.is_finite() => {
-            IssLength::eval_calc_linear(p, x, avail_surface) + cfg.content_extra.width
-        }
-        Some(IssLength::Fraction(n, d)) if avail_surface.is_finite() && d > 0 => {
-            avail_surface * (f32::from(n) / f32::from(d)) + cfg.content_extra.width
-        }
-        Some(
-            IssLength::Full
-            | IssLength::Screen
-            | IssLength::Svw
-            | IssLength::Lvw
-            | IssLength::Dvw
-            | IssLength::Svh
-            | IssLength::Lvh
-            | IssLength::Dvh,
-        ) => {
+    let mut surface_w = cfg
+        .computed
+        .layout
+        .width
+        .resolve_px(avail_surface, cfg.content_extra.width)
+        .unwrap_or_else(|| {
             if avail_surface.is_finite() {
                 avail_surface
             } else {
                 limits.min().width
             }
-        }
-        _ => {
-            // `container-type: inline-size` establishes inline-size containment: an auto-width
-            // block/container takes its available inline width rather than shrinking to content.
-            if avail_surface.is_finite() {
-                avail_surface
-            } else {
-                limits.min().width
-            }
-        }
-    };
+        });
 
     if cfg.max_width.is_finite() {
         surface_w = surface_w.min(cfg.max_width);
     }
-    if let Some(max_l) = cfg.max_width_len {
-        let resolved_max = match max_l {
-            IssLength::Px(px) => Some(px + cfg.content_extra.width),
-            IssLength::Percent(p) if avail_surface.is_finite() => Some(avail_surface * (p / 100.0)),
-            IssLength::CalcLinear(p, x) if avail_surface.is_finite() => {
-                Some(IssLength::eval_calc_linear(p, x, avail_surface))
-            }
-            IssLength::Fraction(n, d) if avail_surface.is_finite() && d > 0 => {
-                Some(avail_surface * (f32::from(n) / f32::from(d)))
-            }
-            IssLength::Full if avail_surface.is_finite() => Some(avail_surface),
-            _ => None,
-        };
-        if let Some(m) = resolved_max {
-            surface_w = surface_w.min(m);
-        }
+    if let Some(m) = cfg
+        .computed
+        .layout
+        .max_width
+        .resolve_px(avail_surface, cfg.content_extra.width)
+    {
+        surface_w = surface_w.min(m);
     }
-    if let Some(min_l) = cfg.min_width {
-        let resolved_min = match min_l {
-            IssLength::Px(px) => Some(px + cfg.content_extra.width),
-            IssLength::Percent(p) if avail_surface.is_finite() => Some(avail_surface * (p / 100.0)),
-            IssLength::CalcLinear(p, x) if avail_surface.is_finite() => {
-                Some(IssLength::eval_calc_linear(p, x, avail_surface))
-            }
-            IssLength::Fraction(n, d) if avail_surface.is_finite() && d > 0 => {
-                Some(avail_surface * (f32::from(n) / f32::from(d)))
-            }
-            IssLength::Full if avail_surface.is_finite() => Some(avail_surface),
-            _ => None,
-        };
-        if let Some(m) = resolved_min {
-            surface_w = surface_w.max(m);
-        }
+    if let Some(m) = cfg
+        .computed
+        .layout
+        .min_width
+        .resolve_px(avail_surface, cfg.content_extra.width)
+    {
+        surface_w = surface_w.max(m);
     }
     if avail_surface.is_finite() {
         surface_w = surface_w.min(avail_surface);
     }
-    if limits.min().width > 0.0 && cfg.style_width.is_none() {
+    if limits.min().width > 0.0 && !cfg.computed.layout.width.is_definite() {
         surface_w = surface_w.max((limits.min().width - margin_h).max(0.0));
     }
 

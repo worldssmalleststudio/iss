@@ -212,9 +212,12 @@ pub(crate) struct InheritedTypoFrame {
 }
 
 impl InheritedTypoFrame {
-    /// Extracts any inherited/propagated typography properties authored on `style`, returning
-    /// `None` when none are set (zero allocation on the 98% common container path).
-    pub(crate) fn from_style(style: &iss_core::StyleRef<'_>) -> Option<Self> {
+    /// Extracts any inherited/propagated typography properties directly from an already-resolved
+    /// [`iss_core::ComputedStyle`] (ZERO extra `compute_default()` calls).
+    pub(crate) fn from_computed(
+        style: &iss_core::StyleRef<'_>,
+        computed: &iss_core::ComputedStyle,
+    ) -> Option<Self> {
         let mask = style.prop_mask();
         let has_ts = mask.contains(iss_core::schema::PropId::TextShadow);
         let has_dec_line = mask.contains(iss_core::schema::PropId::TextDecorationLine);
@@ -241,32 +244,26 @@ impl InheritedTypoFrame {
         {
             return None;
         }
+        let reset = computed.text.reset.as_deref();
         let text_shadows = if has_ts {
-            let computed = style.compute_default();
-            Some(
-                computed
-                    .text
-                    .reset
-                    .as_ref()
-                    .map_or(iss_core::values::BoxShadowList::EMPTY, |r| {
-                        r.text_shadows.clone()
-                    }),
-            )
+            Some(reset.map_or(iss_core::values::BoxShadowList::EMPTY, |r| {
+                r.text_shadows.clone()
+            }))
         } else {
             None
         };
         Some(Self {
             text_shadows,
-            decoration_line: has_dec_line.then(|| style.decoration_line()),
+            decoration_line: has_dec_line.then(|| reset.map_or(iss_core::TextDecorationLine::NONE, |r| r.decoration_line)),
             decoration_color: has_dec_col.then(|| style.decoration_color()).flatten(),
-            decoration_style: has_dec_st.then(|| style.decoration_style()).flatten(),
-            decoration_thickness: has_dec_th.then(|| style.decoration_thickness()).flatten(),
-            underline_offset: has_uo.then(|| style.underline_offset()).flatten(),
-            decoration_skip_ink: has_skip.then(|| style.decoration_skip_ink()).flatten(),
-            line_clamp: has_lc.then(|| style.line_clamp()).flatten(),
+            decoration_style: has_dec_st.then(|| reset.map(|r| r.decoration_style)).flatten(),
+            decoration_thickness: has_dec_th.then(|| reset.map(|r| r.decoration_thickness)).flatten(),
+            underline_offset: has_uo.then(|| reset.map(|r| r.underline_offset)).flatten(),
+            decoration_skip_ink: has_skip.then(|| reset.map(|r| r.decoration_skip_ink)).flatten(),
+            line_clamp: has_lc.then(|| reset.map(|r| r.line_clamp)).flatten(),
             letter_spacing: has_ls.then(|| style.letter_spacing()).flatten(),
             word_spacing: has_ws.then(|| style.word_spacing()).flatten(),
-            text_transform: has_tt.then(|| style.text_transform()).flatten(),
+            text_transform: has_tt.then_some(computed.text.env.text_transform),
         })
     }
 
@@ -357,6 +354,222 @@ thread_local! {
     static FRAME_CTX: FrameContext = FrameContext::new();
 }
 
+/// Scoped RAII guard setting the live viewport dimensions when no explicit `with_media_prefs`
+/// viewport override is active (e.g. root `IssBox::layout` / `draw` / `update`).
+pub(crate) struct LiveViewportGuard {
+    prev: Option<(f32, f32)>,
+    active: bool,
+}
+
+impl LiveViewportGuard {
+    #[inline]
+    pub(crate) fn enter_if_unset(width: f32, height: f32) -> Self {
+        if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
+            return Self {
+                prev: None,
+                active: false,
+            };
+        }
+        FrameContext::with(|fc| {
+            if fc.live_viewport.get().is_some() || fc.has_media_override.get() {
+                return Self {
+                    prev: None,
+                    active: false,
+                };
+            }
+            let prev = fc.live_viewport.replace(Some((width, height)));
+            Self { prev, active: true }
+        })
+    }
+}
+
+impl Drop for LiveViewportGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.active {
+            let _ = FrameContext::try_with(|fc| {
+                fc.live_viewport.set(self.prev);
+            });
+        }
+    }
+}
+
+/// Scoped RAII guard propagating an ancestor's live `Arc<iss_core::TextEnv>` (`font-size`,
+/// `line-height`, `color`, `direction`) down the widget tree so child `em`, `lh`, and
+/// `currentColor` expressions resolve against real inherited typography.
+pub(crate) struct TextEnvGuard {
+    pushed: bool,
+}
+
+impl TextEnvGuard {
+    #[inline]
+    pub(crate) fn push(env: Arc<iss_core::TextEnv>) -> Self {
+        FrameContext::with(|fc| {
+            fc.text_env_stack.borrow_mut().push(env);
+            fc.text_env_depth.set(fc.text_env_depth.get() + 1);
+        });
+        Self { pushed: true }
+    }
+
+    #[inline]
+    pub(crate) const fn none() -> Self {
+        Self { pushed: false }
+    }
+}
+
+impl Drop for TextEnvGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pushed {
+            let _ = FrameContext::try_with(|fc| {
+                fc.text_env_stack.borrow_mut().pop();
+                fc.text_env_depth
+                    .set(fc.text_env_depth.get().saturating_sub(1));
+            });
+        }
+    }
+}
+
+/// Returns the active live `(InheritedEnv, EvalEnv)` from [`FrameContext`] for single-pass
+/// `StyleSpec::compute(&inherited, &eval_env)`.
+pub(crate) fn current_live_compute_env(
+    sel_ctx: Option<&iss_core::SelectorEvalContext>,
+) -> (iss_core::InheritedEnv, iss_core::EvalEnv) {
+    let (live_vp_w, live_vp_h) = FrameContext::with(|fc| {
+        if fc.has_media_override.get() {
+            fc.selector_tls
+                .borrow()
+                .media_override
+                .map_or((1280.0, 720.0), |vp| {
+                    (
+                        if vp.width > 0.0 { vp.width } else { 1280.0 },
+                        if vp.height > 0.0 { vp.height } else { 720.0 },
+                    )
+                })
+        } else {
+            fc.live_viewport.get().unwrap_or((1280.0, 720.0))
+        }
+    });
+    let cq_dims = crate::container_query::current_nearest_container_dims();
+    let mut env = match sel_ctx {
+        Some(sc) => {
+            let mut e = iss_core::EvalEnv::from_selector_ctx(sc);
+            if sc.viewport_width.is_none() {
+                e.viewport_w_px = live_vp_w;
+            }
+            if sc.viewport_height.is_none() {
+                e.viewport_h_px = live_vp_h;
+            }
+            if let Some((cw, ch)) = cq_dims {
+                if sc.container_width.is_none() {
+                    e.container_w_px = cw;
+                }
+                e.container_h_px = if ch > 0.0 { ch } else { e.viewport_h_px };
+            } else if sc.container_width.is_none() {
+                e.container_w_px = e.viewport_w_px;
+                e.container_h_px = e.viewport_h_px;
+            }
+            e
+        }
+        None => {
+            let (cq_w, cq_h) = match cq_dims {
+                Some((cw, ch)) => (cw, if ch > 0.0 { ch } else { live_vp_h }),
+                None => (live_vp_w, live_vp_h),
+            };
+            let (dark, reduced_motion, contrast_more, contrast_less, forced_colors) =
+                FrameContext::with(|fc| {
+                    let dark = crate::selector_ctx::current_effective_dark();
+                    if !fc.has_media_override.get() {
+                        (dark, false, false, false, false)
+                    } else {
+                        fc.selector_tls
+                            .borrow()
+                            .media_override
+                            .map_or((dark, false, false, false, false), |vp| {
+                                (
+                                    dark,
+                                    vp.reduced_motion,
+                                    vp.contrast == iss_core::IssContrast::More,
+                                    vp.contrast == iss_core::IssContrast::Less,
+                                    vp.forced_colors,
+                                )
+                            })
+                    }
+                });
+            iss_core::EvalEnv {
+                viewport_w_px: live_vp_w,
+                viewport_h_px: live_vp_h,
+                container_w_px: cq_w,
+                container_h_px: cq_h,
+                root_font_size_px: 16.0,
+                dark,
+                reduced_motion,
+                contrast_more,
+                contrast_less,
+                forced_colors,
+                states: iss_core::NodeStateFlags::NONE,
+            }
+        }
+    };
+    let tokens =
+        crate::theme_scope::current_active_token_table_for_viewport(env.viewport_w_px, env.viewport_h_px);
+    let mut inherited = iss_core::InheritedEnv::root(tokens);
+    let active_text = FrameContext::with(|fc| {
+        if fc.text_env_depth.get() > 0 {
+            fc.text_env_stack.borrow().last().cloned()
+        } else {
+            None
+        }
+    });
+    if let Some(te) = active_text {
+        inherited.text = te;
+    } else if crate::selector_ctx::is_current_direction_rtl() {
+        let mut t = (*inherited.text).clone();
+        t.direction = iss_core::IssDirection::Rtl;
+        inherited.text = Arc::new(t);
+    }
+    if sel_ctx.is_none() && crate::selector_ctx::is_current_direction_rtl() {
+        env.states = env.states.union(iss_core::NodeStateFlags::RTL);
+    }
+    (inherited, env)
+}
+
+/// Executes ONE live `StyleSpec::compute` pass against active viewport, `@container`, inherited
+/// `TextEnv`, dark/media flags, and `Arc<TokenTable>`.
+#[inline]
+pub(crate) fn compute_style_live(
+    style: &iss_core::StyleRef<'_>,
+    sel_ctx: Option<&iss_core::SelectorEvalContext>,
+) -> iss_core::ComputedStyle {
+    let (inherited, env) = current_live_compute_env(sel_ctx);
+    match sel_ctx {
+        Some(sc) => style.as_spec().compute_with_ctx(&inherited, &env, sc),
+        None => style.as_spec().compute(&inherited, &env),
+    }
+}
+
+/// Returns a hash fingerprint of live viewport + inherited font/line-height dimensions for
+/// `resolve_cache` keying when a style depends on live `vw`/`vh`/`em`/`lh` units.
+#[inline]
+pub(crate) fn current_live_unit_fingerprint() -> u64 {
+    FrameContext::with(|fc| {
+        let mut h: u64 = 0;
+        if let Some((w, h_px)) = fc.live_viewport.get() {
+            h ^= (u64::from(w.to_bits()) << 32) | u64::from(h_px.to_bits());
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        if fc.text_env_depth.get() > 0 {
+            if let Some(te) = fc.text_env_stack.borrow().last() {
+                h ^= u64::from(te.font_size_px.to_bits());
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                h ^= u64::from(te.line_height.to_abs_px(te.font_size_px).to_bits());
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        h
+    })
+}
+
 /// Consolidated per-thread traversal, compositor, text, and scratch state for `crates/iss`.
 pub(crate) struct FrameContext {
     // 1. Geometric clip, z-pass, and rounded-clip scopes
@@ -385,6 +598,7 @@ pub(crate) struct FrameContext {
     pub(crate) overlay_confirmed_device_epoch: Cell<u64>,
 
     // 3. Container query, selector, theme, scroll, transform, and interactivity scopes
+    pub(crate) live_viewport: Cell<Option<(f32, f32)>>,
     pub(crate) cq_depth: Cell<u32>,
     pub(crate) cq_stack: RefCell<Vec<ContainerQueryFrame>>,
     pub(crate) pending_layout_override: RefCell<Option<DynamicLayoutOverride>>,
@@ -410,6 +624,8 @@ pub(crate) struct FrameContext {
     pub(crate) scene_3d_stack: RefCell<Vec<crate::transforms::Scene3DFrame>>,
 
     // 4. Typography environment, shaping cache, and L1 Weak<ct::Buffer> pin pools
+    pub(crate) text_env_depth: Cell<u32>,
+    pub(crate) text_env_stack: RefCell<Vec<Arc<iss_core::TextEnv>>>,
     pub(crate) list_inside_first_line_indent: Cell<f32>,
     pub(crate) text_env_lh_stack: RefCell<Vec<ResolvedLineHeight>>,
     pub(crate) inherited_typo_depth: Cell<u32>,
@@ -465,6 +681,7 @@ impl FrameContext {
                 height: 0.0,
             }),
             overlay_confirmed_device_epoch: Cell::new(0),
+            live_viewport: Cell::new(None),
             cq_depth: Cell::new(0),
             cq_stack: RefCell::new(Vec::new()),
             pending_layout_override: RefCell::new(None),
@@ -488,6 +705,8 @@ impl FrameContext {
             theme_token_stack: RefCell::new(Vec::new()),
             perspective_stack: RefCell::new(Vec::new()),
             scene_3d_stack: RefCell::new(Vec::new()),
+            text_env_depth: Cell::new(0),
+            text_env_stack: RefCell::new(Vec::new()),
             list_inside_first_line_indent: Cell::new(0.0),
             text_env_lh_stack: RefCell::new(Vec::new()),
             inherited_typo_depth: Cell::new(0),

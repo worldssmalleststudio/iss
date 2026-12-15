@@ -2401,6 +2401,7 @@ fn surface_needs_dynamic(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
         || style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
+        || style.has_live_unit_deps()
 }
 
 fn wrap_in_surface<'a, Message, Theme, Renderer>(
@@ -2756,7 +2757,7 @@ where
         Length::Shrink
     };
 
-    let computed = style.compute_default();
+    let computed = crate::frame_context::compute_style_live(&style, None);
     let grid = IssGrid::new(
         children_vec,
         match computed.layout.grid_template_columns {

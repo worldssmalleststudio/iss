@@ -114,6 +114,32 @@ impl LengthExpr<StaticStorage> {
 }
 
 impl<S: Storage> LengthExpr<S> {
+    /// Returns `true` when this length depends on live viewport, `@container`, inherited
+    /// font (`em`/`lh`), or theme/custom-property tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Px(_) | Self::Rem(_) | Self::Percent(_) | Self::Linear { .. } => false,
+            Self::Em(_) | Self::Lh(_) | Self::Viewport(_, _) | Self::Container(_, _)
+            | Self::Token { .. } => true,
+            Self::Calc(ops) => ops.as_ref().iter().any(|op| {
+                matches!(
+                    op,
+                    CalcOp::Em(_)
+                        | CalcOp::Lh(_)
+                        | CalcOp::Viewport(_, _)
+                        | CalcOp::Container(_, _)
+                        | CalcOp::Token(_)
+                )
+            }),
+        }
+    }
+
+    /// Returns `true` when this length is a percentage, `calc()`/`min()`/`max()`/`clamp()`,
+    /// or live-unit expression that cannot be collapsed to a fixed px literal at `view()` time.
+    pub fn has_non_px_math(&self) -> bool {
+        !matches!(self, Self::Px(_) | Self::Rem(_))
+    }
+
     pub fn to_owned_expr(&self) -> LengthExpr<OwnedStorage> {
         match self {
             Self::Px(v) => LengthExpr::Px(*v),
@@ -542,6 +568,31 @@ impl Default for ResolvedLength {
 impl ResolvedLength {
     pub const ZERO: Self = Self::Px(0.0);
 
+    /// Returns `true` when this length contains any percentage term (requiring a finite basis).
+    #[inline]
+    pub fn has_percent(&self) -> bool {
+        match self {
+            Self::Px(_) => false,
+            Self::Percent(_) => true,
+            Self::Linear { pct, .. } => *pct != 0.0,
+            Self::Calc(ops) => ops
+                .as_slice()
+                .iter()
+                .any(|op| matches!(op, ResolvedCalcOp::Percent(_))),
+        }
+    }
+
+    /// Evaluates against `basis_px`, returning `None` when percentage-bearing and `basis_px` is
+    /// indefinite (`!basis_px.is_finite()`).
+    #[inline]
+    pub fn resolve_px_checked(&self, basis_px: f32) -> Option<f32> {
+        if self.has_percent() && !basis_px.is_finite() {
+            None
+        } else {
+            Some(self.resolve_px(basis_px))
+        }
+    }
+
     /// Evaluates against a concrete containing-block axis length `basis_px` in O(nodes) with 0 allocs.
     #[inline]
     pub fn resolve_px(&self, basis_px: f32) -> f32 {
@@ -550,6 +601,36 @@ impl ResolvedLength {
             Self::Percent(p) => basis_px * (*p * 0.01),
             Self::Linear { pct, px } => basis_px * (*pct * 0.01) + *px,
             Self::Calc(ops) => eval_resolved_rpn(ops.as_slice(), basis_px),
+        }
+    }
+
+    /// Converts a resolved length back into a `LengthExpr<OwnedStorage>` (preserving RPN `calc()`
+    /// operations like `min()`/`max()`/`clamp()` after token substitution).
+    pub fn to_length_expr(&self) -> LengthExpr<OwnedStorage> {
+        match self {
+            Self::Px(px) => LengthExpr::Px(*px),
+            Self::Percent(p) => LengthExpr::Percent(*p),
+            Self::Linear { pct, px } => LengthExpr::Linear { pct: *pct, px: *px },
+            Self::Calc(ops) => {
+                let converted: Vec<CalcOp<OwnedStorage>> = ops
+                    .as_slice()
+                    .iter()
+                    .map(|op| match op {
+                        ResolvedCalcOp::Px(v) => CalcOp::Px(*v),
+                        ResolvedCalcOp::Percent(p) => CalcOp::Percent(*p),
+                        ResolvedCalcOp::Add => CalcOp::Add,
+                        ResolvedCalcOp::Sub => CalcOp::Sub,
+                        ResolvedCalcOp::Mul(s) => CalcOp::Mul(*s),
+                        ResolvedCalcOp::Div(s) => CalcOp::Div(*s),
+                        ResolvedCalcOp::MulBinary => CalcOp::MulBinary,
+                        ResolvedCalcOp::DivBinary => CalcOp::DivBinary,
+                        ResolvedCalcOp::Min => CalcOp::Min,
+                        ResolvedCalcOp::Max => CalcOp::Max,
+                        ResolvedCalcOp::Clamp => CalcOp::Clamp,
+                    })
+                    .collect();
+                LengthExpr::Calc(Arc::from(converted))
+            }
         }
     }
 

@@ -393,7 +393,7 @@ pub(crate) struct SelectorTls {
     descendant_ops_stack: Vec<Vec<OwnedRule>>,
     pending_direct_ops: Vec<OwnedRule>,
     current_direct: Option<DirectChildFrame>,
-    media_override: Option<ViewportResolveCtx>,
+    pub(crate) media_override: Option<ViewportResolveCtx>,
 }
 
 /// Zero-overhead RAII guard set during `update()` on ancestors carrying `has-*` selectors so

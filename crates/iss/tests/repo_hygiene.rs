@@ -737,4 +737,15 @@ fn phase3b_unified_ir_and_jagrits_law_hygiene_gates() {
             "crates/iss/src/runtime.rs must deny `{lint}`"
         );
     }
+    // (d) Verify `IssRuntime` is actually consumed on the live widget path (not dead phantom code).
+    let container_raw = fs::read_to_string(root.join("crates/iss/src/widgets/container.rs"))
+        .expect("read crates/iss/src/widgets/container.rs");
+    assert!(
+        container_raw.contains("IssRuntime::consume_computed"),
+        "IssRuntime must be invoked live by widgets/container.rs (not dead phantom code)"
+    );
+    assert!(
+        runtime_raw.contains("self.overflow_clip_margin(&l.overflow_clip_margin)"),
+        "IssRuntime::apply_computed must dispatch overflow_clip_margin"
+    );
 }

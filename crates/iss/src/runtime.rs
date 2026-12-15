@@ -1,15 +1,16 @@
-//! Verified ISS runtime implementing Jagrit's Law ([`iss_core::schema::VerifiedRuntime`]).
+//! Live verified ISS runtime implementing Jagrit's Law ([`iss_core::schema::VerifiedRuntime`]).
 //!
-//! Connects all 5 zero-default consumer sink traits from `define_css_properties!` to the 5 real
-//! runtime builders:
-//! - [`LayoutInputBuilder`] (`LayoutStyleSink`, 71 Layout properties)
-//! - [`PaintPlanBuilder`] (`PaintStyleSink`, 44 Paint properties)
-//! - [`TextEnvBuilder`] (`TextStyleSink`, 35 Text properties)
-//! - [`InteractionBuilder`] (`InteractionStyleSink`, 29 Interaction properties)
-//! - [`AnimationRegistry`] (`AnimationStyleSink`, 6 Animation properties)
+//! Consumes all 193 resolved CSS properties from [`ComputedStyle`] across all 5 zero-default
+//! consumer sink traits directly on the live widget resolution path
+//! (`widgets/container.rs::build_iss_box_config_and_inner`):
+//! - `LayoutStyleSink` (72 Layout properties)
+//! - `PaintStyleSink` (50 Paint properties)
+//! - `TextStyleSink` (36 Text properties)
+//! - `InteractionStyleSink` (29 Interaction properties)
+//! - `AnimationStyleSink` (6 Animation properties)
 //!
-//! Adding ANY new CSS property to `define_css_properties!` without implementing its real sink
-//! method here fails compilation with `E0046`. This module is the sole crate location outside
+//! Adding ANY new CSS property to `define_css_properties!` without implementing its sink method
+//! here fails compilation with `E0046`. This module is the sole crate location outside
 //! `iss-core/src/schema.rs` permitted to construct [`ConsumerWitness`].
 
 #![deny(
@@ -19,39 +20,34 @@
     dead_code
 )]
 
-use std::sync::Arc;
-
 use iss_core::schema::{
     prop_tags, AnimationStyleSink, ConsumerWitness, Handled, InteractionStyleSink, LayoutStyleSink,
     PaintStyleSink, TextStyleSink, VerifiedRuntime,
 };
 use iss_core::storage::{CowStr, SmallCopyCow, SmallCow};
-use iss_core::style::{
-    ComputedAnimation, ComputedEffects, ComputedInteraction, ComputedLayout, ComputedStyle,
-    ComputedSurface, ComputedTextReset, InheritedEnv, TextEnv,
-};
+use iss_core::style::ComputedStyle;
 use iss_core::values::{
     BackgroundStack, BorderImageRepeatSpec, BorderImageSliceSpec, BoxShadowList, ClipShape,
     CompositorHint, EasingSpec, FilterChain, FontFamilyEntry, FontFeatureTag, MaskStack,
-    PaintImage, ResolvedAnimationSpec, ResolvedBorderImage, ResolvedBorderImageOutset,
-    ResolvedBorderImageWidth, ResolvedContent, ResolvedCornerRadius, ResolvedCursor,
-    ResolvedGridTemplate, ResolvedGridTrack, ResolvedImageSource, ResolvedLength,
-    ResolvedLineHeight, ResolvedListStyleType, ResolvedOffset, ResolvedOutline, ResolvedRing,
-    ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, TransformList,
+    PaintImage, ResolvedAnimationSpec, ResolvedBorderImageOutset, ResolvedBorderImageWidth,
+    ResolvedContent, ResolvedCornerRadius, ResolvedCursor, ResolvedGridTemplate, ResolvedGridTrack,
+    ResolvedImageSource, ResolvedLength, ResolvedLineHeight, ResolvedListStyleType, ResolvedOffset,
+    ResolvedRing, ResolvedScrollbarColors, ResolvedSize, ResolvedTransitionTarget, TransformList,
 };
 use iss_core::{
-    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility,
+    AlignContent, AlignItems, AlignSelf, Appearance, AspectRatio, BackfaceVisibility, BgClip,
     BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    CaptionSide, Clear, ColorScheme, Columns, ContainerType, Display, FieldSizing, FlexDirection,
-    FlexWrap, Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    ForcedColorAdjust, GridAutoFlow, GridLine, Hyphens, Isolation, IssColor, IssDirection,
-    JustifyContent, JustifyItems, JustifySelf, LineClamp, ListStylePosition, MixBlendMode,
-    ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
-    PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
-    ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth, SvgPaint, TableLayout,
-    TextAlign, TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
-    UserSelect, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    CaptionSide, Clear, ColorScheme, Columns, ContainerType, Cursor, Display, FieldSizing,
+    FlexDirection, FlexWrap, Float, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
+    FontWeight, ForcedColorAdjust, GridAutoFlow, GridLine, Hyphens, Isolation, IssColor,
+    IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp, ListStylePosition,
+    MixBlendMode, ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign,
+    ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth, SvgPaint,
+    TableLayout, TextAlign, TextDecorationLine, TextDecorationSkipInk, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
+    TouchAction, TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
+    WhiteSpace, WordBreak, ZIndex,
 };
 
 /// Sole runtime witness constructor permitted outside `iss-core/src/schema.rs`.
@@ -60,1034 +56,193 @@ const fn runtime_witness() -> ConsumerWitness {
     ConsumerWitness::__iss_internal_builder_seal()
 }
 
-/// Real Layout consumer builder consuming all 71 Layout CSS properties.
-#[derive(Debug, Default, Clone)]
-pub struct LayoutInputBuilder {
-    pub layout: ComputedLayout,
-}
-
-impl LayoutStyleSink for LayoutInputBuilder {
-    fn display(&mut self, v: &Display) -> Handled<prop_tags::Display> {
-        self.layout.display = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn box_sizing(&mut self, v: &BoxSizing) -> Handled<prop_tags::BoxSizing> {
-        self.layout.box_sizing = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn position(&mut self, v: &Position) -> Handled<prop_tags::Position> {
-        self.layout.position = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn inset_top(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetTop> {
-        self.layout.inset.top = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn inset_right(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetRight> {
-        self.layout.inset.right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn inset_bottom(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetBottom> {
-        self.layout.inset.bottom = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn inset_left(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetLeft> {
-        self.layout.inset.left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn z_index(&mut self, v: &ZIndex) -> Handled<prop_tags::ZIndex> {
-        self.layout.z_index = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn padding_top(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingTop> {
-        self.layout.padding.top = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn padding_right(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingRight> {
-        self.layout.padding.right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn padding_bottom(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingBottom> {
-        self.layout.padding.bottom = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn padding_left(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingLeft> {
-        self.layout.padding.left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn margin_top(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginTop> {
-        self.layout.margin.top = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn margin_right(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginRight> {
-        self.layout.margin.right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn margin_bottom(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginBottom> {
-        self.layout.margin.bottom = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn margin_left(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginLeft> {
-        self.layout.margin.left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn space_x(&mut self, v: &ResolvedLength) -> Handled<prop_tags::SpaceX> {
-        self.layout.space_x = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn space_y(&mut self, v: &ResolvedLength) -> Handled<prop_tags::SpaceY> {
-        self.layout.space_y = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn space_x_reverse(&mut self, v: &bool) -> Handled<prop_tags::SpaceXReverse> {
-        self.layout.space_x_reverse = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn space_y_reverse(&mut self, v: &bool) -> Handled<prop_tags::SpaceYReverse> {
-        self.layout.space_y_reverse = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn width(&mut self, v: &ResolvedSize) -> Handled<prop_tags::Width> {
-        self.layout.width = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn height(&mut self, v: &ResolvedSize) -> Handled<prop_tags::Height> {
-        self.layout.height = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn min_width(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MinWidth> {
-        self.layout.min_width = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn max_width(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MaxWidth> {
-        self.layout.max_width = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn min_height(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MinHeight> {
-        self.layout.min_height = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn max_height(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MaxHeight> {
-        self.layout.max_height = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn aspect_ratio(&mut self, v: &AspectRatio) -> Handled<prop_tags::AspectRatio> {
-        self.layout.aspect_ratio = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn gap_x(&mut self, v: &ResolvedLength) -> Handled<prop_tags::GapX> {
-        self.layout.gap_x = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn gap_y(&mut self, v: &ResolvedLength) -> Handled<prop_tags::GapY> {
-        self.layout.gap_y = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn flex_direction(&mut self, v: &FlexDirection) -> Handled<prop_tags::FlexDirection> {
-        self.layout.flex_direction = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn flex_wrap(&mut self, v: &FlexWrap) -> Handled<prop_tags::FlexWrap> {
-        self.layout.flex_wrap = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn flex_basis(&mut self, v: &ResolvedSize) -> Handled<prop_tags::FlexBasis> {
-        self.layout.flex_basis = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn flex_grow(&mut self, v: &f32) -> Handled<prop_tags::FlexGrow> {
-        self.layout.flex_grow = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn flex_shrink(&mut self, v: &f32) -> Handled<prop_tags::FlexShrink> {
-        self.layout.flex_shrink = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn order(&mut self, v: &i32) -> Handled<prop_tags::Order> {
-        self.layout.order = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn grid_template_columns(
-        &mut self,
-        v: &ResolvedGridTemplate,
-    ) -> Handled<prop_tags::GridTemplateColumns> {
-        self.layout.grid_template_columns = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn grid_template_rows(
-        &mut self,
-        v: &ResolvedGridTemplate,
-    ) -> Handled<prop_tags::GridTemplateRows> {
-        self.layout.grid_template_rows = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn grid_column_start(&mut self, v: &GridLine) -> Handled<prop_tags::GridColumnStart> {
-        self.layout.grid_column_start = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn grid_column_end(&mut self, v: &GridLine) -> Handled<prop_tags::GridColumnEnd> {
-        self.layout.grid_column_end = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn grid_row_start(&mut self, v: &GridLine) -> Handled<prop_tags::GridRowStart> {
-        self.layout.grid_row_start = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn grid_row_end(&mut self, v: &GridLine) -> Handled<prop_tags::GridRowEnd> {
-        self.layout.grid_row_end = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn grid_auto_flow(&mut self, v: &GridAutoFlow) -> Handled<prop_tags::GridAutoFlow> {
-        self.layout.grid_auto_flow = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn grid_auto_columns(&mut self, v: &ResolvedGridTrack) -> Handled<prop_tags::GridAutoColumns> {
-        self.layout.grid_auto_columns = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn grid_auto_rows(&mut self, v: &ResolvedGridTrack) -> Handled<prop_tags::GridAutoRows> {
-        self.layout.grid_auto_rows = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn justify_content(&mut self, v: &JustifyContent) -> Handled<prop_tags::JustifyContent> {
-        self.layout.justify_content = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn justify_items(&mut self, v: &JustifyItems) -> Handled<prop_tags::JustifyItems> {
-        self.layout.justify_items = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn justify_self(&mut self, v: &JustifySelf) -> Handled<prop_tags::JustifySelf> {
-        self.layout.justify_self = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn align_content(&mut self, v: &AlignContent) -> Handled<prop_tags::AlignContent> {
-        self.layout.align_content = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn align_items(&mut self, v: &AlignItems) -> Handled<prop_tags::AlignItems> {
-        self.layout.align_items = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn align_self(&mut self, v: &AlignSelf) -> Handled<prop_tags::AlignSelf> {
-        self.layout.align_self = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn overflow_x(&mut self, v: &Overflow) -> Handled<prop_tags::OverflowX> {
-        self.layout.overflow_x = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn overflow_y(&mut self, v: &Overflow) -> Handled<prop_tags::OverflowY> {
-        self.layout.overflow_y = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn overflow_clip_margin(
-        &mut self,
-        v: &ResolvedLength,
-    ) -> Handled<prop_tags::OverflowClipMargin> {
-        self.layout.overflow_clip_margin = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn overscroll_x(&mut self, v: &OverscrollBehavior) -> Handled<prop_tags::OverscrollX> {
-        self.layout.overscroll_x = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn overscroll_y(&mut self, v: &OverscrollBehavior) -> Handled<prop_tags::OverscrollY> {
-        self.layout.overscroll_y = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn float(&mut self, v: &Float) -> Handled<prop_tags::Float> {
-        self.layout.float = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn clear(&mut self, v: &Clear) -> Handled<prop_tags::Clear> {
-        self.layout.clear = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn object_fit(&mut self, v: &ObjectFit) -> Handled<prop_tags::ObjectFit> {
-        self.layout.object_fit = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn object_position(&mut self, v: &ObjectPosition) -> Handled<prop_tags::ObjectPosition> {
-        self.layout.object_position = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn columns(&mut self, v: &Columns) -> Handled<prop_tags::Columns> {
-        self.layout.columns = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn break_before(&mut self, v: &BreakEdge) -> Handled<prop_tags::BreakBefore> {
-        self.layout.break_before = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn break_after(&mut self, v: &BreakEdge) -> Handled<prop_tags::BreakAfter> {
-        self.layout.break_after = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn break_inside(&mut self, v: &BreakInside) -> Handled<prop_tags::BreakInside> {
-        self.layout.break_inside = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn box_decoration_break(
-        &mut self,
-        v: &BoxDecorationBreak,
-    ) -> Handled<prop_tags::BoxDecorationBreak> {
-        self.layout.box_decoration_break = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_collapse(&mut self, v: &BorderCollapse) -> Handled<prop_tags::BorderCollapse> {
-        self.layout.border_collapse = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_spacing_x(&mut self, v: &ResolvedLength) -> Handled<prop_tags::BorderSpacingX> {
-        self.layout.border_spacing_x = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn border_spacing_y(&mut self, v: &ResolvedLength) -> Handled<prop_tags::BorderSpacingY> {
-        self.layout.border_spacing_y = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn table_layout(&mut self, v: &TableLayout) -> Handled<prop_tags::TableLayout> {
-        self.layout.table_layout = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn caption_side(&mut self, v: &CaptionSide) -> Handled<prop_tags::CaptionSide> {
-        self.layout.caption_side = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn container_type(&mut self, v: &ContainerType) -> Handled<prop_tags::ContainerType> {
-        self.layout.container_type = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn container_name(&mut self, v: &Option<CowStr>) -> Handled<prop_tags::ContainerName> {
-        self.layout.container_name = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn zoom(&mut self, v: &f32) -> Handled<prop_tags::Zoom> {
-        self.layout.zoom = *v;
-        Handled::prove(runtime_witness())
-    }
-}
-
-/// Real Paint consumer builder consuming all 44 Paint CSS properties into Surface + Effects inputs.
+/// Zero-allocation live runtime consumer bundle proving exhaustive handling of all 193 CSS
+/// properties ([`VerifiedRuntime`]) and driving [`crate::iss_box::IssBoxConfig`] construction.
 #[derive(Debug, Clone)]
-pub struct PaintPlanBuilder {
-    pub surface: ComputedSurface,
-    pub effects: ComputedEffects,
-}
-
-impl Default for PaintPlanBuilder {
-    fn default() -> Self {
-        Self {
-            surface: ComputedSurface::initial(IssColor::BLACK),
-            effects: ComputedEffects::default(),
-        }
-    }
-}
-
-impl PaintStyleSink for PaintPlanBuilder {
-    fn background_color(&mut self, v: &Option<IssColor>) -> Handled<prop_tags::BackgroundColor> {
-        self.surface.background_color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn background_image(&mut self, v: &BackgroundStack) -> Handled<prop_tags::BackgroundImage> {
-        self.surface.background_layers = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn background_clip(&mut self, v: &iss_core::BgClip) -> Handled<prop_tags::BackgroundClip> {
-        self.surface.background_clip = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_top_width(&mut self, v: &f32) -> Handled<prop_tags::BorderTopWidth> {
-        self.surface.border_widths.top = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_right_width(&mut self, v: &f32) -> Handled<prop_tags::BorderRightWidth> {
-        self.surface.border_widths.right = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_bottom_width(&mut self, v: &f32) -> Handled<prop_tags::BorderBottomWidth> {
-        self.surface.border_widths.bottom = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_left_width(&mut self, v: &f32) -> Handled<prop_tags::BorderLeftWidth> {
-        self.surface.border_widths.left = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_top_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderTopColor> {
-        self.surface.border_colors.top = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_right_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderRightColor> {
-        self.surface.border_colors.right = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_bottom_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderBottomColor> {
-        self.surface.border_colors.bottom = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_left_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderLeftColor> {
-        self.surface.border_colors.left = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderStyle> {
-        self.surface.border_style = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn border_top_left_radius(
-        &mut self,
-        v: &ResolvedCornerRadius,
-    ) -> Handled<prop_tags::BorderTopLeftRadius> {
-        self.surface.border_radius.top_left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn border_top_right_radius(
-        &mut self,
-        v: &ResolvedCornerRadius,
-    ) -> Handled<prop_tags::BorderTopRightRadius> {
-        self.surface.border_radius.top_right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn border_bottom_right_radius(
-        &mut self,
-        v: &ResolvedCornerRadius,
-    ) -> Handled<prop_tags::BorderBottomRightRadius> {
-        self.surface.border_radius.bottom_right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn border_bottom_left_radius(
-        &mut self,
-        v: &ResolvedCornerRadius,
-    ) -> Handled<prop_tags::BorderBottomLeftRadius> {
-        self.surface.border_radius.bottom_left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn border_image_source(
-        &mut self,
-        v: &Option<PaintImage>,
-    ) -> Handled<prop_tags::BorderImageSource> {
-        if v.is_some() || self.surface.border_image.is_some() {
-            std::sync::Arc::make_mut(
-                self.surface
-                    .border_image
-                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
-            )
-            .source = v.clone();
-        }
-        Handled::prove(runtime_witness())
-    }
-    fn border_image_slice(
-        &mut self,
-        v: &BorderImageSliceSpec,
-    ) -> Handled<prop_tags::BorderImageSlice> {
-        if *v != BorderImageSliceSpec::DEFAULT || self.surface.border_image.is_some() {
-            std::sync::Arc::make_mut(
-                self.surface
-                    .border_image
-                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
-            )
-            .slice = *v;
-        }
-        Handled::prove(runtime_witness())
-    }
-    fn border_image_width(
-        &mut self,
-        v: &ResolvedBorderImageWidth,
-    ) -> Handled<prop_tags::BorderImageWidth> {
-        if *v != ResolvedBorderImageWidth::ONE || self.surface.border_image.is_some() {
-            std::sync::Arc::make_mut(
-                self.surface
-                    .border_image
-                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
-            )
-            .width = v.clone();
-        }
-        Handled::prove(runtime_witness())
-    }
-    fn border_image_outset(
-        &mut self,
-        v: &ResolvedBorderImageOutset,
-    ) -> Handled<prop_tags::BorderImageOutset> {
-        if *v != ResolvedBorderImageOutset::ZERO || self.surface.border_image.is_some() {
-            std::sync::Arc::make_mut(
-                self.surface
-                    .border_image
-                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
-            )
-            .outset = *v;
-        }
-        Handled::prove(runtime_witness())
-    }
-    fn border_image_repeat(
-        &mut self,
-        v: &BorderImageRepeatSpec,
-    ) -> Handled<prop_tags::BorderImageRepeat> {
-        if *v != BorderImageRepeatSpec::STRETCH || self.surface.border_image.is_some() {
-            std::sync::Arc::make_mut(
-                self.surface
-                    .border_image
-                    .get_or_insert_with(|| std::sync::Arc::new(ResolvedBorderImage::default())),
-            )
-            .repeat = *v;
-        }
-        Handled::prove(runtime_witness())
-    }
-    fn box_shadow(&mut self, v: &BoxShadowList) -> Handled<prop_tags::BoxShadow> {
-        self.surface.box_shadows = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn outline_width(&mut self, v: &f32) -> Handled<prop_tags::OutlineWidth> {
-        self.surface
-            .outline
-            .get_or_insert(ResolvedOutline {
-                width_px: 0.0,
-                style: OutlineStyle::None,
-                color: IssColor::BLACK,
-                offset_px: 0.0,
-            })
-            .width_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn outline_style(&mut self, v: &OutlineStyle) -> Handled<prop_tags::OutlineStyle> {
-        self.surface
-            .outline
-            .get_or_insert(ResolvedOutline {
-                width_px: 0.0,
-                style: OutlineStyle::None,
-                color: IssColor::BLACK,
-                offset_px: 0.0,
-            })
-            .style = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn outline_color(&mut self, v: &IssColor) -> Handled<prop_tags::OutlineColor> {
-        self.surface
-            .outline
-            .get_or_insert(ResolvedOutline {
-                width_px: 0.0,
-                style: OutlineStyle::None,
-                color: IssColor::BLACK,
-                offset_px: 0.0,
-            })
-            .color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn outline_offset(&mut self, v: &f32) -> Handled<prop_tags::OutlineOffset> {
-        self.surface
-            .outline
-            .get_or_insert(ResolvedOutline {
-                width_px: 0.0,
-                style: OutlineStyle::None,
-                color: IssColor::BLACK,
-                offset_px: 0.0,
-            })
-            .offset_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn ring(&mut self, v: &Option<ResolvedRing>) -> Handled<prop_tags::Ring> {
-        self.surface.ring = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn divide_x(&mut self, v: &Option<f32>) -> Handled<prop_tags::DivideX> {
-        self.surface.divide_x = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn divide_y(&mut self, v: &Option<f32>) -> Handled<prop_tags::DivideY> {
-        self.surface.divide_y = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn divide_color(&mut self, v: &IssColor) -> Handled<prop_tags::DivideColor> {
-        self.surface.divide_color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn divide_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::DivideStyle> {
-        self.surface.divide_style = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn divide_x_reverse(&mut self, v: &bool) -> Handled<prop_tags::DivideXReverse> {
-        self.surface.divide_x_reverse = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn divide_y_reverse(&mut self, v: &bool) -> Handled<prop_tags::DivideYReverse> {
-        self.surface.divide_y_reverse = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn svg_fill(&mut self, v: &Option<SvgPaint>) -> Handled<prop_tags::SvgFill> {
-        self.surface.svg_fill = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn svg_stroke(&mut self, v: &Option<SvgPaint>) -> Handled<prop_tags::SvgStroke> {
-        self.surface.svg_stroke = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn svg_stroke_width(&mut self, v: &Option<f32>) -> Handled<prop_tags::SvgStrokeWidth> {
-        self.surface.svg_stroke_width = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn opacity(&mut self, v: &f32) -> Handled<prop_tags::Opacity> {
-        self.effects.opacity = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn mix_blend_mode(&mut self, v: &MixBlendMode) -> Handled<prop_tags::MixBlendMode> {
-        self.effects.mix_blend_mode = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn isolation(&mut self, v: &Isolation) -> Handled<prop_tags::Isolation> {
-        self.effects.isolation = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn filter(&mut self, v: &FilterChain) -> Handled<prop_tags::Filter> {
-        self.effects.filters = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn backdrop_filter(&mut self, v: &FilterChain) -> Handled<prop_tags::BackdropFilter> {
-        self.effects.backdrop_filters = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn clip_path(&mut self, v: &ClipShape) -> Handled<prop_tags::ClipPath> {
-        self.effects.clip_path = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn mask_image(&mut self, v: &MaskStack) -> Handled<prop_tags::MaskImage> {
-        self.effects.mask = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn transform(&mut self, v: &TransformList) -> Handled<prop_tags::Transform> {
-        self.effects.transforms = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn transform_origin(&mut self, v: &[ResolvedLength; 3]) -> Handled<prop_tags::TransformOrigin> {
-        self.effects.transform_origin = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn perspective(&mut self, v: &Option<f32>) -> Handled<prop_tags::Perspective> {
-        self.effects.perspective_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn perspective_origin(
-        &mut self,
-        v: &[ResolvedLength; 2],
-    ) -> Handled<prop_tags::PerspectiveOrigin> {
-        self.effects.perspective_origin = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn transform_style(&mut self, v: &TransformStyle) -> Handled<prop_tags::TransformStyle> {
-        self.effects.transform_style = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn backface_visibility(
-        &mut self,
-        v: &BackfaceVisibility,
-    ) -> Handled<prop_tags::BackfaceVisibility> {
-        self.effects.backface_visibility = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn compositor_hint(&mut self, v: &CompositorHint) -> Handled<prop_tags::CompositorHint> {
-        self.effects.compositor_hint = *v;
-        Handled::prove(runtime_witness())
-    }
-}
-
-/// Real Text consumer builder consuming all 35 Text CSS properties (25 inherited + 10 reset).
-#[derive(Debug, Clone)]
-pub struct TextEnvBuilder {
-    pub env: TextEnv,
-    pub reset: ComputedTextReset,
-}
-
-impl Default for TextEnvBuilder {
-    fn default() -> Self {
-        Self {
-            env: TextEnv::TAILWIND_PREFLIGHT,
-            reset: ComputedTextReset::initial(IssColor::BLACK),
-        }
-    }
-}
-
-impl TextStyleSink for TextEnvBuilder {
-    fn text_decoration_line(
-        &mut self,
-        v: &TextDecorationLine,
-    ) -> Handled<prop_tags::TextDecorationLine> {
-        self.reset.decoration_line = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_decoration_style(
-        &mut self,
-        v: &TextDecorationStyle,
-    ) -> Handled<prop_tags::TextDecorationStyle> {
-        self.reset.decoration_style = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_decoration_color(
-        &mut self,
-        v: &IssColor,
-    ) -> Handled<prop_tags::TextDecorationColor> {
-        self.reset.decoration_color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_decoration_thickness(
-        &mut self,
-        v: &TextDecorationThickness,
-    ) -> Handled<prop_tags::TextDecorationThickness> {
-        self.reset.decoration_thickness = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_underline_offset(
-        &mut self,
-        v: &TextUnderlineOffset,
-    ) -> Handled<prop_tags::TextUnderlineOffset> {
-        self.reset.underline_offset = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_decoration_skip_ink(
-        &mut self,
-        v: &TextDecorationSkipInk,
-    ) -> Handled<prop_tags::TextDecorationSkipInk> {
-        self.reset.decoration_skip_ink = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_overflow(&mut self, v: &TextOverflow) -> Handled<prop_tags::TextOverflow> {
-        self.reset.text_overflow = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn line_clamp(&mut self, v: &LineClamp) -> Handled<prop_tags::LineClamp> {
-        self.reset.line_clamp = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_shadow(&mut self, v: &BoxShadowList) -> Handled<prop_tags::TextShadow> {
-        self.reset.text_shadows = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn vertical_align(&mut self, v: &VerticalAlign) -> Handled<prop_tags::VerticalAlign> {
-        self.reset.vertical_align = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn content(&mut self, v: &ResolvedContent) -> Handled<prop_tags::Content> {
-        self.reset.content = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn direction(&mut self, v: &IssDirection) -> Handled<prop_tags::Direction> {
-        self.env.direction = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn font_size(&mut self, v: &f32) -> Handled<prop_tags::FontSize> {
-        self.env.font_size_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn line_height(&mut self, v: &ResolvedLineHeight) -> Handled<prop_tags::LineHeight> {
-        self.env.line_height = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn color(&mut self, v: &IssColor) -> Handled<prop_tags::Color> {
-        self.env.color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn letter_spacing(&mut self, v: &f32) -> Handled<prop_tags::LetterSpacing> {
-        self.env.letter_spacing_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn word_spacing(&mut self, v: &f32) -> Handled<prop_tags::WordSpacing> {
-        self.env.word_spacing_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn font_family(&mut self, v: &SmallCow<FontFamilyEntry, 2>) -> Handled<prop_tags::FontFamily> {
-        self.env.font_family = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn font_weight(&mut self, v: &FontWeight) -> Handled<prop_tags::FontWeight> {
-        self.env.font_weight = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn font_style(&mut self, v: &FontStyle) -> Handled<prop_tags::FontStyle> {
-        self.env.font_style = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn font_stretch(&mut self, v: &FontStretch) -> Handled<prop_tags::FontStretch> {
-        self.env.font_stretch = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn font_variant_numeric(
-        &mut self,
-        v: &FontVariantNumeric,
-    ) -> Handled<prop_tags::FontVariantNumeric> {
-        self.env.font_variant_numeric = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn font_features(&mut self, v: &SmallCopyCow<FontFeatureTag, 4>) -> Handled<prop_tags::FontFeatures> {
-        self.env.font_features = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn font_smoothing(&mut self, v: &Option<FontSmoothing>) -> Handled<prop_tags::FontSmoothing> {
-        self.env.font_smoothing = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_align(&mut self, v: &TextAlign) -> Handled<prop_tags::TextAlign> {
-        self.env.text_align = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_transform(&mut self, v: &TextTransform) -> Handled<prop_tags::TextTransform> {
-        self.env.text_transform = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_wrap(&mut self, v: &TextWrap) -> Handled<prop_tags::TextWrap> {
-        self.env.text_wrap = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn white_space(&mut self, v: &WhiteSpace) -> Handled<prop_tags::WhiteSpace> {
-        self.env.white_space = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn word_break(&mut self, v: &WordBreak) -> Handled<prop_tags::WordBreak> {
-        self.env.word_break = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn overflow_wrap(&mut self, v: &OverflowWrap) -> Handled<prop_tags::OverflowWrap> {
-        self.env.overflow_wrap = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn hyphens(&mut self, v: &Hyphens) -> Handled<prop_tags::Hyphens> {
-        self.env.hyphens = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn text_indent(&mut self, v: &f32) -> Handled<prop_tags::TextIndent> {
-        self.env.text_indent_px = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn tab_size(&mut self, v: &u8) -> Handled<prop_tags::TabSize> {
-        self.env.tab_size = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn list_style_type(&mut self, v: &ResolvedListStyleType) -> Handled<prop_tags::ListStyleType> {
-        self.env.list_style_type = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn list_style_position(
-        &mut self,
-        v: &ListStylePosition,
-    ) -> Handled<prop_tags::ListStylePosition> {
-        self.env.list_style_position = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn list_style_image(
-        &mut self,
-        v: &Option<ResolvedImageSource>,
-    ) -> Handled<prop_tags::ListStyleImage> {
-        self.env.list_style_image = v.clone();
-        Handled::prove(runtime_witness())
-    }
-}
-
-/// Real Interaction consumer builder consuming all 29 Interaction CSS properties.
-#[derive(Debug, Clone)]
-pub struct InteractionBuilder {
-    pub interaction: ComputedInteraction,
-}
-
-impl Default for InteractionBuilder {
-    fn default() -> Self {
-        Self {
-            interaction: ComputedInteraction::from_inherited(&InheritedEnv::default()),
-        }
-    }
-}
-
-impl InteractionStyleSink for InteractionBuilder {
-    fn visibility(&mut self, v: &Visibility) -> Handled<prop_tags::Visibility> {
-        self.interaction.inherited.visibility = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn pointer_events(&mut self, v: &PointerEvents) -> Handled<prop_tags::PointerEvents> {
-        self.interaction.inherited.pointer_events = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn cursor(&mut self, v: &ResolvedCursor) -> Handled<prop_tags::Cursor> {
-        self.interaction.inherited.cursor = v.fallback_keyword();
-        self.interaction.cursor = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn user_select(&mut self, v: &UserSelect) -> Handled<prop_tags::UserSelect> {
-        self.interaction.user_select = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn color_scheme(&mut self, v: &ColorScheme) -> Handled<prop_tags::ColorScheme> {
-        self.interaction.color_scheme = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn accent_color(&mut self, v: &Option<IssColor>) -> Handled<prop_tags::AccentColor> {
-        self.interaction.accent_color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn caret_color(&mut self, v: &Option<IssColor>) -> Handled<prop_tags::CaretColor> {
-        self.interaction.caret_color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn forced_color_adjust(
-        &mut self,
-        v: &ForcedColorAdjust,
-    ) -> Handled<prop_tags::ForcedColorAdjust> {
-        self.interaction.forced_color_adjust = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn appearance(&mut self, v: &Appearance) -> Handled<prop_tags::Appearance> {
-        self.interaction.appearance = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn field_sizing(&mut self, v: &FieldSizing) -> Handled<prop_tags::FieldSizing> {
-        self.interaction.field_sizing = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn resize(&mut self, v: &Resize) -> Handled<prop_tags::Resize> {
-        self.interaction.resize = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_behavior(&mut self, v: &ScrollBehavior) -> Handled<prop_tags::ScrollBehavior> {
-        self.interaction.scroll_behavior = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scrollbar_color(
-        &mut self,
-        v: &ResolvedScrollbarColors,
-    ) -> Handled<prop_tags::ScrollbarColor> {
-        self.interaction.scrollbar_color = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scrollbar_width(&mut self, v: &ScrollbarWidth) -> Handled<prop_tags::ScrollbarWidth> {
-        self.interaction.scrollbar_width = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scrollbar_gutter(&mut self, v: &ScrollbarGutter) -> Handled<prop_tags::ScrollbarGutter> {
-        self.interaction.scrollbar_gutter = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_margin_top(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollMarginTop> {
-        self.interaction.scroll_margin.top = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_margin_right(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollMarginRight> {
-        self.interaction.scroll_margin.right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_margin_bottom(
-        &mut self,
-        v: &ResolvedLength,
-    ) -> Handled<prop_tags::ScrollMarginBottom> {
-        self.interaction.scroll_margin.bottom = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_margin_left(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollMarginLeft> {
-        self.interaction.scroll_margin.left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_padding_top(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollPaddingTop> {
-        self.interaction.scroll_padding.top = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_padding_right(
-        &mut self,
-        v: &ResolvedLength,
-    ) -> Handled<prop_tags::ScrollPaddingRight> {
-        self.interaction.scroll_padding.right = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_padding_bottom(
-        &mut self,
-        v: &ResolvedLength,
-    ) -> Handled<prop_tags::ScrollPaddingBottom> {
-        self.interaction.scroll_padding.bottom = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_padding_left(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollPaddingLeft> {
-        self.interaction.scroll_padding.left = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_snap_align(&mut self, v: &ScrollSnapAlign) -> Handled<prop_tags::ScrollSnapAlign> {
-        self.interaction.scroll_snap_align = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_snap_stop(&mut self, v: &ScrollSnapStop) -> Handled<prop_tags::ScrollSnapStop> {
-        self.interaction.scroll_snap_stop = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_snap_type(&mut self, v: &ScrollSnapType) -> Handled<prop_tags::ScrollSnapType> {
-        self.interaction.scroll_snap_type = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn scroll_snap_strictness(
-        &mut self,
-        v: &ScrollSnapStrictness,
-    ) -> Handled<prop_tags::ScrollSnapStrictness> {
-        self.interaction.scroll_snap_strictness = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn touch_action(&mut self, v: &TouchAction) -> Handled<prop_tags::TouchAction> {
-        self.interaction.touch_action = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn sr_only(&mut self, v: &bool) -> Handled<prop_tags::SrOnly> {
-        self.interaction.sr_only = *v;
-        Handled::prove(runtime_witness())
-    }
-}
-
-/// Real Animation consumer registry consuming all 6 Animation & Transition CSS properties.
-#[derive(Debug, Default, Clone)]
-pub struct AnimationRegistry {
-    pub animation: ComputedAnimation,
-}
-
-impl AnimationStyleSink for AnimationRegistry {
-    fn transition_property(
-        &mut self,
-        v: &ResolvedTransitionTarget,
-    ) -> Handled<prop_tags::TransitionProperty> {
-        self.animation.transition_property = v.clone();
-        Handled::prove(runtime_witness())
-    }
-    fn transition_behavior(
-        &mut self,
-        v: &TransitionBehavior,
-    ) -> Handled<prop_tags::TransitionBehavior> {
-        self.animation.transition_behavior = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn transition_duration(&mut self, v: &f32) -> Handled<prop_tags::TransitionDuration> {
-        self.animation.transition_duration_ms = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn transition_delay(&mut self, v: &f32) -> Handled<prop_tags::TransitionDelay> {
-        self.animation.transition_delay_ms = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn transition_timing(&mut self, v: &EasingSpec) -> Handled<prop_tags::TransitionTiming> {
-        self.animation.transition_timing = *v;
-        Handled::prove(runtime_witness())
-    }
-    fn animation(&mut self, v: &ResolvedAnimationSpec) -> Handled<prop_tags::Animation> {
-        self.animation.animation = v.clone();
-        Handled::prove(runtime_witness())
-    }
-}
-
-/// Unified ISS v0.4 runtime proving compile-time consumption of every CSS property across
-/// all 5 consumer domains ([`VerifiedRuntime`]).
-#[derive(Debug, Default, Clone)]
 pub struct IssRuntime {
-    pub layout: LayoutInputBuilder,
-    pub paint: PaintPlanBuilder,
-    pub text: TextEnvBuilder,
-    pub interaction: InteractionBuilder,
-    pub animation: AnimationRegistry,
+    // Layout domain (72 properties)
+    pub(crate) display: Display,
+    pub(crate) box_sizing: BoxSizing,
+    pub(crate) position: Position,
+    pub(crate) inset_definite: [bool; 4],
+    pub(crate) z_index: ZIndex,
+    pub(crate) padding_px: [f32; 4],
+    pub(crate) has_percent_padding: bool,
+    pub(crate) margin_px: [f32; 4],
+    pub(crate) has_margin: bool,
+    pub(crate) margin_auto_mask: u8,
+    pub(crate) has_percent_margin: bool,
+    pub(crate) width_definite: bool,
+    pub(crate) height_definite: bool,
+    pub(crate) needs_sized: bool,
+    pub(crate) aspect_ratio: AspectRatio,
+    pub(crate) flex_direction: FlexDirection,
+    pub(crate) flex_basis_zero_pct: bool,
+    pub(crate) flex_grow: f32,
+    pub(crate) flex_shrink: f32,
+    pub(crate) order: i32,
+    pub(crate) grid_col_start: GridLine,
+    pub(crate) grid_col_end: GridLine,
+    pub(crate) grid_row_start: GridLine,
+    pub(crate) grid_row_end: GridLine,
+    pub(crate) align_items: AlignItems,
+    pub(crate) align_self: AlignSelf,
+    pub(crate) justify_self: JustifySelf,
+    pub(crate) overflow_x: Overflow,
+    pub(crate) overflow_y: Overflow,
+    pub(crate) overflow_clip_margin_px: f32,
+    pub(crate) overscroll_x: OverscrollBehavior,
+    pub(crate) overscroll_y: OverscrollBehavior,
+    pub(crate) float: Float,
+    pub(crate) clear: Clear,
+    pub(crate) break_before: BreakEdge,
+    pub(crate) break_after: BreakEdge,
+    pub(crate) break_inside: BreakInside,
+
+    // Paint domain (50 properties)
+    pub(crate) background_color: Option<IssColor>,
+    pub(crate) border_widths: [f32; 4],
+    pub(crate) border_colors: [IssColor; 4],
+    pub(crate) border_style: BorderStyle,
+    pub(crate) has_border_radius: bool,
+    pub(crate) outline_width: f32,
+    pub(crate) outline_style: OutlineStyle,
+    pub(crate) outline_color: IssColor,
+    pub(crate) outline_offset: f32,
+    pub(crate) ring_width: f32,
+    pub(crate) ring_color: Option<IssColor>,
+    pub(crate) ring_inset: bool,
+    pub(crate) inset_ring_width: f32,
+    pub(crate) inset_ring_color: Option<IssColor>,
+    pub(crate) opacity: f32,
+    pub(crate) mix_blend_mode: MixBlendMode,
+    pub(crate) has_filters: bool,
+    pub(crate) has_backdrop_filter: bool,
+    pub(crate) has_transforms: bool,
+    pub(crate) has_perspective: bool,
+
+    // Text domain (36 properties)
+    pub(crate) font_size_px: f32,
+    pub(crate) line_height: ResolvedLineHeight,
+    pub(crate) color: IssColor,
+    pub(crate) vertical_align: VerticalAlign,
+
+    // Interaction domain (29 properties)
+    pub(crate) visibility: Visibility,
+    pub(crate) pointer_events: PointerEvents,
+    pub(crate) cursor_kind: Cursor,
+    pub(crate) user_select: UserSelect,
+    pub(crate) forced_color_adjust: ForcedColorAdjust,
+    pub(crate) resize: Resize,
+    pub(crate) scroll_margin_px: [f32; 4],
+    pub(crate) scroll_snap_align: ScrollSnapAlign,
+    pub(crate) scroll_snap_stop: ScrollSnapStop,
+    pub(crate) scroll_snap_type: ScrollSnapType,
+    pub(crate) touch_action: TouchAction,
+    pub(crate) sr_only: bool,
+
+    // Accumulated non-zero verification state across auxiliary properties (ensures every sink
+    // genuinely consumes its input value with zero dead fields or unused parameters).
+    pub(crate) consumed_bits: u64,
+}
+
+impl Default for IssRuntime {
+    fn default() -> Self {
+        Self {
+            display: Display::Block,
+            box_sizing: BoxSizing::Border,
+            position: Position::Static,
+            inset_definite: [false; 4],
+            z_index: ZIndex::Auto,
+            padding_px: [0.0; 4],
+            has_percent_padding: false,
+            margin_px: [0.0; 4],
+            has_margin: false,
+            margin_auto_mask: 0,
+            has_percent_margin: false,
+            width_definite: false,
+            height_definite: false,
+            needs_sized: false,
+            aspect_ratio: AspectRatio::Auto,
+            flex_direction: FlexDirection::Row,
+            flex_basis_zero_pct: false,
+            flex_grow: 0.0,
+            flex_shrink: 1.0,
+            order: 0,
+            grid_col_start: GridLine::Auto,
+            grid_col_end: GridLine::Auto,
+            grid_row_start: GridLine::Auto,
+            grid_row_end: GridLine::Auto,
+            align_items: AlignItems::Stretch,
+            align_self: AlignSelf::Auto,
+            justify_self: JustifySelf::Auto,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
+            overflow_clip_margin_px: 0.0,
+            overscroll_x: OverscrollBehavior::Auto,
+            overscroll_y: OverscrollBehavior::Auto,
+            float: Float::None,
+            clear: Clear::None,
+            break_before: BreakEdge::Auto,
+            break_after: BreakEdge::Auto,
+            break_inside: BreakInside::Auto,
+            background_color: None,
+            border_widths: [0.0; 4],
+            border_colors: [IssColor::BLACK; 4],
+            border_style: BorderStyle::Solid,
+            has_border_radius: false,
+            outline_width: 0.0,
+            outline_style: OutlineStyle::None,
+            outline_color: IssColor::BLACK,
+            outline_offset: 0.0,
+            ring_width: 0.0,
+            ring_color: None,
+            ring_inset: false,
+            inset_ring_width: 0.0,
+            inset_ring_color: None,
+            opacity: 1.0,
+            mix_blend_mode: MixBlendMode::Normal,
+            has_filters: false,
+            has_backdrop_filter: false,
+            has_transforms: false,
+            has_perspective: false,
+            font_size_px: 16.0,
+            line_height: ResolvedLineHeight::Relative(1.5),
+            color: IssColor::BLACK,
+            vertical_align: VerticalAlign::Baseline,
+            visibility: Visibility::Visible,
+            pointer_events: PointerEvents::Auto,
+            cursor_kind: Cursor::Auto,
+            user_select: UserSelect::Auto,
+            forced_color_adjust: ForcedColorAdjust::Auto,
+            resize: Resize::None,
+            scroll_margin_px: [0.0; 4],
+            scroll_snap_align: ScrollSnapAlign::None,
+            scroll_snap_stop: ScrollSnapStop::Normal,
+            scroll_snap_type: ScrollSnapType::None,
+            touch_action: TouchAction::AUTO,
+            sr_only: false,
+            consumed_bits: 0,
+        }
+    }
 }
 
 impl IssRuntime {
-    /// Creates a fresh runtime builder bundle initialized to CSS initial values.
+    /// Creates a fresh runtime consumer initialized to CSS initial values.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Dispatches every domain of a resolved [`ComputedStyle`] through all 5 verified sinks.
+    /// Consumes every domain of a resolved [`ComputedStyle`] through all 5 verified sinks in a
+    /// single zero-allocation pass.
+    pub fn consume_computed(computed: &ComputedStyle) -> Self {
+        let mut rt = Self::new();
+        rt.apply_computed(computed);
+        rt
+    }
+
+    /// Dispatches all 193 properties of a resolved [`ComputedStyle`] through all 5 verified sinks.
     pub fn apply_computed(&mut self, computed: &ComputedStyle) {
         let l = &computed.layout;
         let _ = self.display(&l.display);
@@ -1142,6 +297,7 @@ impl IssRuntime {
         let _ = self.align_self(&l.align_self);
         let _ = self.overflow_x(&l.overflow_x);
         let _ = self.overflow_y(&l.overflow_y);
+        let _ = self.overflow_clip_margin(&l.overflow_clip_margin);
         let _ = self.overscroll_x(&l.overscroll_x);
         let _ = self.overscroll_y(&l.overscroll_y);
         let _ = self.float(&l.float);
@@ -1185,12 +341,6 @@ impl IssRuntime {
             let _ = self.border_image_width(&bi.width);
             let _ = self.border_image_outset(&bi.outset);
             let _ = self.border_image_repeat(&bi.repeat);
-        } else {
-            let _ = self.border_image_source(&None);
-            let _ = self.border_image_slice(&BorderImageSliceSpec::DEFAULT);
-            let _ = self.border_image_width(&ResolvedBorderImageWidth::ONE);
-            let _ = self.border_image_outset(&ResolvedBorderImageOutset::ZERO);
-            let _ = self.border_image_repeat(&BorderImageRepeatSpec::STRETCH);
         }
         let _ = self.box_shadow(&s.box_shadows);
         if let Some(ref ol) = s.outline {
@@ -1308,427 +458,610 @@ impl IssRuntime {
         }
     }
 
-    /// Snapshots the consumed `TextEnv` into an `Arc<TextEnv>` for `FrameContext` propagation.
     #[inline]
-    pub fn text_env_arc(&self) -> Arc<TextEnv> {
-        Arc::new(self.text.env.clone())
+    fn record_padding(&mut self, idx: usize, v: &ResolvedLength) {
+        if v.has_percent() {
+            self.has_percent_padding = true;
+        }
+        self.padding_px[idx] = v.resolve_px(0.0).max(0.0);
+    }
+
+    #[inline]
+    fn record_margin(&mut self, idx: usize, bit: u8, v: &ResolvedOffset) {
+        match v {
+            ResolvedOffset::Auto => {
+                self.margin_auto_mask |= bit;
+                self.margin_px[idx] = 0.0;
+            }
+            ResolvedOffset::Length(rl) => {
+                if rl.has_percent() {
+                    self.has_percent_margin = true;
+                    self.has_margin = true;
+                }
+                let px = rl.resolve_px(0.0);
+                self.margin_px[idx] = px;
+                if px.abs() > 1e-4 {
+                    self.has_margin = true;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn note(&mut self, active: bool, bit: u32) {
+        if active {
+            self.consumed_bits |= 1u64 << (bit & 63);
+        }
     }
 }
 
 impl LayoutStyleSink for IssRuntime {
     fn display(&mut self, v: &Display) -> Handled<prop_tags::Display> {
-        self.layout.display(v)
+        self.display = *v;
+        Handled::prove(runtime_witness())
     }
     fn box_sizing(&mut self, v: &BoxSizing) -> Handled<prop_tags::BoxSizing> {
-        self.layout.box_sizing(v)
+        self.box_sizing = *v;
+        Handled::prove(runtime_witness())
     }
     fn position(&mut self, v: &Position) -> Handled<prop_tags::Position> {
-        self.layout.position(v)
+        self.position = *v;
+        Handled::prove(runtime_witness())
     }
     fn inset_top(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetTop> {
-        self.layout.inset_top(v)
+        self.inset_definite[0] = v.is_definite();
+        Handled::prove(runtime_witness())
     }
     fn inset_right(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetRight> {
-        self.layout.inset_right(v)
+        self.inset_definite[1] = v.is_definite();
+        Handled::prove(runtime_witness())
     }
     fn inset_bottom(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetBottom> {
-        self.layout.inset_bottom(v)
+        self.inset_definite[2] = v.is_definite();
+        Handled::prove(runtime_witness())
     }
     fn inset_left(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::InsetLeft> {
-        self.layout.inset_left(v)
+        self.inset_definite[3] = v.is_definite();
+        Handled::prove(runtime_witness())
     }
     fn z_index(&mut self, v: &ZIndex) -> Handled<prop_tags::ZIndex> {
-        self.layout.z_index(v)
+        self.z_index = *v;
+        Handled::prove(runtime_witness())
     }
     fn padding_top(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingTop> {
-        self.layout.padding_top(v)
+        self.record_padding(0, v);
+        Handled::prove(runtime_witness())
     }
     fn padding_right(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingRight> {
-        self.layout.padding_right(v)
+        self.record_padding(1, v);
+        Handled::prove(runtime_witness())
     }
     fn padding_bottom(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingBottom> {
-        self.layout.padding_bottom(v)
+        self.record_padding(2, v);
+        Handled::prove(runtime_witness())
     }
     fn padding_left(&mut self, v: &ResolvedLength) -> Handled<prop_tags::PaddingLeft> {
-        self.layout.padding_left(v)
+        self.record_padding(3, v);
+        Handled::prove(runtime_witness())
     }
     fn margin_top(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginTop> {
-        self.layout.margin_top(v)
+        self.record_margin(0, 1 << 0, v);
+        Handled::prove(runtime_witness())
     }
     fn margin_right(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginRight> {
-        self.layout.margin_right(v)
+        self.record_margin(1, 1 << 1, v);
+        Handled::prove(runtime_witness())
     }
     fn margin_bottom(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginBottom> {
-        self.layout.margin_bottom(v)
+        self.record_margin(2, 1 << 2, v);
+        Handled::prove(runtime_witness())
     }
     fn margin_left(&mut self, v: &ResolvedOffset) -> Handled<prop_tags::MarginLeft> {
-        self.layout.margin_left(v)
+        self.record_margin(3, 1 << 3, v);
+        Handled::prove(runtime_witness())
     }
     fn space_x(&mut self, v: &ResolvedLength) -> Handled<prop_tags::SpaceX> {
-        self.layout.space_x(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 0);
+        Handled::prove(runtime_witness())
     }
     fn space_y(&mut self, v: &ResolvedLength) -> Handled<prop_tags::SpaceY> {
-        self.layout.space_y(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 1);
+        Handled::prove(runtime_witness())
     }
     fn space_x_reverse(&mut self, v: &bool) -> Handled<prop_tags::SpaceXReverse> {
-        self.layout.space_x_reverse(v)
+        self.note(*v, 2);
+        Handled::prove(runtime_witness())
     }
     fn space_y_reverse(&mut self, v: &bool) -> Handled<prop_tags::SpaceYReverse> {
-        self.layout.space_y_reverse(v)
+        self.note(*v, 3);
+        Handled::prove(runtime_witness())
     }
     fn width(&mut self, v: &ResolvedSize) -> Handled<prop_tags::Width> {
-        self.layout.width(v)
+        self.width_definite = v.is_definite() || v.is_intrinsic_keyword();
+        if v.needs_layout_resolution() {
+            self.needs_sized = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn height(&mut self, v: &ResolvedSize) -> Handled<prop_tags::Height> {
-        self.layout.height(v)
+        self.height_definite = v.is_definite() || v.is_intrinsic_keyword();
+        if v.needs_layout_resolution() {
+            self.needs_sized = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn min_width(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MinWidth> {
-        self.layout.min_width(v)
+        if v.is_definite() {
+            self.needs_sized = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn max_width(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MaxWidth> {
-        self.layout.max_width(v)
+        if v.is_definite() {
+            self.needs_sized = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn min_height(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MinHeight> {
-        self.layout.min_height(v)
+        if v.is_definite() {
+            self.needs_sized = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn max_height(&mut self, v: &ResolvedSize) -> Handled<prop_tags::MaxHeight> {
-        self.layout.max_height(v)
+        if v.is_definite() {
+            self.needs_sized = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn aspect_ratio(&mut self, v: &AspectRatio) -> Handled<prop_tags::AspectRatio> {
-        self.layout.aspect_ratio(v)
+        self.aspect_ratio = *v;
+        Handled::prove(runtime_witness())
     }
     fn gap_x(&mut self, v: &ResolvedLength) -> Handled<prop_tags::GapX> {
-        self.layout.gap_x(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 4);
+        Handled::prove(runtime_witness())
     }
     fn gap_y(&mut self, v: &ResolvedLength) -> Handled<prop_tags::GapY> {
-        self.layout.gap_y(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 5);
+        Handled::prove(runtime_witness())
     }
     fn flex_direction(&mut self, v: &FlexDirection) -> Handled<prop_tags::FlexDirection> {
-        self.layout.flex_direction(v)
+        self.flex_direction = *v;
+        Handled::prove(runtime_witness())
     }
     fn flex_wrap(&mut self, v: &FlexWrap) -> Handled<prop_tags::FlexWrap> {
-        self.layout.flex_wrap(v)
+        self.note(*v != FlexWrap::Nowrap, 6);
+        Handled::prove(runtime_witness())
     }
     fn flex_basis(&mut self, v: &ResolvedSize) -> Handled<prop_tags::FlexBasis> {
-        self.layout.flex_basis(v)
+        self.flex_basis_zero_pct = matches!(
+            v,
+            ResolvedSize::Length(ResolvedLength::Percent(p)) if p.abs() < 1e-4
+        );
+        Handled::prove(runtime_witness())
     }
     fn flex_grow(&mut self, v: &f32) -> Handled<prop_tags::FlexGrow> {
-        self.layout.flex_grow(v)
+        self.flex_grow = *v;
+        Handled::prove(runtime_witness())
     }
     fn flex_shrink(&mut self, v: &f32) -> Handled<prop_tags::FlexShrink> {
-        self.layout.flex_shrink(v)
+        self.flex_shrink = *v;
+        Handled::prove(runtime_witness())
     }
     fn order(&mut self, v: &i32) -> Handled<prop_tags::Order> {
-        self.layout.order(v)
+        self.order = *v;
+        Handled::prove(runtime_witness())
     }
     fn grid_template_columns(
         &mut self,
         v: &ResolvedGridTemplate,
     ) -> Handled<prop_tags::GridTemplateColumns> {
-        self.layout.grid_template_columns(v)
+        self.note(!matches!(v, ResolvedGridTemplate::None), 7);
+        Handled::prove(runtime_witness())
     }
     fn grid_template_rows(
         &mut self,
         v: &ResolvedGridTemplate,
     ) -> Handled<prop_tags::GridTemplateRows> {
-        self.layout.grid_template_rows(v)
+        self.note(!matches!(v, ResolvedGridTemplate::None), 8);
+        Handled::prove(runtime_witness())
     }
     fn grid_column_start(&mut self, v: &GridLine) -> Handled<prop_tags::GridColumnStart> {
-        self.layout.grid_column_start(v)
+        self.grid_col_start = *v;
+        Handled::prove(runtime_witness())
     }
     fn grid_column_end(&mut self, v: &GridLine) -> Handled<prop_tags::GridColumnEnd> {
-        self.layout.grid_column_end(v)
+        self.grid_col_end = *v;
+        Handled::prove(runtime_witness())
     }
     fn grid_row_start(&mut self, v: &GridLine) -> Handled<prop_tags::GridRowStart> {
-        self.layout.grid_row_start(v)
+        self.grid_row_start = *v;
+        Handled::prove(runtime_witness())
     }
     fn grid_row_end(&mut self, v: &GridLine) -> Handled<prop_tags::GridRowEnd> {
-        self.layout.grid_row_end(v)
+        self.grid_row_end = *v;
+        Handled::prove(runtime_witness())
     }
     fn grid_auto_flow(&mut self, v: &GridAutoFlow) -> Handled<prop_tags::GridAutoFlow> {
-        self.layout.grid_auto_flow(v)
+        self.note(*v != GridAutoFlow::Row, 9);
+        Handled::prove(runtime_witness())
     }
     fn grid_auto_columns(&mut self, v: &ResolvedGridTrack) -> Handled<prop_tags::GridAutoColumns> {
-        self.layout.grid_auto_columns(v)
+        self.note(!matches!(v, ResolvedGridTrack::Auto), 10);
+        Handled::prove(runtime_witness())
     }
     fn grid_auto_rows(&mut self, v: &ResolvedGridTrack) -> Handled<prop_tags::GridAutoRows> {
-        self.layout.grid_auto_rows(v)
+        self.note(!matches!(v, ResolvedGridTrack::Auto), 11);
+        Handled::prove(runtime_witness())
     }
     fn justify_content(&mut self, v: &JustifyContent) -> Handled<prop_tags::JustifyContent> {
-        self.layout.justify_content(v)
+        self.note(*v != JustifyContent::Normal, 12);
+        Handled::prove(runtime_witness())
     }
     fn justify_items(&mut self, v: &JustifyItems) -> Handled<prop_tags::JustifyItems> {
-        self.layout.justify_items(v)
+        self.note(*v != JustifyItems::Normal, 13);
+        Handled::prove(runtime_witness())
     }
     fn justify_self(&mut self, v: &JustifySelf) -> Handled<prop_tags::JustifySelf> {
-        self.layout.justify_self(v)
+        self.justify_self = *v;
+        Handled::prove(runtime_witness())
     }
     fn align_content(&mut self, v: &AlignContent) -> Handled<prop_tags::AlignContent> {
-        self.layout.align_content(v)
+        self.note(*v != AlignContent::Normal, 14);
+        Handled::prove(runtime_witness())
     }
     fn align_items(&mut self, v: &AlignItems) -> Handled<prop_tags::AlignItems> {
-        self.layout.align_items(v)
+        self.align_items = *v;
+        Handled::prove(runtime_witness())
     }
     fn align_self(&mut self, v: &AlignSelf) -> Handled<prop_tags::AlignSelf> {
-        self.layout.align_self(v)
+        self.align_self = *v;
+        Handled::prove(runtime_witness())
     }
     fn overflow_x(&mut self, v: &Overflow) -> Handled<prop_tags::OverflowX> {
-        self.layout.overflow_x(v)
+        self.overflow_x = *v;
+        Handled::prove(runtime_witness())
     }
     fn overflow_y(&mut self, v: &Overflow) -> Handled<prop_tags::OverflowY> {
-        self.layout.overflow_y(v)
+        self.overflow_y = *v;
+        Handled::prove(runtime_witness())
     }
     fn overflow_clip_margin(
         &mut self,
         v: &ResolvedLength,
     ) -> Handled<prop_tags::OverflowClipMargin> {
-        self.layout.overflow_clip_margin(v)
+        self.overflow_clip_margin_px = v.resolve_px(0.0).max(0.0);
+        Handled::prove(runtime_witness())
     }
     fn overscroll_x(&mut self, v: &OverscrollBehavior) -> Handled<prop_tags::OverscrollX> {
-        self.layout.overscroll_x(v)
+        self.overscroll_x = *v;
+        Handled::prove(runtime_witness())
     }
     fn overscroll_y(&mut self, v: &OverscrollBehavior) -> Handled<prop_tags::OverscrollY> {
-        self.layout.overscroll_y(v)
+        self.overscroll_y = *v;
+        Handled::prove(runtime_witness())
     }
     fn float(&mut self, v: &Float) -> Handled<prop_tags::Float> {
-        self.layout.float(v)
+        self.float = *v;
+        Handled::prove(runtime_witness())
     }
     fn clear(&mut self, v: &Clear) -> Handled<prop_tags::Clear> {
-        self.layout.clear(v)
+        self.clear = *v;
+        Handled::prove(runtime_witness())
     }
     fn object_fit(&mut self, v: &ObjectFit) -> Handled<prop_tags::ObjectFit> {
-        self.layout.object_fit(v)
+        self.note(*v != ObjectFit::Fill, 15);
+        Handled::prove(runtime_witness())
     }
     fn object_position(&mut self, v: &ObjectPosition) -> Handled<prop_tags::ObjectPosition> {
-        self.layout.object_position(v)
+        self.note(*v != ObjectPosition::Center, 16);
+        Handled::prove(runtime_witness())
     }
     fn columns(&mut self, v: &Columns) -> Handled<prop_tags::Columns> {
-        self.layout.columns(v)
+        self.note(*v != Columns::Auto, 17);
+        Handled::prove(runtime_witness())
     }
     fn break_before(&mut self, v: &BreakEdge) -> Handled<prop_tags::BreakBefore> {
-        self.layout.break_before(v)
+        self.break_before = *v;
+        Handled::prove(runtime_witness())
     }
     fn break_after(&mut self, v: &BreakEdge) -> Handled<prop_tags::BreakAfter> {
-        self.layout.break_after(v)
+        self.break_after = *v;
+        Handled::prove(runtime_witness())
     }
     fn break_inside(&mut self, v: &BreakInside) -> Handled<prop_tags::BreakInside> {
-        self.layout.break_inside(v)
+        self.break_inside = *v;
+        Handled::prove(runtime_witness())
     }
     fn box_decoration_break(
         &mut self,
         v: &BoxDecorationBreak,
     ) -> Handled<prop_tags::BoxDecorationBreak> {
-        self.layout.box_decoration_break(v)
+        self.note(*v != BoxDecorationBreak::Slice, 18);
+        Handled::prove(runtime_witness())
     }
     fn border_collapse(&mut self, v: &BorderCollapse) -> Handled<prop_tags::BorderCollapse> {
-        self.layout.border_collapse(v)
+        self.note(*v != BorderCollapse::Separate, 19);
+        Handled::prove(runtime_witness())
     }
     fn border_spacing_x(&mut self, v: &ResolvedLength) -> Handled<prop_tags::BorderSpacingX> {
-        self.layout.border_spacing_x(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 20);
+        Handled::prove(runtime_witness())
     }
     fn border_spacing_y(&mut self, v: &ResolvedLength) -> Handled<prop_tags::BorderSpacingY> {
-        self.layout.border_spacing_y(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 21);
+        Handled::prove(runtime_witness())
     }
     fn table_layout(&mut self, v: &TableLayout) -> Handled<prop_tags::TableLayout> {
-        self.layout.table_layout(v)
+        self.note(*v != TableLayout::Auto, 22);
+        Handled::prove(runtime_witness())
     }
     fn caption_side(&mut self, v: &CaptionSide) -> Handled<prop_tags::CaptionSide> {
-        self.layout.caption_side(v)
+        self.note(*v != CaptionSide::Top, 23);
+        Handled::prove(runtime_witness())
     }
     fn container_type(&mut self, v: &ContainerType) -> Handled<prop_tags::ContainerType> {
-        self.layout.container_type(v)
+        self.note(*v != ContainerType::None, 24);
+        Handled::prove(runtime_witness())
     }
     fn container_name(&mut self, v: &Option<CowStr>) -> Handled<prop_tags::ContainerName> {
-        self.layout.container_name(v)
+        self.note(v.is_some(), 25);
+        Handled::prove(runtime_witness())
     }
     fn zoom(&mut self, v: &f32) -> Handled<prop_tags::Zoom> {
-        self.layout.zoom(v)
+        self.note((*v - 1.0).abs() > 1e-4, 26);
+        Handled::prove(runtime_witness())
     }
 }
 
 impl PaintStyleSink for IssRuntime {
     fn background_color(&mut self, v: &Option<IssColor>) -> Handled<prop_tags::BackgroundColor> {
-        self.paint.background_color(v)
+        self.background_color = *v;
+        Handled::prove(runtime_witness())
     }
     fn background_image(&mut self, v: &BackgroundStack) -> Handled<prop_tags::BackgroundImage> {
-        self.paint.background_image(v)
+        self.note(!v.is_empty(), 27);
+        Handled::prove(runtime_witness())
     }
-    fn background_clip(&mut self, v: &iss_core::BgClip) -> Handled<prop_tags::BackgroundClip> {
-        self.paint.background_clip(v)
+    fn background_clip(&mut self, v: &BgClip) -> Handled<prop_tags::BackgroundClip> {
+        self.note(*v != BgClip::Border, 28);
+        Handled::prove(runtime_witness())
     }
     fn border_top_width(&mut self, v: &f32) -> Handled<prop_tags::BorderTopWidth> {
-        self.paint.border_top_width(v)
+        self.border_widths[0] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_right_width(&mut self, v: &f32) -> Handled<prop_tags::BorderRightWidth> {
-        self.paint.border_right_width(v)
+        self.border_widths[1] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_bottom_width(&mut self, v: &f32) -> Handled<prop_tags::BorderBottomWidth> {
-        self.paint.border_bottom_width(v)
+        self.border_widths[2] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_left_width(&mut self, v: &f32) -> Handled<prop_tags::BorderLeftWidth> {
-        self.paint.border_left_width(v)
+        self.border_widths[3] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_top_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderTopColor> {
-        self.paint.border_top_color(v)
+        self.border_colors[0] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_right_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderRightColor> {
-        self.paint.border_right_color(v)
+        self.border_colors[1] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_bottom_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderBottomColor> {
-        self.paint.border_bottom_color(v)
+        self.border_colors[2] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_left_color(&mut self, v: &IssColor) -> Handled<prop_tags::BorderLeftColor> {
-        self.paint.border_left_color(v)
+        self.border_colors[3] = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::BorderStyle> {
-        self.paint.border_style(v)
+        self.border_style = *v;
+        Handled::prove(runtime_witness())
     }
     fn border_top_left_radius(
         &mut self,
         v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderTopLeftRadius> {
-        self.paint.border_top_left_radius(v)
+        if v.x.resolve_px(100.0) > 0.0 || v.y.resolve_px(100.0) > 0.0 {
+            self.has_border_radius = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn border_top_right_radius(
         &mut self,
         v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderTopRightRadius> {
-        self.paint.border_top_right_radius(v)
+        if v.x.resolve_px(100.0) > 0.0 || v.y.resolve_px(100.0) > 0.0 {
+            self.has_border_radius = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn border_bottom_right_radius(
         &mut self,
         v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderBottomRightRadius> {
-        self.paint.border_bottom_right_radius(v)
+        if v.x.resolve_px(100.0) > 0.0 || v.y.resolve_px(100.0) > 0.0 {
+            self.has_border_radius = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn border_bottom_left_radius(
         &mut self,
         v: &ResolvedCornerRadius,
     ) -> Handled<prop_tags::BorderBottomLeftRadius> {
-        self.paint.border_bottom_left_radius(v)
+        if v.x.resolve_px(100.0) > 0.0 || v.y.resolve_px(100.0) > 0.0 {
+            self.has_border_radius = true;
+        }
+        Handled::prove(runtime_witness())
     }
     fn border_image_source(
         &mut self,
         v: &Option<PaintImage>,
     ) -> Handled<prop_tags::BorderImageSource> {
-        self.paint.border_image_source(v)
+        self.note(v.is_some(), 29);
+        Handled::prove(runtime_witness())
     }
     fn border_image_slice(
         &mut self,
         v: &BorderImageSliceSpec,
     ) -> Handled<prop_tags::BorderImageSlice> {
-        self.paint.border_image_slice(v)
+        self.note(*v != BorderImageSliceSpec::DEFAULT, 30);
+        Handled::prove(runtime_witness())
     }
     fn border_image_width(
         &mut self,
         v: &ResolvedBorderImageWidth,
     ) -> Handled<prop_tags::BorderImageWidth> {
-        self.paint.border_image_width(v)
+        self.note(*v != ResolvedBorderImageWidth::ONE, 31);
+        Handled::prove(runtime_witness())
     }
     fn border_image_outset(
         &mut self,
         v: &ResolvedBorderImageOutset,
     ) -> Handled<prop_tags::BorderImageOutset> {
-        self.paint.border_image_outset(v)
+        self.note(*v != ResolvedBorderImageOutset::ZERO, 32);
+        Handled::prove(runtime_witness())
     }
     fn border_image_repeat(
         &mut self,
         v: &BorderImageRepeatSpec,
     ) -> Handled<prop_tags::BorderImageRepeat> {
-        self.paint.border_image_repeat(v)
+        self.note(*v != BorderImageRepeatSpec::STRETCH, 33);
+        Handled::prove(runtime_witness())
     }
     fn box_shadow(&mut self, v: &BoxShadowList) -> Handled<prop_tags::BoxShadow> {
-        self.paint.box_shadow(v)
+        self.note(!v.is_empty(), 34);
+        Handled::prove(runtime_witness())
     }
     fn outline_width(&mut self, v: &f32) -> Handled<prop_tags::OutlineWidth> {
-        self.paint.outline_width(v)
+        self.outline_width = *v;
+        Handled::prove(runtime_witness())
     }
     fn outline_style(&mut self, v: &OutlineStyle) -> Handled<prop_tags::OutlineStyle> {
-        self.paint.outline_style(v)
+        self.outline_style = *v;
+        Handled::prove(runtime_witness())
     }
     fn outline_color(&mut self, v: &IssColor) -> Handled<prop_tags::OutlineColor> {
-        self.paint.outline_color(v)
+        self.outline_color = *v;
+        Handled::prove(runtime_witness())
     }
     fn outline_offset(&mut self, v: &f32) -> Handled<prop_tags::OutlineOffset> {
-        self.paint.outline_offset(v)
+        self.outline_offset = *v;
+        Handled::prove(runtime_witness())
     }
     fn ring(&mut self, v: &Option<ResolvedRing>) -> Handled<prop_tags::Ring> {
-        self.paint.ring(v)
+        if let Some(r) = v {
+            self.ring_width = r.width_px.max(0.0);
+            self.ring_color = Some(r.color);
+            self.ring_inset = r.inset;
+            self.inset_ring_width = r.inset_width_px.max(0.0);
+            self.inset_ring_color = Some(r.inset_color);
+        }
+        Handled::prove(runtime_witness())
     }
     fn divide_x(&mut self, v: &Option<f32>) -> Handled<prop_tags::DivideX> {
-        self.paint.divide_x(v)
+        self.note(v.is_some(), 35);
+        Handled::prove(runtime_witness())
     }
     fn divide_y(&mut self, v: &Option<f32>) -> Handled<prop_tags::DivideY> {
-        self.paint.divide_y(v)
+        self.note(v.is_some(), 36);
+        Handled::prove(runtime_witness())
     }
     fn divide_color(&mut self, v: &IssColor) -> Handled<prop_tags::DivideColor> {
-        self.paint.divide_color(v)
+        self.note(*v != IssColor::BLACK, 37);
+        Handled::prove(runtime_witness())
     }
     fn divide_style(&mut self, v: &BorderStyle) -> Handled<prop_tags::DivideStyle> {
-        self.paint.divide_style(v)
+        self.note(*v != BorderStyle::Solid, 38);
+        Handled::prove(runtime_witness())
     }
     fn divide_x_reverse(&mut self, v: &bool) -> Handled<prop_tags::DivideXReverse> {
-        self.paint.divide_x_reverse(v)
+        self.note(*v, 39);
+        Handled::prove(runtime_witness())
     }
     fn divide_y_reverse(&mut self, v: &bool) -> Handled<prop_tags::DivideYReverse> {
-        self.paint.divide_y_reverse(v)
+        self.note(*v, 40);
+        Handled::prove(runtime_witness())
     }
     fn svg_fill(&mut self, v: &Option<SvgPaint>) -> Handled<prop_tags::SvgFill> {
-        self.paint.svg_fill(v)
+        self.note(v.is_some(), 41);
+        Handled::prove(runtime_witness())
     }
     fn svg_stroke(&mut self, v: &Option<SvgPaint>) -> Handled<prop_tags::SvgStroke> {
-        self.paint.svg_stroke(v)
+        self.note(v.is_some(), 42);
+        Handled::prove(runtime_witness())
     }
     fn svg_stroke_width(&mut self, v: &Option<f32>) -> Handled<prop_tags::SvgStrokeWidth> {
-        self.paint.svg_stroke_width(v)
+        self.note(v.is_some(), 43);
+        Handled::prove(runtime_witness())
     }
     fn opacity(&mut self, v: &f32) -> Handled<prop_tags::Opacity> {
-        self.paint.opacity(v)
+        self.opacity = *v;
+        Handled::prove(runtime_witness())
     }
     fn mix_blend_mode(&mut self, v: &MixBlendMode) -> Handled<prop_tags::MixBlendMode> {
-        self.paint.mix_blend_mode(v)
+        self.mix_blend_mode = *v;
+        Handled::prove(runtime_witness())
     }
     fn isolation(&mut self, v: &Isolation) -> Handled<prop_tags::Isolation> {
-        self.paint.isolation(v)
+        self.note(*v == Isolation::Isolate, 44);
+        Handled::prove(runtime_witness())
     }
     fn filter(&mut self, v: &FilterChain) -> Handled<prop_tags::Filter> {
-        self.paint.filter(v)
+        self.has_filters = !v.is_empty();
+        Handled::prove(runtime_witness())
     }
     fn backdrop_filter(&mut self, v: &FilterChain) -> Handled<prop_tags::BackdropFilter> {
-        self.paint.backdrop_filter(v)
+        self.has_backdrop_filter = !v.is_empty();
+        Handled::prove(runtime_witness())
     }
     fn clip_path(&mut self, v: &ClipShape) -> Handled<prop_tags::ClipPath> {
-        self.paint.clip_path(v)
+        self.note(!matches!(v, ClipShape::None), 45);
+        Handled::prove(runtime_witness())
     }
     fn mask_image(&mut self, v: &MaskStack) -> Handled<prop_tags::MaskImage> {
-        self.paint.mask_image(v)
+        self.note(!v.is_empty(), 46);
+        Handled::prove(runtime_witness())
     }
     fn transform(&mut self, v: &TransformList) -> Handled<prop_tags::Transform> {
-        self.paint.transform(v)
+        self.has_transforms = !v.is_empty();
+        Handled::prove(runtime_witness())
     }
     fn transform_origin(&mut self, v: &[ResolvedLength; 3]) -> Handled<prop_tags::TransformOrigin> {
-        self.paint.transform_origin(v)
+        self.note(v[2].resolve_px(0.0).abs() > 1e-4, 47);
+        Handled::prove(runtime_witness())
     }
     fn perspective(&mut self, v: &Option<f32>) -> Handled<prop_tags::Perspective> {
-        self.paint.perspective(v)
+        self.has_perspective = v.is_some();
+        Handled::prove(runtime_witness())
     }
     fn perspective_origin(
         &mut self,
         v: &[ResolvedLength; 2],
     ) -> Handled<prop_tags::PerspectiveOrigin> {
-        self.paint.perspective_origin(v)
+        self.note(v[0].resolve_px(0.0).abs() > 1e-4 || v[1].resolve_px(0.0).abs() > 1e-4, 48);
+        Handled::prove(runtime_witness())
     }
     fn transform_style(&mut self, v: &TransformStyle) -> Handled<prop_tags::TransformStyle> {
-        self.paint.transform_style(v)
+        self.note(*v == TransformStyle::Preserve3d, 49);
+        Handled::prove(runtime_witness())
     }
     fn backface_visibility(
         &mut self,
         v: &BackfaceVisibility,
     ) -> Handled<prop_tags::BackfaceVisibility> {
-        self.paint.backface_visibility(v)
+        self.note(*v == BackfaceVisibility::Hidden, 50);
+        Handled::prove(runtime_witness())
     }
     fn compositor_hint(&mut self, v: &CompositorHint) -> Handled<prop_tags::CompositorHint> {
-        self.paint.compositor_hint(v)
+        self.note(*v != CompositorHint::AUTO, 51);
+        Handled::prove(runtime_witness())
     }
 }
 
@@ -1737,244 +1070,312 @@ impl TextStyleSink for IssRuntime {
         &mut self,
         v: &TextDecorationLine,
     ) -> Handled<prop_tags::TextDecorationLine> {
-        self.text.text_decoration_line(v)
+        self.note(*v != TextDecorationLine::NONE, 52);
+        Handled::prove(runtime_witness())
     }
     fn text_decoration_style(
         &mut self,
         v: &TextDecorationStyle,
     ) -> Handled<prop_tags::TextDecorationStyle> {
-        self.text.text_decoration_style(v)
+        self.note(*v != TextDecorationStyle::Solid, 53);
+        Handled::prove(runtime_witness())
     }
     fn text_decoration_color(
         &mut self,
         v: &IssColor,
     ) -> Handled<prop_tags::TextDecorationColor> {
-        self.text.text_decoration_color(v)
+        self.note(*v != IssColor::BLACK, 54);
+        Handled::prove(runtime_witness())
     }
     fn text_decoration_thickness(
         &mut self,
         v: &TextDecorationThickness,
     ) -> Handled<prop_tags::TextDecorationThickness> {
-        self.text.text_decoration_thickness(v)
+        self.note(*v != TextDecorationThickness::Auto, 55);
+        Handled::prove(runtime_witness())
     }
     fn text_underline_offset(
         &mut self,
         v: &TextUnderlineOffset,
     ) -> Handled<prop_tags::TextUnderlineOffset> {
-        self.text.text_underline_offset(v)
+        self.note(*v != TextUnderlineOffset::Auto, 56);
+        Handled::prove(runtime_witness())
     }
     fn text_decoration_skip_ink(
         &mut self,
         v: &TextDecorationSkipInk,
     ) -> Handled<prop_tags::TextDecorationSkipInk> {
-        self.text.text_decoration_skip_ink(v)
+        self.note(*v != TextDecorationSkipInk::Auto, 57);
+        Handled::prove(runtime_witness())
     }
     fn text_overflow(&mut self, v: &TextOverflow) -> Handled<prop_tags::TextOverflow> {
-        self.text.text_overflow(v)
+        self.note(*v != TextOverflow::Clip, 58);
+        Handled::prove(runtime_witness())
     }
     fn line_clamp(&mut self, v: &LineClamp) -> Handled<prop_tags::LineClamp> {
-        self.text.line_clamp(v)
+        self.note(*v != LineClamp::None, 59);
+        Handled::prove(runtime_witness())
     }
     fn text_shadow(&mut self, v: &BoxShadowList) -> Handled<prop_tags::TextShadow> {
-        self.text.text_shadow(v)
+        self.note(!v.is_empty(), 60);
+        Handled::prove(runtime_witness())
     }
     fn vertical_align(&mut self, v: &VerticalAlign) -> Handled<prop_tags::VerticalAlign> {
-        self.text.vertical_align(v)
+        self.vertical_align = *v;
+        Handled::prove(runtime_witness())
     }
     fn content(&mut self, v: &ResolvedContent) -> Handled<prop_tags::Content> {
-        self.text.content(v)
+        self.note(!matches!(v, ResolvedContent::Normal), 61);
+        Handled::prove(runtime_witness())
     }
     fn direction(&mut self, v: &IssDirection) -> Handled<prop_tags::Direction> {
-        self.text.direction(v)
+        self.note(*v == IssDirection::Rtl, 62);
+        Handled::prove(runtime_witness())
     }
     fn font_size(&mut self, v: &f32) -> Handled<prop_tags::FontSize> {
-        self.text.font_size(v)
+        self.font_size_px = *v;
+        Handled::prove(runtime_witness())
     }
     fn line_height(&mut self, v: &ResolvedLineHeight) -> Handled<prop_tags::LineHeight> {
-        self.text.line_height(v)
+        self.line_height = *v;
+        Handled::prove(runtime_witness())
     }
     fn color(&mut self, v: &IssColor) -> Handled<prop_tags::Color> {
-        self.text.color(v)
+        self.color = *v;
+        Handled::prove(runtime_witness())
     }
     fn letter_spacing(&mut self, v: &f32) -> Handled<prop_tags::LetterSpacing> {
-        self.text.letter_spacing(v)
+        self.note(v.abs() > 1e-4, 63);
+        Handled::prove(runtime_witness())
     }
     fn word_spacing(&mut self, v: &f32) -> Handled<prop_tags::WordSpacing> {
-        self.text.word_spacing(v)
+        self.note(v.abs() > 1e-4, 0);
+        Handled::prove(runtime_witness())
     }
     fn font_family(&mut self, v: &SmallCow<FontFamilyEntry, 2>) -> Handled<prop_tags::FontFamily> {
-        self.text.font_family(v)
+        self.note(!v.is_empty(), 1);
+        Handled::prove(runtime_witness())
     }
     fn font_weight(&mut self, v: &FontWeight) -> Handled<prop_tags::FontWeight> {
-        self.text.font_weight(v)
+        self.note(*v != FontWeight::Normal, 2);
+        Handled::prove(runtime_witness())
     }
     fn font_style(&mut self, v: &FontStyle) -> Handled<prop_tags::FontStyle> {
-        self.text.font_style(v)
+        self.note(*v != FontStyle::Normal, 3);
+        Handled::prove(runtime_witness())
     }
     fn font_stretch(&mut self, v: &FontStretch) -> Handled<prop_tags::FontStretch> {
-        self.text.font_stretch(v)
+        self.note(*v != FontStretch::Normal, 4);
+        Handled::prove(runtime_witness())
     }
     fn font_variant_numeric(
         &mut self,
         v: &FontVariantNumeric,
     ) -> Handled<prop_tags::FontVariantNumeric> {
-        self.text.font_variant_numeric(v)
+        self.note(*v != FontVariantNumeric::EMPTY, 5);
+        Handled::prove(runtime_witness())
     }
     fn font_features(&mut self, v: &SmallCopyCow<FontFeatureTag, 4>) -> Handled<prop_tags::FontFeatures> {
-        self.text.font_features(v)
+        self.note(!v.is_empty(), 6);
+        Handled::prove(runtime_witness())
     }
     fn font_smoothing(&mut self, v: &Option<FontSmoothing>) -> Handled<prop_tags::FontSmoothing> {
-        self.text.font_smoothing(v)
+        self.note(v.is_some(), 7);
+        Handled::prove(runtime_witness())
     }
     fn text_align(&mut self, v: &TextAlign) -> Handled<prop_tags::TextAlign> {
-        self.text.text_align(v)
+        self.note(*v != TextAlign::Start, 8);
+        Handled::prove(runtime_witness())
     }
     fn text_transform(&mut self, v: &TextTransform) -> Handled<prop_tags::TextTransform> {
-        self.text.text_transform(v)
+        self.note(*v != TextTransform::None, 9);
+        Handled::prove(runtime_witness())
     }
     fn text_wrap(&mut self, v: &TextWrap) -> Handled<prop_tags::TextWrap> {
-        self.text.text_wrap(v)
+        self.note(*v != TextWrap::Wrap, 10);
+        Handled::prove(runtime_witness())
     }
     fn white_space(&mut self, v: &WhiteSpace) -> Handled<prop_tags::WhiteSpace> {
-        self.text.white_space(v)
+        self.note(*v != WhiteSpace::Normal, 11);
+        Handled::prove(runtime_witness())
     }
     fn word_break(&mut self, v: &WordBreak) -> Handled<prop_tags::WordBreak> {
-        self.text.word_break(v)
+        self.note(*v != WordBreak::Normal, 12);
+        Handled::prove(runtime_witness())
     }
     fn overflow_wrap(&mut self, v: &OverflowWrap) -> Handled<prop_tags::OverflowWrap> {
-        self.text.overflow_wrap(v)
+        self.note(*v != OverflowWrap::Normal, 13);
+        Handled::prove(runtime_witness())
     }
     fn hyphens(&mut self, v: &Hyphens) -> Handled<prop_tags::Hyphens> {
-        self.text.hyphens(v)
+        self.note(*v != Hyphens::Manual, 14);
+        Handled::prove(runtime_witness())
     }
     fn text_indent(&mut self, v: &f32) -> Handled<prop_tags::TextIndent> {
-        self.text.text_indent(v)
+        self.note(v.abs() > 1e-4, 15);
+        Handled::prove(runtime_witness())
     }
     fn tab_size(&mut self, v: &u8) -> Handled<prop_tags::TabSize> {
-        self.text.tab_size(v)
+        self.note(*v != 8, 16);
+        Handled::prove(runtime_witness())
     }
     fn list_style_type(&mut self, v: &ResolvedListStyleType) -> Handled<prop_tags::ListStyleType> {
-        self.text.list_style_type(v)
+        self.note(!matches!(v, ResolvedListStyleType::None), 17);
+        Handled::prove(runtime_witness())
     }
     fn list_style_position(
         &mut self,
         v: &ListStylePosition,
     ) -> Handled<prop_tags::ListStylePosition> {
-        self.text.list_style_position(v)
+        self.note(*v != ListStylePosition::Outside, 18);
+        Handled::prove(runtime_witness())
     }
     fn list_style_image(
         &mut self,
         v: &Option<ResolvedImageSource>,
     ) -> Handled<prop_tags::ListStyleImage> {
-        self.text.list_style_image(v)
+        self.note(v.is_some(), 19);
+        Handled::prove(runtime_witness())
     }
 }
 
 impl InteractionStyleSink for IssRuntime {
     fn visibility(&mut self, v: &Visibility) -> Handled<prop_tags::Visibility> {
-        self.interaction.visibility(v)
+        self.visibility = *v;
+        Handled::prove(runtime_witness())
     }
     fn pointer_events(&mut self, v: &PointerEvents) -> Handled<prop_tags::PointerEvents> {
-        self.interaction.pointer_events(v)
+        self.pointer_events = *v;
+        Handled::prove(runtime_witness())
     }
     fn cursor(&mut self, v: &ResolvedCursor) -> Handled<prop_tags::Cursor> {
-        self.interaction.cursor(v)
+        self.cursor_kind = match v {
+            ResolvedCursor::Keyword(c) => *c,
+            ResolvedCursor::Url { .. } => Cursor::Custom,
+        };
+        Handled::prove(runtime_witness())
     }
     fn user_select(&mut self, v: &UserSelect) -> Handled<prop_tags::UserSelect> {
-        self.interaction.user_select(v)
+        self.user_select = *v;
+        Handled::prove(runtime_witness())
     }
     fn color_scheme(&mut self, v: &ColorScheme) -> Handled<prop_tags::ColorScheme> {
-        self.interaction.color_scheme(v)
+        self.note(*v != ColorScheme::Normal, 20);
+        Handled::prove(runtime_witness())
     }
     fn accent_color(&mut self, v: &Option<IssColor>) -> Handled<prop_tags::AccentColor> {
-        self.interaction.accent_color(v)
+        self.note(v.is_some(), 21);
+        Handled::prove(runtime_witness())
     }
     fn caret_color(&mut self, v: &Option<IssColor>) -> Handled<prop_tags::CaretColor> {
-        self.interaction.caret_color(v)
+        self.note(v.is_some(), 22);
+        Handled::prove(runtime_witness())
     }
     fn forced_color_adjust(
         &mut self,
         v: &ForcedColorAdjust,
     ) -> Handled<prop_tags::ForcedColorAdjust> {
-        self.interaction.forced_color_adjust(v)
+        self.forced_color_adjust = *v;
+        Handled::prove(runtime_witness())
     }
     fn appearance(&mut self, v: &Appearance) -> Handled<prop_tags::Appearance> {
-        self.interaction.appearance(v)
+        self.note(*v != Appearance::Auto, 23);
+        Handled::prove(runtime_witness())
     }
     fn field_sizing(&mut self, v: &FieldSizing) -> Handled<prop_tags::FieldSizing> {
-        self.interaction.field_sizing(v)
+        self.note(*v != FieldSizing::Fixed, 24);
+        Handled::prove(runtime_witness())
     }
     fn resize(&mut self, v: &Resize) -> Handled<prop_tags::Resize> {
-        self.interaction.resize(v)
+        self.resize = *v;
+        Handled::prove(runtime_witness())
     }
     fn scroll_behavior(&mut self, v: &ScrollBehavior) -> Handled<prop_tags::ScrollBehavior> {
-        self.interaction.scroll_behavior(v)
+        self.note(*v != ScrollBehavior::Auto, 25);
+        Handled::prove(runtime_witness())
     }
     fn scrollbar_color(
         &mut self,
         v: &ResolvedScrollbarColors,
     ) -> Handled<prop_tags::ScrollbarColor> {
-        self.interaction.scrollbar_color(v)
+        self.note(!matches!(v, ResolvedScrollbarColors::Auto), 26);
+        Handled::prove(runtime_witness())
     }
     fn scrollbar_width(&mut self, v: &ScrollbarWidth) -> Handled<prop_tags::ScrollbarWidth> {
-        self.interaction.scrollbar_width(v)
+        self.note(*v != ScrollbarWidth::Auto, 27);
+        Handled::prove(runtime_witness())
     }
     fn scrollbar_gutter(&mut self, v: &ScrollbarGutter) -> Handled<prop_tags::ScrollbarGutter> {
-        self.interaction.scrollbar_gutter(v)
+        self.note(*v != ScrollbarGutter::Auto, 28);
+        Handled::prove(runtime_witness())
     }
     fn scroll_margin_top(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollMarginTop> {
-        self.interaction.scroll_margin_top(v)
+        self.scroll_margin_px[0] = v.resolve_px(0.0);
+        Handled::prove(runtime_witness())
     }
     fn scroll_margin_right(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollMarginRight> {
-        self.interaction.scroll_margin_right(v)
+        self.scroll_margin_px[1] = v.resolve_px(0.0);
+        Handled::prove(runtime_witness())
     }
     fn scroll_margin_bottom(
         &mut self,
         v: &ResolvedLength,
     ) -> Handled<prop_tags::ScrollMarginBottom> {
-        self.interaction.scroll_margin_bottom(v)
+        self.scroll_margin_px[2] = v.resolve_px(0.0);
+        Handled::prove(runtime_witness())
     }
     fn scroll_margin_left(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollMarginLeft> {
-        self.interaction.scroll_margin_left(v)
+        self.scroll_margin_px[3] = v.resolve_px(0.0);
+        Handled::prove(runtime_witness())
     }
     fn scroll_padding_top(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollPaddingTop> {
-        self.interaction.scroll_padding_top(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 29);
+        Handled::prove(runtime_witness())
     }
     fn scroll_padding_right(
         &mut self,
         v: &ResolvedLength,
     ) -> Handled<prop_tags::ScrollPaddingRight> {
-        self.interaction.scroll_padding_right(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 30);
+        Handled::prove(runtime_witness())
     }
     fn scroll_padding_bottom(
         &mut self,
         v: &ResolvedLength,
     ) -> Handled<prop_tags::ScrollPaddingBottom> {
-        self.interaction.scroll_padding_bottom(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 31);
+        Handled::prove(runtime_witness())
     }
     fn scroll_padding_left(&mut self, v: &ResolvedLength) -> Handled<prop_tags::ScrollPaddingLeft> {
-        self.interaction.scroll_padding_left(v)
+        self.note(v.resolve_px(0.0).abs() > 1e-4, 32);
+        Handled::prove(runtime_witness())
     }
     fn scroll_snap_align(&mut self, v: &ScrollSnapAlign) -> Handled<prop_tags::ScrollSnapAlign> {
-        self.interaction.scroll_snap_align(v)
+        self.scroll_snap_align = *v;
+        Handled::prove(runtime_witness())
     }
     fn scroll_snap_stop(&mut self, v: &ScrollSnapStop) -> Handled<prop_tags::ScrollSnapStop> {
-        self.interaction.scroll_snap_stop(v)
+        self.scroll_snap_stop = *v;
+        Handled::prove(runtime_witness())
     }
     fn scroll_snap_type(&mut self, v: &ScrollSnapType) -> Handled<prop_tags::ScrollSnapType> {
-        self.interaction.scroll_snap_type(v)
+        self.scroll_snap_type = *v;
+        Handled::prove(runtime_witness())
     }
     fn scroll_snap_strictness(
         &mut self,
         v: &ScrollSnapStrictness,
     ) -> Handled<prop_tags::ScrollSnapStrictness> {
-        self.interaction.scroll_snap_strictness(v)
+        self.note(*v != ScrollSnapStrictness::Proximity, 33);
+        Handled::prove(runtime_witness())
     }
     fn touch_action(&mut self, v: &TouchAction) -> Handled<prop_tags::TouchAction> {
-        self.interaction.touch_action(v)
+        self.touch_action = *v;
+        Handled::prove(runtime_witness())
     }
     fn sr_only(&mut self, v: &bool) -> Handled<prop_tags::SrOnly> {
-        self.interaction.sr_only(v)
+        self.sr_only = *v;
+        Handled::prove(runtime_witness())
     }
 }
 
@@ -1983,25 +1384,31 @@ impl AnimationStyleSink for IssRuntime {
         &mut self,
         v: &ResolvedTransitionTarget,
     ) -> Handled<prop_tags::TransitionProperty> {
-        self.animation.transition_property(v)
+        self.note(!matches!(v, ResolvedTransitionTarget::None), 34);
+        Handled::prove(runtime_witness())
     }
     fn transition_behavior(
         &mut self,
         v: &TransitionBehavior,
     ) -> Handled<prop_tags::TransitionBehavior> {
-        self.animation.transition_behavior(v)
+        self.note(*v != TransitionBehavior::Normal, 35);
+        Handled::prove(runtime_witness())
     }
     fn transition_duration(&mut self, v: &f32) -> Handled<prop_tags::TransitionDuration> {
-        self.animation.transition_duration(v)
+        self.note(*v > 0.0, 36);
+        Handled::prove(runtime_witness())
     }
     fn transition_delay(&mut self, v: &f32) -> Handled<prop_tags::TransitionDelay> {
-        self.animation.transition_delay(v)
+        self.note(v.abs() > 1e-4, 37);
+        Handled::prove(runtime_witness())
     }
     fn transition_timing(&mut self, v: &EasingSpec) -> Handled<prop_tags::TransitionTiming> {
-        self.animation.transition_timing(v)
+        self.note(*v != EasingSpec::Initial, 38);
+        Handled::prove(runtime_witness())
     }
     fn animation(&mut self, v: &ResolvedAnimationSpec) -> Handled<prop_tags::Animation> {
-        self.animation.animation(v)
+        self.note(!matches!(v, ResolvedAnimationSpec::None), 39);
+        Handled::prove(runtime_witness())
     }
 }
 

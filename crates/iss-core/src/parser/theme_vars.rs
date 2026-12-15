@@ -219,9 +219,24 @@ fn is_math_fn_expr(expr: &str) -> bool {
 fn is_viewport_length_literal(expr: &str) -> bool {
     let s = expr.trim();
     for suffix in [
-        "dvw", "dvh", "svw", "svh", "lvw", "lvh", "vmin", "vmax", "vw", "vh",
+        "dvw", "dvh", "svw", "svh", "lvw", "lvh", "vmin", "vmax", "vw", "vh", "cqmin", "cqmax",
+        "cqw", "cqh", "cqi", "cqb",
     ] {
         if let Some(num) = s.strip_suffix(suffix) {
+            if let Ok(v) = num.trim().parse::<f32>() {
+                return v.is_finite();
+            }
+        }
+    }
+    if !s.ends_with("rlh") {
+        if let Some(num) = s.strip_suffix("lh") {
+            if let Ok(v) = num.trim().parse::<f32>() {
+                return v.is_finite();
+            }
+        }
+    }
+    if !s.ends_with("rem") {
+        if let Some(num) = s.strip_suffix("em") {
             if let Ok(v) = num.trim().parse::<f32>() {
                 return v.is_finite();
             }
@@ -1344,18 +1359,7 @@ fn looks_like_vp_math_rhs(rest: &str) -> bool {
         return false;
     }
     let has_fn = |p: &str| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
-    if has_fn("min(") || has_fn("max(") || has_fn("clamp(") {
-        return true;
-    }
-    if has_fn("calc(") {
-        return s.contains("vw")
-            || s.contains("vh")
-            || s.contains("vmin")
-            || s.contains("vmax")
-            || s.contains("cqw")
-            || s.contains("cqh");
-    }
-    false
+    has_fn("min(") || has_fn("max(") || has_fn("clamp(") || has_fn("calc(")
 }
 
 fn match_margin_or_tracking(pos: &str) -> Option<(VarTarget, u8, &str)> {

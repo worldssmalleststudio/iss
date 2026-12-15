@@ -25,12 +25,6 @@ pub(super) fn user_padding(style: &StyleRef<'_>) -> Padding {
 }
 
 #[inline]
-pub(super) fn border_padding(style: &StyleRef<'_>) -> Padding {
-    let [bt, br, bb, bl] = style.effective_border_widths();
-    Padding { top: bt, right: br, bottom: bb, left: bl }
-}
-
-#[inline]
 pub(super) fn effective_padding(style: &StyleRef<'_>) -> Padding {
     let [t, r, b, l] = style.resolved_padding();
     let [bt, br, bb, bl] = style.effective_border_widths();
@@ -342,6 +336,8 @@ pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
         || style.border_side_color_keywords().iter().any(Option::is_some)
         || (style.has_border() && style.border_color().is_none())
         || style.has_percent_border_radius()
+        || style.has_non_px_box_math()
+        || style.has_live_unit_deps()
         || matches!(
             style.effective_width(),
             Some(IssLength::FitContent | IssLength::MinContent | IssLength::MaxContent)
@@ -998,7 +994,8 @@ pub(crate) fn style_needs_custom_outer_shadow(style: &StyleRef<'_>) -> bool {
     if !style.prop_mask().contains(iss_core::schema::PropId::BoxShadow) {
         return false;
     }
-    crate::effects::needs_custom_outer_shadow(&style.compute_default().surface.box_shadows)
+    let computed = crate::frame_context::compute_style_live(style, None);
+    crate::effects::needs_custom_outer_shadow(&computed.surface.box_shadows)
 }
 
 /// Returns `true` when a layout-delegate style (`col_tw`, `row_tw`, `flex_tw`, `grid_tw`) carries
@@ -1145,6 +1142,7 @@ where
         || style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
+        || style.has_live_unit_deps()
         || !forced_state.is_empty()
         || style.has_state_variants()
         || style_has_transition(style)
@@ -1271,7 +1269,9 @@ where
     IssBox::new_static(inner_elem, cfg, has_wrapped_scrollable).into()
 }
 
-/// Builds a complete [`IssBoxConfig`] from a resolved style (shared by [`IssBox`] and [`IssSelectorBox`]).
+/// Builds a complete [`IssBoxConfig`] from a resolved style using ONE single-pass live
+/// `StyleSpec::compute()` + live verified [`crate::runtime::IssRuntime::consume_computed`] call
+/// (zero redundant `compute_default()` invocations).
 pub(crate) fn build_iss_box_config_and_inner(
     style: &StyleRef<'_>,
     align_x_override: Option<alignment::Horizontal>,
@@ -1279,63 +1279,181 @@ pub(crate) fn build_iss_box_config_and_inner(
     skip_user_padding: bool,
     content_is_layout_delegate: bool,
 ) -> IssBoxConfig {
-    let extra = content_box_extra(style);
-    let (width, height, needs_sized) = resolve_box_lengths(style);
-    let border_widths = style.effective_border_widths();
-    let border_radius = style.authored_border_radius();
-    let has_radius = style.has_border_radius();
-    let max_width = match style.effective_max_width() {
-        Some(IssLength::Px(mw)) => mw + extra.width,
-        Some(IssLength::Ch(c)) => c * 8.0 + extra.width,
-        _ => f32::INFINITY,
-    };
-    let max_height = match style.effective_max_height() {
-        Some(IssLength::Px(mh)) => mh + extra.height,
-        Some(IssLength::Ch(c)) => c * 8.0 + extra.height,
-        _ => f32::INFINITY,
+    build_iss_box_config_with_ctx(
+        style,
+        None,
+        align_x_override,
+        align_y_override,
+        skip_user_padding,
+        content_is_layout_delegate,
+    )
+}
+
+/// Like [`build_iss_box_config_and_inner`], passing an active [`SelectorEvalContext`] directly
+/// into the single live `StyleSpec::compute_with_ctx` pass.
+pub(crate) fn build_iss_box_config_with_ctx(
+    style: &StyleRef<'_>,
+    sel_ctx: Option<&SelectorEvalContext>,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    content_is_layout_delegate: bool,
+) -> IssBoxConfig {
+    use iss_core::schema::PropId;
+    use iss_core::values::{ResolvedLength, ResolvedSize};
+
+    let mask = style.prop_mask();
+    let computed = std::sync::Arc::new(crate::frame_context::compute_style_live(style, sel_ctx));
+    let rt = crate::runtime::IssRuntime::consume_computed(&computed);
+    let computed_tokens = std::sync::Arc::clone(&computed.tokens);
+
+    let border_widths = if matches!(rt.border_style, BorderStyle::None | BorderStyle::Hidden) {
+        [0.0; 4]
+    } else {
+        rt.border_widths
     };
     let u_pad = if skip_user_padding {
         Padding::ZERO
     } else {
-        user_padding(style)
+        Padding {
+            top: rt.padding_px[0],
+            right: rt.padding_px[1],
+            bottom: rt.padding_px[2],
+            left: rt.padding_px[3],
+        }
     };
-    let b_pad = border_padding(style);
-    let is_scrollable = style_is_scrollable_host(style);
-    let is_clipped = !is_scrollable && style.is_clipped();
+    let b_pad = Padding {
+        top: border_widths[0],
+        right: border_widths[1],
+        bottom: border_widths[2],
+        left: border_widths[3],
+    };
+    let extra = if rt.box_sizing == BoxSizing::Content {
+        Size::new(
+            rt.padding_px[3] + rt.padding_px[1] + border_widths[3] + border_widths[1],
+            rt.padding_px[0] + rt.padding_px[2] + border_widths[0] + border_widths[2],
+        )
+    } else {
+        Size::ZERO
+    };
+
+    let pos = mask.contains(PropId::Position).then_some(rt.position);
+    let abs_stretch_x =
+        is_out_of_flow_position(pos) && rt.inset_definite[3] && rt.inset_definite[1];
+    let abs_stretch_y =
+        is_out_of_flow_position(pos) && rt.inset_definite[0] && rt.inset_definite[2];
+
+    let mut width = match &computed.layout.width {
+        ResolvedSize::Length(ResolvedLength::Px(px)) => Length::Fixed(*px + extra.width),
+        ResolvedSize::Ch(c) => Length::Fixed(*c * 8.0 + extra.width),
+        ResolvedSize::Length(
+            ResolvedLength::Percent(_)
+            | ResolvedLength::Linear { .. }
+            | ResolvedLength::Calc(_),
+        ) => Length::Fill,
+        ResolvedSize::Auto
+        | ResolvedSize::None
+        | ResolvedSize::MinContent
+        | ResolvedSize::MaxContent
+        | ResolvedSize::FitContent => {
+            if abs_stretch_x
+                || (mask.contains(PropId::Display)
+                    && rt.display == Display::Block
+                    && !matches!(
+                        rt.float,
+                        Float::Left | Float::Right | Float::Start | Float::End
+                    ))
+            {
+                Length::Fill
+            } else {
+                Length::Shrink
+            }
+        }
+    };
+    let mut height = match &computed.layout.height {
+        ResolvedSize::Length(ResolvedLength::Px(px)) => Length::Fixed(*px + extra.height),
+        ResolvedSize::Ch(c) => Length::Fixed(*c * 8.0 + extra.height),
+        ResolvedSize::Length(
+            ResolvedLength::Percent(_)
+            | ResolvedLength::Linear { .. }
+            | ResolvedLength::Calc(_),
+        ) => Length::Fill,
+        ResolvedSize::Auto
+        | ResolvedSize::None
+        | ResolvedSize::MinContent
+        | ResolvedSize::MaxContent
+        | ResolvedSize::FitContent => {
+            if abs_stretch_y {
+                Length::Fill
+            } else {
+                Length::Shrink
+            }
+        }
+    };
+    let is_flex_grow = rt.flex_grow > 0.0;
+    let is_flex_1 = is_flex_grow && rt.flex_basis_zero_pct;
+    if is_flex_1 {
+        let has_w = !matches!(computed.layout.width, ResolvedSize::Auto | ResolvedSize::None);
+        let has_h = !matches!(computed.layout.height, ResolvedSize::Auto | ResolvedSize::None);
+        match (has_w, has_h) {
+            (false, true) => width = Length::Fill,
+            (true, false) => height = Length::Fill,
+            (false, false) => width = Length::Fill,
+            (true, true) => {}
+        }
+    }
+    let needs_sized = rt.needs_sized;
+
+    let max_width = match &computed.layout.max_width {
+        ResolvedSize::Length(ResolvedLength::Px(mw)) => *mw + extra.width,
+        ResolvedSize::Ch(c) => *c * 8.0 + extra.width,
+        _ => f32::INFINITY,
+    };
+    let max_height = match &computed.layout.max_height {
+        ResolvedSize::Length(ResolvedLength::Px(mh)) => *mh + extra.height,
+        ResolvedSize::Ch(c) => *c * 8.0 + extra.height,
+        _ => f32::INFINITY,
+    };
+
+    let border_radius = style.authored_border_radius();
+    let has_radius = rt.has_border_radius;
+    let is_scrollable = matches!(rt.overflow_x, Overflow::Auto | Overflow::Scroll)
+        || matches!(rt.overflow_y, Overflow::Auto | Overflow::Scroll)
+        || matches!(
+            rt.scroll_snap_type,
+            ScrollSnapType::X | ScrollSnapType::Y | ScrollSnapType::Both
+        );
+    let is_truncate = mask.contains(PropId::TextOverflow)
+        && computed
+            .text
+            .reset
+            .as_deref()
+            .is_some_and(|r| r.text_overflow == TextOverflow::Ellipsis)
+        && matches!(rt.overflow_x, Overflow::Hidden | Overflow::Clip);
+    let is_clipped = !is_scrollable
+        && (matches!(rt.overflow_x, Overflow::Hidden | Overflow::Clip)
+            || matches!(rt.overflow_y, Overflow::Hidden | Overflow::Clip)
+            || is_truncate);
     let (clip_x, clip_y, clip_rounded) = if is_scrollable {
         (true, true, has_radius)
     } else if is_clipped {
-        let mut cx = matches!(style.overflow_x(), Some(Overflow::Hidden | Overflow::Clip))
-            || style.truncate();
-        let mut cy = matches!(style.overflow_y(), Some(Overflow::Hidden | Overflow::Clip));
-        if style.overflow_x() == Some(Overflow::Hidden)
-            && matches!(style.overflow_y(), None | Some(Overflow::Visible))
-        {
+        let mut cx = matches!(rt.overflow_x, Overflow::Hidden | Overflow::Clip) || is_truncate;
+        let mut cy = matches!(rt.overflow_y, Overflow::Hidden | Overflow::Clip);
+        if rt.overflow_x == Overflow::Hidden && rt.overflow_y == Overflow::Visible {
             cy = true;
         }
-        if style.overflow_y() == Some(Overflow::Hidden)
-            && matches!(style.overflow_x(), None | Some(Overflow::Visible))
-        {
+        if rt.overflow_y == Overflow::Hidden && rt.overflow_x == Overflow::Visible {
             cx = true;
         }
         (cx, cy, cx && cy && has_radius)
     } else {
         (false, false, false)
     };
-    let clip_margin = if matches!(style.overflow_x(), Some(Overflow::Clip))
-        || matches!(style.overflow_y(), Some(Overflow::Clip))
-    {
-        style.overflow_clip_margin().unwrap_or(0.0).max(0.0)
+    let clip_margin = if rt.overflow_x == Overflow::Clip || rt.overflow_y == Overflow::Clip {
+        rt.overflow_clip_margin_px
     } else {
         0.0
     };
-    let pos = style.position();
-    let abs_stretch_x = is_out_of_flow_position(pos)
-        && style.pos_left().is_some_and(IssOffset::is_definite)
-        && style.pos_right().is_some_and(IssOffset::is_definite);
-    let abs_stretch_y = is_out_of_flow_position(pos)
-        && style.pos_top().is_some_and(IssOffset::is_definite)
-        && style.pos_bottom().is_some_and(IssOffset::is_definite);
     let (pos_mode, has_position, is_relative) = match pos {
         Some(Position::Absolute) => (PosMode::Absolute, true, false),
         Some(Position::Fixed) => (PosMode::Fixed, true, false),
@@ -1343,9 +1461,9 @@ pub(crate) fn build_iss_box_config_and_inner(
         Some(Position::Relative) => (PosMode::Relative, true, true),
         _ => (PosMode::None, false, false),
     };
-    let (z_index, z_explicit) = match style.z_index() {
-        Some(ZIndex::Value(v)) => (v, true),
-        Some(ZIndex::Auto) | None => {
+    let (z_index, z_explicit) = match rt.z_index {
+        ZIndex::Value(v) => (v, true),
+        ZIndex::Auto => {
             if matches!(pos_mode, PosMode::Sticky | PosMode::Fixed) {
                 (1, true)
             } else {
@@ -1353,55 +1471,98 @@ pub(crate) fn build_iss_box_config_and_inner(
             }
         }
     };
-    let ring_width = style.ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
-    let ring_inset = style.ring_inset();
+    let ring_width = rt.ring_width;
+    let ring_inset = rt.ring_inset;
     let ring_color = if ring_width > 0.0 {
         if style.ring_color_keyword().is_some() {
             None
         } else {
-            style.ring_color().map(to_iced_color)
+            rt.ring_color.map(to_iced_color)
         }
     } else {
         Some(Color::TRANSPARENT)
     };
-    let inset_ring_width = style.inset_ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
+    let inset_ring_width = rt.inset_ring_width;
     let inset_ring_color = if inset_ring_width > 0.0 {
         match style.inset_ring_color() {
-            Some(ShadowColor::Color(c)) => Some(to_iced_color(c)),
-            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) | None => None,
+            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) => None,
+            _ => rt.inset_ring_color.map(to_iced_color),
         }
     } else {
         Some(Color::TRANSPARENT)
     };
     let has_flex_grid = style.has_flex_grid_item_meta();
     let flex_grid = if has_flex_grid {
-        build_flex_grid_meta(style)
+        let baseline_hint = mask.contains(PropId::FontSize).then(|| {
+            let sz = rt.font_size_px;
+            let lh = rt.line_height.to_abs_px(sz);
+            let content_offset = match (
+                mask.contains(PropId::AlignItems).then_some(rt.align_items),
+                &computed.layout.height,
+            ) {
+                (Some(AlignItems::Center), ResolvedSize::Length(ResolvedLength::Px(h))) => {
+                    ((*h - border_widths[0] - border_widths[2] - rt.padding_px[0] - rt.padding_px[2] - lh) * 0.5).max(0.0)
+                }
+                (Some(AlignItems::End), ResolvedSize::Length(ResolvedLength::Px(h))) => {
+                    (*h - border_widths[0] - border_widths[2] - rt.padding_px[0] - rt.padding_px[2] - lh).max(0.0)
+                }
+                _ => 0.0,
+            };
+            border_widths[0]
+                + rt.padding_px[0]
+                + content_offset
+                + crate::typography::shaper::blink_estimated_baseline_y(sz, lh)
+        });
+        FlexGridItemMeta {
+            flex_basis: style.flex_basis(),
+            flex_grow: mask.contains(PropId::FlexGrow).then_some(rt.flex_grow),
+            flex_shrink: mask.contains(PropId::FlexShrink).then_some(rt.flex_shrink),
+            order: rt.order,
+            grid_col_start: mask.contains(PropId::GridColumnStart).then_some(rt.grid_col_start),
+            grid_col_end: mask.contains(PropId::GridColumnEnd).then_some(rt.grid_col_end),
+            grid_row_start: mask.contains(PropId::GridRowStart).then_some(rt.grid_row_start),
+            grid_row_end: mask.contains(PropId::GridRowEnd).then_some(rt.grid_row_end),
+            align_self: mask.contains(PropId::AlignSelf).then_some(rt.align_self),
+            justify_self: mask.contains(PropId::JustifySelf).then_some(rt.justify_self),
+            has_explicit_width: rt.width_definite,
+            has_explicit_height: rt.height_definite,
+            min_width: style.effective_min_width(),
+            max_width: style.effective_max_width(),
+            min_height: style.effective_min_height(),
+            max_height: style.effective_max_height(),
+            baseline_hint,
+            vertical_align: mask.contains(PropId::VerticalAlign).then_some(rt.vertical_align),
+            font_size: rt.font_size_px,
+            min_box_x: rt.padding_px[3] + rt.padding_px[1] + border_widths[3] + border_widths[1],
+            min_box_y: rt.padding_px[0] + rt.padding_px[2] + border_widths[0] + border_widths[2],
+            margin_auto_mask: rt.margin_auto_mask,
+        }
     } else {
         FlexGridItemMeta {
-            has_explicit_width: matches!(style.effective_width(), Some(l) if !matches!(l, IssLength::Auto)),
-            has_explicit_height: matches!(style.effective_height(), Some(l) if !matches!(l, IssLength::Auto)),
-            margin_auto_mask: style.margin_auto_mask(),
+            has_explicit_width: rt.width_definite,
+            has_explicit_height: rt.height_definite,
+            margin_auto_mask: rt.margin_auto_mask,
             ..FlexGridItemMeta::default()
         }
     };
-    let border_style = style.border_style().unwrap_or(BorderStyle::Solid);
+    let border_style = rt.border_style;
     let border_colors = if border_widths.iter().any(|&w| w > 0.0)
         && !matches!(border_style, BorderStyle::None | BorderStyle::Hidden)
     {
-        let fallback = if style.border_color_keyword().is_some() {
-            None
-        } else {
-            style.border_color().map(to_iced_color)
-        };
-        let sides = style.border_side_colors();
+        let side_props = [
+            PropId::BorderTopColor,
+            PropId::BorderRightColor,
+            PropId::BorderBottomColor,
+            PropId::BorderLeftColor,
+        ];
         let side_kws = style.border_side_color_keywords();
         let resolve_side = |idx: usize| {
-            if let Some(c) = sides[idx] {
-                Some(to_iced_color(c))
-            } else if side_kws[idx].is_some() {
+            if side_kws[idx].is_some() {
                 None
+            } else if mask.contains(side_props[idx]) {
+                Some(to_iced_color(rt.border_colors[idx]))
             } else {
-                fallback
+                None
             }
         };
         [
@@ -1413,32 +1574,36 @@ pub(crate) fn build_iss_box_config_and_inner(
     } else {
         [Some(Color::TRANSPARENT); 4]
     };
-    let outline = style.resolved_outline().map(|o| {
+    let outline = computed.surface.outline.map(|o| {
         let opt_col = match style.outline_color() {
-            Some(OutlineColor::Color(c)) => Some(to_iced_color(c)),
-            Some(OutlineColor::Current | OutlineColor::Inherit) | None => None,
+            Some(OutlineColor::Current | OutlineColor::Inherit) => None,
+            Some(OutlineColor::Color(_)) => Some(to_iced_color(o.color)),
+            None if mask.contains(PropId::OutlineColor) => Some(to_iced_color(o.color)),
+            None => None,
         };
         (o.width_px, o.style, opt_col, o.offset_px)
     });
-    let computed = std::sync::Arc::new(style.compute_default());
-    let computed_tokens = std::sync::Arc::clone(&computed.tokens);
-    let opacity = style.opacity().unwrap_or(1.0);
-    let raw_bg = style.bg().map(to_iced_color);
-    let bg_is_current = raw_bg.is_none() && style.bg_color_keyword().is_some();
-    let raw_text_color = style.text_color().map(to_iced_color);
-    let filter_chain =
-        crate::filters::resolve_filter_chain(style, false, raw_text_color.unwrap_or(Color::BLACK));
-    let backdrop_filter_chain =
-        crate::filters::resolve_filter_chain(style, true, raw_text_color.unwrap_or(Color::BLACK));
+    let opacity = rt.opacity;
+    let bg_is_current = mask.contains(PropId::BackgroundColor) && style.bg_color_keyword().is_some();
+    let raw_bg = if bg_is_current {
+        None
+    } else {
+        rt.background_color.map(to_iced_color)
+    };
+    let raw_text_color = mask.contains(PropId::Color).then(|| to_iced_color(rt.color));
+    let (filter_chain, backdrop_filter_chain) = match computed.effects.as_deref() {
+        Some(eff) => (eff.filters.clone(), eff.backdrop_filters.clone()),
+        None => (
+            iss_core::values::FilterChain::EMPTY,
+            iss_core::values::FilterChain::EMPTY,
+        ),
+    };
     let raw_shadow = style
         .shadow()
         .map(|sh| to_iced_shadow(sh, None))
         .unwrap_or_default();
-    let has_mix_blend = computed
-        .effects
-        .as_deref()
-        .is_some_and(|e| e.mix_blend_mode != MixBlendMode::Normal);
-    let has_backdrop_filter = !backdrop_filter_chain.is_empty();
+    let has_mix_blend = rt.mix_blend_mode != MixBlendMode::Normal;
+    let has_backdrop_filter = rt.has_backdrop_filter;
     let opaque_surface = crate::iss_box::is_opaque_box_surface(
         raw_bg,
         &computed.surface.background_layers,
@@ -1449,17 +1614,68 @@ pub(crate) fn build_iss_box_config_and_inner(
     let is_abs_cb = matches!(
         pos,
         Some(Position::Relative | Position::Absolute | Position::Fixed | Position::Sticky)
-    ) || computed.effects.as_deref().is_some_and(|e| {
-        !e.transforms.is_empty()
-            || e.perspective_px.is_some()
-            || !e.filters.is_empty()
-            || !e.backdrop_filters.is_empty()
+    ) || rt.has_transforms
+        || rt.has_perspective
+        || rt.has_filters
+        || rt.has_backdrop_filter;
+    let has_transform = rt.has_transforms;
+    let margin = rt.margin_px;
+    let isolated = computed.creates_stacking_context();
+    let inherited_typo =
+        crate::frame_context::InheritedTypoFrame::from_computed(style, &computed).map(Box::new);
+    let line_height = mask.contains(PropId::LineHeight).then(|| match rt.line_height {
+        iss_core::values::ResolvedLineHeight::Relative(r) => LineHeight::Relative(r),
+        iss_core::values::ResolvedLineHeight::AbsolutePx(px) => LineHeight::Absolute(px),
     });
-    let has_transform = computed
+    let cursor = mask.contains(PropId::Cursor).then_some(rt.cursor_kind);
+    let cursor_custom = style.cursor_custom().map(str::to_owned);
+    let pointer_events = mask.contains(PropId::PointerEvents).then_some(rt.pointer_events);
+    let resize = mask.contains(PropId::Resize).then_some(rt.resize);
+    let user_select = mask.contains(PropId::UserSelect).then_some(rt.user_select);
+    let forced_color_adjust = mask
+        .contains(PropId::ForcedColorAdjust)
+        .then_some(rt.forced_color_adjust);
+    let overscroll_x = mask.contains(PropId::OverscrollX).then_some(rt.overscroll_x);
+    let overscroll_y = mask.contains(PropId::OverscrollY).then_some(rt.overscroll_y);
+    let display_opt = mask.contains(PropId::Display).then_some(rt.display);
+    let flex_dir_opt = mask.contains(PropId::FlexDirection).then_some(rt.flex_direction);
+    let is_explicit_row_flex = matches!(
+        flex_dir_opt,
+        Some(FlexDirection::Row | FlexDirection::RowReverse)
+    ) || (matches!(display_opt, Some(Display::Flex | Display::InlineFlex))
+        && !matches!(
+            flex_dir_opt,
+            Some(FlexDirection::Col | FlexDirection::ColReverse)
+        ));
+    let is_block_container = matches!(
+        display_opt,
+        Some(Display::Block | Display::InlineBlock | Display::Inline)
+    );
+    let allow_overflow_x = !is_scrollable
+        && !clip_x
+        && mask.contains(PropId::OverflowX)
+        && rt.overflow_x == Overflow::Visible;
+    let allow_overflow_y = !is_scrollable
+        && !clip_y
+        && mask.contains(PropId::OverflowY)
+        && rt.overflow_y == Overflow::Visible;
+    let will_change = computed
         .effects
         .as_deref()
-        .is_some_and(|e| !e.transforms.is_empty());
-    let margin = style.resolved_margin();
+        .and_then(|e| {
+            let h = e.compositor_hint;
+            if h.0 & iss_core::values::CompositorHint::WILL_CHANGE_TRANSFORM.0 != 0 {
+                Some(WillChange::Transform)
+            } else if h.0 & iss_core::values::CompositorHint::WILL_CHANGE_SCROLL.0 != 0 {
+                Some(WillChange::Scroll)
+            } else if h.0 & iss_core::values::CompositorHint::WILL_CHANGE_CONTENTS.0 != 0 {
+                Some(WillChange::Contents)
+            } else {
+                None
+            }
+        })
+        .or_else(|| crate::interactivity::resolve_effective_will_change(style));
+
     IssBoxConfig {
         source_spec: style.clone().into_owned(),
         computed,
@@ -1469,21 +1685,12 @@ pub(crate) fn build_iss_box_config_and_inner(
         max_height,
         border_pad: b_pad,
         user_pad: u_pad,
+        has_percent_padding: !skip_user_padding && rt.has_percent_padding,
         align_x: align_x_override,
         align_y: align_y_override,
         content_is_layout_delegate,
-        is_explicit_row_flex: matches!(
-            style.flex_direction(),
-            Some(FlexDirection::Row | FlexDirection::RowReverse)
-        ) || (matches!(style.display(), Some(Display::Flex | Display::InlineFlex))
-            && !matches!(
-                style.flex_direction(),
-                Some(FlexDirection::Col | FlexDirection::ColReverse)
-            )),
-        is_block_container: matches!(
-            style.display(),
-            Some(Display::Block | Display::InlineBlock | Display::Inline)
-        ),
+        is_explicit_row_flex,
+        is_block_container,
         background: raw_bg,
         bg_is_current,
         bg_current_color_source: style
@@ -1499,7 +1706,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         border_radius,
         shadow: raw_shadow,
         text_color: raw_text_color,
-        line_height: style.resolved_line_height(),
+        line_height,
         outline,
         is_scrollable,
         is_clipped,
@@ -1507,15 +1714,11 @@ pub(crate) fn build_iss_box_config_and_inner(
         clip_y,
         clip_rounded,
         clip_margin,
-        allow_overflow_x: !is_scrollable
-            && !clip_x
-            && matches!(style.overflow_x(), Some(Overflow::Visible)),
-        allow_overflow_y: !is_scrollable
-            && !clip_y
-            && matches!(style.overflow_y(), Some(Overflow::Visible)),
-        overscroll_x: style.overscroll_x(),
-        overscroll_y: style.overscroll_y(),
-        aspect_ratio: style.aspect_ratio().and_then(AspectRatio::ratio),
+        allow_overflow_x,
+        allow_overflow_y,
+        overscroll_x,
+        overscroll_y,
+        aspect_ratio: rt.aspect_ratio.ratio(),
         needs_sized,
         style_width: style.effective_width(),
         style_height: style.effective_height(),
@@ -1524,8 +1727,8 @@ pub(crate) fn build_iss_box_config_and_inner(
         min_height: style.effective_min_height(),
         max_height_len: style.effective_max_height(),
         content_extra: extra,
-        flex_grow: style.is_flex_grow(),
-        is_flex_1: style.is_flex_grow() && style.flex_basis() == Some(IssLength::Percent(0.0)),
+        flex_grow: is_flex_grow,
+        is_flex_1,
         abs_stretch_x,
         abs_stretch_y,
         ring_width,
@@ -1533,27 +1736,28 @@ pub(crate) fn build_iss_box_config_and_inner(
         ring_inset,
         inset_ring_width,
         inset_ring_color,
-        visibility: style.visibility().unwrap_or(Visibility::Visible),
-        sr_only: style.is_sr_only(),
-        is_contents: style.display() == Some(Display::Contents),
+        visibility: rt.visibility,
+        sr_only: rt.sr_only,
+        is_contents: display_opt == Some(Display::Contents),
         margin,
-        has_margin: style.has_margin(),
-        margin_auto_mask: style.margin_auto_mask(),
+        has_margin: rt.has_margin,
+        has_percent_margin: rt.has_percent_margin,
+        margin_auto_mask: rt.margin_auto_mask,
         pos_mode,
         pos_top: style.pos_top(),
         pos_right: style.pos_right(),
         pos_bottom: style.pos_bottom(),
         pos_left: style.pos_left(),
-        cursor: style.cursor(),
-        pointer_events: style.pointer_events(),
-        resize: style.resize(),
-        touch_action: style.touch_action(),
-        user_select: style.user_select(),
-        will_change: crate::interactivity::resolve_effective_will_change(style),
-        forced_color_adjust: style.forced_color_adjust(),
-        inherited_typo: crate::frame_context::InheritedTypoFrame::from_style(style).map(Box::new),
+        cursor,
+        pointer_events,
+        resize,
+        touch_action: rt.touch_action,
+        user_select,
+        will_change,
+        forced_color_adjust,
+        inherited_typo,
         extras: IssBoxExtras::pack(
-            style.cursor_custom().map(str::to_owned),
+            cursor_custom,
             style
                 .has_scoped_tokens()
                 .then(|| std::sync::Arc::clone(&computed_tokens)),
@@ -1566,32 +1770,25 @@ pub(crate) fn build_iss_box_config_and_inner(
             has_transform,
             z_index,
             z_explicit,
-            isolated: style.creates_stacking_context(),
+            isolated,
             has_mix_blend,
             has_backdrop_filter,
             opaque_surface,
             is_clipped: clip_x && clip_y,
-            has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
-            float: style.float(),
-            clear: style.clear(),
-            break_before: style.break_before(),
-            break_after: style.break_after(),
-            break_inside: style.break_inside(),
+            has_pointer_events_auto: pointer_events == Some(PointerEvents::Auto),
+            float: mask.contains(PropId::Float).then_some(rt.float),
+            clear: mask.contains(PropId::Clear).then_some(rt.clear),
+            break_before: mask.contains(PropId::BreakBefore).then_some(rt.break_before),
+            break_after: mask.contains(PropId::BreakAfter).then_some(rt.break_after),
+            break_inside: mask.contains(PropId::BreakInside).then_some(rt.break_inside),
             margin_bottom: margin[2],
             has_flex_grid,
             flex_grid,
-            scroll_snap_align: style.scroll_snap_align(),
-            scroll_snap_stop: style.scroll_snap_stop(),
-            scroll_margin: {
-                let sm = style.scroll_margin();
-                let sm_px = |l: Option<IssLength>| match l {
-                    Some(IssLength::Px(px)) => px,
-                    _ => 0.0,
-                };
-                [sm_px(sm.top), sm_px(sm.right), sm_px(sm.bottom), sm_px(sm.left)]
-            },
+            scroll_snap_align: mask.contains(PropId::ScrollSnapAlign).then_some(rt.scroll_snap_align),
+            scroll_snap_stop: mask.contains(PropId::ScrollSnapStop).then_some(rt.scroll_snap_stop),
+            scroll_margin: rt.scroll_margin_px,
             block_auto_width: false,
-            is_sr_only: style.is_sr_only(),
+            is_sr_only: rt.sr_only,
         },
     }
 }

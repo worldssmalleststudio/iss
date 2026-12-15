@@ -655,7 +655,7 @@ pub(crate) fn resolve_filter_chain(
     is_backdrop: bool,
     current_color: Color,
 ) -> iss_core::values::FilterChain {
-    let mut parent = iss_core::InheritedEnv::root(crate::theme_scope::current_active_token_table());
+    let (mut parent, eval_env) = crate::frame_context::current_live_compute_env(None);
     let cur = iss_core::IssColor::rgba(
         (current_color.r * 255.0).round().clamp(0.0, 255.0) as u8,
         (current_color.g * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -665,7 +665,7 @@ pub(crate) fn resolve_filter_chain(
     let mut text = (*parent.text).clone();
     text.color = cur;
     parent.text = std::sync::Arc::new(text);
-    let computed = style.as_spec().compute(&parent, &iss_core::EvalEnv::default());
+    let computed = style.as_spec().compute(&parent, &eval_env);
     let Some(eff) = computed.effects.as_deref() else {
         return iss_core::values::FilterChain::EMPTY;
     };

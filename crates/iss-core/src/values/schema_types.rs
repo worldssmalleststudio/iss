@@ -214,6 +214,48 @@ pub enum ResolvedSize {
     Ch(f32),
 }
 
+impl ResolvedSize {
+    /// Returns `true` when this sizing value is a definite length or `ch` count (not `auto`/`none`/intrinsic).
+    #[inline]
+    pub fn is_definite(&self) -> bool {
+        matches!(self, Self::Length(_) | Self::Ch(_))
+    }
+
+    /// Returns `true` when this sizing value requires parent-bounds resolution in `layout()`
+    /// (percentage, linear `calc(a% + bpx)`, or RPN `calc()`/`min()`/`max()`/`clamp()`).
+    #[inline]
+    pub fn needs_layout_resolution(&self) -> bool {
+        matches!(
+            self,
+            Self::Length(
+                ResolvedLength::Percent(_)
+                    | ResolvedLength::Linear { .. }
+                    | ResolvedLength::Calc(_)
+            )
+        )
+    }
+
+    /// Returns `true` when this sizing value is an intrinsic keyword (`min-content`/`max-content`/`fit-content`).
+    #[inline]
+    pub fn is_intrinsic_keyword(&self) -> bool {
+        matches!(self, Self::MinContent | Self::MaxContent | Self::FitContent)
+    }
+
+    /// Evaluates this resolved size against `parent_max` (adding `extra` for `box-sizing: content-box`).
+    #[inline]
+    pub fn resolve_px(&self, parent_max: f32, extra: f32) -> Option<f32> {
+        match self {
+            Self::Auto
+            | Self::None
+            | Self::MinContent
+            | Self::MaxContent
+            | Self::FitContent => None,
+            Self::Ch(c) => Some(*c * 8.0 + extra),
+            Self::Length(rl) => rl.resolve_px_checked(parent_max).map(|v| v + extra),
+        }
+    }
+}
+
 /// Authored CSS offset / margin value (`auto` or [`LengthExpr`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum OffsetExpr<S: Storage> {
@@ -238,6 +280,28 @@ pub enum ResolvedOffset {
     #[default]
     Auto,
     Length(ResolvedLength),
+}
+
+impl ResolvedOffset {
+    #[inline]
+    pub const fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
+
+    #[inline]
+    pub const fn is_definite(&self) -> bool {
+        matches!(self, Self::Length(_))
+    }
+
+    /// Evaluates this offset against `basis_px` (returning `None` for `auto` or percentage against
+    /// an indefinite basis).
+    #[inline]
+    pub fn resolve_px(&self, basis_px: f32) -> Option<f32> {
+        match self {
+            Self::Auto => None,
+            Self::Length(rl) => rl.resolve_px_checked(basis_px),
+        }
+    }
 }
 
 // ============================================================================

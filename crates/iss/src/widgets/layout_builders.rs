@@ -682,7 +682,7 @@ where
         Length::Shrink
     };
 
-    let computed = style.compute_default();
+    let computed = crate::frame_context::compute_style_live(&style, None);
     let grid = IssGrid::new(
         children_vec,
         match computed.layout.grid_template_columns {
@@ -867,11 +867,24 @@ where
     let has_flex_grid = style.has_flex_grid_item_meta();
     let margin = style.resolved_margin();
     let hint = elem.as_widget().size();
-    let computed = std::sync::Arc::new(style.compute_default());
+    let computed = std::sync::Arc::new(crate::frame_context::compute_style_live(&style, None));
     let computed_tokens = std::sync::Arc::clone(&computed.tokens);
-    let filter_chain = crate::filters::resolve_filter_chain(&style, false, Color::BLACK);
-    let backdrop_filter_chain = crate::filters::resolve_filter_chain(&style, true, Color::BLACK);
+    let scroll_margin = [
+        computed.interaction.scroll_margin.top.resolve_px(0.0),
+        computed.interaction.scroll_margin.right.resolve_px(0.0),
+        computed.interaction.scroll_margin.bottom.resolve_px(0.0),
+        computed.interaction.scroll_margin.left.resolve_px(0.0),
+    ];
+    let (filter_chain, backdrop_filter_chain) = match computed.effects.as_deref() {
+        Some(eff) => (eff.filters.clone(), eff.backdrop_filters.clone()),
+        None => (
+            iss_core::values::FilterChain::EMPTY,
+            iss_core::values::FilterChain::EMPTY,
+        ),
+    };
     let has_backdrop_filter = !backdrop_filter_chain.is_empty();
+    let inherited_typo =
+        crate::frame_context::InheritedTypoFrame::from_computed(&style, &computed).map(Box::new);
     let cfg = IssBoxConfig {
         source_spec: style.clone().into_owned(),
         computed,
@@ -881,6 +894,7 @@ where
         max_height: f32::INFINITY,
         border_pad: Padding::ZERO,
         user_pad: Padding::ZERO,
+        has_percent_padding: false,
         align_x: None,
         align_y: None,
         content_is_layout_delegate: true,
@@ -934,6 +948,7 @@ where
         is_contents: style.display() == Some(Display::Contents),
         margin,
         has_margin: style.has_margin(),
+        has_percent_margin: false,
         margin_auto_mask: style.margin_auto_mask(),
         pos_mode,
         pos_top: style.pos_top(),
@@ -947,7 +962,7 @@ where
         user_select: style.user_select(),
         will_change: crate::interactivity::resolve_effective_will_change(&style),
         forced_color_adjust: style.forced_color_adjust(),
-        inherited_typo: crate::frame_context::InheritedTypoFrame::from_style(&style).map(Box::new),
+        inherited_typo,
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
             style
@@ -982,14 +997,7 @@ where
             },
             scroll_snap_align: style.scroll_snap_align(),
             scroll_snap_stop: style.scroll_snap_stop(),
-            scroll_margin: {
-                let sm = style.scroll_margin();
-                let sm_px = |l: Option<IssLength>| match l {
-                    Some(IssLength::Px(px)) => px,
-                    _ => 0.0,
-                };
-                [sm_px(sm.top), sm_px(sm.right), sm_px(sm.bottom), sm_px(sm.left)]
-            },
+            scroll_margin,
             block_auto_width: false,
             is_sr_only: style.is_sr_only(),
         },
