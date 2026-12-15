@@ -871,6 +871,224 @@ where
     );
 }
 
+fn check_arch_pass_a_tiling_and_rounded_url_bg<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    // 32x16 opaque calibration PNG data URI (same tile used by MDN scene 035).
+    // Render inside a 64x48 rounded-2xl box centered with p-4 inside a 96x80 white frame.
+    let el: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!("w-[64px] h-[48px] rounded-2xl bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAYAAAB3AH1ZAAAAYElEQVR42mPkF9f6zzCAgIlhgAELjPGs/SFJGpljPqLwubpOY1X3afd0rOLSN84MjhAYdQALuRrFZfVQBXLnjrAQIBbwuWZiFee9kTzEQ+Dl40tElQOj2XDQO4BxxNeGAJwdEzKIL2f5AAAAAElFTkSuQmCC')] bg-cover bg-center bg-no-repeat"),
+        ),
+        tw!("w-[96px] h-[80px] bg-white p-4"),
+    );
+    let rgba = render_rgba_headless(renderer, el, 96, 80, iced::Color::WHITE);
+    let px = |x: usize, y: usize| -> [u8; 3] {
+        let i = (y * 96 + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    // Outside box bounds (2, 40) MUST stay pure white (prevents tiny-skia unclipped tile blast).
+    let out = px(2, 40);
+    assert!(
+        out[0] >= 250 && out[1] >= 250 && out[2] >= 250,
+        "{label}: bg-cover URL leaked outside box at (2,40): rgb={out:?}"
+    );
+    // Outer rounded-2xl corner of the inner box (16+1, 16+1) = (17, 17) MUST stay white!
+    let corner = px(17, 17);
+    assert!(
+        corner[0] >= 250 && corner[1] >= 250 && corner[2] >= 250,
+        "{label}: bg-cover URL leaked square corner past rounded-2xl at (17,17): rgb={corner:?}"
+    );
+    // Center of inner box (48, 40) MUST have non-white tile pixels.
+    let mid = px(48, 40);
+    assert!(
+        mid[0] < 245 || mid[1] < 245 || mid[2] < 245,
+        "{label}: bg-cover URL did not paint inside box at (48,40): rgb={mid:?}"
+    );
+}
+
+fn check_arch_pass_a_isolation_flex_host_and_wgpu_border<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    // Styled flex row (bg-amber-400) containing an isolation-auto box + sibling [isolation:isolate]
+    // box, each with a mix-blend-multiply bg-sky-500 child and a dark outer border.
+    // Verifies:
+    // 1. row_tw bg-amber-400 does NOT downgrade to Container and accidentally isolate auto children.
+    // 2. [isolation:isolate] isolates mix-blend-multiply so it stays raw sky-500.
+    // 3. wgpu BlendState::REPLACE does NOT erase the enclosing dark border.
+    let el: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            box_tw(
+                box_tw(Space::new(), tw!("w-[36px] h-[36px] bg-sky-500 mix-blend-multiply")),
+                tw!("isolation-auto w-[64px] h-[64px] border-2 border-slate-900 flex items-center justify-center"),
+            ),
+            box_tw(
+                box_tw(Space::new(), tw!("w-[36px] h-[36px] bg-sky-500 mix-blend-multiply")),
+                tw!("[isolation:isolate] w-[64px] h-[64px] border-2 border-slate-900 flex items-center justify-center"),
+            ),
+        ],
+        tw!("w-[160px] h-[80px] bg-amber-400 p-2 gap-4 items-center"),
+    );
+    let rgba = render_rgba_headless(renderer, el, 160, 80, iced::Color::BLACK);
+    let px = |x: usize, y: usize| -> [u8; 3] {
+        let i = (y * 160 + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    // Left box center (8 + 32 = 40, 40): sky-500 (0,166,244) multiplied over amber-400 (255,185,0)
+    // -> green ~ (0, 120, 0): blue MUST be low!
+    let auto_c = px(40, 40);
+    assert!(
+        auto_c[1] > 80 && auto_c[2] < 40,
+        "{label}: isolation-auto inside bg-amber-400 row_tw must multiply to green, got rgb={auto_c:?}"
+    );
+    // Right box center (8 + 64 + 16 + 32 = 120, 40): isolated sky-500 -> high blue!
+    let iso_c = px(120, 40);
+    assert!(
+        iso_c[2] > 200,
+        "{label}: [isolation:isolate] must block blending and keep sky-500 blue, got rgb={iso_c:?}"
+    );
+    // Enclosing dark border of left box at top edge (40, 9): MUST be dark slate-900 (NOT erased!).
+    let border_c = px(40, 9);
+    assert!(
+        border_c[0] < 60 && border_c[1] < 60 && border_c[2] < 80,
+        "{label}: enclosing dark border at (40,9) was erased by mix-blend REPLACE: rgb={border_c:?}"
+    );
+}
+
+fn check_arch_pass_a_3d_and_4side_borders<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    // Top box: 3D groove 6px amber-500 (top outer half darker than top inner half).
+    // Bottom box: 4-side mixed [border-style:dashed_solid_dotted_double] border-4.
+    let el: Element<'_, (), Theme, R> = col_tw(
+        vec![
+            box_tw(
+                Space::new(),
+                tw!("w-[120px] h-[36px] rounded-lg border-[6px] border-amber-500 [border-style:groove] bg-white"),
+            ),
+            box_tw(
+                Space::new(),
+                tw!("w-[120px] h-[36px] border-4 border-slate-900 [border-style:dashed_solid_dotted_double] bg-white"),
+            ),
+        ],
+        tw!("w-[140px] h-[96px] bg-white p-2 gap-2"),
+    );
+    let rgba = render_rgba_headless(renderer, el, 140, 96, iced::Color::WHITE);
+    let px = |x: usize, y: usize| -> [u8; 3] {
+        let i = (y * 140 + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    // Groove top border sits at y = 8..14: outer pixel (70, 9) must be darker than inner pixel (70, 12).
+    let g_outer = px(70, 9);
+    let g_inner = px(70, 12);
+    assert!(
+        g_inner[0] > g_outer[0] + 40,
+        "{label}: groove top edge must be two-tone (dark outer {g_outer:?}, light inner {g_inner:?})"
+    );
+    // 4-side mixed box sits at y = 8 + 36 + 8 = 52..88, x = 8..128:
+    // Top dashed (y=53) must contain BOTH dark ink and white gaps along x=16..120.
+    let mut top_dark = 0usize;
+    let mut top_white = 0usize;
+    for x in 16..120 {
+        let c = px(x, 53);
+        if c[0] < 60 {
+            top_dark += 1;
+        } else if c[0] > 235 {
+            top_white += 1;
+        }
+    }
+    assert!(
+        top_dark >= 20 && top_white >= 15,
+        "{label}: 4-side top dashed edge must alternate ink/gap (dark={top_dark}, white={top_white})"
+    );
+    // Left double (x = 8..12, y = 70): outer x=8 dark, middle x=9..10 white gap, inner x=11 dark.
+    assert!(
+        px(8, 70)[0] < 80 && px(10, 70)[0] > 220 && px(11, 70)[0] < 80,
+        "{label}: 4-side left double edge must have 2 stripes with gap: {:?}",
+        [px(8, 70), px(9, 70), px(10, 70), px(11, 70)]
+    );
+}
+
+fn check_arch_pass_a_per_layer_mask_stops_and_space_tiling<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    // 1. Explicit multi-layer [mask-image:g1,g2] + [mask-composite:exclude] XOR checkerboard.
+    let xor_el: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!("w-[80px] h-[60px] bg-sky-400 [mask-image:linear-gradient(90deg,black_55%,transparent_55%),linear-gradient(180deg,black_55%,transparent_55%)] [mask-composite:exclude]"),
+    );
+    let xor_rgba = render_rgba_headless(renderer, xor_el, 80, 60, iced::Color::BLACK);
+    let xpx = |x: usize, y: usize| -> [u8; 3] {
+        let i = (y * 80 + x) * 4;
+        [xor_rgba[i], xor_rgba[i + 1], xor_rgba[i + 2]]
+    };
+    // Top-left (10, 10): both 1 -> XOR = 0 (black). Bottom-left (10, 50): 1 ^ 0 = 1 (sky blue).
+    // Top-right (70, 10): 0 ^ 1 = 1 (sky blue). Bottom-right (70, 50): 0 ^ 0 = 0 (black).
+    assert!(xpx(10, 10)[2] < 20, "{label}: [mask-composite:exclude] TL must be masked out: {:?}", xpx(10, 10));
+    assert!(xpx(10, 50)[2] > 200, "{label}: [mask-composite:exclude] BL must be visible: {:?}", xpx(10, 50));
+    assert!(xpx(70, 10)[2] > 200, "{label}: [mask-composite:exclude] TR must be visible: {:?}", xpx(70, 10));
+    assert!(xpx(70, 50)[2] < 20, "{label}: [mask-composite:exclude] BR must be masked out: {:?}", xpx(70, 50));
+
+    // 2. Per-layer stop independence: linear-from-black + radial-from-red-500/40 + [mask-composite:subtract].
+    let sub_el: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!("w-[120px] h-[50px] bg-white mask-linear-45 mask-linear-from-black mask-linear-from-45% mask-linear-to-transparent mask-linear-to-75% mask-radial-from-red-500/40 mask-radial-from-30% mask-radial-to-transparent mask-radial-to-80% [mask-composite:subtract]"),
+    );
+    let sub_rgba = render_rgba_headless(renderer, sub_el, 120, 50, iced::Color::BLACK);
+    let spx = |x: usize, y: usize| -> u8 { sub_rgba[(y * 120 + x) * 4] };
+    // Bottom-left (8, 42) is in linear=1.0, outside radial -> MUST remain bright white (~255, NOT dimmed to 40%!).
+    let bl_lum = spx(8, 42);
+    // Center (60, 25) sits at t=50% along mask-linear-45 (45%..75% -> linear=5/6) and inside
+    // radial=0.40 -> exact active-layer subtract mask = (5/6) * (1 - 0.40) = 0.50
+    // (~128 in sRGB tiny-skia, ~188 in linear-light wgpu; well below bl_lum and well above 0.16 clobber!).
+    let mid_lum = spx(60, 25);
+    assert!(
+        bl_lum >= 240,
+        "{label}: linear mask stop must NOT be clobbered by radial red-500/40 (BL lum={bl_lum})"
+    );
+    assert!(
+        (120..=196).contains(&mid_lum) && mid_lum + 45 < bl_lum,
+        "{label}: radial 40% subtract at center must yield ~0.50 mask (128 skia / 188 wgpu), got {mid_lum} (bl={bl_lum})"
+    );
+
+    // 3. Exact-multiple mask-repeat-space (132px / 22px = 6 dots) with mask-center.
+    let space_el: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!("w-[132px] h-[22px] bg-amber-400 mask-radial-from-45% mask-radial-to-55% mask-circle mask-size-[22px_22px] mask-repeat-space mask-center"),
+    );
+    let sp_rgba = render_rgba_headless(renderer, space_el, 132, 22, iced::Color::BLACK);
+    for i in 0..6usize {
+        let cx = i * 22 + 11;
+        let idx = (11 * 132 + cx) * 4;
+        assert!(
+            sp_rgba[idx] > 200,
+            "{label}: exact-multiple mask-repeat-space dot #{i} at x={cx} missing (r={})",
+            sp_rgba[idx]
+        );
+    }
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_pass3 {
     use super::*;
@@ -940,6 +1158,15 @@ mod skia_pass3 {
         let mut r = make_renderer();
         check_wave9_033_object_fit(&mut r, "tiny-skia");
     }
+
+    #[test]
+    fn arch_pass_a_all_four_consolidations_tiny_skia() {
+        let mut r = make_renderer();
+        check_arch_pass_a_tiling_and_rounded_url_bg(&mut r, "tiny-skia");
+        check_arch_pass_a_isolation_flex_host_and_wgpu_border(&mut r, "tiny-skia");
+        check_arch_pass_a_3d_and_4side_borders(&mut r, "tiny-skia");
+        check_arch_pass_a_per_layer_mask_stops_and_space_tiling(&mut r, "tiny-skia");
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -980,5 +1207,9 @@ mod wgpu_pass3 {
         check_wave9_031_content_pseudos(&mut renderer, "wgpu");
         check_wave9_032_box_sizing(&renderer);
         check_wave9_033_object_fit(&mut renderer, "wgpu");
+        check_arch_pass_a_tiling_and_rounded_url_bg(&mut renderer, "wgpu");
+        check_arch_pass_a_isolation_flex_host_and_wgpu_border(&mut renderer, "wgpu");
+        check_arch_pass_a_3d_and_4side_borders(&mut renderer, "wgpu");
+        check_arch_pass_a_per_layer_mask_stops_and_space_tiling(&mut renderer, "wgpu");
     }
 }

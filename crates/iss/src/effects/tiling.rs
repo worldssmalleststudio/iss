@@ -196,3 +196,64 @@ pub(crate) fn sample_tile_axis(
 pub(crate) fn encode_gpu_repeat_bits(repeat_x: bool, repeat_y: bool) -> u32 {
     u32::from(repeat_x) | (u32::from(repeat_y) << 1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_exact_multiple_repeats_all_tiles_and_ignores_position() {
+        // 132px origin / 22px tile = exact 6 tiles (gap = 0). Must branch on n >= 2 (NOT gap > 0!)
+        // and ignore 50% (center) position per CSS Backgrounds 3 3.4 / CSS Masking 1 7.6.
+        let ax = compute_tile_axis(
+            132.0,
+            22.0,
+            AxisRepeat::Space,
+            &ResolvedLength::Percent(50.0),
+        );
+        assert!(ax.repeats, "exact multiple n=6 must still repeat");
+        assert!((ax.tile_size - 22.0).abs() < 1e-4);
+        assert!((ax.stride - 22.0).abs() < 1e-4);
+        assert!(ax.pos_offset.abs() < 1e-4, "position must be ignored when n >= 2");
+        for i in 0..6 {
+            let x = i as f32 * 22.0 + 11.0;
+            let s = sample_tile_axis(x - ax.pos_offset, ax.tile_size, ax.stride, ax.repeats);
+            assert!(
+                s.is_some_and(|v| (v - 11.0).abs() < 1e-3),
+                "tile {i} center must sample inside tile"
+            );
+        }
+    }
+
+    #[test]
+    fn space_single_tile_honors_position_and_does_not_repeat() {
+        // 30px origin / 22px tile -> n = 1 -> honors center position (offset = (30 - 22) * 0.5 = 4px).
+        let ax = compute_tile_axis(
+            30.0,
+            22.0,
+            AxisRepeat::Space,
+            &ResolvedLength::Percent(50.0),
+        );
+        assert!(!ax.repeats);
+        assert!((ax.pos_offset - 4.0).abs() < 1e-4);
+        assert!(sample_tile_axis(1.0 - ax.pos_offset, ax.tile_size, ax.stride, ax.repeats).is_none());
+        assert!(sample_tile_axis(15.0 - ax.pos_offset, ax.tile_size, ax.stride, ax.repeats).is_some());
+    }
+
+    #[test]
+    fn space_with_gap_anchors_flush_at_edges() {
+        // 120px origin / 34px tile -> n = 3, gap = (120 - 102) / 2 = 9px, stride = 43px, offset = 0.
+        let ax = compute_tile_axis(
+            120.0,
+            34.0,
+            AxisRepeat::Space,
+            &ResolvedLength::Percent(50.0),
+        );
+        assert!(ax.repeats);
+        assert!((ax.pos_offset).abs() < 1e-4);
+        assert!((ax.stride - 43.0).abs() < 1e-4);
+        assert!(sample_tile_axis(10.0, ax.tile_size, ax.stride, ax.repeats).is_some());
+        assert!(sample_tile_axis(38.0, ax.tile_size, ax.stride, ax.repeats).is_none());
+        assert!(sample_tile_axis(44.0, ax.tile_size, ax.stride, ax.repeats).is_some());
+    }
+}

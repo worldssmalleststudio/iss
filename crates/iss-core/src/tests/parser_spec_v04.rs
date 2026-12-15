@@ -529,3 +529,146 @@ fn wave9_content_box_sizing_and_object_fit_parsing_and_compute() {
     assert!(parse_classes_spec("[object-fit:bogus]").is_err());
     assert!(parse_classes_spec("object-[not_a_pos]").is_err());
 }
+
+#[test]
+fn arch_pass_a_arbitrary_bg_isolation_borders_and_masks() {
+    use crate::{
+        parse_classes, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderStyle, BorderStyles, Isolation,
+        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat,
+    };
+
+    // 1. Arbitrary background-size / repeat / position / origin
+    let bg = parse_classes_spec(
+        "[background-size:36px_18px] [background-repeat:space] [background-position:right_bottom] [background-origin:content-box] bg-linear-to-r from-amber-400 to-rose-500",
+    )
+    .unwrap();
+    let bg_c = compute_data(&bg, &InheritedEnv::default(), &EvalEnv::default());
+    let layer = bg_c.surface.background_layers.get(0).expect("bg layer");
+    assert_eq!(
+        layer.size,
+        BgSize::Custom(BgSizeDim::Px(36.0), BgSizeDim::Px(18.0))
+    );
+    assert_eq!(layer.repeat, BgRepeat::Space);
+    assert_eq!(layer.origin, BgOrigin::Content);
+    assert!(parse_classes_spec("[background-repeat:bogus]").is_err());
+    assert!(parse_classes_spec("[background-origin:bogus]").is_err());
+
+    // 2. Arbitrary isolation + canonical stacking-context vs backdrop-root predicates
+    let iso = parse_classes("[isolation:isolate]").unwrap();
+    let iso_c = iso.as_style_ref().compute_default();
+    assert_eq!(
+        iso_c.effects.as_ref().expect("effects").isolation,
+        Isolation::Isolate
+    );
+    assert!(iso_c.creates_stacking_context());
+    assert!(iso_c.creates_backdrop_root());
+    assert!(iso.as_style_ref().creates_backdrop_root());
+
+    let auto_iso = parse_classes("[isolation:auto] bg-amber-400").unwrap();
+    let auto_c = auto_iso.as_style_ref().compute_default();
+    assert_eq!(
+        auto_c.effects.as_ref().map_or(Isolation::Auto, |e| e.isolation),
+        Isolation::Auto
+    );
+    assert!(!auto_c.creates_stacking_context());
+    assert!(!auto_c.creates_backdrop_root());
+    assert!(!auto_iso.as_style_ref().creates_backdrop_root());
+
+    // Positioned z-index creates a stacking context, NOT a Filter Effects L2 backdrop root.
+    let zctx = parse_classes("relative z-10").unwrap();
+    let zctx_c = zctx.as_style_ref().compute_default();
+    assert!(zctx_c.creates_stacking_context());
+    assert!(!zctx_c.creates_backdrop_root());
+    assert!(!zctx.as_style_ref().creates_backdrop_root());
+
+    // Opacity < 1, backdrop-filter, and mix-blend-mode != normal create backdrop roots.
+    for cls in ["opacity-95", "backdrop-blur-md", "mix-blend-multiply"] {
+        let sp = parse_classes(cls).unwrap();
+        let cp = sp.as_style_ref().compute_default();
+        assert!(cp.creates_backdrop_root(), "{cls} must create backdrop root");
+        assert!(
+            sp.as_style_ref().creates_backdrop_root(),
+            "{cls} StyleRef must create backdrop root"
+        );
+    }
+    assert!(parse_classes_spec("[isolation:bogus]").is_err());
+
+    // 3. Compact 16-bit 4-side 10-style BorderStyles + arbitrary border-style / border-*-style
+    assert_eq!(core::mem::size_of::<BorderStyles>(), 2);
+    let bs_3d = parse_classes_spec("[border-style:groove]").unwrap();
+    let bs_3d_c = compute_data(&bs_3d, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(bs_3d_c.surface.border_style, BorderStyle::Groove);
+    assert_eq!(
+        bs_3d_c.surface.border_styles,
+        BorderStyles::uniform(BorderStyle::Groove)
+    );
+
+    let bs_mix = parse_classes(
+        "border-4 [border-style:dashed_solid_dotted_double] [border-bottom-style:none]",
+    )
+    .unwrap();
+    let bs_mix_c = bs_mix.as_style_ref().compute_default();
+    assert_eq!(
+        bs_mix_c.surface.border_styles.sides(),
+        [
+            BorderStyle::Dashed,
+            BorderStyle::Solid,
+            BorderStyle::None,
+            BorderStyle::Double,
+        ]
+    );
+    // Per-side border-bottom-style:none collapses ONLY bottom effective width to 0.
+    assert_eq!(bs_mix.as_style_ref().effective_border_widths(), [4.0, 4.0, 0.0, 4.0]);
+    assert!(parse_classes_spec("[border-style:wavy]").is_err());
+    assert!(parse_classes_spec("[border-top-style:bogus]").is_err());
+
+    // 4. Per-layer mask stop color independence + multi-layer arbitrary mask-* properties
+    let mask_multi = parse_classes_spec(
+        "mask-linear-45 mask-linear-from-black mask-linear-from-45% mask-linear-to-transparent mask-linear-to-75% mask-radial-from-red-500/40 mask-radial-from-30% mask-radial-to-transparent mask-radial-to-80% [mask-composite:subtract]",
+    )
+    .unwrap();
+    let mask_multi_c = compute_data(&mask_multi, &InheritedEnv::default(), &EvalEnv::default());
+    let mask_stack = &mask_multi_c.effects.as_ref().expect("effects").mask;
+    assert_eq!(mask_stack.len(), 2, "linear + radial must emit 2 active mask layers");
+    let lin = mask_stack.get(0).unwrap();
+    let rad = mask_stack.get(1).unwrap();
+    assert_eq!(lin.composite, MaskComposite::Subtract);
+    assert_eq!(rad.composite, MaskComposite::Subtract);
+    match &lin.source {
+        crate::values::PaintImage::Gradient(g) => {
+            assert_eq!(g.stops.as_slice()[0].color.a, 255, "linear stop must remain opaque black");
+        }
+        _ => panic!("expected linear gradient"),
+    }
+    match &rad.source {
+        crate::values::PaintImage::Gradient(g) => {
+            assert!(
+                (100..=104).contains(&g.stops.as_slice()[0].color.a),
+                "radial stop must preserve red-500/40 alpha (~102), got {}",
+                g.stops.as_slice()[0].color.a
+            );
+        }
+        _ => panic!("expected radial gradient"),
+    }
+
+    // Multi-layer explicit [mask-image:g1,g2] + per-layer [mask-composite:add,exclude]
+    let mask_arb = parse_classes_spec(
+        "[mask-image:linear-gradient(90deg,black_55%,transparent_55%),linear-gradient(180deg,black_55%,transparent_55%)] [mask-composite:add,exclude] [mask-mode:luminance] [mask-clip:content-box] [mask-origin:padding-box] [mask-repeat:space] [mask-size:22px_22px] [mask-position:center]",
+    )
+    .unwrap();
+    let mask_arb_c = compute_data(&mask_arb, &InheritedEnv::default(), &EvalEnv::default());
+    let arb_stack = &mask_arb_c.effects.as_ref().expect("effects").mask;
+    assert_eq!(arb_stack.len(), 2);
+    assert_eq!(arb_stack.get(0).unwrap().composite, MaskComposite::Add);
+    assert_eq!(arb_stack.get(1).unwrap().composite, MaskComposite::Exclude);
+    assert_eq!(arb_stack.get(0).unwrap().mode, MaskMode::Luminance);
+    assert_eq!(arb_stack.get(0).unwrap().clip, MaskClip::Content);
+    assert_eq!(arb_stack.get(0).unwrap().origin, MaskOrigin::Padding);
+    assert_eq!(arb_stack.get(0).unwrap().repeat, MaskRepeat::Space);
+    assert_eq!(
+        arb_stack.get(0).unwrap().size,
+        BgSize::Custom(BgSizeDim::Px(22.0), BgSizeDim::Px(22.0))
+    );
+    assert!(parse_classes_spec("[mask-composite:bogus]").is_err());
+    assert!(parse_classes_spec("[mask-mode:bogus]").is_err());
+}
