@@ -18,6 +18,18 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
         return Ok(true);
     }
 
+    // Arbitrary object-position: object-[15%_85%], object-[50%_20px], object-[position:left_bottom]
+    if let Some(inner) = token
+        .strip_prefix("object-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        let pos_inner = inner.strip_prefix("position:").unwrap_or(inner);
+        let (x, y) = super::visual::parse_bg_position_arbitrary(pos_inner)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_object_position(Position2D::from_bg_coords(x, y));
+        return Ok(true);
+    }
+
     // Multi-column layout: columns-<N>, columns-3xs..7xl, columns-auto, columns-[<value>]
     if let Some(rest) = token.strip_prefix("columns-") {
         let cols = parse_columns(rest).ok_or_else(|| ParseError::unknown(raw_token))?;

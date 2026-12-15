@@ -86,6 +86,8 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "max-width",
     "min-height",
     "min-width",
+    "object-fit",
+    "object-position",
     "opacity",
     "order",
     "outline",
@@ -2105,6 +2107,32 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     "'normal' or a length such as '0.18em' or '2px'",
                 ));
             }
+        }
+        "object-fit" => match val {
+            "contain" => sink.push_base(PropValue::ObjectFit(ObjectFit::Contain)),
+            "cover" => sink.push_base(PropValue::ObjectFit(ObjectFit::Cover)),
+            "fill" => sink.push_base(PropValue::ObjectFit(ObjectFit::Fill)),
+            "none" => sink.push_base(PropValue::ObjectFit(ObjectFit::None)),
+            "scale-down" => sink.push_base(PropValue::ObjectFit(ObjectFit::ScaleDown)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'contain', 'cover', 'fill', 'none', or 'scale-down'",
+                ));
+            }
+        },
+        "object-position" => {
+            let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "CSS <position> such as 'center', '15% 85%', or '100% 100%'",
+                )
+            })?;
+            sink.push_base(PropValue::ObjectPosition(Position2D::from_bg_coords(x, y)));
         }
         "box-sizing" => match val {
             "border-box" => sink.push_base(PropValue::BoxSizing(BoxSizing::Border)),

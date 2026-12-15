@@ -2127,7 +2127,7 @@ define_css_properties! {
             affects_hit_test: false,
             phase: Standard,
             css: "object-position",
-            initial: ObjectPosition::Center,
+            initial: ObjectPosition::CENTER,
         },
         columns => Columns {
             authored: Columns,

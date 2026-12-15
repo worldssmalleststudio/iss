@@ -40,7 +40,7 @@ pub use crate::{
     ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
     MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags,
     ObjectFit, ObjectPosition, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, ParseError, PointerEvents, Position, PseudoElement, Px, RadialExtent,
+    OverscrollBehavior, ParseError, PointerEvents, PosAxis, Position, Position2D, PseudoElement, Px, RadialExtent,
     RadialShape, Resize, ResolvedCorners, ResolvedStyle, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter,
     ScrollbarStyleSnapshot, ScrollbarWidth, SelectorEvalContext, ShadowColor, ShadowPreset, Sides,

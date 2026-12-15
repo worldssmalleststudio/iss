@@ -49,7 +49,7 @@ pub use style::{
     ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat,
     MaskStops, MaskType, MediaFlags, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit,
     ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
-    OwnedStyleSpec, PointerEvents, Position, Predicate, PredicateFlags, PropertyOrder,
+    OwnedStyleSpec, PointerEvents, PosAxis, Position, Position2D, Predicate, PredicateFlags, PropertyOrder,
     PseudoElement, RadialExtent, RadialShape, Resize, ResolvedCorners, ResolvedEllipticalCorners,
     ResolvedLineHeight,
     ResolvedStyle, Rule, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,

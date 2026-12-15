@@ -850,6 +850,7 @@ pub struct IssImage {
     width: Length,
     height: Length,
     border_radius: iss_core::AuthoredCorners,
+    box_insets: [f32; 4],
 }
 
 impl IssImage {
@@ -869,23 +870,37 @@ impl IssImage {
             width,
             height,
             border_radius: iss_core::AuthoredCorners::ZERO,
+            box_insets: [0.0; 4],
         }
     }
 
-    /// Attaches authored per-corner radii forwarded to Iced's native hardware
-    /// `Image::border_radius` clipping (`wgpu` and `tiny-skia`).
+    /// Attaches authored per-corner radii clipped identically on both `wgpu` and `tiny-skia`.
     #[inline]
     pub fn with_border_radius(mut self, border_radius: iss_core::AuthoredCorners) -> Self {
         self.border_radius = border_radius;
         self
     }
 
-    /// Computes effective resolved per-corner radii for `bounds` by combining this image's own
-    /// `rounded-*` radii with any enclosing `RoundedClipGuard` ancestor and applying W3C §5.5
-    /// proportional overlap clamping.
+    /// Attaches `[top, right, bottom, left]` border + padding insets so `border_radius` curves
+    /// match the CSS padding/content box (`outer_radius.inset_edges(border + padding)`).
+    #[inline]
+    pub fn with_box_insets(mut self, box_insets: [f32; 4]) -> Self {
+        self.box_insets = box_insets;
+        self
+    }
+
+    /// Computes effective resolved per-corner radii for `bounds` by resolving authored radii
+    /// against the outer box size, insetting by `border + padding`, combining with any enclosing
+    /// `RoundedClipGuard` ancestor, and applying W3C 5.5 proportional overlap clamping.
     #[inline]
     pub fn effective_border_radius(&self, bounds: Rectangle) -> iss_core::ResolvedCorners {
-        let own = self.border_radius.resolve(bounds.width, bounds.height);
+        let [it, ir, ib, il] = self.box_insets;
+        let outer_w = bounds.width + il + ir;
+        let outer_h = bounds.height + it + ib;
+        let own = self
+            .border_radius
+            .resolve(outer_w, outer_h)
+            .inset_edges(it, ir, ib, il);
         let combined = crate::decorators::clamp_radii_to_clip_stack(bounds, own);
         combined.clamp_for_size(bounds.width, bounds.height)
     }
@@ -919,9 +934,9 @@ impl IssImage {
                 (img_w * scale, img_h * scale)
             }
         };
-        let (ax, ay) = pos.alignment();
-        let draw_x = bounds.x + (bw - draw_w) * ax;
-        let draw_y = bounds.y + (bh - draw_h) * ay;
+        let (ox, oy) = pos.resolve(bw, bh, draw_w, draw_h);
+        let draw_x = bounds.x + ox;
+        let draw_y = bounds.y + oy;
         Rectangle {
             x: draw_x,
             y: draw_y,
@@ -961,8 +976,12 @@ where
             let max = limits.max();
             let tight_w = max.width.is_finite() && (max.width - min.width).abs() < 1e-3 && max.width > 0.0;
             let tight_h = max.height.is_finite() && (max.height - min.height).abs() < 1e-3 && max.height > 0.0;
-            let def_w = (!matches!(self.width, Length::Shrink) && max.width.is_finite()) || tight_w;
-            let def_h = (!matches!(self.height, Length::Shrink) && max.height.is_finite()) || tight_h;
+            let def_w = matches!(self.width, Length::Fixed(_))
+                || (!matches!(self.width, Length::Shrink) && max.width.is_finite())
+                || tight_w;
+            let def_h = matches!(self.height, Length::Fixed(_))
+                || (!matches!(self.height, Length::Shrink) && max.height.is_finite())
+                || tight_h;
             if def_w && !def_h {
                 let rw = limits.resolve(self.width, Length::Shrink, intrinsic).width;
                 let rh = (rw / nat_ratio).clamp(min.height, max.height);
@@ -1029,7 +1048,7 @@ where
         img.border_radius = crate::decorators::corners_to_radius(eff_r);
 
         if let Some(clip) = bounds.intersection(viewport) {
-            crate::backend::draw_object_fit_image(renderer, img, draw_rect, clip);
+            crate::backend::draw_object_fit_image(renderer, img, draw_rect, clip, bounds, eff_r);
         }
     }
 }

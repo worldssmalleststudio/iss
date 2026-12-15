@@ -39,7 +39,7 @@ use crate::{
     FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
     Hyphens, Isolation, IssDirection, IssThemeMode, JustifyContent, JustifyItems, JustifySelf,
     LineClamp, ListStylePosition, MediaPref, MixBlendMode, NodeStateFlags, ObjectFit,
-    ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents,
+    ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, PosAxis,
     Position, PseudoElement, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
     SimpleState, StepPosition, TableLayout, TextAlign, TextDecorationLine, TextDecorationSkipInk,
@@ -1029,20 +1029,34 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 ObjectFit::ScaleDown => "scale-down",
             }
         )),
-        PropValue::ObjectPosition(v) => out.push(format!(
-            "object-position: {}{imp}",
-            match v {
-                ObjectPosition::TopLeft => "top left",
-                ObjectPosition::Top => "top",
-                ObjectPosition::TopRight => "top right",
-                ObjectPosition::Left => "left",
-                ObjectPosition::Center => "center",
-                ObjectPosition::Right => "right",
-                ObjectPosition::BottomLeft => "bottom left",
-                ObjectPosition::Bottom => "bottom",
-                ObjectPosition::BottomRight => "bottom right",
-            }
-        )),
+        PropValue::ObjectPosition(v) => {
+            let pos_css = if *v == ObjectPosition::TOP_LEFT {
+                String::from("top left")
+            } else if *v == ObjectPosition::TOP {
+                String::from("top")
+            } else if *v == ObjectPosition::TOP_RIGHT {
+                String::from("top right")
+            } else if *v == ObjectPosition::LEFT {
+                String::from("left")
+            } else if *v == ObjectPosition::CENTER {
+                String::from("center")
+            } else if *v == ObjectPosition::RIGHT {
+                String::from("right")
+            } else if *v == ObjectPosition::BOTTOM_LEFT {
+                String::from("bottom left")
+            } else if *v == ObjectPosition::BOTTOM {
+                String::from("bottom")
+            } else if *v == ObjectPosition::BOTTOM_RIGHT {
+                String::from("bottom right")
+            } else {
+                let fmt_axis = |a: PosAxis| match a {
+                    PosAxis::Percent(p) => format!("{}%", fmt_num(p)),
+                    PosAxis::Px(px) => fmt_px(px),
+                };
+                format!("{} {}", fmt_axis(v.x), fmt_axis(v.y))
+            };
+            out.push(format!("object-position: {pos_css}{imp}"));
+        }
         PropValue::Columns(v) => out.push(format!(
             "columns: {}{imp}",
             match v {

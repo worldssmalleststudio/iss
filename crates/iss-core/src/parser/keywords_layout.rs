@@ -297,39 +297,39 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             true
         }
         "object-center" => {
-            style.set_object_position(ObjectPosition::Center);
+            style.set_object_position(ObjectPosition::CENTER);
             true
         }
         "object-top" => {
-            style.set_object_position(ObjectPosition::Top);
+            style.set_object_position(ObjectPosition::TOP);
             true
         }
         "object-bottom" => {
-            style.set_object_position(ObjectPosition::Bottom);
+            style.set_object_position(ObjectPosition::BOTTOM);
             true
         }
         "object-left" => {
-            style.set_object_position(ObjectPosition::Left);
+            style.set_object_position(ObjectPosition::LEFT);
             true
         }
         "object-right" => {
-            style.set_object_position(ObjectPosition::Right);
+            style.set_object_position(ObjectPosition::RIGHT);
             true
         }
         "object-top-left" | "object-left-top" => {
-            style.set_object_position(ObjectPosition::TopLeft);
+            style.set_object_position(ObjectPosition::TOP_LEFT);
             true
         }
         "object-top-right" | "object-right-top" => {
-            style.set_object_position(ObjectPosition::TopRight);
+            style.set_object_position(ObjectPosition::TOP_RIGHT);
             true
         }
         "object-bottom-left" | "object-left-bottom" => {
-            style.set_object_position(ObjectPosition::BottomLeft);
+            style.set_object_position(ObjectPosition::BOTTOM_LEFT);
             true
         }
         "object-bottom-right" | "object-right-bottom" => {
-            style.set_object_position(ObjectPosition::BottomRight);
+            style.set_object_position(ObjectPosition::BOTTOM_RIGHT);
             true
         }
         "items-start" => {

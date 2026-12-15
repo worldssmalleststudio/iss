@@ -338,19 +338,19 @@ macro_rules! impl_layout_builders {
                 object_fill => PropValue::ObjectFit(ObjectFit::Fill);
                 object_none => PropValue::ObjectFit(ObjectFit::None);
                 object_scale_down => PropValue::ObjectFit(ObjectFit::ScaleDown);
-                object_center => PropValue::ObjectPosition(ObjectPosition::Center);
-                object_top => PropValue::ObjectPosition(ObjectPosition::Top);
-                object_bottom => PropValue::ObjectPosition(ObjectPosition::Bottom);
-                object_left => PropValue::ObjectPosition(ObjectPosition::Left);
-                object_right => PropValue::ObjectPosition(ObjectPosition::Right);
-                object_top_left => PropValue::ObjectPosition(ObjectPosition::TopLeft);
-                object_left_top => PropValue::ObjectPosition(ObjectPosition::TopLeft);
-                object_top_right => PropValue::ObjectPosition(ObjectPosition::TopRight);
-                object_right_top => PropValue::ObjectPosition(ObjectPosition::TopRight);
-                object_bottom_left => PropValue::ObjectPosition(ObjectPosition::BottomLeft);
-                object_left_bottom => PropValue::ObjectPosition(ObjectPosition::BottomLeft);
-                object_bottom_right => PropValue::ObjectPosition(ObjectPosition::BottomRight);
-                object_right_bottom => PropValue::ObjectPosition(ObjectPosition::BottomRight);
+                object_center => PropValue::ObjectPosition(ObjectPosition::CENTER);
+                object_top => PropValue::ObjectPosition(ObjectPosition::TOP);
+                object_bottom => PropValue::ObjectPosition(ObjectPosition::BOTTOM);
+                object_left => PropValue::ObjectPosition(ObjectPosition::LEFT);
+                object_right => PropValue::ObjectPosition(ObjectPosition::RIGHT);
+                object_top_left => PropValue::ObjectPosition(ObjectPosition::TOP_LEFT);
+                object_left_top => PropValue::ObjectPosition(ObjectPosition::TOP_LEFT);
+                object_top_right => PropValue::ObjectPosition(ObjectPosition::TOP_RIGHT);
+                object_right_top => PropValue::ObjectPosition(ObjectPosition::TOP_RIGHT);
+                object_bottom_left => PropValue::ObjectPosition(ObjectPosition::BOTTOM_LEFT);
+                object_left_bottom => PropValue::ObjectPosition(ObjectPosition::BOTTOM_LEFT);
+                object_bottom_right => PropValue::ObjectPosition(ObjectPosition::BOTTOM_RIGHT);
+                object_right_bottom => PropValue::ObjectPosition(ObjectPosition::BOTTOM_RIGHT);
 
                 // Flexbox
                 flex_row => PropValue::FlexDirection(FlexDirection::Row);

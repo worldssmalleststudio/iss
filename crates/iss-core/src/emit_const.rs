@@ -41,8 +41,8 @@ use crate::{
     Isolation, IssDirection, JustifyContent, JustifyItems, JustifySelf, LineClamp,
     ListStylePosition, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskType,
     MixBlendMode,
-    ObjectFit, ObjectPosition, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
-    PointerEvents, Position, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
+    ObjectFit, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
+    PointerEvents, PosAxis, Position, Position2D, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
     DropShadowPreset, ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine,
     TextDecorationSkipInk, TextDecorationStyle,
@@ -358,7 +358,6 @@ impl_emit_const_unit_enum!(
     Float => "Float",
     Clear => "Clear",
     ObjectFit => "ObjectFit",
-    ObjectPosition => "ObjectPosition",
     BreakEdge => "BreakEdge",
     BreakInside => "BreakInside",
     ColumnFill => "ColumnFill",
@@ -435,6 +434,33 @@ impl_emit_const_newtype_bits!(
     FontVariantNumeric => "FontVariantNumeric",
     TouchAction => "TouchAction",
 );
+
+impl EmitConst for PosAxis {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        match self {
+            Self::Percent(p) => {
+                let _ = write!(out, "{root}::PosAxis::Percent(");
+                emit_f32(*p, out);
+                out.push(')');
+            }
+            Self::Px(px) => {
+                let _ = write!(out, "{root}::PosAxis::Px(");
+                emit_f32(*px, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitConst for Position2D {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::Position2D {{ x: ");
+        self.x.emit_const(out, root);
+        out.push_str(", y: ");
+        self.y.emit_const(out, root);
+        out.push_str(" }");
+    }
+}
 
 impl EmitConst for ZIndex {
     fn emit_const(&self, out: &mut String, root: &str) {

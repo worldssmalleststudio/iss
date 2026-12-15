@@ -600,13 +600,16 @@ where
     };
 
     let fit = style.object_fit().unwrap_or(ObjectFit::Fill);
-    let pos = style.object_position().unwrap_or(ObjectPosition::Center);
+    let pos = style.object_position().unwrap_or(ObjectPosition::CENTER);
+    let [pt, pr, pb, pl] = style.resolved_padding();
+    let [bt, br, bb, bl] = style.effective_border_widths();
     // `wrap_in_styled_container_with_state` always routes `opacity < 1.0` through `IssBox`,
     // which composites the subtree at `style.opacity()` once on both `wgpu` and `tiny-skia`
     // (and propagates `FallbackOpacityGuard` on fallback renderers, which `IssImage::draw` reads).
     // Passing `1.0` here prevents squaring opacity (`0.5 * 0.5 = 0.25`) in pure-`wgpu` builds.
     let img = IssImage::new(handle.into(), fit, pos, 1.0, inner_w, inner_h)
-        .with_border_radius(style.authored_border_radius());
+        .with_border_radius(style.authored_border_radius())
+        .with_box_insets([bt + pt, br + pr, bb + pb, bl + pl]);
     wrap_in_styled_container_with_state(
         img.into(),
         &style,

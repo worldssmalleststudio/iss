@@ -795,17 +795,22 @@ pub(crate) fn draw_raster_image<R: 'static>(
     drew
 }
 
-/// Draws an `object-fit` raster image inside `clip`, preserving exact subpixel positioning on
-/// `tiny-skia` (working around `iced_tiny_skia`'s integer `(bounds.x / width_scale) as i32`
-/// truncation on scaled/cropped `object-cover` images).
+/// Draws an `object-fit` raster image inside `clip`, preserving exact subpixel positioning and
+/// analytical rounded-rect clipping against `(bounds, eff_r)` identically on both `wgpu` and
+/// `tiny-skia` (`iced_tiny_skia` silently ignores `Image::border_radius`, and `iced_wgpu` applies
+/// `Image::border_radius` to `draw_rect` rather than the element's content `bounds`).
 pub(crate) fn draw_object_fit_image<R>(
     renderer: &mut R,
     img: adv_image::Image,
     draw_rect: Rectangle,
     clip: Rectangle,
+    bounds: Rectangle,
+    eff_r: iss_core::ResolvedCorners,
 ) where
     R: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    let has_round_clip = !eff_r.is_zero();
+
     #[cfg(feature = "tiny-skia")]
     if downcast_skia_mut(renderer).is_some() {
         match &img.handle {
@@ -817,7 +822,8 @@ pub(crate) fn draw_object_fit_image<R>(
             } if *src_w > 0
                 && *src_h > 0
                 && pixels.len() >= (*src_w as usize) * (*src_h as usize) * 4
-                && ((draw_rect.width - *src_w as f32).abs() > 0.5
+                && (has_round_clip
+                    || (draw_rect.width - *src_w as f32).abs() > 0.5
                     || (draw_rect.height - *src_h as f32).abs() > 0.5) =>
             {
                 let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
@@ -845,6 +851,21 @@ pub(crate) fn draw_object_fit_image<R>(
                         if u < -0.5 || u >= sw - 0.5 {
                             continue;
                         }
+                        let cov = if has_round_clip {
+                            let d = crate::effects::rounded_rect_sdf(
+                                lx - bounds.x,
+                                ly - bounds.y,
+                                bounds.width,
+                                bounds.height,
+                                eff_r,
+                            );
+                            (0.5 - d).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        if cov <= 0.0 {
+                            continue;
+                        }
                         let x0 = (u.floor() as i32).clamp(0, *src_w as i32 - 1) as u32;
                         let x1 = (x0 + 1).min(*src_w - 1);
                         let fx = (u - u.floor()).clamp(0.0, 1.0);
@@ -857,24 +878,29 @@ pub(crate) fn draw_object_fit_image<R>(
                         let w01 = (1.0 - fx) * fy;
                         let w11 = fx * fy;
                         let dst = row + (px as usize) * 4;
-                        for ch in 0..4 {
+                        for ch in 0..3 {
                             let val = f32::from(pixels[i00 + ch]) * w00
                                 + f32::from(pixels[i10 + ch]) * w10
                                 + f32::from(pixels[i01 + ch]) * w01
                                 + f32::from(pixels[i11 + ch]) * w11;
                             out[dst + ch] = val.round().clamp(0.0, 255.0) as u8;
                         }
+                        let a_val = (f32::from(pixels[i00 + 3]) * w00
+                            + f32::from(pixels[i10 + 3]) * w10
+                            + f32::from(pixels[i01 + 3]) * w01
+                            + f32::from(pixels[i11 + 3]) * w11)
+                            * cov;
+                        out[dst + 3] = a_val.round().clamp(0.0, 255.0) as u8;
                     }
                 }
                 let resampled = widget_image::Handle::from_rgba(out_w, out_h, out);
-                let mut exact_img = adv_image::Image::new(resampled)
+                let exact_img = adv_image::Image::new(resampled)
                     .opacity(img.opacity)
                     .filter_method(if s > 1.05 {
                         adv_image::FilterMethod::Linear
                     } else {
                         adv_image::FilterMethod::Nearest
                     });
-                exact_img.border_radius = img.border_radius;
                 renderer.with_layer(clip, |r| {
                     r.draw_image(exact_img, clip, clip);
                 });
@@ -882,8 +908,44 @@ pub(crate) fn draw_object_fit_image<R>(
             }
             widget_image::Handle::Rgba { .. }
             | widget_image::Handle::Path(_, _)
-            | widget_image::Handle::Bytes(_, _) => {}
+            | widget_image::Handle::Bytes(_, _) => {
+                if has_round_clip
+                    && crate::effects::draw_subtree_rounded_clip(
+                        renderer,
+                        bounds,
+                        eff_r,
+                        clip,
+                        |r2, vp| {
+                            let mut unrounded = img.clone();
+                            unrounded.border_radius = iced::border::Radius::default();
+                            r2.with_layer(*vp, |r3| {
+                                r3.draw_image(unrounded, draw_rect, *vp);
+                            });
+                        },
+                    )
+                {
+                    return;
+                }
+            }
         }
+    }
+
+    #[cfg(feature = "wgpu")]
+    if has_round_clip
+        && is_wgpu_renderer(renderer)
+        && ((draw_rect.x - bounds.x).abs() > 0.5
+            || (draw_rect.y - bounds.y).abs() > 0.5
+            || (draw_rect.width - bounds.width).abs() > 0.5
+            || (draw_rect.height - bounds.height).abs() > 0.5)
+        && crate::effects::draw_subtree_rounded_clip(renderer, bounds, eff_r, clip, |r2, vp| {
+            let mut unrounded = img.clone();
+            unrounded.border_radius = iced::border::Radius::default();
+            r2.with_layer(*vp, |r3| {
+                r3.draw_image(unrounded, draw_rect, *vp);
+            });
+        })
+    {
+        return;
     }
 
     renderer.with_layer(clip, |r| {

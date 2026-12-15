@@ -772,7 +772,7 @@ impl LayoutStyleSink for IssRuntime {
         Handled::prove(runtime_witness())
     }
     fn object_position(&mut self, v: &ObjectPosition) -> Handled<prop_tags::ObjectPosition> {
-        self.note(*v != ObjectPosition::Center, 16);
+        self.note(*v != ObjectPosition::CENTER, 16);
         Handled::prove(runtime_witness())
     }
     fn columns(&mut self, v: &Columns) -> Handled<prop_tags::Columns> {

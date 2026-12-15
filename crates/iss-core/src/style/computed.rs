@@ -274,7 +274,7 @@ impl Default for ComputedLayout {
             float: Float::None,
             clear: Clear::None,
             object_fit: ObjectFit::Fill,
-            object_position: ObjectPosition::Center,
+            object_position: ObjectPosition::CENTER,
             columns: Columns::Auto,
             column_fill: ColumnFill::Balance,
             column_span: ColumnSpan::None,

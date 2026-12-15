@@ -198,7 +198,7 @@ pub use iss_core::{
     ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
     MediaPref, MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit, ObjectPosition, OptF32,
     OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError,
-    PointerEvents, Position, PseudoElement, Px, RadialExtent, RadialShape, Resize,
+    PointerEvents, PosAxis, Position, Position2D, PseudoElement, Px, RadialExtent, RadialShape, Resize,
     ResolvedCorners, ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
     ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
     SelectorAtom, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, Sides,

@@ -440,38 +440,108 @@ pub enum ObjectFit {
     ScaleDown = 5,
 }
 
-/// CSS replaced-element object-position alignment (`object-center`, `object-top-left`, etc.).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum ObjectPosition {
-    Center = 1,
-    Top = 2,
-    Bottom = 3,
-    Left = 4,
-    Right = 5,
-    TopLeft = 6,
-    TopRight = 7,
-    BottomLeft = 8,
-    BottomRight = 9,
+/// Single-axis CSS `<position>` coordinate (`Percent(f32)` or `Px(f32)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PosAxis {
+    /// Percentage along the axis (`0.0` = start, `50.0` = center, `100.0` = end).
+    Percent(f32),
+    /// Signed pixel offset along the axis.
+    Px(f32),
 }
 
-impl ObjectPosition {
-    /// Returns normalized `(align_x, align_y)` factors in `{0.0, 0.5, 1.0}`.
+impl PosAxis {
+    /// Converts a [`super::BgCoord`] into a [`PosAxis`].
     #[inline]
-    pub const fn alignment(self) -> (f32, f32) {
+    pub const fn from_bg_coord(coord: super::BgCoord) -> Self {
+        match coord {
+            super::BgCoord::Percent(p) => Self::Percent(p),
+            super::BgCoord::Px(px) => Self::Px(px),
+        }
+    }
+
+    /// Resolves CSS `<position>` offset along an axis of length `container_len` with item length `item_len`.
+    #[inline]
+    pub const fn resolve(self, container_len: f32, item_len: f32) -> f32 {
         match self {
-            Self::TopLeft => (0.0, 0.0),
-            Self::Top => (0.5, 0.0),
-            Self::TopRight => (1.0, 0.0),
-            Self::Left => (0.0, 0.5),
-            Self::Center => (0.5, 0.5),
-            Self::Right => (1.0, 0.5),
-            Self::BottomLeft => (0.0, 1.0),
-            Self::Bottom => (0.5, 1.0),
-            Self::BottomRight => (1.0, 1.0),
+            Self::Percent(p) => (container_len - item_len) * (p / 100.0),
+            Self::Px(px) => px,
         }
     }
 }
+
+/// Typed 2D CSS `<position>` value (`Percent(f32) | Px(f32)` per axis) used for
+/// `object-position` (`object-center`, `object-top-left`, `object-[15%_85%]`, `[object-position:100%_100%]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Position2D {
+    pub x: PosAxis,
+    pub y: PosAxis,
+}
+
+impl Position2D {
+    pub const CENTER: Self = Self::percent(50.0, 50.0);
+    pub const TOP: Self = Self::percent(50.0, 0.0);
+    pub const BOTTOM: Self = Self::percent(50.0, 100.0);
+    pub const LEFT: Self = Self::percent(0.0, 50.0);
+    pub const RIGHT: Self = Self::percent(100.0, 50.0);
+    pub const TOP_LEFT: Self = Self::percent(0.0, 0.0);
+    pub const TOP_RIGHT: Self = Self::percent(100.0, 0.0);
+    pub const BOTTOM_LEFT: Self = Self::percent(0.0, 100.0);
+    pub const BOTTOM_RIGHT: Self = Self::percent(100.0, 100.0);
+
+    #[inline]
+    pub const fn new(x: PosAxis, y: PosAxis) -> Self {
+        Self { x, y }
+    }
+
+    #[inline]
+    pub const fn percent(x: f32, y: f32) -> Self {
+        Self {
+            x: PosAxis::Percent(x),
+            y: PosAxis::Percent(y),
+        }
+    }
+
+    #[inline]
+    pub const fn from_bg_coords(x: super::BgCoord, y: super::BgCoord) -> Self {
+        Self {
+            x: PosAxis::from_bg_coord(x),
+            y: PosAxis::from_bg_coord(y),
+        }
+    }
+
+    /// Resolves `(offset_x, offset_y)` for placing an item of `(item_w, item_h)` inside
+    /// `(container_w, container_h)` per CSS Images L3 `object-position`.
+    #[inline]
+    pub const fn resolve(
+        self,
+        container_w: f32,
+        container_h: f32,
+        item_w: f32,
+        item_h: f32,
+    ) -> (f32, f32) {
+        (
+            self.x.resolve(container_w, item_w),
+            self.y.resolve(container_h, item_h),
+        )
+    }
+
+    /// Returns normalized `(align_x, align_y)` factors for percentage-based positions.
+    #[inline]
+    pub const fn alignment(self) -> (f32, f32) {
+        let ax = match self.x {
+            PosAxis::Percent(p) => p / 100.0,
+            PosAxis::Px(_) => 0.0,
+        };
+        let ay = match self.y {
+            PosAxis::Percent(p) => p / 100.0,
+            PosAxis::Px(_) => 0.0,
+        };
+        (ax, ay)
+    }
+}
+
+/// CSS replaced-element object-position alignment (`object-center`, `object-top-left`, `object-[15%_85%]`).
+pub type ObjectPosition = Position2D;
 
 /// CSS positioning mode (`static`, `relative`, `absolute`, `fixed`, `sticky`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
