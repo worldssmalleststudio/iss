@@ -463,3 +463,69 @@ fn wave10_box_decoration_columns_and_place_items_parsing_and_compute() {
     assert_eq!(two_val_c.layout.align_self, AlignSelf::Start);
     assert_eq!(two_val_c.layout.justify_self, JustifySelf::End);
 }
+
+#[test]
+fn wave9_content_box_sizing_and_object_fit_parsing_and_compute() {
+    use crate::{
+        parse_classes, BoxSizing, ContentValue, ObjectFit, PosAxis, Position2D, PseudoElement,
+        SelectorEvalContext,
+    };
+
+    // 031: CSS Syntax L3 hex Unicode escape decoding + arbitrary [content:...]
+    let esc = parse_classes("after:content-['_\\2192'] before:[content:'SPEC']").unwrap();
+    let ctx = SelectorEvalContext::default();
+    let after_s = esc
+        .as_style_ref()
+        .resolve_pseudo_style(PseudoElement::After, &ctx)
+        .expect("after pseudo style must resolve");
+    assert_eq!(after_s.as_style_ref().content_str(), Some(" \u{2192}"));
+
+    let before_s = esc
+        .as_style_ref()
+        .resolve_pseudo_style(PseudoElement::Before, &ctx)
+        .expect("before pseudo style must resolve");
+    assert_eq!(before_s.as_style_ref().content_str(), Some("SPEC"));
+
+    let suppressed = parse_classes("before:content-['HIDE'] before:[content:none]").unwrap();
+    let sup_s = suppressed
+        .as_style_ref()
+        .resolve_pseudo_style(PseudoElement::Before, &ctx)
+        .expect("before pseudo style must resolve");
+    assert_eq!(sup_s.as_style_ref().content_value(), Some(ContentValue::None));
+    assert!(parse_classes("[content:invalid_unquoted]").is_err());
+
+    // 032: [box-sizing:content-box] and [box-sizing:border-box]
+    let bs_c = parse_classes_spec("[box-sizing:content-box]").unwrap();
+    let bs_c_comp = compute_data(&bs_c, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(bs_c_comp.layout.box_sizing, BoxSizing::Content);
+
+    let bs_b = parse_classes_spec("[box-sizing:border-box]").unwrap();
+    let bs_b_comp = compute_data(&bs_b, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(bs_b_comp.layout.box_sizing, BoxSizing::Border);
+    assert!(parse_classes_spec("[box-sizing:padding-box]").is_err());
+
+    // 033: typed Position2D object-[x_y], [object-fit:...], [object-position:...]
+    let obj_pct = parse_classes_spec("object-[15%_85%]").unwrap();
+    let obj_pct_c = compute_data(&obj_pct, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        obj_pct_c.layout.object_position,
+        Position2D::new(PosAxis::Percent(15.0), PosAxis::Percent(85.0))
+    );
+
+    let obj_px = parse_classes_spec("object-[12px_bottom]").unwrap();
+    let obj_px_c = compute_data(&obj_px, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(
+        obj_px_c.layout.object_position,
+        Position2D::new(PosAxis::Px(12.0), PosAxis::Percent(100.0))
+    );
+
+    let obj_arb = parse_classes_spec("[object-fit:cover] [object-position:100%_100%]").unwrap();
+    let obj_arb_c = compute_data(&obj_arb, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(obj_arb_c.layout.object_fit, ObjectFit::Cover);
+    assert_eq!(
+        obj_arb_c.layout.object_position,
+        Position2D::new(PosAxis::Percent(100.0), PosAxis::Percent(100.0))
+    );
+    assert!(parse_classes_spec("[object-fit:bogus]").is_err());
+    assert!(parse_classes_spec("object-[not_a_pos]").is_err());
+}

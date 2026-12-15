@@ -557,6 +557,320 @@ where
     );
 }
 
+fn render_rgba_headless<R>(
+    renderer: &mut R,
+    mut elem: Element<'_, (), Theme, R>,
+    w: u32,
+    h: u32,
+    bg: iced::Color,
+) -> Vec<u8>
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let mut tree = Tree::new(elem.as_widget());
+    let limits = Limits::new(Size::ZERO, Size::new(w as f32, h as f32));
+    let node = elem.as_widget_mut().layout(&mut tree, renderer, &limits);
+    let layout = iced::advanced::Layout::new(&node);
+    let viewport = iced::Rectangle::new(iced::Point::ORIGIN, Size::new(w as f32, h as f32));
+    renderer.reset(viewport);
+    elem.as_widget().draw(
+        &tree,
+        renderer,
+        &Theme::Light,
+        &iced::advanced::renderer::Style {
+            text_color: iced::Color::BLACK,
+        },
+        layout,
+        iced::mouse::Cursor::Unavailable,
+        &viewport,
+    );
+    renderer.screenshot(iced::Size::new(w, h), 1.0, bg)
+}
+
+fn check_wave9_031_content_pseudos<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // 1. Single-owner positioning: before:-inset-1.5 on a 112x64 border-1 box (padding box 110x62)
+    //    must measure 122x74 (NOT 2x stretched 134x89).
+    let mut halo: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            text_tw("READY", tw!("text-[12px] leading-4 font-bold")),
+            tw!("relative isolate w-[112px] h-[64px] rounded-xl bg-white border border-stone-300 p-2 flex items-center justify-center before:content-[''] before:absolute before:-inset-1.5 before:-z-10 before:rounded-2xl before:bg-amber-400 after:content-['v4.3'] after:absolute after:-top-2.5 after:right-2 after:rounded-full after:bg-zinc-900 after:px-1.5 after:py-0.5 after:text-[9px] after:leading-3 after:text-amber-300"),
+        ),
+        tw!("w-[200px] h-[140px] flex items-center justify-center"),
+    );
+    let nh = layout_root(&mut halo, renderer, 200.0, 140.0);
+    let halo_rect = find_abs_rect_matching(&nh, 0.0, 0.0, &|r| {
+        (r.width - 122.0).abs() <= 1.0 && (r.height - 74.0).abs() <= 1.0
+    })
+    .expect("before:-inset-1.5 must resolve to 122x74 without 2x stretch");
+    // Centered 112x64 inside 200x140 starts at (44, 38); padding box starts at (45, 39);
+    // -inset-1.5 (-6px) puts halo at (39, 33).
+    assert!(
+        (halo_rect.x - 39.0).abs() <= 1.0 && (halo_rect.y - 33.0).abs() <= 1.0,
+        "{label}: before:-inset-1.5 must sit at (39, 33), got ({}, {})",
+        halo_rect.x,
+        halo_rect.y
+    );
+
+    // 2. after:ml-auto inside in-flow flex pseudo container must dock inside right inner edge.
+    let mut sync_pill: Element<'_, (), Theme, R> = box_tw(
+        text_tw("Sync", tw!("text-[11px] leading-4 font-semibold")),
+        tw!("w-[134px] rounded-lg border px-2 py-1.5 flex items-center gap-1.5 before:content-[''] before:w-2.5 before:h-2.5 before:rounded-full before:bg-rose-500 after:content-['OK'] after:ml-auto after:text-[9px] after:font-bold"),
+    );
+    let ns = layout_root(&mut sync_pill, renderer, 200.0, 80.0);
+    // Right inner edge = 134 - 1 (border) - 8 (px-2) = 125. No descendant may extend past 126.
+    let mut max_right = 0.0_f32;
+    fn collect_max_right(n: &iced::advanced::layout::Node, ox: f32, out: &mut f32) {
+        let b = n.bounds();
+        let rx = ox + b.x + b.width;
+        if n.children().is_empty() {
+            *out = (*out).max(rx);
+        }
+        for ch in n.children() {
+            collect_max_right(ch, ox + b.x, out);
+        }
+    }
+    collect_max_right(&ns, 0.0, &mut max_right);
+    assert!(
+        (120.0..=126.0).contains(&max_right),
+        "{label}: after:ml-auto must dock flush at right padding edge (~125px), got max_right={max_right}"
+    );
+
+    // 3. InlinePseudoRun empty w-2.5 h-2.5 dot must add 10px + 6px mr-1.5 = 16px to text width.
+    let mut plain_txt: Element<'_, (), Theme, R> =
+        text_tw("Live Feed", tw!("text-[11px] leading-4 font-semibold")).into();
+    let mut dot_txt: Element<'_, (), Theme, R> = text_tw(
+        "Live Feed",
+        tw!("text-[11px] leading-4 font-semibold before:content-[''] before:inline-block before:w-2.5 before:h-2.5 before:rounded-full before:bg-sky-500 before:mr-1.5"),
+    )
+    .into();
+    let np = layout_root(&mut plain_txt, renderer, 200.0, 40.0);
+    let nd = layout_root(&mut dot_txt, renderer, 200.0, 40.0);
+    let delta_w = nd.size().width - np.size().width;
+    assert!(
+        (delta_w - 16.0).abs() <= 1.0,
+        "{label}: before:w-2.5 before:mr-1.5 dot must add ~16px advance, got delta={delta_w}"
+    );
+
+    // 4. CSS 2.2 Appendix E paint order: before:absolute before:inset-0 before:bg-sky-500/80 MUST
+    //    paint BEHIND relative z-10 dark child on both wgpu and tiny-skia.
+    let underlay_scene: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!("relative z-10 w-[40px] h-[24px] bg-zinc-950"),
+        ),
+        tw!("relative w-[100px] h-[60px] bg-white overflow-hidden flex items-center justify-center before:content-[''] before:absolute before:inset-0 before:bg-sky-500/80"),
+    );
+    let rgba = render_rgba_headless(renderer, underlay_scene, 100, 60, iced::Color::WHITE);
+    // Center pixel (50, 30) is inside the relative z-10 bg-zinc-950 box -> must be very dark (< 30),
+    // NOT washed out in sky-500/80 blue (b > 180).
+    let c_idx = (30 * 100 + 50) * 4;
+    let [cr, cg, cb, _] = [rgba[c_idx], rgba[c_idx + 1], rgba[c_idx + 2], rgba[c_idx + 3]];
+    assert!(
+        cr < 30 && cg < 30 && cb < 35,
+        "{label}: relative z-10 child must paint ABOVE before:absolute underlay at center (50,30), got rgb=({cr},{cg},{cb})"
+    );
+    // Corner pixel (8, 8) outside child must show the sky-500/80 tint (high blue channel).
+    let o_idx = (8 * 100 + 8) * 4;
+    let [or, _, ob, _] = [rgba[o_idx], rgba[o_idx + 1], rgba[o_idx + 2], rgba[o_idx + 3]];
+    assert!(
+        ob > 180 && ob > or + 80,
+        "{label}: before:bg-sky-500/80 must paint outside z-10 child at (8,8), got rgb=({or},_,{ob})"
+    );
+}
+
+fn check_wave9_032_box_sizing<R>(renderer: &R)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // 1. box-content w-full p-2 border-4 inside 104px border-1 p-1 (inner 94px) must overflow to 118px.
+    let mut overflow_box: Element<'_, (), Theme, R> = col_tw(
+        vec![box_tw(
+            text_tw("100%+24", tw!("text-[10px] leading-4 whitespace-nowrap")),
+            tw!("box-content w-full p-2 border-4 border-rose-400"),
+        )],
+        tw!("w-[104px] h-[80px] border p-1"),
+    );
+    let no = layout_root(&mut overflow_box, renderer, 200.0, 120.0);
+    let child_o = find_abs_rect_matching(&no, 0.0, 0.0, &|r| (r.width - 118.0).abs() <= 1.0);
+    assert!(
+        child_o.is_some(),
+        "box-content w-full p-2 border-4 inside 94px inner gauge must overflow to 118px"
+    );
+
+    // 2. Flex basis under box-content: basis-[58px] shrink-0 p-2 border-4 -> 82px outer.
+    let mut flex_basis_row: Element<'_, (), Theme, R> = row_tw(
+        vec![
+            box_tw(
+                text_tw("82", tw!("text-[10px] leading-4")),
+                tw!("box-content basis-[58px] shrink-0 p-2 border-4"),
+            ),
+            box_tw(Space::new(), tw!("flex-1 h-[36px]")),
+        ],
+        tw!("w-[134px] gap-1.5 p-1.5 border"),
+    );
+    let nfb = layout_root(&mut flex_basis_row, renderer, 200.0, 80.0);
+    let basis_rect = find_abs_rect_matching(&nfb, 0.0, 0.0, &|r| (r.width - 82.0).abs() <= 1.0);
+    assert!(
+        basis_rect.is_some(),
+        "box-content basis-[58px] shrink-0 p-2 border-4 must measure 82px outer in IssFlex"
+    );
+
+    // 3. Wrapped text shrink-to-fit under box-content max-w-[76px] p-2 border-4 -> 100px outer.
+    let mut wrap_box: Element<'_, (), Theme, R> = col_tw(
+        vec![box_tw(
+            text_tw("MAX 76 PLUS 24 WRAP", tw!("text-[10px] leading-3.5 font-bold")),
+            tw!("box-content max-w-[76px] p-2 border-4"),
+        )],
+        tw!("w-[156px] items-start"),
+    );
+    let nw = layout_root(&mut wrap_box, renderer, 200.0, 120.0);
+    let wrap_rect = find_abs_rect_matching(&nw, 0.0, 0.0, &|r| (r.width - 100.0).abs() <= 1.0);
+    assert!(
+        wrap_rect.is_some(),
+        "box-content max-w-[76px] p-2 border-4 with wrapped text must preserve 100px shrink-to-fit width"
+    );
+
+    // 4. text_tw directly styled with box-border vs box-content + [box-sizing:content-box].
+    let mut tb: Element<'_, (), Theme, R> = text_tw(
+        "B-BOX 88",
+        tw!("box-border w-[88px] p-2 border-4 border-sky-400 bg-zinc-950 rounded-md text-[10px] leading-4 whitespace-nowrap"),
+    )
+    .into();
+    let mut tc: Element<'_, (), Theme, R> = text_tw(
+        "C-BOX 112",
+        tw!("box-content w-[88px] p-2 border-4 border-rose-400 bg-zinc-950 rounded-md text-[10px] leading-4 whitespace-nowrap"),
+    )
+    .into();
+    let mut arb_c: Element<'_, (), Theme, R> = box_tw(
+        text_tw("[CONTENT] 106", tw!("text-[10px] leading-4 whitespace-nowrap")),
+        tw!("[box-sizing:content-box] w-[86px] h-[22px] p-1.5 border-4"),
+    );
+    let ntb = layout_root(&mut tb, renderer, 200.0, 100.0);
+    let ntc = layout_root(&mut tc, renderer, 200.0, 100.0);
+    let narb = layout_root(&mut arb_c, renderer, 200.0, 100.0);
+    assert!((ntb.size().width - 88.0).abs() <= 0.5, "text_tw box-border w-[88px] got {}", ntb.size().width);
+    assert!((ntc.size().width - 112.0).abs() <= 0.5, "text_tw box-content w-[88px] p-2 border-4 got {}", ntc.size().width);
+    assert!(
+        (narb.size().width - 106.0).abs() <= 0.5 && (narb.size().height - 42.0).abs() <= 0.5,
+        "[box-sizing:content-box] w-[86px] h-[22px] p-1.5 border-4 must be 106x42, got {:?}",
+        narb.size()
+    );
+}
+
+fn check_wave9_033_object_fit<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // Solid bright-red 144x96 (3:2) image handle for geometry & rounded-clip pixel checks.
+    let mut red_rgba = vec![0u8; 144 * 96 * 4];
+    for px in red_rgba.chunks_exact_mut(4) {
+        px[0] = 240;
+        px[1] = 32;
+        px[2] = 32;
+        px[3] = 255;
+    }
+    let handle = iced::widget::image::Handle::from_rgba(144, 96, red_rgba);
+
+    // 1. Intrinsic 3:2 aspect-ratio transfer on width-only IssImage even under unbounded limits.
+    let mut ratio_img: Element<'_, (), Theme, R> =
+        IssImage::new(handle.clone(), ObjectFit::Fill, ObjectPosition::CENTER, 1.0, iced::Length::Fixed(66.0), iced::Length::Shrink).into();
+    let mut tree = Tree::new(ratio_img.as_widget());
+    let unbounded = Limits::NONE;
+    let rn = ratio_img.as_widget_mut().layout(&mut tree, renderer, &unbounded);
+    assert!(
+        (rn.size().width - 66.0).abs() <= 0.5 && (rn.size().height - 44.0).abs() <= 0.5,
+        "{label}: width-only 3:2 IssImage must resolve to 66x44, got {:?}",
+        rn.size()
+    );
+
+    // 2. Position2D compute_draw_rect for percentage and pixel offsets.
+    let bounds = iced::Rectangle::new(iced::Point::ORIGIN, Size::new(60.0, 88.0));
+    let rect_pct = IssImage::compute_draw_rect(
+        bounds,
+        144.0,
+        96.0,
+        ObjectFit::Cover,
+        Position2D::percent(15.0, 85.0),
+    );
+    // Cover scales 144x96 to 132x88 -> offset_x = (60 - 132) * 0.15 = -10.8, offset_y = 0.0.
+    assert!(
+        (rect_pct.x - (-10.8)).abs() <= 0.1 && rect_pct.y.abs() <= 0.1,
+        "{label}: object-[15%_85%] cover offset expected (-10.8, 0.0), got ({}, {})",
+        rect_pct.x,
+        rect_pct.y
+    );
+
+    // 3. Padding + border corner-radius inset: rounded-xl (12px) inset by p-2 (8px) + border-2 (2px) = 2px.
+    let padded_img = IssImage::new(
+        handle.clone(),
+        ObjectFit::Contain,
+        ObjectPosition::LEFT,
+        1.0,
+        iced::Length::Fill,
+        iced::Length::Fill,
+    )
+    .with_border_radius(iss_core::AuthoredCorners::from_px([12.0; 4]))
+    .with_box_insets([10.0; 4]);
+    let eff_r = padded_img.effective_border_radius(iced::Rectangle::new(
+        iced::Point::ORIGIN,
+        Size::new(114.0, 48.0),
+    ));
+    assert!(
+        (eff_r.top_left() - 2.0).abs() <= 0.1,
+        "{label}: padded image corner radius must inset 12px - 10px = 2px, got {}",
+        eff_r.top_left()
+    );
+
+    // 4. Dual-backend rounded-full image clipping parity (tiny-skia must NOT leak square corners!).
+    let rounded_img: Element<'_, (), Theme, R> = image_tw(
+        handle,
+        tw!("w-[60px] h-[60px] object-cover rounded-full"),
+    );
+    let rgba = render_rgba_headless(renderer, rounded_img, 60, 60, iced::Color::WHITE);
+    // Corner pixel (2, 2) lies outside the r=30 circle (distance ~39.6 > 30) -> MUST stay pure white.
+    let corner_idx = (2 * 60 + 2) * 4;
+    let [cr, cg, cb, _] = [
+        rgba[corner_idx],
+        rgba[corner_idx + 1],
+        rgba[corner_idx + 2],
+        rgba[corner_idx + 3],
+    ];
+    assert!(
+        cr >= 250 && cg >= 250 && cb >= 250,
+        "{label}: rounded-full IssImage leaked red square corner at (2,2): rgb=({cr},{cg},{cb})"
+    );
+    // Center pixel (30, 30) lies inside the circle -> MUST be bright red.
+    let center_idx = (30 * 60 + 30) * 4;
+    let [mr, mg, mb, _] = [
+        rgba[center_idx],
+        rgba[center_idx + 1],
+        rgba[center_idx + 2],
+        rgba[center_idx + 3],
+    ];
+    assert!(
+        mr > 200 && mg < 60 && mb < 60,
+        "{label}: rounded-full IssImage center (30,30) must be red, got rgb=({mr},{mg},{mb})"
+    );
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_pass3 {
     use super::*;
@@ -609,6 +923,23 @@ mod skia_pass3 {
     fn wave10_030_grid_baseline_safe_overflow_and_flex_justify_items_regressions() {
         check_wave10_030_grid_baseline_safe_overflow_and_flex_justify_items(&make_renderer());
     }
+
+    #[test]
+    fn wave9_031_content_pseudo_positioning_stacking_inline_and_auto_margin() {
+        let mut r = make_renderer();
+        check_wave9_031_content_pseudos(&mut r, "tiny-skia");
+    }
+
+    #[test]
+    fn wave9_032_box_sizing_overflow_flex_basis_shrink_and_text_box() {
+        check_wave9_032_box_sizing(&make_renderer());
+    }
+
+    #[test]
+    fn wave9_033_object_fit_position2d_ratio_and_rounded_clip() {
+        let mut r = make_renderer();
+        check_wave9_033_object_fit(&mut r, "tiny-skia");
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -634,7 +965,7 @@ mod wgpu_pass3 {
 
     #[test]
     fn wgpu_pass3_all_five_mdn_layout_regressions() {
-        let Some(renderer) = make_wgpu_renderer() else {
+        let Some(mut renderer) = make_wgpu_renderer() else {
             return;
         };
         check_012_inset_zero_m_auto(&renderer);
@@ -646,5 +977,8 @@ mod wgpu_pass3 {
         check_wave10_028_box_decoration_and_inline_text(&renderer);
         check_wave10_029_columns_fill_span_text_and_single_col_guard(&renderer);
         check_wave10_030_grid_baseline_safe_overflow_and_flex_justify_items(&renderer);
+        check_wave9_031_content_pseudos(&mut renderer, "wgpu");
+        check_wave9_032_box_sizing(&renderer);
+        check_wave9_033_object_fit(&mut renderer, "wgpu");
     }
 }
