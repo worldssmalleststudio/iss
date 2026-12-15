@@ -860,10 +860,7 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 sink.push_base_order(PropValue::BorderLeftStyle(l), PropertyOrder::BORDER_STYLE);
             }
         }
-        "border-top-style"
-        | "border-right-style"
-        | "border-bottom-style"
-        | "border-left-style" => {
+        "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => {
             let st = match val.trim().to_ascii_lowercase().as_str() {
                 "none" => Some(BorderStyle::None),
                 "hidden" => Some(BorderStyle::Hidden),
