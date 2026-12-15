@@ -15,6 +15,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::ThreadId;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use iced::advanced::renderer::Renderer as _;
@@ -67,7 +68,30 @@ static PERF_UPLOAD_CALLS: AtomicU64 = AtomicU64::new(0);
 static PERF_UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
 
 static NEXT_DEVICE_EPOCH: AtomicU64 = AtomicU64::new(1);
+#[cfg(not(target_arch = "wasm32"))]
 static CACHED_ADAPTER: OnceLock<Option<wgpu::Adapter>> = OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn perf_timer_start() -> Instant {
+    Instant::now()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn perf_timer_elapsed_us(t0: Instant) -> u64 {
+    t0.elapsed().as_micros() as u64
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn perf_timer_start() {}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn perf_timer_elapsed_us(_t0: ()) -> u64 {
+    0
+}
 
 #[inline]
 pub(super) fn record_gpu_upload(bytes: usize) {
@@ -124,6 +148,7 @@ pub fn reset_gpu_perf_stats() {
     PERF_UPLOAD_BYTES.store(0, Ordering::Relaxed);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn cached_adapter() -> Option<&'static wgpu::Adapter> {
     CACHED_ADAPTER
         .get_or_init(|| {
@@ -152,6 +177,13 @@ fn cached_adapter() -> Option<&'static wgpu::Adapter> {
             })
         })
         .as_ref()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn cached_adapter() -> Option<&'static wgpu::Adapter> {
+    // Synchronous `block_on` is illegal on the wasm32 browser main thread; the live
+    // WebGPU/WebGL adapter/device is registered asynchronously via `IssGpuPipeline::prepare`.
+    None
 }
 
 /// Pooled offscreen GPU texture slot recycled safely whenever `Arc::strong_count == 1`.
@@ -827,14 +859,14 @@ impl GpuDeviceContext {
             scale,
         );
         let _scope = ActiveGpuScopeGuard::enter_offscreen_present(Arc::clone(self));
-        let t0 = Instant::now();
+        let t0 = perf_timer_start();
         let _sub = sub_renderer.present(
             Some(Color::TRANSPARENT),
             gpu_tex.slot.format,
             &gpu_tex.slot.view,
             &vp,
         );
-        record_gpu_present(t0.elapsed().as_micros() as u64);
+        record_gpu_present(perf_timer_elapsed_us(t0));
         Some(gpu_tex)
     }
 
@@ -1859,6 +1891,7 @@ impl Drop for GpuBackdropClipGuard {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn init_headless_wgpu_engine() -> Option<iced_wgpu::Engine> {
     let adapter = cached_adapter()?;
     let (device, queue) = iced::futures::executor::block_on(adapter.request_device(
@@ -1890,6 +1923,12 @@ fn init_headless_wgpu_engine() -> Option<iced_wgpu::Engine> {
         None,
         Shell::headless(),
     ))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn init_headless_wgpu_engine() -> Option<iced_wgpu::Engine> {
+    let _ = cached_adapter();
+    None
 }
 
 /// RAII guard owning an acquired offscreen `iced_wgpu::Renderer` bound strictly to its owning
@@ -2073,9 +2112,9 @@ fn fallback_screenshot(
     kind: &AtomicU64,
 ) -> Vec<u8> {
     let _scope = FallbackCaptureScope::enter();
-    let t_ss = Instant::now();
+    let t_ss = perf_timer_start();
     let rgba = renderer.screenshot(vp, Color::TRANSPARENT);
-    record_screenshot(kind, t_ss.elapsed().as_micros() as u64);
+    record_screenshot(kind, perf_timer_elapsed_us(t_ss));
     rgba
 }
 
@@ -2744,9 +2783,9 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
         }
         None => {
             let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
-            let t_ss = Instant::now();
+            let t_ss = perf_timer_start();
             let rgba: Arc<[u8]> = Arc::from(wgpu_r.screenshot(&vp, Color::TRANSPARENT));
-            record_screenshot(&PERF_SCREENSHOT_OVERLAY, t_ss.elapsed().as_micros() as u64);
+            record_screenshot(&PERF_SCREENSHOT_OVERLAY, perf_timer_elapsed_us(t_ss));
             GpuBackdropSnapshot {
                 pixels: GpuPixelSource::cpu_rgba(rgba),
                 origin_x: 0.0,

@@ -151,7 +151,7 @@ pub(crate) fn analytical_wgpu_clip_sdf(
 /// Rasterizes any [`ResolvedClipGeometry`] into `out` (`out_w * out_h` coverage values in `[0, 1]`)
 /// using analytical SDFs for `Inset`/`Circle`/`Ellipse` and 4x4 SSAA scanline rasterization for
 /// `Polygon`/`Path` (zero external dependencies; works identically on `wgpu`-only & `wasm32`).
-#[cfg(feature = "tiny-skia")]
+#[cfg_attr(not(feature = "tiny-skia"), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rasterize_clip_mask_f32(
     geom: &ResolvedClipGeometry,

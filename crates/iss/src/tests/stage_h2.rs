@@ -7,11 +7,16 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "tiny-skia")]
 use iced::advanced::layout::Limits;
+#[cfg(feature = "tiny-skia")]
 use iced::advanced::widget::Tree;
+#[cfg(feature = "tiny-skia")]
 use iced::widget::Space;
+#[cfg(feature = "tiny-skia")]
 use iced::{Element, Font, Pixels, Size};
 
+#[cfg(feature = "tiny-skia")]
 use crate::{box_tw, theme_provider, with_iss_theme, IssColor, IssTheme, ResolvedLength};
 
 #[cfg(feature = "tiny-skia")]

@@ -198,7 +198,7 @@ impl PixelRect {
 
     /// Clamps a logical `bounds` offset by `(origin_x, origin_y)` and scaled by `scale` into
     /// `[0, canvas_w] x [0, canvas_h]` using Blink pixel rounding.
-    #[cfg(any(test, feature = "wgpu"))]
+    #[cfg(feature = "wgpu")]
     #[inline]
     pub(crate) fn from_bounds_offset_scaled(
         bounds: Rectangle,

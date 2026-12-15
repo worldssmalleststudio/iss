@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "iss"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "iced",
  "iced_graphics",
@@ -1244,18 +1244,18 @@ dependencies = [
 
 [[package]]
 name = "iss-core"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "iss-macros"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "iss-core",
 ]
 
 [[package]]
 name = "iss-parity"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "iced",
  "iced_graphics",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "iss-web-preview"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.2.17",
  "iced",

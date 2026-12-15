@@ -918,6 +918,7 @@ impl FrameContext {
 
     /// Records the renderer viewport HiDPI scale factor observed during GPU `prepare()`.
     /// Returns `true` when the clamped scale changed.
+    #[cfg(any(test, feature = "wgpu"))]
     #[inline]
     pub(crate) fn observe_viewport_scale(&self, scale: f32) -> bool {
         if !scale.is_finite() || scale < 0.5 {

@@ -28,8 +28,8 @@ tw-lint-warn = ["iss-macros/tw-lint-warn"]
 tw-lint-deny = ["iss-macros/tw-lint-deny"]
 
 [dependencies]
-iss-core = { version = "0.2.0", path = "../iss-core" }
-iss-macros = { version = "0.2.0", path = "../iss-macros" }
+iss-core = { version = "0.3.0", path = "../iss-core" }
+iss-macros = { version = "0.3.0", path = "../iss-macros" }
 iced = { version = "0.14", default-features = false, features = ["advanced", "image-without-codecs", "svg"] }
 iced_wgpu = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 iced_tiny_skia = { version = "0.14", default-features = false, features = ["image", "svg"], optional = true }
@@ -46,7 +46,10 @@ iced = { version = "0.14", default-features = false, features = ["thread-pool"] 
 iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-iced = { version = "0.14", default-features = false, features = ["thread-pool", "x11", "wayland"] }
+iced = { version = "0.14", default-features = false, features = ["thread-pool"] }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dev-dependencies]
+iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
 
 [[example]]
 name = "card_glass"

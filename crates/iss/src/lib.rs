@@ -135,6 +135,7 @@ pub use iss_core as __private_core;
 
 /// Low-level compiled style IR, schema, and verified CSS emitter primitives.
 pub mod ir {
+    pub use iss_core::values::{FilterOp, ResolvedOffset, ResolvedSize, TransformOp};
     pub use iss_core::{
         compute_data, compute_data_with_ctx, escape_css_class_ident, CompactGridTrack,
         CompactShadow, ComputedAnimation, ComputedEffects, ComputedInteraction, ComputedLayout,
@@ -413,7 +414,7 @@ macro_rules! define_theme_tw {
 /// assert_eq!(computed.layout.padding.top, ResolvedLength::Px(40.0));
 /// assert_eq!(
 ///     computed.layout.width,
-///     iss::__private_core::values::ResolvedSize::Length(ResolvedLength::Linear {
+///     iss::ir::ResolvedSize::Length(ResolvedLength::Linear {
 ///         pct: 100.0,
 ///         px: -216.0,
 ///     })
