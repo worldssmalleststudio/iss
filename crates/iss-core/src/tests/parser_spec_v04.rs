@@ -413,3 +413,53 @@ fn pass3_layout_grid_flex_aspect_and_typography_parsing_and_compute() {
     assert!(to.present_mask.contains(PropId::LetterSpacing));
     assert!(to.present_mask.contains(PropId::WordSpacing));
 }
+
+#[test]
+fn wave10_box_decoration_columns_and_place_items_parsing_and_compute() {
+    use crate::{
+        AlignItems, AlignSelf, BorderStyle, BoxDecorationBreak, ColumnFill, ColumnSpan, Columns,
+        IssColor, JustifyItems, JustifySelf,
+    };
+    // 028: [box-decoration-break:clone|slice]
+    let bd_clone = parse_classes_spec("[box-decoration-break:clone]").unwrap();
+    let bd_clone_c = compute_data(&bd_clone, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(bd_clone_c.layout.box_decoration_break, BoxDecorationBreak::Clone);
+
+    let bd_slice = parse_classes_spec("[box-decoration-break:slice]").unwrap();
+    let bd_slice_c = compute_data(&bd_slice, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(bd_slice_c.layout.box_decoration_break, BoxDecorationBreak::Slice);
+    assert!(parse_classes_spec("[box-decoration-break:invalid]").is_err());
+
+    // 029: multi-column arbitrary properties, shorthand, column-fill, column-span, column-rule
+    let mc = parse_classes_spec(
+        "[columns:2_40px] [column-gap:12px] [column-fill:auto] [column-rule:2px_solid_#f59e0b]",
+    )
+    .unwrap();
+    let mc_c = compute_data(&mc, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(mc_c.layout.columns, Columns::CountAndWidth(2, 40.0));
+    assert_eq!(mc_c.layout.gap_x.resolve_px(0.0), 12.0);
+    assert_eq!(mc_c.layout.column_fill, ColumnFill::Auto);
+    let rule = mc_c.surface.column_rule.expect("column-rule must resolve");
+    assert!((rule.width_px - 2.0).abs() < 1e-4);
+    assert_eq!(rule.style, BorderStyle::Solid);
+    assert_eq!(rule.color, IssColor::rgba(0xf5, 0x9e, 0x0b, 0xff));
+
+    let span_all = parse_classes_spec("[column-span:all]").unwrap();
+    let span_all_c = compute_data(&span_all, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(span_all_c.layout.column_span, ColumnSpan::All);
+
+    // 030: Tailwind v4 -safe alignment utilities + 2-value [place-items:...] / [place-self:...]
+    let safe = parse_classes_spec("place-items-center-safe place-self-end-safe").unwrap();
+    let safe_c = compute_data(&safe, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(safe_c.layout.align_items, AlignItems::CenterSafe);
+    assert_eq!(safe_c.layout.justify_items, JustifyItems::CenterSafe);
+    assert_eq!(safe_c.layout.align_self, AlignSelf::EndSafe);
+    assert_eq!(safe_c.layout.justify_self, JustifySelf::EndSafe);
+
+    let two_val = parse_classes_spec("[place-items:end_center] [place-self:start_end]").unwrap();
+    let two_val_c = compute_data(&two_val, &InheritedEnv::default(), &EvalEnv::default());
+    assert_eq!(two_val_c.layout.align_items, AlignItems::End);
+    assert_eq!(two_val_c.layout.justify_items, JustifyItems::Center);
+    assert_eq!(two_val_c.layout.align_self, AlignSelf::Start);
+    assert_eq!(two_val_c.layout.justify_self, JustifySelf::End);
+}

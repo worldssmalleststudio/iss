@@ -266,6 +266,258 @@ fn is_valid_custom_prop_name(prop: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Splits a CSS 1-or-2-value alignment shorthand (preserving `safe <pos>` / `unsafe <pos>` /
+/// `first baseline` / `last baseline` pairs as a single axis token).
+fn split_alignment_shorthand(val: &str) -> Option<(&str, Option<&str>)> {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let words: Vec<(usize, usize, &str)> = {
+        let mut out = Vec::new();
+        let mut start = None;
+        for (i, ch) in trimmed.char_indices() {
+            if ch.is_ascii_whitespace() {
+                if let Some(st) = start.take() {
+                    out.push((st, i, &trimmed[st..i]));
+                }
+            } else if start.is_none() {
+                start = Some(i);
+            }
+        }
+        if let Some(st) = start {
+            out.push((st, trimmed.len(), &trimmed[st..]));
+        }
+        out
+    };
+    if words.is_empty() {
+        return None;
+    }
+    let is_prefix = |w: &str| {
+        w.eq_ignore_ascii_case("safe")
+            || w.eq_ignore_ascii_case("unsafe")
+            || w.eq_ignore_ascii_case("first")
+            || w.eq_ignore_ascii_case("last")
+    };
+    let first_end_idx = if is_prefix(words[0].2) {
+        if words.len() < 2 {
+            return None;
+        }
+        1
+    } else {
+        0
+    };
+    let first = &trimmed[words[0].0..words[first_end_idx].1];
+    let rest_start = first_end_idx + 1;
+    if rest_start >= words.len() {
+        return Some((first, None));
+    }
+    let second_end_idx = if is_prefix(words[rest_start].2) {
+        if rest_start + 1 >= words.len() {
+            return None;
+        }
+        rest_start + 1
+    } else {
+        rest_start
+    };
+    if second_end_idx + 1 != words.len() {
+        return None;
+    }
+    let second = &trimmed[words[rest_start].0..words[second_end_idx].1];
+    Some((first, Some(second)))
+}
+
+fn parse_overflow_pos(val: &str) -> Option<(bool, String)> {
+    let mut parts = val.split_whitespace();
+    let first = parts.next()?.to_ascii_lowercase();
+    if let Some(second) = parts.next() {
+        if parts.next().is_some() {
+            return None;
+        }
+        let sec = second.to_ascii_lowercase();
+        match first.as_str() {
+            "safe" => Some((true, sec)),
+            "unsafe" => Some((false, sec)),
+            "first" | "last" if sec == "baseline" => Some((false, String::from("baseline"))),
+            _ => None,
+        }
+    } else {
+        Some((false, first))
+    }
+}
+
+fn parse_css_align_items_single(val: &str) -> Option<AlignItems> {
+    let (safe, kw) = parse_overflow_pos(val)?;
+    match kw.as_str() {
+        "normal" | "stretch" if !safe => Some(AlignItems::Stretch),
+        "start" | "flex-start" | "self-start" => Some(AlignItems::Start),
+        "end" | "flex-end" | "self-end" => {
+            Some(if safe { AlignItems::EndSafe } else { AlignItems::End })
+        }
+        "center" => Some(if safe {
+            AlignItems::CenterSafe
+        } else {
+            AlignItems::Center
+        }),
+        "baseline" if !safe => Some(AlignItems::Baseline),
+        _ => None,
+    }
+}
+
+fn parse_css_justify_items_single(val: &str) -> Option<JustifyItems> {
+    let (safe, kw) = parse_overflow_pos(val)?;
+    match kw.as_str() {
+        "normal" if !safe => Some(JustifyItems::Normal),
+        "stretch" if !safe => Some(JustifyItems::Stretch),
+        "start" | "flex-start" | "self-start" | "left" | "baseline" => Some(JustifyItems::Start),
+        "end" | "flex-end" | "self-end" | "right" => {
+            Some(if safe { JustifyItems::EndSafe } else { JustifyItems::End })
+        }
+        "center" => Some(if safe {
+            JustifyItems::CenterSafe
+        } else {
+            JustifyItems::Center
+        }),
+        _ => None,
+    }
+}
+
+fn parse_css_align_self_single(val: &str) -> Option<AlignSelf> {
+    let (safe, kw) = parse_overflow_pos(val)?;
+    match kw.as_str() {
+        "auto" if !safe => Some(AlignSelf::Auto),
+        "normal" | "stretch" if !safe => Some(AlignSelf::Stretch),
+        "start" | "flex-start" | "self-start" => Some(AlignSelf::Start),
+        "end" | "flex-end" | "self-end" => {
+            Some(if safe { AlignSelf::EndSafe } else { AlignSelf::End })
+        }
+        "center" => Some(if safe {
+            AlignSelf::CenterSafe
+        } else {
+            AlignSelf::Center
+        }),
+        "baseline" if !safe => Some(AlignSelf::Baseline),
+        _ => None,
+    }
+}
+
+fn parse_css_justify_self_single(val: &str) -> Option<JustifySelf> {
+    let (safe, kw) = parse_overflow_pos(val)?;
+    match kw.as_str() {
+        "auto" if !safe => Some(JustifySelf::Auto),
+        "normal" | "stretch" if !safe => Some(JustifySelf::Stretch),
+        "start" | "flex-start" | "self-start" | "left" | "baseline" => Some(JustifySelf::Start),
+        "end" | "flex-end" | "self-end" | "right" => {
+            Some(if safe { JustifySelf::EndSafe } else { JustifySelf::End })
+        }
+        "center" => Some(if safe {
+            JustifySelf::CenterSafe
+        } else {
+            JustifySelf::Center
+        }),
+        _ => None,
+    }
+}
+
+fn parse_css_align_content_single(val: &str) -> Option<AlignContent> {
+    let (safe, kw) = parse_overflow_pos(val)?;
+    match kw.as_str() {
+        "normal" if !safe => Some(AlignContent::Normal),
+        "stretch" if !safe => Some(AlignContent::Stretch),
+        "start" | "flex-start" => Some(AlignContent::Start),
+        "end" | "flex-end" => Some(if safe { AlignContent::EndSafe } else { AlignContent::End }),
+        "center" => Some(if safe {
+            AlignContent::CenterSafe
+        } else {
+            AlignContent::Center
+        }),
+        "space-between" if !safe => Some(AlignContent::Between),
+        "space-around" if !safe => Some(AlignContent::Around),
+        "space-evenly" if !safe => Some(AlignContent::Evenly),
+        "baseline" if !safe => Some(AlignContent::Baseline),
+        _ => None,
+    }
+}
+
+fn parse_css_justify_content_single(val: &str) -> Option<JustifyContent> {
+    let (safe, kw) = parse_overflow_pos(val)?;
+    match kw.as_str() {
+        "normal" if !safe => Some(JustifyContent::Normal),
+        "stretch" if !safe => Some(JustifyContent::Stretch),
+        "start" | "flex-start" | "left" => Some(JustifyContent::Start),
+        "end" | "flex-end" | "right" => Some(if safe {
+            JustifyContent::EndSafe
+        } else {
+            JustifyContent::End
+        }),
+        "center" => Some(if safe {
+            JustifyContent::CenterSafe
+        } else {
+            JustifyContent::Center
+        }),
+        "space-between" if !safe => Some(JustifyContent::Between),
+        "space-around" if !safe => Some(JustifyContent::Around),
+        "space-evenly" if !safe => Some(JustifyContent::Evenly),
+        _ => None,
+    }
+}
+
+fn parse_css_place_items(val: &str) -> Option<(AlignItems, JustifyItems)> {
+    let (a_tok, j_opt) = split_alignment_shorthand(val)?;
+    let ai = parse_css_align_items_single(a_tok)?;
+    let ji = match j_opt {
+        Some(j_tok) => parse_css_justify_items_single(j_tok)?,
+        None => match ai {
+            AlignItems::Start | AlignItems::Baseline => JustifyItems::Start,
+            AlignItems::End => JustifyItems::End,
+            AlignItems::EndSafe => JustifyItems::EndSafe,
+            AlignItems::Center => JustifyItems::Center,
+            AlignItems::CenterSafe => JustifyItems::CenterSafe,
+            AlignItems::Stretch => JustifyItems::Stretch,
+        },
+    };
+    Some((ai, ji))
+}
+
+fn parse_css_place_self(val: &str) -> Option<(AlignSelf, JustifySelf)> {
+    let (a_tok, j_opt) = split_alignment_shorthand(val)?;
+    let as_ = parse_css_align_self_single(a_tok)?;
+    let js = match j_opt {
+        Some(j_tok) => parse_css_justify_self_single(j_tok)?,
+        None => match as_ {
+            AlignSelf::Auto => JustifySelf::Auto,
+            AlignSelf::Start | AlignSelf::Baseline => JustifySelf::Start,
+            AlignSelf::End => JustifySelf::End,
+            AlignSelf::EndSafe => JustifySelf::EndSafe,
+            AlignSelf::Center => JustifySelf::Center,
+            AlignSelf::CenterSafe => JustifySelf::CenterSafe,
+            AlignSelf::Stretch => JustifySelf::Stretch,
+        },
+    };
+    Some((as_, js))
+}
+
+fn parse_css_place_content(val: &str) -> Option<(AlignContent, JustifyContent)> {
+    let (a_tok, j_opt) = split_alignment_shorthand(val)?;
+    let ac = parse_css_align_content_single(a_tok)?;
+    let jc = match j_opt {
+        Some(j_tok) => parse_css_justify_content_single(j_tok)?,
+        None => match ac {
+            AlignContent::Normal => JustifyContent::Normal,
+            AlignContent::Start | AlignContent::Baseline => JustifyContent::Start,
+            AlignContent::End => JustifyContent::End,
+            AlignContent::EndSafe => JustifyContent::EndSafe,
+            AlignContent::Center => JustifyContent::Center,
+            AlignContent::CenterSafe => JustifyContent::CenterSafe,
+            AlignContent::Between => JustifyContent::Between,
+            AlignContent::Around => JustifyContent::Around,
+            AlignContent::Evenly => JustifyContent::Evenly,
+            AlignContent::Stretch => JustifyContent::Stretch,
+        },
+    };
+    Some((ac, jc))
+}
+
 /// Attempts to parse a Tailwind CSS v4 arbitrary CSS property token (`[prop:val]`) or scoped
 /// custom-property declaration (`[--var:val]`) directly into typed schema ASTs.
 pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
@@ -1870,246 +2122,6 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
     }
 
     Ok(true)
-}
-
-/// Splits a CSS 1-or-2-value alignment shorthand (preserving `safe <pos>` / `unsafe <pos>` /
-/// `first baseline` / `last baseline` pairs as a single axis token).
-fn split_alignment_shorthand(val: &str) -> Option<(&str, Option<&str>)> {
-    let trimmed = val.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let words: Vec<(usize, usize, &str)> = {
-        let mut out = Vec::new();
-        let mut start = None;
-        for (i, ch) in trimmed.char_indices() {
-            if ch.is_ascii_whitespace() {
-                if let Some(st) = start.take() {
-                    out.push((st, i, &trimmed[st..i]));
-                }
-            } else if start.is_none() {
-                start = Some(i);
-            }
-        }
-        if let Some(st) = start {
-            out.push((st, trimmed.len(), &trimmed[st..]));
-        }
-        out
-    };
-    if words.is_empty() {
-        return None;
-    }
-    let is_prefix = |w: &str| {
-        w.eq_ignore_ascii_case("safe")
-            || w.eq_ignore_ascii_case("unsafe")
-            || w.eq_ignore_ascii_case("first")
-            || w.eq_ignore_ascii_case("last")
-    };
-    let first_end_idx = if is_prefix(words[0].2) {
-        if words.len() < 2 {
-            return None;
-        }
-        1
-    } else {
-        0
-    };
-    let first = &trimmed[words[0].0..words[first_end_idx].1];
-    let rest_start = first_end_idx + 1;
-    if rest_start >= words.len() {
-        return Some((first, None));
-    }
-    let second_end_idx = if is_prefix(words[rest_start].2) {
-        if rest_start + 1 >= words.len() {
-            return None;
-        }
-        rest_start + 1
-    } else {
-        rest_start
-    };
-    if second_end_idx + 1 != words.len() {
-        return None;
-    }
-    let second = &trimmed[words[rest_start].0..words[second_end_idx].1];
-    Some((first, Some(second)))
-}
-
-fn parse_overflow_pos(val: &str) -> Option<(bool, String)> {
-    let mut parts = val.split_whitespace();
-    let first = parts.next()?.to_ascii_lowercase();
-    if let Some(second) = parts.next() {
-        if parts.next().is_some() {
-            return None;
-        }
-        let sec = second.to_ascii_lowercase();
-        match first.as_str() {
-            "safe" => Some((true, sec)),
-            "unsafe" => Some((false, sec)),
-            "first" | "last" if sec == "baseline" => Some((false, String::from("baseline"))),
-            _ => None,
-        }
-    } else {
-        Some((false, first))
-    }
-}
-
-fn parse_css_align_items_single(val: &str) -> Option<AlignItems> {
-    let (safe, kw) = parse_overflow_pos(val)?;
-    match kw.as_str() {
-        "normal" | "stretch" if !safe => Some(AlignItems::Stretch),
-        "start" | "flex-start" | "self-start" => Some(AlignItems::Start),
-        "end" | "flex-end" | "self-end" => Some(if safe { AlignItems::EndSafe } else { AlignItems::End }),
-        "center" => Some(if safe { AlignItems::CenterSafe } else { AlignItems::Center }),
-        "baseline" if !safe => Some(AlignItems::Baseline),
-        _ => None,
-    }
-}
-
-fn parse_css_justify_items_single(val: &str) -> Option<JustifyItems> {
-    let (safe, kw) = parse_overflow_pos(val)?;
-    match kw.as_str() {
-        "normal" if !safe => Some(JustifyItems::Normal),
-        "stretch" if !safe => Some(JustifyItems::Stretch),
-        "start" | "flex-start" | "self-start" | "left" | "baseline" => Some(JustifyItems::Start),
-        "end" | "flex-end" | "self-end" | "right" => {
-            Some(if safe { JustifyItems::EndSafe } else { JustifyItems::End })
-        }
-        "center" => Some(if safe {
-            JustifyItems::CenterSafe
-        } else {
-            JustifyItems::Center
-        }),
-        _ => None,
-    }
-}
-
-fn parse_css_align_self_single(val: &str) -> Option<AlignSelf> {
-    let (safe, kw) = parse_overflow_pos(val)?;
-    match kw.as_str() {
-        "auto" if !safe => Some(AlignSelf::Auto),
-        "normal" | "stretch" if !safe => Some(AlignSelf::Stretch),
-        "start" | "flex-start" | "self-start" => Some(AlignSelf::Start),
-        "end" | "flex-end" | "self-end" => Some(if safe { AlignSelf::EndSafe } else { AlignSelf::End }),
-        "center" => Some(if safe { AlignSelf::CenterSafe } else { AlignSelf::Center }),
-        "baseline" if !safe => Some(AlignSelf::Baseline),
-        _ => None,
-    }
-}
-
-fn parse_css_justify_self_single(val: &str) -> Option<JustifySelf> {
-    let (safe, kw) = parse_overflow_pos(val)?;
-    match kw.as_str() {
-        "auto" if !safe => Some(JustifySelf::Auto),
-        "normal" | "stretch" if !safe => Some(JustifySelf::Stretch),
-        "start" | "flex-start" | "self-start" | "left" | "baseline" => Some(JustifySelf::Start),
-        "end" | "flex-end" | "self-end" | "right" => {
-            Some(if safe { JustifySelf::EndSafe } else { JustifySelf::End })
-        }
-        "center" => Some(if safe {
-            JustifySelf::CenterSafe
-        } else {
-            JustifySelf::Center
-        }),
-        _ => None,
-    }
-}
-
-fn parse_css_align_content_single(val: &str) -> Option<AlignContent> {
-    let (safe, kw) = parse_overflow_pos(val)?;
-    match kw.as_str() {
-        "normal" if !safe => Some(AlignContent::Normal),
-        "stretch" if !safe => Some(AlignContent::Stretch),
-        "start" | "flex-start" => Some(AlignContent::Start),
-        "end" | "flex-end" => Some(if safe { AlignContent::EndSafe } else { AlignContent::End }),
-        "center" => Some(if safe {
-            AlignContent::CenterSafe
-        } else {
-            AlignContent::Center
-        }),
-        "space-between" if !safe => Some(AlignContent::Between),
-        "space-around" if !safe => Some(AlignContent::Around),
-        "space-evenly" if !safe => Some(AlignContent::Evenly),
-        "baseline" if !safe => Some(AlignContent::Baseline),
-        _ => None,
-    }
-}
-
-fn parse_css_justify_content_single(val: &str) -> Option<JustifyContent> {
-    let (safe, kw) = parse_overflow_pos(val)?;
-    match kw.as_str() {
-        "normal" if !safe => Some(JustifyContent::Normal),
-        "stretch" if !safe => Some(JustifyContent::Stretch),
-        "start" | "flex-start" | "left" => Some(JustifyContent::Start),
-        "end" | "flex-end" | "right" => Some(if safe {
-            JustifyContent::EndSafe
-        } else {
-            JustifyContent::End
-        }),
-        "center" => Some(if safe {
-            JustifyContent::CenterSafe
-        } else {
-            JustifyContent::Center
-        }),
-        "space-between" if !safe => Some(JustifyContent::Between),
-        "space-around" if !safe => Some(JustifyContent::Around),
-        "space-evenly" if !safe => Some(JustifyContent::Evenly),
-        _ => None,
-    }
-}
-
-fn parse_css_place_items(val: &str) -> Option<(AlignItems, JustifyItems)> {
-    let (a_tok, j_opt) = split_alignment_shorthand(val)?;
-    let ai = parse_css_align_items_single(a_tok)?;
-    let ji = match j_opt {
-        Some(j_tok) => parse_css_justify_items_single(j_tok)?,
-        None => match ai {
-            AlignItems::Start | AlignItems::Baseline => JustifyItems::Start,
-            AlignItems::End => JustifyItems::End,
-            AlignItems::EndSafe => JustifyItems::EndSafe,
-            AlignItems::Center => JustifyItems::Center,
-            AlignItems::CenterSafe => JustifyItems::CenterSafe,
-            AlignItems::Stretch => JustifyItems::Stretch,
-        },
-    };
-    Some((ai, ji))
-}
-
-fn parse_css_place_self(val: &str) -> Option<(AlignSelf, JustifySelf)> {
-    let (a_tok, j_opt) = split_alignment_shorthand(val)?;
-    let as_ = parse_css_align_self_single(a_tok)?;
-    let js = match j_opt {
-        Some(j_tok) => parse_css_justify_self_single(j_tok)?,
-        None => match as_ {
-            AlignSelf::Auto => JustifySelf::Auto,
-            AlignSelf::Start | AlignSelf::Baseline => JustifySelf::Start,
-            AlignSelf::End => JustifySelf::End,
-            AlignSelf::EndSafe => JustifySelf::EndSafe,
-            AlignSelf::Center => JustifySelf::Center,
-            AlignSelf::CenterSafe => JustifySelf::CenterSafe,
-            AlignSelf::Stretch => JustifySelf::Stretch,
-        },
-    };
-    Some((as_, js))
-}
-
-fn parse_css_place_content(val: &str) -> Option<(AlignContent, JustifyContent)> {
-    let (a_tok, j_opt) = split_alignment_shorthand(val)?;
-    let ac = parse_css_align_content_single(a_tok)?;
-    let jc = match j_opt {
-        Some(j_tok) => parse_css_justify_content_single(j_tok)?,
-        None => match ac {
-            AlignContent::Normal => JustifyContent::Normal,
-            AlignContent::Start | AlignContent::Baseline => JustifyContent::Start,
-            AlignContent::End => JustifyContent::End,
-            AlignContent::EndSafe => JustifyContent::EndSafe,
-            AlignContent::Center => JustifyContent::Center,
-            AlignContent::CenterSafe => JustifyContent::CenterSafe,
-            AlignContent::Between => JustifyContent::Between,
-            AlignContent::Around => JustifyContent::Around,
-            AlignContent::Evenly => JustifyContent::Evenly,
-            AlignContent::Stretch => JustifyContent::Stretch,
-        },
-    };
-    Some((ac, jc))
 }
 
 #[cfg(test)]

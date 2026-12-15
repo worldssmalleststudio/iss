@@ -274,7 +274,7 @@ impl FuzzNode {
             }
             Self::InlineBox { content, classes } => {
                 let style = resolve_lenient(classes);
-                inline_box_tw(*content, style)
+                inline_box_tw(content, style)
             }
             Self::Text { content, classes } => {
                 let style = resolve_lenient(classes);

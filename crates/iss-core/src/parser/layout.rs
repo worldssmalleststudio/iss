@@ -693,13 +693,12 @@ pub(super) fn parse_css_columns_value(val: &str) -> Option<Columns> {
                 return None;
             }
             width = Some(px);
-        } else if let Some(n) = parse_count(tok) {
+        } else {
+            let n = parse_count(tok)?;
             if count.is_some() {
                 return None;
             }
             count = Some(n);
-        } else {
-            return None;
         }
     }
     match (count, width) {
