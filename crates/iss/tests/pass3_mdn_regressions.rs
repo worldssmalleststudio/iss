@@ -1582,6 +1582,122 @@ where
     );
 }
 
+/// Arch Pass B2+C2 dual-backend regression invariants:
+/// 1. Native `Checkbox::tw` subpixel width guard keeps `accent-(--brand)` on 1 line in 120px.
+/// 2. `Checkbox::tw` with `appearance-none` never leaks native accent fill/border/checkmark.
+/// 3. Native `Radio::tw` paints a 1px outer accent border ring (not swallowed by `uniform_border_width`).
+/// 4. Native `Slider::tw` renders 8px pill rails with WCAG-contrast dark track for bright accents.
+/// 5. `box_tw` with `items-center` + `h-5` + heavy padding centers overflowing children symmetrically.
+/// 6. Vertical upright `text-orientation: upright` synthesizes ~1.23em OpenType vertical advance.
+fn check_arch_pass_b2_controls_math_and_writing_mode<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + iced::advanced::svg::Renderer
+        + iced::advanced::renderer::Headless
+        + 'static,
+{
+    use iced::widget::{checkbox, radio, slider};
+
+    // 1. Checkbox subpixel guard: 16px box + 8px gap + 16*6.00097px Liberation Mono <= 120px stays 1 line.
+    let mut cb_row: Element<'_, (), Theme, R> = col_tw(
+        vec![checkbox(true)
+            .label("accent-(--brand)")
+            .on_toggle(|_| ())
+            .tw(tw!("accent-red-600 text-[10px] leading-4 font-mono text-stone-100"))],
+        tw!("w-[120px]"),
+    );
+    let cb_node = layout_root(&mut cb_row, renderer, 120.0, 80.0);
+    let cb_h = cb_node.size().height;
+    assert!(
+        cb_h <= 20.0,
+        "{label}: Checkbox subpixel guard must keep 'accent-(--brand)' on 1 line in 120px, got height {cb_h}"
+    );
+
+    // 2. Checked `appearance-none` checkbox with no `bg-*` / `border-*` stays transparent (zero accent leak).
+    let raw_cb: Element<'_, (), Theme, R> = box_tw(
+        checkbox(true)
+            .on_toggle(|_| ())
+            .tw(tw!("appearance-none accent-red-600")),
+        tw!("w-[24px] h-[24px] bg-white items-center justify-center"),
+    );
+    let raw_px = render_rgba_headless(renderer, raw_cb, 24, 24, iced::Color::WHITE);
+    let red_leak = raw_px
+        .chunks_exact(4)
+        .filter(|p| p[0] > 180 && p[1] < 80 && p[2] < 80)
+        .count();
+    assert_eq!(
+        red_leak, 0,
+        "{label}: appearance-none checkbox with no bg/border must not leak accent-red-600 pixels"
+    );
+
+    // 3. Selected native `Radio::tw` paints a visible outer accent border ring (16x16 circle).
+    let mono_radio: Element<'_, (), Theme, R> = box_tw(
+        radio("M", true, Some(true), |_| ())
+            .tw(tw!("accent-red-600 text-[10px] leading-4 text-zinc-900")),
+        tw!("w-[48px] h-[24px] bg-white items-center"),
+    );
+    let radio_px = render_rgba_headless(renderer, mono_radio, 48, 24, iced::Color::WHITE);
+    // Outer ring at x=0 (leftmost pixel of 16px indicator) at vertical center y=12 must be red-tinted.
+    let rim = &radio_px[(12 * 48) * 4..(12 * 48) * 4 + 4];
+    assert!(
+        rim[0] > 180 && rim[1] < 120 && rim[2] < 120,
+        "{label}: selected native Radio::tw must draw outer accent border ring at x=0, got {rim:?}"
+    );
+
+    // 4. Native `Slider::tw` draws an 8px rail with dark WCAG-contrast right track for bright amber
+    //    and light right track for dark red.
+    let amber_sl: Element<'_, (), Theme, R> = box_tw(
+        slider(0..=100, 30, |_| ()).tw(tw!("w-full accent-amber-500")),
+        tw!("w-[120px] h-[24px] bg-white items-center"),
+    );
+    let red_sl: Element<'_, (), Theme, R> = box_tw(
+        slider(0..=100, 30, |_| ()).tw(tw!("w-full accent-red-600")),
+        tw!("w-[120px] h-[24px] bg-white items-center"),
+    );
+    let amber_px = render_rgba_headless(renderer, amber_sl, 120, 24, iced::Color::WHITE);
+    let red_px = render_rgba_headless(renderer, red_sl, 120, 24, iced::Color::WHITE);
+    // Right inactive track at (x=95, y=12): amber -> dark (#3b3b3b ~ 59), red -> light (#efefef ~ 239).
+    let amb_r = amber_px[(12 * 120 + 95) * 4];
+    let red_r = red_px[(12 * 120 + 95) * 4];
+    assert!(
+        amb_r < 90 && red_r > 220,
+        "{label}: Slider WCAG contrast track mismatch: amber right track R={amb_r}, red right track R={red_r}"
+    );
+    // Rail height at x=95 should span >= 7px vertically (8px pill track, not old 4px thin line).
+    let amb_track_h = (0..24)
+        .filter(|&y| amber_px[(y * 120 + 95) * 4] < 200)
+        .count();
+    assert!(
+        amb_track_h >= 7,
+        "{label}: Slider native rail must be ~8px tall, got {amb_track_h}px"
+    );
+
+    // 5. `box_tw` with `h-5` + heavy padding + `items-center` centers child symmetrically (040 `[w:clamp]`).
+    let mut padded_center: Element<'_, (), Theme, R> = box_tw(
+        text_tw("[w:clamp]", tw!("text-[8px] leading-3 font-mono text-white")),
+        tw!("w-[74px] h-5 p-[9px] bg-sky-600 items-center"),
+    );
+    let pc_node = layout_root(&mut padded_center, renderer, 120.0, 40.0);
+    let child_y = pc_node.children()[0].bounds().y;
+    assert!(
+        child_y <= 5.5,
+        "{label}: items-center in padded fixed h-5 box must center child symmetrically (y<=5.5), got y={child_y}"
+    );
+
+    // 6. Vertical upright `UP04` synthesizes ~1.23em OpenType vertical advance (> 42px for 4 glyphs at 9px).
+    let mut up04: Element<'_, (), Theme, R> = text_tw(
+        "UP04",
+        tw!("[writing-mode:vertical-rl] [text-orientation:upright] text-[9px] leading-3 font-bold text-white"),
+    )
+    .into();
+    let up_sz = layout_root(&mut up04, renderer, 60.0, 120.0).size();
+    assert!(
+        up_sz.height >= 42.0,
+        "{label}: upright UP04 at 9px must span >=42px vertical advance, got {up_sz:?}"
+    );
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_pass3 {
     use super::*;
@@ -1673,6 +1789,12 @@ mod skia_pass3 {
         let mut r = make_renderer();
         check_arch_pass_c_all_consolidations(&mut r, "tiny-skia");
     }
+
+    #[test]
+    fn arch_pass_b2_controls_math_and_writing_mode_tiny_skia() {
+        let mut r = make_renderer();
+        check_arch_pass_b2_controls_math_and_writing_mode(&mut r, "tiny-skia");
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -1720,5 +1842,6 @@ mod wgpu_pass3 {
         check_arch_pass_b_flex_grid_and_dynamic_widths(&renderer, "wgpu");
         check_arch_pass_b_controls_and_mix_blend_transform(&mut renderer, "wgpu");
         check_arch_pass_c_all_consolidations(&mut renderer, "wgpu");
+        check_arch_pass_b2_controls_math_and_writing_mode(&mut renderer, "wgpu");
     }
 }
