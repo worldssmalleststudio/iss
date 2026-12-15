@@ -221,16 +221,46 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
     first_indent: f32,
     cfg: &WrapConfig,
 ) -> Vec<(String, f32, f32)> {
+    wrap_paragraph_with_floats::<P>(raw, max_w, first_indent, cfg, None)
+}
+
+/// Like [`wrap_paragraph`], optionally consulting active scoped [`crate::frame_context::FloatExclusionList`]
+/// bands `(exclusions, start_y, line_h_px)` line by line so lines wrap around floats and widen
+/// back to full container width below the float bottom.
+pub(super) fn wrap_paragraph_with_floats<P: Paragraph<Font = Font>>(
+    raw: &str,
+    max_w: f32,
+    first_indent: f32,
+    cfg: &WrapConfig,
+    float_ctx: Option<(&crate::frame_context::FloatExclusionList, f32, f32)>,
+) -> Vec<(String, f32, f32)> {
     let measure = |s: &str| measure_str_width::<P>(s, cfg);
+
+    let band_for = |idx: usize| -> (f32, f32) {
+        let base_indent = if idx == 0 { first_indent } else { 0.0 };
+        if let Some((excl, y_start, line_h)) = float_ctx
+            && max_w.is_finite()
+        {
+            let y0 = y_start + (idx as f32) * line_h;
+            let (lx, rx) = excl.band_edges(y0, y0 + line_h, max_w);
+            let ind = lx + base_indent;
+            let avail = (rx - ind).max(1.0);
+            (ind, avail)
+        } else {
+            let avail = (max_w - base_indent).max(1.0);
+            (base_indent, avail)
+        }
+    };
 
     if !cfg.allow_wrap || !max_w.is_finite() {
         let clean = strip_soft_hyphens(raw);
         let w = measure(&clean);
-        return vec![(clean, w, first_indent)];
+        let (ind0, _) = band_for(0);
+        return vec![(clean, w, ind0)];
     }
 
     {
-        let avail0 = (max_w - first_indent).max(1.0);
+        let (ind0, avail0) = band_for(0);
         let clean_all = strip_soft_hyphens(raw);
         let trimmed_all = if cfg.preserve_spaces {
             clean_all
@@ -239,7 +269,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
         };
         let full_w = measure(&trimmed_all);
         if full_w <= avail0 + 0.25 {
-            return vec![(trimmed_all, full_w, first_indent)];
+            return vec![(trimmed_all, full_w, ind0)];
         }
     }
 
@@ -247,13 +277,8 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
     let mut cur_line = String::new();
     let mut line_idx = 0usize;
 
-    let avail_for = |idx: usize| -> f32 {
-        if idx == 0 {
-            (max_w - first_indent).max(1.0)
-        } else {
-            max_w.max(1.0)
-        }
-    };
+    let indent_for = |idx: usize| -> f32 { band_for(idx).0 };
+    let avail_for = |idx: usize| -> f32 { band_for(idx).1 };
 
     if cfg.break_all {
         let clean = strip_soft_hyphens(raw);
@@ -264,7 +289,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             if prev_len > 0 && measure(&cur_line) > avail + 0.25 {
                 cur_line.truncate(prev_len);
                 let w = measure(&cur_line);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                let ind = indent_for(line_idx);
                 out.push((cur_line.clone(), w, ind));
                 cur_line.clear();
                 line_idx += 1;
@@ -274,7 +299,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             }
         }
         let w = measure(&cur_line);
-        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+        let ind = indent_for(line_idx);
         out.push((cur_line, w, ind));
         return out;
     }
@@ -301,7 +326,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
         tokens.push(&raw[start..]);
     }
     if tokens.is_empty() {
-        return vec![(String::new(), 0.0, first_indent)];
+        return vec![(String::new(), 0.0, indent_for(0))];
     }
 
     let mut i = 0usize;
@@ -339,7 +364,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             if !cfg.preserve_spaces {
                 let trimmed = cur_line.trim_end_matches(' ').to_owned();
                 let w = measure(&trimmed);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                let ind = indent_for(line_idx);
                 out.push((trimmed, w, ind));
                 cur_line.clear();
                 line_idx += 1;
@@ -371,7 +396,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                     }
                     if !rem.is_empty() {
                         let w = measure(&cur_line);
-                        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                        let ind = indent_for(line_idx);
                         out.push((cur_line.clone(), w, ind));
                         cur_line.clear();
                         line_idx += 1;
@@ -381,13 +406,13 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             }
             if !cur_line.is_empty() {
                 let w = measure(&cur_line);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                let ind = indent_for(line_idx);
                 out.push((cur_line.clone(), w, ind));
                 cur_line.clear();
                 line_idx += 1;
             } else {
                 let w = measure(tok);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                let ind = indent_for(line_idx);
                 out.push((tok.to_owned(), w, ind));
                 line_idx += 1;
             }
@@ -417,7 +442,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                 }
                 cur_line.push('-');
                 let w = measure(&cur_line);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                let ind = indent_for(line_idx);
                 out.push((cur_line.clone(), w, ind));
                 cur_line.clear();
                 line_idx += 1;
@@ -440,7 +465,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                 t
             };
             let w = measure(&flushed);
-            let ind = if line_idx == 0 { first_indent } else { 0.0 };
+            let ind = indent_for(line_idx);
             out.push((flushed, w, ind));
             line_idx += 1;
             if from_pending {
@@ -460,7 +485,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
                     if prev_char_len > 0 && measure(&cur_line) > av + 0.25 {
                         cur_line.truncate(prev_char_len);
                         let w = measure(&cur_line);
-                        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+                        let ind = indent_for(line_idx);
                         out.push((cur_line.clone(), w, ind));
                         cur_line.clear();
                         line_idx += 1;
@@ -484,7 +509,7 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
             cur_line.trim_end_matches(' ').to_owned()
         };
         let w = measure(&flushed);
-        let ind = if line_idx == 0 { first_indent } else { 0.0 };
+        let ind = indent_for(line_idx);
         out.push((flushed, w, ind));
     }
     out

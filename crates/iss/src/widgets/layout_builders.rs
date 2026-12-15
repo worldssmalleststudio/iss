@@ -996,11 +996,17 @@ where
             has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
             float: style.float(),
             clear: style.clear(),
+            shape_outside: style.shape_outside().unwrap_or_default(),
+            establishes_bfc: true,
+            is_inline_level: false,
             break_before: style.break_before(),
             break_after: style.break_after(),
             break_inside: style.break_inside(),
             column_span: style.column_span().unwrap_or(ColumnSpan::None),
+            margin_top: margin[0],
+            margin_right: margin[1],
             margin_bottom: margin[2],
+            margin_left: margin[3],
             has_flex_grid,
             flex_grid: if has_flex_grid {
                 build_flex_grid_meta(&style)

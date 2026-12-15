@@ -782,6 +782,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 Display::InlineGrid => "inline-grid",
                 Display::Contents => "contents",
                 Display::None => "none",
+                Display::FlowRoot => "flow-root",
+                Display::Table => "table",
             }
         )),
         PropValue::BoxSizing(v) => out.push(format!(

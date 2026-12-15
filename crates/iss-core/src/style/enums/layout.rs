@@ -387,6 +387,8 @@ pub enum Display {
     InlineGrid = 7,
     Contents = 8,
     None = 9,
+    FlowRoot = 10,
+    Table = 11,
 }
 
 /// CSS visibility mode (`visible`, `invisible`, `collapse`).

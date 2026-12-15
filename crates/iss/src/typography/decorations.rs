@@ -23,7 +23,7 @@ use crate::decorators::corners_to_radius;
 use crate::pseudo::{extract_first_pseudo_config, extract_inline_pseudo_run};
 use crate::selector_ctx::IssNodeState;
 use crate::to_iced_color;
-use super::extended::{IssTextState, SpanExtra, TextConfig};
+use super::extended::{IssTextState, IssTextTreeState, SpanExtra, TextConfig};
 use super::features::{
     apply_font_smoothing_color, draw_fraction_bar, draw_slashed_zero_overlay, ParsedFontFeatures,
 };
@@ -467,7 +467,7 @@ fn build_text_config<'a>(
         line_height: style.resolved_line_height(),
         font_override: FontOverride::from_style(style),
         color: text_color,
-        text_align: style.text_align().unwrap_or(TextAlign::Left),
+        text_align: style.text_align().unwrap_or(TextAlign::Start),
         white_space: ws,
         truncate: style.truncate(),
         text_overflow: style.text_overflow(),
@@ -702,7 +702,7 @@ fn draw_text_config<Theme, Renderer>(
             for (idx, line) in state.lines.iter().enumerate() {
                 let (pl, pr, bl, br, rad) = deco.fragment_edges(idx, total);
                 let fw = bl + pl + line.width + pr + br;
-                let avail_w = (bounds.width - line.indent).max(0.0);
+                let avail_w = (bounds.width - line.indent - line.right_inset).max(0.0);
                 let box_x = match resolve_horizontal_align_dir(Some(cfg.text_align), state.cached_rtl)
                 {
                     alignment::Horizontal::Center => ((avail_w - fw) * 0.5).round().max(0.0),
@@ -749,7 +749,7 @@ fn draw_text_config<Theme, Renderer>(
             } else {
                 (
                     bounds.x + content_ox,
-                    (bounds.width - content_inset_h - line.indent).max(0.0),
+                    (bounds.width - content_inset_h - line.indent - line.right_inset).max(0.0),
                     idx,
                 )
             };
@@ -951,12 +951,41 @@ fn draw_text_config<Theme, Renderer>(
 /// - `renderer.default_font().family` inheritance whenever `font-*` family is unset,
 /// - a complete `#[derive(Hash, PartialEq, Eq)]` cache key covering every layout-affecting field,
 /// - cached native paragraphs and cached `tabular-nums` digit widths in `Tree` state.
+fn build_text_item_meta(style: &StyleRef<'_>) -> crate::iss_box::IssItemMeta {
+    let mut meta = crate::iss_box::IssItemMeta::from_style(style, false);
+    let is_clip = style.is_clipped() || style.is_scrollable() || style.truncate();
+    meta.establishes_bfc = is_clip
+        || matches!(
+            style.display(),
+            Some(
+                iss_core::Display::FlowRoot
+                    | iss_core::Display::Flex
+                    | iss_core::Display::InlineFlex
+                    | iss_core::Display::Grid
+                    | iss_core::Display::InlineGrid
+                    | iss_core::Display::Table
+                    | iss_core::Display::InlineBlock
+            )
+        )
+        || matches!(
+            meta.float,
+            Some(
+                iss_core::Float::Left
+                    | iss_core::Float::Right
+                    | iss_core::Float::Start
+                    | iss_core::Float::End
+            )
+        );
+    meta
+}
+
 pub struct IssText<'a, Theme = iced::Theme, Renderer = iced::Renderer>
 where
     Theme: text::Catalog,
     Renderer: adv_text::Renderer<Font = Font>,
 {
     source: TextSource<'a>,
+    item_meta: crate::iss_box::IssItemMeta,
     is_fast_path: bool,
     class: Theme::Class<'a>,
     _marker: std::marker::PhantomData<Renderer>,
@@ -983,6 +1012,7 @@ where
             let is_fast = cfg.block_box.is_none() && cfg.inline_deco.is_none();
             return Self {
                 source: TextSource::Static(cfg),
+                item_meta: build_text_item_meta(style),
                 is_fast_path: is_fast,
                 class: Theme::default(),
                 _marker: std::marker::PhantomData,
@@ -1007,6 +1037,7 @@ where
                 forced_state,
                 force_extended,
             })),
+            item_meta: build_text_item_meta(style),
             is_fast_path: false,
             class: Theme::default(),
             _marker: std::marker::PhantomData,
@@ -1067,6 +1098,7 @@ where
         if style.is_hidden() {
             return Self {
                 source: TextSource::Hidden,
+                item_meta: crate::iss_box::IssItemMeta::default(),
                 is_fast_path: false,
                 class: Theme::default(),
                 _marker: std::marker::PhantomData,
@@ -1090,6 +1122,7 @@ where
         let is_fast = !needs_extended && cfg.block_box.is_none() && cfg.inline_deco.is_none();
         Self {
             source: TextSource::Static(cfg),
+            item_meta: build_text_item_meta(style),
             is_fast_path: is_fast,
             class: Theme::default(),
             _marker: std::marker::PhantomData,
@@ -1198,7 +1231,7 @@ fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<Tex
             ),
         ))));
     }
-    if cfg.text_align != TextAlign::Left {
+    if cfg.text_align != TextAlign::Start {
         rules.push(Rule::base(PropValue::TextAlign(cfg.text_align)));
     }
     if cfg.white_space != WhiteSpace::Normal {
@@ -1278,7 +1311,7 @@ where
             }
             TextSource::Static(cfg) if cfg.sr_only => tree::Tag::of::<crate::iss_box::IssSrOnlyTag>(),
             TextSource::Static(_) | TextSource::Dynamic(_) => {
-                tree::Tag::of::<IssTextState<Renderer::Paragraph>>()
+                tree::Tag::of::<IssTextTreeState>()
             }
         }
     }
@@ -1288,8 +1321,14 @@ where
             TextSource::Hidden => tree::State::None,
             TextSource::Static(cfg) if cfg.sr_only => tree::State::None,
             TextSource::Static(_) | TextSource::Dynamic(_) => {
-                tree::State::new(IssTextState::<Renderer::Paragraph>::default())
+                tree::State::new(IssTextTreeState::new::<Renderer::Paragraph>(self.item_meta))
             }
+        }
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        if tree.tag == tree::Tag::of::<IssTextTreeState>() {
+            tree.state.downcast_mut::<IssTextTreeState>().meta = self.item_meta;
         }
     }
 
@@ -1364,7 +1403,8 @@ where
                     }
                     let state = tree
                         .state
-                        .downcast_mut::<IssTextState<Renderer::Paragraph>>();
+                        .downcast_mut::<IssTextTreeState>()
+                        .state_mut::<Renderer::Paragraph>();
                     return live_cfg.layout_lines(state, renderer, limits, inside_indent);
                 }
                 if cfg.sr_only {
@@ -1376,7 +1416,8 @@ where
                 }
                 let state = tree
                     .state
-                    .downcast_mut::<IssTextState<Renderer::Paragraph>>();
+                    .downcast_mut::<IssTextTreeState>()
+                    .state_mut::<Renderer::Paragraph>();
                 if let Some(ref inh) = inh_typo {
                     let eff = cfg.with_inherited_typo(inh);
                     eff.layout_lines(state, renderer, limits, inside_indent)
@@ -1400,7 +1441,8 @@ where
                 }
                 let state = tree
                     .state
-                    .downcast_mut::<IssTextState<Renderer::Paragraph>>();
+                    .downcast_mut::<IssTextTreeState>()
+                    .state_mut::<Renderer::Paragraph>();
                 cfg.layout_lines(state, renderer, limits, inside_indent)
             }
         }
@@ -1436,7 +1478,8 @@ where
                     }
                     let state = tree
                         .state
-                        .downcast_ref::<IssTextState<Renderer::Paragraph>>();
+                        .downcast_ref::<IssTextTreeState>()
+                        .state_ref::<Renderer::Paragraph>();
                     draw_text_config(
                         &live_cfg,
                         state,
@@ -1454,7 +1497,8 @@ where
                 }
                 let state = tree
                     .state
-                    .downcast_ref::<IssTextState<Renderer::Paragraph>>();
+                    .downcast_ref::<IssTextTreeState>()
+                    .state_ref::<Renderer::Paragraph>();
                 if let Some(ref inh) = inh_typo {
                     let eff = cfg.with_inherited_typo(inh);
                     draw_text_config(
@@ -1492,7 +1536,8 @@ where
                 }
                 let state = tree
                     .state
-                    .downcast_ref::<IssTextState<Renderer::Paragraph>>();
+                    .downcast_ref::<IssTextTreeState>()
+                    .state_ref::<Renderer::Paragraph>();
                 draw_text_config(
                     &cfg,
                     state,
@@ -1524,8 +1569,13 @@ where
 /// Internal testing helpers for verifying `IssText` font inheritance and paragraph/digit caching.
 #[doc(hidden)]
 pub fn iss_text_resolved_font<P: Paragraph + 'static>(tree: &Tree) -> Option<Font> {
-    if tree.tag == tree::Tag::of::<IssTextState<P>>() {
-        Some(tree.state.downcast_ref::<IssTextState<P>>().resolved_font)
+    if tree.tag == tree::Tag::of::<IssTextTreeState>() {
+        Some(
+            tree.state
+                .downcast_ref::<IssTextTreeState>()
+                .state_ref::<P>()
+                .resolved_font,
+        )
     } else {
         None
     }
@@ -1533,8 +1583,11 @@ pub fn iss_text_resolved_font<P: Paragraph + 'static>(tree: &Tree) -> Option<Fon
 
 #[doc(hidden)]
 pub fn iss_text_shape_count<P: Paragraph + 'static>(tree: &Tree) -> u64 {
-    if tree.tag == tree::Tag::of::<IssTextState<P>>() {
-        tree.state.downcast_ref::<IssTextState<P>>().shape_count
+    if tree.tag == tree::Tag::of::<IssTextTreeState>() {
+        tree.state
+            .downcast_ref::<IssTextTreeState>()
+            .state_ref::<P>()
+            .shape_count
     } else {
         0
     }
@@ -1542,9 +1595,10 @@ pub fn iss_text_shape_count<P: Paragraph + 'static>(tree: &Tree) -> u64 {
 
 #[doc(hidden)]
 pub fn iss_text_digit_measure_count<P: Paragraph + 'static>(tree: &Tree) -> u64 {
-    if tree.tag == tree::Tag::of::<IssTextState<P>>() {
+    if tree.tag == tree::Tag::of::<IssTextTreeState>() {
         tree.state
-            .downcast_ref::<IssTextState<P>>()
+            .downcast_ref::<IssTextTreeState>()
+            .state_ref::<P>()
             .digit_measure_count
     } else {
         0

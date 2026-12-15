@@ -28,7 +28,7 @@ use super::shaper::{
 use super::shaper::{shape_raw_text_buffer, RawTextBuffer};
 use super::wrap::{
     build_line_spans, measure_str_plain, measure_str_width, truncate_line_with_ellipsis,
-    wrap_paragraph, WrapConfig,
+    wrap_paragraph, wrap_paragraph_with_floats, WrapConfig,
 };
 use super::{apply_text_transform, resolve_horizontal_align_dir, FontOverride};
 
@@ -103,6 +103,7 @@ pub(super) struct TextStylePropsKey {
     pub(super) inline_deco_sig: u64,
     pub(super) block_box_sig: u64,
     pub(super) multicol_sig: u64,
+    pub(super) float_exclusions_sig: u64,
 }
 
 /// Complete `#[derive(Hash, PartialEq, Eq)]` cache key covering text content AND every
@@ -260,6 +261,12 @@ impl TextStylePropsKey {
                 0
             }
         });
+        let float_exclusions_sig = crate::frame_context::FrameContext::with(|fc| {
+            fc.float_exclusions
+                .borrow()
+                .last()
+                .map_or(0, |fl| fl.signature())
+        });
         Self {
             native_mode,
             font_size_bits: f32_bits(font_sz_px),
@@ -293,6 +300,7 @@ impl TextStylePropsKey {
             inline_deco_sig,
             block_box_sig,
             multicol_sig,
+            float_exclusions_sig,
         }
     }
 }
@@ -407,6 +415,7 @@ pub(super) struct PlacedDropCap<P: Paragraph> {
 pub(super) struct MeasuredLine<P: Paragraph> {
     pub(super) width: f32,
     pub(super) indent: f32,
+    pub(super) right_inset: f32,
     pub(super) spans: Vec<PlacedSpan<P>>,
 }
 
@@ -476,12 +485,56 @@ impl<P: Paragraph> Default for IssTextState<P> {
     }
 }
 
+/// Renderer-erased `Tree` wrapper holding [`crate::iss_box::IssItemMeta`] (so parent layout
+/// containers like `IssFlex`, `IssGrid`, and `IssFloatFlow` can inspect `ml-auto`, `float`,
+/// `clear`, margins, and BFC status on [`crate::IssText`] without knowing `Renderer::Paragraph`)
+/// alongside the concrete [`IssTextState`].
+pub(crate) struct IssTextTreeState {
+    pub(crate) meta: crate::iss_box::IssItemMeta,
+    inner: Box<dyn std::any::Any>,
+}
+
+impl IssTextTreeState {
+    #[inline]
+    pub(crate) fn new<P: Paragraph + 'static>(meta: crate::iss_box::IssItemMeta) -> Self {
+        Self {
+            meta,
+            inner: Box::new(IssTextState::<P>::default()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn state_ref<P: Paragraph + 'static>(&self) -> &IssTextState<P> {
+        self.inner
+            .downcast_ref::<IssTextState<P>>()
+            .expect("IssTextTreeState paragraph type mismatch")
+    }
+
+    #[inline]
+    pub(crate) fn state_mut<P: Paragraph + 'static>(&mut self) -> &mut IssTextState<P> {
+        self.inner
+            .downcast_mut::<IssTextState<P>>()
+            .expect("IssTextTreeState paragraph type mismatch")
+    }
+}
+
+#[inline]
+pub(crate) fn read_iss_text_item_meta(
+    tree: &iced::advanced::widget::tree::Tree,
+) -> Option<crate::iss_box::IssItemMeta> {
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>() {
+        Some(tree.state.downcast_ref::<IssTextTreeState>().meta)
+    } else {
+        None
+    }
+}
+
 /// Returns the cached text+style fingerprint hash for an [`IssText`] tree node, if applicable.
 #[cfg(feature = "wgpu")]
 #[inline]
 pub(crate) fn iss_text_cached_hash<P: Paragraph + 'static>(tree: &iced::advanced::widget::tree::Tree) -> Option<u64> {
-    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextState<P>>() {
-        let st = tree.state.downcast_ref::<IssTextState<P>>();
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>() {
+        let st = tree.state.downcast_ref::<IssTextTreeState>().state_ref::<P>();
         if st.cached_key.is_some() {
             return Some(st.cached_hash);
         }
@@ -710,8 +763,18 @@ impl<'a> TextConfig<'a> {
 
         let multicol_ctx = crate::frame_context::FrameContext::with(|fc| fc.multicol_text_ctx.get())
             .filter(|mc| mc.col_count > 1 && mc.col_w > 0.0);
+        let active_floats = crate::frame_context::FrameContext::with(|fc| {
+            fc.float_exclusions
+                .borrow()
+                .last()
+                .filter(|fl| !fl.is_empty())
+                .cloned()
+        });
 
-        if multicol_ctx.is_none() && self.can_use_native_paragraph(inside_indent) {
+        if multicol_ctx.is_none()
+            && active_floats.is_none()
+            && self.can_use_native_paragraph(inside_indent)
+        {
             let eff_w = resolve_text_axis_len(self.style_width, self.fast_width, limits.max().width);
             let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
             let resolved_size = self
@@ -1202,10 +1265,27 @@ impl<'a> TextConfig<'a> {
             (0.0, 0.0)
         };
 
+        let shifted_floats = active_floats.map(|fl| {
+            if let Some(ref bb) = self.block_box {
+                let dx = bb.deco.border_widths[3] + bb.deco.padding[3];
+                let dy = bb.deco.border_widths[0] + bb.deco.padding[0];
+                if dx != 0.0 || dy != 0.0 {
+                    fl.shifted(-dx, -dy)
+                } else {
+                    fl
+                }
+            } else {
+                fl
+            }
+        });
         let mut raw_lines: Vec<(String, f32, f32, bool)> = Vec::new();
         let mut did_soft_wrap = false;
         let paragraphs: Vec<&str> = body_content.split('\n').collect();
         for (p_idx, para_str) in paragraphs.iter().enumerate() {
+            let para_start_y = (raw_lines.len() as f32) * line_h_px;
+            let float_wrap_ctx = shifted_floats
+                .as_ref()
+                .map(|fl| (fl, para_start_y, line_h_px));
             let p_indent = if p_idx == 0 {
                 first_indent + extra_line0_indent + inline_slice_first_indent
             } else {
@@ -1306,7 +1386,13 @@ impl<'a> TextConfig<'a> {
                     out
                 }
             } else {
-                wrap_paragraph::<Renderer::Paragraph>(para_str, eff_max_w, p_indent, &wrap_cfg)
+                wrap_paragraph_with_floats::<Renderer::Paragraph>(
+                    para_str,
+                    eff_max_w,
+                    p_indent,
+                    &wrap_cfg,
+                    float_wrap_ctx,
+                )
             };
             // If a floated drop-cap covers the first `drop_cap_lines` lines, re-wrap the remaining
             // text at full `max_w` after line `drop_cap_lines` so text flows naturally underneath!
@@ -1464,7 +1550,7 @@ impl<'a> TextConfig<'a> {
                 max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
             }
 
-        if did_soft_wrap
+        if (did_soft_wrap || shifted_floats.is_some())
             && max_w.is_finite()
             && self.inline_deco.is_none()
             && !matches!(self.text_wrap, Some(TextWrap::Balance))
@@ -1512,7 +1598,16 @@ impl<'a> TextConfig<'a> {
             } else {
                 (txt, wrap_cfg.clone(), None)
             };
-            let avail_w = (resolved.width - bb_inset_h - ind).max(0.0);
+            let right_inset = if let Some(ref excl) = shifted_floats
+                && max_w.is_finite()
+            {
+                let ly0 = (line_idx as f32) * line_h_px;
+                let (_, rx) = excl.band_edges(ly0, ly0 + line_h_px, max_w);
+                (max_w - rx).max(0.0)
+            } else {
+                0.0
+            };
+            let avail_w = (resolved.width - bb_inset_h - ind - right_inset).max(0.0);
             let mut spans = if self.font_features.has_custom_span_shaping()
                 && self.bg_clip_gradient.is_none()
             {
@@ -1581,6 +1676,7 @@ impl<'a> TextConfig<'a> {
             measured.push(MeasuredLine {
                 width: w,
                 indent: ind,
+                right_inset,
                 spans,
             });
         }

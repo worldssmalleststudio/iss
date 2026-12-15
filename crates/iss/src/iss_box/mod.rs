@@ -74,11 +74,17 @@ pub(crate) struct IssItemMeta {
     pub(crate) has_pointer_events_auto: bool,
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
+    pub(crate) shape_outside: iss_core::ShapeOutside,
+    pub(crate) establishes_bfc: bool,
+    pub(crate) is_inline_level: bool,
     pub(crate) break_before: Option<BreakEdge>,
     pub(crate) break_after: Option<BreakEdge>,
     pub(crate) break_inside: Option<BreakInside>,
     pub(crate) column_span: iss_core::ColumnSpan,
+    pub(crate) margin_top: f32,
+    pub(crate) margin_right: f32,
     pub(crate) margin_bottom: f32,
+    pub(crate) margin_left: f32,
     pub(crate) has_flex_grid: bool,
     pub(crate) flex_grid: FlexGridItemMeta,
     pub(crate) scroll_snap_align: Option<ScrollSnapAlign>,
@@ -274,6 +280,31 @@ impl IssItemMeta {
             .effects
             .as_deref()
             .is_some_and(|e| !e.transforms.is_empty());
+        let display = style.display();
+        let establishes_bfc = clip_x
+            || clip_y
+            || is_scrollable
+            || matches!(
+                display,
+                None | Some(
+                    iss_core::Display::FlowRoot
+                        | iss_core::Display::Flex
+                        | iss_core::Display::Grid
+                        | iss_core::Display::Table
+                        | iss_core::Display::InlineBlock
+                        | iss_core::Display::InlineFlex
+                        | iss_core::Display::InlineGrid
+                )
+            );
+        let is_inline_level = matches!(
+            display,
+            Some(
+                iss_core::Display::Inline
+                    | iss_core::Display::InlineBlock
+                    | iss_core::Display::InlineFlex
+                    | iss_core::Display::InlineGrid
+            )
+        );
         Self {
             has_position,
             is_relative,
@@ -297,11 +328,17 @@ impl IssItemMeta {
             has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
             float: style.float(),
             clear: style.clear(),
+            shape_outside: style.shape_outside().unwrap_or(iss_core::ShapeOutside::None),
+            establishes_bfc,
+            is_inline_level,
             break_before: style.break_before(),
             break_after: style.break_after(),
             break_inside: style.break_inside(),
             column_span: style.column_span().unwrap_or(iss_core::ColumnSpan::None),
+            margin_top: margin[0],
+            margin_right: margin[1],
             margin_bottom: margin[2],
+            margin_left: margin[3],
             has_flex_grid,
             flex_grid,
             scroll_snap_align: style.scroll_snap_align(),
@@ -1130,7 +1167,9 @@ pub(crate) fn downcast_box_tree_state(tree: &Tree) -> Option<&IssBoxTreeState> {
 #[inline]
 pub(crate) fn read_iss_item_meta(tree: &Tree) -> Option<IssItemMeta> {
     let inner = unwrap_transparent_scopes(tree);
-    downcast_box_tree_state(inner).map(|st| st.meta)
+    downcast_box_tree_state(inner)
+        .map(|st| st.meta)
+        .or_else(|| crate::typography::read_iss_text_item_meta(inner))
 }
 
 /// Returns `true` when `tree` (unwrapping transparent scopes) represents an active `sr-only`

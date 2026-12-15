@@ -208,6 +208,14 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_display(Display::Contents);
             true
         }
+        "flow-root" => {
+            style.set_display(Display::FlowRoot);
+            true
+        }
+        "table" => {
+            style.set_display(Display::Table);
+            true
+        }
         "hidden" => {
             style.set_display(Display::None);
             true

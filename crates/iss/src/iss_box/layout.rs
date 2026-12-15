@@ -967,6 +967,32 @@ where
             )
         });
 
+        // Propagate or isolate active `FloatExclusionList` across this box's padding/border:
+        // - BFC boxes isolate inner content from outer floats (push empty exclusion list).
+        // - Non-BFC block boxes shift outer floats by `(border+pad.left, border+pad.top)` so
+        //   inner inline text wraps cleanly around outer floats while the box background spans behind.
+        let _float_ex_guard = {
+            let active = crate::frame_context::FrameContext::with(|fc| {
+                fc.float_exclusions.borrow().last().cloned()
+            });
+            match active {
+                Some(ref list) if !list.is_empty() => {
+                    if cfg.meta.establishes_bfc {
+                        crate::frame_context::FloatExclusionGuard::push(
+                            crate::frame_context::FloatExclusionList::default(),
+                        )
+                    } else {
+                        let shift_x = b_pad.left + u_pad.left + cfg.margin[3];
+                        let shift_y = b_pad.top + u_pad.top + cfg.margin[0];
+                        crate::frame_context::FloatExclusionGuard::push(
+                            list.shifted(shift_x, shift_y),
+                        )
+                    }
+                }
+                _ => crate::frame_context::FloatExclusionGuard::none(),
+            }
+        };
+
         // Explicitly guarded scrollable path: `user_pad` is ONLY delegated to the inner
         // `Scrollable(Container(inner).padding(u_pad))` when `has_wrapped_scrollable` is true!
         if cfg.is_scrollable && has_wrapped_scrollable {
@@ -1428,15 +1454,26 @@ where
             let size = resolve_finite(limits, cfg.width, cfg.height, intrinsic);
             return layout::Node::with_children(size, placed);
         }
-        let content_node = content
+        let raw_node = content
             .as_widget_mut()
-            .layout(&mut child_trees[0], renderer, &inner_limits)
-            .move_to(Point::new(total_pad.left, total_pad.top));
+            .layout(&mut child_trees[0], renderer, &inner_limits);
         let intrinsic = Size::new(
-            content_node.size().width + pad_h,
-            content_node.size().height + pad_v,
+            raw_node.size().width + pad_h,
+            raw_node.size().height + pad_v,
         );
         let size = resolve_finite(limits, cfg.width, cfg.height, intrinsic);
+        // Under RTL, single-child non-block `box_tw` (`display: flex; justify-content: flex-start`)
+        // places its child flush against the inline-start (right) padding edge.
+        let rtl_dx = if !cfg.is_block_container
+            && !cfg.content_is_layout_delegate
+            && cfg.align_x.is_none()
+            && crate::selector_ctx::is_current_direction_rtl()
+        {
+            ((size.width - pad_h - raw_node.size().width).max(0.0)).round()
+        } else {
+            0.0
+        };
+        let content_node = raw_node.move_to(Point::new(total_pad.left + rtl_dx, total_pad.top));
         layout::Node::with_children(size, vec![content_node])
     }
 

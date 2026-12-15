@@ -131,6 +131,159 @@ impl Drop for FirstBaselineProbeGuard {
     }
 }
 
+/// Single active floated box exclusion band in local coordinate space of the enclosing
+/// `IssFloatFlow` or non-BFC descendant block.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FloatExclusion {
+    pub(crate) is_right: bool,
+    /// Margin-box exclusion rectangle in current local coordinates.
+    pub(crate) rect: Rectangle,
+    /// Border-box rectangle (inside float margins) for `shape-outside: circle(...)` geometry.
+    pub(crate) border_rect: Rectangle,
+    pub(crate) shape: iss_core::ShapeOutside,
+}
+
+/// Scoped list of active float exclusions propagated into line-by-line text shaping and
+/// shifted across non-BFC descendant block borders/padding.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FloatExclusionList {
+    pub(crate) entries: Vec<FloatExclusion>,
+}
+
+impl FloatExclusionList {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Shifts all active float exclusions into a child box starting at `(dx, dy)`.
+    pub(crate) fn shifted(&self, dx: f32, dy: f32) -> Self {
+        let mut out = Vec::with_capacity(self.entries.len());
+        for &e in &self.entries {
+            let rect = Rectangle {
+                x: e.rect.x - dx,
+                y: e.rect.y - dy,
+                width: e.rect.width,
+                height: e.rect.height,
+            };
+            if rect.y + rect.height <= 1e-4 {
+                continue;
+            }
+            let border_rect = Rectangle {
+                x: e.border_rect.x - dx,
+                y: e.border_rect.y - dy,
+                width: e.border_rect.width,
+                height: e.border_rect.height,
+            };
+            out.push(FloatExclusion {
+                is_right: e.is_right,
+                rect,
+                border_rect,
+                shape: e.shape,
+            });
+        }
+        Self { entries: out }
+    }
+
+    /// Computes available horizontal `(lx, rx)` line-box bounds for vertical span `[y0..y1]`.
+    pub(crate) fn band_edges(&self, y0: f32, y1: f32, avail_w: f32) -> (f32, f32) {
+        let mut lx: f32 = 0.0;
+        let mut rx: f32 = avail_w;
+        for e in &self.entries {
+            if e.rect.y < y1 && e.rect.y + e.rect.height > y0 + 1e-4 {
+                if let Some(frac) = e.shape.circle_fraction() {
+                    let cx = e.border_rect.x + e.border_rect.width * 0.5;
+                    let cy = e.border_rect.y + e.border_rect.height * 0.5;
+                    let r = e.border_rect.width.min(e.border_rect.height) * frac;
+                    let dy = if cy < y0 {
+                        y0 - cy
+                    } else if cy > y1 {
+                        cy - y1
+                    } else {
+                        0.0
+                    };
+                    if dy < r {
+                        let dx = (r * r - dy * dy).sqrt();
+                        if e.is_right {
+                            let ml = (e.border_rect.x - e.rect.x).max(0.0);
+                            rx = rx.min((cx - dx - ml).max(e.rect.x));
+                        } else {
+                            let mr = ((e.rect.x + e.rect.width)
+                                - (e.border_rect.x + e.border_rect.width))
+                                .max(0.0);
+                            lx = lx.max((cx + dx + mr).min(e.rect.x + e.rect.width));
+                        }
+                    }
+                } else if e.is_right {
+                    rx = rx.min(e.rect.x);
+                } else {
+                    lx = lx.max(e.rect.x + e.rect.width);
+                }
+            }
+        }
+        let lx = lx.clamp(0.0, avail_w);
+        let rx = rx.clamp(lx, avail_w);
+        (lx, rx)
+    }
+
+    /// Lightweight deterministic signature over active exclusions for text layout cache keys.
+    pub(crate) fn signature(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for e in &self.entries {
+            let vals = [
+                u32::from(e.is_right),
+                e.rect.x.to_bits(),
+                e.rect.y.to_bits(),
+                e.rect.width.to_bits(),
+                e.rect.height.to_bits(),
+                e.border_rect.x.to_bits(),
+                e.border_rect.y.to_bits(),
+                match e.shape {
+                    iss_core::ShapeOutside::None => 0,
+                    iss_core::ShapeOutside::Circle(bp) => 10_000 + u32::from(bp),
+                    iss_core::ShapeOutside::Ellipse => 2,
+                    iss_core::ShapeOutside::MarginBox => 3,
+                },
+            ];
+            for v in vals {
+                h ^= u64::from(v);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+}
+
+/// Scoped RAII guard pushing a [`FloatExclusionList`] onto [`FrameContext::float_exclusions`].
+pub(crate) struct FloatExclusionGuard {
+    pushed: bool,
+}
+
+impl FloatExclusionGuard {
+    #[inline]
+    pub(crate) fn push(list: FloatExclusionList) -> Self {
+        FrameContext::with(|ctx| {
+            ctx.float_exclusions.borrow_mut().push(list);
+        });
+        Self { pushed: true }
+    }
+
+    #[inline]
+    pub(crate) fn none() -> Self {
+        Self { pushed: false }
+    }
+}
+
+impl Drop for FloatExclusionGuard {
+    fn drop(&mut self) {
+        if self.pushed {
+            let _ = FrameContext::try_with(|ctx| {
+                ctx.float_exclusions.borrow_mut().pop();
+            });
+        }
+    }
+}
+
 /// Scoped RAII guard for [`FrameContext::layout_probe_mode`].
 pub(crate) struct LayoutProbeGuard {
     prev: LayoutProbeMode,
@@ -865,6 +1018,7 @@ pub(crate) struct FrameContext {
     pub(crate) layout_cb_stack: RefCell<Vec<iced::Size>>,
     pub(crate) layout_probe_mode: Cell<LayoutProbeMode>,
     pub(crate) throwaway_probe_depth: Cell<u32>,
+    pub(crate) float_exclusions: RefCell<Vec<FloatExclusionList>>,
     pub(crate) multicol_text_ctx: Cell<Option<MultiColTextCtx>>,
     pub(crate) multicol_text_used_cols: Cell<usize>,
     pub(crate) first_baseline_probe_active: Cell<bool>,
@@ -962,6 +1116,7 @@ impl FrameContext {
             layout_cb_stack: RefCell::new(Vec::new()),
             layout_probe_mode: Cell::new(LayoutProbeMode::Normal),
             throwaway_probe_depth: Cell::new(0),
+            float_exclusions: RefCell::new(Vec::new()),
             multicol_text_ctx: Cell::new(None),
             multicol_text_used_cols: Cell::new(0),
             first_baseline_probe_active: Cell::new(false),

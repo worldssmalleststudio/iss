@@ -316,6 +316,8 @@ macro_rules! impl_layout_builders {
                 grid => PropValue::Display(Display::Grid);
                 inline_grid => PropValue::Display(Display::InlineGrid);
                 contents => PropValue::Display(Display::Contents);
+                flow_root => PropValue::Display(Display::FlowRoot);
+                table => PropValue::Display(Display::Table);
                 hidden => PropValue::Display(Display::None);
                 visible => PropValue::Visibility(Visibility::Visible);
                 invisible => PropValue::Visibility(Visibility::Hidden);

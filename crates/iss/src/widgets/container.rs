@@ -1877,11 +1877,37 @@ pub(crate) fn build_iss_box_config_with_ctx(
             has_pointer_events_auto: pointer_events == Some(PointerEvents::Auto),
             float: mask.contains(PropId::Float).then_some(rt.float),
             clear: mask.contains(PropId::Clear).then_some(rt.clear),
+            shape_outside: style.shape_outside().unwrap_or_default(),
+            establishes_bfc: clip_x
+                || clip_y
+                || is_scrollable
+                || !mask.contains(PropId::Display)
+                || matches!(
+                    rt.display,
+                    Display::FlowRoot
+                        | Display::Flex
+                        | Display::Grid
+                        | Display::Table
+                        | Display::InlineBlock
+                        | Display::InlineFlex
+                        | Display::InlineGrid
+                ),
+            is_inline_level: mask.contains(PropId::Display)
+                && matches!(
+                    rt.display,
+                    Display::Inline
+                        | Display::InlineBlock
+                        | Display::InlineFlex
+                        | Display::InlineGrid
+                ),
             break_before: mask.contains(PropId::BreakBefore).then_some(rt.break_before),
             break_after: mask.contains(PropId::BreakAfter).then_some(rt.break_after),
             break_inside: mask.contains(PropId::BreakInside).then_some(rt.break_inside),
             column_span: style.column_span().unwrap_or(ColumnSpan::None),
+            margin_top: margin[0],
+            margin_right: margin[1],
             margin_bottom: margin[2],
+            margin_left: margin[3],
             has_flex_grid,
             flex_grid,
             scroll_snap_align: mask.contains(PropId::ScrollSnapAlign).then_some(rt.scroll_snap_align),

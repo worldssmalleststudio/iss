@@ -44,10 +44,11 @@ use crate::{
     ObjectFit, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
     PointerEvents, PosAxis, Position, Position2D, RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign,
     ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarGutter, ScrollbarWidth,
-    DropShadowPreset, ShadowPreset, StepPosition, TableLayout, TextAlign, TextDecorationLine,
+    DropShadowPreset, ShadowPreset, ShapeOutside, StepPosition, TableLayout, TextAlign, TextDecorationLine,
     TextDecorationSkipInk, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
+    TextDecorationThickness, TextOrientation, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
     TouchAction, TransformStyle, TransitionBehavior, UserSelect, VerticalAlign, Visibility,
+    WritingMode,
     WhiteSpace, WordBreak, ZIndex,
 };
 

@@ -428,11 +428,37 @@ where
 use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
 use crate::iss_box::read_iss_item_meta;
 
-/// Tree metadata state attaching `float-*` and `clear-*` info for [`IssFloatFlow`].
+/// Tree metadata state attaching `float-*`, `clear-*`, BFC, margin, and `shape-outside` info
+/// for [`IssFloatFlow`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FloatMetaState {
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
+    pub(crate) establishes_bfc: bool,
+    pub(crate) is_inline_level: bool,
+    pub(crate) has_explicit_width: bool,
+    pub(crate) margin_top: f32,
+    pub(crate) margin_right: f32,
+    pub(crate) margin_bottom: f32,
+    pub(crate) margin_left: f32,
+    pub(crate) shape_outside: iss_core::ShapeOutside,
+}
+
+impl Default for FloatMetaState {
+    fn default() -> Self {
+        Self {
+            float: None,
+            clear: None,
+            establishes_bfc: false,
+            is_inline_level: false,
+            has_explicit_width: false,
+            margin_top: 0.0,
+            margin_right: 0.0,
+            margin_bottom: 0.0,
+            margin_left: 0.0,
+            shape_outside: iss_core::ShapeOutside::None,
+        }
+    }
 }
 
 /// CSS Float/Clear Block Formatting Context container (`flow_tw`).
@@ -463,23 +489,27 @@ impl<'a, Message, Theme, Renderer> IssFloatFlow<'a, Message, Theme, Renderer> {
 }
 
 fn find_float_meta(tree: &Tree) -> FloatMetaState {
+    let from_meta = |m: crate::iss_box::IssItemMeta| FloatMetaState {
+        float: m.float,
+        clear: m.clear,
+        establishes_bfc: m.establishes_bfc,
+        is_inline_level: m.is_inline_level,
+        has_explicit_width: m.flex_grid.has_explicit_width,
+        margin_top: m.margin_top,
+        margin_right: m.margin_right,
+        margin_bottom: m.margin_bottom,
+        margin_left: m.margin_left,
+        shape_outside: m.shape_outside,
+    };
     if let Some(m) = read_iss_item_meta(tree) {
-        return FloatMetaState {
-            float: m.float,
-            clear: m.clear,
-        };
+        return from_meta(m);
     }
     if tree.children.len() == 1
-        && let Some(m) = read_iss_item_meta(&tree.children[0]) {
-            return FloatMetaState {
-                float: m.float,
-                clear: m.clear,
-            };
-        }
-    FloatMetaState {
-        float: None,
-        clear: None,
+        && let Some(m) = read_iss_item_meta(&tree.children[0])
+    {
+        return from_meta(m);
     }
+    FloatMetaState::default()
 }
 
 fn active_band_edges(
@@ -587,6 +617,7 @@ where
 
         let mut left_floats: Vec<Rectangle> = Vec::new();
         let mut right_floats: Vec<Rectangle> = Vec::new();
+        let mut float_exclusions: Vec<crate::frame_context::FloatExclusion> = Vec::new();
         let mut nodes: Vec<layout::Node> = Vec::with_capacity(self.children.len());
         let mut cursor_y: f32 = 0.0;
         let mut float_top_floor: f32 = 0.0;
@@ -622,11 +653,24 @@ where
                         }
                     };
                     float_top_floor = float_top_floor.max(y);
-                    left_floats.push(Rectangle {
+                    let rect = Rectangle {
                         x: placed_x,
                         y,
                         width: sz.width,
                         height: sz.height,
+                    };
+                    let border_rect = Rectangle {
+                        x: placed_x + meta.margin_left,
+                        y: y + meta.margin_top,
+                        width: (sz.width - meta.margin_left - meta.margin_right).max(0.0),
+                        height: (sz.height - meta.margin_top - meta.margin_bottom).max(0.0),
+                    };
+                    left_floats.push(rect);
+                    float_exclusions.push(crate::frame_context::FloatExclusion {
+                        is_right: false,
+                        rect,
+                        border_rect,
+                        shape: meta.shape_outside,
                     });
                     nodes.push(node.move_to(Point::new(placed_x.round(), y.round())));
                 }
@@ -650,45 +694,120 @@ where
                         }
                     };
                     float_top_floor = float_top_floor.max(y);
-                    right_floats.push(Rectangle {
+                    let rect = Rectangle {
                         x: placed_x,
                         y,
                         width: sz.width,
                         height: sz.height,
+                    };
+                    let border_rect = Rectangle {
+                        x: placed_x + meta.margin_left,
+                        y: y + meta.margin_top,
+                        width: (sz.width - meta.margin_left - meta.margin_right).max(0.0),
+                        height: (sz.height - meta.margin_top - meta.margin_bottom).max(0.0),
+                    };
+                    right_floats.push(rect);
+                    float_exclusions.push(crate::frame_context::FloatExclusion {
+                        is_right: true,
+                        rect,
+                        border_rect,
+                        shape: meta.shape_outside,
                     });
                     nodes.push(node.move_to(Point::new(placed_x.round(), y.round())));
                 }
                 Some(Float::None | Float::Start | Float::End) | None => {
                     let hint = child.as_widget().size();
-                    let mut y = cleared_y;
-                    let (placed_x, final_node) = loop {
-                        let (lx, rx, has_any) =
-                            active_band_edges(&left_floats, &right_floats, container_w, y, 1.0);
-                        let avail_w = (rx - lx).max(0.0);
-                        let min_w = if hint.width.is_fill() { avail_w } else { 0.0 };
+                    // CSS 2.2 Section 9.5.2 clearance margin absorption: when clearance moves an
+                    // element below preceding floats (`cleared_y > cursor_y`), its border top sits
+                    // at `max(cleared_y, cursor_y + mt)`, absorbing `mt` into the clearance gap.
+                    let eff_y = if cleared_y > cursor_y + 1e-4 {
+                        (cleared_y - meta.margin_top).max(cursor_y)
+                    } else {
+                        cleared_y
+                    };
+                    let fill_block_auto = !meta.is_inline_level
+                        && !meta.has_explicit_width
+                        && !matches!(hint.width, Length::Fixed(_));
+
+                    if !meta.establishes_bfc {
+                        // Non-BFC normal-flow block or inline text: stretches full container width
+                        // behind active floats while forwarding scoped `FloatExclusionList` to
+                        // inner line-by-line text shaping!
+                        let shifted = crate::frame_context::FloatExclusionList {
+                            entries: float_exclusions.clone(),
+                        }
+                        .shifted(0.0, eff_y);
+                        let _ex_guard = if shifted.is_empty() {
+                            crate::frame_context::FloatExclusionGuard::none()
+                        } else {
+                            crate::frame_context::FloatExclusionGuard::push(shifted)
+                        };
+                        let min_w = if hint.width.is_fill() || fill_block_auto {
+                            container_w
+                        } else {
+                            0.0
+                        };
                         let child_limits = layout::Limits::new(
                             Size::new(min_w, 0.0),
-                            Size::new(avail_w, f32::INFINITY),
+                            Size::new(container_w, f32::INFINITY),
                         );
                         let node = child.as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
                             &child_limits,
                         );
-                        let sz = node.size();
-                        if !has_any || sz.width <= avail_w + 0.5 {
-                            break (lx, node);
-                        }
-                        if let Some(ny) = next_float_bottom_after(&left_floats, &right_floats, y) {
-                            y = ny;
-                        } else {
-                            break (lx, node);
-                        }
-                    };
-                    let ch = final_node.size().height;
-                    nodes.push(final_node.move_to(Point::new(placed_x.round(), y.round())));
-                    cursor_y = y + ch;
-                    float_top_floor = float_top_floor.max(cursor_y);
+                        let ch = node.size().height;
+                        nodes.push(node.move_to(Point::new(0.0, eff_y.round())));
+                        cursor_y = eff_y + ch;
+                        float_top_floor = float_top_floor.max(cursor_y);
+                    } else {
+                        // BFC block (`overflow-hidden`, `flow-root`, `flex`, `grid`, `table`):
+                        // avoids floats horizontally inside `[lx..rx]` and drops below if needed.
+                        // Query active floats at the border-box top (`y + meta.margin_top`) so
+                        // CSS 2.2 §9.5.2 clearance margin absorption does not falsely collide with
+                        // a cleared float inside the absorbed top margin region!
+                        let mut y = eff_y;
+                        let (placed_x, final_node) = loop {
+                            let border_y = y + meta.margin_top;
+                            let (lx, rx, has_any) = active_band_edges(
+                                &left_floats,
+                                &right_floats,
+                                container_w,
+                                border_y,
+                                1.0,
+                            );
+                            let avail_w = (rx - lx).max(0.0);
+                            let min_w = if hint.width.is_fill() || fill_block_auto {
+                                avail_w
+                            } else {
+                                0.0
+                            };
+                            let child_limits = layout::Limits::new(
+                                Size::new(min_w, 0.0),
+                                Size::new(avail_w, f32::INFINITY),
+                            );
+                            let node = child.as_widget_mut().layout(
+                                &mut tree.children[i],
+                                renderer,
+                                &child_limits,
+                            );
+                            let sz = node.size();
+                            if !has_any || sz.width <= avail_w + 0.5 {
+                                break (lx, node);
+                            }
+                            if let Some(ny) =
+                                next_float_bottom_after(&left_floats, &right_floats, border_y)
+                            {
+                                y = (ny - meta.margin_top).max(y);
+                            } else {
+                                break (lx, node);
+                            }
+                        };
+                        let ch = final_node.size().height;
+                        nodes.push(final_node.move_to(Point::new(placed_x.round(), y.round())));
+                        cursor_y = y + ch;
+                        float_top_floor = float_top_floor.max(cursor_y);
+                    }
                 }
             }
         }
@@ -764,27 +883,45 @@ where
         viewport: &Rectangle,
     ) {
         let clip_active = has_active_rounded_clip();
-        for ((child, child_tree), child_layout) in self
-            .children
-            .iter()
-            .zip(&tree.children)
-            .zip(layout.children())
-        {
-            let _r = if clip_active {
-                Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
-            } else {
-                None
-            };
-            child.as_widget().draw(
-                child_tree,
-                renderer,
-                theme,
-                style,
-                child_layout,
-                cursor,
-                viewport,
-            );
-        }
+        let child_layouts: Vec<Layout<'_>> = layout.children().collect();
+        // CSS 2.2 Appendix E painting order: paint normal-flow non-floated children first (step 4),
+        // then floated boxes in their own layer on top (step 5) so non-BFC block backgrounds extend
+        // cleanly behind floats without bleeding over float surfaces.
+        let draw_pass = |r: &mut Renderer, draw_floats: bool| {
+            for ((child, child_tree), &child_layout) in self
+                .children
+                .iter()
+                .zip(&tree.children)
+                .zip(&child_layouts)
+            {
+                let meta = find_float_meta(child_tree);
+                let is_float = matches!(
+                    meta.float,
+                    Some(Float::Left | Float::Right | Float::Start | Float::End)
+                );
+                if is_float != draw_floats {
+                    continue;
+                }
+                let _r = if clip_active {
+                    Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+                } else {
+                    None
+                };
+                child.as_widget().draw(
+                    child_tree,
+                    r,
+                    theme,
+                    style,
+                    child_layout,
+                    cursor,
+                    viewport,
+                );
+            }
+        };
+        draw_pass(renderer, false);
+        renderer.with_layer(*viewport, |r| {
+            draw_pass(r, true);
+        });
     }
 
     fn mouse_interaction(
