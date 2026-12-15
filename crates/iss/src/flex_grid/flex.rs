@@ -1499,10 +1499,20 @@ where
                             if cross_rev {
                                 0.0
                             } else {
+                                (snap_lc - actual_cross).round()
+                            }
+                        }
+                        AlignItems::EndSafe => {
+                            if cross_rev {
+                                0.0
+                            } else {
                                 (snap_lc - actual_cross).max(0.0).round()
                             }
                         }
                         AlignItems::Center => {
+                            ((snap_lc - actual_cross) * 0.5).round()
+                        }
+                        AlignItems::CenterSafe => {
                             ((snap_lc - actual_cross) * 0.5).max(0.0).round()
                         }
                         AlignItems::Baseline => {
@@ -1519,7 +1529,9 @@ where
                     || matches!(
                         eff_justify,
                         JustifyContent::Center
+                            | JustifyContent::CenterSafe
                             | JustifyContent::End
+                            | JustifyContent::EndSafe
                             | JustifyContent::Around
                             | JustifyContent::Evenly
                             | JustifyContent::Between

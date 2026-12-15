@@ -28,6 +28,8 @@ pub enum AlignItems {
     Center = 3,
     Baseline = 4,
     Stretch = 5,
+    EndSafe = 6,
+    CenterSafe = 7,
 }
 
 /// Per-item cross-axis alignment (`self-*`).
@@ -40,6 +42,8 @@ pub enum AlignSelf {
     Center = 4,
     Stretch = 5,
     Baseline = 6,
+    EndSafe = 7,
+    CenterSafe = 8,
 }
 
 /// Multi-line / 2D cross-axis track distribution (`content-*`).
@@ -55,6 +59,8 @@ pub enum AlignContent {
     Evenly = 7,
     Stretch = 8,
     Baseline = 9,
+    EndSafe = 10,
+    CenterSafe = 11,
 }
 
 /// Main-axis / inline track justification (`justify-*`).
@@ -69,6 +75,8 @@ pub enum JustifyContent {
     Around = 6,
     Evenly = 7,
     Stretch = 8,
+    EndSafe = 9,
+    CenterSafe = 10,
 }
 
 /// Inline-axis item alignment inside grid cells (`justify-items-*`).
@@ -80,6 +88,8 @@ pub enum JustifyItems {
     Center = 3,
     Stretch = 4,
     Normal = 5,
+    EndSafe = 6,
+    CenterSafe = 7,
 }
 
 /// Per-item inline-axis alignment inside a grid cell (`justify-self-*`).
@@ -91,6 +101,8 @@ pub enum JustifySelf {
     End = 3,
     Center = 4,
     Stretch = 5,
+    EndSafe = 6,
+    CenterSafe = 7,
 }
 
 /// Maximum number of explicit custom tracks stored inline in a `Copy` [`GridTemplate`].

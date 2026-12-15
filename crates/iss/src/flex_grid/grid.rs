@@ -21,8 +21,8 @@ use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
 use super::flex::FlexPaintOrderState;
 use super::{
     align_content_to_distribution, compute_appendix_e_paint_order, compute_distribution,
-    effective_align_items, effective_justify_items, justify_to_distribution, read_child_meta,
-    FlexGridItemMeta,
+    effective_align_items, effective_justify_items, first_leaf_y_offset, justify_to_distribution,
+    read_child_meta, FlexGridItemMeta,
 };
 
 /// 2D CSS Grid layout widget supporting arbitrary-length template tracks, `repeat(auto-fit/fill)`,
@@ -1547,6 +1547,10 @@ where
         let mut row_intrinsics = vec![0.0_f32; total_rows];
         let mut multi_row_reqs: Vec<(usize, usize, f32)> = Vec::new();
         let mut row_nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
+        let mut item_baseline = vec![0.0_f32; n];
+        let mut row_max_baseline = vec![0.0_f32; total_rows];
+        let mut row_max_descent = vec![0.0_f32; total_rows];
+        let mut row_has_baseline = vec![false; total_rows];
 
         for &i in &ordered {
             let cell = cells[i];
@@ -1563,12 +1567,21 @@ where
             };
             let area_w = (raw_x1.round() - raw_x0.round()).max(0.0);
             let jx = effective_justify_items(eff_justify_items, metas[i].justify_self);
+            let ay = effective_align_items(eff_align_items, metas[i].align_self);
+            let child_size_hint = self.children[i].as_widget().size();
+            let has_fixed_w = matches!(child_size_hint.width, Length::Fixed(_));
             let stretch_x = matches!(jx, JustifyItems::Stretch | JustifyItems::Normal)
                 && !metas[i].has_explicit_width
-                && !matches!(self.children[i].as_widget().size().width, Length::Fixed(_));
+                && !has_fixed_w;
+            let allow_overflow_w = has_fixed_w && (metas[i].margin_auto_mask & 0b1010) == 0;
+            let probe_max_w = if allow_overflow_w {
+                f32::INFINITY
+            } else {
+                area_w
+            };
             let probe_limits = layout::Limits::new(
                 Size::new(if stretch_x { area_w } else { 0.0 }, 0.0),
-                Size::new(area_w, f32::INFINITY),
+                Size::new(probe_max_w, f32::INFINITY),
             );
             let _subgrid_cols_guard = crate::frame_context::SubgridColsGuard::enter(
                 crate::frame_context::SubgridAxisCtx {
@@ -1583,12 +1596,28 @@ where
                     peer_snaps.as_ref().map(|p| (p, i)),
                 )
             });
+            let bl_guard =
+                (ay == AlignItems::Baseline).then(crate::frame_context::FirstBaselineProbeGuard::enter);
             let node = self.children[i].as_widget_mut().layout(
                 &mut tree.children[i],
                 renderer,
                 &probe_limits,
             );
             let h = node.size().height;
+            if let Some(ref g) = bl_guard {
+                let bl = g
+                    .take_local_baseline()
+                    .map(|local_bl| first_leaf_y_offset(&node) + local_bl)
+                    .or(metas[i].baseline_hint)
+                    .unwrap_or(h);
+                item_baseline[i] = bl;
+                if cell.rspan == 1 && h.is_finite() {
+                    row_has_baseline[cell.row] = true;
+                    row_max_baseline[cell.row] = row_max_baseline[cell.row].max(bl);
+                    row_max_descent[cell.row] = row_max_descent[cell.row].max((h - bl).max(0.0));
+                }
+            }
+            drop(bl_guard);
             row_nodes[i] = Some(node);
             if !h.is_finite() {
                 continue;
@@ -1597,6 +1626,12 @@ where
                 row_intrinsics[cell.row] = row_intrinsics[cell.row].max(h);
             } else {
                 multi_row_reqs.push((cell.row, cell.rspan, h));
+            }
+        }
+        for r in 0..total_rows {
+            if row_has_baseline[r] {
+                row_intrinsics[r] =
+                    row_intrinsics[r].max(row_max_baseline[r] + row_max_descent[r]);
             }
         }
 
@@ -1739,12 +1774,26 @@ where
             let node = if can_reuse_row_node {
                 row_nodes[i].take().expect("checked")
             } else {
+                let item_max_w = if matches!(child_size.width, Length::Fixed(_))
+                    && (m.margin_auto_mask & 0b1010) == 0
+                {
+                    f32::INFINITY
+                } else {
+                    area_w
+                };
+                let item_max_h = if matches!(child_size.height, Length::Fixed(_))
+                    && (m.margin_auto_mask & 0b0101) == 0
+                {
+                    f32::INFINITY
+                } else {
+                    area_h
+                };
                 let item_limits = layout::Limits::new(
                     Size::new(
                         if stretch_x { area_w } else { 0.0 },
                         if stretch_y { area_h } else { 0.0 },
                     ),
-                    Size::new(area_w, area_h),
+                    Size::new(item_max_w, item_max_h),
                 );
                 let _subgrid_cols_guard = crate::frame_context::SubgridColsGuard::enter(
                     crate::frame_context::SubgridAxisCtx {
@@ -1780,13 +1829,21 @@ where
             let pos_x = match jx {
                 JustifyItems::Start | JustifyItems::Normal | JustifyItems::Stretch => {
                     if is_rtl {
-                        (raw_x1 - sz.width).max(raw_x0).round()
+                        (raw_x1 - sz.width).round()
                     } else {
                         area_x
                     }
                 }
-                JustifyItems::Center => (raw_x0 + ((raw_w - sz.width) * 0.5).max(0.0)).round(),
+                JustifyItems::Center => (raw_x0 + (raw_w - sz.width) * 0.5).round(),
+                JustifyItems::CenterSafe => (raw_x0 + ((raw_w - sz.width) * 0.5).max(0.0)).round(),
                 JustifyItems::End => {
+                    if is_rtl {
+                        area_x
+                    } else {
+                        (raw_x1 - sz.width).round()
+                    }
+                }
+                JustifyItems::EndSafe => {
                     if is_rtl {
                         area_x
                     } else {
@@ -1795,9 +1852,14 @@ where
                 }
             };
             let pos_y = match ay {
-                AlignItems::Start | AlignItems::Stretch | AlignItems::Baseline => area_y,
-                AlignItems::Center => (raw_y0 + ((raw_h - sz.height) * 0.5).max(0.0)).round(),
-                AlignItems::End => (raw_y1 - sz.height).max(raw_y0).round(),
+                AlignItems::Start | AlignItems::Stretch => area_y,
+                AlignItems::Baseline => {
+                    (area_y + (row_max_baseline[cell.row] - item_baseline[i]).max(0.0)).round()
+                }
+                AlignItems::Center => (raw_y0 + (raw_h - sz.height) * 0.5).round(),
+                AlignItems::CenterSafe => (raw_y0 + ((raw_h - sz.height) * 0.5).max(0.0)).round(),
+                AlignItems::End => (raw_y1 - sz.height).round(),
+                AlignItems::EndSafe => (raw_y1 - sz.height).max(raw_y0).round(),
             };
 
             placed[i] = Some(node.move_to(Point::new(pos_x, pos_y)));

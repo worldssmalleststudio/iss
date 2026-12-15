@@ -98,6 +98,40 @@ impl Drop for MultiColTextGuard {
     }
 }
 
+/// Scoped RAII guard probing the first-line text baseline offset inside a grid/flex child.
+pub(crate) struct FirstBaselineProbeGuard {
+    prev_active: bool,
+    prev_local_y: Option<f32>,
+}
+
+impl FirstBaselineProbeGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        FrameContext::with(|fc| {
+            let prev_active = fc.first_baseline_probe_active.replace(true);
+            let prev_local_y = fc.first_baseline_local_y.replace(None);
+            Self {
+                prev_active,
+                prev_local_y,
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn take_local_baseline(&self) -> Option<f32> {
+        FrameContext::with(|fc| fc.first_baseline_local_y.get())
+    }
+}
+
+impl Drop for FirstBaselineProbeGuard {
+    fn drop(&mut self) {
+        let _ = FrameContext::try_with(|fc| {
+            fc.first_baseline_probe_active.set(self.prev_active);
+            fc.first_baseline_local_y.set(self.prev_local_y);
+        });
+    }
+}
+
 /// Scoped RAII guard for [`FrameContext::layout_probe_mode`].
 pub(crate) struct LayoutProbeGuard {
     prev: LayoutProbeMode,
@@ -698,6 +732,8 @@ pub(crate) struct FrameContext {
     pub(crate) layout_probe_mode: Cell<LayoutProbeMode>,
     pub(crate) multicol_text_ctx: Cell<Option<MultiColTextCtx>>,
     pub(crate) multicol_text_used_cols: Cell<usize>,
+    pub(crate) first_baseline_probe_active: Cell<bool>,
+    pub(crate) first_baseline_local_y: Cell<Option<f32>>,
     pub(crate) scroll_flex_cross_h: Cell<Option<f32>>,
     pub(crate) delegate_insets: Cell<Option<DelegateInsets>>,
     pub(crate) in_flex_item_layout: Cell<bool>,
@@ -790,6 +826,8 @@ impl FrameContext {
             layout_probe_mode: Cell::new(LayoutProbeMode::Normal),
             multicol_text_ctx: Cell::new(None),
             multicol_text_used_cols: Cell::new(0),
+            first_baseline_probe_active: Cell::new(false),
+            first_baseline_local_y: Cell::new(None),
             scroll_flex_cross_h: Cell::new(None),
             delegate_insets: Cell::new(None),
             in_flex_item_layout: Cell::new(false),

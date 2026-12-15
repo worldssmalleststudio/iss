@@ -609,6 +609,18 @@ impl<'a> TextConfig<'a> {
                 .map(Pixels)
                 .unwrap_or_else(|| renderer.default_size());
             let iced_lh = resolve_iced_line_height(self.line_height, resolved_size.0);
+            crate::frame_context::FrameContext::with(|fc| {
+                if fc.first_baseline_probe_active.get() && fc.first_baseline_local_y.get().is_none()
+                {
+                    let lh_px = resolve_line_height_px(self.line_height, resolved_size.0);
+                    fc.first_baseline_local_y.set(Some(
+                        crate::typography::shaper::blink_estimated_baseline_y(
+                            resolved_size.0,
+                            lh_px,
+                        ),
+                    ));
+                }
+            });
             let nowrap = matches!(self.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
                 || self.truncate;
             let wrapping = if nowrap {
@@ -666,6 +678,18 @@ impl<'a> TextConfig<'a> {
                 .map(Pixels)
                 .unwrap_or_else(|| renderer.default_size());
             let iced_lh = resolve_iced_line_height(self.line_height, resolved_size.0);
+            crate::frame_context::FrameContext::with(|fc| {
+                if fc.first_baseline_probe_active.get() && fc.first_baseline_local_y.get().is_none()
+                {
+                    let lh_px = resolve_line_height_px(self.line_height, resolved_size.0);
+                    fc.first_baseline_local_y.set(Some(
+                        crate::typography::shaper::blink_estimated_baseline_y(
+                            resolved_size.0,
+                            lh_px,
+                        ),
+                    ));
+                }
+            });
             let h_align = resolve_horizontal_align_dir(Some(self.text_align), rtl);
             let tracking_px = self
                 .letter_spacing
@@ -768,6 +792,14 @@ impl<'a> TextConfig<'a> {
         let font_sz = self
             .font_size
             .unwrap_or_else(|| renderer.default_size().0);
+        crate::frame_context::FrameContext::with(|fc| {
+            if fc.first_baseline_probe_active.get() && fc.first_baseline_local_y.get().is_none() {
+                let lh_px = resolve_line_height_px(self.line_height, font_sz);
+                fc.first_baseline_local_y.set(Some(
+                    crate::typography::shaper::blink_estimated_baseline_y(font_sz, lh_px),
+                ));
+            }
+        });
         // Extended line-wrapping and span widths are independent of `rtl` (only `draw()`
         // horizontal alignment reads `state.cached_rtl`), so pass `rtl = false` in `props`
         // and update `state.cached_rtl` in O(1) on cache hits!

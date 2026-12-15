@@ -196,8 +196,8 @@ pub(super) fn justify_to_distribution(j: JustifyContent) -> DistributionMode {
         JustifyContent::Normal | JustifyContent::Start | JustifyContent::Stretch => {
             DistributionMode::Start
         }
-        JustifyContent::End => DistributionMode::End,
-        JustifyContent::Center => DistributionMode::Center,
+        JustifyContent::End | JustifyContent::EndSafe => DistributionMode::End,
+        JustifyContent::Center | JustifyContent::CenterSafe => DistributionMode::Center,
         JustifyContent::Between => DistributionMode::Between,
         JustifyContent::Around => DistributionMode::Around,
         JustifyContent::Evenly => DistributionMode::Evenly,
@@ -210,8 +210,8 @@ pub(super) fn align_content_to_distribution(a: AlignContent) -> DistributionMode
         | AlignContent::Start
         | AlignContent::Stretch
         | AlignContent::Baseline => DistributionMode::Start,
-        AlignContent::End => DistributionMode::End,
-        AlignContent::Center => DistributionMode::Center,
+        AlignContent::End | AlignContent::EndSafe => DistributionMode::End,
+        AlignContent::Center | AlignContent::CenterSafe => DistributionMode::Center,
         AlignContent::Between => DistributionMode::Between,
         AlignContent::Around => DistributionMode::Around,
         AlignContent::Evenly => DistributionMode::Evenly,
@@ -223,7 +223,9 @@ pub(super) fn effective_align_items(container: AlignItems, item_self: Option<Ali
         None | Some(AlignSelf::Auto) => container,
         Some(AlignSelf::Start) => AlignItems::Start,
         Some(AlignSelf::End) => AlignItems::End,
+        Some(AlignSelf::EndSafe) => AlignItems::EndSafe,
         Some(AlignSelf::Center) => AlignItems::Center,
+        Some(AlignSelf::CenterSafe) => AlignItems::CenterSafe,
         Some(AlignSelf::Stretch) => AlignItems::Stretch,
         Some(AlignSelf::Baseline) => AlignItems::Baseline,
     }
@@ -234,9 +236,23 @@ pub(super) fn effective_justify_items(container: JustifyItems, item_self: Option
         None | Some(JustifySelf::Auto) => container,
         Some(JustifySelf::Start) => JustifyItems::Start,
         Some(JustifySelf::End) => JustifyItems::End,
+        Some(JustifySelf::EndSafe) => JustifyItems::EndSafe,
         Some(JustifySelf::Center) => JustifyItems::Center,
+        Some(JustifySelf::CenterSafe) => JustifyItems::CenterSafe,
         Some(JustifySelf::Stretch) => JustifyItems::Stretch,
     }
+}
+
+/// Accumulates top `y` offsets down the first-child chain of a laid-out `layout::Node` so
+/// baseline alignment adds outer borders/padding above the first nested text leaf.
+pub(super) fn first_leaf_y_offset(node: &iced::advanced::layout::Node) -> f32 {
+    let mut y = 0.0_f32;
+    let mut cur = node;
+    while let Some(first) = cur.children().first() {
+        y += first.bounds().y;
+        cur = first;
+    }
+    y
 }
 
 /// Computes canonical W3C CSS 2.2 Appendix E painting order across direct children of

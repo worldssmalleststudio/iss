@@ -918,6 +918,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 JustifyContent::Evenly => "space-evenly",
                 JustifyContent::Stretch => "stretch",
                 JustifyContent::Normal => "normal",
+                JustifyContent::EndSafe => "safe flex-end",
+                JustifyContent::CenterSafe => "safe center",
             }
         )),
         PropValue::JustifyItems(v) => out.push(format!(
@@ -928,6 +930,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 JustifyItems::Center => "center",
                 JustifyItems::Stretch => "stretch",
                 JustifyItems::Normal => "normal",
+                JustifyItems::EndSafe => "safe end",
+                JustifyItems::CenterSafe => "safe center",
             }
         )),
         PropValue::JustifySelf(v) => out.push(format!(
@@ -938,6 +942,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 JustifySelf::End => "end",
                 JustifySelf::Center => "center",
                 JustifySelf::Stretch => "stretch",
+                JustifySelf::EndSafe => "safe end",
+                JustifySelf::CenterSafe => "safe center",
             }
         )),
         PropValue::AlignContent(v) => out.push(format!(
@@ -952,6 +958,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 AlignContent::Evenly => "space-evenly",
                 AlignContent::Baseline => "baseline",
                 AlignContent::Stretch => "stretch",
+                AlignContent::EndSafe => "safe flex-end",
+                AlignContent::CenterSafe => "safe center",
             }
         )),
         PropValue::AlignItems(v) => out.push(format!(
@@ -962,6 +970,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 AlignItems::Center => "center",
                 AlignItems::Baseline => "baseline",
                 AlignItems::Stretch => "stretch",
+                AlignItems::EndSafe => "safe flex-end",
+                AlignItems::CenterSafe => "safe center",
             }
         )),
         PropValue::AlignSelf(v) => out.push(format!(
@@ -973,6 +983,8 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
                 AlignSelf::Center => "center",
                 AlignSelf::Stretch => "stretch",
                 AlignSelf::Baseline => "baseline",
+                AlignSelf::EndSafe => "safe flex-end",
+                AlignSelf::CenterSafe => "safe center",
             }
         )),
         PropValue::OverflowX(v) => out.push(format!("overflow-x: {}{imp}", fmt_overflow(*v))),

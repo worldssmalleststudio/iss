@@ -340,8 +340,16 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_align_items(AlignItems::End);
             true
         }
+        "items-end-safe" => {
+            style.set_align_items(AlignItems::EndSafe);
+            true
+        }
         "items-center" => {
             style.set_align_items(AlignItems::Center);
+            true
+        }
+        "items-center-safe" => {
+            style.set_align_items(AlignItems::CenterSafe);
             true
         }
         "items-baseline" => {
@@ -364,8 +372,16 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_align_self(AlignSelf::End);
             true
         }
+        "self-end-safe" => {
+            style.set_align_self(AlignSelf::EndSafe);
+            true
+        }
         "self-center" => {
             style.set_align_self(AlignSelf::Center);
+            true
+        }
+        "self-center-safe" => {
+            style.set_align_self(AlignSelf::CenterSafe);
             true
         }
         "self-stretch" => {
@@ -384,12 +400,20 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_align_content(AlignContent::Center);
             true
         }
+        "content-center-safe" => {
+            style.set_align_content(AlignContent::CenterSafe);
+            true
+        }
         "content-start" => {
             style.set_align_content(AlignContent::Start);
             true
         }
         "content-end" => {
             style.set_align_content(AlignContent::End);
+            true
+        }
+        "content-end-safe" => {
+            style.set_align_content(AlignContent::EndSafe);
             true
         }
         "content-between" => {
@@ -424,8 +448,16 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_justify_content(JustifyContent::End);
             true
         }
+        "justify-end-safe" => {
+            style.set_justify_content(JustifyContent::EndSafe);
+            true
+        }
         "justify-center" => {
             style.set_justify_content(JustifyContent::Center);
+            true
+        }
+        "justify-center-safe" => {
+            style.set_justify_content(JustifyContent::CenterSafe);
             true
         }
         "justify-between" => {
@@ -452,8 +484,16 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_justify_items(JustifyItems::End);
             true
         }
+        "justify-items-end-safe" => {
+            style.set_justify_items(JustifyItems::EndSafe);
+            true
+        }
         "justify-items-center" => {
             style.set_justify_items(JustifyItems::Center);
+            true
+        }
+        "justify-items-center-safe" => {
+            style.set_justify_items(JustifyItems::CenterSafe);
             true
         }
         "justify-items-stretch" => {
@@ -476,8 +516,16 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_justify_self(JustifySelf::End);
             true
         }
+        "justify-self-end-safe" => {
+            style.set_justify_self(JustifySelf::EndSafe);
+            true
+        }
         "justify-self-center" => {
             style.set_justify_self(JustifySelf::Center);
+            true
+        }
+        "justify-self-center-safe" => {
+            style.set_justify_self(JustifySelf::CenterSafe);
             true
         }
         "justify-self-stretch" => {
@@ -489,6 +537,11 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.push_base_order(PropValue::JustifyContent(JustifyContent::Center), PropertyOrder::PLACE_CONTENT);
             true
         }
+        "place-content-center-safe" => {
+            style.push_base_order(PropValue::AlignContent(AlignContent::CenterSafe), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::CenterSafe), PropertyOrder::PLACE_CONTENT);
+            true
+        }
         "place-content-start" => {
             style.push_base_order(PropValue::AlignContent(AlignContent::Start), PropertyOrder::PLACE_CONTENT);
             style.push_base_order(PropValue::JustifyContent(JustifyContent::Start), PropertyOrder::PLACE_CONTENT);
@@ -497,6 +550,11 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
         "place-content-end" => {
             style.push_base_order(PropValue::AlignContent(AlignContent::End), PropertyOrder::PLACE_CONTENT);
             style.push_base_order(PropValue::JustifyContent(JustifyContent::End), PropertyOrder::PLACE_CONTENT);
+            true
+        }
+        "place-content-end-safe" => {
+            style.push_base_order(PropValue::AlignContent(AlignContent::EndSafe), PropertyOrder::PLACE_CONTENT);
+            style.push_base_order(PropValue::JustifyContent(JustifyContent::EndSafe), PropertyOrder::PLACE_CONTENT);
             true
         }
         "place-content-between" => {
@@ -534,9 +592,19 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.push_base_order(PropValue::JustifyItems(JustifyItems::End), PropertyOrder::PLACE_ITEMS);
             true
         }
+        "place-items-end-safe" => {
+            style.push_base_order(PropValue::AlignItems(AlignItems::EndSafe), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::EndSafe), PropertyOrder::PLACE_ITEMS);
+            true
+        }
         "place-items-center" => {
             style.push_base_order(PropValue::AlignItems(AlignItems::Center), PropertyOrder::PLACE_ITEMS);
             style.push_base_order(PropValue::JustifyItems(JustifyItems::Center), PropertyOrder::PLACE_ITEMS);
+            true
+        }
+        "place-items-center-safe" => {
+            style.push_base_order(PropValue::AlignItems(AlignItems::CenterSafe), PropertyOrder::PLACE_ITEMS);
+            style.push_base_order(PropValue::JustifyItems(JustifyItems::CenterSafe), PropertyOrder::PLACE_ITEMS);
             true
         }
         "place-items-baseline" => {
@@ -564,9 +632,19 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.push_base_order(PropValue::JustifySelf(JustifySelf::End), PropertyOrder::PLACE_SELF);
             true
         }
+        "place-self-end-safe" => {
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::EndSafe), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::EndSafe), PropertyOrder::PLACE_SELF);
+            true
+        }
         "place-self-center" => {
             style.push_base_order(PropValue::AlignSelf(AlignSelf::Center), PropertyOrder::PLACE_SELF);
             style.push_base_order(PropValue::JustifySelf(JustifySelf::Center), PropertyOrder::PLACE_SELF);
+            true
+        }
+        "place-self-center-safe" => {
+            style.push_base_order(PropValue::AlignSelf(AlignSelf::CenterSafe), PropertyOrder::PLACE_SELF);
+            style.push_base_order(PropValue::JustifySelf(JustifySelf::CenterSafe), PropertyOrder::PLACE_SELF);
             true
         }
         "place-self-stretch" => {

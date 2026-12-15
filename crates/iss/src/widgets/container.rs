@@ -213,32 +213,49 @@ pub(crate) fn resolve_box_alignment(
     style: &StyleRef<'_>,
     include_text_align: bool,
 ) -> (Option<alignment::Horizontal>, Option<alignment::Vertical>) {
+    let is_flex = matches!(style.display(), Some(Display::Flex | Display::InlineFlex));
     let is_col = matches!(
         style.flex_direction(),
         Some(FlexDirection::Col | FlexDirection::ColReverse)
     );
     let align_x = if is_col {
         match style.align_items() {
-            Some(AlignItems::Center) => Some(alignment::Horizontal::Center),
-            Some(AlignItems::End) => Some(alignment::Horizontal::Right),
+            Some(AlignItems::Center | AlignItems::CenterSafe) => Some(alignment::Horizontal::Center),
+            Some(AlignItems::End | AlignItems::EndSafe) => Some(alignment::Horizontal::Right),
             Some(AlignItems::Start) => Some(alignment::Horizontal::Left),
             _ => None,
         }
     } else {
         match style.justify_content() {
-            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
-                Some(alignment::Horizontal::Center)
+            Some(
+                JustifyContent::Center
+                | JustifyContent::CenterSafe
+                | JustifyContent::Around
+                | JustifyContent::Evenly,
+            ) => Some(alignment::Horizontal::Center),
+            Some(JustifyContent::End | JustifyContent::EndSafe) => {
+                Some(alignment::Horizontal::Right)
             }
-            Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
             Some(JustifyContent::Start) => Some(alignment::Horizontal::Left),
             _ => None,
         }
     }
-    .or_else(|| match style.justify_items() {
-        Some(JustifyItems::Center) => Some(alignment::Horizontal::Center),
-        Some(JustifyItems::End) => Some(alignment::Horizontal::Right),
-        Some(JustifyItems::Start) => Some(alignment::Horizontal::Left),
-        _ => None,
+    .or_else(|| {
+        // Per CSS Box Alignment Level 3, `justify-items` does NOT apply to flex containers.
+        if is_flex {
+            None
+        } else {
+            match style.justify_items() {
+                Some(JustifyItems::Center | JustifyItems::CenterSafe) => {
+                    Some(alignment::Horizontal::Center)
+                }
+                Some(JustifyItems::End | JustifyItems::EndSafe) => {
+                    Some(alignment::Horizontal::Right)
+                }
+                Some(JustifyItems::Start) => Some(alignment::Horizontal::Left),
+                _ => None,
+            }
+        }
     })
     .or_else(|| {
         if include_text_align {
@@ -253,25 +270,38 @@ pub(crate) fn resolve_box_alignment(
     });
     let align_y = if is_col {
         match style.justify_content() {
-            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
-                Some(alignment::Vertical::Center)
+            Some(
+                JustifyContent::Center
+                | JustifyContent::CenterSafe
+                | JustifyContent::Around
+                | JustifyContent::Evenly,
+            ) => Some(alignment::Vertical::Center),
+            Some(JustifyContent::End | JustifyContent::EndSafe) => {
+                Some(alignment::Vertical::Bottom)
             }
-            Some(JustifyContent::End) => Some(alignment::Vertical::Bottom),
             Some(JustifyContent::Start) => Some(alignment::Vertical::Top),
             _ => None,
         }
         .or_else(|| {
-            style.justify_items().and_then(|_| match style.align_items() {
-                Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-                Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
-                Some(AlignItems::Start) => Some(alignment::Vertical::Top),
-                _ => None,
-            })
+            if is_flex {
+                None
+            } else {
+                style.justify_items().and_then(|_| match style.align_items() {
+                    Some(AlignItems::Center | AlignItems::CenterSafe) => {
+                        Some(alignment::Vertical::Center)
+                    }
+                    Some(AlignItems::End | AlignItems::EndSafe) => {
+                        Some(alignment::Vertical::Bottom)
+                    }
+                    Some(AlignItems::Start) => Some(alignment::Vertical::Top),
+                    _ => None,
+                })
+            }
         })
     } else {
         match style.align_items() {
-            Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-            Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+            Some(AlignItems::Center | AlignItems::CenterSafe) => Some(alignment::Vertical::Center),
+            Some(AlignItems::End | AlignItems::EndSafe) => Some(alignment::Vertical::Bottom),
             Some(AlignItems::Start) => Some(alignment::Vertical::Top),
             _ => None,
         }

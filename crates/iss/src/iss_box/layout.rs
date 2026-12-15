@@ -1200,7 +1200,7 @@ where
                 && !matches!(cfg.width, Length::Shrink)
                 && align_limits.max().width.is_finite()
             {
-                align_limits.max().width.max(csize.width)
+                align_limits.max().width
             } else {
                 csize
                     .width
@@ -1210,7 +1210,7 @@ where
                 && !matches!(cfg.height, Length::Shrink)
                 && align_limits.max().height.is_finite()
             {
-                align_limits.max().height.max(csize.height)
+                align_limits.max().height
             } else {
                 csize
                     .height
@@ -1228,8 +1228,8 @@ where
             };
             let placed = Self::shift_nodes(
                 raw_children,
-                total_pad.left + dx.max(0.0),
-                total_pad.top + dy.max(0.0),
+                total_pad.left + dx,
+                total_pad.top + dy,
             );
             let size = resolve_finite(
                 limits,
