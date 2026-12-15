@@ -33,7 +33,16 @@ pub fn docs_stage_bg(look: LandingLook) -> IssColor {
 
 /// Returns the `@theme` CSS token set for docs WASM demos across all 5 looks.
 pub fn docs_look_theme(look: LandingLook) -> Arc<IssTheme> {
-    let t = match look {
+    static DOCS_THEMES: [std::sync::OnceLock<Arc<IssTheme>>; 5] = [
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+        std::sync::OnceLock::new(),
+    ];
+    let idx = (look as usize).min(4);
+    Arc::clone(DOCS_THEMES[idx].get_or_init(|| {
+        let t = match look {
         LandingLook::Daylight => theme!(
             r#"@theme {
                 --color-stage: #f1f5f9;
@@ -114,8 +123,9 @@ pub fn docs_look_theme(look: LandingLook) -> Arc<IssTheme> {
                 --color-line: #261e16;
             }"#
         ),
-    };
-    Arc::new(t)
+        };
+        Arc::new(t)
+    }))
 }
 
 /// Wraps a docs demo subtree in the active look's `@theme` provider and dark/light scope.

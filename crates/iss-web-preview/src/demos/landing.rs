@@ -18,8 +18,8 @@ use iced::widget::{button, image, text, Space};
 use iced::{ContentFit, Length, Rectangle, Size};
 use iss::{
     box_tw, cn, col_tw, dark_scope, define_tokens, light_scope, parse_classes, row_tw, stack_tw,
-    svg_tw, theme, theme_provider, tw, IssColor, IssStyle, IssTheme, SvgLineCap, SvgLineJoin,
-    SvgScene, TwExt,
+    svg_tw, theme, theme_provider, tw, IssColor, IssLength, IssStyle, IssTheme, SvgLineCap,
+    SvgLineJoin, SvgScene, TwExt,
 };
 
 use super::widgets::{
@@ -252,84 +252,94 @@ impl LandingLook {
     }
 
     pub fn theme(self) -> Arc<IssTheme> {
-        let t = match self {
-            Self::Daylight => theme!(
-                r#"@theme {
-                    --color-card: #ffffff;
-                    --color-ink: #111622;
-                    --color-brand: #1e78b8;
-                    --color-on-brand: #ffffff;
-                    --color-subtle: #edf1f6;
-                    --color-btn: #141a28;
-                    --color-btn-hover: #242d42;
-                    --color-btn-ink: #f8fafd;
-                    --color-stage-top: #dbe8f5;
-                    --color-icon-sky: #166096;
-                    --color-icon-warm: #8c4f0a;
-                }"#
-            ),
-            Self::Midnight => theme!(
-                r#"@theme {
-                    --color-card: #14161b;
-                    --color-ink: #f3f4f6;
-                    --color-brand: #f3f4f6;
-                    --color-on-brand: #0d0e12;
-                    --color-subtle: #1c1f26;
-                    --color-btn: #f3f4f6;
-                    --color-btn-hover: #ffffff;
-                    --color-btn-ink: #0d0e12;
-                    --color-stage-top: #14161b;
-                    --color-icon-sky: #a8d9f8;
-                    --color-icon-warm: #f4d39f;
-                }"#
-            ),
-            Self::Carbon => theme!(
-                r#"@theme {
-                    --color-card: #18181b;
-                    --color-ink: #f4f4f6;
-                    --color-brand: #f5e027;
-                    --color-on-brand: #111113;
-                    --color-subtle: #222227;
-                    --color-btn: #f5e027;
-                    --color-btn-hover: #ffe94a;
-                    --color-btn-ink: #111113;
-                    --color-stage-top: #18181b;
-                    --color-icon-sky: #a8d9f8;
-                    --color-icon-warm: #f5e027;
-                }"#
-            ),
-            Self::Swiss => theme!(
-                r#"@theme {
-                    --color-card: #ffffff;
-                    --color-ink: #111111;
-                    --color-brand: #d63a24;
-                    --color-on-brand: #ffffff;
-                    --color-subtle: #f5f5f5;
-                    --color-btn: #d63a24;
-                    --color-btn-hover: #bd311d;
-                    --color-btn-ink: #ffffff;
-                    --color-stage-top: #f5f4f3;
-                    --color-icon-sky: #166096;
-                    --color-icon-warm: #b45309;
-                }"#
-            ),
-            Self::Paper => theme!(
-                r#"@theme {
-                    --color-card: #faf6ec;
-                    --color-ink: #261e16;
-                    --color-brand: #b45309;
-                    --color-on-brand: #fff9f0;
-                    --color-subtle: #e4dccb;
-                    --color-btn: #261e16;
-                    --color-btn-hover: #3b2f24;
-                    --color-btn-ink: #faf6ec;
-                    --color-stage-top: #e7dbc7;
-                    --color-icon-sky: #166096;
-                    --color-icon-warm: #8c4f0a;
-                }"#
-            ),
-        };
-        Arc::new(t)
+        static LOOK_THEMES: [OnceLock<Arc<IssTheme>>; 5] = [
+            OnceLock::new(),
+            OnceLock::new(),
+            OnceLock::new(),
+            OnceLock::new(),
+            OnceLock::new(),
+        ];
+        let idx = (self as usize).min(4);
+        Arc::clone(LOOK_THEMES[idx].get_or_init(|| {
+            let t = match self {
+                Self::Daylight => theme!(
+                    r#"@theme {
+                        --color-card: #ffffff;
+                        --color-ink: #111622;
+                        --color-brand: #1e78b8;
+                        --color-on-brand: #ffffff;
+                        --color-subtle: #edf1f6;
+                        --color-btn: #141a28;
+                        --color-btn-hover: #242d42;
+                        --color-btn-ink: #f8fafd;
+                        --color-stage-top: #dbe8f5;
+                        --color-icon-sky: #166096;
+                        --color-icon-warm: #8c4f0a;
+                    }"#
+                ),
+                Self::Midnight => theme!(
+                    r#"@theme {
+                        --color-card: #14161b;
+                        --color-ink: #f3f4f6;
+                        --color-brand: #f3f4f6;
+                        --color-on-brand: #0d0e12;
+                        --color-subtle: #1c1f26;
+                        --color-btn: #f3f4f6;
+                        --color-btn-hover: #ffffff;
+                        --color-btn-ink: #0d0e12;
+                        --color-stage-top: #14161b;
+                        --color-icon-sky: #a8d9f8;
+                        --color-icon-warm: #f4d39f;
+                    }"#
+                ),
+                Self::Carbon => theme!(
+                    r#"@theme {
+                        --color-card: #18181b;
+                        --color-ink: #f4f4f6;
+                        --color-brand: #f5e027;
+                        --color-on-brand: #111113;
+                        --color-subtle: #222227;
+                        --color-btn: #f5e027;
+                        --color-btn-hover: #ffe94a;
+                        --color-btn-ink: #111113;
+                        --color-stage-top: #18181b;
+                        --color-icon-sky: #a8d9f8;
+                        --color-icon-warm: #f5e027;
+                    }"#
+                ),
+                Self::Swiss => theme!(
+                    r#"@theme {
+                        --color-card: #ffffff;
+                        --color-ink: #111111;
+                        --color-brand: #d63a24;
+                        --color-on-brand: #ffffff;
+                        --color-subtle: #f5f5f5;
+                        --color-btn: #d63a24;
+                        --color-btn-hover: #bd311d;
+                        --color-btn-ink: #ffffff;
+                        --color-stage-top: #f5f4f3;
+                        --color-icon-sky: #166096;
+                        --color-icon-warm: #b45309;
+                    }"#
+                ),
+                Self::Paper => theme!(
+                    r#"@theme {
+                        --color-card: #faf6ec;
+                        --color-ink: #261e16;
+                        --color-brand: #b45309;
+                        --color-on-brand: #fff9f0;
+                        --color-subtle: #e4dccb;
+                        --color-btn: #261e16;
+                        --color-btn-hover: #3b2f24;
+                        --color-btn-ink: #faf6ec;
+                        --color-stage-top: #e7dbc7;
+                        --color-icon-sky: #166096;
+                        --color-icon-warm: #8c4f0a;
+                    }"#
+                ),
+            };
+            Arc::new(t)
+        }))
     }
 }
 
@@ -645,9 +655,10 @@ impl SoftStaticDemo {
         let cur_s = self.elapsed_secs.round() as u32;
         let cur_label = format!("{}:{:02}", cur_s / 60, cur_s % 60);
         let pct = self.scrubber_pct.value.clamp(0.0, 100.0);
-        let fill_cls = format!("w-[{pct:.1}%] h-full rounded-full bg-(--color-ink)");
-        let fill_style = parse_classes(&fill_cls)
-            .unwrap_or_else(|_| tw!("w-[62%] h-full rounded-full bg-(--color-ink)").into());
+        let fill_style: IssStyle = cn![
+            tw!("h-full rounded-full bg-(--color-ink)"),
+            IssStyle::new().w_len(IssLength::Percent((pct * 10.0).round() / 10.0)),
+        ];
 
         let eq_bars = row_tw(
             [
@@ -657,10 +668,11 @@ impl SoftStaticDemo {
             ]
             .into_iter()
             .map(|(period, delay)| {
-                let h = self.eq_bar_height(period, delay);
-                let cls = format!("w-[2.5px] h-[{h:.1}px] rounded-full bg-(--color-brand)");
-                let st = parse_classes(&cls)
-                    .unwrap_or_else(|_| tw!("w-[2.5px] h-[4px] rounded-full bg-(--color-brand)").into());
+                let h = (self.eq_bar_height(period, delay) * 10.0).round() / 10.0;
+                let st: IssStyle = cn![
+                    tw!("w-[2.5px] rounded-full bg-(--color-brand)"),
+                    IssStyle::new().h_px(h),
+                ];
                 empty_box(st)
             }),
             tw!("h-[14px] items-end gap-[2.5px] shrink-0"),
@@ -1056,34 +1068,29 @@ impl NotifDeckDemo {
             );
 
             let sp = &self.springs[card_id];
-            let z_cls = match pos {
-                0 => "z-30",
-                1 => "z-20",
-                _ => "z-10",
+            let z_style = match pos {
+                0 => tw!("absolute left-0 right-0 z-30 origin-top"),
+                1 => tw!("absolute left-0 right-0 z-20 origin-top"),
+                _ => tw!("absolute left-0 right-0 z-10 origin-top"),
             };
-            let y_val = sp.y.value;
+            let y_val = (sp.y.value * 10.0).round() / 10.0;
             let s_val = sp.scale.value.clamp(0.5, 1.15);
             let o_val = sp.opacity.value.clamp(0.0, 1.0);
 
-            // Omit scale-[...] when settled at 1.0 to keep crisp 1:1 text without offscreen warp.
-            let dyn_cls = if (s_val - 1.0).abs() > 0.002 {
-                format!(
-                    "absolute left-0 right-0 top-[{y_val:.1}px] {z_cls} origin-top scale-[{s_val:.4}] opacity-[{o_val:.3}]"
-                )
-            } else if o_val < 0.995 {
-                format!(
-                    "absolute left-0 right-0 top-[{y_val:.1}px] {z_cls} opacity-[{o_val:.3}]"
-                )
-            } else {
-                format!("absolute left-0 right-0 top-[{y_val:.1}px] {z_cls}")
-            };
-            let dyn_style = parse_classes(&dyn_cls)
-                .unwrap_or_else(|_| tw!("absolute left-0 right-0 top-[58px] z-30").into());
+            // Omit scale when settled at 1.0 to keep crisp 1:1 text without offscreen warp.
+            let mut dyn_style = IssStyle::new().top_px(y_val);
+            if (s_val - 1.0).abs() > 0.002 {
+                dyn_style = dyn_style.scale_factor(s_val);
+            }
+            if o_val < 0.995 {
+                dyn_style = dyn_style.opacity_f32(o_val);
+            }
 
             let card_style: IssStyle = cn![
                 tw!("px-[13px] py-[10px] rounded-[15px] bg-(--color-card)/82 backdrop-blur-[20px] backdrop-saturate-150 cursor-pointer"),
                 rim.clone(),
                 depth_shadow.clone(),
+                z_style,
                 dyn_style,
             ];
 
@@ -1249,13 +1256,11 @@ impl GlassPassDemo {
     }
 
     pub fn view(&self) -> UiElement<'_> {
-        let blur_cls = if self.blur_px == 0 {
-            String::from("backdrop-blur-none")
+        let blur_style = if self.blur_px == 0 {
+            IssStyle::new().backdrop_blur_none()
         } else {
-            format!("backdrop-blur-[{}px]", self.blur_px)
+            IssStyle::new().backdrop_blur_px(self.blur_px as f32)
         };
-        let blur_style =
-            parse_classes(&blur_cls).unwrap_or_else(|_| tw!("backdrop-blur-xl").into());
         let rim = glass_rim_style(self.look, true);
         let depth_shadow: IssStyle = if self.look.is_dark() {
             tw!("shadow-[0_20px_44px_rgba(0,0,0,0.48)]").into()
@@ -1265,11 +1270,12 @@ impl GlassPassDemo {
 
         let tilt_style: Option<IssStyle> = if self.rx.value.abs() > 0.02 || self.ry.value.abs() > 0.02
         {
-            let cls = format!(
-                "transform-3d rotate-x-[{:.2}deg] rotate-y-[{:.2}deg]",
-                self.rx.value, self.ry.value
-            );
-            parse_classes(&cls).ok()
+            Some(cn![
+                tw!("transform-3d"),
+                IssStyle::new()
+                    .rotate_x(self.rx.value)
+                    .rotate_y(self.ry.value),
+            ])
         } else {
             None
         };
@@ -1283,14 +1289,12 @@ impl GlassPassDemo {
         ];
 
         // 140px radial specular glare overlay centered at pointer-tracked (gx%, gy%)
-        let glare_left = (self.gx.value / 100.0) * 340.0 - 140.0;
-        let glare_top = (self.gy.value / 100.0) * 176.0 - 140.0;
-        let glare_pos = parse_classes(&format!(
-            "absolute left-[{glare_left:.1}px] top-[{glare_top:.1}px] w-[280px] h-[280px] pointer-events-none"
-        ))
-        .unwrap_or_else(|_| {
-            tw!("absolute left-[30px] top-[-87px] w-[280px] h-[280px] pointer-events-none").into()
-        });
+        let glare_left = ((self.gx.value / 100.0) * 340.0 - 140.0).round();
+        let glare_top = ((self.gy.value / 100.0) * 176.0 - 140.0).round();
+        let glare_pos: IssStyle = cn![
+            tw!("absolute w-[280px] h-[280px] pointer-events-none"),
+            IssStyle::new().left_px(glare_left).top_px(glare_top),
+        ];
         let glare_grad = if self.look.is_dark() {
             tw!("bg-radial-[circle_closest-side] from-white/16 to-transparent to-70%")
         } else {
@@ -1371,18 +1375,15 @@ impl GlassPassDemo {
 
         // Continuous 0..=32px ew-resize optical blur scrubber with 5 tick marks & 18x18 thumb
         let pct = ((self.blur_px as f32 / 32.0) * 100.0).clamp(0.0, 100.0);
-        let fill_style =
-            parse_classes(&format!("w-[{pct:.1}%] h-full rounded-full bg-(--color-brand)/85"))
-                .unwrap_or_else(|_| {
-                    tw!("w-[62.5%] h-full rounded-full bg-(--color-brand)/85").into()
-                });
+        let fill_style: IssStyle = cn![
+            tw!("h-full rounded-full bg-(--color-brand)/85"),
+            IssStyle::new().w_len(IssLength::Percent(pct)),
+        ];
         let thumb_left = (pct * 0.96).clamp(0.0, 96.0);
-        let thumb_style = parse_classes(&format!(
-            "absolute left-[{thumb_left:.1}%] top-0 w-[18px] h-[18px] rounded-full bg-(--color-card) border-2 border-(--color-brand) shadow-[0_2px_8px_rgba(15,23,42,0.22)]"
-        ))
-        .unwrap_or_else(|_| {
-            tw!("absolute left-[60%] top-0 w-[18px] h-[18px] rounded-full bg-(--color-card) border-2 border-(--color-brand) shadow-[0_2px_8px_rgba(15,23,42,0.22)]").into()
-        });
+        let thumb_style: IssStyle = cn![
+            tw!("absolute top-0 w-[18px] h-[18px] rounded-full bg-(--color-card) border-2 border-(--color-brand) shadow-[0_2px_8px_rgba(15,23,42,0.22)]"),
+            IssStyle::new().left_expr(iss::LengthExpr::Percent(thumb_left)),
+        ];
 
         let tick_marks = row_tw(
             (0..5)
@@ -1708,13 +1709,15 @@ impl ReleasesPanelDemo {
 
         // 2px crisp accent outline on exact deepest hovered node
         if let Some((_, rect)) = self.hovered {
-            let outline_cls = format!(
-                "absolute left-[{:.1}px] top-[{:.1}px] w-[{:.1}px] h-[{:.1}px] rounded-xl outline-2 outline-offset-2 outline-(--color-brand) pointer-events-none z-40",
-                rect.x, rect.y, rect.width, rect.height
-            );
-            if let Ok(st) = parse_classes(&outline_cls) {
-                layers.push(empty_box(st));
-            }
+            let st: IssStyle = cn![
+                tw!("absolute rounded-xl outline-2 outline-offset-2 outline-(--color-brand) pointer-events-none z-40"),
+                IssStyle::new()
+                    .left_px(rect.x)
+                    .top_px(rect.y)
+                    .w_px(rect.width)
+                    .h_px(rect.height),
+            ];
+            layers.push(empty_box(st));
         }
 
         // Floating Monokai DevTools `.xray-tag` tooltip
@@ -1722,13 +1725,12 @@ impl ReleasesPanelDemo {
         if tag_op > 0.01 {
             let info = XRAY_TARGETS[self.last_id];
             let tw_line = format!("tw!(\"{}\")", info.tw);
-            let tag_pos = parse_classes(&format!(
-                "absolute left-[{:.1}px] top-[{:.1}px] w-[292px] opacity-[{tag_op:.3}] pointer-events-none z-50",
-                self.tag_x.value, self.tag_y.value
-            ))
-            .unwrap_or_else(|_| {
-                tw!("absolute left-[16px] top-[12px] w-[292px] pointer-events-none z-50").into()
-            });
+            let mut tag_pos = IssStyle::new()
+                .left_px((self.tag_x.value * 10.0).round() / 10.0)
+                .top_px((self.tag_y.value * 10.0).round() / 10.0);
+            if tag_op < 0.995 {
+                tag_pos = tag_pos.opacity_f32(tag_op);
+            }
             let tag_box = col_tw(
                 vec![
                     text(info.widget)
@@ -1737,7 +1739,7 @@ impl ReleasesPanelDemo {
                         .tw(tw!("font-mono text-[10px] leading-snug text-[#f8f8f2]/90 truncate")),
                 ],
                 cn![
-                    tw!("px-3 py-2 rounded-xl bg-[#161922] border border-white/15 shadow-[0_16px_38px_rgba(0,0,0,0.42)] gap-0.5"),
+                    tw!("absolute w-[292px] px-3 py-2 rounded-xl bg-[#161922] border border-white/15 shadow-[0_16px_38px_rgba(0,0,0,0.42)] gap-0.5 pointer-events-none z-50"),
                     tag_pos,
                 ],
             );

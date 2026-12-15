@@ -176,6 +176,20 @@ enum PendingCursorEvent {
     Left,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameBreakdown {
+    pub total_us: u64,
+    pub view_diff_us: u64,
+    pub layout_us: u64,
+    pub update_us: u64,
+    pub widget_draw_us: u64,
+    pub damage_us: u64,
+    pub rasterize_us: u64,
+    pub unpremul_us: u64,
+    pub dirty_pixels: u64,
+}
+
 /// Interactive Iced + ISS preview instance mounted onto a single HTML5 `<canvas>`.
 #[wasm_bindgen]
 pub struct PreviewApp {
@@ -811,11 +825,12 @@ impl PreviewApp {
         if full_clear {
             self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
         }
-        self.renderer.draw(
+        iss::rasterize_skia_layers_fast(
+            &mut self.renderer,
             &mut self.pixmap.as_mut(),
             &mut self.clip_mask,
             &viewport,
-            &[damage_logical],
+            damage_logical,
             bg,
         );
         iss::end_text_frame();
@@ -944,6 +959,343 @@ impl PreviewApp {
     /// Returns the rendered straight-RGBA8 pixel buffer (`physical_width * physical_height * 4`).
     pub fn rgba_pixels(&self) -> &[u8] {
         &self.rgba_buf
+    }
+
+    /// Native-only microsecond stage breakdown for `render_frame()`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn render_frame_profiled(&mut self) -> (bool, FrameBreakdown) {
+        use std::time::Instant;
+        let mut fb = FrameBreakdown::default();
+        if !self.dirty && !self.force_repaint && self.pending_cursor.is_none() {
+            return (false, fb);
+        }
+        let t_total = Instant::now();
+        let viewport = self.viewport();
+        let log_size = viewport.logical_size();
+        let vp_rect = Rectangle::with_size(log_size);
+        let limits = Limits::new(Size::ZERO, log_size);
+        let mut clipboard = NoopClipboard;
+
+        let t0 = Instant::now();
+        let mut elem = self.demo.view();
+        let mut tree = match self.tree.take() {
+            Some(mut t) => {
+                t.diff(&elem);
+                t
+            }
+            None => Tree::new(&elem),
+        };
+        fb.view_diff_us += t0.elapsed().as_micros() as u64;
+
+        let t1 = Instant::now();
+        let mut node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+        fb.layout_us += t1.elapsed().as_micros() as u64;
+
+        let mut move_mutated = false;
+        let mut move_requested_redraw = false;
+        if let Some(pending) = self.pending_cursor.take() {
+            let tu = Instant::now();
+            let ev = match pending {
+                PendingCursorEvent::Moved(position) => {
+                    Event::Mouse(mouse::Event::CursorMoved { position })
+                }
+                PendingCursorEvent::Left => Event::Mouse(mouse::Event::CursorLeft),
+            };
+            let mut move_msgs = Vec::new();
+            let (req_redraw, layout_inv) = {
+                let mut move_shell = Shell::new(&mut move_msgs);
+                elem.as_widget_mut().update(
+                    &mut tree,
+                    &ev,
+                    Layout::new(&node),
+                    self.cursor,
+                    &self.renderer,
+                    &mut clipboard,
+                    &mut move_shell,
+                    &vp_rect,
+                );
+                (
+                    !matches!(
+                        move_shell.redraw_request(),
+                        iced::window::RedrawRequest::Wait
+                    ),
+                    move_shell.is_layout_invalid(),
+                )
+            };
+            fb.update_us += tu.elapsed().as_micros() as u64;
+            if req_redraw {
+                self.widget_needs_redraw = true;
+                move_requested_redraw = true;
+            }
+            if !move_msgs.is_empty() {
+                move_mutated = true;
+                drop(elem);
+                for msg in move_msgs {
+                    self.demo.update(msg);
+                }
+                let tv = Instant::now();
+                elem = self.demo.view();
+                tree.diff(&elem);
+                fb.view_diff_us += tv.elapsed().as_micros() as u64;
+                let tl = Instant::now();
+                node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+                fb.layout_us += tl.elapsed().as_micros() as u64;
+            } else if layout_inv {
+                move_requested_redraw = true;
+                let tl = Instant::now();
+                node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+                fb.layout_us += tl.elapsed().as_micros() as u64;
+            }
+        }
+
+        let continuous_or_animating = self.force_repaint
+            || self.widget_needs_redraw
+            || move_mutated
+            || move_requested_redraw
+            || self.demo.needs_tick();
+
+        let layout = Layout::new(&node);
+        if !continuous_or_animating {
+            let hit_hash = hash_hit_layout(layout, self.cursor);
+            let interaction = elem.as_widget().mouse_interaction(
+                &tree,
+                layout,
+                self.cursor,
+                &vp_rect,
+                &self.renderer,
+            );
+            let prev_interaction = self.last_interaction;
+            self.last_interaction = interaction;
+            self.dirty = false;
+            if hit_hash == self.last_hit_hash && interaction == prev_interaction {
+                self.tree = Some(tree);
+                fb.total_us = t_total.elapsed().as_micros() as u64;
+                return (false, fb);
+            }
+            self.last_hit_hash = hit_hash;
+        } else {
+            self.dirty = false;
+            self.last_hit_hash = hash_hit_layout(layout, self.cursor);
+        }
+
+        let tu2 = Instant::now();
+        self.virtual_now = self.virtual_now.max(iced::time::Instant::now());
+        let redraw_now = self.virtual_now;
+        let mut redraw_msgs = Vec::new();
+        let (redraw_req, redraw_layout_inv) = {
+            let mut redraw_shell = Shell::new(&mut redraw_msgs);
+            elem.as_widget_mut().update(
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(redraw_now)),
+                Layout::new(&node),
+                self.cursor,
+                &self.renderer,
+                &mut clipboard,
+                &mut redraw_shell,
+                &vp_rect,
+            );
+            (
+                !matches!(
+                    redraw_shell.redraw_request(),
+                    iced::window::RedrawRequest::Wait
+                ),
+                redraw_shell.is_layout_invalid(),
+            )
+        };
+        fb.update_us += tu2.elapsed().as_micros() as u64;
+        self.widget_needs_redraw = redraw_req;
+
+        if !redraw_msgs.is_empty() {
+            drop(elem);
+            for msg in redraw_msgs {
+                self.demo.update(msg);
+            }
+            let tv = Instant::now();
+            elem = self.demo.view();
+            tree.diff(&elem);
+            fb.view_diff_us += tv.elapsed().as_micros() as u64;
+            let tl = Instant::now();
+            node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+            fb.layout_us += tl.elapsed().as_micros() as u64;
+        } else if redraw_layout_inv {
+            let tl = Instant::now();
+            node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+            fb.layout_us += tl.elapsed().as_micros() as u64;
+        }
+        let layout = Layout::new(&node);
+        self.last_interaction = elem.as_widget().mouse_interaction(
+            &tree,
+            layout,
+            self.cursor,
+            &vp_rect,
+            &self.renderer,
+        );
+
+        self.renderer.reset(vp_rect);
+        let dpr = self.dpr;
+        let iced_theme = if self.demo.is_dark() {
+            Theme::Dark
+        } else {
+            Theme::Light
+        };
+        let td = Instant::now();
+        iss::with_render_scale(dpr, || {
+            elem.as_widget().draw(
+                &tree,
+                &mut self.renderer,
+                &iced_theme,
+                &renderer::Style::default(),
+                layout,
+                self.cursor,
+                &vp_rect,
+            );
+        });
+        fb.widget_draw_us = td.elapsed().as_micros() as u64;
+        self.tree = Some(tree);
+
+        let pw = self.pixmap.width();
+        let ph = self.pixmap.height();
+        let tdmg = Instant::now();
+        let (damage_logical, px_x0, px_y0, px_x1, px_y1, full_clear) = if self.prev_layers.is_empty()
+        {
+            let curr_layers = self.renderer.layers();
+            self.prev_paragraphs = Self::collect_paragraphs(curr_layers);
+            self.prev_layers = curr_layers.to_vec();
+            (vp_rect, 0u32, 0u32, pw, ph, true)
+        } else {
+            let curr_layers = self.renderer.layers();
+            let raw_damage = iced_graphics::damage::diff(
+                &self.prev_layers,
+                curr_layers,
+                |layer| vec![layer.bounds],
+                iced_tiny_skia::Layer::damage,
+            );
+            if raw_damage.is_empty() {
+                self.force_repaint = false;
+                fb.damage_us = tdmg.elapsed().as_micros() as u64;
+                fb.total_us = t_total.elapsed().as_micros() as u64;
+                return (false, fb);
+            }
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for r in &raw_damage {
+                if let Some(inter) = r.intersection(&vp_rect) {
+                    min_x = min_x.min(inter.x);
+                    min_y = min_y.min(inter.y);
+                    max_x = max_x.max(inter.x + inter.width);
+                    max_y = max_y.max(inter.y + inter.height);
+                }
+            }
+            if !min_x.is_finite() || max_x <= min_x || max_y <= min_y {
+                self.force_repaint = false;
+                fb.damage_us = tdmg.elapsed().as_micros() as u64;
+                fb.total_us = t_total.elapsed().as_micros() as u64;
+                return (false, fb);
+            }
+            let pad = 8.0_f32;
+            let lx0 = (min_x - pad).max(0.0);
+            let ly0 = (min_y - pad).max(0.0);
+            let lx1 = (max_x + pad).min(log_size.width);
+            let ly1 = (max_y + pad).min(log_size.height);
+
+            let x0 = (lx0 * dpr).floor().max(0.0) as u32;
+            let y0 = (ly0 * dpr).floor().max(0.0) as u32;
+            let x1 = (lx1 * dpr).ceil().min(pw as f32) as u32;
+            let y1 = (ly1 * dpr).ceil().min(ph as f32) as u32;
+            if x1 <= x0 || y1 <= y0 {
+                self.force_repaint = false;
+                fb.damage_us = tdmg.elapsed().as_micros() as u64;
+                fb.total_us = t_total.elapsed().as_micros() as u64;
+                return (false, fb);
+            }
+            let aligned = Rectangle {
+                x: (x0 as f32) / dpr,
+                y: (y0 as f32) / dpr,
+                width: ((x1 - x0) as f32) / dpr,
+                height: ((y1 - y0) as f32) / dpr,
+            };
+            self.prev_paragraphs = Self::collect_paragraphs(curr_layers);
+            self.prev_layers = curr_layers.to_vec();
+            (aligned, x0, y0, x1, y1, false)
+        };
+        fb.damage_us = tdmg.elapsed().as_micros() as u64;
+        fb.dirty_pixels = u64::from(px_x1 - px_x0) * u64::from(px_y1 - px_y0);
+        self.force_repaint = false;
+        self.dirty_px = [px_x0, px_y0, px_x1 - px_x0, px_y1 - px_y0];
+
+        let trast = Instant::now();
+        let bg = to_iced_color(self.demo.canvas_bg());
+        if full_clear {
+            self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        }
+        iss::rasterize_skia_layers_fast(
+            &mut self.renderer,
+            &mut self.pixmap.as_mut(),
+            &mut self.clip_mask,
+            &viewport,
+            damage_logical,
+            bg,
+        );
+        iss::end_text_frame();
+        fb.rasterize_us = trast.elapsed().as_micros() as u64;
+
+        let tun = Instant::now();
+        const UNPREMUL_LUT: [u32; 256] = {
+            let mut lut = [0u32; 256];
+            let mut a = 1u32;
+            while a < 256 {
+                lut[a as usize] = (255 * 256 + a / 2) / a;
+                a += 1;
+            }
+            lut
+        };
+        let src = self.pixmap.data();
+        if self.rgba_buf.len() != src.len() {
+            self.rgba_buf.resize(src.len(), 0);
+        }
+        let row_bytes = (pw as usize) * 4;
+        let col_start = (px_x0 as usize) * 4;
+        let col_end = (px_x1 as usize) * 4;
+        let opaque_bg = bg.a >= 0.999;
+        for y in (px_y0 as usize)..(px_y1 as usize) {
+            let row_off = y * row_bytes;
+            let src_row = &src[row_off + col_start..row_off + col_end];
+            let dst_row = &mut self.rgba_buf[row_off + col_start..row_off + col_end];
+            if opaque_bg {
+                for (dst, px) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+                    dst[0] = px[2];
+                    dst[1] = px[1];
+                    dst[2] = px[0];
+                    dst[3] = 255;
+                }
+            } else {
+                for (dst, px) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+                    let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
+                    if a == 255 {
+                        dst[0] = r;
+                        dst[1] = g;
+                        dst[2] = b;
+                        dst[3] = 255;
+                    } else if a == 0 {
+                        dst[0] = 0;
+                        dst[1] = 0;
+                        dst[2] = 0;
+                        dst[3] = 0;
+                    } else {
+                        let scale = UNPREMUL_LUT[a as usize];
+                        dst[0] = ((u32::from(r) * scale + 128) >> 8).min(255) as u8;
+                        dst[1] = ((u32::from(g) * scale + 128) >> 8).min(255) as u8;
+                        dst[2] = ((u32::from(b) * scale + 128) >> 8).min(255) as u8;
+                        dst[3] = a;
+                    }
+                }
+            }
+        }
+        fb.unpremul_us = tun.elapsed().as_micros() as u64;
+        fb.total_us = t_total.elapsed().as_micros() as u64;
+        (true, fb)
     }
 
     fn collect_paragraphs(
