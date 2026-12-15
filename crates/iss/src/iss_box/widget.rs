@@ -1999,7 +1999,7 @@ where
                 };
                 let shift = Vector::new(dx, dy);
                 let shifted_vp = shift_viewport(viewport, shift);
-                renderer.with_translation(shift, |renderer| {
+                crate::effects::with_backdrop_tracked_translation(renderer, shift, |renderer| {
                     self.draw_surface_and_ring(
                         cfg,
                         tree,
@@ -2052,7 +2052,7 @@ where
                 let _guard = ZPassGuard::set(None);
                 if let Some(shift) = sticky_shift {
                     let shifted_vp = shift_viewport(viewport, shift);
-                    renderer.with_translation(shift, |renderer| {
+                    crate::effects::with_backdrop_tracked_translation(renderer, shift, |renderer| {
                         self.draw_surface_and_ring(
                             cfg,
                             tree,
@@ -2104,7 +2104,7 @@ where
                 let _guard = ZPassGuard::set(None);
                 if let Some(shift) = sticky_shift {
                     let shifted_vp = shift_viewport(viewport, shift);
-                    renderer.with_translation(shift, |renderer| {
+                    crate::effects::with_backdrop_tracked_translation(renderer, shift, |renderer| {
                         self.draw_surface_and_ring(
                             cfg,
                             tree,
@@ -2200,7 +2200,7 @@ where
         };
         if let Some(shift) = sticky_shift {
             let shifted_vp = shift_viewport(viewport, shift);
-            renderer.with_translation(shift, |renderer| {
+            crate::effects::with_backdrop_tracked_translation(renderer, shift, |renderer| {
                 self.draw_surface_and_ring(
                     cfg,
                     tree,

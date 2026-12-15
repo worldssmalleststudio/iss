@@ -1831,6 +1831,32 @@ pub struct GpuBackdropSnapshot {
     pub clip_radii: ResolvedCorners,
 }
 
+#[derive(Clone, Copy)]
+enum GpuBackdropStackOp {
+    Clip(Rectangle),
+    Transform(Transformation),
+}
+
+#[inline]
+fn replay_gpu_backdrop_ops(renderer: &mut iced_wgpu::Renderer, ops: &[GpuBackdropStackOp]) {
+    for &op in ops {
+        match op {
+            GpuBackdropStackOp::Clip(clip) => renderer.start_layer(clip),
+            GpuBackdropStackOp::Transform(tf) => renderer.start_transformation(tf),
+        }
+    }
+}
+
+#[inline]
+fn unwind_gpu_backdrop_ops(renderer: &mut iced_wgpu::Renderer, ops: &[GpuBackdropStackOp]) {
+    for &op in ops.iter().rev() {
+        match op {
+            GpuBackdropStackOp::Clip(_) => renderer.end_layer(),
+            GpuBackdropStackOp::Transform(_) => renderer.end_transformation(),
+        }
+    }
+}
+
 pub(crate) struct GpuBackdropFrame {
     origin_x: f32,
     origin_y: f32,
@@ -1851,11 +1877,12 @@ pub(crate) struct GpuBackdropFrame {
     /// and holds the unused `group_r` after promotion to main!
     stashed_renderer: Option<iced_wgpu::Renderer>,
     flushed: Option<GpuPixelSource>,
-    active_clips: Vec<Rectangle>,
+    active_ops: Vec<GpuBackdropStackOp>,
 }
 
 /// RAII guard recording a clip layer pushed onto the active GPU backdrop renderer so
-/// [`draw_gpu_with_mix_blend`] restores exact clip stack depth after replacing prior layers.
+/// [`flush_active_gpu_backdrop`] and [`draw_gpu_with_mix_blend`] restore exact clip &
+/// transformation stack depth after replacing prior layers.
 pub struct GpuBackdropClipGuard {
     pushed: bool,
 }
@@ -1868,7 +1895,7 @@ impl GpuBackdropClipGuard {
                 return false;
             }
             if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
-                top.active_clips.push(clip);
+                top.active_ops.push(GpuBackdropStackOp::Clip(clip));
                 true
             } else {
                 false
@@ -1884,7 +1911,44 @@ impl Drop for GpuBackdropClipGuard {
         if self.pushed {
             crate::frame_context::FrameContext::with(|fc| {
                 if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
-                    let _ = top.active_clips.pop();
+                    let _ = top.active_ops.pop();
+                }
+            });
+        }
+    }
+}
+
+/// RAII guard recording a transformation pushed onto the active GPU backdrop renderer so
+/// [`flush_active_gpu_backdrop`] and [`draw_gpu_with_mix_blend`] keep `layer::Stack` balanced.
+pub struct GpuBackdropTransformGuard {
+    pushed: bool,
+}
+
+impl GpuBackdropTransformGuard {
+    #[inline]
+    pub fn push(tf: Transformation) -> Self {
+        let pushed = crate::frame_context::FrameContext::with(|fc| {
+            if fc.backend.wgpu.offscreen_capture_depth.get() > 0 {
+                return false;
+            }
+            if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
+                top.active_ops.push(GpuBackdropStackOp::Transform(tf));
+                true
+            } else {
+                false
+            }
+        });
+        Self { pushed }
+    }
+}
+
+impl Drop for GpuBackdropTransformGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pushed {
+            crate::frame_context::FrameContext::with(|fc| {
+                if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
+                    let _ = top.active_ops.pop();
                 }
             });
         }
@@ -2045,13 +2109,13 @@ impl Drop for SubRendererGuard {
     }
 }
 
-/// RAII guard unwinding `active_clips` layers (and optional translation transform) from an
+/// RAII guard unwinding `active_ops` layers/transforms (and optional base translation) from an
 /// `iced_wgpu::Renderer` on construction and guaranteeing balanced restoration on `Drop`
 /// (normal exit, early return, or panic unwind), unless explicitly disarmed via [`Self::disarm`]
-/// when transferring the clip stack onto a promoted renderer.
+/// when transferring the stack onto a promoted renderer.
 struct SuspendedClipsGuard<'a> {
     renderer: &'a mut iced_wgpu::Renderer,
-    clips: Vec<Rectangle>,
+    ops: Vec<GpuBackdropStackOp>,
     restore_translation: Option<(f32, f32)>,
     disarmed: bool,
 }
@@ -2059,18 +2123,16 @@ struct SuspendedClipsGuard<'a> {
 impl<'a> SuspendedClipsGuard<'a> {
     fn suspend(
         renderer: &'a mut iced_wgpu::Renderer,
-        clips: Vec<Rectangle>,
+        ops: Vec<GpuBackdropStackOp>,
         restore_translation: Option<(f32, f32)>,
     ) -> Self {
-        for _ in 0..clips.len() {
-            renderer.end_layer();
-        }
+        unwind_gpu_backdrop_ops(renderer, &ops);
         if restore_translation.is_some() {
             renderer.end_transformation();
         }
         Self {
             renderer,
-            clips,
+            ops,
             restore_translation,
             disarmed: false,
         }
@@ -2081,12 +2143,12 @@ impl<'a> SuspendedClipsGuard<'a> {
         self.renderer
     }
 
-    /// Disarms automatic restoration on the original renderer and returns the suspended clip list
-    /// so the caller can restore those exact layers on a promoted or swapped renderer.
+    /// Disarms automatic restoration on the original renderer and returns the suspended op list
+    /// so the caller can restore those exact layers/transforms on a promoted or swapped renderer.
     #[inline]
-    fn disarm(mut self) -> Vec<Rectangle> {
+    fn disarm(mut self) -> Vec<GpuBackdropStackOp> {
         self.disarmed = true;
-        std::mem::take(&mut self.clips)
+        std::mem::take(&mut self.ops)
     }
 }
 
@@ -2099,9 +2161,7 @@ impl Drop for SuspendedClipsGuard<'_> {
             self.renderer
                 .start_transformation(Transformation::translate(tx, ty));
         }
-        for &clip in &self.clips {
-            self.renderer.start_layer(clip);
-        }
+        replay_gpu_backdrop_ops(self.renderer, &self.ops);
     }
 }
 
@@ -2361,7 +2421,7 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
                 f.single_pass,
                 f.promoted_to_main,
                 f.flushed.is_some(),
-                f.active_clips.clone(),
+                f.active_ops.clone(),
             )
         })
     });
@@ -2380,7 +2440,7 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
         single_pass,
         promoted_to_main,
         already_flushed,
-        active_clips,
+        active_ops,
     )) = meta
     else {
         return false;
@@ -2404,9 +2464,9 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
             })
     });
 
-    // Unwind `active_clips` + translation via RAII guard so every clip layer is guaranteed to be
+    // Unwind `active_ops` + translation via RAII guard so every clip/transform is guaranteed to be
     // restored on normal exit, early return, or panic unwind (unless disarmed for main promotion).
-    let mut suspended = SuspendedClipsGuard::suspend(wgpu_r, active_clips, Some((-ox, -oy)));
+    let mut suspended = SuspendedClipsGuard::suspend(wgpu_r, active_ops, Some((-ox, -oy)));
 
     let flushed = if let Some(hit) = cached_hit {
         PERF_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
@@ -2480,7 +2540,7 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
                 .and_then(|top| top.stashed_renderer.take())
         });
         if let Some(main_r) = main_r {
-            let clips = suspended.disarm();
+            let ops = suspended.disarm();
             let group_r = std::mem::replace(wgpu_r, main_r);
             crate::frame_context::FrameContext::with(|fc| {
                 if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
@@ -2507,9 +2567,7 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
                 is_srgb,
             );
             if let Some(main_wgpu) = downcast_wgpu_mut(renderer) {
-                for &clip in &clips {
-                    main_wgpu.start_layer(clip);
-                }
+                replay_gpu_backdrop_ops(main_wgpu, &ops);
             }
             return true;
         }
@@ -3053,7 +3111,7 @@ where
             promoted_to_main: false,
             stashed_renderer: frame_stash,
             flushed: None,
-            active_clips: Vec::new(),
+            active_ops: Vec::new(),
         });
     });
 
@@ -3144,7 +3202,7 @@ where
                 f.default_font,
                 f.default_size,
                 f.promoted_to_main,
-                f.active_clips.clone(),
+                f.active_ops.clone(),
             )
         })
     });
@@ -3161,7 +3219,7 @@ where
         default_font,
         default_size,
         promoted_to_main,
-        active_clips,
+        active_ops,
     )) = meta
     else {
         return false;
@@ -3194,7 +3252,7 @@ where
         saved: Option<iced_wgpu::Renderer>,
         ox: f32,
         oy: f32,
-        active_clips: Vec<Rectangle>,
+        active_ops: Vec<GpuBackdropStackOp>,
         elem_guard: &'a mut SubRendererGuard,
     }
     impl<R: 'static> Drop for BlendSwapGuard<'_, R> {
@@ -3203,34 +3261,30 @@ where
                 (downcast_wgpu_mut(self.renderer), self.saved.take())
             {
                 orig.start_transformation(Transformation::translate(-self.ox, -self.oy));
-                for &clip in &self.active_clips {
-                    orig.start_layer(clip);
-                }
+                replay_gpu_backdrop_ops(&mut orig, &self.active_ops);
                 std::mem::swap(wgpu_r, &mut orig);
-                for _ in 0..self.active_clips.len() {
-                    orig.end_layer();
-                }
+                unwind_gpu_backdrop_ops(&mut orig, &self.active_ops);
                 orig.end_transformation();
                 self.elem_guard.put_renderer(orig);
             }
         }
     }
     impl<R: 'static> BlendSwapGuard<'_, R> {
-        fn finish(mut self) -> Vec<Rectangle> {
+        fn finish(mut self) -> Vec<GpuBackdropStackOp> {
             let mut orig = self.saved.take().expect("saved prior wgpu renderer");
             let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
             std::mem::swap(wgpu_r, &mut orig);
             self.elem_guard.put_renderer(orig);
-            std::mem::take(&mut self.active_clips)
+            std::mem::take(&mut self.active_ops)
         }
     }
 
-    // Suspend `active_clips` + translation on the active group renderer while capturing
+    // Suspend `active_ops` + translation on the active group renderer while capturing
     // `dst_pixels`, BEFORE swapping in `elem_r`, so any unwind restores `renderer` cleanly.
-    let (dst_pixels, saved_clips) = {
+    let (dst_pixels, saved_ops) = {
         let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
         let mut suspended_prior =
-            SuspendedClipsGuard::suspend(wgpu_r, active_clips, Some((-ox, -oy)));
+            SuspendedClipsGuard::suspend(wgpu_r, active_ops, Some((-ox, -oy)));
         let dst_pixels = if let Some(ref ctx) = backdrop_ctx {
             match ctx.present_offscreen(suspended_prior.renderer_mut(), phys_w, phys_h, scale) {
                 Some(tex) => GpuPixelSource::GpuTexture(tex),
@@ -3256,9 +3310,7 @@ where
             .reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
         (dst_pixels, suspended_prior.disarm())
     };
-    for &clip in &saved_clips {
-        elem_r.start_layer(clip);
-    }
+    replay_gpu_backdrop_ops(&mut elem_r, &saved_ops);
     let prior_r = {
         let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
         std::mem::replace(wgpu_r, elem_r)
@@ -3269,16 +3321,14 @@ where
         saved: Some(prior_r),
         ox,
         oy,
-        active_clips: saved_clips,
+        active_ops: saved_ops,
         elem_guard: &mut elem_guard,
     };
 
     draw_fn(guard.renderer, viewport);
 
-    let restored_clips = guard.finish();
-    for _ in 0..restored_clips.len() {
-        elem_guard.renderer_mut().end_layer();
-    }
+    let restored_ops = guard.finish();
+    unwind_gpu_backdrop_ops(elem_guard.renderer_mut(), &restored_ops);
     elem_guard.renderer_mut().end_transformation();
     let src_pixels = elem_guard.present_or_screenshot(
         phys_w,
@@ -3302,9 +3352,7 @@ where
     );
     if let Some(wgpu_r) = downcast_wgpu_mut(renderer) {
         wgpu_r.start_transformation(Transformation::translate(-ox, -oy));
-        for clip in restored_clips {
-            wgpu_r.start_layer(clip);
-        }
+        replay_gpu_backdrop_ops(wgpu_r, &restored_ops);
     }
     crate::frame_context::FrameContext::with(|fc| {
         if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {

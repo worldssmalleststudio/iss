@@ -356,8 +356,8 @@ where
 }
 
 /// Verifies automatic `@2x` HiDPI scale propagation WITHOUT calling `iss::with_render_scale`
-/// or `scale_scope` — driven solely by `window::Event::Rescaled(2.0)` + `2.0x` physical renderer
-/// output — producing crisp `@2x` physical geometry and `current_render_scale() == 2.0`.
+/// or `scale_scope` (driven solely by `window::Event::Rescaled(2.0)` + `2.0x` physical renderer
+/// output), producing crisp `@2x` physical geometry and `current_render_scale() == 2.0`.
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn assert_auto_hidpi_2x_without_scale_scope<R>(renderer: &mut R, label: &str)
 where
@@ -475,6 +475,47 @@ where
     );
 }
 
+/// Regression test for the P0 `layer::Stack` transformation-stack underflow: a pure translation
+/// (`translate-x-2` / near-identity transition) wrapping a filtered / backdrop-blurred child inside
+/// an active backdrop-capturing `stack_tw` must keep `layer::Stack` clip & transform depth strictly
+/// balanced across repeated frames on BOTH `tiny-skia` and `wgpu`.
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_translated_filter_inside_backdrop_stack_balanced<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    for frame in 0..3 {
+        let filtered_btn: Element<'_, (), Theme, R> = box_tw(
+            Space::new(),
+            tw!("w-[48px] h-[28px] rounded-xl bg-amber-500 translate-x-2 brightness-110"),
+        );
+        let glass_card: Element<'_, (), Theme, R> = box_tw(
+            filtered_btn,
+            tw!("w-[120px] h-[80px] rounded-2xl backdrop-blur-md bg-white/60 flex items-center justify-center"),
+        );
+        let root: Element<'_, (), Theme, R> = stack_tw(
+            vec![
+                box_tw(Space::new(), tw!("absolute inset-0 bg-sky-500")),
+                box_tw(
+                    glass_card,
+                    tw!("absolute inset-0 flex items-center justify-center"),
+                ),
+            ],
+            tw!("w-[160px] h-[120px] overflow-hidden"),
+        );
+        let rgba = render_element_rgba_for_backend(renderer, root, 160, 120, iced::Color::WHITE);
+        assert_eq!(
+            rgba.len(),
+            160 * 120 * 4,
+            "{label}: frame {frame} translated+filtered backdrop render must complete cleanly"
+        );
+    }
+}
+
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn assert_ten_op_color_filter_chain<R>(renderer: &mut R, label: &str)
 where
@@ -515,6 +556,8 @@ fn dual_backend_tiny_skia_white_canvas_backdrop_and_ten_op_color_filter() {
     assert_ten_op_color_filter_chain(&mut renderer2, "tiny-skia");
     let mut renderer3 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
     assert_auto_hidpi_2x_without_scale_scope(&mut renderer3, "tiny-skia");
+    let mut renderer4 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_translated_filter_inside_backdrop_stack_balanced(&mut renderer4, "tiny-skia");
 }
 
 #[cfg(feature = "wgpu")]
@@ -532,6 +575,10 @@ fn dual_backend_wgpu_white_canvas_backdrop_and_ten_op_color_filter() {
         return;
     };
     assert_auto_hidpi_2x_without_scale_scope(&mut renderer3, "wgpu");
+    let Some(mut renderer5) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    assert_translated_filter_inside_backdrop_stack_balanced(&mut renderer5, "wgpu");
 
     // Also verify pure renderer viewport.scale_factor() = 2.0 propagation on wgpu even without
     // delivering `window::Event::Rescaled`: frame 1 `prepare()` observes `viewport.scale_factor()`.

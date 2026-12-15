@@ -2155,7 +2155,9 @@ where
                 }
                 let _z_guard = ZPassGuard::set(None);
                 if let Some(shift) = tx_shift {
-                    renderer.with_translation(shift, |r| draw_inner(r));
+                    crate::effects::with_backdrop_tracked_translation(renderer, shift, |r| {
+                        draw_inner(r)
+                    });
                 } else {
                     draw_inner(renderer);
                 }
@@ -2167,7 +2169,9 @@ where
                 }
                 let _z_guard = ZPassGuard::set(None);
                 if let Some(shift) = tx_shift {
-                    renderer.with_translation(shift, |r| draw_inner(r));
+                    crate::effects::with_backdrop_tracked_translation(renderer, shift, |r| {
+                        draw_inner(r)
+                    });
                 } else {
                     draw_inner(renderer);
                 }
@@ -2176,7 +2180,9 @@ where
             if target_z != 0 {
                 if subtree_has_escaping_z(&tree.children[0], target_z) {
                     if let Some(shift) = tx_shift {
-                        renderer.with_translation(shift, |r| draw_child_only(r));
+                        crate::effects::with_backdrop_tracked_translation(renderer, shift, |r| {
+                            draw_child_only(r)
+                        });
                     } else {
                         draw_child_only(renderer);
                     }
@@ -2187,7 +2193,7 @@ where
 
         let _iso_guard = cfg.meta.isolated.then(|| ZPassGuard::set(None));
         if let Some(shift) = tx_shift {
-            renderer.with_translation(shift, |r| draw_inner(r));
+            crate::effects::with_backdrop_tracked_translation(renderer, shift, |r| draw_inner(r));
         } else {
             draw_inner(renderer);
         }

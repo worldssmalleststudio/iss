@@ -217,6 +217,37 @@ use super::shadows::{rounded_rect_sdf, EffectsScratch, PooledRenderer};
 // ============================================================================
 
 #[cfg(feature = "tiny-skia")]
+#[derive(Clone, Copy)]
+enum SkiaBackdropStackOp {
+    Clip(Rectangle),
+    Transform(iced::Transformation),
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn replay_skia_backdrop_ops(skia: &mut iced_tiny_skia::Renderer, ops: &[SkiaBackdropStackOp]) {
+    for &op in ops {
+        match op {
+            SkiaBackdropStackOp::Clip(clip) => iced::advanced::Renderer::start_layer(skia, clip),
+            SkiaBackdropStackOp::Transform(tf) => {
+                iced::advanced::Renderer::start_transformation(skia, tf);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn unwind_skia_backdrop_ops(skia: &mut iced_tiny_skia::Renderer, ops: &[SkiaBackdropStackOp]) {
+    for &op in ops.iter().rev() {
+        match op {
+            SkiaBackdropStackOp::Clip(_) => iced::advanced::Renderer::end_layer(skia),
+            SkiaBackdropStackOp::Transform(_) => iced::advanced::Renderer::end_transformation(skia),
+        }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
 pub(crate) struct BackdropFrame {
     pixmap: Option<tiny_skia::Pixmap>,
     cached_bgra: Option<std::rc::Rc<Vec<u8>>>,
@@ -233,12 +264,12 @@ pub(crate) struct BackdropFrame {
     flush_key: Option<u64>,
     clip_bounds: Rectangle,
     clip_radii: ResolvedCorners,
-    active_clips: Vec<Rectangle>,
+    active_ops: Vec<SkiaBackdropStackOp>,
 }
 
 /// RAII guard recording a clip layer pushed onto the active `tiny-skia` backdrop renderer so
-/// [`flush_active_backdrop`] and [`draw_with_mix_blend`] preserve exact clip stack depth and
-/// bounds when swapping out the active group renderer.
+/// [`flush_active_backdrop`] and [`draw_with_mix_blend`] preserve exact clip & transformation
+/// stack depth and ordering when swapping out the active group renderer.
 #[cfg(feature = "tiny-skia")]
 pub(crate) struct SkiaBackdropClipGuard {
     pushed: bool,
@@ -253,7 +284,7 @@ impl SkiaBackdropClipGuard {
                 return false;
             }
             if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
-                top.active_clips.push(clip);
+                top.active_ops.push(SkiaBackdropStackOp::Clip(clip));
                 true
             } else {
                 false
@@ -270,11 +301,71 @@ impl Drop for SkiaBackdropClipGuard {
         if self.pushed {
             let _ = FrameContext::try_with(|ctx| {
                 if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
-                    let _ = top.active_clips.pop();
+                    let _ = top.active_ops.pop();
                 }
             });
         }
     }
+}
+
+/// RAII guard recording a transformation pushed onto the active `tiny-skia` backdrop renderer
+/// (e.g. `with_translation` fast paths) so [`flush_active_backdrop`] and [`draw_with_mix_blend`]
+/// keep `iced_graphics::layer::Stack`'s transformation and clip stacks strictly balanced.
+#[cfg(feature = "tiny-skia")]
+pub(crate) struct SkiaBackdropTransformGuard {
+    pushed: bool,
+}
+
+#[cfg(feature = "tiny-skia")]
+impl SkiaBackdropTransformGuard {
+    #[inline]
+    pub(crate) fn push(tf: iced::Transformation) -> Self {
+        let pushed = FrameContext::with(|ctx| {
+            if ctx.backend.skia.offscreen_capture_depth.get() > 0 {
+                return false;
+            }
+            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
+                top.active_ops.push(SkiaBackdropStackOp::Transform(tf));
+                true
+            } else {
+                false
+            }
+        });
+        Self { pushed }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+impl Drop for SkiaBackdropTransformGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pushed {
+            let _ = FrameContext::try_with(|ctx| {
+                if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
+                    let _ = top.active_ops.pop();
+                }
+            });
+        }
+    }
+}
+
+/// Executes `renderer.with_translation(shift, f)` while recording the transformation on any
+/// active `tiny-skia` or `wgpu` backdrop frame so renderer swaps inside `f` (e.g. nested
+/// `backdrop-filter`, `filter`, or `mix-blend-mode` flushes) keep `layer::Stack` balanced.
+#[inline]
+pub(crate) fn with_backdrop_tracked_translation<R>(
+    renderer: &mut R,
+    shift: iced::Vector,
+    f: impl FnOnce(&mut R),
+) where
+    R: iced::advanced::Renderer,
+{
+    let tf = iced::Transformation::translate(shift.x, shift.y);
+    #[cfg(feature = "wgpu")]
+    let _gtf = crate::gpu::GpuBackdropTransformGuard::push(tf);
+    #[cfg(feature = "tiny-skia")]
+    let _stf = SkiaBackdropTransformGuard::push(tf);
+    renderer.with_translation(shift, f);
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -1487,7 +1578,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         {
             return false;
         }
-    let (full_w, full_h, scale, default_font, default_size, active_clips) = FrameContext::with(|ctx| {
+    let (full_w, full_h, scale, default_font, default_size, active_ops) = FrameContext::with(|ctx| {
         let stack = ctx.backend.skia.backdrop_stack.borrow();
         let top = stack.last().expect("active backdrop");
         (
@@ -1496,7 +1587,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
             top.scale,
             top.default_font,
             top.default_size,
-            top.active_clips.clone(),
+            top.active_ops.clone(),
         )
     });
 
@@ -1504,15 +1595,12 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     {
         let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
         std::mem::swap(skia, &mut *prior_skia);
-        // Restore every open clip layer onto the freshly swapped-in group renderer so enclosing
-        // `renderer.with_layer(...)` / `end_layer()` scopes keep their exact clip stack depth.
-        for &clip in &active_clips {
-            iced::advanced::Renderer::start_layer(skia, clip);
-        }
-        // Close open clip layers on `prior_skia` so every recorded layer is flushed cleanly.
-        for _ in 0..active_clips.len() {
-            iced::advanced::Renderer::end_layer(&mut *prior_skia);
-        }
+        // Restore every open clip layer and transformation onto the freshly swapped-in group
+        // renderer in exact push order so enclosing scopes keep balanced stack depth.
+        replay_skia_backdrop_ops(skia, &active_ops);
+        // Unwind open clip layers and transformations on `prior_skia` in reverse order so
+        // every recorded layer flushes cleanly and pooled renderers never leak transforms.
+        unwind_skia_backdrop_ops(&mut prior_skia, &active_ops);
     }
 
     let layers = prior_skia.layers();
@@ -1947,6 +2035,13 @@ where
     {
         use iced::advanced::text::Renderer as TextRenderer;
 
+        // Never start a nested `tiny-skia` backdrop group while capturing an offscreen subtree
+        // (whose renderer already has a `translate(-x0, -y0)` transform pushed and `flush_active_backdrop`
+        // disabled): fall back cleanly to direct drawing inside the offscreen buffer.
+        if FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get()) > 0 {
+            return false;
+        }
+
         let (default_font, default_size) = {
             let Some(skia) = downcast_skia_mut(renderer) else {
                 return false;
@@ -2034,7 +2129,7 @@ where
                 flush_key: None,
                 clip_bounds: bounds,
                 clip_radii: clip_radii.unwrap_or(ResolvedCorners::ZERO),
-                active_clips: Vec::new(),
+                active_ops: Vec::new(),
             });
         });
         {
@@ -2648,7 +2743,7 @@ where
             return false;
         }
 
-        let (full_w, full_h, scale, default_font, default_size, active_clips) = FrameContext::with(|ctx| {
+        let (full_w, full_h, scale, default_font, default_size, active_ops) = FrameContext::with(|ctx| {
             let stack = ctx.backend.skia.backdrop_stack.borrow();
             let top = stack.last().expect("active backdrop");
             (
@@ -2657,7 +2752,7 @@ where
                 top.scale,
                 top.default_font,
                 top.default_size,
-                top.active_clips.clone(),
+                top.active_ops.clone(),
             )
         });
 
@@ -2666,12 +2761,8 @@ where
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *prior_skia);
-            for &clip in &active_clips {
-                iced::advanced::Renderer::start_layer(skia, clip);
-            }
-            for _ in 0..active_clips.len() {
-                iced::advanced::Renderer::end_layer(&mut *prior_skia);
-            }
+            replay_skia_backdrop_ops(skia, &active_ops);
+            unwind_skia_backdrop_ops(&mut prior_skia, &active_ops);
         }
 
         // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
@@ -2744,12 +2835,8 @@ where
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut *elem_skia);
-            for &clip in &active_clips {
-                iced::advanced::Renderer::start_layer(skia, clip);
-            }
-            for _ in 0..active_clips.len() {
-                iced::advanced::Renderer::end_layer(&mut *elem_skia);
-            }
+            replay_skia_backdrop_ops(skia, &active_ops);
+            unwind_skia_backdrop_ops(&mut elem_skia, &active_ops);
         }
 
         // 4. Rasterize `elem_skia` and blend over `backdrop` using exact `mode` via reused scratch!

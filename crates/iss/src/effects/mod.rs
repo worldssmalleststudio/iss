@@ -29,7 +29,7 @@ pub(crate) use compositor::{
     active_backdrop_rounded_clip, current_inherited_fallback_opacity, draw_subtree_rounded_clip,
     draw_subtree_with_opacity_and_mask_with_pad,
     draw_with_mix_blend, has_active_backdrop, is_in_overlay_draw, run_backdrop_group_clipped,
-    FallbackOpacityGuard, OverlayDrawGuard, RenderScaleGuard,
+    with_backdrop_tracked_translation, FallbackOpacityGuard, OverlayDrawGuard, RenderScaleGuard,
 };
 pub use compositor::{current_render_scale, with_fallback_opacity_mode, with_render_scale};
 #[cfg(feature = "wgpu")]

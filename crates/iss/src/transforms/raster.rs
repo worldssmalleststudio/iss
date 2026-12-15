@@ -955,7 +955,7 @@ where
                 width: viewport.width,
                 height: viewport.height,
             };
-            renderer.with_translation(shift, |r| {
+            crate::effects::with_backdrop_tracked_translation(renderer, shift, |r| {
                 draw_fn(r, &shifted_vp);
             });
             return true;
