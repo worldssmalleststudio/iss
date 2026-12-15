@@ -78,6 +78,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "grid-template-columns",
     "grid-template-rows",
     "height",
+    "isolation",
     "justify-content",
     "justify-items",
     "justify-self",
@@ -638,6 +639,18 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             })?;
             sink.set_mask_image_decl(decl);
         }
+        "isolation" => match val.trim().to_ascii_lowercase().as_str() {
+            "isolate" => sink.push_base(PropValue::Isolation(Isolation::Isolate)),
+            "auto" => sink.push_base(PropValue::Isolation(Isolation::Auto)),
+            _ => {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'isolate' or 'auto'",
+                ));
+            }
+        },
         "clip-path" => {
             let shape = parse_clip_shape_spec(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(

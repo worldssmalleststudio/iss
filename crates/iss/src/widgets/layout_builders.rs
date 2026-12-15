@@ -988,6 +988,7 @@ where
             z_index,
             z_explicit,
             isolated: false,
+            backdrop_root: false,
             has_mix_blend: false,
             has_backdrop_filter,
             opaque_surface: false,

@@ -265,6 +265,7 @@ pub(crate) struct BackdropFrame {
     clip_bounds: Rectangle,
     clip_radii: ResolvedCorners,
     active_ops: Vec<SkiaBackdropStackOp>,
+    capture_depth: u32,
 }
 
 /// RAII guard recording a clip layer pushed onto the active `tiny-skia` backdrop renderer so
@@ -280,10 +281,10 @@ impl SkiaBackdropClipGuard {
     #[inline]
     pub(crate) fn push(clip: Rectangle) -> Self {
         let pushed = FrameContext::with(|ctx| {
-            if ctx.backend.skia.offscreen_capture_depth.get() > 0 {
-                return false;
-            }
-            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
+            let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
+            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut()
+                && cur_depth <= top.capture_depth
+            {
                 top.active_ops.push(SkiaBackdropStackOp::Clip(clip));
                 true
             } else {
@@ -321,10 +322,10 @@ impl SkiaBackdropTransformGuard {
     #[inline]
     pub(crate) fn push(tf: iced::Transformation) -> Self {
         let pushed = FrameContext::with(|ctx| {
-            if ctx.backend.skia.offscreen_capture_depth.get() > 0 {
-                return false;
-            }
-            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut() {
+            let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
+            if let Some(top) = ctx.backend.skia.backdrop_stack.borrow_mut().last_mut()
+                && cur_depth <= top.capture_depth
+            {
                 top.active_ops.push(SkiaBackdropStackOp::Transform(tf));
                 true
             } else {
@@ -1574,10 +1575,16 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     }
     #[cfg(feature = "tiny-skia")]
     {
-        if !has_active_backdrop()
-            || FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get()) > 0
-            || downcast_skia_mut(renderer).is_none()
-        {
+        let can_use_backdrop = FrameContext::with(|ctx| {
+            let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
+            ctx.backend
+                .skia
+                .backdrop_stack
+                .borrow()
+                .last()
+                .is_some_and(|top| cur_depth <= top.capture_depth)
+        });
+        if !can_use_backdrop || downcast_skia_mut(renderer).is_none() {
             return false;
         }
     let (full_w, full_h, scale, default_font, default_size, active_ops) = FrameContext::with(|ctx| {
@@ -1792,15 +1799,14 @@ pub(crate) fn clear_active_backdrop_rounded(
         return;
     }
     FrameContext::with(|ctx| {
-        // Never punch a hole into the outer backdrop while rendering inside an offscreen
-        // transform/opacity/filter subtree capture (whose bounds are unscaled/pre-opacity).
-        if ctx.backend.skia.offscreen_capture_depth.get() > 0 {
-            return;
-        }
+        let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
         let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
         let Some(top) = stack.last_mut() else {
             return;
         };
+        if cur_depth > top.capture_depth {
+            return;
+        }
         let scale = top.scale;
         let eff_radius = eff_radius.scale(scale);
         let root_x0 = top.origin_x.max(0) as isize;
@@ -2035,12 +2041,8 @@ where
     {
         use iced::advanced::text::Renderer as TextRenderer;
 
-        // Never start a nested `tiny-skia` backdrop group while capturing an offscreen subtree
-        // (whose renderer already has a `translate(-x0, -y0)` transform pushed and `flush_active_backdrop`
-        // disabled): fall back cleanly to direct drawing inside the offscreen buffer.
-        if FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get()) > 0 {
-            return false;
-        }
+        let cur_capture_depth =
+            FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get());
 
         let (default_font, default_size) = {
             let Some(skia) = downcast_skia_mut(renderer) else {
@@ -2130,6 +2132,7 @@ where
                 clip_bounds: bounds,
                 clip_radii: clip_radii.unwrap_or(ResolvedCorners::ZERO),
                 active_ops: Vec::new(),
+                capture_depth: cur_capture_depth,
             });
         });
         {
@@ -2161,7 +2164,8 @@ where
             None => (0, 0, 0, 0),
         };
 
-        let has_outer_clip = clip_radii.is_some_and(|r| !r.is_zero());
+        let has_outer_clip =
+            clip_radii.is_some_and(|r| !r.is_zero()) || cur_capture_depth > 0;
 
         #[inline]
         fn crop_bgra_to_rgba(
@@ -2732,10 +2736,16 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
-        if !has_active_backdrop()
-            || FrameContext::with(|ctx| ctx.backend.skia.offscreen_capture_depth.get()) > 0
-            || downcast_skia_mut(renderer).is_none()
-        {
+        let can_use_backdrop = FrameContext::with(|ctx| {
+            let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
+            ctx.backend
+                .skia
+                .backdrop_stack
+                .borrow()
+                .last()
+                .is_some_and(|top| cur_depth <= top.capture_depth)
+        });
+        if !can_use_backdrop || downcast_skia_mut(renderer).is_none() {
             return false;
         }
 

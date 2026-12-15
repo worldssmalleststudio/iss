@@ -236,6 +236,11 @@ pub(crate) fn read_stack_subtree_flags(tree: &Tree) -> Option<crate::iss_box::Su
     }
 }
 
+#[inline]
+pub(crate) fn is_stack_tag(tag: tree::Tag) -> bool {
+    tag == tree::Tag::of::<StackState>()
+}
+
 #[cfg(feature = "wgpu")]
 #[inline]
 pub(crate) fn is_stack_tree(tree: &Tree) -> bool {

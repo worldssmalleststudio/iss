@@ -66,6 +66,7 @@ pub(crate) struct IssItemMeta {
     pub(crate) z_index: i16,
     pub(crate) z_explicit: bool,
     pub(crate) isolated: bool,
+    pub(crate) backdrop_root: bool,
     pub(crate) has_mix_blend: bool,
     pub(crate) has_backdrop_filter: bool,
     pub(crate) opaque_surface: bool,
@@ -290,6 +291,7 @@ impl IssItemMeta {
             z_index,
             z_explicit,
             isolated: computed.creates_stacking_context(),
+            backdrop_root: computed.creates_backdrop_root(),
             has_mix_blend,
             has_backdrop_filter,
             opaque_surface: is_opaque_box_surface(
@@ -1157,7 +1159,7 @@ pub(crate) fn is_sr_only_tree(tree: &Tree) -> bool {
 #[inline]
 pub(crate) fn is_block_auto_width_child(tree: &Tree) -> bool {
     let inner = unwrap_transparent_scopes(tree);
-    if inner.tag == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>() {
+    if crate::flex_grid::is_block_flex_tag(inner.tag) {
         return true;
     }
     if let Some(st) = downcast_box_tree_state(inner) {
@@ -2085,8 +2087,15 @@ pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
         if meta.opaque_surface && (meta.is_clipped || !subtree_has_unclipped_backdrop(tree)) {
             return subtree_needs_backdrop_filter(tree);
         }
-        // Per CSS Filter Effects 2 & Compositing 1, `isolation: isolate` isolates `mix-blend-mode`
-        // descendants, NOT `backdrop-filter` descendants (which still sample the enclosing backdrop).
+        // Per Chromium/Blink Filter Effects Level 2 Section 3.1, a Backdrop Root (`isolate`,
+        // `opacity < 1`, `filter`, `backdrop-filter`, `mix-blend-mode != normal`, `clip-path`,
+        // `mask`) isolates BOTH `mix-blend-mode` AND `backdrop-filter` descendants from ancestors
+        // outside this element, independent of unrelated siblings.
+        if meta.backdrop_root {
+            return false;
+        }
+        // Non-backdrop-root stacking contexts (`relative z-10`, `transform`, `perspective`)
+        // isolate `mix-blend-mode` descendants while letting `backdrop-filter` sample ancestors.
         if meta.isolated {
             return subtree_needs_backdrop_filter(tree);
         }
@@ -2107,10 +2116,14 @@ pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
         if !read_subtree_flags(child).has_backdrop_filter() {
             continue;
         }
-        if let Some(st) = downcast_box_tree_state(child)
-            && (st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0) {
+        if let Some(st) = downcast_box_tree_state(child) {
+            if st.meta.has_backdrop_filter || (st.cond_flags & COND_BACKDROP_FILTER) != 0 {
                 return true;
             }
+            if st.meta.backdrop_root {
+                continue;
+            }
+        }
         if subtree_needs_backdrop_filter(child) {
             return true;
         }
@@ -2205,7 +2218,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     {
         if cfg.content_is_layout_delegate
             && !has_wrapped_scrollable
-            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+            && crate::flex_grid::is_block_flex_tag(content.as_widget().tag())
         {
             cfg.meta.block_auto_width = true;
         }
@@ -2230,7 +2243,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     {
         if ltr_cfg.content_is_layout_delegate
             && !has_wrapped_scrollable
-            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+            && crate::flex_grid::is_block_flex_tag(content.as_widget().tag())
         {
             ltr_cfg.meta.block_auto_width = true;
             rtl_cfg.meta.block_auto_width = true;
@@ -2280,7 +2293,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         let cond_flags = compute_style_cond_flags(&base_style);
         let content_is_block_auto_width = content_is_layout_delegate
             && !has_wrapped_scrollable
-            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>();
+            && crate::flex_grid::is_block_flex_tag(content.as_widget().tag());
         let resolve_alignment_from_effective = !content_is_layout_delegate
             && sref.divide_x().is_none()
             && sref.divide_y().is_none()

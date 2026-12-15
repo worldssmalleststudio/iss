@@ -1024,9 +1024,30 @@ fn child_needs_iss_box_host<Message, Theme, Renderer: iced::advanced::Renderer>(
     let t = el.as_widget().tag();
     t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssBoxTreeState>()
         || t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssDynamicBoxTag>()
-        || t == iced::advanced::widget::tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+        || crate::flex_grid::is_block_flex_tag(t)
+        || crate::flex_grid::is_backdrop_host_flex_tag(t)
+        || crate::decorators::is_stack_tag(t)
         || t == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
         || t == iced::advanced::widget::tree::Tag::of::<crate::layout_widgets::IssBoxDecorationTag>()
+}
+
+/// Returns `true` when `el` (or a descendant inside a flex/grid/stack delegate) may require an
+/// enclosing [`crate::iss_box::IssBox`] backdrop host (`mix-blend-*` / `backdrop-*`), preventing
+/// a styled `bg-*` flex/grid container from downgrading to a plain native `Container`.
+#[inline]
+fn child_needs_backdrop_host<Message, Theme, Renderer: iced::advanced::Renderer>(
+    el: &Element<'_, Message, Theme, Renderer>,
+) -> bool {
+    crate::flex_grid::element_tag_may_need_backdrop_host(el.as_widget().tag())
+}
+
+/// Returns `true` when a layout container paints a visible background or border surface that
+/// descendant `mix-blend-*` or `backdrop-*` elements may composite against.
+#[inline]
+fn style_paints_backdrop_surface(style: &StyleRef<'_>) -> bool {
+    style.bg().is_some()
+        || style.prop_mask().contains(iss_core::schema::PropId::BackgroundImage)
+        || style.has_any_border_width_set()
 }
 
 #[inline]
@@ -1155,6 +1176,7 @@ where
         && !style_needs_custom_outer_shadow(style)
         && if content_is_layout_delegate {
             !delegate_needs_tight_min_propagation(style)
+                && !(style_paints_backdrop_surface(style) && child_needs_backdrop_host(&content))
         } else {
             !child_needs_iss_box_host(&content)
         }
@@ -1221,6 +1243,7 @@ where
         && !style_needs_custom_outer_shadow(style)
         && if content_is_layout_delegate {
             !delegate_needs_tight_min_propagation(style)
+                && !(style_paints_backdrop_surface(style) && child_needs_backdrop_host(&content))
         } else {
             !child_needs_iss_box_host(&content)
         }
@@ -1668,6 +1691,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
     let has_transform = rt.has_transforms;
     let margin = rt.margin_px;
     let isolated = computed.creates_stacking_context();
+    let backdrop_root = computed.creates_backdrop_root();
     let inherited_typo =
         crate::frame_context::InheritedTypoFrame::from_computed(style, &computed).map(Box::new);
     let line_height = mask.contains(PropId::LineHeight).then_some(match rt.line_height {
@@ -1818,6 +1842,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
             z_index,
             z_explicit,
             isolated,
+            backdrop_root,
             has_mix_blend,
             has_backdrop_filter,
             opaque_surface,

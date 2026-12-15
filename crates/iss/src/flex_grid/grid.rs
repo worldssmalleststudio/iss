@@ -48,9 +48,13 @@ pub struct IssGrid<'a, Message, Theme, Renderer> {
     height: Length,
     #[cfg(feature = "wgpu")]
     surface_visual_hash: u64,
+    has_backdrop_host_child: bool,
 }
 
-impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
+impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         children: Vec<Element<'a, Message, Theme, Renderer>>,
@@ -68,6 +72,9 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
         width: Length,
         height: Length,
     ) -> Self {
+        let has_backdrop_host_child = children
+            .iter()
+            .any(|c| super::flex::element_tag_may_need_backdrop_host(c.as_widget().tag()));
         Self {
             children,
             template_cols,
@@ -87,8 +94,12 @@ impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
             height,
             #[cfg(feature = "wgpu")]
             surface_visual_hash: 0,
+            has_backdrop_host_child,
         }
     }
+}
+
+impl<'a, Message, Theme, Renderer> IssGrid<'a, Message, Theme, Renderer> {
 
     /// Marks whether `gap-x` / `gap-y` were explicitly authored on this grid (used by `subgrid`
     /// to inherit the parent grid's gutter when the subgrid does not specify its own gap).
@@ -716,7 +727,11 @@ where
     Renderer: iced::advanced::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<FlexPaintOrderState>()
+        if self.has_backdrop_host_child {
+            tree::Tag::of::<super::flex::IssBackdropHostFlexTag>()
+        } else {
+            tree::Tag::of::<FlexPaintOrderState>()
+        }
     }
 
     fn state(&self) -> tree::State {

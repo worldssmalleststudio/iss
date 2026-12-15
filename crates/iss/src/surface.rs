@@ -738,7 +738,7 @@ where
 {
     fn new_static(content: Element<'a, Message, Theme, Renderer>, mut cfg: IssBoxConfig) -> Self {
         if cfg.content_is_layout_delegate
-            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+            && crate::flex_grid::is_block_flex_tag(content.as_widget().tag())
         {
             cfg.meta.block_auto_width = true;
         }
@@ -754,7 +754,7 @@ where
         mut rtl_cfg: IssBoxConfig,
     ) -> Self {
         if ltr_cfg.content_is_layout_delegate
-            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>()
+            && crate::flex_grid::is_block_flex_tag(content.as_widget().tag())
         {
             ltr_cfg.meta.block_auto_width = true;
             rtl_cfg.meta.block_auto_width = true;
@@ -775,7 +775,7 @@ where
         is_empty: bool,
     ) -> Self {
         let content_is_block_auto_width = content_is_layout_delegate
-            && content.as_widget().tag() == tree::Tag::of::<crate::flex_grid::IssBlockFlexTag>();
+            && crate::flex_grid::is_block_flex_tag(content.as_widget().tag());
         let resolve_alignment_from_effective = !content_is_layout_delegate
             && (align_x_override, align_y_override)
                 == resolve_box_alignment(&base_style.as_style_ref(), false);

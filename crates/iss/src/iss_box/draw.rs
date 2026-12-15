@@ -1664,6 +1664,7 @@ where
             } else {
                 subtree_needs_backdrop(child_tree)
             })
+            || (cfg.meta.backdrop_root && subtree_needs_backdrop(child_tree))
             || (cfg.meta.isolated && subtree_needs_mix_blend(child_tree));
 
         if starts_backdrop {
@@ -2486,11 +2487,13 @@ where
             }
 
             // 4. Clip & 5. Children
-            // When `overflow-clip-margin > 0` or an isolated stacking context has negative-z
-            // absolute pseudos without clipping, paint the border BEFORE children per CSS 2.2
-            // Appendix E so protruding content or negative-z pseudos paint cleanly over the border.
+            // Paint the border BEFORE children per CSS 2.2 Appendix E when `overflow-clip-margin > 0`,
+            // when an isolated stacking context has unclipped negative-z absolute pseudos, or when
+            // inside an active backdrop group with `mix-blend-*` descendants (so borders are part of
+            // `dst_pixels` before `mix-blend-*` snapshots and never race `BlendState::REPLACE`).
             let border_before_children = (cfg.clip_margin > 0.0
-                || (has_stacked_neg_abs && !cfg.clip_rounded && !cfg.clip_x && !cfg.clip_y))
+                || (has_stacked_neg_abs && !cfg.clip_rounded && !cfg.clip_x && !cfg.clip_y)
+                || (crate::effects::has_active_backdrop() && subtree_needs_mix_blend(child_tree)))
                 && has_any_border;
             if border_before_children {
                 if let Some((bw, bcol)) = uniform_solid_border {

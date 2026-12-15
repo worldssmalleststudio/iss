@@ -6357,6 +6357,14 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn creates_backdrop_root(&self) -> bool {
+        if !self.inner.prop_mask().intersects(crate::schema::PropBitSet::AFFECTS_STACKING) {
+            return false;
+        }
+        self.inner.compute_default().creates_backdrop_root()
+    }
+
+    #[inline]
     pub fn clip_path(&self) -> Option<crate::values::ClipShape> {
         if !self.inner.prop_mask().contains(PropId::ClipPath) {
             return None;

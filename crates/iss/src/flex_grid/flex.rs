@@ -53,9 +53,13 @@ pub struct IssFlex<'a, Message, Theme, Renderer> {
     height: Length,
     already_rtl_flipped: bool,
     block_auto_width: bool,
+    has_backdrop_host_child: bool,
 }
 
-impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
+impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         children: Vec<Element<'a, Message, Theme, Renderer>>,
@@ -69,6 +73,9 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
         width: Length,
         height: Length,
     ) -> Self {
+        let has_backdrop_host_child = children
+            .iter()
+            .any(|c| element_tag_may_need_backdrop_host(c.as_widget().tag()));
         Self {
             children,
             direction,
@@ -87,8 +94,12 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
             height,
             already_rtl_flipped: false,
             block_auto_width: false,
+            has_backdrop_host_child,
         }
     }
+}
+
+impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
 
     /// Configures Tailwind `space-x-*` / `space-y-*` and `space-x-reverse` / `space-y-reverse`
     /// (`& > :not(:last-child)` main-axis sibling margin).
@@ -172,6 +183,35 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
 /// inside `row_tw` siblings.
 pub(crate) struct IssBlockFlexTag;
 
+/// Marker `Tree` tag for an [`IssFlex`] or [`IssGrid`] carrying a descendant that may require
+/// an enclosing [`crate::iss_box::IssBox`] backdrop host (`mix-blend-*` / `backdrop-*`), preventing
+/// styled flex/grid parents from downgrading to a plain native `Container`.
+pub(crate) struct IssBackdropHostFlexTag;
+
+/// Marker `Tree` tag combining [`IssBlockFlexTag`] and [`IssBackdropHostFlexTag`].
+pub(crate) struct IssBackdropHostBlockFlexTag;
+
+#[inline]
+pub(crate) fn is_block_flex_tag(tag: tree::Tag) -> bool {
+    tag == tree::Tag::of::<IssBlockFlexTag>()
+        || tag == tree::Tag::of::<IssBackdropHostBlockFlexTag>()
+}
+
+#[inline]
+pub(crate) fn is_backdrop_host_flex_tag(tag: tree::Tag) -> bool {
+    tag == tree::Tag::of::<IssBackdropHostFlexTag>()
+        || tag == tree::Tag::of::<IssBackdropHostBlockFlexTag>()
+}
+
+#[inline]
+pub(crate) fn element_tag_may_need_backdrop_host(tag: tree::Tag) -> bool {
+    tag == tree::Tag::of::<crate::iss_box::IssBoxTreeState>()
+        || tag == tree::Tag::of::<crate::iss_box::IssDynamicBoxTag>()
+        || is_backdrop_host_flex_tag(tag)
+        || crate::decorators::is_stack_tag(tag)
+        || tag == tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct FlexPaintOrderState {
     pub(super) ordered_indices: Vec<usize>,
@@ -192,6 +232,8 @@ impl IssFlex<'static, (), (), ()> {
     pub(crate) fn read_subtree_flags(tree: &Tree) -> Option<crate::iss_box::SubtreeFlags> {
         if tree.tag == tree::Tag::of::<FlexPaintOrderState>()
             || tree.tag == tree::Tag::of::<IssBlockFlexTag>()
+            || tree.tag == tree::Tag::of::<IssBackdropHostFlexTag>()
+            || tree.tag == tree::Tag::of::<IssBackdropHostBlockFlexTag>()
         {
             Some(tree.state.downcast_ref::<FlexPaintOrderState>().subtree_flags)
         } else {
@@ -205,6 +247,8 @@ impl IssFlex<'static, (), (), ()> {
 pub(crate) fn is_flex_grid_tree(tree: &Tree) -> bool {
     tree.tag == tree::Tag::of::<FlexPaintOrderState>()
         || tree.tag == tree::Tag::of::<IssBlockFlexTag>()
+        || tree.tag == tree::Tag::of::<IssBackdropHostFlexTag>()
+        || tree.tag == tree::Tag::of::<IssBackdropHostBlockFlexTag>()
 }
 
 #[cfg(feature = "wgpu")]
@@ -237,10 +281,11 @@ where
     Renderer: iced::advanced::Renderer,
 {
     fn tag(&self) -> tree::Tag {
-        if self.block_auto_width {
-            tree::Tag::of::<IssBlockFlexTag>()
-        } else {
-            tree::Tag::of::<FlexPaintOrderState>()
+        match (self.block_auto_width, self.has_backdrop_host_child) {
+            (false, false) => tree::Tag::of::<FlexPaintOrderState>(),
+            (true, false) => tree::Tag::of::<IssBlockFlexTag>(),
+            (false, true) => tree::Tag::of::<IssBackdropHostFlexTag>(),
+            (true, true) => tree::Tag::of::<IssBackdropHostBlockFlexTag>(),
         }
     }
 

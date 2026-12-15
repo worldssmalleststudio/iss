@@ -4,7 +4,10 @@ mod flex;
 mod grid;
 
 pub use flex::IssFlex;
-pub(crate) use flex::{IssBlockFlexTag, IssFlexDivider};
+pub(crate) use flex::{
+    element_tag_may_need_backdrop_host, is_backdrop_host_flex_tag, is_block_flex_tag,
+    IssFlexDivider,
+};
 #[cfg(feature = "wgpu")]
 pub(crate) use flex::{flex_grid_divider_hash, flex_grid_surface_hash, is_flex_grid_tree};
 pub use grid::IssGrid;

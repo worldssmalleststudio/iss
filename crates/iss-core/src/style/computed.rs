@@ -572,6 +572,23 @@ impl ComputedStyle {
         false
     }
 
+    /// Returns `true` when this element establishes a Backdrop Root per Chromium/Blink
+    /// Filter Effects Level 2 Section 3.1 (`isolation: isolate`, `opacity < 1`, `filter`,
+    /// `backdrop-filter`, `mix-blend-mode != normal`, `clip-path`, or `mask`), independent
+    /// of unrelated sibling `mix-blend-*` elements.
+    #[inline]
+    pub fn creates_backdrop_root(&self) -> bool {
+        self.effects.as_deref().is_some_and(|eff| {
+            eff.isolation == Isolation::Isolate
+                || eff.opacity < 1.0
+                || !eff.filters.is_empty()
+                || !eff.backdrop_filters.is_empty()
+                || eff.mix_blend_mode != MixBlendMode::Normal
+                || !matches!(eff.clip_path, ClipShape::None)
+                || !eff.mask.is_empty()
+        })
+    }
+
     /// Constructs the child [`InheritedEnv`] in O(1) (at most 2 `Arc::clone`s, 0 allocations).
     #[inline]
     pub fn child_inherited_env(&self) -> InheritedEnv {
