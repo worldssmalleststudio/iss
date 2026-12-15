@@ -347,12 +347,51 @@ pub(super) fn decode_tailwind_arbitrary_str(inner: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(&'_') = chars.peek() {
-                chars.next();
-                out.push('_');
-                continue;
+        if c == '\\' {
+            match chars.peek().copied() {
+                Some('_') => {
+                    chars.next();
+                    out.push('_');
+                    continue;
+                }
+                Some(h) if h.is_ascii_hexdigit() => {
+                    // CSS Syntax L3 4.3.7: consume 1 to 6 hex digits, plus one optional
+                    // trailing whitespace separator.
+                    let mut val: u32 = 0;
+                    let mut count = 0u8;
+                    while count < 6 {
+                        if let Some(&d) = chars.peek()
+                            && let Some(digit) = d.to_digit(16)
+                        {
+                            chars.next();
+                            val = (val << 4) | digit;
+                            count += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if matches!(chars.peek(), Some(' ' | '\t' | '\n' | '\r' | '\x0C')) {
+                        chars.next();
+                    }
+                    let ch = if val == 0 || val > 0x10FFFF || (0xD800..=0xDFFF).contains(&val) {
+                        '\u{FFFD}'
+                    } else {
+                        char::from_u32(val).unwrap_or('\u{FFFD}')
+                    };
+                    out.push(ch);
+                    continue;
+                }
+                Some(escaped) => {
+                    chars.next();
+                    out.push(escaped);
+                    continue;
+                }
+                None => {
+                    out.push('\u{FFFD}');
+                    continue;
+                }
             }
+        }
         if c == '_' {
             out.push(' ');
         } else {
@@ -374,7 +413,7 @@ fn decode_font_family_arbitrary(inner: &str) -> String {
     trimmed.to_owned()
 }
 
-fn decode_quoted_content(inner: &str) -> Option<String> {
+pub(super) fn decode_quoted_content(inner: &str) -> Option<String> {
     let trimmed = inner.trim();
     let unquoted = if trimmed.len() >= 2
         && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))

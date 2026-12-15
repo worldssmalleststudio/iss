@@ -1920,8 +1920,19 @@ where
             eff_cursor
         };
 
-        // Negative z-index absolute pseudos behind host.
-        if let Some(abs) = resolved.abs_pseudos() {
+        let host_is_sc = cfg.meta.isolated || (cfg.meta.has_position && cfg.meta.z_explicit);
+        let abs_draw = resolved.abs_pseudos().map(|abs| super::draw::AbsPseudoDraw {
+            abs,
+            before_layout: abs_before_layout,
+            after_layout: abs_after_layout,
+        });
+
+        // Negative z-index absolute pseudos behind host when host does NOT create its own
+        // stacking context (isolated/z-indexed hosts paint negative-z pseudos inside
+        // `draw_surface_and_ring` right after host background & border per CSS 2.2 Appendix E).
+        if !host_is_sc
+            && let Some(abs) = resolved.abs_pseudos()
+        {
             Self::draw_abs_pseudos_behind(
                 abs,
                 tree,
@@ -1993,6 +2004,7 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         renderer,
                         theme,
                         style,
@@ -2044,6 +2056,7 @@ where
                             cfg,
                             tree,
                             inflow,
+                            abs_draw,
                             renderer,
                             theme,
                             style,
@@ -2058,27 +2071,13 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         renderer,
                         theme,
                         style,
                         surface_layout,
                         child_draw_cursor,
                         &hit_vp,
-                        viewport,
-                    );
-                }
-                if let Some(abs) = resolved.abs_pseudos() {
-                    Self::draw_abs_pseudos_above(
-                        cfg,
-                        abs,
-                        tree,
-                        surface_bounds,
-                        abs_before_layout,
-                        abs_after_layout,
-                        renderer,
-                        theme,
-                        style,
-                        eff_cursor,
                         viewport,
                     );
                 }
@@ -2096,6 +2095,7 @@ where
                             cfg,
                             tree,
                             inflow,
+                            abs_draw,
                             renderer,
                             theme,
                             style,
@@ -2110,27 +2110,13 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         renderer,
                         theme,
                         style,
                         surface_layout,
                         child_draw_cursor,
                         &hit_vp,
-                        viewport,
-                    );
-                }
-                if let Some(abs) = resolved.abs_pseudos() {
-                    Self::draw_abs_pseudos_above(
-                        cfg,
-                        abs,
-                        tree,
-                        surface_bounds,
-                        abs_before_layout,
-                        abs_after_layout,
-                        renderer,
-                        theme,
-                        style,
-                        eff_cursor,
                         viewport,
                     );
                 }
@@ -2192,6 +2178,7 @@ where
                     cfg,
                     tree,
                     inflow,
+                    abs_draw,
                     renderer,
                     theme,
                     style,
@@ -2206,29 +2193,13 @@ where
                 cfg,
                 tree,
                 inflow,
+                abs_draw,
                 renderer,
                 theme,
                 style,
                 surface_layout,
                 child_draw_cursor,
                 &hit_vp,
-                viewport,
-            );
-        }
-
-        // Non-negative z-index absolute pseudos above host.
-        if let Some(abs) = resolved.abs_pseudos() {
-            Self::draw_abs_pseudos_above(
-                cfg,
-                abs,
-                tree,
-                surface_bounds,
-                abs_before_layout,
-                abs_after_layout,
-                renderer,
-                theme,
-                style,
-                eff_cursor,
                 viewport,
             );
         }

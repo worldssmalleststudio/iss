@@ -14,8 +14,8 @@ use iced::widget::{image as widget_image, Space};
 use iced::{mouse, Color, Element, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
-    AlignItems, AuthoredCorners, ContentValue, Display, Float, IssOffset, IssStyle, LetterSpacing,
-    LineHeight, Position, PseudoElement, ResolvedCorners, SelectorEvalContext, StyleRef,
+    AlignItems, AuthoredCorners, BoxSizing, ContentValue, Display, Float, IssLength, IssOffset,
+    IssStyle, LetterSpacing, LineHeight, Position, PseudoElement, SelectorEvalContext, StyleRef,
     TextTransform, ZIndex,
 };
 
@@ -67,6 +67,12 @@ pub(crate) struct InlinePseudoRun {
     pub(crate) pad: [f32; 4],
     pub(crate) margin: [f32; 4],
     pub(crate) radius: AuthoredCorners,
+    pub(crate) width: Option<f32>,
+    pub(crate) height: Option<f32>,
+    pub(crate) border_widths: [f32; 4],
+    pub(crate) border_color: Option<Color>,
+    pub(crate) is_inline_block: bool,
+    pub(crate) box_sizing: BoxSizing,
 }
 
 /// Extracts `::first-line` and `::first-letter` overrides from `style` if present.
@@ -129,11 +135,28 @@ pub(crate) fn extract_inline_pseudo_run(
     let raw = sr.content_str().unwrap_or("");
     let bg = sr.resolved_bg(None).map(to_iced_color);
     let pad = sr.resolved_padding();
+    let width = sr.effective_width().and_then(|l| match l {
+        IssLength::Px(px) => Some(px),
+        _ => None,
+    });
+    let height = sr.effective_height().and_then(|l| match l {
+        IssLength::Px(px) => Some(px),
+        _ => None,
+    });
+    let border_widths = sr.effective_border_widths();
+    let border_color = sr.resolved_border_color(None).map(to_iced_color);
+    let is_inline_block = matches!(
+        sr.display(),
+        Some(Display::InlineBlock | Display::Block | Display::InlineFlex | Display::Flex)
+    );
+    let box_sizing = sr.box_sizing().unwrap_or(BoxSizing::Border);
     if cv.is_none()
         && raw.is_empty()
         && bg.is_none()
         && pad == [0.0; 4]
-        && sr.effective_width().is_none()
+        && border_widths == [0.0; 4]
+        && width.is_none()
+        && height.is_none()
     {
         return None;
     }
@@ -147,6 +170,12 @@ pub(crate) fn extract_inline_pseudo_run(
         pad,
         margin: sr.resolved_margin(),
         radius: sr.authored_border_radius(),
+        width,
+        height,
+        border_widths,
+        border_color,
+        is_inline_block,
+        box_sizing,
     })
 }
 
@@ -205,17 +234,24 @@ struct PseudoTextLeaf {
     font: Option<Font>,
     font_size: Option<f32>,
     line_height: Option<LineHeight>,
+    letter_spacing: Option<LetterSpacing>,
     color: Option<Color>,
     align: alignment::Horizontal,
 }
 
 struct PseudoTextState<P: Paragraph> {
     para: Option<P>,
+    tracked_chars: Vec<(f32, P)>,
+    tracked_size: Size,
 }
 
 impl<P: Paragraph> Default for PseudoTextState<P> {
     fn default() -> Self {
-        Self { para: None }
+        Self {
+            para: None,
+            tracked_chars: Vec::new(),
+            tracked_size: Size::ZERO,
+        }
     }
 }
 
@@ -244,6 +280,43 @@ where
         let font = self.font.unwrap_or_else(|| renderer.default_font());
         let size = self.font_size.unwrap_or_else(|| renderer.default_size().0);
         let lh = crate::typography::shaper::resolve_iced_line_height(self.line_height, size);
+        let tracking_px = self.letter_spacing.map_or(0.0, |ls| ls.resolve_px(size));
+        let st = tree
+            .state
+            .downcast_mut::<PseudoTextState<Renderer::Paragraph>>();
+        if tracking_px.abs() >= 1e-4 && !self.content.is_empty() {
+            let mut chars_out = Vec::with_capacity(self.content.chars().count());
+            let mut cx = 0.0_f32;
+            let mut max_h = 0.0_f32;
+            let total = self.content.chars().count();
+            for (idx, ch) in self.content.chars().enumerate() {
+                let mut buf = [0u8; 4];
+                let cs = ch.encode_utf8(&mut buf);
+                let cp = Renderer::Paragraph::with_text(adv_text::Text {
+                    content: cs,
+                    bounds: Size::INFINITE,
+                    size: Pixels(size),
+                    line_height: lh,
+                    font,
+                    align_x: adv_text::Alignment::Left,
+                    align_y: alignment::Vertical::Top,
+                    shaping: adv_text::Shaping::Advanced,
+                    wrapping: adv_text::Wrapping::None,
+                });
+                let mb = cp.min_bounds();
+                max_h = max_h.max(mb.height);
+                chars_out.push((cx, cp));
+                cx += mb.width;
+                if idx + 1 < total {
+                    cx += tracking_px;
+                }
+            }
+            let min_b = Size::new(cx.max(0.0), max_h);
+            st.para = None;
+            st.tracked_chars = chars_out;
+            st.tracked_size = min_b;
+            return layout::Node::new(limits.resolve(Length::Shrink, Length::Shrink, min_b));
+        }
         let bounds = limits.max();
         let para = Renderer::Paragraph::with_text(adv_text::Text {
             content: &self.content,
@@ -257,9 +330,9 @@ where
             wrapping: adv_text::Wrapping::None,
         });
         let min_b = para.min_bounds();
-        tree.state
-            .downcast_mut::<PseudoTextState<Renderer::Paragraph>>()
-            .para = Some(para);
+        st.para = Some(para);
+        st.tracked_chars.clear();
+        st.tracked_size = Size::ZERO;
         layout::Node::new(limits.resolve(Length::Shrink, Length::Shrink, min_b))
     }
 
@@ -276,10 +349,28 @@ where
         let st = tree
             .state
             .downcast_ref::<PseudoTextState<Renderer::Paragraph>>();
-        let Some(ref para) = st.para else { return };
         let bounds = layout.bounds();
-        let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
         let col = self.color.unwrap_or(defaults.text_color);
+        if !st.tracked_chars.is_empty() {
+            let align_x = match self.align {
+                alignment::Horizontal::Center => {
+                    ((bounds.width - st.tracked_size.width) * 0.5).max(0.0)
+                }
+                alignment::Horizontal::Right => (bounds.width - st.tracked_size.width).max(0.0),
+                alignment::Horizontal::Left => 0.0,
+            };
+            for (x_off, cp) in &st.tracked_chars {
+                renderer.fill_paragraph(
+                    cp,
+                    iced::Point::new(bounds.x + align_x + *x_off, bounds.y),
+                    col,
+                    *viewport,
+                );
+            }
+            return;
+        }
+        let Some(ref para) = st.para else { return };
+        let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
         renderer.fill_paragraph(para, anchor, col, *viewport);
     }
 }
@@ -287,6 +378,35 @@ where
 pub(crate) fn build_pseudo_box<'a, Message, Theme, Renderer>(
     ps: &IssStyle,
     rtl: bool,
+) -> IssBox<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: adv_text::Renderer<Font = Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
+{
+    build_pseudo_box_inner(ps, rtl, false)
+}
+
+pub(crate) fn build_inflow_pseudo_box<'a, Message, Theme, Renderer>(
+    ps: &IssStyle,
+    rtl: bool,
+) -> IssBox<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: adv_text::Renderer<Font = Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
+{
+    build_pseudo_box_inner(ps, rtl, true)
+}
+
+fn build_pseudo_box_inner<'a, Message, Theme, Renderer>(
+    ps: &IssStyle,
+    rtl: bool,
+    strip_auto_margin: bool,
 ) -> IssBox<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -306,6 +426,7 @@ where
             font: resolve_iced_font(&sref),
             font_size: sref.font_size(),
             line_height: sref.resolved_line_height(),
+            letter_spacing: sref.letter_spacing(),
             color: sref.resolved_text_color(None).map(to_iced_color),
             align: resolve_horizontal_align_dir(sref.text_align(), rtl),
         })
@@ -320,235 +441,24 @@ where
         Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
         _ => None,
     };
-    let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, false);
+    let mut cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, false);
+    // Single-owner positioning: `layout_abs_pseudo` owns absolute/fixed placement and inset
+    // stretch for generated pseudo boxes, so strip absolute/fixed mode and insets from the
+    // inner `IssBoxConfig` to prevent double-applied offsets and stretch.
+    if matches!(
+        cfg.pos_mode,
+        crate::iss_box::PosMode::Absolute | crate::iss_box::PosMode::Fixed
+    ) {
+        cfg.pos_mode = crate::iss_box::PosMode::None;
+        cfg.meta.is_absolute = false;
+        cfg.pos_top = None;
+        cfg.pos_right = None;
+        cfg.pos_bottom = None;
+        cfg.pos_left = None;
+    }
+    if strip_auto_margin {
+        cfg.margin_auto_mask = 0;
+    }
     IssBox::new(inner, cfg)
-}
-
-const MAX_PSEUDO_SOLID_CACHE_ENTRIES: usize = 64;
-const MAX_PSEUDO_SOLID_CACHE_BYTES: usize = 4 * 1024 * 1024;
-
-#[inline]
-fn f32_norm_bits(v: f32) -> u32 {
-    if v == 0.0 {
-        0
-    } else {
-        v.to_bits()
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PseudoSolidCacheKey {
-    w: u32,
-    h: u32,
-    inner_rel: [u32; 4],
-    al_rel: [u32; 4],
-    inner_r: [u32; 4],
-    self_r: [u32; 4],
-    rgb: [u8; 3],
-    base_a_bits: u32,
-}
-
-struct CachedPseudoSolidEntry {
-    key: PseudoSolidCacheKey,
-    handle: widget_image::Handle,
-    byte_size: usize,
-}
-
-pub(crate) struct PseudoSolidCache {
-    entries: Vec<CachedPseudoSolidEntry>,
-    total_bytes: usize,
-}
-
-impl PseudoSolidCache {
-    pub(crate) const fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            total_bytes: 0,
-        }
-    }
-
-    fn get(&mut self, key: PseudoSolidCacheKey) -> Option<widget_image::Handle> {
-        let pos = self.entries.iter().position(|e| e.key == key)?;
-        let last = self.entries.len() - 1;
-        if pos != last {
-            self.entries[pos..].rotate_left(1);
-        }
-        Some(self.entries[last].handle.clone())
-    }
-
-    fn insert(&mut self, entry: CachedPseudoSolidEntry) {
-        if entry.byte_size > MAX_PSEUDO_SOLID_CACHE_BYTES {
-            return;
-        }
-        while !self.entries.is_empty()
-            && (self.entries.len() >= MAX_PSEUDO_SOLID_CACHE_ENTRIES
-                || self.total_bytes.saturating_add(entry.byte_size)
-                    > MAX_PSEUDO_SOLID_CACHE_BYTES)
-        {
-            let evicted = self.entries.remove(0);
-            self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size);
-        }
-        self.total_bytes = self.total_bytes.saturating_add(entry.byte_size);
-        self.entries.push(entry);
-    }
-}
-
-/// Rasterizes a solid-color decorative absolute `::before`/`::after` pseudo-element clipped
-/// against its host's rounded inner padding-box (`overflow-hidden` + `rounded-*`).
-///
-/// Necessary because `iced::Renderer::fill_quad` clamps a narrow quad's corner radii to half its
-/// own width (e.g., a 4px `before:w-1` accent bar inside a `rounded-lg` 7px inner corner),
-/// whereas CSS `overflow: hidden` clips the strip strictly against the host's full 7px arc.
-pub(crate) fn try_draw_rounded_clipped_solid_pseudo<Renderer>(
-    renderer: &mut Renderer,
-    ps: &IssStyle,
-    al_bounds: Rectangle,
-    inner_bounds: Rectangle,
-    inner_r: ResolvedCorners,
-) -> bool
-where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
-{
-    let sref = ps.as_style_ref();
-    if sref.content_str().is_some_and(|t| !t.is_empty()) {
-        return false;
-    }
-    let Some(bg_c) = sref.bg() else {
-        return false;
-    };
-    if sref.effective_border_widths().iter().any(|&w| w > 0.0)
-        || sref.features().intersects(
-            iss_core::FeatureFlags::HAS_BG_EFFECTS
-                | iss_core::FeatureFlags::HAS_EFFECTS
-                | iss_core::FeatureFlags::HAS_FILTERS
-                | iss_core::FeatureFlags::HAS_TRANSFORMS,
-        )
-        || sref.shadow().is_some()
-    {
-        return false;
-    }
-    let Some(rect) = al_bounds.intersection(&inner_bounds) else {
-        return true;
-    };
-    let x0 = rect.x.floor();
-    let y0 = rect.y.floor();
-    let x1 = (rect.x + rect.width).ceil();
-    let y1 = (rect.y + rect.height).ceil();
-    let w = (x1 - x0).max(0.0) as u32;
-    let h = (y1 - y0).max(0.0) as u32;
-    if w == 0 || h == 0 || (w as usize).saturating_mul(h as usize) > 1_048_576 {
-        return false;
-    }
-    let opacity = sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
-    let base_a = (f32::from(bg_c.a) / 255.0) * opacity;
-    if base_a <= 0.0 {
-        return true;
-    }
-    let self_r = sref.resolve_border_radius(al_bounds.width, al_bounds.height);
-    let inner_r_arr = inner_r.to_array();
-    let self_r_arr = self_r.to_array();
-    let cache_key = PseudoSolidCacheKey {
-        w,
-        h,
-        inner_rel: [
-            f32_norm_bits(inner_bounds.x - x0),
-            f32_norm_bits(inner_bounds.y - y0),
-            f32_norm_bits(inner_bounds.width),
-            f32_norm_bits(inner_bounds.height),
-        ],
-        al_rel: [
-            f32_norm_bits(al_bounds.x - x0),
-            f32_norm_bits(al_bounds.y - y0),
-            f32_norm_bits(al_bounds.width),
-            f32_norm_bits(al_bounds.height),
-        ],
-        inner_r: [
-            f32_norm_bits(inner_r_arr[0]),
-            f32_norm_bits(inner_r_arr[1]),
-            f32_norm_bits(inner_r_arr[2]),
-            f32_norm_bits(inner_r_arr[3]),
-        ],
-        self_r: [
-            f32_norm_bits(self_r_arr[0]),
-            f32_norm_bits(self_r_arr[1]),
-            f32_norm_bits(self_r_arr[2]),
-            f32_norm_bits(self_r_arr[3]),
-        ],
-        rgb: [bg_c.r, bg_c.g, bg_c.b],
-        base_a_bits: f32_norm_bits(base_a),
-    };
-
-    let handle = crate::frame_context::FrameContext::with(|ctx| {
-        let mut cache = ctx.pseudo_solid_cache.borrow_mut();
-        if let Some(cached) = cache.get(cache_key) {
-            return cached;
-        }
-        let has_self_r = !self_r.is_zero();
-        let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
-        for iy in 0..h {
-            let py = y0 + iy as f32 + 0.5;
-            let gy = py - inner_bounds.y;
-            let ly = py - al_bounds.y;
-            for ix in 0..w {
-                let px = x0 + ix as f32 + 0.5;
-                let gx = px - inner_bounds.x;
-                let clip_d = crate::effects::rounded_rect_sdf(
-                    gx,
-                    gy,
-                    inner_bounds.width,
-                    inner_bounds.height,
-                    inner_r,
-                );
-                let box_d = if has_self_r {
-                    crate::effects::rounded_rect_sdf(
-                        px - al_bounds.x,
-                        ly,
-                        al_bounds.width,
-                        al_bounds.height,
-                        self_r,
-                    )
-                } else {
-                    let dx = (al_bounds.x - px).max(px - (al_bounds.x + al_bounds.width));
-                    let dy = (al_bounds.y - py).max(py - (al_bounds.y + al_bounds.height));
-                    dx.max(dy)
-                };
-                let cov = (0.5 - clip_d.max(box_d)).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    let off = ((iy * w + ix) as usize) * 4;
-                    rgba[off] = bg_c.r;
-                    rgba[off + 1] = bg_c.g;
-                    rgba[off + 2] = bg_c.b;
-                    rgba[off + 3] = (base_a * cov * 255.0).round().clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-        let byte_size = rgba.len();
-        let handle = widget_image::Handle::from_rgba(w, h, rgba);
-        cache.insert(CachedPseudoSolidEntry {
-            key: cache_key,
-            handle: handle.clone(),
-            byte_size,
-        });
-        handle
-    });
-    let dst = Rectangle {
-        x: x0,
-        y: y0,
-        width: w as f32,
-        height: h as f32,
-    };
-    renderer.draw_image(
-        adv_image::Image {
-            handle,
-            filter_method: adv_image::FilterMethod::Nearest,
-            rotation: iced::Radians(0.0),
-            border_radius: iced::border::Radius::default(),
-            opacity: 1.0,
-            snap: true,
-        },
-        dst,
-        dst,
-    );
-    true
 }
 

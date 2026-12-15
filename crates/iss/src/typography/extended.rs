@@ -101,6 +101,7 @@ pub(super) struct TextStylePropsKey {
     pub(super) font_smoothing: u8,
     pub(super) font_features_sig: u64,
     pub(super) inline_deco_sig: u64,
+    pub(super) block_box_sig: u64,
     pub(super) multicol_sig: u64,
 }
 
@@ -182,6 +183,11 @@ fn hash_pseudo_config(cfg: &TextConfig<'_>) -> u64 {
             run.font_size.map(f32_bits).hash(&mut h);
             run.pad.map(f32_bits).hash(&mut h);
             run.margin.map(f32_bits).hash(&mut h);
+            run.width.map(f32_bits).hash(&mut h);
+            run.height.map(f32_bits).hash(&mut h);
+            run.border_widths.map(f32_bits).hash(&mut h);
+            run.is_inline_block.hash(&mut h);
+            (run.box_sizing as u8).hash(&mut h);
         }
     }
     h.finish()
@@ -222,6 +228,19 @@ impl TextStylePropsKey {
                 f32_bits(v).hash(&mut h);
             }
             for v in deco.border_widths {
+                f32_bits(v).hash(&mut h);
+            }
+            h.finish()
+        } else {
+            0
+        };
+        let block_box_sig = if let Some(ref bb) = cfg.block_box {
+            let mut h = FnvHasher::new();
+            (bb.box_sizing as u8).hash(&mut h);
+            for v in bb.deco.padding {
+                f32_bits(v).hash(&mut h);
+            }
+            for v in bb.deco.border_widths {
                 f32_bits(v).hash(&mut h);
             }
             h.finish()
@@ -272,6 +291,7 @@ impl TextStylePropsKey {
             font_smoothing: cfg.font_smoothing.map_or(0, |s| s as u8),
             font_features_sig,
             inline_deco_sig,
+            block_box_sig,
             multicol_sig,
         }
     }
@@ -330,9 +350,25 @@ pub(super) struct TextConfig<'a> {
     pub(super) forced_color_adjust: Option<ForcedColorAdjust>,
     pub(super) sr_only: bool,
     pub(super) inline_deco: Option<Box<crate::layout_widgets::InlineDecorationStyle>>,
+    pub(super) block_box: Option<Box<TextBlockBox>>,
 }
 
-pub(super) type SpanBgBox = (Color, [f32; 4], AuthoredCorners, f32, f32);
+#[derive(Debug, Clone)]
+pub(super) struct TextBlockBox {
+    pub(super) deco: crate::layout_widgets::InlineDecorationStyle,
+    pub(super) box_sizing: iss_core::BoxSizing,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SpanBgBox {
+    pub(super) bg: Color,
+    pub(super) pad: [f32; 4],
+    pub(super) radius: AuthoredCorners,
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) border_widths: [f32; 4],
+    pub(super) border_color: Option<Color>,
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) enum SpanExtra {
@@ -571,6 +607,7 @@ impl<'a> TextConfig<'a> {
             && self.before_run.is_none()
             && self.after_run.is_none()
             && self.inline_deco.is_none()
+            && self.block_box.is_none()
     }
 
     pub(super) fn layout_lines<Renderer>(
@@ -785,10 +822,70 @@ impl<'a> TextConfig<'a> {
             });
         }
 
-        let eff_w = resolve_text_axis_len(self.style_width, self.width, limits.max().width);
-        let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
-        let limits = limits.width(eff_w).height(eff_h);
-        let max_w = multicol_ctx.map_or(limits.max().width, |mc| mc.col_w);
+        let (bb_inset_h, bb_inset_v, bb_extra_w, bb_extra_h) = if let Some(ref bb) = self.block_box {
+            let ih = bb.deco.padding[3]
+                + bb.deco.padding[1]
+                + bb.deco.border_widths[3]
+                + bb.deco.border_widths[1];
+            let iv = bb.deco.padding[0]
+                + bb.deco.padding[2]
+                + bb.deco.border_widths[0]
+                + bb.deco.border_widths[2];
+            if bb.box_sizing == iss_core::BoxSizing::Content {
+                (ih, iv, ih, iv)
+            } else {
+                (ih, iv, 0.0, 0.0)
+            }
+        } else {
+            (0.0, 0.0, 0.0, 0.0)
+        };
+        let raw_eff_w = resolve_text_axis_len(self.style_width, self.width, limits.max().width);
+        let raw_eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
+        let explicit_outer_w = if self.block_box.is_some() && self.style_width.is_some() {
+            match raw_eff_w {
+                Length::Fixed(px) => Some((px + bb_extra_w).max(0.0)),
+                Length::Fill if limits.max().width.is_finite() => {
+                    Some((limits.max().width + bb_extra_w).max(0.0))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let explicit_outer_h = if self.block_box.is_some() && self.style_height.is_some() {
+            match raw_eff_h {
+                Length::Fixed(px) => Some((px + bb_extra_h).max(0.0)),
+                Length::Fill if limits.max().height.is_finite() => {
+                    Some((limits.max().height + bb_extra_h).max(0.0))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let eff_w = explicit_outer_w.map_or(raw_eff_w, Length::Fixed);
+        let eff_h = explicit_outer_h.map_or(raw_eff_h, Length::Fixed);
+        let adj_limits = if explicit_outer_w.is_some() || explicit_outer_h.is_some() {
+            let max_s = Size::new(
+                explicit_outer_w.map_or(limits.max().width, |ow| limits.max().width.max(ow)),
+                explicit_outer_h.map_or(limits.max().height, |oh| limits.max().height.max(oh)),
+            );
+            layout::Limits::new(limits.min(), max_s)
+        } else {
+            *limits
+        };
+        let limits = adj_limits.width(eff_w).height(eff_h);
+        let max_w = multicol_ctx.map_or_else(
+            || {
+                let outer_max_w = explicit_outer_w.unwrap_or(limits.max().width);
+                if outer_max_w.is_finite() {
+                    (outer_max_w - bb_inset_h).max(0.0)
+                } else {
+                    f32::INFINITY
+                }
+            },
+            |mc| mc.col_w,
+        );
         let font_sz = self
             .font_size
             .unwrap_or_else(|| renderer.default_size().0);
@@ -966,14 +1063,14 @@ impl<'a> TextConfig<'a> {
                             para: cap_para,
                             raw_buf: None,
                             color_override: cap_color,
-                            bg_box: flet.bg.map(|bg| {
-                                (
-                                    bg,
-                                    flet.pad,
-                                    flet.radius,
-                                    cap_w + flet.pad[3] + flet.pad[1],
-                                    cap_lh_px + flet.pad[0] + flet.pad[2],
-                                )
+                            bg_box: flet.bg.map(|bg| SpanBgBox {
+                                bg,
+                                pad: flet.pad,
+                                radius: flet.radius,
+                                width: cap_w + flet.pad[3] + flet.pad[1],
+                                height: cap_lh_px + flet.pad[0] + flet.pad[2],
+                                border_widths: [0.0; 4],
+                                border_color: None,
                             }),
                             extra: SpanExtra::None,
                         },
@@ -984,39 +1081,89 @@ impl<'a> TextConfig<'a> {
         }
 
         // Pre-measure optional inline `::before` and `::after` text runs.
-        let before_span_info = self.before_run.as_deref().map(|run| {
+        let measure_inline_pseudo = |run: &crate::pseudo::InlinePseudoRun| {
             let rf = run.font.unwrap_or(resolved_font);
             let rsz = run.font_size.unwrap_or(font_sz);
             let rlh = adv_text::LineHeight::Absolute(Pixels((rsz * 1.25).round()));
             let (rw, rpara) = measure_str_plain::<Renderer::Paragraph>(&run.text, rf, rsz, rlh);
-            let box_w = rw + run.pad[3] + run.pad[1];
-            let box_h = (rsz * 1.25).round() + run.pad[0] + run.pad[2];
+            let b_h = run.border_widths[3] + run.border_widths[1];
+            let b_v = run.border_widths[0] + run.border_widths[2];
+            let p_h = run.pad[3] + run.pad[1];
+            let p_v = run.pad[0] + run.pad[2];
+            let use_explicit_box = run.is_inline_block || run.text.is_empty();
+            let box_w = if use_explicit_box
+                && let Some(w) = run.width
+            {
+                if run.box_sizing == iss_core::BoxSizing::Content {
+                    w + p_h + b_h
+                } else {
+                    w.max(p_h + b_h)
+                }
+            } else {
+                rw + p_h + b_h
+            };
+            let box_h = if use_explicit_box
+                && let Some(h) = run.height
+            {
+                if run.box_sizing == iss_core::BoxSizing::Content {
+                    h + p_v + b_v
+                } else {
+                    h.max(p_v + b_v)
+                }
+            } else if run.text.is_empty() && run.width.is_some() {
+                p_v + b_v
+            } else {
+                (rsz * 1.25).round() + p_v + b_v
+            };
             let total_adv = run.margin[3] + box_w + run.margin[1];
-            let y_off = ((line_h_px - box_h) * 0.5).round();
+            let y_off = if run.is_inline_block && run.text.is_empty() {
+                let baseline = super::shaper::blink_estimated_baseline_y(font_sz, line_h_px);
+                (baseline - box_h).round()
+            } else {
+                ((line_h_px - box_h) * 0.5).round()
+            };
+            let has_border = run.border_widths.iter().any(|&w| w > 0.0)
+                && run.border_color.is_some();
+            let bg_box = if run.bg.is_some() || has_border {
+                Some(SpanBgBox {
+                    bg: run.bg.unwrap_or(Color::TRANSPARENT),
+                    pad: run.pad,
+                    radius: run.radius,
+                    width: box_w,
+                    height: box_h,
+                    border_widths: run.border_widths,
+                    border_color: run.border_color,
+                })
+            } else {
+                None
+            };
+            (
+                run.margin[3],
+                run.pad,
+                run.border_widths,
+                bg_box,
+                run.color,
+                y_off,
+                rpara,
+                total_adv,
+            )
+        };
+        let before_span_info = self.before_run.as_deref().map(|run| {
+            let (ml, pad, bw, bg_box, col, y_off, rpara, total_adv) = measure_inline_pseudo(run);
             (
                 PlacedSpan {
-                    x_offset: run.margin[3] + run.pad[3],
-                    y_offset: y_off + run.pad[0],
+                    x_offset: ml + bw[3] + pad[3],
+                    y_offset: y_off + bw[0] + pad[0],
                     para: rpara,
                     raw_buf: None,
-                    color_override: run.color,
-                    bg_box: run.bg.map(|bg| (bg, run.pad, run.radius, box_w, box_h)),
+                    color_override: col,
+                    bg_box,
                     extra: SpanExtra::None,
                 },
                 total_adv,
             )
         });
-        let after_span_info = self.after_run.as_deref().map(|run| {
-            let rf = run.font.unwrap_or(resolved_font);
-            let rsz = run.font_size.unwrap_or(font_sz);
-            let rlh = adv_text::LineHeight::Absolute(Pixels((rsz * 1.25).round()));
-            let (rw, rpara) = measure_str_plain::<Renderer::Paragraph>(&run.text, rf, rsz, rlh);
-            let box_w = rw + run.pad[3] + run.pad[1];
-            let box_h = (rsz * 1.25).round() + run.pad[0] + run.pad[2];
-            let total_adv = run.margin[3] + box_w + run.margin[1];
-            let y_off = ((line_h_px - box_h) * 0.5).round();
-            (run.margin[3], run.pad, run.radius, run.bg, run.color, box_w, box_h, y_off, rpara, total_adv)
-        });
+        let after_span_info = self.after_run.as_deref().map(measure_inline_pseudo);
 
         let extra_line0_indent = inline_first_letter.as_ref().map_or(0.0, |(_, a)| *a)
             + before_span_info.as_ref().map_or(0.0, |(_, a)| *a);
@@ -1286,7 +1433,7 @@ impl<'a> TextConfig<'a> {
             };
             max_line_w = max_line_w.max((*w + *ind + deco_extra).max(0.0));
         }
-        if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info
+        if let Some((_, _, _, _, _, _, _, after_adv)) = &after_span_info
             && let Some((_, w, ind, _)) = raw_lines.last() {
                 max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
             }
@@ -1297,7 +1444,11 @@ impl<'a> TextConfig<'a> {
         } else {
             max_line_w
         };
-        let resolved = limits.resolve(eff_w, eff_h, Size::new(final_w, total_h));
+        let resolved = limits.resolve(
+            eff_w,
+            eff_h,
+            Size::new(final_w + bb_inset_h, total_h + bb_inset_v),
+        );
 
         let mut measured: Vec<MeasuredLine<Renderer::Paragraph>> =
             Vec::with_capacity(raw_lines.len());
@@ -1328,7 +1479,7 @@ impl<'a> TextConfig<'a> {
             } else {
                 (txt, wrap_cfg.clone(), None)
             };
-            let avail_w = (resolved.width - ind).max(0.0);
+            let avail_w = (resolved.width - bb_inset_h - ind).max(0.0);
             let mut spans = if self.font_features.has_custom_span_shaping()
                 && self.bg_clip_gradient.is_none()
             {
@@ -1381,18 +1532,19 @@ impl<'a> TextConfig<'a> {
                 }
             }
             if line_idx + 1 == total_lines
-                && let Some((ml, pad, rad, bg, col, bw, bh, y_off, rpara, aadv)) = after_sp.take() {
-                    spans.push(PlacedSpan {
-                        x_offset: w + ml + pad[3],
-                        y_offset: y_off + pad[0],
-                        para: rpara,
-                        raw_buf: None,
-                        color_override: col,
-                        bg_box: bg.map(|c| (c, pad, rad, bw, bh)),
-                        extra: SpanExtra::None,
-                    });
-                    w += aadv;
-                }
+                && let Some((ml, pad, bw, bg_box, col, y_off, rpara, aadv)) = after_sp.take()
+            {
+                spans.push(PlacedSpan {
+                    x_offset: w + ml + bw[3] + pad[3],
+                    y_offset: y_off + bw[0] + pad[0],
+                    para: rpara,
+                    raw_buf: None,
+                    color_override: col,
+                    bg_box,
+                    extra: SpanExtra::None,
+                });
+                w += aadv;
+            }
             measured.push(MeasuredLine {
                 width: w,
                 indent: ind,
@@ -1439,8 +1591,15 @@ impl<'a> TextConfig<'a> {
             let sz = Size::new(span_w, span_h);
             (sz, sz)
         } else {
-            let sz = Size::new(final_w, total_h);
-            (limits.resolve(eff_w, eff_h, sz), sz)
+            let sz = Size::new(final_w + bb_inset_h, total_h + bb_inset_v);
+            let mut rsz = limits.resolve(eff_w, eff_h, sz);
+            if let Some(ow) = explicit_outer_w {
+                rsz.width = ow;
+            }
+            if let Some(oh) = explicit_outer_h {
+                rsz.height = oh;
+            }
+            (rsz, sz)
         };
 
         state.lines = measured;

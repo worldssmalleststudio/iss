@@ -60,6 +60,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "columns",
     "container-name",
     "container-type",
+    "content",
     "cursor",
     "filter",
     "flex-basis",
@@ -2101,6 +2102,29 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     prop,
                     val,
                     "'normal' or a length such as '0.18em' or '2px'",
+                ));
+            }
+        }
+        "content" => {
+            let trimmed = raw_val.trim();
+            if trimmed.eq_ignore_ascii_case("none") {
+                sink.push_base(PropValue::Content(crate::values::ContentSpec::None));
+            } else if trimmed.eq_ignore_ascii_case("normal") {
+                sink.push_base(PropValue::Content(crate::values::ContentSpec::Normal));
+            } else if trimmed.eq_ignore_ascii_case("open-quote") {
+                sink.push_base(PropValue::Content(crate::values::ContentSpec::OpenQuote));
+            } else if trimmed.eq_ignore_ascii_case("close-quote") {
+                sink.push_base(PropValue::Content(crate::values::ContentSpec::CloseQuote));
+            } else if let Some(text) = super::typography::decode_quoted_content(trimmed) {
+                sink.push_base(PropValue::Content(crate::values::ContentSpec::Text(
+                    Arc::from(text),
+                )));
+            } else {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'normal', or a quoted string such as '\"SPEC\"' or \"'SPEC'\"",
                 ));
             }
         }

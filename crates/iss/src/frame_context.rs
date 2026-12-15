@@ -24,7 +24,6 @@ use crate::container_query::{ContainerQueryFrame, DynamicLayoutOverride};
 use crate::decorators::RoundedClipRect;
 use crate::effects::shadows::{EffectsScratch, ShadowCache};
 use crate::interactivity::CapturedVerticalRail;
-use crate::pseudo::types::PseudoSolidCache;
 use crate::selector_ctx::SelectorTls;
 use crate::snap_scroll::ScrollContext;
 use crate::transforms::matrix::PerspectiveCtx;
@@ -803,7 +802,6 @@ pub(crate) struct FrameContext {
     pub(crate) border_raster_cache: RefCell<Vec<CachedBorderEntry>>,
     pub(crate) shadow_cache: RefCell<ShadowCache>,
     pub(crate) effects_scratch: RefCell<EffectsScratch>,
-    pub(crate) pseudo_solid_cache: RefCell<PseudoSolidCache>,
 
     // 6. Pooled DisplayList plans & backend-specific frame state
     pub(crate) plan_pool: RefCell<Vec<crate::paint_plan::PaintPlan>>,
@@ -894,7 +892,6 @@ impl FrameContext {
             border_raster_cache: RefCell::new(Vec::new()),
             shadow_cache: RefCell::new(ShadowCache::new()),
             effects_scratch: RefCell::new(EffectsScratch::default()),
-            pseudo_solid_cache: RefCell::new(PseudoSolidCache::new()),
             plan_pool: RefCell::new(Vec::new()),
             #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             backend: BackendFrameState::new(),

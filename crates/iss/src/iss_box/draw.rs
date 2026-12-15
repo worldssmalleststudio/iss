@@ -23,14 +23,19 @@ use crate::paint_plan::{
     BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, LayerRole,
     PaintPlanBuilder,
 };
-use crate::pseudo::{
-    build_pseudo_box, pseudo_z_index, try_draw_rounded_clipped_solid_pseudo,
-};
+use crate::pseudo::{build_inflow_pseudo_box, build_pseudo_box, pseudo_z_index};
 
 use super::{
     downcast_box_tree_state, scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend,
     AbsPseudos, InflowPseudos, IssBox, IssBoxConfig,
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct AbsPseudoDraw<'a> {
+    pub(super) abs: &'a AbsPseudos,
+    pub(super) before_layout: Option<Layout<'a>>,
+    pub(super) after_layout: Option<Layout<'a>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BackdropDrawMode {
@@ -836,6 +841,7 @@ where
         cfg: &IssBoxConfig,
         tree: &Tree,
         inflow: Option<&InflowPseudos>,
+        abs_draw: Option<AbsPseudoDraw<'_>>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
@@ -966,6 +972,7 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         zr,
                         theme,
                         style,
@@ -984,6 +991,7 @@ where
                 cfg,
                 tree,
                 inflow,
+                abs_draw,
                 r,
                 theme,
                 style,
@@ -1066,6 +1074,7 @@ where
                                 cfg,
                                 tree,
                                 inflow,
+                                None,
                                 tr,
                                 theme,
                                 style,
@@ -1168,6 +1177,7 @@ where
                                         cfg,
                                         tree,
                                         inflow,
+                                        None,
                                         tr,
                                         theme,
                                         style,
@@ -1320,6 +1330,7 @@ where
         cfg: &IssBoxConfig,
         tree: &Tree,
         inflow: Option<&InflowPseudos>,
+        abs_draw: Option<AbsPseudoDraw<'_>>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
@@ -1475,6 +1486,7 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         r,
                         theme,
                         style,
@@ -1532,6 +1544,7 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         r,
                         theme,
                         style,
@@ -1587,6 +1600,7 @@ where
                             cfg,
                             tree,
                             inflow,
+                            abs_draw,
                             r,
                             theme,
                             style,
@@ -1608,6 +1622,7 @@ where
             cfg,
             tree,
             inflow,
+            abs_draw,
             renderer,
             theme,
             style,
@@ -1627,6 +1642,7 @@ where
         cfg: &IssBoxConfig,
         tree: &Tree,
         inflow: Option<&InflowPseudos>,
+        abs_draw: Option<AbsPseudoDraw<'_>>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
@@ -1729,6 +1745,7 @@ where
                         cfg,
                         tree,
                         inflow,
+                        abs_draw,
                         r,
                         theme,
                         style,
@@ -1751,6 +1768,7 @@ where
             cfg,
             tree,
             inflow,
+            abs_draw,
             renderer,
             theme,
             style,
@@ -1771,6 +1789,7 @@ where
         cfg: &IssBoxConfig,
         tree: &Tree,
         inflow: Option<&InflowPseudos>,
+        abs_draw: Option<AbsPseudoDraw<'_>>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
@@ -2008,6 +2027,35 @@ where
         } else {
             None
         };
+        let host_is_sc = cfg.meta.isolated || (cfg.meta.has_position && cfg.meta.z_explicit);
+        let has_stacked_neg_abs = host_is_sc
+            && abs_draw.is_some_and(|ad| {
+                ad.abs.before.as_ref().is_some_and(|ps| pseudo_z_index(ps) < 0)
+                    || ad.abs.after.as_ref().is_some_and(|ps| pseudo_z_index(ps) < 0)
+            });
+        let abs_clears_corners = |left_clr: f32, top_clr: f32, right_clr: f32, bot_clr: f32| {
+            let Some(ad) = abs_draw else {
+                return true;
+            };
+            let check = |ps_opt: Option<&iss_core::IssStyle>, lay_opt: Option<Layout<'_>>| {
+                let (Some(ps), Some(al)) = (ps_opt, lay_opt) else {
+                    return true;
+                };
+                if pseudo_z_index(ps) < 0 && !host_is_sc {
+                    return true;
+                }
+                layout_subtree_clears_corners(
+                    al,
+                    clip_rect_inner,
+                    left_clr,
+                    top_clr,
+                    right_clr,
+                    bot_clr,
+                )
+            };
+            check(ad.abs.before.as_ref(), ad.before_layout)
+                && check(ad.abs.after.as_ref(), ad.after_layout)
+        };
         let corners_clear = if cfg.clip_rounded && rounded_clip_bounds.is_some() {
             // Non-scrollable corner-clearance fast path: verify EVERY descendant layout node
             // (not just direct children!) sits strictly inside the 4 corner arc chord clearances
@@ -2022,6 +2070,7 @@ where
                     && (cfg.user_pad.bottom + cfg.clip_margin) >= bot_clr
                     && (cfg.user_pad.left + cfg.clip_margin) >= left_clr
                     && (cfg.user_pad.right + cfg.clip_margin) >= right_clr
+                    && abs_clears_corners(left_clr, top_clr, right_clr, bot_clr)
                     && surface_layout.children().all(|cl| {
                         layout_subtree_clears_corners(
                             cl,
@@ -2132,35 +2181,208 @@ where
             } else {
                 None
             };
-            if let Some(inf) = inflow
-                && let (Some(ps), Some(bl), Some(bt)) =
-                    (&inf.before, before_inflow_layout, tree.children.get(1))
+            let draw_inflow_and_main = |r: &mut Renderer, clip_vp: &Rectangle| {
+                if let Some(inf) = inflow
+                    && let (Some(ps), Some(bl), Some(bt)) =
+                        (&inf.before, before_inflow_layout, tree.children.get(1))
                 {
-                    let b = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+                    let b = build_inflow_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
                     <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-                        &b, bt, renderer, theme, &child_style, bl, cursor, vp,
+                        &b, bt, r, theme, &child_style, bl, cursor, clip_vp,
                     );
                 }
-            if !skip_children {
-                self.content.as_widget().draw(
-                    child_tree,
-                    renderer,
-                    theme,
-                    &child_style,
-                    content_layout,
-                    cursor,
-                    vp,
-                );
+                if !skip_children {
+                    self.content.as_widget().draw(
+                        child_tree,
+                        r,
+                        theme,
+                        &child_style,
+                        content_layout,
+                        cursor,
+                        clip_vp,
+                    );
+                }
+                if let Some(inf) = inflow
+                    && let (Some(ps), Some(al), Some(at)) =
+                        (&inf.after, after_inflow_layout, tree.children.get(2))
+                {
+                    let a = build_inflow_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+                    <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                        &a, at, r, theme, &child_style, al, cursor, clip_vp,
+                    );
+                }
+            };
+
+            if let Some(ad) = abs_draw
+                && !skip_children
+            {
+                let before_entry = match (&ad.abs.before, ad.before_layout, tree.children.get(1)) {
+                    (Some(ps), Some(al), Some(at)) => Some((ps, pseudo_z_index(ps), al, at)),
+                    _ => None,
+                };
+                let after_entry = match (&ad.abs.after, ad.after_layout, tree.children.get(2)) {
+                    (Some(ps), Some(al), Some(at)) => Some((ps, pseudo_z_index(ps), al, at)),
+                    _ => None,
+                };
+                let draw_abs_one =
+                    |r: &mut Renderer,
+                     ps: &iss_core::IssStyle,
+                     al: Layout<'_>,
+                     at: &Tree,
+                     clip_vp: &Rectangle| {
+                        let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, ad.abs.rtl);
+                        <IssBox<'a, Message, Theme, Renderer> as Widget<
+                            Message,
+                            Theme,
+                            Renderer,
+                        >>::draw(&pbox, at, r, theme, &child_style, al, cursor, clip_vp);
+                    };
+
+                let mut child_z: Vec<i16> = Vec::new();
+                crate::decorators::collect_escaping_z_layers(child_tree, &mut child_z);
+                child_z.sort_unstable();
+                child_z.dedup();
+                let child_has_explicit_z = !child_z.is_empty();
+                let child_is_positioned = super::downcast_box_tree_state(
+                    super::unwrap_transparent_scopes(child_tree),
+                )
+                .is_some_and(|st| st.meta.has_position);
+
+                let mut neg_layers: Vec<i16> = Vec::new();
+                if host_is_sc {
+                    for &z in &child_z {
+                        if z < 0 {
+                            neg_layers.push(z);
+                        }
+                    }
+                    if let Some((_, bz, _, _)) = before_entry
+                        && bz < 0
+                    {
+                        neg_layers.push(bz);
+                    }
+                    if let Some((_, az, _, _)) = after_entry
+                        && az < 0
+                    {
+                        neg_layers.push(az);
+                    }
+                    neg_layers.sort_unstable();
+                    neg_layers.dedup();
+                }
+
+                let mut pos_layers: Vec<i16> = Vec::new();
+                for &z in &child_z {
+                    if z > 0 {
+                        pos_layers.push(z);
+                    }
+                }
+                if let Some((_, bz, _, _)) = before_entry
+                    && bz > 0
+                {
+                    pos_layers.push(bz);
+                }
+                if let Some((_, az, _, _)) = after_entry
+                    && az > 0
+                {
+                    pos_layers.push(az);
+                }
+                pos_layers.sort_unstable();
+                pos_layers.dedup();
+
+                let draw_non_neg = |r: &mut Renderer, clip_vp: &Rectangle| {
+                    let before_z0 = before_entry.filter(|(_, z, _, _)| *z == 0);
+                    let after_z0 = after_entry.filter(|(_, z, _, _)| *z == 0);
+                    let draw_main_z0 = |r2: &mut Renderer, cvp: &Rectangle| {
+                        let _z0 = child_has_explicit_z
+                            .then(|| crate::decorators::ZPassGuard::set(Some(0)));
+                        draw_inflow_and_main(r2, cvp);
+                    };
+
+                    if let Some((ps, _, al, at)) = before_z0 {
+                        if child_is_positioned || child_has_explicit_z {
+                            draw_abs_one(r, ps, al, at, clip_vp);
+                            r.with_layer(*clip_vp, |r2| {
+                                draw_main_z0(r2, clip_vp);
+                            });
+                        } else {
+                            draw_main_z0(r, clip_vp);
+                            r.with_layer(*clip_vp, |r2| {
+                                draw_abs_one(r2, ps, al, at, clip_vp);
+                            });
+                        }
+                    } else {
+                        draw_main_z0(r, clip_vp);
+                    }
+
+                    if let Some((ps, _, al, at)) = after_z0 {
+                        r.with_layer(*clip_vp, |r2| {
+                            draw_abs_one(r2, ps, al, at, clip_vp);
+                        });
+                    }
+
+                    for z in &pos_layers {
+                        let target_z = *z;
+                        r.with_layer(*clip_vp, |r2| {
+                            if let Some((ps, bz, al, at)) = before_entry
+                                && bz == target_z
+                            {
+                                draw_abs_one(r2, ps, al, at, clip_vp);
+                            }
+                            if child_z.binary_search(&target_z).is_ok() {
+                                let _zg = crate::decorators::ZPassGuard::set(Some(target_z));
+                                self.content.as_widget().draw(
+                                    child_tree,
+                                    r2,
+                                    theme,
+                                    &child_style,
+                                    content_layout,
+                                    cursor,
+                                    clip_vp,
+                                );
+                            }
+                            if let Some((ps, az, al, at)) = after_entry
+                                && az == target_z
+                            {
+                                draw_abs_one(r2, ps, al, at, clip_vp);
+                            }
+                        });
+                    }
+                };
+
+                if !neg_layers.is_empty() {
+                    for z in &neg_layers {
+                        let target_z = *z;
+                        if let Some((ps, bz, al, at)) = before_entry
+                            && bz == target_z
+                        {
+                            draw_abs_one(renderer, ps, al, at, vp);
+                        }
+                        if child_z.binary_search(&target_z).is_ok() {
+                            let _zg = crate::decorators::ZPassGuard::set(Some(target_z));
+                            self.content.as_widget().draw(
+                                child_tree,
+                                renderer,
+                                theme,
+                                &child_style,
+                                content_layout,
+                                cursor,
+                                vp,
+                            );
+                        }
+                        if let Some((ps, az, al, at)) = after_entry
+                            && az == target_z
+                        {
+                            draw_abs_one(renderer, ps, al, at, vp);
+                        }
+                    }
+                    renderer.with_layer(*vp, |r| {
+                        draw_non_neg(r, vp);
+                    });
+                } else {
+                    draw_non_neg(renderer, vp);
+                }
+            } else {
+                draw_inflow_and_main(renderer, vp);
             }
-            if let Some(inf) = inflow
-                && let (Some(ps), Some(al), Some(at)) =
-                    (&inf.after, after_inflow_layout, tree.children.get(2))
-                {
-                    let a = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
-                    <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-                        &a, at, renderer, theme, &child_style, al, cursor, vp,
-                    );
-                }
         };
 
         FrameContext::with(|ctx| {
@@ -2264,9 +2486,12 @@ where
             }
 
             // 4. Clip & 5. Children
-            // When `overflow-clip-margin > 0`, CSS paints the element's border BEFORE its
-            // children so content protruding into the clip margin paints over the border.
-            let border_before_children = cfg.clip_margin > 0.0 && has_any_border;
+            // When `overflow-clip-margin > 0` or an isolated stacking context has negative-z
+            // absolute pseudos without clipping, paint the border BEFORE children per CSS 2.2
+            // Appendix E so protruding content or negative-z pseudos paint cleanly over the border.
+            let border_before_children = (cfg.clip_margin > 0.0
+                || (has_stacked_neg_abs && !cfg.clip_rounded && !cfg.clip_x && !cfg.clip_y))
+                && has_any_border;
             if border_before_children {
                 if let Some((bw, bcol)) = uniform_solid_border {
                     if bw > 0.0 && bcol.a > 0.0 {
@@ -2716,116 +2941,6 @@ where
                     &pbox, at, renderer, theme, style, al, cursor, viewport,
                 );
             }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_abs_pseudos_above(
-        cfg: &IssBoxConfig,
-        abs: &AbsPseudos,
-        tree: &Tree,
-        surface_bounds: Rectangle,
-        abs_before_layout: Option<Layout<'_>>,
-        abs_after_layout: Option<Layout<'_>>,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let is_clipped = cfg.is_clipped || cfg.is_scrollable;
-        let [bt, br, bb, bl] = cfg.border_widths;
-        let inner_bounds = Rectangle {
-            x: surface_bounds.x + bl,
-            y: surface_bounds.y + bt,
-            width: (surface_bounds.width - bl - br).max(0.0),
-            height: (surface_bounds.height - bt - bb).max(0.0),
-        };
-        let clip_rect = if is_clipped {
-            inner_bounds.intersection(viewport)
-        } else {
-            Some(*viewport)
-        };
-        let Some(clip) = clip_rect else {
-            return;
-        };
-
-        let draw_abs = |renderer: &mut Renderer, ps: &iss_core::IssStyle, al: Layout<'_>, at: &Tree| {
-            let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, abs.rtl);
-            <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-                &pbox, at, renderer, theme, style, al, cursor, viewport,
-            );
-        };
-
-        if is_clipped {
-            let outer_r = cfg
-                .border_radius
-                .resolve(surface_bounds.width, surface_bounds.height);
-            let inner_r = outer_r.inset_edges(bt, br, bb, bl);
-            let has_inner_r = !inner_r.is_zero();
-            let _rclip = has_inner_r.then(|| {
-                RoundedClipGuard::push(RoundedClipRect {
-                    bounds: inner_bounds,
-                    radius: inner_r,
-                })
-            });
-            #[cfg(feature = "wgpu")]
-            let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip);
-            #[cfg(feature = "tiny-skia")]
-            let _sbclip = crate::effects::SkiaBackdropClipGuard::push(clip);
-            renderer.with_layer(clip, |renderer| {
-                if let (Some(ps), Some(al), Some(at)) =
-                    (&abs.before, abs_before_layout, tree.children.get(1))
-                {
-                    let p_bounds = al
-                        .children()
-                        .next()
-                        .map_or_else(|| al.bounds(), |l| l.bounds());
-                    if pseudo_z_index(ps) >= 0
-                        && (!has_inner_r
-                            || !try_draw_rounded_clipped_solid_pseudo(
-                                renderer,
-                                ps,
-                                p_bounds,
-                                inner_bounds,
-                                inner_r,
-                            ))
-                    {
-                        draw_abs(renderer, ps, al, at);
-                    }
-                }
-                if let (Some(ps), Some(al), Some(at)) =
-                    (&abs.after, abs_after_layout, tree.children.get(2))
-                {
-                    let p_bounds = al
-                        .children()
-                        .next()
-                        .map_or_else(|| al.bounds(), |l| l.bounds());
-                    if pseudo_z_index(ps) >= 0
-                        && (!has_inner_r
-                            || !try_draw_rounded_clipped_solid_pseudo(
-                                renderer,
-                                ps,
-                                p_bounds,
-                                inner_bounds,
-                                inner_r,
-                            ))
-                    {
-                        draw_abs(renderer, ps, al, at);
-                    }
-                }
-            });
-        } else {
-            if let (Some(ps), Some(al), Some(at)) =
-                (&abs.before, abs_before_layout, tree.children.get(1))
-                && pseudo_z_index(ps) >= 0 {
-                    draw_abs(renderer, ps, al, at);
-                }
-            if let (Some(ps), Some(al), Some(at)) =
-                (&abs.after, abs_after_layout, tree.children.get(2))
-                && pseudo_z_index(ps) >= 0 {
-                    draw_abs(renderer, ps, al, at);
-                }
-        }
     }
 }
 

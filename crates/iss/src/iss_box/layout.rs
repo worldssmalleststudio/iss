@@ -12,7 +12,7 @@ use iced::{Length, Padding, Point, Rectangle, Size};
 
 use iss_core::{AlignItems, IssLength, IssStyle, OverscrollBehavior, Resize};
 
-use crate::pseudo::{build_pseudo_box, resolve_offset_px};
+use crate::pseudo::{build_inflow_pseudo_box, build_pseudo_box, resolve_offset_px};
 
 use super::{InflowPseudos, IssBox, IssBoxConfig};
 
@@ -199,11 +199,11 @@ where
         let loose = layout::Limits::new(Size::ZERO, max);
 
         if inf.vertical {
-            let mut cur_y = 0.0_f32;
             let mut max_w = 0.0_f32;
-            let mut before_node = layout::Node::new(Size::ZERO);
+            let mut before_raw = None;
+            let mut before_h = 0.0_f32;
             if let Some(ref ps) = inf.before {
-                let mut b = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+                let mut b = build_inflow_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
                 child_trees[1].diff(&b as &dyn Widget<Message, Theme, Renderer>);
                 let bn = <IssBox<'a, Message, Theme, Renderer> as Widget<
                     Message,
@@ -212,25 +212,28 @@ where
                 >>::layout(&mut b, &mut child_trees[1], renderer, &loose);
                 let bsz = bn.size();
                 max_w = max_w.max(bsz.width);
-                before_node = bn.move_to(Point::new(0.0, cur_y));
-                cur_y += bsz.height + inf.gap;
+                before_h = bsz.height;
+                before_raw = Some(bn);
             }
             let mut after_raw = None;
             let mut after_h = 0.0_f32;
             if let Some(ref ps) = inf.after {
-                let mut a = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+                let mut a = build_inflow_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
                 child_trees[2].diff(&a as &dyn Widget<Message, Theme, Renderer>);
                 let an = <IssBox<'a, Message, Theme, Renderer> as Widget<
                     Message,
                     Theme,
                     Renderer,
                 >>::layout(&mut a, &mut child_trees[2], renderer, &loose);
-                after_h = an.size().height;
+                let asz = an.size();
+                max_w = max_w.max(asz.width);
+                after_h = asz.height;
                 after_raw = Some(an);
             }
+            let gap_before = if before_raw.is_some() { inf.gap } else { 0.0 };
             let gap_after = if after_raw.is_some() { inf.gap } else { 0.0 };
             let rem_h = if max.height.is_finite() {
-                (max.height - cur_y - after_h - gap_after).max(0.0)
+                (max.height - before_h - gap_before - after_h - gap_after).max(0.0)
             } else {
                 f32::INFINITY
             };
@@ -247,16 +250,43 @@ where
                 .layout(&mut child_trees[0], renderer, &main_limits);
             let msz = main_node.size();
             max_w = max_w.max(msz.width);
+
+            let b_am = inf
+                .before
+                .as_ref()
+                .map_or(0, |s| s.as_style_ref().margin_auto_mask());
+            let a_am = inf
+                .after
+                .as_ref()
+                .map_or(0, |s| s.as_style_ref().margin_auto_mask());
+            let b_mt = (b_am & 0b0001) != 0;
+            let b_mb = (b_am & 0b0100) != 0;
+            let a_mt = (a_am & 0b0001) != 0;
+            let a_mb = (a_am & 0b0100) != 0;
+            let auto_v_cnt = (b_mt as u8) + (b_mb as u8) + (a_mt as u8) + (a_mb as u8);
+            let used_h = before_h + gap_before + msz.height + gap_after + after_h;
+            let auto_v_each = if auto_v_cnt > 0 && max.height.is_finite() {
+                (max.height - used_h).max(0.0) / f32::from(auto_v_cnt)
+            } else {
+                0.0
+            };
+
+            let mut cur_y = if b_mt { auto_v_each } else { 0.0 };
+            let before_node = match before_raw {
+                Some(bn) => {
+                    let placed = bn.move_to(Point::new(0.0, cur_y));
+                    cur_y += before_h + (if b_mb { auto_v_each } else { 0.0 }) + gap_before;
+                    placed
+                }
+                None => layout::Node::new(Size::ZERO),
+            };
             let main_placed = main_node.move_to(Point::new(0.0, cur_y));
             cur_y += msz.height;
-
             let after_node = match after_raw {
                 Some(an) => {
-                    cur_y += inf.gap;
-                    let asz = an.size();
-                    max_w = max_w.max(asz.width);
+                    cur_y += gap_after + (if a_mt { auto_v_each } else { 0.0 });
                     let placed = an.move_to(Point::new(0.0, cur_y));
-                    cur_y += asz.height;
+                    cur_y += after_h + (if a_mb { auto_v_each } else { 0.0 });
                     placed
                 }
                 None => layout::Node::new(Size::ZERO),
@@ -271,7 +301,7 @@ where
         let mut before_raw = None;
         let mut before_w = 0.0_f32;
         if let Some(ref ps) = inf.before {
-            let mut b = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+            let mut b = build_inflow_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
             child_trees[1].diff(&b as &dyn Widget<Message, Theme, Renderer>);
             let bn = <IssBox<'a, Message, Theme, Renderer> as Widget<
                 Message,
@@ -284,7 +314,7 @@ where
         let mut after_raw = None;
         let mut after_w = 0.0_f32;
         if let Some(ref ps) = inf.after {
-            let mut a = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+            let mut a = build_inflow_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
             child_trees[2].diff(&a as &dyn Widget<Message, Theme, Renderer>);
             let an = <IssBox<'a, Message, Theme, Renderer> as Widget<
                 Message,
@@ -318,7 +348,31 @@ where
         let ah = after_raw.as_ref().map_or(0.0, |n| n.size().height);
         let row_h = bh.max(mh).max(ah);
         let mw = main_raw.size().width;
-        let total_w = before_w + gap_before + mw + gap_after + after_w;
+        let used_w = before_w + gap_before + mw + gap_after + after_w;
+
+        let b_am = inf
+            .before
+            .as_ref()
+            .map_or(0, |s| s.as_style_ref().margin_auto_mask());
+        let a_am = inf
+            .after
+            .as_ref()
+            .map_or(0, |s| s.as_style_ref().margin_auto_mask());
+        let b_ml = (b_am & 0b1000) != 0;
+        let b_mr = (b_am & 0b0010) != 0;
+        let a_ml = (a_am & 0b1000) != 0;
+        let a_mr = (a_am & 0b0010) != 0;
+        let auto_h_cnt = (b_ml as u8) + (b_mr as u8) + (a_ml as u8) + (a_mr as u8);
+        let auto_h_each = if auto_h_cnt > 0 && max.width.is_finite() {
+            (max.width - used_w).max(0.0) / f32::from(auto_h_cnt)
+        } else {
+            0.0
+        };
+        let total_w = if auto_h_cnt > 0 && max.width.is_finite() {
+            max.width.max(used_w)
+        } else {
+            used_w
+        };
 
         let cross_y = |h: f32| -> f32 {
             match inf.align_items {
@@ -329,14 +383,14 @@ where
         };
 
         let (bx, mx, ax) = if inf.rtl {
-            let ax = 0.0;
-            let mx = after_w + gap_after;
-            let bx = mx + mw + gap_before;
+            let ax = if a_ml { auto_h_each } else { 0.0 };
+            let mx = ax + after_w + (if a_mr { auto_h_each } else { 0.0 }) + gap_after;
+            let bx = mx + mw + gap_before + (if b_ml { auto_h_each } else { 0.0 });
             (bx, mx, ax)
         } else {
-            let bx = 0.0;
-            let mx = before_w + gap_before;
-            let ax = mx + mw + gap_after;
+            let bx = if b_ml { auto_h_each } else { 0.0 };
+            let mx = bx + before_w + (if b_mr { auto_h_each } else { 0.0 }) + gap_before;
+            let ax = mx + mw + gap_after + (if a_ml { auto_h_each } else { 0.0 });
             (bx, mx, ax)
         };
 

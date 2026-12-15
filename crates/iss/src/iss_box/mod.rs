@@ -2539,8 +2539,31 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         None => (None, None),
                     };
                     let inflow = if before_inflow.is_some() || after_inflow.is_some() {
-                        let vertical = before_inflow.as_ref().is_some_and(is_pseudo_block)
-                            || after_inflow.as_ref().is_some_and(is_pseudo_block);
+                        let host_is_flex = matches!(
+                            eff_sref.display(),
+                            Some(iss_core::Display::Flex | iss_core::Display::InlineFlex)
+                        );
+                        let host_is_flex_col = host_is_flex
+                            && matches!(
+                                eff_sref.flex_direction(),
+                                Some(
+                                    iss_core::FlexDirection::Col
+                                        | iss_core::FlexDirection::ColReverse
+                                )
+                            );
+                        let host_is_flex_row = host_is_flex && !host_is_flex_col;
+                        let host_is_grid = matches!(
+                            eff_sref.display(),
+                            Some(iss_core::Display::Grid | iss_core::Display::InlineGrid)
+                        );
+                        let vertical = if host_is_flex_col {
+                            true
+                        } else if host_is_flex_row || host_is_grid {
+                            false
+                        } else {
+                            before_inflow.as_ref().is_some_and(is_pseudo_block)
+                                || after_inflow.as_ref().is_some_and(is_pseudo_block)
+                        };
                         let gap = if vertical {
                             eff_sref.gap_y().unwrap_or(0.0)
                         } else {
@@ -2918,9 +2941,32 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                             None => (None, None),
                         };
                         let inflow = if before_inflow.is_some() || after_inflow.is_some() {
-                            let vertical = before_inflow.as_ref().is_some_and(is_pseudo_block)
-                                || after_inflow.as_ref().is_some_and(is_pseudo_block);
                             let eff_ref = effective.as_style_ref();
+                            let host_is_flex = matches!(
+                                eff_ref.display(),
+                                Some(iss_core::Display::Flex | iss_core::Display::InlineFlex)
+                            );
+                            let host_is_flex_col = host_is_flex
+                                && matches!(
+                                    eff_ref.flex_direction(),
+                                    Some(
+                                        iss_core::FlexDirection::Col
+                                            | iss_core::FlexDirection::ColReverse
+                                    )
+                                );
+                            let host_is_flex_row = host_is_flex && !host_is_flex_col;
+                            let host_is_grid = matches!(
+                                eff_ref.display(),
+                                Some(iss_core::Display::Grid | iss_core::Display::InlineGrid)
+                            );
+                            let vertical = if host_is_flex_col {
+                                true
+                            } else if host_is_flex_row || host_is_grid {
+                                false
+                            } else {
+                                before_inflow.as_ref().is_some_and(is_pseudo_block)
+                                    || after_inflow.as_ref().is_some_and(is_pseudo_block)
+                            };
                             let gap = if vertical {
                                 eff_ref.gap_y().unwrap_or(0.0)
                             } else {

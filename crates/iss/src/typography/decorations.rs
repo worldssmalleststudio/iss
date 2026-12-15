@@ -435,6 +435,18 @@ fn build_text_config<'a>(
             style,
         ))
     });
+    let has_block_box = !has_inline_deco
+        && !is_bg_clip_text
+        && (style.resolved_bg(None).is_some()
+            || !computed.surface.background_layers.is_empty()
+            || style.effective_border_widths().iter().any(|&w| w > 0.0)
+            || style.resolved_padding().iter().any(|&p| p > 0.0));
+    let block_box = has_block_box.then(|| {
+        Box::new(super::extended::TextBlockBox {
+            deco: crate::layout_widgets::InlineDecorationStyle::from_style(style),
+            box_sizing: style.box_sizing().unwrap_or(iss_core::BoxSizing::Border),
+        })
+    });
 
     let mask = style.prop_mask();
     TextConfig {
@@ -507,6 +519,7 @@ fn build_text_config<'a>(
         forced_color_adjust: style.forced_color_adjust(),
         sr_only: style.is_sr_only(),
         inline_deco,
+        block_box,
     }
 }
 
@@ -700,17 +713,38 @@ fn draw_text_config<Theme, Renderer>(
             }
             deco.draw_fragments(renderer, &fragments, &clip);
         }
+        let (content_ox, content_oy, content_inset_h) = if let Some(ref bb) = cfg.block_box {
+            bb.deco.draw_fragments(
+                renderer,
+                &[(bounds, bb.deco.border_widths, bb.deco.border_radius)],
+                &clip,
+            );
+            (
+                bb.deco.border_widths[3] + bb.deco.padding[3],
+                bb.deco.border_widths[0] + bb.deco.padding[0],
+                bb.deco.border_widths[3]
+                    + bb.deco.padding[3]
+                    + bb.deco.padding[1]
+                    + bb.deco.border_widths[1],
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         for (idx, line) in state.lines.iter().enumerate() {
             let (col_origin_x, col_avail_w, row_idx) = if let Some(mc) = state.multicol_layout {
                 let col_idx = idx / mc.lines_per_col;
                 let row = idx % mc.lines_per_col;
                 (
-                    bounds.x + (col_idx as f32) * (mc.col_w + mc.col_gap),
+                    bounds.x + content_ox + (col_idx as f32) * (mc.col_w + mc.col_gap),
                     (mc.col_w - line.indent).max(0.0),
                     row,
                 )
             } else {
-                (bounds.x, (bounds.width - line.indent).max(0.0), idx)
+                (
+                    bounds.x + content_ox,
+                    (bounds.width - content_inset_h - line.indent).max(0.0),
+                    idx,
+                )
             };
             let avail_w = col_avail_w;
             let (align_x, deco_left) = if let Some(ref deco) = cfg.inline_deco {
@@ -731,27 +765,32 @@ fn draw_text_config<Theme, Renderer>(
                 (ax, 0.0)
             };
             let lx = col_origin_x + line.indent + align_x + deco_left;
-            let ly = bounds.y.floor() + (row_idx as f32) * state.line_h_px;
+            let ly = (bounds.y + content_oy).floor() + (row_idx as f32) * state.line_h_px;
             let ty = ly;
             for (span_idx, span) in line.spans.iter().enumerate() {
-                if let Some((bg, pad, rad, bw, bh)) = span.bg_box {
+                if let Some(sb) = span.bg_box {
+                    let b_uniform = (sb.border_widths[0] - sb.border_widths[1]).abs() < 1e-3
+                        && (sb.border_widths[0] - sb.border_widths[2]).abs() < 1e-3
+                        && (sb.border_widths[0] - sb.border_widths[3]).abs() < 1e-3;
+                    let border_w = if b_uniform { sb.border_widths[0] } else { 0.0 };
+                    let border_c = sb.border_color.map(scale_a).unwrap_or(Color::TRANSPARENT);
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: Rectangle {
-                                x: lx + span.x_offset - pad[3],
-                                y: ly + span.y_offset - pad[0],
-                                width: bw,
-                                height: bh,
+                                x: lx + span.x_offset - sb.pad[3] - sb.border_widths[3],
+                                y: ly + span.y_offset - sb.pad[0] - sb.border_widths[0],
+                                width: sb.width,
+                                height: sb.height,
                             },
                             border: Border {
-                                color: Color::TRANSPARENT,
-                                width: 0.0,
-                                radius: corners_to_radius(rad.resolve(bw, bh)),
+                                color: border_c,
+                                width: border_w,
+                                radius: corners_to_radius(sb.radius.resolve(sb.width, sb.height)),
                             },
                             shadow: Shadow::default(),
                             snap: false,
                         },
-                        Background::Color(scale_a(bg)),
+                        Background::Color(scale_a(sb.bg)),
                     );
                 }
                 let base_span_color = if forced_pal.is_some() {
@@ -933,9 +972,10 @@ where
             && !matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
         {
             let cfg = build_text_config(content.into_fragment(), style, style, None, false);
+            let is_fast = cfg.block_box.is_none() && cfg.inline_deco.is_none();
             return Self {
                 source: TextSource::Static(cfg),
-                is_fast_path: true,
+                is_fast_path: is_fast,
                 class: Theme::default(),
                 _marker: std::marker::PhantomData,
             };
@@ -1038,9 +1078,10 @@ where
             || style.font_feature_settings().is_some();
 
         let cfg = build_text_config(content.into_fragment(), style, style, None, force_extended);
+        let is_fast = !needs_extended && cfg.block_box.is_none() && cfg.inline_deco.is_none();
         Self {
             source: TextSource::Static(cfg),
-            is_fast_path: !needs_extended,
+            is_fast_path: is_fast,
             class: Theme::default(),
             _marker: std::marker::PhantomData,
         }
@@ -1247,12 +1288,30 @@ where
         match &self.source {
             TextSource::Hidden => Size::new(Length::Fixed(0.0), Length::Fixed(0.0)),
             TextSource::Static(cfg) => {
-                let w = if cfg.can_use_native_paragraph(0.0) {
-                    cfg.fast_width
+                let (mut w, mut h) = if cfg.can_use_native_paragraph(0.0) {
+                    (cfg.fast_width, cfg.height)
                 } else {
-                    cfg.width
+                    (cfg.width, cfg.height)
                 };
-                Size::new(w, cfg.height)
+                if let Some(ref bb) = cfg.block_box
+                    && bb.box_sizing == iss_core::BoxSizing::Content
+                {
+                    let ih = bb.deco.padding[3]
+                        + bb.deco.padding[1]
+                        + bb.deco.border_widths[3]
+                        + bb.deco.border_widths[1];
+                    let iv = bb.deco.padding[0]
+                        + bb.deco.padding[2]
+                        + bb.deco.border_widths[0]
+                        + bb.deco.border_widths[2];
+                    if let Length::Fixed(px) = w {
+                        w = Length::Fixed(px + ih);
+                    }
+                    if let Length::Fixed(px) = h {
+                        h = Length::Fixed(px + iv);
+                    }
+                }
+                Size::new(w, h)
             }
             TextSource::Dynamic(dyn_src) => {
                 let sref = dyn_src.base_style.as_style_ref();
