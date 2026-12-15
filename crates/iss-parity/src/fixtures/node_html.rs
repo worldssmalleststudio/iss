@@ -1055,7 +1055,7 @@ impl ParityNode {
         };
         format!(
             r#"<!doctype html>
-<html{html_class}>
+<html lang="en"{html_class}>
 <head>
 <meta charset="utf-8">
 <style>
