@@ -24,7 +24,7 @@ use iced::{Background, Color, Padding, Rectangle, Shadow};
 
 use iss_core::values::{BackgroundStack, ConcreteGradient, PaintImage};
 use iss_core::{
-    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgRepeat, BgSize, BgSizeDim, ResolvedCorners,
+    BgAttachment, BgBlendMode, BgClip, BgOrigin, BgSize, BgSizeDim, ResolvedCorners,
     ResolvedEllipticalCorners,
 };
 
@@ -454,7 +454,7 @@ pub(crate) fn draw_background_with_origin<Renderer>(
 
         let origin_off_x = origin_rect.x - clip_rect.x;
         let origin_off_y = origin_rect.y - clip_rect.y;
-        let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat) = resolve_tile_layout(
+        let grid = resolve_tile_layout(
             layer,
             origin_off_x,
             origin_off_y,
@@ -487,19 +487,13 @@ pub(crate) fn draw_background_with_origin<Renderer>(
                 }
             }
             PaintImage::Gradient(unit_grad) => {
-                let grad = scale_unit_gradient(unit_grad, tw, th);
+                let grad = scale_unit_gradient(unit_grad, grid.tw, grid.th);
                 draw_concrete_gradient_layer(
                     renderer,
                     &grad,
                     clip_rect,
                     clip_radii,
-                    tw,
-                    th,
-                    anchor_x,
-                    anchor_y,
-                    stride_x,
-                    stride_y,
-                    repeat,
+                    grid,
                     layer_blend,
                     opacity,
                 );
@@ -514,13 +508,7 @@ fn draw_concrete_gradient_layer<Renderer>(
     grad: &ConcreteGradient,
     clip_rect: Rectangle,
     clip_radii: ResolvedCorners,
-    tw: f32,
-    th: f32,
-    anchor_x: f32,
-    anchor_y: f32,
-    stride_x: f32,
-    stride_y: f32,
-    repeat: BgRepeat,
+    grid: crate::effects::tiling::TileGridLayout,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) where
@@ -528,23 +516,17 @@ fn draw_concrete_gradient_layer<Renderer>(
 {
     #[cfg(feature = "wgpu")]
     if blend_base.is_none() {
-        let rep_code = match repeat {
-            BgRepeat::Repeat | BgRepeat::Round => 0u32,
-            BgRepeat::NoRepeat => 1,
-            BgRepeat::RepeatX => 2,
-            BgRepeat::RepeatY => 3,
-            BgRepeat::Space => 4,
-        };
+        let rep_bits = crate::effects::tiling::encode_gpu_repeat_bits(grid.repeat_x, grid.repeat_y);
         if crate::gpu::draw_gpu_gradient(
             renderer,
             clip_rect,
             grad.clone(),
             clip_radii,
             opacity,
-            [anchor_x, anchor_y],
-            [tw, th],
-            [stride_x, stride_y],
-            rep_code,
+            [grid.anchor_x, grid.anchor_y],
+            [grid.tw, grid.th],
+            [grid.stride_x, grid.stride_y],
+            rep_bits,
             None,
         ) {
             return;
@@ -556,13 +538,7 @@ fn draw_concrete_gradient_layer<Renderer>(
         grad,
         clip_rect,
         clip_radii,
-        tw,
-        th,
-        anchor_x,
-        anchor_y,
-        stride_x,
-        stride_y,
-        repeat,
+        grid,
         blend_base,
         opacity,
         s,
@@ -683,13 +659,7 @@ fn get_or_rasterize_concrete_bg(
     grad: &ConcreteGradient,
     clip_rect: Rectangle,
     clip_radii: ResolvedCorners,
-    tw: f32,
-    th: f32,
-    anchor_x: f32,
-    anchor_y: f32,
-    stride_x: f32,
-    stride_y: f32,
-    repeat: BgRepeat,
+    grid: crate::effects::tiling::TileGridLayout,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
     scale: f32,
@@ -712,9 +682,9 @@ fn get_or_rasterize_concrete_bg(
     let _ = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
 
     let mut spec_hash = hash_concrete_gradient(grad);
-    fnv1a_u64(&mut spec_hash, &[repeat as u8]);
-    fnv1a_u64(&mut spec_hash, &f32_q(stride_x).to_le_bytes());
-    fnv1a_u64(&mut spec_hash, &f32_q(stride_y).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &[u8::from(grid.repeat_x), u8::from(grid.repeat_y)]);
+    fnv1a_u64(&mut spec_hash, &f32_q(grid.stride_x).to_le_bytes());
+    fnv1a_u64(&mut spec_hash, &f32_q(grid.stride_y).to_le_bytes());
     if let Some((bc, bm)) = blend_base {
         fnv1a_u64(&mut spec_hash, &[1, bm as u8]);
         fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
@@ -735,10 +705,10 @@ fn get_or_rasterize_concrete_bg(
             f32_q(clip_radii_arr[2]),
             f32_q(clip_radii_arr[3]),
         ],
-        origin_off_x_bits: f32_q(anchor_x * s),
-        origin_off_y_bits: f32_q(anchor_y * s),
-        origin_w_bits: f32_q(tw * s),
-        origin_h_bits: f32_q(th * s),
+        origin_off_x_bits: f32_q(grid.anchor_x * s),
+        origin_off_y_bits: f32_q(grid.anchor_y * s),
+        origin_w_bits: f32_q(grid.tw * s),
+        origin_h_bits: f32_q(grid.th * s),
         opacity_bits: f32_q(opacity),
         spec_hash,
     };
@@ -754,13 +724,14 @@ fn get_or_rasterize_concrete_bg(
             w,
             h,
             clip_radii_phys,
-            tw * s,
-            th * s,
-            anchor_x * s,
-            anchor_y * s,
-            stride_x * s,
-            stride_y * s,
-            repeat,
+            grid.tw * s,
+            grid.th * s,
+            grid.anchor_x * s,
+            grid.anchor_y * s,
+            grid.stride_x * s,
+            grid.stride_y * s,
+            grid.repeat_x,
+            grid.repeat_y,
             blend_base,
             opacity,
         );
@@ -846,45 +817,45 @@ fn prepare_bg_layers_back_to_front(
 
         match &layer.source {
             PaintImage::Gradient(unit_grad) => {
-                let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat) =
-                    resolve_tile_layout(layer, origin_off_x, origin_off_y, ow, oh);
-                let grad = scale_concrete_gradient(&scale_unit_gradient(unit_grad, tw, th), scale);
+                let grid = resolve_tile_layout(layer, origin_off_x, origin_off_y, ow, oh);
+                let grad =
+                    scale_concrete_gradient(&scale_unit_gradient(unit_grad, grid.tw, grid.th), scale);
                 prepared.push(PreparedBgLayer {
                     source: PreparedBgSource::Gradient {
                         grad,
-                        tw: tw * scale,
-                        th: th * scale,
-                        anchor_x: anchor_x * scale,
-                        anchor_y: anchor_y * scale,
-                        stride_x: stride_x * scale,
-                        stride_y: stride_y * scale,
-                        repeat,
+                        tw: grid.tw * scale,
+                        th: grid.th * scale,
+                        anchor_x: grid.anchor_x * scale,
+                        anchor_y: grid.anchor_y * scale,
+                        stride_x: grid.stride_x * scale,
+                        stride_y: grid.stride_y * scale,
+                        repeat_x: grid.repeat_x,
+                        repeat_y: grid.repeat_y,
                     },
                     blend: layer.blend,
                 });
             }
             PaintImage::Image(src) => {
                 if let Some(img) = url_image::load_resolved_image_cached(src) {
-                    let (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat_x, repeat_y) =
-                        url_image::resolve_image_tile_layout(
-                            &img,
-                            layer,
-                            origin_off_x,
-                            origin_off_y,
-                            ow,
-                            oh,
-                        );
+                    let grid = url_image::resolve_image_tile_layout(
+                        &img,
+                        layer,
+                        origin_off_x,
+                        origin_off_y,
+                        ow,
+                        oh,
+                    );
                     prepared.push(PreparedBgLayer {
                         source: PreparedBgSource::Image {
                             img,
-                            tw: tw * scale,
-                            th: th * scale,
-                            anchor_x: anchor_x * scale,
-                            anchor_y: anchor_y * scale,
-                            stride_x: stride_x * scale,
-                            stride_y: stride_y * scale,
-                            repeat_x,
-                            repeat_y,
+                            tw: grid.tw * scale,
+                            th: grid.th * scale,
+                            anchor_x: grid.anchor_x * scale,
+                            anchor_y: grid.anchor_y * scale,
+                            stride_x: grid.stride_x * scale,
+                            stride_y: grid.stride_y * scale,
+                            repeat_x: grid.repeat_x,
+                            repeat_y: grid.repeat_y,
                         },
                         blend: layer.blend,
                     });

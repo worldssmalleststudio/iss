@@ -12,6 +12,7 @@ pub(crate) mod masks;
 mod pixel_rect;
 pub(crate) mod shadows;
 mod text_shadow;
+pub(crate) mod tiling;
 
 pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]

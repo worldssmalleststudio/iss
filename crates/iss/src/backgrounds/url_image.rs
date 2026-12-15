@@ -11,8 +11,8 @@ use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::{Color, Rectangle};
 
-use iss_core::values::{ComputedBgLayer, ImageFormat, ResolvedImageSource, ResolvedLength};
-use iss_core::{BgBlendMode, BgRepeat, BgSize, BgSizeDim, ResolvedCorners};
+use iss_core::values::{ComputedBgLayer, ImageFormat, ResolvedImageSource};
+use iss_core::{BgBlendMode, BgSize, BgSizeDim, ResolvedCorners};
 
 use crate::decorators::corners_to_radius;
 
@@ -393,16 +393,8 @@ pub(crate) fn resolve_bg_image_tile_size(
     }
 }
 
-#[inline]
-fn resolve_pos_offset(len: &ResolvedLength, container: f32, tile: f32) -> f32 {
-    match len {
-        ResolvedLength::Percent(p) => (container - tile) * (*p * 0.01),
-        other => other.resolve_px(container - tile),
-    }
-}
-
-/// Computes tile geometry `(tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat_x, repeat_y)`
-/// in `clip_rect`-local coordinates for a resolved [`CachedUrlImage`] background layer.
+/// Computes tile geometry in `clip_rect`-local coordinates for a resolved [`CachedUrlImage`]
+/// background layer using the shared CSS Backgrounds 3 tiling solver.
 pub(super) fn resolve_image_tile_layout(
     img: &CachedUrlImage,
     layer: &ComputedBgLayer,
@@ -410,7 +402,7 @@ pub(super) fn resolve_image_tile_layout(
     origin_off_y: f32,
     origin_w: f32,
     origin_h: f32,
-) -> (f32, f32, f32, f32, f32, f32, bool, bool) {
+) -> crate::effects::tiling::TileGridLayout {
     let ow = origin_w.max(1.0);
     let oh = origin_h.max(1.0);
     let (raw_tw, raw_th) = resolve_bg_image_tile_size(
@@ -420,37 +412,18 @@ pub(super) fn resolve_image_tile_layout(
         ow,
         oh,
     );
-    let repeat = layer.repeat;
-    let (tw, th, gap_x, gap_y) = match repeat {
-        BgRepeat::Round => {
-            let nx = (ow / raw_tw).round().max(1.0);
-            let ny = (oh / raw_th).round().max(1.0);
-            (ow / nx, oh / ny, 0.0, 0.0)
-        }
-        BgRepeat::Space => {
-            let nx = (ow / raw_tw).floor();
-            let ny = (oh / raw_th).floor();
-            let gx = if nx >= 2.0 { (ow - nx * raw_tw) / (nx - 1.0) } else { 0.0 };
-            let gy = if ny >= 2.0 { (oh - ny * raw_th) / (ny - 1.0) } else { 0.0 };
-            (raw_tw, raw_th, gx, gy)
-        }
-        _ => (raw_tw, raw_th, 0.0, 0.0),
-    };
-    let pos_x = resolve_pos_offset(&layer.position.0, ow, tw);
-    let pos_y = resolve_pos_offset(&layer.position.1, oh, th);
-    let anchor_x = origin_off_x + pos_x;
-    let anchor_y = origin_off_y + pos_y;
-    let stride_x = (tw + gap_x).max(1.0);
-    let stride_y = (th + gap_y).max(1.0);
-    let repeat_x = matches!(
-        repeat,
-        BgRepeat::Repeat | BgRepeat::RepeatX | BgRepeat::Space | BgRepeat::Round
-    );
-    let repeat_y = matches!(
-        repeat,
-        BgRepeat::Repeat | BgRepeat::RepeatY | BgRepeat::Space | BgRepeat::Round
-    );
-    (tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat_x, repeat_y)
+    let (rep_x, rep_y) = crate::effects::tiling::bg_repeat_axes(layer.repeat);
+    crate::effects::tiling::compute_tile_grid(
+        origin_off_x,
+        origin_off_y,
+        ow,
+        oh,
+        raw_tw,
+        raw_th,
+        rep_x,
+        rep_y,
+        &layer.position,
+    )
 }
 
 /// Samples a tiled/positioned [`CachedUrlImage`] at `clip_rect`-local point `(px, py)` into
@@ -474,19 +447,12 @@ pub(super) fn sample_cached_image_at(
     }
     let dx = px - anchor_x;
     let dy = py - anchor_y;
-    let lx = if repeat_x {
-        dx.rem_euclid(stride_x)
-    } else {
-        dx
-    };
-    let ly = if repeat_y {
-        dy.rem_euclid(stride_y)
-    } else {
-        dy
-    };
-    if lx < 0.0 || lx >= tw || ly < 0.0 || ly >= th {
+    let Some(lx) = crate::effects::tiling::sample_tile_axis(dx, tw, stride_x, repeat_x) else {
         return [0.0; 4];
-    }
+    };
+    let Some(ly) = crate::effects::tiling::sample_tile_axis(dy, th, stride_y, repeat_y) else {
+        return [0.0; 4];
+    };
     let iw = img.width as f32;
     let ih = img.height as f32;
     let u = ((lx / tw) * iw - 0.5).clamp(0.0, (iw - 1.0).max(0.0));
@@ -551,7 +517,7 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     let draw_handle = match blend_base {
         Some((bc, bm)) if bm != BgBlendMode::Normal && bc.a > 0.0 => {
@@ -559,48 +525,24 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
         }
         _ => img.handle.clone(),
     };
-    let ow = origin_rect.width.max(1.0);
-    let oh = origin_rect.height.max(1.0);
-    let (raw_tw, raw_th) = resolve_bg_image_tile_size(
-        Some(layer.size),
-        img.width as f32,
-        img.height as f32,
-        ow,
-        oh,
+    let grid = resolve_image_tile_layout(
+        img,
+        layer,
+        origin_rect.x,
+        origin_rect.y,
+        origin_rect.width,
+        origin_rect.height,
     );
-
-    let repeat = layer.repeat;
-    let (tw, th, gap_x, gap_y) = match repeat {
-        BgRepeat::Round => {
-            let nx = (ow / raw_tw).round().max(1.0);
-            let ny = (oh / raw_th).round().max(1.0);
-            (ow / nx, oh / ny, 0.0, 0.0)
-        }
-        BgRepeat::Space => {
-            let nx = (ow / raw_tw).floor();
-            let ny = (oh / raw_th).floor();
-            let gx = if nx >= 2.0 { (ow - nx * raw_tw) / (nx - 1.0) } else { 0.0 };
-            let gy = if ny >= 2.0 { (oh - ny * raw_th) / (ny - 1.0) } else { 0.0 };
-            (raw_tw, raw_th, gx, gy)
-        }
-        _ => (raw_tw, raw_th, 0.0, 0.0),
-    };
-
-    let pos_x = resolve_pos_offset(&layer.position.0, ow, tw);
-    let pos_y = resolve_pos_offset(&layer.position.1, oh, th);
-    let anchor_x = origin_rect.x + pos_x;
-    let anchor_y = origin_rect.y + pos_y;
-    let stride_x = (tw + gap_x).max(1.0);
-    let stride_y = (th + gap_y).max(1.0);
-
-    let repeat_x = matches!(
-        repeat,
-        BgRepeat::Repeat | BgRepeat::RepeatX | BgRepeat::Space | BgRepeat::Round
-    );
-    let repeat_y = matches!(
-        repeat,
-        BgRepeat::Repeat | BgRepeat::RepeatY | BgRepeat::Space | BgRepeat::Round
-    );
+    let tw = grid.tw;
+    let th = grid.th;
+    let anchor_x = grid.anchor_x;
+    let anchor_y = grid.anchor_y;
+    let stride_x = grid.stride_x;
+    let stride_y = grid.stride_y;
+    let repeat_x = grid.repeat_x;
+    let repeat_y = grid.repeat_y;
+    let gap_x = (stride_x - tw).max(0.0);
+    let gap_y = (stride_y - th).max(0.0);
 
     let (ix_min, ix_max) = if repeat_x {
         let lo = ((clip_rect.x - anchor_x) / stride_x).floor() as i32;
@@ -701,45 +643,62 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
                 }
             }
         }
-    // Wrap the tile loop in an explicit `with_layer(clip_rect)` because `iced_tiny_skia` ignores
-    // per-image `clip_bounds`, which otherwise blasts repeated tiles outside `clip_rect`.
-    renderer.with_layer(clip_rect, |r| {
-        let mut drawn = 0usize;
-        'outer: for iy in iy_min..iy_max {
-            let ty = anchor_y + (iy as f32) * stride_y;
-            if ty + th <= clip_rect.y || ty >= clip_rect.y + clip_rect.height {
-                continue;
-            }
-            for ix in ix_min..ix_max {
-                let tx = anchor_x + (ix as f32) * stride_x;
-                if tx + tw <= clip_rect.x || tx >= clip_rect.x + clip_rect.width {
+    // Never rely on `iced_tiny_skia` / `iced_wgpu` unimplemented `Image::clip_bounds` or
+    // `Image::border_radius`: always clip rectangularly via `with_layer(clip_rect)` and, when
+    // `clip_radii` is non-zero, clip analytically via `draw_subtree_rounded_clip`.
+    let draw_tiles = |r: &mut Renderer, vp: Rectangle| {
+        r.with_layer(vp, |r_clip| {
+            let mut drawn = 0usize;
+            'outer: for iy in iy_min..iy_max {
+                let ty = anchor_y + (iy as f32) * stride_y;
+                if ty + th <= vp.y || ty >= vp.y + vp.height {
                     continue;
                 }
-                let tile_rect = Rectangle {
-                    x: tx,
-                    y: ty,
-                    width: tw,
-                    height: th,
-                };
-                r.draw_image(
-                    adv_image::Image {
-                        handle: draw_handle.clone(),
-                        filter_method: adv_image::FilterMethod::Linear,
-                        rotation: iced::Radians(0.0),
-                        border_radius: radius,
-                        opacity: opacity.clamp(0.0, 1.0),
-                        snap: false,
-                    },
-                    tile_rect,
-                    clip_rect,
-                );
-                drawn += 1;
-                if drawn >= MAX_TILES_PER_DRAW {
-                    break 'outer;
+                for ix in ix_min..ix_max {
+                    let tx = anchor_x + (ix as f32) * stride_x;
+                    if tx + tw <= vp.x || tx >= vp.x + vp.width {
+                        continue;
+                    }
+                    let tile_rect = Rectangle {
+                        x: tx,
+                        y: ty,
+                        width: tw,
+                        height: th,
+                    };
+                    r_clip.draw_image(
+                        adv_image::Image {
+                            handle: draw_handle.clone(),
+                            filter_method: adv_image::FilterMethod::Linear,
+                            rotation: iced::Radians(0.0),
+                            border_radius: iced::border::Radius::default(),
+                            opacity: opacity.clamp(0.0, 1.0),
+                            snap: false,
+                        },
+                        tile_rect,
+                        vp,
+                    );
+                    drawn += 1;
+                    if drawn >= MAX_TILES_PER_DRAW {
+                        break 'outer;
+                    }
                 }
             }
-        }
-    });
+        });
+    };
+
+    if !clip_radii.is_zero()
+        && crate::effects::draw_subtree_rounded_clip(
+            renderer,
+            clip_rect,
+            clip_radii,
+            clip_rect,
+            |r2, vp| draw_tiles(r2, *vp),
+        )
+    {
+        return;
+    }
+
+    draw_tiles(renderer, clip_rect);
 }
 
 #[cfg(test)]

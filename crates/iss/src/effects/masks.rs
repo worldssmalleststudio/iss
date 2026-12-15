@@ -13,12 +13,12 @@ use super::shadows::rounded_rect_sdf;
 use super::shadows::{f32_q, fnv1a_u64, MAX_EFFECTS_CACHE_ENTRIES};
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-use iss_core::values::{ConcreteGradient, MaskStack, PaintImage, ResolvedLength};
+use iss_core::values::{ConcreteGradient, MaskStack, PaintImage};
 #[cfg(feature = "wgpu")]
 use iss_core::values::ResolvedGradientKind;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
-    BgSize, BgSizeDim, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, ResolvedCorners,
+    BgSize, BgSizeDim, MaskClip, MaskComposite, MaskMode, MaskOrigin, ResolvedCorners,
 };
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
@@ -76,15 +76,6 @@ pub(crate) fn scale_unit_gradient_to_tile(
     th: f32,
 ) -> ConcreteGradient {
     grad.resolve_for_tile(tw, th)
-}
-
-#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-#[inline]
-fn resolve_pos_offset(len: &ResolvedLength, container: f32, tile: f32) -> f32 {
-    match len {
-        ResolvedLength::Percent(p) => (container - tile) * (*p * 0.01),
-        other => other.resolve_px(container - tile),
-    }
 }
 
 /// Evaluates the CSS Masking Level 1 scalar mask field `[0.0, 1.0]` from a typed [`MaskStack`]
@@ -181,37 +172,26 @@ pub(crate) fn eval_mask_field(
         }
     };
 
-    let repeat = first.repeat;
-    let (tw, th, gap_x, gap_y) = match repeat {
-        MaskRepeat::Round => {
-            let nx = (ow / raw_tw).round().max(1.0);
-            let ny = (oh / raw_th).round().max(1.0);
-            (ow / nx, oh / ny, 0.0, 0.0)
-        }
-        MaskRepeat::Space => {
-            let nx = (ow / raw_tw).floor();
-            let ny = (oh / raw_th).floor();
-            let gx = if nx >= 2.0 {
-                (ow - nx * raw_tw) / (nx - 1.0)
-            } else {
-                0.0
-            };
-            let gy = if ny >= 2.0 {
-                (oh - ny * raw_th) / (ny - 1.0)
-            } else {
-                0.0
-            };
-            (raw_tw, raw_th, gx, gy)
-        }
-        _ => (raw_tw, raw_th, 0.0, 0.0),
-    };
-
-    let pos_x = resolve_pos_offset(&first.position.0, ow, tw);
-    let pos_y = resolve_pos_offset(&first.position.1, oh, th);
-    let anchor_x = origin_rect.x + pos_x;
-    let anchor_y = origin_rect.y + pos_y;
-    let stride_x = tw + gap_x;
-    let stride_y = th + gap_y;
+    let (rep_x, rep_y) = super::tiling::mask_repeat_axes(first.repeat);
+    let grid = super::tiling::compute_tile_grid(
+        origin_rect.x,
+        origin_rect.y,
+        ow,
+        oh,
+        raw_tw,
+        raw_th,
+        rep_x,
+        rep_y,
+        &first.position,
+    );
+    let tw = grid.tw;
+    let th = grid.th;
+    let anchor_x = grid.anchor_x;
+    let anchor_y = grid.anchor_y;
+    let stride_x = grid.stride_x;
+    let stride_y = grid.stride_y;
+    let repeat_x = grid.repeat_x;
+    let repeat_y = grid.repeat_y;
 
     enum ResolvedMaskLayer {
         Gradient(ConcreteGradient, MaskMode, MaskComposite),
@@ -248,20 +228,7 @@ pub(crate) fn eval_mask_field(
         let page_y = origin_y + (py as f32 + 0.5) * inv_scale;
         let row = py * out_w;
         let ry = page_y - anchor_y;
-        let ty_opt = match repeat {
-            MaskRepeat::Repeat | MaskRepeat::Round | MaskRepeat::RepeatY => {
-                Some(ry.rem_euclid(th))
-            }
-            MaskRepeat::NoRepeat | MaskRepeat::RepeatX => (ry >= 0.0 && ry < th).then_some(ry),
-            MaskRepeat::Space => {
-                if gap_y > 0.0 {
-                    let m = ry.rem_euclid(stride_y);
-                    (m < th).then_some(m)
-                } else {
-                    (ry >= 0.0 && ry < th).then_some(ry)
-                }
-            }
-        };
+        let ty_opt = super::tiling::sample_tile_axis(ry, th, stride_y, repeat_y);
         for px in 0..out_w {
             let page_x = origin_x + (px as f32 + 0.5) * inv_scale;
             let clip_cov = if let Some((cr, cr_radii)) = clip_box {
@@ -298,22 +265,7 @@ pub(crate) fn eval_mask_field(
                 continue;
             };
             let rx_off = page_x - anchor_x;
-            let tx_opt = match repeat {
-                MaskRepeat::Repeat | MaskRepeat::Round | MaskRepeat::RepeatX => {
-                    Some(rx_off.rem_euclid(tw))
-                }
-                MaskRepeat::NoRepeat | MaskRepeat::RepeatY => {
-                    (rx_off >= 0.0 && rx_off < tw).then_some(rx_off)
-                }
-                MaskRepeat::Space => {
-                    if gap_x > 0.0 {
-                        let m = rx_off.rem_euclid(stride_x);
-                        (m < tw).then_some(m)
-                    } else {
-                        (rx_off >= 0.0 && rx_off < tw).then_some(rx_off)
-                    }
-                }
-            };
+            let tx_opt = super::tiling::sample_tile_axis(rx_off, tw, stride_x, repeat_x);
             let Some(tx) = tx_opt else {
                 field[row + px] = 0.0;
                 continue;

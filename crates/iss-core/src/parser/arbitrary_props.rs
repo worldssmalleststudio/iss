@@ -34,6 +34,10 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "background-clip",
     "background-color",
     "background-image",
+    "background-origin",
+    "background-position",
+    "background-repeat",
+    "background-size",
     "border-color",
     "border-image",
     "border-image-outset",
@@ -1761,6 +1765,77 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 None => LengthExpr::Px(0.0),
             };
             sink.push_base(PropValue::OverflowClipMargin(expr));
+        }
+        "background-size" => {
+            let trimmed = val.trim();
+            match trimmed.to_ascii_lowercase().as_str() {
+                "auto" => sink.set_bg_size_preset(BgSizePreset::Auto),
+                "cover" => sink.set_bg_size_preset(BgSizePreset::Cover),
+                "contain" => sink.set_bg_size_preset(BgSizePreset::Contain),
+                _ => {
+                    let (w, h) = super::visual::parse_bg_size_arbitrary(trimmed).ok_or_else(|| {
+                        invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'auto', 'cover', 'contain', or '<width> [<height>]' (e.g. '36px 18px', 'auto 24px', '50% 50%')",
+                        )
+                    })?;
+                    sink.set_bg_size_custom(w, h);
+                }
+            }
+        }
+        "background-repeat" => {
+            let norm: Vec<String> = val
+                .split_whitespace()
+                .map(|s| s.to_ascii_lowercase())
+                .collect();
+            let rep = match norm.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["repeat"] | ["repeat", "repeat"] => Some(BgRepeat::Repeat),
+                ["no-repeat"] | ["no-repeat", "no-repeat"] => Some(BgRepeat::NoRepeat),
+                ["repeat-x"] | ["repeat", "no-repeat"] => Some(BgRepeat::RepeatX),
+                ["repeat-y"] | ["no-repeat", "repeat"] => Some(BgRepeat::RepeatY),
+                ["space"] | ["space", "space"] => Some(BgRepeat::Space),
+                ["round"] | ["round", "round"] => Some(BgRepeat::Round),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                )
+            })?;
+            sink.set_bg_repeat(rep);
+        }
+        "background-position" => {
+            let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS position like 'center', 'top left', 'bottom right', or '25% 75%'",
+                )
+            })?;
+            sink.set_bg_position_coords(x, y);
+        }
+        "background-origin" => {
+            let origin = match val.trim().to_ascii_lowercase().as_str() {
+                "border-box" => Some(BgOrigin::Border),
+                "padding-box" => Some(BgOrigin::Padding),
+                "content-box" => Some(BgOrigin::Content),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box', 'padding-box', or 'content-box'",
+                )
+            })?;
+            sink.set_bg_origin(origin);
         }
         "background-clip" => {
             let parse_clip = |s: &str| match s.trim() {

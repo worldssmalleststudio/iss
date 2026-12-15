@@ -1,23 +1,17 @@
 //! Software RGBA gradient rasterizer (linear, radial, conic, repeating, N-stop, and rounded clip).
 
 use iced::Color;
-use iss_core::values::{ComputedBgLayer, ConcreteGradient, ResolvedLength};
-use iss_core::{BgBlendMode, BgRepeat, BgSize, BgSizeDim, ResolvedCorners};
+use iss_core::values::{ComputedBgLayer, ConcreteGradient};
+use iss_core::{BgBlendMode, BgSize, BgSizeDim, ResolvedCorners};
 
 use crate::effects::rounded_rect_sdf;
+use crate::effects::tiling::{
+    bg_repeat_axes, compute_tile_grid, sample_tile_axis, TileGridLayout,
+};
 use super::color_interp::{eval_concrete_gradient_stops, eval_concrete_gradient_t};
 
-#[inline]
-fn resolve_pos_offset(len: &ResolvedLength, container: f32, tile: f32) -> f32 {
-    match len {
-        ResolvedLength::Percent(p) => (container - tile) * (*p * 0.01),
-        other => other.resolve_px(container - tile),
-    }
-}
-
-/// Computes `(tw, th, anchor_x, anchor_y, stride_x, stride_y, repeat)` for a tiled background
-/// layer inside `clip_rect` with origin offset `(origin_off_x, origin_off_y)` and origin size
-/// `(origin_w, origin_h)`.
+/// Computes the CSS tile grid layout for a gradient background layer inside `clip_rect`
+/// with origin offset `(origin_off_x, origin_off_y)` and origin size `(origin_w, origin_h)`.
 #[inline]
 pub(super) fn resolve_tile_layout(
     layer: &ComputedBgLayer,
@@ -25,7 +19,7 @@ pub(super) fn resolve_tile_layout(
     origin_off_y: f32,
     origin_w: f32,
     origin_h: f32,
-) -> (f32, f32, f32, f32, f32, f32, BgRepeat) {
+) -> TileGridLayout {
     let (raw_tw, raw_th) = match layer.size {
         BgSize::Auto | BgSize::Cover | BgSize::Contain => (origin_w, origin_h),
         BgSize::Custom(dx, dy) => {
@@ -42,48 +36,17 @@ pub(super) fn resolve_tile_layout(
             (tw.max(1.0), th.max(1.0))
         }
     };
-    let repeat = layer.repeat;
-    let (tw, th, gap_x, gap_y) = match repeat {
-        BgRepeat::Round => {
-            let nx = (origin_w / raw_tw).round().max(1.0);
-            let ny = (origin_h / raw_th).round().max(1.0);
-            (origin_w / nx, origin_h / ny, 0.0, 0.0)
-        }
-        BgRepeat::Space => {
-            let nx = (origin_w / raw_tw).floor();
-            let ny = (origin_h / raw_th).floor();
-            let gx = if nx >= 2.0 {
-                (origin_w - nx * raw_tw) / (nx - 1.0)
-            } else {
-                0.0
-            };
-            let gy = if ny >= 2.0 {
-                (origin_h - ny * raw_th) / (ny - 1.0)
-            } else {
-                0.0
-            };
-            (raw_tw, raw_th, gx, gy)
-        }
-        _ => (raw_tw, raw_th, 0.0, 0.0),
-    };
-    let pos_x = if repeat == BgRepeat::Space && (origin_w / tw).floor() >= 2.0 {
-        0.0
-    } else {
-        resolve_pos_offset(&layer.position.0, origin_w, tw)
-    };
-    let pos_y = if repeat == BgRepeat::Space && (origin_h / th).floor() >= 2.0 {
-        0.0
-    } else {
-        resolve_pos_offset(&layer.position.1, origin_h, th)
-    };
-    (
-        tw,
-        th,
-        origin_off_x + pos_x,
-        origin_off_y + pos_y,
-        tw + gap_x,
-        th + gap_y,
-        repeat,
+    let (rep_x, rep_y) = bg_repeat_axes(layer.repeat);
+    compute_tile_grid(
+        origin_off_x,
+        origin_off_y,
+        origin_w,
+        origin_h,
+        raw_tw,
+        raw_th,
+        rep_x,
+        rep_y,
+        &layer.position,
     )
 }
 
@@ -102,7 +65,8 @@ pub(super) fn rasterize_concrete_gradient_rgba(
     anchor_y: f32,
     stride_x: f32,
     stride_y: f32,
-    repeat: BgRepeat,
+    repeat_x: bool,
+    repeat_y: bool,
     blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) -> Vec<u8> {
@@ -143,18 +107,7 @@ pub(super) fn rasterize_concrete_gradient_rgba(
         let ty_opt = if fast_y_no_wrap {
             Some(ry)
         } else {
-            match repeat {
-                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatY => Some(ry.rem_euclid(th)),
-                BgRepeat::NoRepeat | BgRepeat::RepeatX => (ry >= 0.0 && ry < th).then_some(ry),
-                BgRepeat::Space => {
-                    if space_gap_y > 0.0 {
-                        let m = ry.rem_euclid(stride_y);
-                        (m < th).then_some(m)
-                    } else {
-                        (ry >= 0.0 && ry < th).then_some(ry)
-                    }
-                }
-            }
+            sample_tile_axis(ry, th, stride_y, repeat_y)
         };
 
         let row_base = (py * w * 4) as usize;
@@ -194,20 +147,7 @@ pub(super) fn rasterize_concrete_gradient_rgba(
             let tx_opt = if fast_x_no_wrap {
                 Some(rx)
             } else {
-                match repeat {
-                    BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatX => {
-                        Some(rx.rem_euclid(tw))
-                    }
-                    BgRepeat::NoRepeat | BgRepeat::RepeatY => (rx >= 0.0 && rx < tw).then_some(rx),
-                    BgRepeat::Space => {
-                        if space_gap_x > 0.0 {
-                            let m = rx.rem_euclid(stride_x);
-                            (m < tw).then_some(m)
-                        } else {
-                            (rx >= 0.0 && rx < tw).then_some(rx)
-                        }
-                    }
-                }
+                sample_tile_axis(rx, tw, stride_x, repeat_x)
             };
             let Some(tx) = tx_opt else {
                 if let Some((bc, _)) = blend_base {
@@ -271,7 +211,8 @@ pub(super) enum PreparedBgSource {
         anchor_y: f32,
         stride_x: f32,
         stride_y: f32,
-        repeat: BgRepeat,
+        repeat_x: bool,
+        repeat_y: bool,
     },
     Image {
         img: super::CachedUrlImage,
@@ -302,36 +243,13 @@ pub(super) fn sample_prepared_bg_layer(layer: &PreparedBgLayer, x: f32, y: f32) 
             anchor_y,
             stride_x,
             stride_y,
-            repeat,
+            repeat_x,
+            repeat_y,
         } => {
             let rx = x - anchor_x;
             let ry = y - anchor_y;
-            let space_gap_x = (stride_x - tw).max(0.0);
-            let space_gap_y = (stride_y - th).max(0.0);
-            let tx_opt = match repeat {
-                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatX => Some(rx.rem_euclid(*tw)),
-                BgRepeat::NoRepeat | BgRepeat::RepeatY => (rx >= 0.0 && rx < *tw).then_some(rx),
-                BgRepeat::Space => {
-                    if space_gap_x > 0.0 {
-                        let m = rx.rem_euclid(*stride_x);
-                        (m < *tw).then_some(m)
-                    } else {
-                        (rx >= 0.0 && rx < *tw).then_some(rx)
-                    }
-                }
-            };
-            let ty_opt = match repeat {
-                BgRepeat::Repeat | BgRepeat::Round | BgRepeat::RepeatY => Some(ry.rem_euclid(*th)),
-                BgRepeat::NoRepeat | BgRepeat::RepeatX => (ry >= 0.0 && ry < *th).then_some(ry),
-                BgRepeat::Space => {
-                    if space_gap_y > 0.0 {
-                        let m = ry.rem_euclid(*stride_y);
-                        (m < *th).then_some(m)
-                    } else {
-                        (ry >= 0.0 && ry < *th).then_some(ry)
-                    }
-                }
-            };
+            let tx_opt = sample_tile_axis(rx, *tw, *stride_x, *repeat_x);
+            let ty_opt = sample_tile_axis(ry, *th, *stride_y, *repeat_y);
             let (Some(tx), Some(ty)) = (tx_opt, ty_opt) else {
                 return [0.0; 4];
             };

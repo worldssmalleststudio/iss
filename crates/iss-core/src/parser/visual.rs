@@ -752,7 +752,7 @@ fn parse_bg_size_dim(tok: &str) -> Option<BgSizeDim> {
     None
 }
 
-fn parse_bg_size_arbitrary(inner: &str) -> Option<(BgSizeDim, BgSizeDim)> {
+pub(super) fn parse_bg_size_arbitrary(inner: &str) -> Option<(BgSizeDim, BgSizeDim)> {
     let decoded = decode_tailwind_arbitrary_str(inner);
     let parts: Vec<&str> = decoded.split_whitespace().collect();
     match parts.as_slice() {

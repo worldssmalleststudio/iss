@@ -1476,37 +1476,21 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let ry = px.y - params.tile_a.z;
     var tx = rx;
     var ty = ry;
-    if (rep_mode == 0u) {
-        tx = rem_euclid(rx, tw);
-        ty = rem_euclid(ry, th);
-    } else if (rep_mode == 1u) {
-        if (rx < 0.0 || rx >= tw || ry < 0.0 || ry >= th) {
+    if ((rep_mode & 1u) != 0u) {
+        tx = rem_euclid(rx, stride_x);
+        if (tx >= tw) {
             return vec4<f32>(0.0);
         }
-    } else if (rep_mode == 2u) {
-        tx = rem_euclid(rx, tw);
-        if (ry < 0.0 || ry >= th) {
+    } else if (rx < 0.0 || rx >= tw) {
+        return vec4<f32>(0.0);
+    }
+    if ((rep_mode & 2u) != 0u) {
+        ty = rem_euclid(ry, stride_y);
+        if (ty >= th) {
             return vec4<f32>(0.0);
         }
-    } else if (rep_mode == 3u) {
-        if (rx < 0.0 || rx >= tw) {
-            return vec4<f32>(0.0);
-        }
-        ty = rem_euclid(ry, th);
-    } else {
-        // Space
-        if (stride_x > tw + 0.01) {
-            tx = rem_euclid(rx, stride_x);
-            if (tx >= tw) { return vec4<f32>(0.0); }
-        } else if (rx < 0.0 || rx >= tw) {
-            return vec4<f32>(0.0);
-        }
-        if (stride_y > th + 0.01) {
-            ty = rem_euclid(ry, stride_y);
-            if (ty >= th) { return vec4<f32>(0.0); }
-        } else if (ry < 0.0 || ry >= th) {
-            return vec4<f32>(0.0);
-        }
+    } else if (ry < 0.0 || ry >= th) {
+        return vec4<f32>(0.0);
     }
 
     let kind = u32(round(params.header.x));
