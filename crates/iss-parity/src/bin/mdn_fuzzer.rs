@@ -253,9 +253,9 @@ fn main() -> ExitCode {
                         .expect("--wave must be a u32"),
                 );
             }
-            "--filter" => {
+            "--filter" | "--scenes" => {
                 idx += 1;
-                let val = args.get(idx).expect("--filter expects a value");
+                let val = args.get(idx).expect("--filter/--scenes expects a value");
                 for part in val.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     name_filters.push(part.to_owned());
                 }
