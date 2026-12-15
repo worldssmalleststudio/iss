@@ -23,7 +23,7 @@ use crate::decorators::corners_to_radius;
 use crate::pseudo::{extract_first_pseudo_config, extract_inline_pseudo_run};
 use crate::selector_ctx::IssNodeState;
 use crate::to_iced_color;
-use super::extended::{IssTextState, IssTextTreeState, SpanExtra, TextConfig};
+use super::extended::{IssTextState, IssTextTreeState, SpanExtra, TextConfig, VerticalTextLayout};
 use super::features::{
     apply_font_smoothing_color, draw_fraction_bar, draw_slashed_zero_overlay, ParsedFontFeatures,
 };
@@ -525,6 +525,12 @@ fn build_text_config<'a>(
         font_features,
         forced_color_adjust: style.forced_color_adjust(),
         sr_only: style.is_sr_only(),
+        writing_mode: style.writing_mode().unwrap_or(iss_core::WritingMode::HorizontalTb),
+        has_explicit_writing_mode: mask.contains(iss_core::schema::PropId::WritingMode),
+        text_orientation: style
+            .text_orientation()
+            .unwrap_or(iss_core::TextOrientation::Mixed),
+        has_explicit_text_orientation: mask.contains(iss_core::schema::PropId::TextOrientation),
         inline_deco,
         block_box,
     }
@@ -576,6 +582,96 @@ fn draw_text_config<Theme, Renderer>(
     } else {
         0
     };
+
+    if let Some(ref vert) = state.vertical {
+        let clip_bounds = if cfg.clip_overflow || cfg.truncate {
+            match bounds.intersection(viewport) {
+                Some(r) => r,
+                None => return,
+            }
+        } else {
+            *viewport
+        };
+        match vert {
+            VerticalTextLayout::Rotated { raw, clockwise } => {
+                if let Some((handle, rot_logical_size, pad_px)) =
+                    super::shaper::rasterize_rotated_text_buffer(
+                        raw,
+                        color,
+                        *clockwise,
+                        state.cached_hash,
+                    )
+                {
+                    let content_w = raw.min_bounds.height;
+                    let content_h = raw.min_bounds.width;
+                    let ax = ((bounds.width - content_w) * 0.5).max(0.0);
+                    let ay = match resolve_horizontal_align_dir(
+                        Some(cfg.text_align),
+                        state.cached_rtl,
+                    ) {
+                        alignment::Horizontal::Center => ((bounds.height - content_h) * 0.5).max(0.0),
+                        alignment::Horizontal::Right => (bounds.height - content_h).max(0.0),
+                        alignment::Horizontal::Left => 0.0,
+                    };
+                    let dst_rect = Rectangle {
+                        x: (bounds.x + ax - pad_px).round(),
+                        y: (bounds.y + ay - pad_px).round(),
+                        width: rot_logical_size.width,
+                        height: rot_logical_size.height,
+                    };
+                    let _ = crate::frame_context::FrameContext::with(|fc| {
+                        crate::backend::draw_raster_image(
+                            renderer,
+                            handle,
+                            dst_rect,
+                            clip_bounds,
+                            1.0,
+                            false,
+                            fc,
+                        )
+                    });
+                }
+                return;
+            }
+            VerticalTextLayout::Upright {
+                col_w,
+                pitch,
+                glyphs,
+            } => {
+                let total_h = (glyphs.len().max(1) as f32) * pitch;
+                let ax = ((bounds.width - *col_w) * 0.5).max(0.0);
+                let ay = match resolve_horizontal_align_dir(
+                    Some(cfg.text_align),
+                    state.cached_rtl,
+                ) {
+                    alignment::Horizontal::Center => ((bounds.height - total_h) * 0.5).max(0.0),
+                    alignment::Horizontal::Right => (bounds.height - total_h).max(0.0),
+                    alignment::Horizontal::Left => 0.0,
+                };
+                for (idx, (gx, para, raw_opt)) in glyphs.iter().enumerate() {
+                    let y = bounds.y + ay + (idx as f32) * pitch;
+                    let drew_raw = raw_opt.as_ref().is_some_and(|raw| {
+                        draw_raw_text(
+                            renderer,
+                            raw,
+                            Point::new(bounds.x + ax + gx, y + raw.blink_y_offset),
+                            color,
+                            clip_bounds,
+                        )
+                    });
+                    if !drew_raw {
+                        renderer.fill_paragraph(
+                            para,
+                            Point::new(bounds.x + ax + gx, y),
+                            color,
+                            clip_bounds,
+                        );
+                    }
+                }
+                return;
+            }
+        }
+    }
 
     // Native single-paragraph fast mode (bit-identical to `iced::widget::Text::draw`, cached by `TextStyleKey`).
     // When `font-smoothing` or OpenType `font-feature-settings` are active, dispatches through
@@ -1009,7 +1105,9 @@ where
             && !matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
         {
             let cfg = build_text_config(content.into_fragment(), style, style, None, false);
-            let is_fast = cfg.block_box.is_none() && cfg.inline_deco.is_none();
+            let is_fast = cfg.block_box.is_none()
+                && cfg.inline_deco.is_none()
+                && !cfg.writing_mode.is_vertical();
             return Self {
                 source: TextSource::Static(cfg),
                 item_meta: build_text_item_meta(style),
@@ -1119,7 +1217,10 @@ where
             || style.font_feature_settings().is_some();
 
         let cfg = build_text_config(content.into_fragment(), style, style, None, force_extended);
-        let is_fast = !needs_extended && cfg.block_box.is_none() && cfg.inline_deco.is_none();
+        let is_fast = !needs_extended
+            && cfg.block_box.is_none()
+            && cfg.inline_deco.is_none()
+            && !cfg.writing_mode.is_vertical();
         Self {
             source: TextSource::Static(cfg),
             item_meta: build_text_item_meta(style),

@@ -407,6 +407,214 @@ pub(super) fn draw_raw_text<R: 'static>(
     })
 }
 
+/// Rasterizes a shaped [`RawTextBuffer`] at physical render scale and performs an exact lossless
+/// 90-degree integer pixel transpose (`clockwise == true` -> +90 deg CW for `vertical-rl` /
+/// `vertical-lr` / `sideways-rl`; `clockwise == false` -> -90 deg CCW for `sideways-lr`).
+///
+/// Produces crisp, identical output on both `wgpu` and `tiny-skia` with zero interpolation blur.
+pub(crate) fn rasterize_rotated_text_buffer(
+    raw: &RawTextBuffer,
+    color: Color,
+    clockwise: bool,
+    text_hash: u64,
+) -> Option<(iced::widget::image::Handle, Size, f32)> {
+    use iced_graphics::text::cosmic_text as ct;
+
+    if !raw.min_bounds.width.is_finite()
+        || !raw.min_bounds.height.is_finite()
+        || raw.min_bounds.width <= 0.0
+        || raw.min_bounds.height <= 0.0
+    {
+        return None;
+    }
+
+    let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
+    let pad_px = 2.0_f32;
+    let log_w = raw.min_bounds.width.ceil().max(1.0) + 2.0 * pad_px;
+    let log_h = raw.min_bounds.height.ceil().max(1.0) + 2.0 * pad_px;
+    let phys_w = (log_w * s).round().clamp(1.0, 2048.0) as u32;
+    let phys_h = (log_h * s).round().clamp(1.0, 2048.0) as u32;
+    let rot_w = phys_h;
+    let rot_h = phys_w;
+    let total_bytes = (rot_w as usize).checked_mul(rot_h as usize)?.checked_mul(4)?;
+
+    let r_u8 = (color.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g_u8 = (color.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b_u8 = (color.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let a_u8 = (color.a.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if a_u8 == 0 {
+        return None;
+    }
+
+    let mut key: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |k: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *k ^= u64::from(b);
+            *k = k.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    mix(&mut key, &text_hash.to_le_bytes());
+    mix(&mut key, &[r_u8, g_u8, b_u8, a_u8, u8::from(clockwise)]);
+    mix(&mut key, &((s * 64.0).round() as u32).to_le_bytes());
+    mix(&mut key, &phys_w.to_le_bytes());
+    mix(&mut key, &phys_h.to_le_bytes());
+
+    let rot_logical_size = Size::new(log_h, log_w);
+    if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
+        ctx.rotated_text_cache.borrow().get(&key).cloned()
+    }) {
+        return Some((hit, rot_logical_size, pad_px));
+    }
+
+    let mut alpha_mask = vec![0u8; (phys_w as usize) * (phys_h as usize)];
+    let mut color_rgba: Option<Vec<u8>> = None;
+    let ox_rel = pad_px;
+    let oy_rel = pad_px + raw.blink_y_offset;
+    {
+        let mut fs_guard = iced_graphics::text::font_system().write().ok()?;
+        let fs = fs_guard.raw();
+        let mut swash_cache = ct::SwashCache::new();
+        for run in raw.buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let phys_glyph = glyph.physical((ox_rel, oy_rel + run.line_y), s);
+                let Some(image) = swash_cache.get_image(fs, phys_glyph.cache_key) else {
+                    continue;
+                };
+                let gw = image.placement.width as i32;
+                let gh = image.placement.height as i32;
+                if gw <= 0 || gh <= 0 {
+                    continue;
+                }
+                let gx0 = phys_glyph.x + image.placement.left;
+                let gy0 = phys_glyph.y - image.placement.top;
+                match image.content {
+                    ct::SwashContent::Mask => {
+                        for sy in 0..gh {
+                            let dy = gy0 + sy;
+                            if dy < 0 || dy >= phys_h as i32 {
+                                continue;
+                            }
+                            let src_row = (sy * gw) as usize;
+                            let dst_row = (dy as usize) * (phys_w as usize);
+                            for sx in 0..gw {
+                                let dx = gx0 + sx;
+                                if dx < 0 || dx >= phys_w as i32 {
+                                    continue;
+                                }
+                                let a = image.data[src_row + sx as usize];
+                                if a > 0 {
+                                    let slot = &mut alpha_mask[dst_row + dx as usize];
+                                    let cur = u32::from(*slot);
+                                    let add = u32::from(a);
+                                    *slot = (cur + add - (cur * add + 127) / 255).min(255) as u8;
+                                }
+                            }
+                        }
+                    }
+                    ct::SwashContent::SubpixelMask => {
+                        for sy in 0..gh {
+                            let dy = gy0 + sy;
+                            if dy < 0 || dy >= phys_h as i32 {
+                                continue;
+                            }
+                            let src_row = (sy * gw * 4) as usize;
+                            let dst_row = (dy as usize) * (phys_w as usize);
+                            for sx in 0..gw {
+                                let dx = gx0 + sx;
+                                if dx < 0 || dx >= phys_w as i32 {
+                                    continue;
+                                }
+                                let base = src_row + (sx as usize) * 4;
+                                let a = ((u32::from(image.data[base])
+                                    + u32::from(image.data[base + 1])
+                                    + u32::from(image.data[base + 2]))
+                                    / 3) as u8;
+                                if a > 0 {
+                                    let slot = &mut alpha_mask[dst_row + dx as usize];
+                                    let cur = u32::from(*slot);
+                                    let add = u32::from(a);
+                                    *slot = (cur + add - (cur * add + 127) / 255).min(255) as u8;
+                                }
+                            }
+                        }
+                    }
+                    ct::SwashContent::Color => {
+                        let buf = color_rgba
+                            .get_or_insert_with(|| vec![0u8; (phys_w as usize) * (phys_h as usize) * 4]);
+                        for sy in 0..gh {
+                            let dy = gy0 + sy;
+                            if dy < 0 || dy >= phys_h as i32 {
+                                continue;
+                            }
+                            let src_row = (sy * gw * 4) as usize;
+                            let dst_row = (dy as usize) * (phys_w as usize) * 4;
+                            for sx in 0..gw {
+                                let dx = gx0 + sx;
+                                if dx < 0 || dx >= phys_w as i32 {
+                                    continue;
+                                }
+                                let sb = src_row + (sx as usize) * 4;
+                                let db = dst_row + (dx as usize) * 4;
+                                let sa = image.data[sb + 3];
+                                if sa > 0 {
+                                    buf[db] = image.data[sb];
+                                    buf[db + 1] = image.data[sb + 1];
+                                    buf[db + 2] = image.data[sb + 2];
+                                    buf[db + 3] = ((u32::from(sa) * u32::from(a_u8) + 127) / 255) as u8;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut rgba = vec![0u8; total_bytes];
+    let pw = phys_w as usize;
+    let ph = phys_h as usize;
+    let rw = rot_w as usize;
+    for sy in 0..ph {
+        let row = sy * pw;
+        for sx in 0..pw {
+            let (rx, ry) = if clockwise {
+                (ph - 1 - sy, sx)
+            } else {
+                (sy, pw - 1 - sx)
+            };
+            let dst = (ry * rw + rx) * 4;
+            if let Some(ref cbuf) = color_rgba {
+                let sb = (row + sx) * 4;
+                if cbuf[sb + 3] > 0 {
+                    rgba[dst] = cbuf[sb];
+                    rgba[dst + 1] = cbuf[sb + 1];
+                    rgba[dst + 2] = cbuf[sb + 2];
+                    rgba[dst + 3] = cbuf[sb + 3];
+                    continue;
+                }
+            }
+            let cov = alpha_mask[row + sx];
+            if cov > 0 {
+                let eff_a = ((u32::from(cov) * u32::from(a_u8) + 127) / 255) as u8;
+                rgba[dst] = r_u8;
+                rgba[dst + 1] = g_u8;
+                rgba[dst + 2] = b_u8;
+                rgba[dst + 3] = eff_a;
+            }
+        }
+    }
+
+    let handle = iced::widget::image::Handle::from_rgba(rot_w, rot_h, rgba);
+    crate::frame_context::FrameContext::with(|ctx| {
+        let mut cache = ctx.rotated_text_cache.borrow_mut();
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        cache.insert(key, handle.clone());
+    });
+    Some((handle, rot_logical_size, pad_px))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

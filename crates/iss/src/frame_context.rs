@@ -472,6 +472,8 @@ pub(crate) struct InheritedTypoFrame {
     pub(crate) letter_spacing: Option<iss_core::LetterSpacing>,
     pub(crate) word_spacing: Option<iss_core::LetterSpacing>,
     pub(crate) text_transform: Option<iss_core::TextTransform>,
+    pub(crate) writing_mode: Option<iss_core::WritingMode>,
+    pub(crate) text_orientation: Option<iss_core::TextOrientation>,
 }
 
 impl InheritedTypoFrame {
@@ -493,6 +495,8 @@ impl InheritedTypoFrame {
         let has_ls = mask.contains(iss_core::schema::PropId::LetterSpacing);
         let has_ws = mask.contains(iss_core::schema::PropId::WordSpacing);
         let has_tt = mask.contains(iss_core::schema::PropId::TextTransform);
+        let has_wm = mask.contains(iss_core::schema::PropId::WritingMode);
+        let has_to = mask.contains(iss_core::schema::PropId::TextOrientation);
         if !(has_ts
             || has_dec_line
             || has_dec_col
@@ -503,7 +507,9 @@ impl InheritedTypoFrame {
             || has_lc
             || has_ls
             || has_ws
-            || has_tt)
+            || has_tt
+            || has_wm
+            || has_to)
         {
             return None;
         }
@@ -527,6 +533,8 @@ impl InheritedTypoFrame {
             letter_spacing: has_ls.then(|| style.letter_spacing()).flatten(),
             word_spacing: has_ws.then(|| style.word_spacing()).flatten(),
             text_transform: has_tt.then_some(computed.text.env.text_transform),
+            writing_mode: has_wm.then_some(computed.text.env.writing_mode),
+            text_orientation: has_to.then_some(computed.text.env.text_orientation),
         })
     }
 
@@ -546,6 +554,8 @@ impl InheritedTypoFrame {
             letter_spacing: self.letter_spacing.or(parent.letter_spacing),
             word_spacing: self.word_spacing.or(parent.word_spacing),
             text_transform: self.text_transform.or(parent.text_transform),
+            writing_mode: self.writing_mode.or(parent.writing_mode),
+            text_orientation: self.text_orientation.or(parent.text_orientation),
         }
     }
 }
@@ -1092,6 +1102,7 @@ pub(crate) struct FrameContext {
 
     // 5. Backend-agnostic raster caches and CPU scratch buffers
     pub(crate) bg_raster_cache: RefCell<BgRasterCache>,
+    pub(crate) rotated_text_cache: RefCell<HashMap<u64, iced::widget::image::Handle>>,
     pub(crate) border_raster_cache: RefCell<Vec<CachedBorderEntry>>,
     pub(crate) shadow_cache: RefCell<ShadowCache>,
     pub(crate) effects_scratch: RefCell<EffectsScratch>,
@@ -1187,6 +1198,7 @@ impl FrameContext {
             field_content_width_cache: RefCell::new(Vec::new()),
             flex_scratch_pool: RefCell::new(Vec::new()),
             bg_raster_cache: RefCell::new(BgRasterCache::new()),
+            rotated_text_cache: RefCell::new(HashMap::new()),
             border_raster_cache: RefCell::new(Vec::new()),
             shadow_cache: RefCell::new(ShadowCache::new()),
             effects_scratch: RefCell::new(EffectsScratch::default()),

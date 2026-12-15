@@ -973,6 +973,7 @@ where
         forced_color_adjust: style.forced_color_adjust(),
         inherited_typo,
         inherited_control: None,
+        explicit_direction: style.direction(),
         extras: IssBoxExtras::pack(
             style.cursor_custom().map(str::to_owned),
             style

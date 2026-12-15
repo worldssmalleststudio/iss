@@ -1332,6 +1332,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) forced_color_adjust: Option<ForcedColorAdjust>,
     pub(crate) inherited_typo: Option<Box<crate::frame_context::InheritedTypoFrame>>,
     pub(crate) inherited_control: Option<crate::frame_context::InheritedControlFrame>,
+    pub(crate) explicit_direction: Option<iss_core::IssDirection>,
     pub(crate) extras: Option<Box<IssBoxExtras>>,
 
     // Unified child metadata for parent containers

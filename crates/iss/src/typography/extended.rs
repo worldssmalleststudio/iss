@@ -14,8 +14,8 @@ use iss_core::values::{BackgroundStack, BoxShadowList};
 use iss_core::{
     AuthoredCorners, DecorationColor, FontSmoothing, ForcedColorAdjust, Hyphens, IssLength,
     LetterSpacing, LineHeight, OverflowWrap, TextAlign, TextDecorationLine, TextDecorationSkipInk,
-    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextUnderlineOffset, TextWrap,
-    WhiteSpace, WordBreak,
+    TextDecorationStyle, TextDecorationThickness, TextOrientation, TextOverflow,
+    TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak, WritingMode,
 };
 
 use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
@@ -104,6 +104,8 @@ pub(super) struct TextStylePropsKey {
     pub(super) block_box_sig: u64,
     pub(super) multicol_sig: u64,
     pub(super) float_exclusions_sig: u64,
+    pub(super) writing_mode: u8,
+    pub(super) text_orientation: u8,
 }
 
 /// Complete `#[derive(Hash, PartialEq, Eq)]` cache key covering text content AND every
@@ -301,6 +303,8 @@ impl TextStylePropsKey {
             block_box_sig,
             multicol_sig,
             float_exclusions_sig,
+            writing_mode: cfg.writing_mode as u8,
+            text_orientation: cfg.text_orientation as u8,
         }
     }
 }
@@ -357,6 +361,10 @@ pub(super) struct TextConfig<'a> {
     pub(super) font_features: ParsedFontFeatures,
     pub(super) forced_color_adjust: Option<ForcedColorAdjust>,
     pub(super) sr_only: bool,
+    pub(super) writing_mode: WritingMode,
+    pub(super) has_explicit_writing_mode: bool,
+    pub(super) text_orientation: TextOrientation,
+    pub(super) has_explicit_text_orientation: bool,
     pub(super) inline_deco: Option<Box<crate::layout_widgets::InlineDecorationStyle>>,
     pub(super) block_box: Option<Box<TextBlockBox>>,
 }
@@ -427,11 +435,24 @@ pub(super) struct MultiColLinesLayout {
     pub(super) cols_used: usize,
 }
 
+pub(super) enum VerticalTextLayout<P: Paragraph> {
+    Rotated {
+        raw: RawTextBuffer,
+        clockwise: bool,
+    },
+    Upright {
+        col_w: f32,
+        pitch: f32,
+        glyphs: Vec<(f32, P, Option<RawTextBuffer>)>,
+    },
+}
+
 /// Unified `Tree` state for [`crate::IssText`] caching shaped native paragraphs, multi-line
 /// spans, full derived [`TextStyleKey`], and `tabular-nums` digit-width measurements.
 pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) native_para: Option<P>,
     pub(super) raw_buffer: Option<RawTextBuffer>,
+    pub(super) vertical: Option<VerticalTextLayout<P>>,
     pub(super) drop_cap: Option<PlacedDropCap<P>>,
     pub(super) lines: Vec<MeasuredLine<P>>,
     pub(super) multicol_layout: Option<MultiColLinesLayout>,
@@ -461,6 +482,7 @@ impl<P: Paragraph> Default for IssTextState<P> {
         Self {
             native_para: None,
             raw_buffer: None,
+            vertical: None,
             drop_cap: None,
             lines: Vec::new(),
             multicol_layout: None,
@@ -638,6 +660,14 @@ impl<'a> TextConfig<'a> {
             && let Some(tt) = inh.text_transform {
                 out.content = super::apply_text_transform_cow(out.content, Some(tt));
             }
+        if !out.has_explicit_writing_mode
+            && let Some(wm) = inh.writing_mode {
+                out.writing_mode = wm;
+            }
+        if !out.has_explicit_text_orientation
+            && let Some(to) = inh.text_orientation {
+                out.text_orientation = to;
+            }
         out
     }
 
@@ -659,6 +689,7 @@ impl<'a> TextConfig<'a> {
             && self.first_pseudo.is_none()
             && self.before_run.is_none()
             && self.after_run.is_none()
+            && !self.writing_mode.is_vertical()
             && self.inline_deco.is_none()
             && self.block_box.is_none()
     }
@@ -715,6 +746,10 @@ impl<'a> TextConfig<'a> {
                     ));
                 }
             });
+            if self.writing_mode.is_vertical() {
+                let lh_px = resolve_line_height_px(self.line_height, resolved_size.0);
+                return layout::Node::new(Size::new(lh_px, lh_px));
+            }
             let nowrap = matches!(self.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
                 || self.truncate;
             let wrapping = if nowrap {
@@ -759,6 +794,124 @@ impl<'a> TextConfig<'a> {
                 .min_bounds()
             };
             return layout::Node::new(sz);
+        }
+
+        if self.writing_mode.is_vertical() {
+            let eff_w = resolve_text_axis_len(self.style_width, self.width, limits.max().width);
+            let eff_h = resolve_text_axis_len(self.style_height, self.height, limits.max().height);
+            let font_sz = self
+                .font_size
+                .unwrap_or_else(|| renderer.default_size().0);
+            let line_h_px = resolve_line_height_px(self.line_height, font_sz);
+            let iced_lh = adv_text::LineHeight::Absolute(Pixels(line_h_px));
+            let tracking_px = self
+                .letter_spacing
+                .map_or(0.0, |ls| ls.resolve_px(font_sz));
+            let v_limits = limits.width(eff_w).height(eff_h);
+            let props = TextStylePropsKey::from_config(
+                self,
+                false,
+                font_sz,
+                resolved_font,
+                0.0,
+                rtl,
+                v_limits.max().width,
+                v_limits.max().height,
+            );
+            if state.vertical.is_some() && state.matches_key(&self.content, props) {
+                state.cached_rtl = rtl;
+                return layout::Node::new(v_limits.resolve(eff_w, eff_h, state.total_size));
+            }
+            let is_upright = matches!(
+                self.writing_mode,
+                WritingMode::VerticalRl | WritingMode::VerticalLr
+            ) && self.text_orientation == TextOrientation::Upright;
+            let (vert_layout, natural_sz) = if is_upright {
+                let pitch = (font_sz + tracking_px).max(font_sz * 0.9);
+                let char_lh_px = pitch.ceil().max(font_sz);
+                let char_iced_lh = adv_text::LineHeight::Absolute(Pixels(char_lh_px));
+                let mut max_ch_w = 0.0_f32;
+                let mut raw_chars: Vec<(f32, Renderer::Paragraph, Option<RawTextBuffer>)> = Vec::new();
+                for ch in self.content.chars() {
+                    if ch == '\n' || ch == '\r' {
+                        continue;
+                    }
+                    let mut buf = [0u8; 4];
+                    let cs = ch.encode_utf8(&mut buf);
+                    let raw_c = crate::backend::renderer_supports_raw_text::<Renderer>().then(|| {
+                        shape_raw_text_buffer(
+                            cs,
+                            resolved_font,
+                            font_sz,
+                            char_iced_lh,
+                            0.0,
+                            Size::new(f32::INFINITY, f32::INFINITY),
+                            adv_text::Wrapping::None,
+                            adv_text::Alignment::Left,
+                            alignment::Vertical::Top,
+                            self.font_smoothing,
+                            self.font_features.tags(),
+                        )
+                    });
+                    let (cw, cpara) =
+                        measure_str_plain::<Renderer::Paragraph>(cs, resolved_font, font_sz, char_iced_lh);
+                    let w = raw_c.as_ref().map_or(cw, |r| r.min_bounds.width);
+                    max_ch_w = max_ch_w.max(w);
+                    raw_chars.push((w, cpara, raw_c));
+                }
+                let col_w = line_h_px.max(max_ch_w);
+                let glyphs: Vec<(f32, Renderer::Paragraph, Option<RawTextBuffer>)> = raw_chars
+                    .into_iter()
+                    .map(|(w, p, r)| (((col_w - w) * 0.5).max(0.0), p, r))
+                    .collect();
+                let total_h = (glyphs.len().max(1) as f32) * pitch;
+                (
+                    VerticalTextLayout::Upright {
+                        col_w,
+                        pitch,
+                        glyphs,
+                    },
+                    Size::new(col_w, total_h),
+                )
+            } else {
+                let inline_max = if v_limits.max().height.is_finite() {
+                    v_limits.max().height
+                } else {
+                    f32::INFINITY
+                };
+                let raw = shape_raw_text_buffer(
+                    &self.content,
+                    resolved_font,
+                    font_sz,
+                    iced_lh,
+                    tracking_px,
+                    Size::new(inline_max, f32::INFINITY),
+                    self.fast_wrapping,
+                    adv_text::Alignment::Left,
+                    alignment::Vertical::Top,
+                    self.font_smoothing,
+                    self.font_features.tags(),
+                );
+                let sz = Size::new(raw.min_bounds.height, raw.min_bounds.width);
+                let clockwise = self.writing_mode != WritingMode::SidewaysLr;
+                (VerticalTextLayout::Rotated { raw, clockwise }, sz)
+            };
+            if !in_throwaway_probe {
+                state.native_para = None;
+                state.raw_buffer = None;
+                state.drop_cap = None;
+                state.lines.clear();
+                state.multicol_layout = None;
+                state.vertical = Some(vert_layout);
+                state.total_size = natural_sz;
+                state.line_h_px = line_h_px;
+                state.font_sz_px = font_sz;
+                state.resolved_font = resolved_font;
+                state.cached_rtl = rtl;
+                state.store_key(&self.content, props);
+                state.shape_count = state.shape_count.saturating_add(1);
+            }
+            return layout::Node::new(v_limits.resolve(eff_w, eff_h, natural_sz));
         }
 
         let multicol_ctx = crate::frame_context::FrameContext::with(|fc| fc.multicol_text_ctx.get())
@@ -894,6 +1047,7 @@ impl<'a> TextConfig<'a> {
                 if !in_throwaway_probe {
                     state.native_para = para;
                     state.raw_buffer = raw_buf;
+                    state.vertical = None;
                     state.drop_cap = None;
                     state.lines.clear();
                     state.total_size = eff_min_b;
@@ -1045,6 +1199,7 @@ impl<'a> TextConfig<'a> {
 
         state.native_para = None;
         state.raw_buffer = None;
+        state.vertical = None;
         state.drop_cap = None;
         state.multicol_layout = None;
 

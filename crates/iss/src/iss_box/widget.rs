@@ -458,6 +458,18 @@ where
                 .map(IssThemeTokenGuard::enter_tokens),
             _ => None,
         };
+        let _dir_guard = match (&self.mode, &cached_rc) {
+            (IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_), None) => self
+                .mode
+                .static_cfg()
+                .and_then(|c| c.explicit_direction)
+                .map(crate::selector_ctx::DirectionGuard::enter),
+            (_, Some(c)) => c
+                .cfg
+                .explicit_direction
+                .map(crate::selector_ctx::DirectionGuard::enter),
+            _ => None,
+        };
 
         let (_anc_guard, _fwd_guard, _cq_guard, _layout_ov_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1393,6 +1405,9 @@ where
         let _custom_vars_guard = cfg_ref
             .custom_vars_tokens()
             .map(IssThemeTokenGuard::enter_tokens);
+        let _dir_guard = cfg_ref
+            .explicit_direction
+            .map(crate::selector_ctx::DirectionGuard::enter);
 
         let (_anc_guard, _obs_guard, _fwd_guard, _cq_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1835,6 +1850,9 @@ where
         let _custom_vars_guard = cfg
             .custom_vars_tokens()
             .map(IssThemeTokenGuard::enter_tokens);
+        let _dir_guard = cfg
+            .explicit_direction
+            .map(crate::selector_ctx::DirectionGuard::enter);
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
         let _control_guard =
@@ -2359,6 +2377,9 @@ where
         let _custom_vars_guard = cfg
             .custom_vars_tokens()
             .map(IssThemeTokenGuard::enter_tokens);
+        let _dir_guard = cfg
+            .explicit_direction
+            .map(crate::selector_ctx::DirectionGuard::enter);
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
         let _control_guard =

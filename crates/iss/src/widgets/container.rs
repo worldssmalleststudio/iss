@@ -1854,6 +1854,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
         forced_color_adjust,
         inherited_typo,
         inherited_control,
+        explicit_direction: style.direction(),
         extras: IssBoxExtras::pack(
             cursor_custom,
             style
