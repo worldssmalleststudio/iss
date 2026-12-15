@@ -1719,6 +1719,162 @@ where
     }
 }
 
+/// Subpixel width & Blink baseline alignment guard around native Iced `Checkbox` / `Radio`.
+///
+/// 1. Adds a `0.25px` subpixel tolerance during layout so `cosmic-text` advance drift (e.g.
+///    Liberation Mono `1229/2048 * 10px = 6.0009765px` vs Blink's 1/64 px `LayoutUnit` `6.0px`)
+///    never triggers spurious word wraps when a label fits exact container width.
+/// 2. Shifts the label child node (`children[1]`) by the exact Blink/FreeType vertical baseline
+///    delta (`blink_label_y_offset`) so checkbox & radio labels match Chromium vertically.
+struct ControlLabelGuard<'a, Message, Theme, Renderer> {
+    inner: Element<'a, Message, Theme, Renderer>,
+    font: Option<Font>,
+    font_size: Option<f32>,
+    line_height: Option<text::LineHeight>,
+}
+
+impl<'a, Message, Theme, Renderer> ControlLabelGuard<'a, Message, Theme, Renderer> {
+    fn from_style(inner: Element<'a, Message, Theme, Renderer>, style: &StyleRef<'_>) -> Self {
+        let font = resolve_iced_font(style);
+        let font_size = style.font_size();
+        let line_height = style.resolved_line_height().map(|lh| match (lh, font_size) {
+            (iss_core::LineHeight::Relative(r), Some(sz)) => {
+                text::LineHeight::Absolute(iced::Pixels((sz * r).round()))
+            }
+            _ => to_iced_line_height(lh),
+        });
+        Self {
+            inner,
+            font,
+            font_size,
+            line_height,
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for ControlLabelGuard<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::text::Renderer<Font = Font>,
+{
+    fn size(&self) -> Size<Length> {
+        self.inner.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.inner.as_widget().size_hint()
+    }
+
+    fn tag(&self) -> tree::Tag {
+        self.inner.as_widget().tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.inner.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.inner.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.inner.as_widget().diff(tree);
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let max_w = limits.max().width;
+        let mut node = if max_w.is_finite() && max_w > 0.0 {
+            let relaxed = layout::Limits::new(
+                limits.min(),
+                Size::new(max_w + 0.25, limits.max().height),
+            );
+            let n = self.inner.as_widget_mut().layout(tree, renderer, &relaxed);
+            let sz = n.size();
+            if sz.width > max_w {
+                let children = n.children().to_vec();
+                layout::Node::with_children(Size::new(max_w, sz.height), children)
+            } else {
+                n
+            }
+        } else {
+            self.inner.as_widget_mut().layout(tree, renderer, limits)
+        };
+        let font = self.font.unwrap_or_else(|| renderer.default_font());
+        let font_sz = self.font_size.unwrap_or_else(|| renderer.default_size().0);
+        let lh = self.line_height.unwrap_or_default();
+        let dy = crate::typography::shaper::blink_label_y_offset(font, font_sz, lh);
+        if dy.abs() > 1e-3 && node.children().len() >= 2 {
+            let sz = node.size();
+            let mut children = node.children().to_vec();
+            let b = children[1].bounds();
+            children[1] = children[1].clone().move_to(Point::new(b.x, b.y + dy));
+            node = layout::Node::with_children(sz, children);
+        }
+        node
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.inner.as_widget_mut().update(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.inner
+            .as_widget()
+            .mouse_interaction(tree, layout, cursor, viewport, renderer)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.inner
+            .as_widget_mut()
+            .operate(tree, layout, renderer, operation);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.inner
+            .as_widget()
+            .draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+}
+
 /// Applies ISS `accent-*`, border, radius, text color, font, and spacing directly onto a native `Checkbox`.
 fn style_native_checkbox<'a, Message, Theme, Renderer>(
     cb: Checkbox<'a, Message, Theme, Renderer>,
@@ -1739,11 +1895,13 @@ where
         return IssHidden::new().into();
     }
     let styled = apply_checkbox_style(cb, style, &state);
+    let guarded: Element<'a, Message, Theme, Renderer> =
+        Element::new(ControlLabelGuard::from_style(styled.into(), style));
 
     if control_needs_outer_wrapper(style, &state) || style.has_padding() {
-        wrap_control_outer(styled.into(), style, state, true, false, false, false)
+        wrap_control_outer(guarded, style, state, true, false, false, false)
     } else {
-        styled.into()
+        guarded
     }
 }
 
@@ -2324,16 +2482,27 @@ impl SliderStaticSnap {
         let accent = scale_a(resolve_control_accent(er, default_accent));
         let explicit_bg = er.resolved_bg(None).map(|c| scale_a(to_iced_color(c)));
         let track_bg_light =
-            explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0xd4d4d8))));
+            explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0xefefef))));
         let track_bg_dark =
-            explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0x3f3f46))));
+            explicit_bg.unwrap_or_else(|| scale_a(to_iced_color(IssColor::hex(0x3b3b3b))));
         let explicit_border_col = er
             .resolved_border_color(None)
             .map(|c| scale_a(to_iced_color(c)));
-        let bw = if appearance_none {
+        let bw = if er.has_any_border_width_set() {
             er.uniform_border_width().unwrap_or(0.0)
         } else {
-            er.uniform_border_width().unwrap_or(1.0)
+            0.0
+        };
+        let rail_w = if appearance_none {
+            match er.effective_height() {
+                Some(IssLength::Px(h)) => h.max(2.0),
+                _ => 12.0,
+            }
+        } else {
+            match er.effective_height() {
+                Some(IssLength::Px(h)) => (h * 0.5).clamp(4.0, 12.0),
+                _ => 8.0,
+            }
         };
         let rad = if er.has_border_radius() {
             let authored_r = er.authored_border_radius();
@@ -2347,18 +2516,7 @@ impl SliderStaticSnap {
             };
             crate::decorators::corners_to_radius(resolved_r)
         } else {
-            iced::border::Radius::from(4.0)
-        };
-        let rail_w = if appearance_none {
-            match er.effective_height() {
-                Some(IssLength::Px(h)) => h.max(2.0),
-                _ => 12.0,
-            }
-        } else {
-            match er.effective_height() {
-                Some(IssLength::Px(h)) => (h * 0.35).clamp(2.0, 12.0),
-                _ => 4.0,
-            }
+            iced::border::Radius::from(rail_w * 0.5)
         };
         Self {
             accent,
@@ -2426,12 +2584,25 @@ impl SliderStaticSnap {
                     1.0,
                 )
             } else {
-                let track_bg = if dark {
+                let use_dark_track = dark
+                    || (self.explicit_bg.is_none()
+                        && crate::interactivity::wcag_contrast_ink(live_accent).r < 0.5);
+                let track_bg = if use_dark_track {
                     self.track_bg_dark
                 } else {
                     self.track_bg_light
                 };
-                (live_accent, track_bg, live_border, Color::TRANSPARENT, 0.0)
+                let (rail_border_col, rail_bw) = if self.explicit_border_col.is_some() {
+                    (live_border, self.bw)
+                } else if use_dark_track {
+                    let mut c = to_iced_color(IssColor::hex(0x858585));
+                    c.a = (c.a * self.opacity).clamp(0.0, 1.0);
+                    (c, 1.0)
+                } else {
+                    let c = Color::from_rgba8(118, 118, 118, 0.5 * self.opacity);
+                    (c, 1.0)
+                };
+                (live_accent, track_bg, live_border, rail_border_col, rail_bw)
             };
         let handle_r = match status {
             slider::Status::Dragged => 9.0,
@@ -3048,11 +3219,18 @@ where
             Some(IssLength::Px(sz)) => sz.max(10.0),
             _ => 16.0,
         };
-        if style.effective_width().is_some() {
-            self = self.size(radio_size);
-        }
+        self = self.size(radio_size).text_shaping(text::Shaping::Advanced);
         if let Some(sz) = style.font_size() {
             self = self.text_size(sz);
+        }
+        if let Some(lh) = style.resolved_line_height() {
+            let iced_lh = match (lh, style.font_size()) {
+                (iss_core::LineHeight::Relative(r), Some(sz)) => {
+                    text::LineHeight::Absolute(iced::Pixels((sz * r).round()))
+                }
+                _ => to_iced_line_height(lh),
+            };
+            self = self.text_line_height(iced_lh);
         }
         if let Some(font) = resolve_iced_font(&style) {
             self = self.font(font);
@@ -3108,7 +3286,11 @@ where
                     text_color: tc,
                 };
             }
-            let bw = er.uniform_border_width().unwrap_or(1.5);
+            let bw = if er.has_any_border_width_set() {
+                er.uniform_border_width().unwrap_or(1.0)
+            } else {
+                1.0
+            };
             if let Some(pal) =
                 crate::selector_ctx::effective_forced_colors_palette(er.forced_color_adjust())
             {
@@ -3162,18 +3344,20 @@ where
             }
         });
 
+        let guarded_radio: Element<'a, Message, Theme, Renderer> =
+            Element::new(ControlLabelGuard::from_style(self.into(), &style));
         let elem: Element<'a, Message, Theme, Renderer> = if let Some(status_cell) =
             radio_status_cell
         {
             Element::new(AppearanceNoneRadio {
-                inner: self.into(),
+                inner: guarded_radio,
                 style: style.clone().into_owned(),
                 state: state.clone(),
                 indicator_size: radio_size,
                 status_cell,
             })
         } else {
-            self.into()
+            guarded_radio
         };
 
         if control_needs_outer_wrapper(&style, &state) || style.has_padding() {

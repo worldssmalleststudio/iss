@@ -885,10 +885,11 @@ where
         .map(to_iced_color);
     let explicit_border_color = style
         .border_color()
-        .or_else(|| style.text_color())
         .map(to_iced_color);
     let bw = if style.has_any_border_width_set() {
         style.uniform_border_width().unwrap_or(1.0)
+    } else if is_appearance_none {
+        0.0
     } else {
         1.0
     };
@@ -898,8 +899,10 @@ where
     };
     let radius_arr = if style.has_border_radius() {
         style.resolve_border_radius(size, size)
+    } else if is_appearance_none {
+        iss_core::ResolvedCorners::uniform(0.0)
     } else {
-        iss_core::ResolvedCorners::uniform(4.0)
+        iss_core::ResolvedCorners::uniform(2.0)
     };
     let base_opacity = style.opacity();
     let text_color = style.text_color().map(to_iced_color);
@@ -940,13 +943,15 @@ where
         let has_explicit_bw = er.has_any_border_width_set();
         let eff_bw = if has_explicit_bw {
             er.uniform_border_width().unwrap_or(bw)
-        } else if checked && !eff_appearance_none {
+        } else if checked || eff_appearance_none {
             0.0
         } else {
             bw
         };
         let mut eff_rad_arr = if er.has_border_radius() {
             er.resolve_border_radius(size, size)
+        } else if eff_appearance_none {
+            iss_core::ResolvedCorners::uniform(0.0)
         } else {
             radius_arr
         };
@@ -959,7 +964,11 @@ where
         {
             return checkbox::Style {
                 background: Background::Color(if checked { pal.highlight } else { pal.canvas }),
-                icon_color: pal.canvas,
+                icon_color: if eff_appearance_none {
+                    Color::TRANSPARENT
+                } else {
+                    pal.canvas
+                },
                 border: Border {
                     radius: eff_rad,
                     width: eff_bw.max(1.0),
@@ -987,9 +996,7 @@ where
         } else {
             Color::WHITE
         };
-        let dyn_default_border = if let Some(tc) = er.text_color() {
-            to_iced_color(tc)
-        } else if eff_dark {
+        let dyn_default_border = if eff_dark {
             to_iced_color(IssColor::hex(0x858585))
         } else {
             to_iced_color(DEFAULT_BORDER_COLOR)
@@ -1001,7 +1008,9 @@ where
             Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
         ) || er.accent_color_custom().is_some();
         let bg = if checked {
-            let base = if has_explicit_accent && !eff_appearance_none {
+            let base = if eff_appearance_none {
+                eff_bg.unwrap_or(Color::TRANSPARENT)
+            } else if has_explicit_accent {
                 scale_alpha(eff_accent)
             } else {
                 eff_bg.unwrap_or_else(|| scale_alpha(eff_accent))
@@ -1024,6 +1033,8 @@ where
                 er.resolved_border_color(None)
                     .unwrap_or(iss_core::DEFAULT_BORDER_COLOR),
             )
+        } else if eff_appearance_none {
+            Color::TRANSPARENT
         } else {
             scale_alpha(if checked {
                 eff_accent
@@ -1106,7 +1117,7 @@ where
                 };
                 let eff_bw = if vis.has_border_width {
                     vis.border_width
-                } else if checked && !is_appearance_none {
+                } else if checked || is_appearance_none {
                     0.0
                 } else {
                     bw
@@ -1187,7 +1198,9 @@ where
                 };
                 let state_bg = vis.bg.map(to_iced_color);
                 let bg = if checked {
-                    let base = if has_explicit_accent && !is_appearance_none {
+                    let base = if is_appearance_none {
+                        scale_alpha(state_bg.unwrap_or(Color::TRANSPARENT))
+                    } else if has_explicit_accent {
                         scale_alpha(eff_accent)
                     } else {
                         scale_alpha(state_bg.unwrap_or(eff_accent))
@@ -1205,11 +1218,19 @@ where
                 };
                 let bcol = if checked && !is_appearance_none && !vis.has_border_width {
                     scale_alpha(eff_accent)
+                } else if is_appearance_none && vis.border_color.is_none() && !vis.has_border_width {
+                    Color::TRANSPARENT
                 } else {
                     scale_alpha(
                         vis.border_color
                             .map(to_iced_color)
-                            .unwrap_or_else(|| if checked { eff_accent } else { border_color }),
+                            .unwrap_or_else(|| {
+                                if checked && !is_appearance_none {
+                                    eff_accent
+                                } else {
+                                    border_color
+                                }
+                            }),
                     )
                 };
                 let eff_tc = vis
@@ -1252,6 +1273,12 @@ where
     }
     if let Some(gap) = style.gap_x() {
         styled = styled.spacing(gap);
+    }
+    if matches!(
+        style.white_space(),
+        Some(iss_core::WhiteSpace::Nowrap | iss_core::WhiteSpace::Pre)
+    ) {
+        styled = styled.text_wrapping(text::Wrapping::None);
     }
     styled
 }
