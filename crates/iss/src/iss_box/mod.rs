@@ -1033,6 +1033,9 @@ impl IssBoxTreeState {
         if self.live_focus_within {
             s = s.union(NodeStateFlags::FOCUS_WITHIN);
         }
+        if !s.contains(NodeStateFlags::DISABLED) {
+            s = s.union(NodeStateFlags::ENABLED);
+        }
         s
     }
 
@@ -1066,6 +1069,9 @@ impl IssBoxTreeState {
         }
         if self.live_focus_within {
             s = s.union(NodeStateFlags::FOCUS_WITHIN);
+        }
+        if !s.contains(NodeStateFlags::DISABLED) {
+            s = s.union(NodeStateFlags::ENABLED);
         }
         s
     }
@@ -2405,9 +2411,12 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 .downcast_ref::<iced::widget::text_input::State<Renderer::Paragraph>>()
                 .is_focused()
         {
-            self_states = self_states
-                .union(NodeStateFlags::FOCUS)
-                .union(NodeStateFlags::FOCUS_VISIBLE);
+            self_states = self_states.union(NodeStateFlags::FOCUS);
+            if crate::frame_context::FrameContext::with(
+                crate::frame_context::FrameContext::is_keyboard_focus_modality,
+            ) {
+                self_states = self_states.union(NodeStateFlags::FOCUS_VISIBLE);
+            }
         }
         let eff_theme_raw = match child_scope_dark {
             Some(true) => 2,
@@ -2653,9 +2662,12 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         .downcast_ref::<iced::widget::text_input::State<Renderer::Paragraph>>()
                         .is_focused()
                 {
-                    self_states = self_states
-                        .union(NodeStateFlags::FOCUS)
-                        .union(NodeStateFlags::FOCUS_VISIBLE);
+                    self_states = self_states.union(NodeStateFlags::FOCUS);
+                    if crate::frame_context::FrameContext::with(
+                        crate::frame_context::FrameContext::is_keyboard_focus_modality,
+                    ) {
+                        self_states = self_states.union(NodeStateFlags::FOCUS_VISIBLE);
+                    }
                 }
                 let eff_theme_raw = match child_scope_dark {
                     Some(true) => 2,
@@ -3414,9 +3426,12 @@ pub(crate) fn operate_box_content<Message, Theme, Renderer>(
         st.live_focus_within =
             report.descendant_focused || (report.direct_focused && is_layout_delegate);
     } else if saw_focusable {
+        let kb_modality = crate::frame_context::FrameContext::with(
+            crate::frame_context::FrameContext::is_keyboard_focus_modality,
+        );
         let st = tree.state.downcast_mut::<IssBoxTreeState>();
         st.live_focused = direct_focused && !is_layout_delegate;
-        st.live_focus_visible = st.live_focused;
+        st.live_focus_visible = st.live_focused && kb_modality;
         st.live_focus_within =
             descendant_focused || (direct_focused && is_layout_delegate) || report.descendant_focused;
     } else if report.has_descendant_report {
@@ -3461,9 +3476,12 @@ where
         if let Some((direct, desc)) =
             probe_child_focus(content, &mut tree.children[0], content_layout, renderer)
         {
+            let kb_modality = crate::frame_context::FrameContext::with(
+                crate::frame_context::FrameContext::is_keyboard_focus_modality,
+            );
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.live_focused = direct && !is_layout_delegate;
-            st.live_focus_visible = st.live_focused;
+            st.live_focus_visible = st.live_focused && kb_modality;
             st.live_focus_within =
                 desc || (direct && is_layout_delegate) || report.descendant_focused;
         } else if report.has_descendant_report {

@@ -1699,8 +1699,12 @@ where
             text_input::Status::Focused { is_hovered } => {
                 self_f = self_f
                     .union(NodeStateFlags::FOCUS)
-                    .union(NodeStateFlags::FOCUS_VISIBLE)
                     .union(NodeStateFlags::ENABLED);
+                if crate::frame_context::FrameContext::with(
+                    crate::frame_context::FrameContext::is_keyboard_focus_modality,
+                ) {
+                    self_f = self_f.union(NodeStateFlags::FOCUS_VISIBLE);
+                }
                 if is_hovered {
                     self_f = self_f.union(NodeStateFlags::HOVER);
                 }
@@ -1738,6 +1742,7 @@ where
     let mut styled = if style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
+        || (style.variant_key_union() & iss_core::VariantKey::FOCUS_VISIBLE.0) != 0
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
         || !state.is_empty()
     {

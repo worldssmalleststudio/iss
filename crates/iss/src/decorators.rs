@@ -494,8 +494,11 @@ where
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
         operation.traverse(&mut |operation| {
-            self.content.as_widget_mut().operate(tree, layout.children().next().unwrap(), renderer, operation);
+            self.content.as_widget_mut().operate(tree, child_layout, renderer, operation);
         });
     }
 
@@ -510,8 +513,11 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget_mut().update(
-            tree, event, layout.children().next().unwrap(), cursor, renderer, clipboard, shell, viewport,
+            tree, event, child_layout, cursor, renderer, clipboard, shell, viewport,
         );
     }
 
@@ -525,8 +531,11 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget().draw(
-            tree, renderer, theme, style, layout.children().next().unwrap(), cursor, viewport,
+            tree, renderer, theme, style, child_layout, cursor, viewport,
         );
     }
 
@@ -538,8 +547,11 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        let Some(child_layout) = layout.children().next() else {
+            return mouse::Interaction::None;
+        };
         self.content.as_widget().mouse_interaction(
-            tree, layout.children().next().unwrap(), cursor, viewport, renderer,
+            tree, child_layout, cursor, viewport, renderer,
         )
     }
 
@@ -551,8 +563,9 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let child_layout = layout.children().next()?;
         self.content.as_widget_mut().overlay(
-            tree, layout.children().next().unwrap(), renderer, viewport, translation,
+            tree, child_layout, renderer, viewport, translation,
         )
     }
 }

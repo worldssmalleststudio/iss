@@ -506,3 +506,273 @@ fn measure_width_cache_bounded_eviction_keeps_hot_entries() {
     );
     assert!(has_hot, "recently accessed hot entry must survive half eviction");
 }
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn enabled_variant_matches_on_iss_box_unless_disabled() {
+    let style = tw!("w-[80px] h-[30px] bg-slate-500 enabled:bg-emerald-500 disabled:bg-red-500");
+    let em = iss_core::palette::EMERALD_500;
+    let red = iss_core::palette::RED_500;
+
+    // Enabled IssBox (default) must match `enabled:bg-emerald-500`.
+    let (bgra_en, _) = render_skia_bgra(box_tw(Space::new(), style), 100, 50);
+    assert!(
+        has_rgb_near(&bgra_en, em.r, em.g, em.b),
+        "enabled IssBox must match enabled:bg-emerald-500"
+    );
+    assert!(
+        !has_rgb_near(&bgra_en, red.r, red.g, red.b),
+        "enabled IssBox must not match disabled:bg-red-500"
+    );
+
+    // Disabled IssBox must match `disabled:bg-red-500` and NOT `enabled:*`.
+    let (bgra_dis, _) = render_skia_bgra(
+        crate::box_tw_state(Space::new(), style, crate::IssNodeState::new().disabled()),
+        100,
+        50,
+    );
+    assert!(
+        has_rgb_near(&bgra_dis, red.r, red.g, red.b),
+        "disabled IssBox must match disabled:bg-red-500"
+    );
+    assert!(
+        !has_rgb_near(&bgra_dis, em.r, em.g, em.b),
+        "disabled IssBox must not match enabled:bg-emerald-500"
+    );
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn focus_visible_distinguishes_pointer_click_from_keyboard_navigation() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::renderer as adv_renderer;
+    use iced::advanced::Shell;
+    use iced::{keyboard, mouse, Color, Event, Point, Rectangle};
+
+    let amber = iss_core::palette::AMBER_500;
+    let blue = iss_core::palette::BLUE_500;
+
+    let render_elem = |elem: &Element<'_, (), iced::Theme, iced_tiny_skia::Renderer>,
+                       tree: &Tree,
+                       node: &iced::advanced::layout::Node|
+     -> Vec<u8> {
+        let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        let vp = Rectangle::new(Point::ORIGIN, Size::new(200.0, 80.0));
+        elem.as_widget().draw(
+            tree,
+            &mut renderer,
+            &iced::Theme::Dark,
+            &adv_renderer::Style {
+                text_color: Color::WHITE,
+            },
+            iced::advanced::Layout::new(node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let mut pixmap = tiny_skia::Pixmap::new(200, 80).expect("pixmap");
+        let mut clip_mask = tiny_skia::Mask::new(200, 80).expect("mask");
+        renderer.draw(
+            &mut pixmap.as_mut(),
+            &mut clip_mask,
+            &iced_graphics::Viewport::with_physical_size(Size::new(200, 80), 1.0),
+            &[vp],
+            Color::BLACK,
+        );
+        pixmap.data().to_vec()
+    };
+
+    // 1. `IssBox` wrapping a `TextInput` with distinct `focus:` (amber) vs `focus-visible:` (blue).
+    let mut elem: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> = box_tw(
+        iced::widget::text_input("Type", ""),
+        tw!("w-[160px] h-[36px] p-2 bg-slate-800 focus:bg-amber-500 focus-visible:bg-blue-500"),
+    );
+    let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let mut tree = Tree::new(&elem);
+    let limits = Limits::new(Size::ZERO, Size::new(200.0, 80.0));
+    let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let vp = Rectangle::new(Point::ORIGIN, Size::new(200.0, 80.0));
+
+    // Step A: Mouse click focuses the input (`focus:*` ON), must NOT trigger `focus-visible:*`.
+    let click_pos = Point::new(80.0, 18.0);
+    let mut msgs = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    let mut clip = NullClipboard;
+    elem.as_widget_mut().update(
+        &mut tree,
+        &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        iced::advanced::Layout::new(&node),
+        mouse::Cursor::Available(click_pos),
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &vp,
+    );
+    {
+        let st = tree.state.downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        assert!(st.live_focused, "mouse click must set live_focused");
+        assert!(
+            !st.live_focus_visible,
+            "mouse click must NOT set live_focus_visible"
+        );
+    }
+    let click_bgra = render_elem(&elem, &tree, &node);
+    assert!(
+        has_rgb_near(&click_bgra, amber.r, amber.g, amber.b),
+        "mouse-focused IssBox must match focus:bg-amber-500"
+    );
+    assert!(
+        !has_rgb_near(&click_bgra, blue.r, blue.g, blue.b),
+        "mouse-focused IssBox must NOT match focus-visible:bg-blue-500"
+    );
+
+    // Also verify `input_tw` respects pointer modality when focused via mouse click.
+    let mut inp: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer> = crate::input_tw(
+        "Type",
+        "",
+        tw!("w-[160px] h-[36px] bg-slate-800 focus:bg-amber-500 focus-visible:bg-blue-500"),
+    )
+    .on_input(|_| ())
+    .into();
+    let mut inp_tree = Tree::new(&inp);
+    let inp_node = inp.as_widget_mut().layout(&mut inp_tree, &renderer, &limits);
+    let mut inp_msgs = Vec::new();
+    let mut inp_shell = Shell::new(&mut inp_msgs);
+    inp.as_widget_mut().update(
+        &mut inp_tree,
+        &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        iced::advanced::Layout::new(&inp_node),
+        mouse::Cursor::Available(click_pos),
+        &renderer,
+        &mut clip,
+        &mut inp_shell,
+        &vp,
+    );
+    // Iced 0.14 `TextInput` latches `last_status` on `RedrawRequested` before `draw()`.
+    let mut redraw_msgs = Vec::new();
+    let mut redraw_shell = Shell::new(&mut redraw_msgs);
+    inp.as_widget_mut().update(
+        &mut inp_tree,
+        &Event::Window(iced::window::Event::RedrawRequested(iced::time::Instant::now())),
+        iced::advanced::Layout::new(&inp_node),
+        mouse::Cursor::Unavailable,
+        &renderer,
+        &mut clip,
+        &mut redraw_shell,
+        &vp,
+    );
+    let inp_click_bgra = render_elem(&inp, &inp_tree, &inp_node);
+    assert!(
+        has_rgb_near(&inp_click_bgra, amber.r, amber.g, amber.b),
+        "mouse-focused input_tw must match focus:bg-amber-500"
+    );
+    assert!(
+        !has_rgb_near(&inp_click_bgra, blue.r, blue.g, blue.b),
+        "mouse-focused input_tw must NOT match focus-visible:bg-blue-500"
+    );
+
+    // Step B: Keyboard Tab press switches modality to keyboard (`focus-visible:*` ON).
+    let tab_event = Event::Keyboard(keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(keyboard::key::Named::Tab),
+        modified_key: keyboard::Key::Named(keyboard::key::Named::Tab),
+        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Tab),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+    elem.as_widget_mut().update(
+        &mut tree,
+        &tab_event,
+        iced::advanced::Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &vp,
+    );
+    {
+        let st = tree.state.downcast_ref::<crate::iss_box::IssBoxTreeState>();
+        assert!(st.live_focused, "keyboard navigation keeps live_focused");
+        assert!(
+            st.live_focus_visible,
+            "keyboard Tab must activate live_focus_visible"
+        );
+    }
+    let kb_bgra = render_elem(&elem, &tree, &node);
+    assert!(
+        has_rgb_near(&kb_bgra, blue.r, blue.g, blue.b),
+        "keyboard-focused IssBox must match focus-visible:bg-blue-500"
+    );
+
+    let inp_kb_bgra = render_elem(&inp, &inp_tree, &inp_node);
+    assert!(
+        has_rgb_near(&inp_kb_bgra, blue.r, blue.g, blue.b),
+        "keyboard-focused input_tw must match focus-visible:bg-blue-500"
+    );
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn iss_align_snap_empty_layout_does_not_panic() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::layout::Node;
+    use iced::advanced::renderer as adv_renderer;
+    use iced::advanced::widget::Operation;
+    use iced::advanced::{Layout, Shell, Widget};
+    use iced::{mouse, Color, Event, Point, Rectangle, Vector};
+
+    struct NoopOp;
+    impl Operation for NoopOp {
+        fn container(&mut self, _id: Option<&iced::advanced::widget::Id>, _bounds: Rectangle) {}
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+    }
+
+    let mut snap: crate::decorators::IssAlignSnap<'_, (), iced::Theme, iced_tiny_skia::Renderer> =
+        crate::decorators::IssAlignSnap::new(Space::new().into(), None, None, false, false);
+    let mut tree = Tree::new(&snap as &dyn Widget<_, _, _>);
+    let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let empty_node = Node::new(Size::ZERO);
+    let empty_layout = Layout::new(&empty_node);
+    let vp = Rectangle::new(Point::ORIGIN, Size::new(100.0, 100.0));
+    let mut msgs = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    let mut clip = NullClipboard;
+    let mut op = NoopOp;
+
+    // None of the 5 Widget methods may unwrap-panic on an empty layout node.
+    snap.operate(&mut tree, empty_layout, &renderer, &mut op);
+    snap.update(
+        &mut tree,
+        &Event::Mouse(mouse::Event::CursorLeft),
+        empty_layout,
+        mouse::Cursor::Unavailable,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &vp,
+    );
+    snap.draw(
+        &tree,
+        &mut renderer,
+        &iced::Theme::Dark,
+        &adv_renderer::Style {
+            text_color: Color::WHITE,
+        },
+        empty_layout,
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let inter = snap.mouse_interaction(
+        &tree,
+        empty_layout,
+        mouse::Cursor::Unavailable,
+        &vp,
+        &renderer,
+    );
+    assert_eq!(inter, mouse::Interaction::None);
+    assert!(snap
+        .overlay(&mut tree, empty_layout, &renderer, &vp, Vector::ZERO)
+        .is_none());
+}

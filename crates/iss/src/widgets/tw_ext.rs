@@ -1387,9 +1387,12 @@ where
                 self_f = self_f.union(NodeStateFlags::HOVER);
             }
             if focused {
-                self_f = self_f
-                    .union(NodeStateFlags::FOCUS)
-                    .union(NodeStateFlags::FOCUS_VISIBLE);
+                self_f = self_f.union(NodeStateFlags::FOCUS);
+                if crate::frame_context::FrameContext::with(
+                    crate::frame_context::FrameContext::is_keyboard_focus_modality,
+                ) {
+                    self_f = self_f.union(NodeStateFlags::FOCUS_VISIBLE);
+                }
             }
             if !self_f.contains(NodeStateFlags::DISABLED) {
                 self_f = self_f.union(NodeStateFlags::ENABLED);
@@ -1504,6 +1507,7 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        crate::frame_context::FrameContext::with(|fc| fc.record_input_modality(event));
         Widget::update(
             self.inner.as_mut().expect("inner TextInput"),
             tree,

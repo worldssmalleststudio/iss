@@ -678,6 +678,7 @@ pub(crate) struct FrameContext {
     pub(crate) intercept_vertical_rail_stack: RefCell<Vec<Option<CapturedVerticalRail>>>,
     pub(crate) focus_report_slot: Cell<u8>,
     pub(crate) in_focus_probe: Cell<bool>,
+    pub(crate) last_input_was_keyboard: Cell<bool>,
     pub(crate) selector_active_depth: Cell<u32>,
     pub(crate) current_dir_rtl: Cell<bool>,
     pub(crate) has_media_override: Cell<bool>,
@@ -765,6 +766,7 @@ impl FrameContext {
             intercept_vertical_rail_stack: RefCell::new(Vec::new()),
             focus_report_slot: Cell::new(0),
             in_focus_probe: Cell::new(false),
+            last_input_was_keyboard: Cell::new(true),
             selector_active_depth: Cell::new(0),
             current_dir_rtl: Cell::new(false),
             has_media_override: Cell::new(false),
@@ -884,6 +886,28 @@ impl FrameContext {
             self.frame_pinned_buffers.borrow().len(),
             self.prev_frame_pinned_buffers.borrow().len(),
         )
+    }
+
+    /// Updates keyboard-vs-pointer focus modality for W3C `:focus-visible` semantics.
+    #[inline]
+    pub(crate) fn record_input_modality(&self, event: &iced::Event) {
+        match event {
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
+            | iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => {
+                self.last_input_was_keyboard.set(false);
+            }
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => {
+                self.last_input_was_keyboard.set(true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Returns `true` when focus was triggered via keyboard navigation (or programmatic focus
+    /// before any pointer press), and `false` after a mouse click or touch tap.
+    #[inline]
+    pub(crate) fn is_keyboard_focus_modality(&self) -> bool {
+        self.last_input_was_keyboard.get()
     }
 
     /// Reports a runtime asset error to the configured hook (or stderr in debug builds).
