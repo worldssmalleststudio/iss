@@ -6545,6 +6545,7 @@ mod wgpu_orthogonal_invariants {
         renderer
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_wgpu_rgba(
         renderer: &mut iced_wgpu::Renderer,
         elem: &Element<'_, (), Theme, iced_wgpu::Renderer>,

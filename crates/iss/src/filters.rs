@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
-use iced::{Color, Padding, Rectangle};
+#[cfg(feature = "tiny-skia")]
+use iced::Color;
+use iced::{Padding, Rectangle};
 
 use iss_core::values::MaskStack;
 use iss_core::{ComputedStyle, ResolvedCorners};
