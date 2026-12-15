@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/iss-offset-planes.svg" width="96" height="96" alt="ISS Logo" />
+  <img src="https://raw.githubusercontent.com/worldssmalleststudio/iss/main/assets/logo/iss-offset-planes.svg" width="96" height="96" alt="ISS Logo" />
 </p>
 
 # ISS (Iced Style Sheet)
@@ -10,7 +10,7 @@ Documentation: [iss.worldssmalleststudio.com](https://iss.worldssmalleststudio.c
 
 ## Installation
 
-`iss 0.2` targets **Iced 0.14**:
+`iss 0.3` targets **Iced 0.14**:
 
 ```bash
 cargo add iced iss
@@ -19,7 +19,7 @@ cargo add iced iss
 ```toml
 [dependencies]
 iced = "0.14"
-iss = "0.2"
+iss = "0.3"
 ```
 
 Need Iced 0.13? Use `iss = "0.1"` (`v0.1.0` remains on crates.io for Iced 0.13).
@@ -164,10 +164,10 @@ To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack) or `tiny-s
 ```toml
 [dependencies]
 # GPU-only build (zero tiny-skia dependency)
-iss = { version = "0.2", default-features = false, features = ["wgpu"] }
+iss = { version = "0.3", default-features = false, features = ["wgpu"] }
 
 # CPU / headless / WASM build
-# iss = { version = "0.2", default-features = false, features = ["tiny-skia"] }
+# iss = { version = "0.3", default-features = false, features = ["tiny-skia"] }
 ```
 
 ## Benchmarks and parity
