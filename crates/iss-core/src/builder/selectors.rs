@@ -138,16 +138,44 @@ macro_rules! impl_selector_variant_methods {
             #[inline] pub fn nth(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::NthChild(AnPlusB::exact(n)), f)
             }
+            /// Fallible `nth-child(An+B)` builder returning `Err` on invalid CSS `An+B` syntax.
+            #[inline] pub fn try_nth_expr(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Result<Self, crate::ParseError> {
+                let Some(ab) = AnPlusB::parse(expr) else {
+                    return Err(crate::ParseError::invalid(
+                        expr,
+                        "invalid CSS An+B expression (expected e.g. '2n+1', '3n', 'odd', 'even', or positive integer)",
+                    ));
+                };
+                Ok(self.selector(SelectorAtom::NthChild(ab), f))
+            }
+            /// Non-panicking `nth-child(An+B)` builder (returns `self` unchanged if `expr` is invalid;
+            /// use [`Self::try_nth_expr`] to receive a `Result`).
             #[inline] pub fn nth_expr(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                let ab = AnPlusB::parse(expr).expect("valid CSS An+B expression");
-                self.selector(SelectorAtom::NthChild(ab), f)
+                match AnPlusB::parse(expr) {
+                    Some(ab) => self.selector(SelectorAtom::NthChild(ab), f),
+                    None => self,
+                }
             }
             #[inline] pub fn nth_last(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::NthLastChild(AnPlusB::exact(n)), f)
             }
+            /// Fallible `nth-last-child(An+B)` builder returning `Err` on invalid CSS `An+B` syntax.
+            #[inline] pub fn try_nth_last_expr(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Result<Self, crate::ParseError> {
+                let Some(ab) = AnPlusB::parse(expr) else {
+                    return Err(crate::ParseError::invalid(
+                        expr,
+                        "invalid CSS An+B expression (expected e.g. '2n+1', '3n', 'odd', 'even', or positive integer)",
+                    ));
+                };
+                Ok(self.selector(SelectorAtom::NthLastChild(ab), f))
+            }
+            /// Non-panicking `nth-last-child(An+B)` builder (returns `self` unchanged if `expr` is invalid;
+            /// use [`Self::try_nth_last_expr`] to receive a `Result`).
             #[inline] pub fn nth_last_expr(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                let ab = AnPlusB::parse(expr).expect("valid CSS An+B expression");
-                self.selector(SelectorAtom::NthLastChild(ab), f)
+                match AnPlusB::parse(expr) {
+                    Some(ab) => self.selector(SelectorAtom::NthLastChild(ab), f),
+                    None => self,
+                }
             }
             #[inline] pub fn nth_of_type(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::NthOfType(AnPlusB::exact(n)), f)

@@ -14,7 +14,7 @@
 use core::marker::PhantomData;
 
 use crate::color::IssColor;
-use crate::storage::{CowStr, OwnedStorage, SmallCopyCow, SmallCow, StaticStorage, Storage};
+use crate::storage::{CowStr, OwnedStorage, RefSpec, SmallCopyCow, SmallCow, StaticStorage, Storage};
 use crate::values::{
     AnimationSpec, BackdropFilterDecl, BackgroundStack, BgImageDecl, BorderImageOutsetSpec,
     BorderImageRepeatSpec, BorderImageSliceSpec, BorderImageSourceSpec, BorderImageWidthSpec,
@@ -130,6 +130,19 @@ impl<Tag> Handled<Tag> {
 pub trait ToOwnedProp<S: Storage> {
     type Owned;
     fn to_owned_prop(&self) -> Self::Owned;
+}
+
+impl<S: Storage, T> ToOwnedProp<S> for RefSpec<S, T>
+where
+    T: ToOwnedProp<S> + PartialEq + core::fmt::Debug + 'static,
+    T::Owned: PartialEq + core::fmt::Debug + 'static,
+{
+    type Owned = RefSpec<OwnedStorage, T::Owned>;
+
+    #[inline]
+    fn to_owned_prop(&self) -> Self::Owned {
+        RefSpec(std::sync::Arc::new(ToOwnedProp::<S>::to_owned_prop(&*self.0)))
+    }
 }
 
 macro_rules! impl_copy_to_owned_prop {
@@ -1146,6 +1159,10 @@ macro_rules! define_css_properties {
 
         impl Copy for PropValue<StaticStorage> {}
 
+        /// Compact alias used by `EmitConst` to keep generated `.rodata` token streams small.
+        #[doc(hidden)]
+        pub type SVal = PropValue<StaticStorage>;
+
         impl<S: Storage> PropValue<S> {
             /// Returns the canonical [`PropId`] corresponding to this variant.
             #[inline]
@@ -1182,77 +1199,49 @@ macro_rules! define_css_properties {
                 match self {
                     $(
                         Self::$l_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($l_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($l_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
                     )+
                     $(
                         Self::$p_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($p_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($p_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
                     )+
                     $(
                         Self::$a_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($a_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($a_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
                     )+
                     $(
                         Self::$tr_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($tr_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($tr_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
                     )+
                     $(
                         Self::$ti_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($ti_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($ti_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
                     )+
                     $(
                         Self::$ii_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($ii_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($ii_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
                     )+
                     $(
                         Self::$ir_var(v) => {
-                            let _ = write!(
-                                out,
-                                "{root}::schema::PropValue::<{root}::storage::StaticStorage>::{}(",
-                                stringify!($ir_var)
-                            );
+                            let _ = write!(out, "{root}::schema::SVal::{}(", stringify!($ir_var));
                             EmitConst::emit_const(v, out, root);
                             out.push(')');
                         }
@@ -1917,7 +1906,7 @@ define_css_properties! {
             initial: GridAutoFlow::Row,
         },
         grid_auto_columns => GridAutoColumns {
-            authored: GridTrackSpec<S>,
+            authored: RefSpec<S, GridTrackSpec<S>>,
             resolved: ResolvedGridTrack,
             order: GRID_AUTO,
             anim: Discrete,
@@ -1930,7 +1919,7 @@ define_css_properties! {
             initial: ResolvedGridTrack::Auto,
         },
         grid_auto_rows => GridAutoRows {
-            authored: GridTrackSpec<S>,
+            authored: RefSpec<S, GridTrackSpec<S>>,
             resolved: ResolvedGridTrack,
             order: GRID_AUTO,
             anim: Discrete,
@@ -2543,7 +2532,7 @@ define_css_properties! {
             initial: BorderImageSliceSpec::DEFAULT,
         },
         border_image_width => BorderImageWidth {
-            authored: BorderImageWidthSpec<S>,
+            authored: RefSpec<S, BorderImageWidthSpec<S>>,
             resolved: ResolvedBorderImageWidth,
             order: BORDER_IMAGE_LONGHAND,
             anim: Discrete,
@@ -2556,7 +2545,7 @@ define_css_properties! {
             initial: ResolvedBorderImageWidth::ONE,
         },
         border_image_outset => BorderImageOutset {
-            authored: BorderImageOutsetSpec<S>,
+            authored: RefSpec<S, BorderImageOutsetSpec<S>>,
             resolved: ResolvedBorderImageOutset,
             order: BORDER_IMAGE_LONGHAND,
             anim: Discrete,
@@ -2647,7 +2636,7 @@ define_css_properties! {
             initial: 0.0_f32,
         },
         ring => Ring {
-            authored: RingDecl<S>,
+            authored: RefSpec<S, RingDecl<S>>,
             resolved: Option<ResolvedRing>,
             order: RING,
             anim: Custom,
@@ -2882,7 +2871,7 @@ define_css_properties! {
             initial: TransformList::EMPTY,
         },
         transform_origin => TransformOrigin {
-            authored: [LengthExpr<S>; 3],
+            authored: RefSpec<S, [LengthExpr<S>; 3]>,
             resolved: [ResolvedLength; 3],
             order: TRANSFORM_ORIGIN,
             anim: ByComputedValue,
@@ -2912,7 +2901,7 @@ define_css_properties! {
             initial: None,
         },
         perspective_origin => PerspectiveOrigin {
-            authored: [LengthExpr<S>; 2],
+            authored: RefSpec<S, [LengthExpr<S>; 2]>,
             resolved: [ResolvedLength; 2],
             order: PERSPECTIVE_ORIGIN,
             anim: ByComputedValue,
@@ -3031,7 +3020,7 @@ define_css_properties! {
             initial: EasingSpec::Initial,
         },
         animation => Animation {
-            authored: AnimationSpec<S>,
+            authored: RefSpec<S, AnimationSpec<S>>,
             resolved: ResolvedAnimationSpec,
             order: MOTION,
             anim: None,
@@ -3676,7 +3665,7 @@ define_css_properties! {
             initial: ScrollBehavior::Auto,
         },
         scrollbar_color => ScrollbarColor {
-            authored: ScrollbarColorsSpec<S>,
+            authored: RefSpec<S, ScrollbarColorsSpec<S>>,
             resolved: ResolvedScrollbarColors,
             order: INTERACTIVITY,
             anim: ByComputedValue,

@@ -732,7 +732,7 @@ fn same_side_val<S: Storage>(a: &PropValue<S>, b: &PropValue<S>) -> bool {
 
 fn fmt_corner_radius_expr<S: Storage>(cr: &crate::values::CornerRadiusExpr<S>) -> String {
     match &cr.y {
-        Some(y) if y != &cr.x => format!("{} {}", fmt_length_expr(&cr.x), fmt_length_expr(y)),
+        Some(y) if **y != cr.x => format!("{} {}", fmt_length_expr(&cr.x), fmt_length_expr(&**y)),
         _ => fmt_length_expr(&cr.x),
     }
 }
@@ -1440,7 +1440,7 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
         }
         PropValue::Animation(v) => out.push(format!(
             "animation: {}{imp}",
-            match v {
+            match &**v {
                 AnimationSpec::None => String::from("none"),
                 AnimationSpec::Spin => String::from("spin 1s linear infinite"),
                 AnimationSpec::Ping => String::from("ping 1s cubic-bezier(0, 0, 0.2, 1) infinite"),
@@ -1947,7 +1947,7 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
         )),
         PropValue::ScrollbarColor(v) => out.push(format!(
             "scrollbar-color: {}{imp}",
-            match v {
+            match &**v {
                 ScrollbarColorsSpec::Auto => String::from("auto"),
                 ScrollbarColorsSpec::Custom { thumb, track } => {
                     if matches!(thumb, Some(ColorExpr::Inherit))
@@ -2688,9 +2688,10 @@ fn fmt_gradient_spec<S: Storage>(g: &GradientSpec<S>) -> String {
 }
 
 fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Vec<String>) {
-    match decl {
-        BgImageDecl::None => out.push(format!("background-image: none{imp}")),
-        BgImageDecl::Explicit(layers) => {
+    match &decl.source {
+        crate::values::BgImageSource::Unset => {}
+        crate::values::BgImageSource::None => out.push(format!("background-image: none{imp}")),
+        crate::values::BgImageSource::Explicit(layers) => {
             let imgs = layers
                 .as_ref()
                 .iter()
@@ -2701,7 +2702,7 @@ fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Ve
                 out.push(format!("background-image: {imgs}{imp}"));
             }
         }
-        BgImageDecl::Slots { slots, .. } => {
+        crate::values::BgImageSource::Slots { slots, .. } => {
             if let Some(ref kind) = slots.kind {
                 let interp = slots.interp.unwrap_or(GradientInterp::Oklab).to_css();
                 let mut stops = Vec::new();
@@ -2774,86 +2775,78 @@ fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Ve
                 };
                 out.push(format!("background-image: {img}{imp}"));
             }
-            if let Some(sz) = slots.size {
-                out.push(format!("background-size: {}{imp}", fmt_bg_size(sz)));
+        }
+    }
+    if let Some(ref mods) = decl.modifiers {
+        if let Some(sz) = mods.size {
+            out.push(format!("background-size: {}{imp}", fmt_bg_size(sz)));
+        }
+        if let Some((ref x, ref y)) = mods.position {
+            if matches!((x, y), (LengthExpr::Percent(px), LengthExpr::Percent(py)) if (*px - 50.0).abs() < 1e-3 && (*py - 50.0).abs() < 1e-3)
+            {
+                out.push(format!("background-position: center{imp}"));
+            } else {
+                out.push(format!(
+                    "background-position: {} {}{imp}",
+                    fmt_length_expr(x),
+                    fmt_length_expr(y)
+                ));
             }
-            if let Some((ref x, ref y)) = slots.position {
-                if matches!((x, y), (LengthExpr::Percent(px), LengthExpr::Percent(py)) if (*px - 50.0).abs() < 1e-3 && (*py - 50.0).abs() < 1e-3)
-                {
-                    out.push(format!("background-position: center{imp}"));
-                } else {
-                    out.push(format!(
-                        "background-position: {} {}{imp}",
-                        fmt_length_expr(x),
-                        fmt_length_expr(y)
-                    ));
+        }
+        if let Some(r) = mods.repeat {
+            out.push(format!(
+                "background-repeat: {}{imp}",
+                match r {
+                    BgRepeat::Repeat => "repeat",
+                    BgRepeat::NoRepeat => "no-repeat",
+                    BgRepeat::RepeatX => "repeat-x",
+                    BgRepeat::RepeatY => "repeat-y",
+                    BgRepeat::Space => "space",
+                    BgRepeat::Round => "round",
                 }
-            }
-            if let Some(r) = slots.repeat {
-                out.push(format!(
-                    "background-repeat: {}{imp}",
-                    match r {
-                        BgRepeat::Repeat => "repeat",
-                        BgRepeat::NoRepeat => "no-repeat",
-                        BgRepeat::RepeatX => "repeat-x",
-                        BgRepeat::RepeatY => "repeat-y",
-                        BgRepeat::Space => "space",
-                        BgRepeat::Round => "round",
-                    }
-                ));
-            }
-            if let Some(o) = slots.origin {
-                out.push(format!(
-                    "background-origin: {}{imp}",
-                    match o {
-                        BgOrigin::Border => "border-box",
-                        BgOrigin::Padding => "padding-box",
-                        BgOrigin::Content => "content-box",
-                    }
-                ));
-            }
-            if let Some(c) = slots.clip {
-                out.push(format!(
-                    "background-clip: {}{imp}",
-                    match c {
-                        BgClip::Border => "border-box",
-                        BgClip::Padding => "padding-box",
-                        BgClip::Content => "content-box",
-                        BgClip::Text => "text",
-                    }
-                ));
-            }
-            if let Some(a) = slots.attachment {
-                out.push(format!(
-                    "background-attachment: {}{imp}",
-                    match a {
-                        BgAttachment::Fixed => "fixed",
-                        BgAttachment::Local => "local",
-                        BgAttachment::Scroll => "scroll",
-                    }
-                ));
-            }
-            if let Some(ref bls) = slots.blend_list {
-                if !bls.as_ref().is_empty() {
-                    let joined = bls
-                        .as_ref()
-                        .iter()
-                        .map(|b| fmt_bg_blend(*b))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    out.push(format!("background-blend-mode: {joined}{imp}"));
+            ));
+        }
+        if let Some(o) = mods.origin {
+            out.push(format!(
+                "background-origin: {}{imp}",
+                match o {
+                    BgOrigin::Border => "border-box",
+                    BgOrigin::Padding => "padding-box",
+                    BgOrigin::Content => "content-box",
                 }
-            } else if let Some(b) = slots.blend {
-                out.push(format!("background-blend-mode: {}{imp}", fmt_bg_blend(b)));
+            ));
+        }
+        if let Some(a) = mods.attachment {
+            out.push(format!(
+                "background-attachment: {}{imp}",
+                match a {
+                    BgAttachment::Fixed => "fixed",
+                    BgAttachment::Local => "local",
+                    BgAttachment::Scroll => "scroll",
+                }
+            ));
+        }
+        if let Some(ref bls) = mods.blend_list {
+            if !bls.as_ref().is_empty() {
+                let joined = bls
+                    .as_ref()
+                    .iter()
+                    .map(|b| fmt_bg_blend(*b))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push(format!("background-blend-mode: {joined}{imp}"));
             }
+        } else if let Some(b) = mods.blend {
+            out.push(format!("background-blend-mode: {}{imp}", fmt_bg_blend(b)));
         }
     }
 }
 
 fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mut Vec<String>) {
-    match decl {
-        MaskImageDecl::None => out.push(format!("mask-image: none{imp}")),
-        MaskImageDecl::Explicit(layers) => {
+    match &decl.source {
+        crate::values::MaskImageSource::Unset => {}
+        crate::values::MaskImageSource::None => out.push(format!("mask-image: none{imp}")),
+        crate::values::MaskImageSource::Explicit(layers) => {
             let imgs = layers
                 .as_ref()
                 .iter()
@@ -2864,7 +2857,7 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
                 out.push(format!("mask-image: {imgs}{imp}"));
             }
         }
-        MaskImageDecl::Slots { slots, .. } => {
+        crate::values::MaskImageSource::Slots { slots, .. } => {
             let mut imgs = Vec::new();
             let edge_dirs = [
                 GradientDirection::ToT,
@@ -2981,34 +2974,36 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
             if !imgs.is_empty() {
                 out.push(format!("mask-image: {}{imp}", imgs.join(", ")));
             }
-            if let Some(m) = slots.mode {
-                out.push(format!("mask-mode: {}{imp}", m.to_css()));
-            }
-            if let Some(t) = slots.mask_type {
-                out.push(format!("mask-type: {}{imp}", t.to_css()));
-            }
-            if let Some(c) = slots.composite {
-                out.push(format!("mask-composite: {}{imp}", c.to_css()));
-            }
-            if let Some(r) = slots.repeat {
-                out.push(format!("mask-repeat: {}{imp}", r.to_css()));
-            }
-            if let Some(o) = slots.origin {
-                out.push(format!("mask-origin: {}{imp}", o.to_css()));
-            }
-            if let Some(c) = slots.clip {
-                out.push(format!("mask-clip: {}{imp}", c.to_css()));
-            }
-            if let Some((ref x, ref y)) = slots.position {
-                out.push(format!(
-                    "mask-position: {} {}{imp}",
-                    fmt_length_expr(x),
-                    fmt_length_expr(y)
-                ));
-            }
-            if let Some(sz) = slots.size {
-                out.push(format!("mask-size: {}{imp}", fmt_bg_size(sz)));
-            }
+        }
+    }
+    if let Some(ref mods) = decl.modifiers {
+        if let Some(m) = mods.mode {
+            out.push(format!("mask-mode: {}{imp}", m.to_css()));
+        }
+        if let Some(t) = mods.mask_type {
+            out.push(format!("mask-type: {}{imp}", t.to_css()));
+        }
+        if let Some(c) = mods.composite {
+            out.push(format!("mask-composite: {}{imp}", c.to_css()));
+        }
+        if let Some(r) = mods.repeat {
+            out.push(format!("mask-repeat: {}{imp}", r.to_css()));
+        }
+        if let Some(o) = mods.origin {
+            out.push(format!("mask-origin: {}{imp}", o.to_css()));
+        }
+        if let Some(c) = mods.clip {
+            out.push(format!("mask-clip: {}{imp}", c.to_css()));
+        }
+        if let Some((ref x, ref y)) = mods.position {
+            out.push(format!(
+                "mask-position: {} {}{imp}",
+                fmt_length_expr(x),
+                fmt_length_expr(y)
+            ));
+        }
+        if let Some(sz) = mods.size {
+            out.push(format!("mask-size: {}{imp}", fmt_bg_size(sz)));
         }
     }
 }

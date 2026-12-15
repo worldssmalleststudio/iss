@@ -198,7 +198,9 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             return Ok(true);
         }
         "scrollbar-color-auto" => {
-            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Auto));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                ScrollbarColorsSpec::Auto,
+            )));
             return Ok(true);
         }
         "scrollbar-auto" => {
@@ -481,28 +483,36 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
     // #170 scrollbar-color
     if let Some(rest) = token.strip_prefix("scrollbar-thumb-") {
         if rest == "auto" {
-            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Auto));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                ScrollbarColorsSpec::Auto,
+            )));
             return Ok(true);
         }
         let expr = parse_scrollbar_color_expr(rest)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
-            thumb: Some(expr),
-            track: None,
-        }));
+        sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+            ScrollbarColorsSpec::Custom {
+                thumb: Some(expr),
+                track: None,
+            },
+        )));
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("scrollbar-track-") {
         if rest == "auto" {
-            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Auto));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                ScrollbarColorsSpec::Auto,
+            )));
             return Ok(true);
         }
         let expr = parse_scrollbar_color_expr(rest)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
-            thumb: None,
-            track: Some(expr),
-        }));
+        sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+            ScrollbarColorsSpec::Custom {
+                thumb: None,
+                track: Some(expr),
+            },
+        )));
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("scrollbar-color-") {
@@ -511,21 +521,25 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             if !t.starts_with("--") || t.len() <= 2 {
                 return Err(ParseError::unknown(raw_token));
             }
-            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
-                thumb: Some(ColorExpr::Token {
-                    token: TokenRef::from_owned_name(t),
-                    alpha: None,
-                    fallback: None,
-                }),
-                track: None,
-            }));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                ScrollbarColorsSpec::Custom {
+                    thumb: Some(ColorExpr::Token {
+                        token: TokenRef::from_owned_name(t),
+                        alpha: None,
+                        fallback: None,
+                    }),
+                    track: None,
+                },
+            )));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let normalized = inner.replace('_', " ");
             let spec = parse_scrollbar_colors_spec(normalized.trim())
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::ScrollbarColor(spec));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                spec,
+            )));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));

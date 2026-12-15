@@ -175,6 +175,54 @@ impl IssLength {
         let px = f32::from(px_x8) * 0.125;
         (parent_max * (pct * 0.01) + px).max(0.0)
     }
+
+    /// Canonical axis-aware conversion into a [`crate::values::SizeExpr`].
+    ///
+    /// - `IssLength::Screen` maps to `100vh` when `vertical` is `true` and `100vw` when `false`.
+    /// - `IssLength::CalcLinear(pct_x100, px_x8)` decodes using exact `/ 100.0` and `/ 8.0` divisors.
+    /// - Preserves every viewport unit (`svw`/`lvw`/`dvw`/`svh`/`lvh`/`dvh`) losslessly.
+    #[inline]
+    pub fn to_size_expr(
+        self,
+        vertical: bool,
+    ) -> crate::values::SizeExpr<crate::storage::OwnedStorage> {
+        use crate::values::{LengthExpr, SizeExpr, ViewportUnit};
+        match self {
+            Self::Px(px) => SizeExpr::Length(LengthExpr::Px(px)),
+            Self::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
+            Self::Auto => SizeExpr::Auto,
+            Self::Fraction(n, d) => {
+                if d == 0 {
+                    SizeExpr::Auto
+                } else {
+                    SizeExpr::Length(LengthExpr::Percent((f32::from(n) / f32::from(d)) * 100.0))
+                }
+            }
+            Self::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
+            Self::MinContent => SizeExpr::MinContent,
+            Self::MaxContent => SizeExpr::MaxContent,
+            Self::FitContent => SizeExpr::FitContent,
+            Self::Screen => SizeExpr::Length(LengthExpr::Viewport(
+                if vertical {
+                    ViewportUnit::Vh
+                } else {
+                    ViewportUnit::Vw
+                },
+                100.0,
+            )),
+            Self::Svw => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Svw, 100.0)),
+            Self::Lvw => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Lvw, 100.0)),
+            Self::Dvw => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Dvw, 100.0)),
+            Self::Svh => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Svh, 100.0)),
+            Self::Lvh => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Lvh, 100.0)),
+            Self::Dvh => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Dvh, 100.0)),
+            Self::Ch(c) => SizeExpr::Ch(c),
+            Self::CalcLinear(pct_x100, px_x8) => SizeExpr::Length(LengthExpr::Linear {
+                pct: f32::from(pct_x100) / 100.0,
+                px: f32::from(px_x8) / 8.0,
+            }),
+        }
+    }
 }
 
 

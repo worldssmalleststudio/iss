@@ -20,8 +20,11 @@ use super::typography::decode_tailwind_arbitrary_str;
 use super::{ParseError, StyleSink};
 
 const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
+    "-webkit-line-clamp",
     "accent-color",
+    "align-content",
     "animation",
+    "aspect-ratio",
     "backdrop-filter",
     "backface-visibility",
     "background",
@@ -46,8 +49,11 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "container-type",
     "cursor",
     "filter",
+    "flex-basis",
+    "flex-flow",
     "flex-grow",
     "flex-shrink",
+    "flex-wrap",
     "font-feature-settings",
     "gap",
     "grid-template-columns",
@@ -63,6 +69,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "min-height",
     "min-width",
     "opacity",
+    "order",
     "outline",
     "outline-color",
     "outline-offset",
@@ -107,7 +114,6 @@ fn suggest_utility_for_css_prop(prop: &str) -> Option<&'static str> {
     match prop {
         "display" => Some("use Tailwind display utilities like 'flex', 'grid', 'block', 'inline-flex', or 'hidden'"),
         "flex-direction" => Some("use 'flex-row', 'flex-col', 'flex-row-reverse', or 'flex-col-reverse'"),
-        "flex-wrap" => Some("use 'flex-wrap', 'flex-nowrap', or 'flex-wrap-reverse'"),
         "justify-content" => Some("use 'justify-start', 'justify-center', 'justify-between', or 'justify-end'"),
         "align-items" => Some("use 'items-start', 'items-center', 'items-end', or 'items-stretch'"),
         "position" => Some("use 'relative', 'absolute', 'fixed', 'sticky', or 'static'"),
@@ -299,7 +305,9 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             let spec = parse_scrollbar_colors_spec(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(raw_token, prop, val, "'auto' or '<thumb> <track>' colors")
             })?;
-            sink.push_base(PropValue::ScrollbarColor(spec));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                spec,
+            )));
         }
         "scrollbar-gutter" => match val {
             "auto" => sink.push_base(PropValue::ScrollbarGutter(ScrollbarGutter::Auto)),
@@ -389,11 +397,11 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 PropertyOrder::BORDER_IMAGE_SHORTHAND,
             );
             sink.push_base_order(
-                PropValue::BorderImageWidth(parsed.width),
+                PropValue::BorderImageWidth(crate::storage::RefSpec::new(parsed.width)),
                 PropertyOrder::BORDER_IMAGE_SHORTHAND,
             );
             sink.push_base_order(
-                PropValue::BorderImageOutset(parsed.outset),
+                PropValue::BorderImageOutset(crate::storage::RefSpec::new(parsed.outset)),
                 PropertyOrder::BORDER_IMAGE_SHORTHAND,
             );
             sink.push_base_order(
@@ -439,7 +447,7 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 )
             })?;
             sink.push_base_order(
-                PropValue::BorderImageWidth(spec),
+                PropValue::BorderImageWidth(crate::storage::RefSpec::new(spec)),
                 PropertyOrder::BORDER_IMAGE_LONGHAND,
             );
         }
@@ -453,7 +461,7 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 )
             })?;
             sink.push_base_order(
-                PropValue::BorderImageOutset(spec),
+                PropValue::BorderImageOutset(crate::storage::RefSpec::new(spec)),
                 PropertyOrder::BORDER_IMAGE_LONGHAND,
             );
         }
@@ -748,11 +756,11 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(raw_token, prop, val, "position coordinates like 'center', '50% 50%', or 'top left'")
             })?;
-            sink.push_base(PropValue::TransformOrigin([
+            sink.push_base(PropValue::TransformOrigin(crate::storage::RefSpec::new([
                 bg_coord_to_length_expr(x),
                 bg_coord_to_length_expr(y),
                 LengthExpr::Px(0.0),
-            ]));
+            ])));
         }
         "perspective" => {
             if val.eq_ignore_ascii_case("none") {
@@ -783,10 +791,10 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     "position coordinates like 'center', '20% 30%', or 'top left'",
                 )
             })?;
-            sink.push_base(PropValue::PerspectiveOrigin([
+            sink.push_base(PropValue::PerspectiveOrigin(crate::storage::RefSpec::new([
                 bg_coord_to_length_expr(x),
                 bg_coord_to_length_expr(y),
-            ]));
+            ])));
         }
         "transform-style" => match val {
             "flat" => sink.push_base(PropValue::TransformStyle(TransformStyle::Flat)),
@@ -834,7 +842,9 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.push_base(PropValue::CaretColor(v));
         }
         "animation" => {
-            sink.push_base(PropValue::Animation(parse_animation_spec(val)));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                parse_animation_spec(val),
+            )));
         }
         "transition-property" => {
             sink.push_base(PropValue::TransitionProperty(parse_transition_props(val)));
@@ -1281,18 +1291,15 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     "a CSS blend mode",
                 ));
             }
-            let mut s = crate::values::BgGradientSlots::empty();
+            let mut m = crate::values::BgModifiers::empty();
             if modes.len() == 1 {
-                s.blend = Some(modes[0]);
+                m.blend = Some(modes[0]);
             } else {
-                s.blend = Some(modes[0]);
-                s.blend_list = Some(Arc::from(modes));
+                m.blend = Some(modes[0]);
+                m.blend_list = Some(Arc::from(modes));
             }
             sink.push_base_order(
-                PropValue::BackgroundImage(crate::values::BgImageDecl::Slots {
-                    slots: Arc::new(s),
-                    resets_prior: false,
-                }),
+                PropValue::BackgroundImage(crate::values::BgImageDecl::modifiers(m)),
                 PropertyOrder::BG_MISC,
             );
         }
@@ -1578,4 +1585,54 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
     }
 
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SUPPORTED_ARBITRARY_PROPS;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn supported_arbitrary_props_has_exact_1_to_1_match_arm_coverage() {
+        let src = include_str!("arbitrary_props.rs");
+        let fn_idx = src
+            .find("fn try_apply_arbitrary_property")
+            .expect("try_apply_arbitrary_property must exist");
+        let match_idx = src[fn_idx..]
+            .find("match prop {")
+            .map(|o| fn_idx + o)
+            .expect("match prop block must exist");
+        let test_idx = src
+            .find("#[cfg(test)]")
+            .unwrap_or(src.len());
+        let match_body = &src[match_idx..test_idx];
+
+        let mut matched_props = BTreeSet::new();
+        for line in match_body.lines() {
+            if !line.starts_with("        \"") {
+                continue;
+            }
+            let pat_part = line.split("=>").next().unwrap_or("");
+            let mut rest = pat_part;
+            while let Some(q1) = rest.find('"') {
+                let after = &rest[q1 + 1..];
+                let Some(q2) = after.find('"') else { break };
+                matched_props.insert(&after[..q2]);
+                rest = &after[q2 + 1..];
+            }
+        }
+
+        let listed_props: BTreeSet<&str> = SUPPORTED_ARBITRARY_PROPS.iter().copied().collect();
+        assert_eq!(
+            listed_props.len(),
+            SUPPORTED_ARBITRARY_PROPS.len(),
+            "SUPPORTED_ARBITRARY_PROPS must not contain duplicates"
+        );
+        let missing_from_list: Vec<&&str> = matched_props.difference(&listed_props).collect();
+        let extra_in_list: Vec<&&str> = listed_props.difference(&matched_props).collect();
+        assert!(
+            missing_from_list.is_empty() && extra_in_list.is_empty(),
+            "SUPPORTED_ARBITRARY_PROPS drift detected: missing={missing_from_list:?}, extra={extra_in_list:?}"
+        );
+    }
 }

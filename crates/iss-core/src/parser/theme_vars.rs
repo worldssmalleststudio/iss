@@ -524,7 +524,7 @@ fn emit_var_target<T: StyleSink + ?Sized>(
                     attachment: crate::BgAttachment::Scroll,
                     blend: crate::BgBlendMode::Normal,
                 };
-                sink.set_bg_image_decl(crate::values::BgImageDecl::Explicit(Arc::from([layer])));
+                sink.set_bg_image_decl(crate::values::BgImageDecl::explicit(Arc::from([layer])));
             }
         }
         VarTarget::BgFromColor => {
@@ -697,12 +697,12 @@ fn emit_var_target<T: StyleSink + ?Sized>(
         VarTarget::RingColor => {
             let mut r = RingDecl::empty();
             r.color = Some(parsed_var_to_color_expr(v));
-            sink.push_base(PropValue::Ring(r));
+            sink.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
         }
         VarTarget::InsetRingColor => {
             let mut r = RingDecl::empty();
             r.inset_color = Some(parsed_var_to_color_expr(v));
-            sink.push_base(PropValue::Ring(r));
+            sink.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
         }
         VarTarget::OutlineColor => {
             sink.push_base(PropValue::OutlineColor(parsed_var_to_color_expr(v)));
@@ -753,16 +753,20 @@ fn emit_var_target<T: StyleSink + ?Sized>(
             )));
         }
         VarTarget::ScrollbarThumb => {
-            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
-                thumb: Some(parsed_var_to_color_expr(v)),
-                track: None,
-            }));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                ScrollbarColorsSpec::Custom {
+                    thumb: Some(parsed_var_to_color_expr(v)),
+                    track: None,
+                },
+            )));
         }
         VarTarget::ScrollbarTrack => {
-            sink.push_base(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom {
-                thumb: None,
-                track: Some(parsed_var_to_color_expr(v)),
-            }));
+            sink.push_base(PropValue::ScrollbarColor(crate::storage::RefSpec::new(
+                ScrollbarColorsSpec::Custom {
+                    thumb: None,
+                    track: Some(parsed_var_to_color_expr(v)),
+                },
+            )));
         }
         VarTarget::SvgFill => {
             sink.push_base(PropValue::SvgFill(SvgPaintSpec::Color(
@@ -1009,7 +1013,9 @@ fn emit_var_target<T: StyleSink + ?Sized>(
             } else {
                 &v.fallback
             };
-            sink.push_base(PropValue::Animation(parse_animation_spec(s)));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                parse_animation_spec(s),
+            )));
         }
         VarTarget::FilterBlur | VarTarget::BackdropBlur => {
             let Some(len) = parsed_var_to_length_expr(v, false) else {
@@ -1048,20 +1054,20 @@ fn emit_var_target<T: StyleSink + ?Sized>(
         }
         VarTarget::TransformOrigin => {
             if let Some(ref name) = v.var_name {
-                sink.push_base(PropValue::TransformOrigin([
+                sink.push_base(PropValue::TransformOrigin(crate::storage::RefSpec::new([
                     LengthExpr::Token {
                         token: TokenRef::from_owned_name(name),
                         fallback_px: None,
                     },
                     LengthExpr::Percent(50.0),
                     LengthExpr::Px(0.0),
-                ]));
+                ])));
             } else {
-                sink.push_base(PropValue::TransformOrigin([
+                sink.push_base(PropValue::TransformOrigin(crate::storage::RefSpec::new([
                     LengthExpr::Percent(50.0),
                     LengthExpr::Percent(50.0),
                     LengthExpr::Px(0.0),
-                ]));
+                ])));
             }
         }
         VarTarget::GridColsTemplate | VarTarget::GridRowsTemplate => {

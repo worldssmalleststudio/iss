@@ -548,11 +548,29 @@ impl SelectorEvalContext {
         raw: &str,
         states: NodeStateFlags,
         tokens: &[String],
+        attrs: &[NodeAttr],
     ) -> bool {
-        let cleaned = raw.trim().trim_start_matches(':');
+        let trimmed = raw.trim();
+        let cleaned = trimmed.trim_start_matches(':');
         if let Some(st) = SimpleState::from_name(cleaned) {
-            if states.contains(st.to_flag()) {
+            if st == SimpleState::Enabled {
+                if states.contains(NodeStateFlags::ENABLED)
+                    && !states.contains(NodeStateFlags::DISABLED)
+                {
+                    return true;
+                }
+            } else if states.contains(st.to_flag()) {
                 return true;
+            }
+        }
+        if let Some(attr_inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(rest) = attr_inner.strip_prefix("data-") {
+                let (k, v) = Self::split_attr_kv_unquoted(rest);
+                return Self::matches_attr_slice_kv(AttrKind::Data, k, v, attrs);
+            }
+            if let Some(rest) = attr_inner.strip_prefix("aria-") {
+                let (k, v) = Self::split_attr_kv_unquoted(rest);
+                return Self::matches_attr_slice_kv(AttrKind::Aria, k, v, attrs);
             }
         }
         tokens
@@ -561,73 +579,105 @@ impl SelectorEvalContext {
     }
 
     #[inline]
-    fn matches_attr_slice(kind: AttrKind, expr: &str, attrs: &[NodeAttr]) -> bool {
-        attrs.iter().any(|a| a.matches(kind, expr))
+    fn split_attr_kv_unquoted(raw: &str) -> (&str, Option<&str>) {
+        let trimmed = raw.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let k = k.trim();
+            let v = v.trim();
+            let unq = v
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| v.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .unwrap_or(v);
+            (k, Some(unq))
+        } else {
+            (trimmed, None)
+        }
     }
 
     #[inline]
-    fn matches_named_attr_slice(
+    fn matches_attr_slice_kv(
         kind: AttrKind,
-        expr: &str,
+        key: &str,
+        value: Option<&str>,
+        attrs: &[NodeAttr],
+    ) -> bool {
+        attrs.iter().any(|a| a.matches_kv(kind, key, value))
+    }
+
+    #[inline]
+    fn matches_named_attr_slice_kv(
+        kind: AttrKind,
+        key: &str,
+        value: Option<&str>,
         name: &str,
         attrs: &[(String, NodeAttr)],
     ) -> bool {
         attrs
             .iter()
-            .any(|(n, a)| n == name && a.matches(kind, expr))
+            .any(|(n, a)| n == name && a.matches_kv(kind, key, value))
     }
 
     #[inline]
-    fn matches_attr_target(
+    fn matches_attr_target_kv(
         &self,
         kind: AttrKind,
         target: AttrTarget,
-        expr: &str,
+        key: &str,
+        value: Option<&str>,
         name: &str,
     ) -> bool {
         match target {
-            AttrTarget::SelfNode => Self::matches_attr_slice(kind, expr, &self.self_attrs),
-            AttrTarget::NotSelf => !Self::matches_attr_slice(kind, expr, &self.self_attrs),
+            AttrTarget::SelfNode => Self::matches_attr_slice_kv(kind, key, value, &self.self_attrs),
+            AttrTarget::NotSelf => !Self::matches_attr_slice_kv(kind, key, value, &self.self_attrs),
             AttrTarget::HasDescendant => {
-                Self::matches_attr_slice(kind, expr, &self.descendant_attrs)
+                Self::matches_attr_slice_kv(kind, key, value, &self.descendant_attrs)
             }
             AttrTarget::NotHasDescendant => {
-                !Self::matches_attr_slice(kind, expr, &self.descendant_attrs)
+                !Self::matches_attr_slice_kv(kind, key, value, &self.descendant_attrs)
             }
-            AttrTarget::InAncestor => Self::matches_attr_slice(kind, expr, &self.ancestor_attrs),
+            AttrTarget::InAncestor => {
+                Self::matches_attr_slice_kv(kind, key, value, &self.ancestor_attrs)
+            }
             AttrTarget::NotInAncestor => {
-                !Self::matches_attr_slice(kind, expr, &self.ancestor_attrs)
+                !Self::matches_attr_slice_kv(kind, key, value, &self.ancestor_attrs)
             }
             AttrTarget::Group => {
                 if name.is_empty() {
-                    Self::matches_attr_slice(kind, expr, &self.group_attrs)
+                    Self::matches_attr_slice_kv(kind, key, value, &self.group_attrs)
                 } else {
-                    Self::matches_named_attr_slice(kind, expr, name, &self.named_group_attrs)
+                    Self::matches_named_attr_slice_kv(kind, key, value, name, &self.named_group_attrs)
                 }
             }
             AttrTarget::NotGroup => {
                 if !self.has_group_for_str(name) {
                     false
                 } else if name.is_empty() {
-                    !Self::matches_attr_slice(kind, expr, &self.group_attrs)
+                    !Self::matches_attr_slice_kv(kind, key, value, &self.group_attrs)
                 } else {
-                    !Self::matches_named_attr_slice(kind, expr, name, &self.named_group_attrs)
+                    !Self::matches_named_attr_slice_kv(
+                        kind,
+                        key,
+                        value,
+                        name,
+                        &self.named_group_attrs,
+                    )
                 }
             }
             AttrTarget::Peer => {
                 if name.is_empty() {
-                    Self::matches_attr_slice(kind, expr, &self.peer_attrs)
+                    Self::matches_attr_slice_kv(kind, key, value, &self.peer_attrs)
                 } else {
-                    Self::matches_named_attr_slice(kind, expr, name, &self.named_peer_attrs)
+                    Self::matches_named_attr_slice_kv(kind, key, value, name, &self.named_peer_attrs)
                 }
             }
             AttrTarget::NotPeer => {
                 if !self.has_peer_for_str(name) {
                     false
                 } else if name.is_empty() {
-                    !Self::matches_attr_slice(kind, expr, &self.peer_attrs)
+                    !Self::matches_attr_slice_kv(kind, key, value, &self.peer_attrs)
                 } else {
-                    !Self::matches_named_attr_slice(kind, expr, name, &self.named_peer_attrs)
+                    !Self::matches_named_attr_slice_kv(kind, key, value, name, &self.named_peer_attrs)
                 }
             }
         }
@@ -692,7 +742,12 @@ impl SelectorEvalContext {
             SelectorAtom::GroupHasArbitrary { raw, name } => {
                 let n = name.as_ref().map_or("", AsRef::as_ref);
                 let (_, gd) = self.group_states_for_str(n);
-                Self::arbitrary_matches_states(raw.as_ref(), gd, &self.group_descendant_tokens)
+                Self::arbitrary_matches_states(
+                    raw.as_ref(),
+                    gd,
+                    &self.group_descendant_tokens,
+                    &self.group_attrs,
+                )
             }
             SelectorAtom::GroupNot { state, name } => {
                 let n = name.as_ref().map_or("", AsRef::as_ref);
@@ -716,7 +771,12 @@ impl SelectorEvalContext {
             SelectorAtom::PeerHasArbitrary { raw, name } => {
                 let n = name.as_ref().map_or("", AsRef::as_ref);
                 let (_, pd) = self.peer_states_for_str(n);
-                Self::arbitrary_matches_states(raw.as_ref(), pd, &self.peer_descendant_tokens)
+                Self::arbitrary_matches_states(
+                    raw.as_ref(),
+                    pd,
+                    &self.peer_descendant_tokens,
+                    &self.peer_attrs,
+                )
             }
             SelectorAtom::PeerNot { state, name } => {
                 let n = name.as_ref().map_or("", AsRef::as_ref);
@@ -760,18 +820,21 @@ impl SelectorEvalContext {
                 raw.as_ref(),
                 self.self_states,
                 &self.self_tokens,
+                &self.self_attrs,
             ),
             SelectorAtom::HasState(st) => self.descendant_states.contains(st.to_flag()),
             SelectorAtom::HasArbitrary(raw) => Self::arbitrary_matches_states(
                 raw.as_ref(),
                 self.descendant_states,
                 &self.descendant_tokens,
+                &self.descendant_attrs,
             ),
             SelectorAtom::InState(st) => self.matches_in_state(*st),
             SelectorAtom::InArbitrary(raw) => Self::arbitrary_matches_states(
                 raw.as_ref(),
                 self.ancestor_states,
                 &self.ancestor_tokens,
+                &self.ancestor_attrs,
             ),
             SelectorAtom::Attr {
                 kind,
@@ -782,12 +845,8 @@ impl SelectorEvalContext {
             } => {
                 let scope = scope_name.as_ref().map_or("", AsRef::as_ref);
                 let k = key.as_ref();
-                if let Some(v) = value.as_ref() {
-                    let expr = format!("{k}={}", v.as_ref());
-                    self.matches_attr_target(*kind, *target, &expr, scope)
-                } else {
-                    self.matches_attr_target(*kind, *target, k, scope)
-                }
+                let v = value.as_ref().map(AsRef::as_ref);
+                self.matches_attr_target_kv(*kind, *target, k, v, scope)
             }
             SelectorAtom::Media(pref) => self.matches_media(*pref),
             SelectorAtom::ContainerMin { px_q, name } => {
@@ -816,12 +875,12 @@ impl SelectorEvalContext {
         }
         if let Some(attr_rest) = s.strip_prefix("&[").and_then(|r| r.strip_suffix(']')) {
             if let Some(key_expr) = attr_rest.strip_prefix("data-") {
-                let cleaned = key_expr.replace(['"', '\''], "");
-                return Self::matches_attr_slice(AttrKind::Data, &cleaned, &self.self_attrs);
+                let (k, v) = Self::split_attr_kv_unquoted(key_expr);
+                return Self::matches_attr_slice_kv(AttrKind::Data, k, v, &self.self_attrs);
             }
             if let Some(key_expr) = attr_rest.strip_prefix("aria-") {
-                let cleaned = key_expr.replace(['"', '\''], "");
-                return Self::matches_attr_slice(AttrKind::Aria, &cleaned, &self.self_attrs);
+                let (k, v) = Self::split_attr_kv_unquoted(key_expr);
+                return Self::matches_attr_slice_kv(AttrKind::Aria, k, v, &self.self_attrs);
             }
             return self.self_tokens.iter().any(|t| t == attr_rest);
         }
@@ -913,6 +972,9 @@ impl SelectorEvalContext {
             }
             if self.ancestor_states.contains(NodeStateFlags::INERT) {
                 effective = effective.union(NodeStateFlags::INERT);
+            }
+            if effective.contains(NodeStateFlags::DISABLED) {
+                effective = effective.without(NodeStateFlags::ENABLED);
             }
             if !effective.contains(pred.state_mask) {
                 return false;

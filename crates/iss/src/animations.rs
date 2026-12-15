@@ -1160,7 +1160,9 @@ pub fn interpolate_styles<'a, 'b>(
             let tic = tr.map_or(IssColor::TRANSPARENT, |r| r.inset_color);
             decl.inset_color = Some(ColorExpr::Solid(lerp_color(fic, tic, e)));
         }
-        rules.push(Rule::base(PropValue::Ring(decl)));
+        rules.push(Rule::base(PropValue::Ring(
+            iss_core::storage::RefSpec::new(decl),
+        )));
     }
     if mask.outline_color && (from_c.surface.outline.is_some() || to_c.surface.outline.is_some()) {
         let fa = from_c

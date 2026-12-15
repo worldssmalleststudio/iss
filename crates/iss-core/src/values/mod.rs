@@ -13,10 +13,10 @@ pub mod transform;
 pub use background::{
     decode_base64_bytes, parse_css_paint_image_list,
     resolve_gradient_to_concrete, resolve_image_source, BackgroundStack, BgGradientSlots,
-    BgImageDecl, BgLayerSpec, ComputedBgLayer, ComputedMaskLayer, ConcreteGradient, GradientKind,
-    GradientSpec, GradientStopSpec, ImageFormat, ImageSource, LinearDirection, MaskEdgeStopSpec,
-    MaskGradientSlots, MaskImageDecl, MaskLayerSpec, MaskStack, PaintImage, PaintImageSpec,
-    RadialSizeSpec,
+    BgImageDecl, BgImageSource, BgLayerSpec, BgModifiers, ComputedBgLayer, ComputedMaskLayer,
+    ConcreteGradient, GradientKind, GradientSpec, GradientStopSpec, ImageFormat, ImageSource,
+    LinearDirection, MaskEdgeStopSpec, MaskGradientSlots, MaskImageDecl, MaskImageSource,
+    MaskLayerSpec, MaskModifiers, MaskStack, PaintImage, PaintImageSpec, RadialSizeSpec,
     ResolvedGradientKind, ResolvedGradientStop, ResolvedImageSource, ViaSlot,
 };
 pub use clip::{
@@ -347,7 +347,7 @@ impl Default for TextEnv {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CornerRadiusExpr<S: Storage> {
     pub x: LengthExpr<S>,
-    pub y: Option<LengthExpr<S>>,
+    pub y: Option<S::Ref<LengthExpr<S>>>,
 }
 
 impl Copy for CornerRadiusExpr<StaticStorage> {}
@@ -356,11 +356,6 @@ impl<S: Storage> CornerRadiusExpr<S> {
     #[inline]
     pub const fn uniform(x: LengthExpr<S>) -> Self {
         Self { x, y: None }
-    }
-
-    #[inline]
-    pub const fn elliptical(x: LengthExpr<S>, y: LengthExpr<S>) -> Self {
-        Self { x, y: Some(y) }
     }
 
     #[inline]
@@ -375,7 +370,20 @@ impl<S: Storage> CornerRadiusExpr<S> {
     pub fn to_owned_expr(&self) -> CornerRadiusExpr<OwnedStorage> {
         CornerRadiusExpr {
             x: self.x.to_owned_expr(),
-            y: self.y.as_ref().map(LengthExpr::to_owned_expr),
+            y: self
+                .y
+                .as_ref()
+                .map(|ry| std::sync::Arc::new((**ry).to_owned_expr())),
+        }
+    }
+}
+
+impl CornerRadiusExpr<OwnedStorage> {
+    #[inline]
+    pub fn elliptical(x: LengthExpr<OwnedStorage>, y: LengthExpr<OwnedStorage>) -> Self {
+        Self {
+            x,
+            y: Some(std::sync::Arc::new(y)),
         }
     }
 }
@@ -449,3 +457,17 @@ const _: () = assert!(!core::mem::needs_drop::<GradientSpec<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<ClipShapeSpec<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<TransformDecl<StaticStorage>>());
 const _: () = assert!(!core::mem::needs_drop::<TransformOpSpec<StaticStorage>>());
+
+/// Compact `StaticStorage` type aliases used by `EmitConst` to shrink proc-macro token output.
+#[doc(hidden)]
+pub type SLen = LengthExpr<StaticStorage>;
+#[doc(hidden)]
+pub type SCol = ColorExpr<StaticStorage>;
+#[doc(hidden)]
+pub type SSize = SizeExpr<StaticStorage>;
+#[doc(hidden)]
+pub type SOff = OffsetExpr<StaticStorage>;
+#[doc(hidden)]
+pub type SRad = CornerRadiusExpr<StaticStorage>;
+#[doc(hidden)]
+pub type SColOrAuto = ColorOrAuto<StaticStorage>;

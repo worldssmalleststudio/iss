@@ -68,11 +68,17 @@ fn p3_3_typed_ast_slots_replace_all_22_string_escape_hatches() {
         .expect("bg and mask images");
     assert!(matches!(
         &s4.rules.iter().find(|r| r.prop == PropId::BackgroundImage).unwrap().value,
-        PropValue::BackgroundImage(BgImageDecl::Explicit(layers)) if layers.len() == 1
+        PropValue::BackgroundImage(BgImageDecl {
+            source: crate::values::BgImageSource::Explicit(layers),
+            ..
+        }) if layers.len() == 1
     ));
     assert!(matches!(
         &s4.rules.iter().find(|r| r.prop == PropId::MaskImage).unwrap().value,
-        PropValue::MaskImage(MaskImageDecl::Explicit(layers)) if layers.len() == 1
+        PropValue::MaskImage(MaskImageDecl {
+            source: crate::values::MaskImageSource::Explicit(layers),
+            ..
+        }) if layers.len() == 1
     ));
     assert!(parse_classes_spec("bg-[url('https://example.com/remote.png')]").is_err());
 
@@ -124,7 +130,7 @@ fn p3_3_typed_ast_slots_replace_all_22_string_escape_hatches() {
     ));
     assert!(matches!(
         &s7.rules.iter().find(|r| r.prop == PropId::Animation).unwrap().value,
-        PropValue::Animation(AnimationSpec::Custom { name, .. }) if name.as_ref() == "wiggle"
+        PropValue::Animation(a) if matches!(&**a, AnimationSpec::Custom { name, .. } if name.as_ref() == "wiggle")
     ));
     assert!(matches!(
         &s7.rules.iter().find(|r| r.prop == PropId::Cursor).unwrap().value,

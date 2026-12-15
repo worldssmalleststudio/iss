@@ -631,13 +631,22 @@ impl NodeAttr {
     /// `"sort=ascending"`, `"state=open"`, or boolean presence `"active"`).
     #[inline]
     pub fn matches(&self, kind: AttrKind, expr: &str) -> bool {
-        if self.kind != kind {
+        if let Some((k, v)) = expr.split_once('=') {
+            self.matches_kv(kind, k, Some(v))
+        } else {
+            self.matches_kv(kind, expr, None)
+        }
+    }
+
+    /// Zero-allocation attribute matcher comparing `kind`, `key`, and optional `value` directly.
+    #[inline]
+    pub fn matches_kv(&self, kind: AttrKind, key: &str, value: Option<&str>) -> bool {
+        if self.kind != kind || self.key != key {
             return false;
         }
-        if let Some((k, v)) = expr.split_once('=') {
-            self.has_value && self.key == k && self.value == v
-        } else {
-            self.key == expr
+        match value {
+            Some(v) => self.has_value && self.value == v,
+            None => true,
         }
     }
 

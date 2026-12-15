@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::color::IssColor;
 use crate::schema::{PropBitSet, PropId, PropValue};
-use crate::storage::{OwnedStorage, StaticStorage, Storage};
+use crate::storage::{OwnedStorage, RefSpec, StaticStorage, Storage};
 use crate::style::compute::compute_data_with_ctx;
 use crate::style::computed::{ComputedStyle, EvalEnv, InheritedEnv};
 use crate::style::monoid::compose_prop_values;
@@ -598,59 +598,69 @@ fn fold_prop_tokens(
         PropValue::GapY(v) => PropValue::GapY(fold_len(v)),
         PropValue::FlexBasis(v) => PropValue::FlexBasis(fold_size(v)),
         PropValue::BackgroundColor(v) => PropValue::BackgroundColor(fold_col(v)),
-        PropValue::BackgroundImage(decl) => PropValue::BackgroundImage(match decl {
-            crate::values::BgImageDecl::Explicit(layers) => {
-                let mut expanded = Vec::with_capacity(layers.len());
-                for layer in layers.iter() {
-                    if let crate::values::PaintImageSpec::Image(
-                        crate::values::ImageSource::LocalFile { path, .. },
-                    ) = &layer.source
-                    {
-                        if let Some(var_name) = path
-                            .strip_prefix("var(")
-                            .and_then(|s| s.strip_suffix(')'))
+        PropValue::BackgroundImage(mut decl) => {
+            decl.source = match decl.source {
+                crate::values::BgImageSource::Explicit(layers) => {
+                    let mut expanded = Vec::with_capacity(layers.len());
+                    for layer in layers.iter() {
+                        if let crate::values::PaintImageSpec::Image(
+                            crate::values::ImageSource::LocalFile { path, .. },
+                        ) = &layer.source
                         {
-                            let mut found = false;
-                            for theme in themes.iter().rev() {
-                                if let Some(crate::theme::ThemeValue::Raw(raw)) =
-                                    theme.get(var_name)
-                                {
-                                    if let Some(crate::values::BgImageDecl::Explicit(rep)) =
-                                        crate::parser::spec_ast::parse_bg_image_decl_str(raw)
+                            if let Some(var_name) = path
+                                .strip_prefix("var(")
+                                .and_then(|s| s.strip_suffix(')'))
+                            {
+                                let mut found = false;
+                                for theme in themes.iter().rev() {
+                                    if let Some(crate::theme::ThemeValue::Raw(raw)) =
+                                        theme.get(var_name)
                                     {
-                                        expanded.extend(rep.iter().cloned());
-                                        found = true;
-                                        break;
+                                        if let Some(crate::values::BgImageDecl {
+                                            source: crate::values::BgImageSource::Explicit(rep),
+                                            ..
+                                        }) = crate::parser::spec_ast::parse_bg_image_decl_str(raw)
+                                        {
+                                            expanded.extend(rep.iter().cloned());
+                                            found = true;
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            if found {
-                                continue;
+                                if found {
+                                    continue;
+                                }
                             }
                         }
+                        expanded.push(layer.clone());
                     }
-                    expanded.push(layer.clone());
+                    crate::values::BgImageSource::Explicit(Arc::from(expanded))
                 }
-                crate::values::BgImageDecl::Explicit(Arc::from(expanded))
-            }
-            crate::values::BgImageDecl::Slots { slots, resets_prior } => {
-                let mut s = (*slots).clone();
-                s.from = s.from.map(fold_stop);
-                s.from_pos = s.from_pos.map(fold_len);
-                s.via = match s.via {
-                    crate::values::ViaSlot::Set(st) => crate::values::ViaSlot::Set(fold_stop(st)),
-                    other => other,
-                };
-                s.via_pos = s.via_pos.map(fold_len);
-                s.to = s.to.map(fold_stop);
-                s.to_pos = s.to_pos.map(fold_len);
-                crate::values::BgImageDecl::Slots {
-                    slots: Arc::new(s),
+                crate::values::BgImageSource::Slots {
+                    slots,
                     resets_prior,
+                } => {
+                    let mut s = (*slots).clone();
+                    s.from = s.from.map(fold_stop);
+                    s.from_pos = s.from_pos.map(fold_len);
+                    s.via = match s.via {
+                        crate::values::ViaSlot::Set(st) => {
+                            crate::values::ViaSlot::Set(fold_stop(st))
+                        }
+                        other => other,
+                    };
+                    s.via_pos = s.via_pos.map(fold_len);
+                    s.to = s.to.map(fold_stop);
+                    s.to_pos = s.to_pos.map(fold_len);
+                    crate::values::BgImageSource::Slots {
+                        slots: Arc::new(s),
+                        resets_prior,
+                    }
                 }
-            }
-            other => other,
-        }),
+                other => other,
+            };
+            PropValue::BackgroundImage(decl)
+        }
         PropValue::Color(v) => PropValue::Color(fold_col(v)),
         PropValue::BorderTopColor(v) => PropValue::BorderTopColor(fold_col(v)),
         PropValue::BorderRightColor(v) => PropValue::BorderRightColor(fold_col(v)),
@@ -663,25 +673,25 @@ fn fold_prop_tokens(
         PropValue::BorderTopLeftRadius(v) => PropValue::BorderTopLeftRadius(
             crate::values::CornerRadiusExpr {
                 x: fold_len(v.x),
-                y: v.y.map(&fold_len),
+                y: v.y.map(|ly| Arc::new(fold_len((*ly).clone()))),
             },
         ),
         PropValue::BorderTopRightRadius(v) => PropValue::BorderTopRightRadius(
             crate::values::CornerRadiusExpr {
                 x: fold_len(v.x),
-                y: v.y.map(&fold_len),
+                y: v.y.map(|ly| Arc::new(fold_len((*ly).clone()))),
             },
         ),
         PropValue::BorderBottomRightRadius(v) => PropValue::BorderBottomRightRadius(
             crate::values::CornerRadiusExpr {
                 x: fold_len(v.x),
-                y: v.y.map(&fold_len),
+                y: v.y.map(|ly| Arc::new(fold_len((*ly).clone()))),
             },
         ),
         PropValue::BorderBottomLeftRadius(v) => PropValue::BorderBottomLeftRadius(
             crate::values::CornerRadiusExpr {
                 x: fold_len(v.x),
-                y: v.y.map(&fold_len),
+                y: v.y.map(|ly| Arc::new(fold_len((*ly).clone()))),
             },
         ),
         PropValue::OutlineWidth(v) => PropValue::OutlineWidth(fold_len(v)),
@@ -785,12 +795,17 @@ fn fold_prop_tokens(
         PropValue::SvgStroke(crate::values::SvgPaintSpec::Color(c)) => {
             PropValue::SvgStroke(crate::values::SvgPaintSpec::Color(fold_col(c)))
         }
-        PropValue::ScrollbarColor(crate::values::ScrollbarColorsSpec::Custom { thumb, track }) => {
-            PropValue::ScrollbarColor(crate::values::ScrollbarColorsSpec::Custom {
-                thumb: thumb.map(fold_col),
-                track: track.map(fold_col),
-            })
-        }
+        PropValue::ScrollbarColor(spec) => match &*spec {
+            crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
+                PropValue::ScrollbarColor(RefSpec::new(
+                    crate::values::ScrollbarColorsSpec::Custom {
+                        thumb: thumb.clone().map(fold_col),
+                        track: track.clone().map(fold_col),
+                    },
+                ))
+            }
+            crate::values::ScrollbarColorsSpec::Auto => PropValue::ScrollbarColor(spec),
+        },
         PropValue::TransitionDuration(d) => match d {
             crate::values::DurationExpr::Token { .. } => {
                 PropValue::TransitionDuration(crate::values::DurationExpr::Ms(
@@ -819,7 +834,8 @@ fn fold_prop_tokens(
                 resets_prior,
             })
         }
-        PropValue::TransformOrigin([x, y, z]) => {
+        PropValue::TransformOrigin(orig) => {
+            let [x, y, z] = (*orig).clone();
             if let LengthExpr::Token { ref token, .. } = x {
                 let name = token.name.as_ref();
                 for theme in themes.iter().rev() {
@@ -854,16 +870,16 @@ fn fold_prop_tokens(
                             }
                         }
                         if ox.is_some() || oy.is_some() {
-                            return PropValue::TransformOrigin([
+                            return PropValue::TransformOrigin(RefSpec::new([
                                 ox.unwrap_or(LengthExpr::Percent(50.0)),
                                 oy.unwrap_or(LengthExpr::Percent(50.0)),
                                 LengthExpr::Px(0.0),
-                            ]);
+                            ]));
                         }
                     }
                 }
             }
-            PropValue::TransformOrigin([fold_len(x), fold_len(y), fold_len(z)])
+            PropValue::TransformOrigin(RefSpec::new([fold_len(x), fold_len(y), fold_len(z)]))
         }
         PropValue::GridTemplateColumns(crate::values::GridTemplateSpec::Tracks(tracks)) => {
             let folded: Vec<crate::values::GridTrackSpec<OwnedStorage>> = tracks
@@ -975,19 +991,22 @@ fn fold_prop_tokens(
                 tracks: Arc::from(folded),
             })
         }
-        PropValue::Ring(RingDecl {
-            width,
-            color,
-            inset,
-            inset_width,
-            inset_color,
-        }) => PropValue::Ring(RingDecl {
-            width: width.map(fold_len),
-            color: color.map(fold_col),
-            inset,
-            inset_width: inset_width.map(fold_len),
-            inset_color: inset_color.map(fold_col),
-        }),
+        PropValue::Ring(ring) => {
+            let RingDecl {
+                width,
+                color,
+                inset,
+                inset_width,
+                inset_color,
+            } = (*ring).clone();
+            PropValue::Ring(RefSpec::new(RingDecl {
+                width: width.map(fold_len),
+                color: color.map(fold_col),
+                inset,
+                inset_width: inset_width.map(fold_len),
+                inset_color: inset_color.map(fold_col),
+            }))
+        }
         PropValue::BoxShadow(BoxShadowDecl::Slots { slots, resets_prior }) => {
             let mut s = (*slots).clone();
             s.outer_color = s.outer_color.map(fold_col);
@@ -1433,6 +1452,7 @@ fn evaluate_spec_data<S: Storage>(
                     dir: rem_dir,
                     prop: rule.prop,
                     tier: rule.tier,
+                    order: rule.order,
                     value: val,
                 });
                 return;
@@ -1560,6 +1580,7 @@ fn evaluate_spec_data<S: Storage>(
             dir: DirMask::Both,
             prop,
             tier,
+            order: prop.meta().order,
             value,
         });
     }
@@ -1672,6 +1693,7 @@ pub fn forward_nested_inherited(parent: &StyleSpec) -> (Option<StyleSpec>, Optio
                 dir: rule.dir,
                 prop: rule.prop,
                 tier: rule.tier,
+                order: rule.order,
                 value: rule.value.to_owned_value(),
             };
             if is_direct {
@@ -3150,18 +3172,9 @@ impl StyleSpec {
 
     #[inline]
     pub fn bg_clip(&self) -> Option<BgClip> {
-        if let Some(c) = self.with_base_prop(PropId::BackgroundClip, |v| match v {
+        self.with_base_prop(PropId::BackgroundClip, |v| match v {
             BasePropRef::Static(PropValue::BackgroundClip(c)) => Some(*c),
             BasePropRef::Owned(PropValue::BackgroundClip(c)) => Some(*c),
-            _ => None,
-        })
-        .flatten()
-        {
-            return Some(c);
-        }
-        self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.clip,
-            BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.clip,
             _ => None,
         })
         .flatten()
@@ -3170,8 +3183,12 @@ impl StyleSpec {
     #[inline]
     pub fn bg_origin(&self) -> Option<BgOrigin> {
         self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.origin,
-            BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.origin,
+            BasePropRef::Static(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.origin)
+            }
+            BasePropRef::Owned(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.origin)
+            }
             _ => None,
         })
         .flatten()
@@ -3180,8 +3197,12 @@ impl StyleSpec {
     #[inline]
     pub fn get_bg_repeat(&self) -> Option<BgRepeat> {
         self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.repeat,
-            BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.repeat,
+            BasePropRef::Static(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.repeat)
+            }
+            BasePropRef::Owned(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.repeat)
+            }
             _ => None,
         })
         .flatten()
@@ -3190,8 +3211,12 @@ impl StyleSpec {
     #[inline]
     pub fn bg_attachment(&self) -> Option<BgAttachment> {
         self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.attachment,
-            BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.attachment,
+            BasePropRef::Static(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.attachment)
+            }
+            BasePropRef::Owned(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.attachment)
+            }
             _ => None,
         })
         .flatten()
@@ -3200,8 +3225,12 @@ impl StyleSpec {
     #[inline]
     pub fn get_bg_size(&self) -> Option<BgSize> {
         self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.size,
-            BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.size,
+            BasePropRef::Static(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.size)
+            }
+            BasePropRef::Owned(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.size)
+            }
             _ => None,
         })
         .flatten()
@@ -3210,8 +3239,12 @@ impl StyleSpec {
     #[inline]
     pub fn bg_blend_mode(&self) -> Option<BgBlendMode> {
         self.with_base_prop(PropId::BackgroundImage, |v| match v {
-            BasePropRef::Static(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.blend,
-            BasePropRef::Owned(PropValue::BackgroundImage(crate::values::BgImageDecl::Slots { slots, .. })) => slots.blend,
+            BasePropRef::Static(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.blend)
+            }
+            BasePropRef::Owned(PropValue::BackgroundImage(decl)) => {
+                decl.modifiers.as_ref().and_then(|m| m.blend)
+            }
             _ => None,
         })
         .flatten()
@@ -3433,26 +3466,26 @@ impl StyleSpec {
                 r.prop == PropId::BackgroundImage
                     && r.predicate.is_base()
                     && match &r.value {
-                        PropValue::BackgroundImage(crate::values::BgImageDecl::Slots {
-                            slots,
-                            ..
-                        }) => {
-                            let via_cur = match &slots.via {
-                                crate::values::ViaSlot::Set(s) => stop_is_cur(s),
-                                _ => false,
-                            };
-                            slots.from.as_ref().is_some_and(stop_is_cur)
-                                || via_cur
-                                || slots.to.as_ref().is_some_and(stop_is_cur)
-                        }
-                        PropValue::BackgroundImage(crate::values::BgImageDecl::Explicit(layers)) => {
-                            layers.as_ref().iter().any(|l| match &l.source {
-                                crate::values::PaintImageSpec::Gradient(g) => {
-                                    g.stops.as_ref().iter().any(stop_is_cur)
-                                }
-                                _ => false,
-                            })
-                        }
+                        PropValue::BackgroundImage(decl) => match &decl.source {
+                            crate::values::BgImageSource::Slots { slots, .. } => {
+                                let via_cur = match &slots.via {
+                                    crate::values::ViaSlot::Set(s) => stop_is_cur(s),
+                                    _ => false,
+                                };
+                                slots.from.as_ref().is_some_and(stop_is_cur)
+                                    || via_cur
+                                    || slots.to.as_ref().is_some_and(stop_is_cur)
+                            }
+                            crate::values::BgImageSource::Explicit(layers) => {
+                                layers.as_ref().iter().any(|l| match &l.source {
+                                    crate::values::PaintImageSpec::Gradient(g) => {
+                                        g.stops.as_ref().iter().any(stop_is_cur)
+                                    }
+                                    _ => false,
+                                })
+                            }
+                            _ => false,
+                        },
                         _ => false,
                     }
             })
@@ -4373,7 +4406,7 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::BorderTopRightRadius(cr)
         | PropValue::BorderBottomRightRadius(cr)
         | PropValue::BorderBottomLeftRadius(cr) => {
-            len_has_var(&cr.x) || cr.y.as_ref().is_some_and(len_has_var)
+            len_has_var(&cr.x) || cr.y.as_ref().is_some_and(|ly| len_has_var(&**ly))
         }
         PropValue::MarginTop(OffsetExpr::Length(v))
         | PropValue::MarginRight(OffsetExpr::Length(v))
@@ -4403,9 +4436,12 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
         | PropValue::CaretColor(ColorOrAuto::Color(c))
         | PropValue::SvgFill(crate::values::SvgPaintSpec::Color(c))
         | PropValue::SvgStroke(crate::values::SvgPaintSpec::Color(c)) => col_has_var(c),
-        PropValue::ScrollbarColor(crate::values::ScrollbarColorsSpec::Custom { thumb, track }) => {
-            thumb.as_ref().is_some_and(col_has_var) || track.as_ref().is_some_and(col_has_var)
-        }
+        PropValue::ScrollbarColor(spec) => match &**spec {
+            crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
+                thumb.as_ref().is_some_and(col_has_var) || track.as_ref().is_some_and(col_has_var)
+            }
+            crate::values::ScrollbarColorsSpec::Auto => false,
+        },
         PropValue::TransitionDuration(crate::values::DurationExpr::Token { .. })
         | PropValue::TransitionDelay(crate::values::DurationExpr::Token { .. }) => true,
         PropValue::Filter(d) | PropValue::BackdropFilter(d) => match d {
@@ -4441,7 +4477,8 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
                 || slots.translate_y.as_ref().is_some_and(len_has_var)
                 || slots.translate_z.as_ref().is_some_and(len_has_var)
         }
-        PropValue::TransformOrigin([x, y, z]) => {
+        PropValue::TransformOrigin(orig) => {
+            let [x, y, z] = &**orig;
             len_has_var(x) || len_has_var(y) || len_has_var(z)
         }
         PropValue::Ring(r) => {
@@ -4463,8 +4500,8 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
                 || len_has_var(&it.spread)
                 || col_has_var(&it.color)
         }),
-        PropValue::BackgroundImage(decl) => match decl {
-            crate::values::BgImageDecl::Slots { slots, .. } => {
+        PropValue::BackgroundImage(decl) => match &decl.source {
+            crate::values::BgImageSource::Slots { slots, .. } => {
                 let stop_has = |s: &crate::values::GradientStopSpec<S>| {
                     col_has_var(&s.color) || s.position.as_ref().is_some_and(len_has_var)
                 };
@@ -4479,7 +4516,7 @@ fn prop_has_var<S: Storage>(pv: &PropValue<S>) -> bool {
                     || slots.via_pos.as_ref().is_some_and(len_has_var)
                     || slots.to_pos.as_ref().is_some_and(len_has_var)
             }
-            crate::values::BgImageDecl::Explicit(layers) => layers.as_ref().iter().any(|l| {
+            crate::values::BgImageSource::Explicit(layers) => layers.as_ref().iter().any(|l| {
                 match &l.source {
                     crate::values::PaintImageSpec::Image(
                         crate::values::ImageSource::LocalFile { path, .. },
@@ -5473,7 +5510,7 @@ impl StyleSpec {
         }
         fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
             data.rules.as_ref().iter().any(|r| {
-                matches!(&r.value, PropValue::Animation(a) if !matches!(a, crate::values::AnimationSpec::None))
+                matches!(&r.value, PropValue::Animation(a) if !matches!(&**a, crate::values::AnimationSpec::None))
             })
         }
         match self {
@@ -5721,7 +5758,7 @@ impl StyleSpec {
             return None;
         }
         self.with_base_prop(PropId::Animation, |v| match v {
-            BasePropRef::Static(PropValue::Animation(a)) => Some(match a {
+            BasePropRef::Static(PropValue::Animation(a)) => Some(match &**a {
                 crate::values::AnimationSpec::None => crate::style::AnimationPreset::None,
                 crate::values::AnimationSpec::Spin => crate::style::AnimationPreset::Spin,
                 crate::values::AnimationSpec::Ping => crate::style::AnimationPreset::Ping,
@@ -5729,7 +5766,7 @@ impl StyleSpec {
                 crate::values::AnimationSpec::Bounce => crate::style::AnimationPreset::Bounce,
                 crate::values::AnimationSpec::Custom { .. } => crate::style::AnimationPreset::Custom,
             }),
-            BasePropRef::Owned(PropValue::Animation(a)) => Some(match a {
+            BasePropRef::Owned(PropValue::Animation(a)) => Some(match &**a {
                 crate::values::AnimationSpec::None => crate::style::AnimationPreset::None,
                 crate::values::AnimationSpec::Spin => crate::style::AnimationPreset::Spin,
                 crate::values::AnimationSpec::Ping => crate::style::AnimationPreset::Ping,
@@ -5936,6 +5973,7 @@ fn extract_forwarded_rules(
                 dir: if parent_ctx.is_some() { DirMask::Both } else { rule.dir },
                 prop: rule.prop,
                 tier: rule.tier,
+                order: rule.order,
                 value: rule.value.to_owned_value(),
             });
         }

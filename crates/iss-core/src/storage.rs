@@ -100,6 +100,38 @@ impl Storage for OwnedStorage {
     }
 }
 
+/// Out-of-line storage reference wrapper (`&'static T` for [`StaticStorage`], `Arc<T>` for
+/// [`OwnedStorage`]) keeping rare large `PropValue` payloads compact (8 bytes inline) with
+/// `!core::mem::needs_drop()` for `.rodata` styles.
+#[derive(Debug, PartialEq)]
+#[repr(transparent)]
+pub struct RefSpec<S: Storage, T: PartialEq + Debug + 'static>(pub S::Ref<T>);
+
+impl<S: Storage, T: PartialEq + Debug + 'static> Clone for RefSpec<S, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: PartialEq + Debug + 'static> Copy for RefSpec<StaticStorage, T> {}
+
+impl<S: Storage, T: PartialEq + Debug + 'static> Deref for RefSpec<S, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: PartialEq + Debug + 'static> RefSpec<OwnedStorage, T> {
+    #[inline]
+    pub fn new(value: T) -> Self {
+        Self(Arc::new(value))
+    }
+}
+
 /// Zero-unsafe resolved contiguous slice container for `Copy + Default` items.
 ///
 /// Zero heap allocation for `.rodata` slices (`Static`) and dynamic sequences of length `<= N`

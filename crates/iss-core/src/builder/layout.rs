@@ -77,27 +77,27 @@ macro_rules! impl_layout_builders {
 
             // --- Sizing (physical + logical) ---
             #[inline] pub fn w(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::Width(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
-            #[inline] pub fn w_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::Width(iss_length_to_size_expr(len))); self }
+            #[inline] pub fn w_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::Width(iss_length_to_size_expr(len, false))); self }
             #[inline] pub fn w_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::Width(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
-            #[inline] pub fn w_frac(mut self, n: u16, d: u16) -> Self { self.push_prop(PropValue::Width(iss_length_to_size_expr(IssLength::Fraction(n, d)))); self }
+            #[inline] pub fn w_frac(mut self, n: u16, d: u16) -> Self { self.push_prop(PropValue::Width(iss_length_to_size_expr(IssLength::Fraction(n, d), false))); self }
             #[inline] pub fn h(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::Height(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
-            #[inline] pub fn h_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::Height(iss_length_to_size_expr(len))); self }
+            #[inline] pub fn h_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::Height(iss_length_to_size_expr(len, true))); self }
             #[inline] pub fn h_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::Height(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
-            #[inline] pub fn h_frac(mut self, n: u16, d: u16) -> Self { self.push_prop(PropValue::Height(iss_length_to_size_expr(IssLength::Fraction(n, d)))); self }
+            #[inline] pub fn h_frac(mut self, n: u16, d: u16) -> Self { self.push_prop(PropValue::Height(iss_length_to_size_expr(IssLength::Fraction(n, d), true))); self }
             #[inline] pub fn size(mut self, u: impl TwUnit) -> Self { let l = SizeExpr::Length(LengthExpr::Px(u.to_px())); self.push_prop(PropValue::Width(l.clone())); self.push_prop(PropValue::Height(l)); self }
-            #[inline] pub fn size_len(mut self, len: IssLength) -> Self { let l = iss_length_to_size_expr(len); self.push_prop(PropValue::Width(l.clone())); self.push_prop(PropValue::Height(l)); self }
+            #[inline] pub fn size_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::Width(iss_length_to_size_expr(len, false))); self.push_prop(PropValue::Height(iss_length_to_size_expr(len, true))); self }
             #[inline] pub fn size_px(mut self, px: impl Px) -> Self { let l = SizeExpr::Length(LengthExpr::Px(px.to_px_raw())); self.push_prop(PropValue::Width(l.clone())); self.push_prop(PropValue::Height(l)); self }
             #[inline] pub fn min_w(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::MinWidth(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
-            #[inline] pub fn min_w_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MinWidth(iss_length_to_size_expr(len))); self }
+            #[inline] pub fn min_w_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MinWidth(iss_length_to_size_expr(len, false))); self }
             #[inline] pub fn min_w_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::MinWidth(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
             #[inline] pub fn max_w(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::MaxWidth(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
-            #[inline] pub fn max_w_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MaxWidth(iss_length_to_size_expr(len))); self }
+            #[inline] pub fn max_w_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MaxWidth(iss_length_to_size_expr(len, false))); self }
             #[inline] pub fn max_w_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::MaxWidth(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
             #[inline] pub fn min_h(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::MinHeight(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
-            #[inline] pub fn min_h_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MinHeight(iss_length_to_size_expr(len))); self }
+            #[inline] pub fn min_h_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MinHeight(iss_length_to_size_expr(len, true))); self }
             #[inline] pub fn min_h_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::MinHeight(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
             #[inline] pub fn max_h(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::MaxHeight(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
-            #[inline] pub fn max_h_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MaxHeight(iss_length_to_size_expr(len))); self }
+            #[inline] pub fn max_h_len(mut self, len: IssLength) -> Self { self.push_prop(PropValue::MaxHeight(iss_length_to_size_expr(len, true))); self }
             #[inline] pub fn max_h_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::MaxHeight(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
 
             // Logical Sizing (horizontal writing-mode: inline=width, block=height)
@@ -402,14 +402,14 @@ macro_rules! impl_layout_builders {
                 grid_flow_dense => PropValue::GridAutoFlow(GridAutoFlow::Dense);
                 grid_flow_row_dense => PropValue::GridAutoFlow(GridAutoFlow::RowDense);
                 grid_flow_col_dense => PropValue::GridAutoFlow(GridAutoFlow::ColDense);
-                auto_cols_auto => PropValue::GridAutoColumns(grid_track_to_spec(GridTrack::Auto));
-                auto_cols_min => PropValue::GridAutoColumns(grid_track_to_spec(GridTrack::MinContent));
-                auto_cols_max => PropValue::GridAutoColumns(grid_track_to_spec(GridTrack::MaxContent));
-                auto_cols_fr => PropValue::GridAutoColumns(grid_track_to_spec(GridTrack::MinMax(GridTrackBound::Px(0.0), GridTrackBound::Fr(1.0))));
-                auto_rows_auto => PropValue::GridAutoRows(grid_track_to_spec(GridTrack::Auto));
-                auto_rows_min => PropValue::GridAutoRows(grid_track_to_spec(GridTrack::MinContent));
-                auto_rows_max => PropValue::GridAutoRows(grid_track_to_spec(GridTrack::MaxContent));
-                auto_rows_fr => PropValue::GridAutoRows(grid_track_to_spec(GridTrack::MinMax(GridTrackBound::Px(0.0), GridTrackBound::Fr(1.0))));
+                auto_cols_auto => PropValue::GridAutoColumns(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::Auto)));
+                auto_cols_min => PropValue::GridAutoColumns(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::MinContent)));
+                auto_cols_max => PropValue::GridAutoColumns(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::MaxContent)));
+                auto_cols_fr => PropValue::GridAutoColumns(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::MinMax(GridTrackBound::Px(0.0), GridTrackBound::Fr(1.0)))));
+                auto_rows_auto => PropValue::GridAutoRows(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::Auto)));
+                auto_rows_min => PropValue::GridAutoRows(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::MinContent)));
+                auto_rows_max => PropValue::GridAutoRows(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::MaxContent)));
+                auto_rows_fr => PropValue::GridAutoRows(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::MinMax(GridTrackBound::Px(0.0), GridTrackBound::Fr(1.0)))));
 
                 // 2D Alignment
                 justify_normal => PropValue::JustifyContent(JustifyContent::Normal);
@@ -497,11 +497,11 @@ macro_rules! impl_layout_builders {
                 neg_z_50 => PropValue::ZIndex(ZIndex::Value(-50));
 
                 // Ring & Divide
-                ring => PropValue::Ring(RingDecl { width: Some(LengthExpr::Px(1.0)), ..RingDecl::empty() });
-                ring_0 => PropValue::Ring(RingDecl { width: Some(LengthExpr::Px(0.0)), ..RingDecl::empty() });
-                ring_1 => PropValue::Ring(RingDecl { width: Some(LengthExpr::Px(1.0)), ..RingDecl::empty() });
-                ring_2 => PropValue::Ring(RingDecl { width: Some(LengthExpr::Px(2.0)), ..RingDecl::empty() });
-                ring_4 => PropValue::Ring(RingDecl { width: Some(LengthExpr::Px(4.0)), ..RingDecl::empty() });
+                ring => PropValue::Ring(crate::storage::RefSpec::new(RingDecl { width: Some(LengthExpr::Px(1.0)), ..RingDecl::empty() }));
+                ring_0 => PropValue::Ring(crate::storage::RefSpec::new(RingDecl { width: Some(LengthExpr::Px(0.0)), ..RingDecl::empty() }));
+                ring_1 => PropValue::Ring(crate::storage::RefSpec::new(RingDecl { width: Some(LengthExpr::Px(1.0)), ..RingDecl::empty() }));
+                ring_2 => PropValue::Ring(crate::storage::RefSpec::new(RingDecl { width: Some(LengthExpr::Px(2.0)), ..RingDecl::empty() }));
+                ring_4 => PropValue::Ring(crate::storage::RefSpec::new(RingDecl { width: Some(LengthExpr::Px(4.0)), ..RingDecl::empty() }));
                 divide_y => PropValue::DivideY(Some(LengthExpr::Px(1.0)));
                 divide_y_0 => PropValue::DivideY(Some(LengthExpr::Px(0.0)));
                 divide_y_2 => PropValue::DivideY(Some(LengthExpr::Px(2.0)));

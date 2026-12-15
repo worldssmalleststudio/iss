@@ -40,43 +40,9 @@ use super::helpers::parse_signed_css_px;
 use super::visual::{parse_arbitrary_shadow, parse_css_color_value};
 
 /// Converts an `IssLength` into a canonical [`SizeExpr<OwnedStorage>`].
+#[inline]
 pub(crate) fn iss_length_to_size_expr(len: IssLength, vertical: bool) -> SizeExpr<OwnedStorage> {
-    match len {
-        IssLength::Px(px) => SizeExpr::Length(LengthExpr::Px(px)),
-        IssLength::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
-        IssLength::Auto => SizeExpr::Auto,
-        IssLength::Fraction(n, d) => {
-            let pct = if d == 0 {
-                0.0
-            } else {
-                (f32::from(n) / f32::from(d)) * 100.0
-            };
-            SizeExpr::Length(LengthExpr::Percent(pct))
-        }
-        IssLength::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
-        IssLength::MinContent => SizeExpr::MinContent,
-        IssLength::MaxContent => SizeExpr::MaxContent,
-        IssLength::FitContent => SizeExpr::FitContent,
-        IssLength::Screen => SizeExpr::Length(LengthExpr::Viewport(
-            if vertical {
-                ViewportUnit::Vh
-            } else {
-                ViewportUnit::Vw
-            },
-            100.0,
-        )),
-        IssLength::Svw => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Svw, 100.0)),
-        IssLength::Lvw => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Lvw, 100.0)),
-        IssLength::Dvw => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Dvw, 100.0)),
-        IssLength::Svh => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Svh, 100.0)),
-        IssLength::Lvh => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Lvh, 100.0)),
-        IssLength::Dvh => SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Dvh, 100.0)),
-        IssLength::Ch(c) => SizeExpr::Ch(c),
-        IssLength::CalcLinear(pct_x100, px_x8) => SizeExpr::Length(LengthExpr::Linear {
-            pct: f32::from(pct_x100) * 0.01,
-            px: f32::from(px_x8) * 0.125,
-        }),
-    }
+    len.to_size_expr(vertical)
 }
 
 /// Converts an `IssOffset` into a canonical [`OffsetExpr<OwnedStorage>`].
@@ -839,7 +805,7 @@ pub(crate) fn parse_bg_image_decl_str(raw: &str) -> Option<BgImageDecl<OwnedStor
         return None;
     }
     if trimmed.eq_ignore_ascii_case("none") {
-        return Some(BgImageDecl::None);
+        return Some(BgImageDecl::none());
     }
     let imgs = parse_css_paint_image_list(trimmed)?;
     let layers: Vec<BgLayerSpec<OwnedStorage>> = imgs
@@ -855,7 +821,7 @@ pub(crate) fn parse_bg_image_decl_str(raw: &str) -> Option<BgImageDecl<OwnedStor
             blend: BgBlendMode::Normal,
         })
         .collect();
-    Some(BgImageDecl::Explicit(Arc::from(layers)))
+    Some(BgImageDecl::explicit(Arc::from(layers)))
 }
 
 /// Parses CSS `mask-image` list into [`MaskImageDecl<OwnedStorage>`].
@@ -865,7 +831,7 @@ pub(crate) fn parse_mask_image_decl_str(raw: &str) -> Option<MaskImageDecl<Owned
         return None;
     }
     if trimmed.eq_ignore_ascii_case("none") {
-        return Some(MaskImageDecl::None);
+        return Some(MaskImageDecl::none());
     }
     let imgs = parse_css_paint_image_list(trimmed)?;
     let layers: Vec<MaskLayerSpec<OwnedStorage>> = imgs
@@ -881,7 +847,7 @@ pub(crate) fn parse_mask_image_decl_str(raw: &str) -> Option<MaskImageDecl<Owned
             clip: MaskClip::Border,
         })
         .collect();
-    Some(MaskImageDecl::Explicit(Arc::from(layers)))
+    Some(MaskImageDecl::explicit(Arc::from(layers)))
 }
 
 fn resolved_length_to_expr(rl: &ResolvedLength) -> LengthExpr<OwnedStorage> {

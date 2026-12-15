@@ -1050,64 +1050,16 @@ fn resolve_static_text_with_inherited<'a>(cfg: &'a TextConfig<'a>) -> Option<Tex
     use iss_core::schema::PropValue;
     use iss_core::values::{
         ColorExpr, FontFamilyEntrySpec, FontFamilyStackSpec, LengthExpr, LetterSpacingExpr,
-        LineHeightExpr, SizeExpr,
+        LineHeightExpr,
     };
     use iss_core::{FontStyle, FontWeight, IssColor, IssStyle, Rule};
 
-    let size_from_iss = |len: IssLength| -> SizeExpr<iss_core::storage::OwnedStorage> {
-        match len {
-            IssLength::Px(px) => SizeExpr::Length(LengthExpr::Px(px)),
-            IssLength::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
-            IssLength::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
-            IssLength::Auto => SizeExpr::Auto,
-            IssLength::MinContent => SizeExpr::MinContent,
-            IssLength::MaxContent => SizeExpr::MaxContent,
-            IssLength::FitContent => SizeExpr::FitContent,
-            IssLength::Ch(c) => SizeExpr::Ch(c),
-            IssLength::Fraction(n, d) => {
-                SizeExpr::Length(LengthExpr::Percent(f32::from(n) / f32::from(d.max(1)) * 100.0))
-            }
-            IssLength::CalcLinear(pct_q, px_q) => SizeExpr::Length(LengthExpr::Linear {
-                pct: f32::from(pct_q) * 0.01,
-                px: f32::from(px_q) * 0.125,
-            }),
-            IssLength::Screen => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Vw,
-                100.0,
-            )),
-            IssLength::Svw => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Svw,
-                100.0,
-            )),
-            IssLength::Lvw => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Lvw,
-                100.0,
-            )),
-            IssLength::Dvw => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Dvw,
-                100.0,
-            )),
-            IssLength::Svh => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Svh,
-                100.0,
-            )),
-            IssLength::Lvh => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Lvh,
-                100.0,
-            )),
-            IssLength::Dvh => SizeExpr::Length(LengthExpr::Viewport(
-                iss_core::values::ViewportUnit::Dvh,
-                100.0,
-            )),
-        }
-    };
-
     let mut rules = Vec::new();
     if let Some(w) = cfg.style_width {
-        rules.push(Rule::base(PropValue::Width(size_from_iss(w))));
+        rules.push(Rule::base(PropValue::Width(w.to_size_expr(false))));
     }
     if let Some(h) = cfg.style_height {
-        rules.push(Rule::base(PropValue::Height(size_from_iss(h))));
+        rules.push(Rule::base(PropValue::Height(h.to_size_expr(true))));
     }
     if let Some(sz) = cfg.font_size {
         rules.push(Rule::base(PropValue::FontSize(LengthExpr::Px(sz))));

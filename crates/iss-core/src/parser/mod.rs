@@ -494,11 +494,15 @@ pub(crate) trait StyleSink {
     }
     #[inline]
     fn set_grid_auto_columns(&mut self, track: GridTrack) {
-        self.push_base(PropValue::GridAutoColumns(grid_track_to_spec(track)));
+        self.push_base(PropValue::GridAutoColumns(crate::storage::RefSpec::new(
+            grid_track_to_spec(track),
+        )));
     }
     #[inline]
     fn set_grid_auto_rows(&mut self, track: GridTrack) {
-        self.push_base(PropValue::GridAutoRows(grid_track_to_spec(track)));
+        self.push_base(PropValue::GridAutoRows(crate::storage::RefSpec::new(
+            grid_track_to_spec(track),
+        )));
     }
     #[inline]
     fn set_justify_content(&mut self, j: JustifyContent) {
@@ -635,26 +639,20 @@ pub(crate) trait StyleSink {
     }
     #[inline]
     fn push_bg_slot(&mut self, slots: BgGradientSlots<OwnedStorage>) {
-        self.push_base(PropValue::BackgroundImage(BgImageDecl::Slots {
-            slots: Arc::new(slots),
-            resets_prior: false,
-        }));
+        self.push_base(PropValue::BackgroundImage(BgImageDecl::slots(slots, false)));
     }
     #[inline]
-    fn push_bg_slot_order(&mut self, slots: BgGradientSlots<OwnedStorage>, order: PropertyOrder) {
+    fn push_bg_mod_order(&mut self, mods: crate::values::BgModifiers<OwnedStorage>, order: PropertyOrder) {
         self.push_base_order(
-            PropValue::BackgroundImage(BgImageDecl::Slots {
-                slots: Arc::new(slots),
-                resets_prior: false,
-            }),
+            PropValue::BackgroundImage(BgImageDecl::modifiers(mods)),
             order,
         );
     }
     #[inline]
     fn set_bg_attachment(&mut self, a: BgAttachment) {
-        let mut s = BgGradientSlots::empty();
-        s.attachment = Some(a);
-        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
+        let mut m = crate::values::BgModifiers::empty();
+        m.attachment = Some(a);
+        self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_clip(&mut self, c: BgClip) {
@@ -662,43 +660,43 @@ pub(crate) trait StyleSink {
     }
     #[inline]
     fn set_bg_origin(&mut self, o: BgOrigin) {
-        let mut s = BgGradientSlots::empty();
-        s.origin = Some(o);
-        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
+        let mut m = crate::values::BgModifiers::empty();
+        m.origin = Some(o);
+        self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_position_preset(&mut self, p: BgPositionPreset) {
-        let mut s = BgGradientSlots::empty();
-        s.position = Some(bg_pos_preset_to_lengths(p));
-        self.push_bg_slot_order(s, PropertyOrder::BG_POSITION);
+        let mut m = crate::values::BgModifiers::empty();
+        m.position = Some(bg_pos_preset_to_lengths(p));
+        self.push_bg_mod_order(m, PropertyOrder::BG_POSITION);
     }
     #[inline]
     fn set_bg_position_coords(&mut self, x: BgCoord, y: BgCoord) {
-        let mut s = BgGradientSlots::empty();
-        s.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
-        self.push_bg_slot_order(s, PropertyOrder::BG_POSITION);
+        let mut m = crate::values::BgModifiers::empty();
+        m.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        self.push_bg_mod_order(m, PropertyOrder::BG_POSITION);
     }
     #[inline]
     fn set_bg_repeat(&mut self, r: BgRepeat) {
-        let mut s = BgGradientSlots::empty();
-        s.repeat = Some(r);
-        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
+        let mut m = crate::values::BgModifiers::empty();
+        m.repeat = Some(r);
+        self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_size_preset(&mut self, p: BgSizePreset) {
-        let mut s = BgGradientSlots::empty();
-        s.size = Some(bg_size_preset_to_bg_size(p));
-        self.push_bg_slot_order(s, PropertyOrder::BG_SIZE);
+        let mut m = crate::values::BgModifiers::empty();
+        m.size = Some(bg_size_preset_to_bg_size(p));
+        self.push_bg_mod_order(m, PropertyOrder::BG_SIZE);
     }
     #[inline]
     fn set_bg_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
-        let mut s = BgGradientSlots::empty();
-        s.size = Some(bg_size_dims_to_bg_size(w, h));
-        self.push_bg_slot_order(s, PropertyOrder::BG_SIZE);
+        let mut m = crate::values::BgModifiers::empty();
+        m.size = Some(bg_size_dims_to_bg_size(w, h));
+        self.push_bg_mod_order(m, PropertyOrder::BG_SIZE);
     }
     #[inline]
     fn set_bg_image_none(&mut self) {
-        self.push_base(PropValue::BackgroundImage(BgImageDecl::None));
+        self.push_base(PropValue::BackgroundImage(BgImageDecl::none()));
     }
     #[inline]
     fn set_bg_linear_dir(&mut self, d: GradientDirection) {
@@ -860,9 +858,9 @@ pub(crate) trait StyleSink {
     }
     #[inline]
     fn set_bg_blend_mode(&mut self, m: BgBlendMode) {
-        let mut s = BgGradientSlots::empty();
-        s.blend = Some(m);
-        self.push_bg_slot_order(s, PropertyOrder::BG_MISC);
+        let mut mods = crate::values::BgModifiers::empty();
+        mods.blend = Some(m);
+        self.push_bg_mod_order(mods, PropertyOrder::BG_MISC);
     }
     #[inline]
     fn set_bg_image_decl(&mut self, decl: BgImageDecl<OwnedStorage>) {
@@ -1090,37 +1088,37 @@ pub(crate) trait StyleSink {
     fn set_ring_width(&mut self, w: f32) {
         let mut r = RingDecl::empty();
         r.width = Some(LengthExpr::Px(w));
-        self.push_base(PropValue::Ring(r));
+        self.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
     #[inline]
     fn set_ring_color(&mut self, c: IssColor) {
         let mut r = RingDecl::empty();
         r.color = Some(ColorExpr::Solid(c));
-        self.push_base(PropValue::Ring(r));
+        self.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
     #[inline]
     fn set_ring_inset(&mut self) {
         let mut r = RingDecl::empty();
         r.inset = Some(true);
-        self.push_base(PropValue::Ring(r));
+        self.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
     #[inline]
     fn set_ring_color_keyword(&mut self, kw: BorderColorKeyword) {
         let mut r = RingDecl::empty();
         r.color = Some(border_color_kw_to_expr(kw));
-        self.push_base(PropValue::Ring(r));
+        self.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
     #[inline]
     fn set_inset_ring_width(&mut self, w: f32) {
         let mut r = RingDecl::empty();
         r.inset_width = Some(LengthExpr::Px(w));
-        self.push_base(PropValue::Ring(r));
+        self.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
     #[inline]
     fn set_inset_ring_color(&mut self, c: ShadowColor) {
         let mut r = RingDecl::empty();
         r.inset_color = shadow_color_to_expr(c);
-        self.push_base(PropValue::Ring(r));
+        self.push_base(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
     #[inline]
     fn set_divide_x(&mut self, w: f32) {
@@ -1446,75 +1444,72 @@ pub(crate) trait StyleSink {
         self.push_base(PropValue::MixBlendMode(m));
     }
     #[inline]
-    fn push_mask_slot(&mut self, slots: MaskGradientSlots<OwnedStorage>) {
-        self.push_base(PropValue::MaskImage(MaskImageDecl::Slots {
-            slots: Arc::new(slots),
-            resets_prior: false,
-        }));
+    fn push_mask_mod(&mut self, mods: crate::values::MaskModifiers<OwnedStorage>) {
+        self.push_base(PropValue::MaskImage(MaskImageDecl::modifiers(mods)));
     }
     #[inline]
     fn set_mask_clip(&mut self, c: MaskClip) {
-        let mut s = MaskGradientSlots::empty();
-        s.clip = Some(c);
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.clip = Some(c);
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_composite(&mut self, c: MaskComposite) {
-        let mut s = MaskGradientSlots::empty();
-        s.composite = Some(c);
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.composite = Some(c);
+        self.push_mask_mod(m);
     }
     #[inline]
-    fn set_mask_mode(&mut self, m: MaskMode) {
-        let mut s = MaskGradientSlots::empty();
-        s.mode = Some(m);
-        self.push_mask_slot(s);
+    fn set_mask_mode(&mut self, mode: MaskMode) {
+        let mut m = crate::values::MaskModifiers::empty();
+        m.mode = Some(mode);
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_origin(&mut self, o: MaskOrigin) {
-        let mut s = MaskGradientSlots::empty();
-        s.origin = Some(o);
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.origin = Some(o);
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_pos_preset(&mut self, p: BgPositionPreset) {
-        let mut s = MaskGradientSlots::empty();
-        s.position = Some(bg_pos_preset_to_lengths(p));
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.position = Some(bg_pos_preset_to_lengths(p));
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_pos_coords(&mut self, x: BgCoord, y: BgCoord) {
-        let mut s = MaskGradientSlots::empty();
-        s.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_repeat(&mut self, r: MaskRepeat) {
-        let mut s = MaskGradientSlots::empty();
-        s.repeat = Some(r);
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.repeat = Some(r);
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_size_preset(&mut self, p: BgSizePreset) {
-        let mut s = MaskGradientSlots::empty();
-        s.size = Some(bg_size_preset_to_bg_size(p));
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.size = Some(bg_size_preset_to_bg_size(p));
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
-        let mut s = MaskGradientSlots::empty();
-        s.size = Some(bg_size_dims_to_bg_size(w, h));
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.size = Some(bg_size_dims_to_bg_size(w, h));
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_type(&mut self, t: MaskType) {
-        let mut s = MaskGradientSlots::empty();
-        s.mask_type = Some(t);
-        self.push_mask_slot(s);
+        let mut m = crate::values::MaskModifiers::empty();
+        m.mask_type = Some(t);
+        self.push_mask_mod(m);
     }
     #[inline]
     fn set_mask_none(&mut self) {
-        self.push_base_order(PropValue::MaskImage(MaskImageDecl::None), PropertyOrder::MASK_STOP_AXIS);
+        self.push_base_order(PropValue::MaskImage(MaskImageDecl::none()), PropertyOrder::MASK_STOP_AXIS);
     }
     #[inline]
     fn set_mask_linear_angle(&mut self, deg: f32) {
@@ -1523,10 +1518,7 @@ pub(crate) trait StyleSink {
             direction: LinearDirection::AngleDeg(deg),
         });
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1539,10 +1531,7 @@ pub(crate) trait StyleSink {
             center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
         });
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1551,10 +1540,7 @@ pub(crate) trait StyleSink {
         let mut s = MaskGradientSlots::empty();
         s.radial_shape = Some(shape);
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1563,10 +1549,7 @@ pub(crate) trait StyleSink {
         let mut s = MaskGradientSlots::empty();
         s.radial_extent = Some(extent);
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1575,10 +1558,7 @@ pub(crate) trait StyleSink {
         let mut s = MaskGradientSlots::empty();
         s.radial_at = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1590,10 +1570,7 @@ pub(crate) trait StyleSink {
             center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)),
         });
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1614,10 +1591,7 @@ pub(crate) trait StyleSink {
                 }
             }
             self.push_base_order(
-                PropValue::MaskImage(MaskImageDecl::Slots {
-                    slots: Arc::new(s),
-                    resets_prior: false,
-                }),
+                PropValue::MaskImage(MaskImageDecl::slots(s, false)),
                 PropertyOrder::MASK_STOP_AXIS,
             );
             return;
@@ -1646,10 +1620,7 @@ pub(crate) trait StyleSink {
             s.from = Some(stop);
         }
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -1675,10 +1646,7 @@ pub(crate) trait StyleSink {
                 }
             }
             self.push_base_order(
-                PropValue::MaskImage(MaskImageDecl::Slots {
-                    slots: Arc::new(s),
-                    resets_prior: false,
-                }),
+                PropValue::MaskImage(MaskImageDecl::slots(s, false)),
                 PropertyOrder::MASK_STOP_AXIS,
             );
             return;
@@ -1701,10 +1669,7 @@ pub(crate) trait StyleSink {
             s.from_pos = Some(pos);
         }
         self.push_base_order(
-            PropValue::MaskImage(MaskImageDecl::Slots {
-                slots: Arc::new(s),
-                resets_prior: false,
-            }),
+            PropValue::MaskImage(MaskImageDecl::slots(s, false)),
             PropertyOrder::MASK_STOP_AXIS,
         );
     }
@@ -2020,6 +1985,112 @@ pub fn parse_classes_with_theme(
     parse_classes_spec_with_theme(input, theme).map(crate::style::StyleSpec::from)
 }
 
+#[inline]
+fn is_supported_runtime_arbitrary_state_or_attr(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let cleaned = trimmed.trim_start_matches(':');
+    if SimpleState::from_name(cleaned).is_some() {
+        return true;
+    }
+    if let Some(attr_inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return attr_inner.starts_with("data-") || attr_inner.starts_with("aria-");
+    }
+    false
+}
+
+#[inline]
+fn is_supported_runtime_arbitrary_variant(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.contains("::")
+        || s.starts_with("&>")
+        || s.starts_with("& ")
+        || s.starts_with("&~")
+        || s.starts_with("&+")
+    {
+        return false;
+    }
+    if let Some(attr_rest) = s.strip_prefix("&[").and_then(|r| r.strip_suffix(']')) {
+        return attr_rest.starts_with("data-") || attr_rest.starts_with("aria-");
+    }
+    if let Some(pseudo) = s.strip_prefix("&:") {
+        return SimpleState::from_name(pseudo).is_some();
+    }
+    false
+}
+
+/// Audits an [`OwnedStyleSpec`] for arbitrary DOM selector variants that cannot evaluate in
+/// Iced's runtime widget tree (e.g. `has-[.active]`, `in-[.dark]`, `not-[.open]`, `[&>div]`,
+/// `[&_p]`), returning an actionable diagnostic instead of silently evaluating to `false`.
+///
+/// Genuinely supported runtime forms such as `has-[:checked]`, `has-[[data-state=open]]`,
+/// `[&[data-state=open]]`, `[&:hover]`, `*:`, `**:`, `data-*`, and `aria-*` pass cleanly.
+pub fn validate_runtime_selectors(spec: &OwnedStyleSpec) -> Result<(), ParseError> {
+    let check_chain = |chain: &[SelectorAtom<OwnedStorage>]| -> Result<(), ParseError> {
+        for atom in chain {
+            match atom {
+                SelectorAtom::HasArbitrary(raw)
+                    if !is_supported_runtime_arbitrary_state_or_attr(raw) =>
+                {
+                    return Err(ParseError::invalid(
+                        &format!("has-[{raw}]"),
+                        "unsupported arbitrary DOM selector in tw!(): Iced has no CSS class/tag DOM tree (hint: use 'has-checked:', 'has-[:focus]:', 'has-data-[...]:', or 'has-aria-[...]:')",
+                    ));
+                }
+                SelectorAtom::InArbitrary(raw)
+                    if !is_supported_runtime_arbitrary_state_or_attr(raw) =>
+                {
+                    return Err(ParseError::invalid(
+                        &format!("in-[{raw}]"),
+                        "unsupported arbitrary DOM selector in tw!(): Iced has no CSS class/tag DOM tree (hint: use 'in-dark:', 'in-hover:', 'in-data-[...]:', or 'in-aria-[...]:')",
+                    ));
+                }
+                SelectorAtom::NotArbitrary(raw)
+                    if !is_supported_runtime_arbitrary_state_or_attr(raw) =>
+                {
+                    return Err(ParseError::invalid(
+                        &format!("not-[{raw}]"),
+                        "unsupported arbitrary DOM selector in tw!(): Iced has no CSS class/tag DOM tree (hint: use 'not-disabled:', 'not-[:checked]:', 'not-data-[...]:', or 'not-aria-[...]:')",
+                    ));
+                }
+                SelectorAtom::GroupHasArbitrary { raw, .. }
+                    if !is_supported_runtime_arbitrary_state_or_attr(raw) =>
+                {
+                    return Err(ParseError::invalid(
+                        &format!("group-has-[{raw}]"),
+                        "unsupported arbitrary DOM selector in tw!(): Iced has no CSS class/tag DOM tree (hint: use 'group-has-checked:', 'group-has-[:focus]:', or 'group-data-[...]:')",
+                    ));
+                }
+                SelectorAtom::PeerHasArbitrary { raw, .. }
+                    if !is_supported_runtime_arbitrary_state_or_attr(raw) =>
+                {
+                    return Err(ParseError::invalid(
+                        &format!("peer-has-[{raw}]"),
+                        "unsupported arbitrary DOM selector in tw!(): Iced has no CSS class/tag DOM tree (hint: use 'peer-has-checked:', 'peer-has-[:focus]:', or 'peer-data-[...]:')",
+                    ));
+                }
+                SelectorAtom::Arbitrary(raw)
+                    if !is_supported_runtime_arbitrary_variant(raw) =>
+                {
+                    return Err(ParseError::invalid(
+                        &format!("[{raw}]"),
+                        "unsupported arbitrary DOM selector variant in tw!(): Iced cannot match arbitrary CSS tag/combinator/pseudo-element selectors at runtime (hint: use '*:', '**:', '[&[data-...]]', '[&[aria-...]]', or standard state variants)",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    };
+
+    for rule in spec.rules.iter() {
+        check_chain(&rule.predicate.chain)?;
+    }
+    for tok in spec.tokens.iter() {
+        check_chain(&tok.predicate.chain)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LintSlotKey {
     Prop(crate::schema::PropId),
@@ -2133,86 +2204,116 @@ fn push_prop_lint_slots(
                 }
             }
         },
-        PropValue::BackgroundImage(decl) => match decl {
-            BgImageDecl::None | BgImageDecl::Explicit(_) => emit(LintSlotKey::Prop(prop), true),
-            BgImageDecl::Slots {
-                slots,
-                resets_prior,
-            } => {
-                let flags = [
-                    slots.kind.is_some(),
-                    slots.from.is_some(),
-                    !matches!(slots.via, ViaSlot::Unset),
-                    slots.to.is_some(),
-                    slots.from_pos.is_some(),
-                    slots.via_pos.is_some(),
-                    slots.to_pos.is_some(),
-                    slots.interp.is_some(),
-                    slots.size.is_some(),
-                    slots.position.is_some(),
-                    slots.repeat.is_some(),
-                    slots.origin.is_some(),
-                    slots.clip.is_some(),
-                    slots.attachment.is_some(),
-                    slots.blend.is_some(),
-                    slots.radial_shape.is_some(),
-                    slots.radial_extent.is_some(),
-                    slots.grad_at.is_some(),
-                ];
-                let mut any = false;
-                for (bit, set) in flags.iter().enumerate() {
-                    if *set {
-                        any = true;
-                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+        PropValue::BackgroundImage(decl) => {
+            let mut any = false;
+            match &decl.source {
+                crate::values::BgImageSource::Unset => {}
+                crate::values::BgImageSource::None | crate::values::BgImageSource::Explicit(_) => {
+                    any = true;
+                    emit(LintSlotKey::Prop(prop), true);
+                }
+                crate::values::BgImageSource::Slots {
+                    slots,
+                    resets_prior,
+                } => {
+                    let flags = [
+                        slots.kind.is_some(),
+                        slots.from.is_some(),
+                        !matches!(slots.via, ViaSlot::Unset),
+                        slots.to.is_some(),
+                        slots.from_pos.is_some(),
+                        slots.via_pos.is_some(),
+                        slots.to_pos.is_some(),
+                        slots.interp.is_some(),
+                        slots.radial_shape.is_some(),
+                        slots.radial_extent.is_some(),
+                        slots.grad_at.is_some(),
+                    ];
+                    for (bit, set) in flags.iter().enumerate() {
+                        if *set {
+                            any = true;
+                            emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                        }
                     }
                 }
-                if !any {
-                    emit(LintSlotKey::Prop(prop), *resets_prior);
-                }
             }
-        },
-        PropValue::MaskImage(decl) => match decl {
-            MaskImageDecl::None | MaskImageDecl::Explicit(_) => {
-                emit(LintSlotKey::Prop(prop), true);
-            }
-            MaskImageDecl::Slots {
-                slots,
-                resets_prior,
-            } => {
-                let flags = [
-                    slots.kind.is_some() || slots.implicit_kind.is_some(),
-                    slots.from.is_some(),
-                    slots.to.is_some(),
-                    slots.from_pos.is_some(),
-                    slots.to_pos.is_some(),
-                    slots.edge_stops[0].is_some(),
-                    slots.edge_stops[1].is_some(),
-                    slots.edge_stops[2].is_some(),
-                    slots.edge_stops[3].is_some(),
-                    slots.mode.is_some(),
-                    slots.mask_type.is_some(),
-                    slots.composite.is_some(),
-                    slots.size.is_some(),
-                    slots.position.is_some(),
-                    slots.repeat.is_some(),
-                    slots.origin.is_some(),
-                    slots.clip.is_some(),
-                    slots.radial_shape.is_some(),
-                    slots.radial_extent.is_some(),
-                    slots.radial_at.is_some(),
+            if let Some(ref m) = decl.modifiers {
+                let mflags = [
+                    m.size.is_some(),
+                    m.position.is_some(),
+                    m.repeat.is_some(),
+                    m.origin.is_some(),
+                    m.attachment.is_some(),
+                    m.blend.is_some() || m.blend_list.is_some(),
                 ];
-                let mut any = false;
-                for (bit, set) in flags.iter().enumerate() {
+                for (bit, set) in mflags.iter().enumerate() {
                     if *set {
                         any = true;
-                        emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                        emit(LintSlotKey::SubSlot(prop, (16 + bit) as u8), false);
                     }
                 }
-                if !any {
-                    emit(LintSlotKey::Prop(prop), *resets_prior);
+            }
+            if !any {
+                emit(LintSlotKey::Prop(prop), false);
+            }
+        }
+        PropValue::MaskImage(decl) => {
+            let mut any = false;
+            match &decl.source {
+                crate::values::MaskImageSource::Unset => {}
+                crate::values::MaskImageSource::None
+                | crate::values::MaskImageSource::Explicit(_) => {
+                    any = true;
+                    emit(LintSlotKey::Prop(prop), true);
+                }
+                crate::values::MaskImageSource::Slots {
+                    slots,
+                    resets_prior,
+                } => {
+                    let flags = [
+                        slots.kind.is_some() || slots.implicit_kind.is_some(),
+                        slots.from.is_some(),
+                        slots.to.is_some(),
+                        slots.from_pos.is_some(),
+                        slots.to_pos.is_some(),
+                        slots.edge_stops[0].is_some(),
+                        slots.edge_stops[1].is_some(),
+                        slots.edge_stops[2].is_some(),
+                        slots.edge_stops[3].is_some(),
+                        slots.radial_shape.is_some(),
+                        slots.radial_extent.is_some(),
+                        slots.radial_at.is_some(),
+                    ];
+                    for (bit, set) in flags.iter().enumerate() {
+                        if *set {
+                            any = true;
+                            emit(LintSlotKey::SubSlot(prop, bit as u8), *resets_prior);
+                        }
+                    }
                 }
             }
-        },
+            if let Some(ref m) = decl.modifiers {
+                let mflags = [
+                    m.mode.is_some(),
+                    m.mask_type.is_some(),
+                    m.composite.is_some(),
+                    m.size.is_some(),
+                    m.position.is_some(),
+                    m.repeat.is_some(),
+                    m.origin.is_some(),
+                    m.clip.is_some(),
+                ];
+                for (bit, set) in mflags.iter().enumerate() {
+                    if *set {
+                        any = true;
+                        emit(LintSlotKey::SubSlot(prop, (16 + bit) as u8), false);
+                    }
+                }
+            }
+            if !any {
+                emit(LintSlotKey::Prop(prop), false);
+            }
+        }
         PropValue::BoxShadow(decl) | PropValue::TextShadow(decl) => match decl {
             BoxShadowDecl::None | BoxShadowDecl::Explicit(_) => {
                 emit(LintSlotKey::Prop(prop), true);
@@ -2260,7 +2361,7 @@ fn push_prop_lint_slots(
                 emit(LintSlotKey::Prop(prop), false);
             }
         }
-        PropValue::ScrollbarColor(sc) => match sc {
+        PropValue::ScrollbarColor(sc) => match &**sc {
             crate::values::ScrollbarColorsSpec::Auto => emit(LintSlotKey::Prop(prop), true),
             crate::values::ScrollbarColorsSpec::Custom { thumb, track } => {
                 if thumb.is_some() {

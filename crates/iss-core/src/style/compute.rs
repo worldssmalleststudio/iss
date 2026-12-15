@@ -673,26 +673,53 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn bg_image_decl<S: Storage>(&self, decl: &BgImageDecl<S>) -> BackgroundStack {
-        match decl {
-            BgImageDecl::None => BackgroundStack::EMPTY,
-            BgImageDecl::Explicit(layers) => {
+        let mods = decl.modifiers.as_deref();
+        match &decl.source {
+            crate::values::BgImageSource::Unset | crate::values::BgImageSource::None => {
+                BackgroundStack::EMPTY
+            }
+            crate::values::BgImageSource::Explicit(layers) => {
                 let resolved: Vec<ComputedBgLayer> = layers
                     .as_ref()
                     .iter()
-                    .map(|l| ComputedBgLayer {
-                        source: self.paint_image(&l.source),
-                        size: l.size,
-                        position: (self.length(&l.position.0), self.length(&l.position.1)),
-                        repeat: l.repeat,
-                        origin: l.origin,
-                        clip: l.clip,
-                        attachment: l.attachment,
-                        blend: l.blend,
+                    .enumerate()
+                    .map(|(idx, l)| {
+                        let size = mods.and_then(|m| m.size).unwrap_or(l.size);
+                        let position = mods
+                            .and_then(|m| m.position.as_ref())
+                            .map_or_else(
+                                || (self.length(&l.position.0), self.length(&l.position.1)),
+                                |(x, y)| (self.length(x), self.length(y)),
+                            );
+                        let repeat = mods.and_then(|m| m.repeat).unwrap_or(l.repeat);
+                        let origin = mods.and_then(|m| m.origin).unwrap_or(l.origin);
+                        let attachment = mods.and_then(|m| m.attachment).unwrap_or(l.attachment);
+                        let blend = mods
+                            .and_then(|m| {
+                                if let Some(ref bls) = m.blend_list {
+                                    let s = bls.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.blend
+                            })
+                            .unwrap_or(l.blend);
+                        ComputedBgLayer {
+                            source: self.paint_image(&l.source),
+                            size,
+                            position,
+                            repeat,
+                            origin,
+                            clip: l.clip,
+                            attachment,
+                            blend,
+                        }
                     })
                     .collect();
                 SmallCow::from_vec(resolved)
             }
-            BgImageDecl::Slots { slots, .. } => {
+            crate::values::BgImageSource::Slots { slots, .. } => {
                 let Some(ref kind) = slots.kind else {
                     return BackgroundStack::EMPTY;
                 };
@@ -784,25 +811,28 @@ impl<'a> ResolveCtx<'a> {
                     stops: SmallCopyCow::from_vec(stops),
                     tile_spec: Some(Arc::new(resolved_spec)),
                 };
-                let pos = slots
-                    .position
-                    .as_ref()
+                let pos = mods
+                    .and_then(|m| m.position.as_ref())
                     .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
                         (self.length(x), self.length(y))
                     });
                 SmallCow::from_vec(vec![ComputedBgLayer {
                     source: PaintImage::Gradient(grad),
-                    size: slots.size.unwrap_or(BgSize::Auto),
+                    size: mods.and_then(|m| m.size).unwrap_or(BgSize::Auto),
                     position: pos,
-                    repeat: slots.repeat.unwrap_or(BgRepeat::Repeat),
-                    origin: slots.origin.unwrap_or(BgOrigin::Padding),
-                    clip: slots.clip.unwrap_or(BgClip::Border),
-                    attachment: slots.attachment.unwrap_or(BgAttachment::Scroll),
-                    blend: slots
-                        .blend_list
-                        .as_ref()
-                        .and_then(|v| v.as_ref().first().copied())
-                        .or(slots.blend)
+                    repeat: mods.and_then(|m| m.repeat).unwrap_or(BgRepeat::Repeat),
+                    origin: mods.and_then(|m| m.origin).unwrap_or(BgOrigin::Padding),
+                    clip: BgClip::Border,
+                    attachment: mods
+                        .and_then(|m| m.attachment)
+                        .unwrap_or(BgAttachment::Scroll),
+                    blend: mods
+                        .and_then(|m| {
+                            m.blend_list
+                                .as_ref()
+                                .and_then(|v| v.as_ref().first().copied())
+                                .or(m.blend)
+                        })
                         .unwrap_or(BgBlendMode::Normal),
                 }])
             }
@@ -810,30 +840,45 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn mask_image_decl<S: Storage>(&self, decl: &MaskImageDecl<S>) -> MaskStack {
-        match decl {
-            MaskImageDecl::None => MaskStack::EMPTY,
-            MaskImageDecl::Explicit(layers) => {
+        let mods = decl.modifiers.as_deref();
+        let mod_eff_mode = mods.and_then(|m| match m.mode {
+            Some(MaskMode::MatchSource) | None => match m.mask_type {
+                Some(crate::MaskType::Luminance) => Some(MaskMode::Luminance),
+                Some(crate::MaskType::Alpha) => Some(MaskMode::Alpha),
+                None => m.mode,
+            },
+            other => other,
+        });
+        match &decl.source {
+            crate::values::MaskImageSource::Unset | crate::values::MaskImageSource::None => {
+                MaskStack::EMPTY
+            }
+            crate::values::MaskImageSource::Explicit(layers) => {
                 let resolved: Vec<ComputedMaskLayer> = layers
                     .as_ref()
                     .iter()
                     .map(|l| ComputedMaskLayer {
                         source: self.paint_image(&l.source),
-                        mode: l.mode,
-                        composite: l.composite,
-                        size: l.size,
-                        position: (self.length(&l.position.0), self.length(&l.position.1)),
-                        repeat: l.repeat,
-                        origin: l.origin,
-                        clip: l.clip,
+                        mode: mod_eff_mode.unwrap_or(l.mode),
+                        composite: mods.and_then(|m| m.composite).unwrap_or(l.composite),
+                        size: mods.and_then(|m| m.size).unwrap_or(l.size),
+                        position: mods
+                            .and_then(|m| m.position.as_ref())
+                            .map_or_else(
+                                || (self.length(&l.position.0), self.length(&l.position.1)),
+                                |(x, y)| (self.length(x), self.length(y)),
+                            ),
+                        repeat: mods.and_then(|m| m.repeat).unwrap_or(l.repeat),
+                        origin: mods.and_then(|m| m.origin).unwrap_or(l.origin),
+                        clip: mods.and_then(|m| m.clip).unwrap_or(l.clip),
                     })
                     .collect();
                 SmallCow::from_vec(resolved)
             }
-            MaskImageDecl::Slots { slots, .. } => {
+            crate::values::MaskImageSource::Slots { slots, .. } => {
                 let mut layers = Vec::new();
-                let pos = slots
-                    .position
-                    .as_ref()
+                let pos = mods
+                    .and_then(|m| m.position.as_ref())
                     .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
                         (self.length(x), self.length(y))
                     });
@@ -889,23 +934,18 @@ impl<'a> ResolveCtx<'a> {
                             ]),
                             tile_spec: None,
                         };
-                        let eff_mode = match slots.mode {
-                            Some(MaskMode::MatchSource) | None => match slots.mask_type {
-                                Some(crate::MaskType::Luminance) => MaskMode::Luminance,
-                                Some(crate::MaskType::Alpha) => MaskMode::Alpha,
-                                None => MaskMode::MatchSource,
-                            },
-                            Some(m) => m,
-                        };
+                        let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
                         layers.push(ComputedMaskLayer {
                             source: PaintImage::Gradient(grad),
                             mode: eff_mode,
-                            composite: slots.composite.unwrap_or(MaskComposite::Intersect),
-                            size: slots.size.unwrap_or(BgSize::Auto),
+                            composite: mods
+                                .and_then(|m| m.composite)
+                                .unwrap_or(MaskComposite::Intersect),
+                            size: mods.and_then(|m| m.size).unwrap_or(BgSize::Auto),
                             position: pos.clone(),
-                            repeat: slots.repeat.unwrap_or(MaskRepeat::Repeat),
-                            origin: slots.origin.unwrap_or(MaskOrigin::Border),
-                            clip: slots.clip.unwrap_or(MaskClip::Border),
+                            repeat: mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat),
+                            origin: mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border),
+                            clip: mods.and_then(|m| m.clip).unwrap_or(MaskClip::Border),
                         });
                     }
                 }
@@ -1019,23 +1059,16 @@ impl<'a> ResolveCtx<'a> {
                         stops: SmallCopyCow::from_vec(stops),
                         tile_spec: None,
                     };
-                    let eff_mode = match slots.mode {
-                        Some(MaskMode::MatchSource) | None => match slots.mask_type {
-                            Some(crate::MaskType::Luminance) => MaskMode::Luminance,
-                            Some(crate::MaskType::Alpha) => MaskMode::Alpha,
-                            None => MaskMode::MatchSource,
-                        },
-                        Some(m) => m,
-                    };
+                    let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
                     layers.push(ComputedMaskLayer {
                         source: PaintImage::Gradient(grad),
                         mode: eff_mode,
-                        composite: slots.composite.unwrap_or(MaskComposite::Add),
-                        size: slots.size.unwrap_or(BgSize::Auto),
+                        composite: mods.and_then(|m| m.composite).unwrap_or(MaskComposite::Add),
+                        size: mods.and_then(|m| m.size).unwrap_or(BgSize::Auto),
                         position: pos,
-                        repeat: slots.repeat.unwrap_or(MaskRepeat::Repeat),
-                        origin: slots.origin.unwrap_or(MaskOrigin::Border),
-                        clip: slots.clip.unwrap_or(MaskClip::Border),
+                        repeat: mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat),
+                        origin: mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border),
+                        clip: mods.and_then(|m| m.clip).unwrap_or(MaskClip::Border),
                     });
                 }
                 if layers.is_empty() {
@@ -1647,18 +1680,12 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::BackgroundColor(v) => surface.background_color = ctx.color(v),
                 PropValue::BackgroundImage(v) => {
                     if !*bg_clip_explicit {
-                        let fallback_clip = match v {
-                            BgImageDecl::None => BgClip::Border,
-                            BgImageDecl::Explicit(layers) => layers
-                                .as_ref()
-                                .first()
-                                .map_or(BgClip::Border, |l| l.clip),
-                            BgImageDecl::Slots { slots, .. } => {
-                                slots.clip.unwrap_or(BgClip::Border)
+                        if let crate::values::BgImageSource::Explicit(layers) = &v.source {
+                            let fallback_clip =
+                                layers.as_ref().first().map_or(BgClip::Border, |l| l.clip);
+                            if fallback_clip != BgClip::Border {
+                                surface.background_clip = fallback_clip;
                             }
-                        };
-                        if fallback_clip != BgClip::Border {
-                            surface.background_clip = fallback_clip;
                         }
                     }
                     surface.background_layers = ctx.bg_image_decl(v);
@@ -1700,22 +1727,22 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::BorderStyle(v) => surface.border_style = *v,
                 PropValue::BorderTopLeftRadius(v) => {
                     let x = ctx.length(&v.x);
-                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(&**ly));
                     surface.border_radius.top_left = ResolvedCornerRadius::elliptical(x, y);
                 }
                 PropValue::BorderTopRightRadius(v) => {
                     let x = ctx.length(&v.x);
-                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(&**ly));
                     surface.border_radius.top_right = ResolvedCornerRadius::elliptical(x, y);
                 }
                 PropValue::BorderBottomRightRadius(v) => {
                     let x = ctx.length(&v.x);
-                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(&**ly));
                     surface.border_radius.bottom_right = ResolvedCornerRadius::elliptical(x, y);
                 }
                 PropValue::BorderBottomLeftRadius(v) => {
                     let x = ctx.length(&v.x);
-                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(ly));
+                    let y = v.y.as_ref().map_or_else(|| x.clone(), |ly| ctx.length(&**ly));
                     surface.border_radius.bottom_left = ResolvedCornerRadius::elliptical(x, y);
                 }
                 PropValue::BorderImageSource(v) => {
@@ -1914,12 +1941,12 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::TransitionDuration(v) => {
                     animation
                         .get_or_insert_with(ComputedAnimation::default)
-                        .transition_duration_ms = v.resolve(&tokens, 150.0).max(0.0);
+                        .transition_duration_ms = v.resolve(tokens, 150.0).max(0.0);
                 }
                 PropValue::TransitionDelay(v) => {
                     animation
                         .get_or_insert_with(ComputedAnimation::default)
-                        .transition_delay_ms = v.resolve(&tokens, 0.0);
+                        .transition_delay_ms = v.resolve(tokens, 0.0);
                 }
                 PropValue::TransitionTiming(v) => {
                     animation
@@ -1997,73 +2024,73 @@ pub fn compute_data_with_ctx<S: Storage>(
                         LetterSpacingExpr::Normal => 0.0,
                         LetterSpacingExpr::Length(l) => ctx.length_px(l),
                     };
-                    get_text_env(&mut text_env_mut, &text_env_arc).letter_spacing_px = px;
+                    get_text_env(&mut text_env_mut, text_env_arc).letter_spacing_px = px;
                 }
                 PropValue::WordSpacing(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).word_spacing_px =
+                    get_text_env(&mut text_env_mut, text_env_arc).word_spacing_px =
                         ctx.length_px(v);
                 }
                 PropValue::FontFamily(v) => {
                     let entries: Vec<FontFamilyEntry> =
                         v.0.as_ref().iter().map(|e| e.resolve()).collect();
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_family =
+                    get_text_env(&mut text_env_mut, text_env_arc).font_family =
                         SmallCow::from_vec(entries);
                 }
                 PropValue::FontWeight(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_weight = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).font_weight = *v;
                 }
                 PropValue::FontStyle(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_style = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).font_style = *v;
                 }
                 PropValue::FontStretch(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_stretch = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).font_stretch = *v;
                 }
                 PropValue::FontVariantNumeric(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_variant_numeric = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).font_variant_numeric = *v;
                 }
                 PropValue::FontFeatures(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_features =
+                    get_text_env(&mut text_env_mut, text_env_arc).font_features =
                         S::to_small_copy_cow(&v.0);
                 }
                 PropValue::FontSmoothing(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).font_smoothing = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).font_smoothing = *v;
                 }
                 PropValue::TextAlign(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).text_align = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).text_align = *v;
                 }
                 PropValue::TextTransform(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).text_transform = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).text_transform = *v;
                 }
                 PropValue::TextWrap(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).text_wrap = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).text_wrap = *v;
                 }
                 PropValue::WhiteSpace(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).white_space = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).white_space = *v;
                 }
                 PropValue::WordBreak(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).word_break = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).word_break = *v;
                 }
                 PropValue::OverflowWrap(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).overflow_wrap = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).overflow_wrap = *v;
                 }
                 PropValue::Hyphens(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).hyphens = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).hyphens = *v;
                 }
                 PropValue::TextIndent(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).text_indent_px =
+                    get_text_env(&mut text_env_mut, text_env_arc).text_indent_px =
                         ctx.length_px(v);
                 }
                 PropValue::TabSize(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).tab_size = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).tab_size = *v;
                 }
                 PropValue::ListStyleType(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).list_style_type = v.resolve();
+                    get_text_env(&mut text_env_mut, text_env_arc).list_style_type = v.resolve();
                 }
                 PropValue::ListStylePosition(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).list_style_position = *v;
+                    get_text_env(&mut text_env_mut, text_env_arc).list_style_position = *v;
                 }
                 PropValue::ListStyleImage(v) => {
-                    get_text_env(&mut text_env_mut, &text_env_arc).list_style_image =
+                    get_text_env(&mut text_env_mut, text_env_arc).list_style_image =
                         v.as_ref().map(resolve_image_source);
                 }
 
@@ -2097,7 +2124,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::Resize(v) => interaction.resize = *v,
                 PropValue::ScrollBehavior(v) => interaction.scroll_behavior = *v,
                 PropValue::ScrollbarColor(v) => {
-                    interaction.scrollbar_color = match v {
+                    interaction.scrollbar_color = match &**v {
                         ScrollbarColorsSpec::Auto => ResolvedScrollbarColors::Auto,
                         ScrollbarColorsSpec::Custom { thumb, track } => {
                             ResolvedScrollbarColors::Custom {

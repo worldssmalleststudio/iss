@@ -17,8 +17,7 @@ use crate::values::{
     AlphaMod, BgGradientSlots, BgImageDecl, BgLayerSpec, BoxShadowDecl, BoxShadowItemSpec,
     BoxShadowSlots, CalcOp, ClipBoxRef, ClipFillRule, ClipPathSpec, ClipShape, ClipShapeSpec,
     ColorExpr, FilterChainSpec, FilterDecl, FilterOp, FilterSlots, GradientKind, GradientSpec,
-    GradientStopSpec, LengthExpr, LetterSpacingExpr, LinearDirection, MaskGradientSlots,
-    MaskImageDecl, MaskLayerSpec, PaintImageSpec, ResolvedLength, ResolvedSize, SizeExpr,
+    GradientStopSpec, LengthExpr, LetterSpacingExpr, LinearDirection, MaskImageDecl, MaskLayerSpec, PaintImageSpec, ResolvedLength, ResolvedSize, SizeExpr,
     TransformDecl, TransformOp, TransformOpSpec, TransformSlots, ViaSlot,
 };
 use crate::{
@@ -92,6 +91,7 @@ const CONST_CARD_SPEC: StaticStyleSpec = StaticStyleSpec {
             dir: DirMask::Both,
             prop: PropId::BackdropFilter,
             tier: IntraTier::Normal,
+            order: PropertyOrder::BACKDROP_FILTER,
             value: PropValue::BackdropFilter(FilterDecl::Explicit(
                 FilterChainSpec::<StaticStorage>::Concrete(&[
                     FilterOp::Invert(0.9),
@@ -106,6 +106,7 @@ const CONST_CARD_SPEC: StaticStyleSpec = StaticStyleSpec {
             dir: DirMask::Both,
             prop: PropId::ClipPath,
             tier: IntraTier::Normal,
+            order: PropertyOrder(0),
             value: PropValue::ClipPath(ClipPathSpec(&CONST_CLIP_POLY)),
         },
         Rule {
@@ -113,6 +114,7 @@ const CONST_CARD_SPEC: StaticStyleSpec = StaticStyleSpec {
             dir: DirMask::Both,
             prop: PropId::Width,
             tier: IntraTier::Normal,
+            order: PropertyOrder::SIZE_AXIS,
             value: PropValue::Width(SizeExpr::Length(LengthExpr::<StaticStorage>::Calc(&[
                 CalcOp::Percent(100.0),
                 CalcOp::Token(TokenRef::new("--side-w")),
@@ -186,6 +188,7 @@ fn monoid_laws_atomic_and_four_edge_box_with_logical_dir_coalescing() {
             dir: DirMask::Ltr,
             prop: PropId::PaddingLeft,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_SIDE,
             value: PropValue::PaddingLeft(LengthExpr::Px(8.0)),
         },
         Rule {
@@ -193,6 +196,7 @@ fn monoid_laws_atomic_and_four_edge_box_with_logical_dir_coalescing() {
             dir: DirMask::Rtl,
             prop: PropId::PaddingRight,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_SIDE,
             value: PropValue::PaddingRight(LengthExpr::Px(8.0)),
         },
     ]);
@@ -202,6 +206,7 @@ fn monoid_laws_atomic_and_four_edge_box_with_logical_dir_coalescing() {
             dir: DirMask::Ltr,
             prop: PropId::PaddingLeft,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_SIDE,
             value: PropValue::PaddingLeft(LengthExpr::Px(16.0)),
         },
         Rule::base(PropValue::BackgroundColor(ColorExpr::Solid(IssColor::hex(0x222222)))),
@@ -360,7 +365,7 @@ fn monoid_laws_transform_channels_reset_barrier() {
 fn monoid_laws_backgrounds_masks_and_shadows_reset_barrier() {
     // 5a. Backgrounds (`bg-linear-to-r`, `from-red`, `via-amber`, `via-none`, `to-blue`, `bg-[...]`)
     let bg_explicit = spec_from_rule(Rule::base(PropValue::BackgroundImage(
-        BgImageDecl::Explicit(Arc::from([BgLayerSpec {
+        BgImageDecl::explicit(Arc::from([BgLayerSpec {
             source: PaintImageSpec::Gradient(GradientSpec {
                 kind: GradientKind::Linear {
                     direction: LinearDirection::AngleDeg(135.0),
@@ -408,10 +413,9 @@ fn monoid_laws_backgrounds_masks_and_shadows_reset_barrier() {
         position_end: None,
         hint: None,
     });
-    let bg_slot_1 = spec_from_rule(Rule::base(PropValue::BackgroundImage(BgImageDecl::Slots {
-        slots: Arc::new(g1),
-        resets_prior: false,
-    })));
+    let bg_slot_1 = spec_from_rule(Rule::base(PropValue::BackgroundImage(BgImageDecl::slots(
+        g1, false,
+    ))));
 
     let mut g2 = BgGradientSlots::empty();
     g2.via = ViaSlot::Cleared; // via-none!
@@ -421,12 +425,11 @@ fn monoid_laws_backgrounds_masks_and_shadows_reset_barrier() {
         position_end: None,
         hint: None,
     });
-    let bg_slot_2 = spec_from_rule(Rule::base(PropValue::BackgroundImage(BgImageDecl::Slots {
-        slots: Arc::new(g2),
-        resets_prior: false,
-    })));
+    let bg_slot_2 = spec_from_rule(Rule::base(PropValue::BackgroundImage(BgImageDecl::slots(
+        g2, false,
+    ))));
 
-    let bg_none = spec_from_rule(Rule::base(PropValue::BackgroundImage(BgImageDecl::None)));
+    let bg_none = spec_from_rule(Rule::base(PropValue::BackgroundImage(BgImageDecl::none())));
 
     for (i, a) in [&bg_none, &bg_explicit, &bg_slot_1, &bg_slot_2]
         .iter()
@@ -460,7 +463,7 @@ fn monoid_laws_backgrounds_masks_and_shadows_reset_barrier() {
     }
 
     // 5b. Masks
-    let mask_explicit = spec_from_rule(Rule::base(PropValue::MaskImage(MaskImageDecl::Explicit(
+    let mask_explicit = spec_from_rule(Rule::base(PropValue::MaskImage(MaskImageDecl::explicit(
         Arc::from([MaskLayerSpec {
             source: PaintImageSpec::Gradient(GradientSpec {
                 kind: GradientKind::Linear {
@@ -504,13 +507,12 @@ fn monoid_laws_backgrounds_masks_and_shadows_reset_barrier() {
             clip: MaskClip::Border,
         }]),
     ))));
-    let mut ms = MaskGradientSlots::empty();
-    ms.mode = Some(MaskMode::Luminance);
-    let mask_slots = spec_from_rule(Rule::base(PropValue::MaskImage(MaskImageDecl::Slots {
-        slots: Arc::new(ms),
-        resets_prior: false,
-    })));
-    let mask_none = spec_from_rule(Rule::base(PropValue::MaskImage(MaskImageDecl::None)));
+    let mut mm = crate::values::MaskModifiers::empty();
+    mm.mode = Some(MaskMode::Luminance);
+    let mask_slots = spec_from_rule(Rule::base(PropValue::MaskImage(MaskImageDecl::modifiers(
+        mm,
+    ))));
+    let mask_none = spec_from_rule(Rule::base(PropValue::MaskImage(MaskImageDecl::none())));
     assert_monoid_laws_triple(&mask_explicit, &mask_slots, &mask_none, "mask");
 
     // 5c. Box Shadows
@@ -674,6 +676,7 @@ fn with_override_strips_colliding_base_breakpoints() {
             dir: DirMask::Both,
             prop: PropId::PaddingTop,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_ALL,
             value: PropValue::PaddingTop(LengthExpr::Px(32.0)),
         },
         Rule {
@@ -681,6 +684,7 @@ fn with_override_strips_colliding_base_breakpoints() {
             dir: DirMask::Both,
             prop: PropId::PaddingRight,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_ALL,
             value: PropValue::PaddingRight(LengthExpr::Px(32.0)),
         },
         Rule {
@@ -688,6 +692,7 @@ fn with_override_strips_colliding_base_breakpoints() {
             dir: DirMask::Both,
             prop: PropId::PaddingBottom,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_ALL,
             value: PropValue::PaddingBottom(LengthExpr::Px(32.0)),
         },
         Rule {
@@ -695,6 +700,7 @@ fn with_override_strips_colliding_base_breakpoints() {
             dir: DirMask::Both,
             prop: PropId::PaddingLeft,
             tier: IntraTier::Normal,
+            order: PropertyOrder::PADDING_ALL,
             value: PropValue::PaddingLeft(LengthExpr::Px(32.0)),
         },
     ]);
@@ -754,6 +760,7 @@ fn variant_specificity_hover_md_bg_brand_alpha() {
             dir: DirMask::Both,
             prop: PropId::BackgroundColor,
             tier: IntraTier::Normal,
+            order: PropertyOrder::BG_COLOR,
             value: PropValue::BackgroundColor(ColorExpr::Solid(blue)),
         },
         Rule {
@@ -761,6 +768,7 @@ fn variant_specificity_hover_md_bg_brand_alpha() {
             dir: DirMask::Both,
             prop: PropId::BackgroundColor,
             tier: IntraTier::Normal,
+            order: PropertyOrder::BG_COLOR,
             value: PropValue::BackgroundColor(ColorExpr::Solid(red)),
         },
         Rule {
@@ -768,6 +776,7 @@ fn variant_specificity_hover_md_bg_brand_alpha() {
             dir: DirMask::Both,
             prop: PropId::BackgroundColor,
             tier: IntraTier::Normal,
+            order: PropertyOrder::BG_COLOR,
             value: PropValue::BackgroundColor(ColorExpr::Token {
                 token: TokenRef::from_owned_name("--brand"),
                 alpha: Some(AlphaMod::Fixed(0.8)),
@@ -1060,4 +1069,438 @@ fn ergonomic_length_expr_builders_and_operators() {
             px: -64.0
         })
     );
+}
+
+// ============================================================================
+// Stage H1 Hardening Law & Regression Proofs (Wave 1 + Wave 2 Counterexamples)
+// ============================================================================
+
+fn parse_tw(classes: &str) -> StyleSpec {
+    crate::parser::parse_classes(classes)
+        .unwrap_or_else(|e| panic!("failed to parse `{classes}`: {e:?}"))
+}
+
+#[test]
+fn stage_h1_cross_predicate_slot_folding_and_bg_clip_split() {
+    let parent = InheritedEnv::default();
+    let rest = EvalEnv::default();
+    let hover = EvalEnv::default().with_states(NodeStateFlags::HOVER);
+
+    // 1. Transform slots: translate-x-4 + hover:scale-110
+    let t_spec = parse_tw("translate-x-4 hover:scale-110");
+    let t_rest = t_spec.compute(&parent, &rest);
+    assert_eq!(
+        t_rest.effects.as_ref().unwrap().transforms.as_slice(),
+        &[TransformOp::Translate3d(16.0, 0.0, 0.0)]
+    );
+    let t_hover = t_spec.compute(&parent, &hover);
+    assert_eq!(
+        t_hover.effects.as_ref().unwrap().transforms.as_slice(),
+        &[
+            TransformOp::Translate3d(16.0, 0.0, 0.0),
+            TransformOp::Scale3d(1.1, 1.1, 1.0),
+        ]
+    );
+
+    // 2. Filter slots: blur-sm + hover:brightness-125
+    let f_spec = parse_tw("blur-sm hover:brightness-125");
+    let f_hover = f_spec.compute(&parent, &hover);
+    assert_eq!(
+        f_hover.effects.as_ref().unwrap().filters.as_slice(),
+        &[FilterOp::Blur(8.0), FilterOp::Brightness(1.25)]
+    );
+
+    // 3. BoxShadow slots: shadow-lg + hover:shadow-red-500 preserves shadow-lg geometry tinted red
+    let s_spec = parse_tw("shadow-lg hover:shadow-red-500");
+    let s_rest = s_spec.compute(&parent, &rest);
+    let s_hover = s_spec.compute(&parent, &hover);
+    assert_eq!(
+        s_rest.surface.box_shadows.as_slice().len(),
+        s_hover.surface.box_shadows.as_slice().len()
+    );
+    assert!(!s_hover.surface.box_shadows.as_slice().is_empty());
+    let red_500 = crate::color::parse_color_token("red-500").unwrap();
+    for (base_layer, hov_layer) in s_rest
+        .surface
+        .box_shadows
+        .as_slice()
+        .iter()
+        .zip(s_hover.surface.box_shadows.as_slice().iter())
+    {
+        assert_eq!(base_layer.offset_y, hov_layer.offset_y);
+        assert_eq!(base_layer.blur, hov_layer.blur);
+        assert_eq!(hov_layer.color.r, red_500.r);
+        assert_eq!(hov_layer.color.g, red_500.g);
+        assert_eq!(hov_layer.color.b, red_500.b);
+    }
+
+    // 4. Ring slots: ring-2 ring-blue-500 hover:ring-red-500 preserves width_px == 2.0
+    let r_spec = parse_tw("ring-2 ring-blue-500 hover:ring-red-500");
+    let r_hover = r_spec.compute(&parent, &hover);
+    let ring = r_hover.surface.ring.expect("ring resolved on hover");
+    assert_eq!(ring.width_px, 2.0);
+    assert_eq!(ring.color, red_500);
+
+    // 5. BackgroundImage gradient slots: bg-linear-to-r from-blue-500 to-cyan-500 hover:from-red-500
+    let g_spec = parse_tw("bg-linear-to-r from-blue-500 to-cyan-500 hover:from-red-500");
+    let g_hover = g_spec.compute(&parent, &hover);
+    assert_eq!(g_hover.surface.background_layers.len(), 1);
+    let cyan_500 = crate::color::parse_color_token("cyan-500").unwrap();
+    let g_layer = g_hover.surface.background_layers.iter().next().unwrap();
+    match &g_layer.source {
+        crate::values::PaintImage::Gradient(grad) => {
+            let stops = grad.stops.as_slice();
+            assert_eq!(stops.len(), 2);
+            assert_eq!(stops[0].color, red_500);
+            assert_eq!(stops[1].color, cyan_500);
+        }
+        other => panic!("expected linear gradient on hover, got {other:?}"),
+    }
+
+    // 6. BackgroundClip split into its own PropId: hover:bg-none never wipes bg-clip-padding
+    let clip_spec = parse_tw("bg-red-500 bg-clip-padding hover:bg-none");
+    assert!(clip_spec.present_mask().contains(PropId::BackgroundClip));
+    let clip_hover = clip_spec.compute(&parent, &hover);
+    assert_eq!(clip_hover.surface.background_clip, BgClip::Padding);
+    assert!(clip_hover.surface.background_layers.is_empty());
+}
+
+#[test]
+fn stage_h1_monoid_associativity_important_and_bg_mask_modifiers() {
+    let parent = InheritedEnv::default();
+    let env = EvalEnv::default();
+
+    // 1. IntraTier::Important + resets_prior associativity counterexample
+    let a = parse_tw("blur-sm!");
+    let b = parse_tw("filter-none");
+    let c = parse_tw("contrast-125!");
+    assert_monoid_laws_triple(&a, &b, &c, "important-reset-barrier");
+    let computed = a.with(&b).with(&c).compute(&parent, &env);
+    assert_eq!(
+        computed.effects.as_ref().unwrap().filters.as_slice(),
+        &[FilterOp::Contrast(1.25)]
+    );
+
+    // 2. Right-biased .with() contract (spec.rs:54-56): caller p-8 overrides component p-4!
+    let p_imp = parse_tw("p-4!");
+    let p_norm = parse_tw("p-8");
+    let merged = p_imp.with(&p_norm);
+    assert_eq!(
+        merged.compute(&parent, &env).layout.padding.top,
+        ResolvedLength::Px(32.0)
+    );
+
+    // 3. Orthogonal BgImageDecl source + modifiers associativity
+    let bg_a = parse_tw("bg-[url(/a.png)]");
+    let bg_b = parse_tw("bg-cover");
+    let bg_c = parse_tw("bg-linear-to-r from-red-500 to-blue-500");
+    assert_monoid_laws_triple(&bg_a, &bg_b, &bg_c, "bg-orthogonal-modifiers");
+    let bg_comp = bg_a.with(&bg_b).with(&bg_c).compute(&parent, &env);
+    assert_eq!(bg_comp.surface.background_layers.len(), 1);
+    assert_eq!(
+        bg_comp.surface.background_layers.iter().next().unwrap().size,
+        BgSize::Cover
+    );
+
+    // 4. Orthogonal MaskImageDecl source + modifiers associativity
+    let mask_a = parse_tw("mask-[url(/m.png)]");
+    let mask_b = parse_tw("mask-cover");
+    let mask_c = parse_tw("mask-linear-from-black mask-linear-to-transparent");
+    assert_monoid_laws_triple(&mask_a, &mask_b, &mask_c, "mask-orthogonal-modifiers");
+    let mask_comp = mask_a.with(&mask_b).with(&mask_c).compute(&parent, &env);
+    let mask_layers = &mask_comp.effects.as_ref().unwrap().mask;
+    assert_eq!(mask_layers.len(), 1);
+    assert_eq!(mask_layers.iter().next().unwrap().size, BgSize::Cover);
+
+    // 5. FilterSlots::overlay drop-shadow preset vs arbitrary mutual exclusion
+    let ds_arb = parse_tw("drop-shadow-[0_4px_4px_rgba(255,0,0,1)]");
+    let ds_lg = parse_tw("drop-shadow-lg");
+    let ds_none = parse_tw("drop-shadow-none");
+    assert_monoid_laws_triple(&ds_arb, &ds_lg, &ds_none, "drop-shadow-exclusion");
+
+    let cleared_by_none = ds_arb.with(&ds_none).compute(&parent, &env);
+    assert!(
+        cleared_by_none
+            .effects
+            .as_ref()
+            .is_none_or(|e| e.filters.as_slice().is_empty())
+    );
+
+    let replaced_by_lg = ds_arb.with(&ds_lg).compute(&parent, &env);
+    let lg_only = ds_lg.compute(&parent, &env);
+    assert_eq!(
+        replaced_by_lg.effects.as_ref().unwrap().filters.as_slice(),
+        lg_only.effects.as_ref().unwrap().filters.as_slice()
+    );
+
+    let replaced_by_arb = ds_lg.with(&ds_arb).compute(&parent, &env);
+    let arb_only = ds_arb.compute(&parent, &env);
+    assert_eq!(
+        replaced_by_arb.effects.as_ref().unwrap().filters.as_slice(),
+        arb_only.effects.as_ref().unwrap().filters.as_slice()
+    );
+}
+
+#[test]
+fn stage_h1_with_override_slots_rtl_and_conditionals() {
+    let parent = InheritedEnv::default();
+    let rest = EvalEnv::default();
+    let hover = EvalEnv::default().with_states(NodeStateFlags::HOVER);
+    let red_500 = crate::color::parse_color_token("red-500").unwrap();
+
+    // 1. Per-slot stripping on BoxShadow: shadow-lg + with_override(shadow-red-500) keeps shadow-lg
+    let sh = parse_tw("shadow-lg").with_override(parse_tw("shadow-red-500"));
+    let sh_c = sh.compute(&parent, &rest);
+    assert!(!sh_c.surface.box_shadows.as_slice().is_empty());
+    assert_eq!(sh_c.surface.box_shadows.as_slice()[0].color.r, red_500.r);
+
+    // 2. Per-slot stripping on Filter across predicates: blur-sm hover:brightness-125 + contrast-110
+    let flt = parse_tw("blur-sm hover:brightness-125").with_override(parse_tw("contrast-110"));
+    let flt_hover = flt.compute(&parent, &hover);
+    assert_eq!(
+        flt_hover.effects.as_ref().unwrap().filters.as_slice(),
+        &[
+            FilterOp::Blur(8.0),
+            FilterOp::Brightness(1.25),
+            FilterOp::Contrast(1.1),
+        ]
+    );
+
+    // 3. Conditional override on Important: hover:p-4! overridden by hover:p-8
+    let cond = parse_tw("hover:p-4!").with_override(parse_tw("hover:p-8"));
+    assert_eq!(
+        cond.compute(&parent, &hover).layout.padding.top,
+        ResolvedLength::Px(32.0)
+    );
+
+    // 4. Base Important overridden on hover by hover:p-8
+    let base_imp = parse_tw("p-4!").with_override(parse_tw("hover:p-8"));
+    assert_eq!(
+        base_imp.compute(&parent, &rest).layout.padding.top,
+        ResolvedLength::Px(16.0)
+    );
+    assert_eq!(
+        base_imp.compute(&parent, &hover).layout.padding.top,
+        ResolvedLength::Px(32.0)
+    );
+
+    // 5. RTL_RESOLVED marker preservation through with_override
+    let mut rtl_resolved = parse_tw("ps-4");
+    rtl_resolved.flip_logical_for_rtl();
+    assert!(rtl_resolved.predicate_flags().contains(PredicateFlags::RTL_RESOLVED));
+    let after_override = rtl_resolved.with_override(parse_tw("text-red-500"));
+    assert!(after_override.predicate_flags().contains(PredicateFlags::RTL_RESOLVED));
+    let c_ltr_parent = after_override.compute(&parent, &rest);
+    assert_eq!(c_ltr_parent.layout.padding.right, ResolvedLength::Px(16.0));
+    assert_eq!(c_ltr_parent.layout.padding.left, ResolvedLength::Px(0.0));
+}
+
+#[test]
+fn stage_h1_concat_tw_cascade_shorthand_order_and_merge_many() {
+    let parent = InheritedEnv::default();
+    let env = EvalEnv::default();
+
+    // 1. concat_tw_cascade preserves PropertyOrder: px-4 + p-6 == tw!("px-4 p-6")
+    let combined = parse_tw("px-4").concat_tw_cascade(parse_tw("p-6"));
+    let single = parse_tw("px-4 p-6");
+    assert_eq!(combined, single);
+    let pad = combined.compute(&parent, &env).layout.padding;
+    assert_eq!(pad.top, ResolvedLength::Px(24.0));
+    assert_eq!(pad.right, ResolvedLength::Px(16.0));
+    assert_eq!(pad.bottom, ResolvedLength::Px(24.0));
+    assert_eq!(pad.left, ResolvedLength::Px(16.0));
+
+    // 2. concat_tw_cascade honors CSS !important precedence
+    let imp_casc = parse_tw("p-4!").concat_tw_cascade(parse_tw("p-6"));
+    assert_eq!(
+        imp_casc.compute(&parent, &env).layout.padding.top,
+        ResolvedLength::Px(16.0)
+    );
+
+    // 3. StyleSpec::merge_many and merge_many_opt match pairwise fold across Static + Owned
+    let s1 = CONST_CARD.as_style_spec();
+    let s2 = parse_tw("p-4 blur-sm ps-2");
+    let s3 = parse_tw("brightness-125 hover:scale-110");
+    let s4 = parse_tw("text-red-500 bg-cover");
+    let s5 = parse_tw("bg-linear-to-r from-blue-500 to-cyan-500");
+
+    let pairwise = s1.with(&s2).with(&s3).with(&s4).with(&s5);
+    let many = StyleSpec::merge_many(&[s1.clone(), s2.clone(), s3.clone(), s4.clone(), s5.clone()]);
+    let many_opt = StyleSpec::merge_many_opt(&[
+        None,
+        Some(s1),
+        Some(s2),
+        None,
+        Some(s3),
+        Some(s4),
+        Some(s5),
+    ]);
+    assert_eq!(many, pairwise);
+    assert_eq!(many_opt, pairwise);
+}
+
+#[test]
+fn stage_h1_encoding_drift_and_viewport_units() {
+    use crate::style::IssLength;
+    use crate::values::ViewportUnit;
+
+    let parent = InheritedEnv::default();
+    let env = EvalEnv::default().with_viewport(1200.0, 800.0);
+
+    // 1. CalcLinear decoding divisors (/100.0 for pct_x100, /8.0 for px_x8)
+    let lin = IssLength::calc_linear(50.0, -16.0).expect("valid CalcLinear");
+    let w_spec = StyleSpec::new().w_len(lin);
+    let w_comp = w_spec.compute(&parent, &env);
+    assert_eq!(
+        w_comp.layout.width,
+        ResolvedSize::Length(ResolvedLength::Linear {
+            pct: 50.0,
+            px: -16.0,
+        })
+    );
+
+    // 2. Axis-aware IssLength::Screen (Vw on width, Vh on height)
+    let h_screen = StyleSpec::new().h_len(IssLength::Screen).compute(&parent, &env);
+    assert_eq!(h_screen.layout.height, ResolvedSize::Length(ResolvedLength::Px(800.0)));
+    let w_screen = StyleSpec::new().w_len(IssLength::Screen).compute(&parent, &env);
+    assert_eq!(w_screen.layout.width, ResolvedSize::Length(ResolvedLength::Px(1200.0)));
+    let sz_screen = StyleSpec::new().size_len(IssLength::Screen).compute(&parent, &env);
+    assert_eq!(sz_screen.layout.width, ResolvedSize::Length(ResolvedLength::Px(1200.0)));
+    assert_eq!(sz_screen.layout.height, ResolvedSize::Length(ResolvedLength::Px(800.0)));
+
+    // 3. Canonical IssLength::to_size_expr preserves dynamic/small/large viewport units
+    assert_eq!(
+        IssLength::Svw.to_size_expr(false),
+        SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Svw, 100.0))
+    );
+    assert_eq!(
+        IssLength::Dvh.to_size_expr(true),
+        SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Dvh, 100.0))
+    );
+    assert_eq!(
+        IssLength::Lvw.to_size_expr(false),
+        SizeExpr::Length(LengthExpr::Viewport(ViewportUnit::Lvw, 100.0))
+    );
+}
+
+#[test]
+fn stage_h1_panic_guards_and_selector_fixes() {
+    use crate::style::{NodeAttr, SelectorEvalContext};
+
+    // 1. Non-panicking nth_expr fallback and fallible try_nth_expr
+    let safe = StyleSpec::new().nth_expr("not-valid-an-b", |s| s.p(4));
+    assert!(safe.is_empty());
+    assert!(StyleSpec::new().try_nth_expr("bad", |s| s.p(4)).is_err());
+    assert!(StyleSpec::new().try_nth_expr("2n+1", |s| s.p(4)).is_ok());
+
+    // 2. DISABLED clears ENABLED in matches_predicate_with_pseudo
+    let enabled_spec = parse_tw("enabled:opacity-50");
+    let parent = InheritedEnv::default();
+    let env_both = EvalEnv::default().with_states(NodeStateFlags::ENABLED.union(NodeStateFlags::DISABLED));
+    let ctx_both = SelectorEvalContext {
+        self_states: NodeStateFlags::ENABLED.union(NodeStateFlags::DISABLED),
+        ..Default::default()
+    };
+    let comp_both = enabled_spec.compute_with_ctx(&parent, &env_both, &ctx_both);
+    assert!(
+        comp_both.effects.as_ref().is_none_or(|e| (e.opacity - 1.0).abs() < 1e-4),
+        "enabled:* must NOT match when DISABLED is set"
+    );
+
+    let env_en = EvalEnv::default().with_states(NodeStateFlags::ENABLED);
+    let ctx_en = SelectorEvalContext {
+        self_states: NodeStateFlags::ENABLED,
+        ..Default::default()
+    };
+    let comp_en = enabled_spec.compute_with_ctx(&parent, &env_en, &ctx_en);
+    assert!((comp_en.effects.as_ref().unwrap().opacity - 0.5).abs() < 1e-4);
+
+    // 3. Zero-alloc Attr evaluation
+    let attr_spec = parse_tw("data-[state=open]:bg-red-500");
+    let red_500 = crate::color::parse_color_token("red-500").unwrap();
+    let mut ctx_open = SelectorEvalContext::default();
+    ctx_open.self_attrs.push(NodeAttr::data("state", "open"));
+    assert_eq!(
+        attr_spec.compute_with_ctx(&parent, &EvalEnv::default(), &ctx_open).surface.background_color,
+        Some(red_500)
+    );
+    let mut ctx_closed = SelectorEvalContext::default();
+    ctx_closed.self_attrs.push(NodeAttr::data("state", "closed"));
+    assert_ne!(
+        attr_spec.compute_with_ctx(&parent, &EvalEnv::default(), &ctx_closed).surface.background_color,
+        Some(red_500)
+    );
+
+    // 4. validate_runtime_selectors rejects unsupported arbitrary DOM selectors and accepts supported forms
+    for unsupported in [
+        "has-[.active]:p-4",
+        "in-[.dark]:p-4",
+        "not-[.open]:p-4",
+        "group-has-[.err]:p-4",
+        "peer-has-[.err]:p-4",
+        "[&>div]:p-4",
+        "[&_p]:p-4",
+    ] {
+        let parsed = crate::parser::parse_classes(unsupported).unwrap().to_owned_spec();
+        assert!(
+            crate::parser::validate_runtime_selectors(&parsed).is_err(),
+            "expected validate_runtime_selectors to reject `{unsupported}`"
+        );
+    }
+    for supported in [
+        "has-[:checked]:p-4",
+        "has-[[data-state=open]]:p-4",
+        "[&[data-state=open]]:p-4",
+        "[&:hover]:p-4",
+        "*:p-4",
+        "**:p-4",
+        "data-[state=open]:p-4",
+        "aria-[expanded=true]:p-4",
+    ] {
+        let parsed = crate::parser::parse_classes(supported).unwrap().to_owned_spec();
+        assert!(
+            crate::parser::validate_runtime_selectors(&parsed).is_ok(),
+            "expected validate_runtime_selectors to accept `{supported}`"
+        );
+    }
+}
+
+#[test]
+fn stage_h1_rodata_size_reduction_and_compact_const_constructors() {
+    assert!(!core::mem::needs_drop::<StaticStyleSpec>());
+    assert!(!core::mem::needs_drop::<TwStyle>());
+    #[cfg(target_pointer_width = "64")]
+    {
+        let pv_size = core::mem::size_of::<PropValue<StaticStorage>>();
+        let rule_size = core::mem::size_of::<Rule<StaticStorage>>();
+        assert_eq!(core::mem::size_of::<TwStyle>(), 8);
+        assert!(
+            pv_size <= 48,
+            "PropValue<StaticStorage> grew to {pv_size} bytes",
+        );
+        assert!(
+            rule_size <= 88,
+            "Rule<StaticStorage> grew to {rule_size} bytes",
+        );
+    }
+
+    // StaticStyleSpec::from_rules derives identical present_mask & predicate_flags as OwnedStyleSpec::from_canonical
+    const COMPACT: StaticStyleSpec = StaticStyleSpec::from_rules(&[
+        Rule::co(
+            PropertyOrder::PADDING_ALL.0,
+            PropValue::PaddingTop(LengthExpr::Px(16.0)),
+        ),
+        Rule::p(
+            Predicate::state(1, 3, 2, NodeStateFlags::HOVER.0),
+            PropValue::Opacity(0.5),
+        ),
+    ]);
+    let owned = COMPACT.to_owned_spec();
+    let recanon = crate::style::spec::OwnedStyleSpec::from_canonical(
+        owned.rules.to_vec(),
+        owned.tokens.to_vec(),
+        owned.markers.clone(),
+    );
+    assert_eq!(COMPACT.present_mask, recanon.present_mask);
+    assert_eq!(COMPACT.predicate_flags, recanon.predicate_flags);
 }

@@ -21,49 +21,9 @@ use crate::values::{
     TransformDecl, TransformSlots,
 };
 
-pub(super) fn iss_length_to_size_expr(len: IssLength) -> SizeExpr<OwnedStorage> {
-    match len {
-        IssLength::Px(v) => SizeExpr::Length(LengthExpr::Px(v)),
-        IssLength::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
-        IssLength::Auto => SizeExpr::Auto,
-                IssLength::Fraction(n, d) => {
-            if d == 0 {
-                SizeExpr::Auto
-            } else {
-                SizeExpr::Length(LengthExpr::Percent((f32::from(n) / f32::from(d)) * 100.0))
-            }
-        }
-        IssLength::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
-        IssLength::MinContent => SizeExpr::MinContent,
-        IssLength::MaxContent => SizeExpr::MaxContent,
-        IssLength::FitContent => SizeExpr::FitContent,
-        IssLength::Screen => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Vw, 100.0))
-        }
-        IssLength::Svw => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Svw, 100.0))
-        }
-        IssLength::Lvw => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Lvw, 100.0))
-        }
-        IssLength::Dvw => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Dvw, 100.0))
-        }
-        IssLength::Svh => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Svh, 100.0))
-        }
-        IssLength::Lvh => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Lvh, 100.0))
-        }
-        IssLength::Dvh => {
-            SizeExpr::Length(LengthExpr::Viewport(crate::values::ViewportUnit::Dvh, 100.0))
-        }
-                        IssLength::Ch(v) => SizeExpr::Ch(v),
-        IssLength::CalcLinear(pct, px) => SizeExpr::Length(LengthExpr::Linear {
-            pct: f32::from(pct) / 16.0,
-            px: f32::from(px) / 16.0,
-        }),
-    }
+#[inline]
+pub(super) fn iss_length_to_size_expr(len: IssLength, vertical: bool) -> SizeExpr<OwnedStorage> {
+    len.to_size_expr(vertical)
 }
 
 pub(super) fn iss_offset_to_offset_expr(off: IssOffset) -> OffsetExpr<OwnedStorage> {
@@ -382,20 +342,28 @@ pub(super) trait SpecBuilderSink {
     fn push_bg_slot(&mut self, f: impl FnOnce(&mut BgGradientSlots<OwnedStorage>)) {
         let mut slots = BgGradientSlots::empty();
         f(&mut slots);
-        self.push_prop(PropValue::BackgroundImage(BgImageDecl::Slots {
-            slots: Arc::new(slots),
-            resets_prior: false,
-        }));
+        self.push_prop(PropValue::BackgroundImage(BgImageDecl::slots(slots, false)));
+    }
+
+    #[inline]
+    fn push_bg_mod(&mut self, f: impl FnOnce(&mut crate::values::BgModifiers<OwnedStorage>)) {
+        let mut mods = crate::values::BgModifiers::empty();
+        f(&mut mods);
+        self.push_prop(PropValue::BackgroundImage(BgImageDecl::modifiers(mods)));
     }
 
     #[inline]
     fn push_mask_slot(&mut self, f: impl FnOnce(&mut MaskGradientSlots<OwnedStorage>)) {
         let mut slots = MaskGradientSlots::empty();
         f(&mut slots);
-        self.push_prop(PropValue::MaskImage(MaskImageDecl::Slots {
-            slots: Arc::new(slots),
-            resets_prior: false,
-        }));
+        self.push_prop(PropValue::MaskImage(MaskImageDecl::slots(slots, false)));
+    }
+
+    #[inline]
+    fn push_mask_mod(&mut self, f: impl FnOnce(&mut crate::values::MaskModifiers<OwnedStorage>)) {
+        let mut mods = crate::values::MaskModifiers::empty();
+        f(&mut mods);
+        self.push_prop(PropValue::MaskImage(MaskImageDecl::modifiers(mods)));
     }
 
     #[inline]
@@ -408,10 +376,7 @@ pub(super) trait SpecBuilderSink {
                 slots.edge_stops[edge] = Some(st);
             }
         }
-        self.push_prop(PropValue::MaskImage(MaskImageDecl::Slots {
-            slots: Arc::new(slots),
-            resets_prior: false,
-        }));
+        self.push_prop(PropValue::MaskImage(MaskImageDecl::slots(slots, false)));
     }
 
     #[inline]
@@ -451,7 +416,7 @@ pub(super) trait SpecBuilderSink {
 
     #[inline]
     fn push_ring(&mut self, r: RingDecl<OwnedStorage>) {
-        self.push_prop(PropValue::Ring(r));
+        self.push_prop(PropValue::Ring(crate::storage::RefSpec::new(r)));
     }
 }
 
@@ -469,6 +434,7 @@ impl SpecBuilderSink for IssStyle {
             dir,
             prop,
             tier: IntraTier::Normal,
+            order: prop.meta().order,
             value,
         };
         *self = core::mem::take(self).with(StyleSpec::from_single_rule(rule));
@@ -487,6 +453,7 @@ impl SpecBuilderSink for IssStyle {
             dir: DirMask::Both,
             prop,
             tier,
+            order: prop.meta().order,
             value,
         };
         *self = core::mem::take(self).with(StyleSpec::from_single_rule(rule));
@@ -927,6 +894,7 @@ impl SpecBuilderSink for VariantBuilder {
             dir: self.dir,
             prop,
             tier: self.tier,
+            order: prop.meta().order,
             value,
         };
         self.spec = core::mem::take(&mut self.spec).with(StyleSpec::from_single_rule(rule));
@@ -940,6 +908,7 @@ impl SpecBuilderSink for VariantBuilder {
             dir: intersect_dir_mask(self.dir, dir),
             prop,
             tier: self.tier,
+            order: prop.meta().order,
             value,
         };
         self.spec = core::mem::take(&mut self.spec).with(StyleSpec::from_single_rule(rule));
@@ -959,6 +928,7 @@ impl SpecBuilderSink for VariantBuilder {
             dir: self.dir,
             prop,
             tier,
+            order: prop.meta().order,
             value,
         };
         self.spec = core::mem::take(&mut self.spec).with(StyleSpec::from_single_rule(rule));

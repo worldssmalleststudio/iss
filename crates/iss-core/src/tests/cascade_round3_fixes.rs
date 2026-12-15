@@ -434,15 +434,15 @@ fn r3_p1_3_p1_4_p1_5_p1_6_p1_7_pseudo_bucket_container_builder_nested_and_pseudo
     assert_eq!(cq_800.container_type(), ContainerType::InlineSize);
     assert_eq!(cq_800.container_name(), Some("sidebar"));
 
-    // P1-4.2: !important @container overrides survive merge with non-important @container / @container-normal
+    // P1-4.2: !important @container overrides survive CSS cascade with non-important @container / @container-normal
     let imp_norm = parse_classes("@container-normal!")
         .unwrap()
-        .merge(parse_classes("@container").unwrap());
+        .concat_tw_cascade(parse_classes("@container").unwrap());
     assert_eq!(imp_norm.container_type(), ContainerType::Normal);
 
     let imp_cont = parse_classes("@container!")
         .unwrap()
-        .merge(parse_classes("@container-normal").unwrap());
+        .concat_tw_cascade(parse_classes("@container-normal").unwrap());
     assert_eq!(imp_cont.container_type(), ContainerType::InlineSize);
 
     // P1-5.1: VariantBuilder::children(|s| s.hover(...)) matches *:hover:text-white

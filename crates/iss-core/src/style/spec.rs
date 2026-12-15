@@ -11,7 +11,7 @@ use crate::schema::{PropBitSet, PropId, PropValue};
 use crate::storage::{OwnedStorage, StaticStorage, Storage};
 use crate::style::{
     AnPlusB, AttrKind, AttrTarget, ContainerType, IssDirection, MediaPref, NodeStateFlags,
-    PseudoElement, SimpleState,
+    PropertyOrder, PseudoElement, SimpleState,
 };
 use crate::token::{TokenExpr, TokenRef};
 
@@ -333,13 +333,165 @@ impl<S: Storage> SelectorAtom<S> {
 }
 
 #[inline]
-fn cmp_opt_str<S: Storage>(a: &Option<S::Str>, b: &Option<S::Str>) -> Ordering {
+fn cmp_opt_str_cross<S1: Storage, S2: Storage>(
+    a: &Option<S1::Str>,
+    b: &Option<S2::Str>,
+) -> Ordering {
     match (a, b) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
         (Some(x), Some(y)) => x.as_ref().cmp(y.as_ref()),
     }
+}
+
+/// Cross-storage total ordering over [`SelectorAtom`] (zero-alloc across `StaticStorage` and `OwnedStorage`).
+pub fn cmp_selector_atoms<S1: Storage, S2: Storage>(
+    a: &SelectorAtom<S1>,
+    b: &SelectorAtom<S2>,
+) -> Ordering {
+    let ord = a.discriminant_rank().cmp(&b.discriminant_rank());
+    if ord != Ordering::Equal {
+        return ord;
+    }
+    match (a, b) {
+        (SelectorAtom::Structural(a), SelectorAtom::Structural(b)) => a.cmp(b),
+        (SelectorAtom::NthChild(a), SelectorAtom::NthChild(b))
+        | (SelectorAtom::NthLastChild(a), SelectorAtom::NthLastChild(b))
+        | (SelectorAtom::NthOfType(a), SelectorAtom::NthOfType(b))
+        | (SelectorAtom::NthLastOfType(a), SelectorAtom::NthLastOfType(b)) => a.cmp(b),
+        (
+            SelectorAtom::Group { state: s1, name: n1 },
+            SelectorAtom::Group { state: s2, name: n2 },
+        )
+        | (
+            SelectorAtom::GroupNot { state: s1, name: n1 },
+            SelectorAtom::GroupNot { state: s2, name: n2 },
+        )
+        | (
+            SelectorAtom::Peer { state: s1, name: n1 },
+            SelectorAtom::Peer { state: s2, name: n2 },
+        )
+        | (
+            SelectorAtom::PeerNot { state: s1, name: n1 },
+            SelectorAtom::PeerNot { state: s2, name: n2 },
+        ) => s1
+            .cmp(s2)
+            .then_with(|| cmp_opt_str_cross::<S1, S2>(n1, n2)),
+        (SelectorAtom::DirectChild, SelectorAtom::DirectChild)
+        | (SelectorAtom::AllDescendants, SelectorAtom::AllDescendants) => Ordering::Equal,
+        (SelectorAtom::SelfState(a), SelectorAtom::SelfState(b))
+        | (SelectorAtom::NotState(a), SelectorAtom::NotState(b)) => a.cmp(b),
+        (SelectorAtom::Pseudo(a), SelectorAtom::Pseudo(b)) => a.cmp(b),
+        (SelectorAtom::Media(a), SelectorAtom::Media(b)) => a.cmp(b),
+        (
+            SelectorAtom::ContainerMin { px_q: p1, name: n1 },
+            SelectorAtom::ContainerMin { px_q: p2, name: n2 },
+        )
+        | (
+            SelectorAtom::ContainerMax { px_q: p1, name: n1 },
+            SelectorAtom::ContainerMax { px_q: p2, name: n2 },
+        ) => p1
+            .cmp(p2)
+            .then_with(|| cmp_opt_str_cross::<S1, S2>(n1, n2)),
+        (SelectorAtom::HasState(a), SelectorAtom::HasState(b))
+        | (SelectorAtom::NotHas(a), SelectorAtom::NotHas(b))
+        | (SelectorAtom::InState(a), SelectorAtom::InState(b))
+        | (SelectorAtom::NotIn(a), SelectorAtom::NotIn(b)) => a.cmp(b),
+        (SelectorAtom::HasArbitrary(a), SelectorAtom::HasArbitrary(b))
+        | (SelectorAtom::InArbitrary(a), SelectorAtom::InArbitrary(b))
+        | (SelectorAtom::NotArbitrary(a), SelectorAtom::NotArbitrary(b))
+        | (SelectorAtom::Arbitrary(a), SelectorAtom::Arbitrary(b)) => a.as_ref().cmp(b.as_ref()),
+        (
+            SelectorAtom::GroupHas { state: s1, name: n1 },
+            SelectorAtom::GroupHas { state: s2, name: n2 },
+        )
+        | (
+            SelectorAtom::PeerHas { state: s1, name: n1 },
+            SelectorAtom::PeerHas { state: s2, name: n2 },
+        )
+        | (
+            SelectorAtom::NotGroup { state: s1, name: n1 },
+            SelectorAtom::NotGroup { state: s2, name: n2 },
+        )
+        | (
+            SelectorAtom::NotPeer { state: s1, name: n1 },
+            SelectorAtom::NotPeer { state: s2, name: n2 },
+        ) => s1
+            .cmp(s2)
+            .then_with(|| cmp_opt_str_cross::<S1, S2>(n1, n2)),
+        (
+            SelectorAtom::GroupHasArbitrary { raw: r1, name: n1 },
+            SelectorAtom::GroupHasArbitrary { raw: r2, name: n2 },
+        )
+        | (
+            SelectorAtom::PeerHasArbitrary { raw: r1, name: n1 },
+            SelectorAtom::PeerHasArbitrary { raw: r2, name: n2 },
+        ) => r1
+            .as_ref()
+            .cmp(r2.as_ref())
+            .then_with(|| cmp_opt_str_cross::<S1, S2>(n1, n2)),
+        (SelectorAtom::NotNthChild(a), SelectorAtom::NotNthChild(b))
+        | (SelectorAtom::NotNthLastChild(a), SelectorAtom::NotNthLastChild(b))
+        | (SelectorAtom::NotNthOfType(a), SelectorAtom::NotNthOfType(b))
+        | (SelectorAtom::NotNthLastOfType(a), SelectorAtom::NotNthLastOfType(b)) => a.cmp(b),
+        (
+            SelectorAtom::Attr {
+                kind: k1,
+                target: t1,
+                key: key1,
+                value: v1,
+                scope_name: sc1,
+            },
+            SelectorAtom::Attr {
+                kind: k2,
+                target: t2,
+                key: key2,
+                value: v2,
+                scope_name: sc2,
+            },
+        ) => k1
+            .cmp(k2)
+            .then_with(|| t1.cmp(t2))
+            .then_with(|| key1.as_ref().cmp(key2.as_ref()))
+            .then_with(|| cmp_opt_str_cross::<S1, S2>(v1, v2))
+            .then_with(|| cmp_opt_str_cross::<S1, S2>(sc1, sc2)),
+        _ => Ordering::Equal,
+    }
+}
+
+/// Cross-storage total ordering over [`Predicate`] (zero-alloc across `StaticStorage` and `OwnedStorage`).
+pub fn cmp_predicates<S1: Storage, S2: Storage>(
+    a: &Predicate<S1>,
+    b: &Predicate<S2>,
+) -> Ordering {
+    let a_rvp = (a.media_flags & MediaFlags::RESOLVED_VP) != 0;
+    let b_rvp = (b.media_flags & MediaFlags::RESOLVED_VP) != 0;
+    a.specificity
+        .cmp(&b.specificity)
+        .then_with(|| a.vp_min_q.cmp(&b.vp_min_q))
+        .then_with(|| a.vp_max_q.cmp(&b.vp_max_q))
+        .then_with(|| a_rvp.cmp(&b_rvp))
+        .then_with(|| a.cq_min_q.cmp(&b.cq_min_q))
+        .then_with(|| a.cq_max_q.cmp(&b.cq_max_q))
+        .then_with(|| {
+            (a.media_flags & !MediaFlags::RESOLVED_VP)
+                .cmp(&(b.media_flags & !MediaFlags::RESOLVED_VP))
+        })
+        .then_with(|| a.state_band.cmp(&b.state_band))
+        .then_with(|| a.state_subrank.cmp(&b.state_subrank))
+        .then_with(|| a.state_mask.cmp(&b.state_mask))
+        .then_with(|| {
+            let ca = a.chain.as_ref();
+            let cb = b.chain.as_ref();
+            for (x, y) in ca.iter().zip(cb.iter()) {
+                let ord = cmp_selector_atoms(x, y);
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            ca.len().cmp(&cb.len())
+        })
 }
 
 impl<S: Storage> PartialOrd for SelectorAtom<S> {
@@ -350,87 +502,9 @@ impl<S: Storage> PartialOrd for SelectorAtom<S> {
 }
 
 impl<S: Storage> Ord for SelectorAtom<S> {
+    #[inline]
     fn cmp(&self, other: &Self) -> Ordering {
-        let ord = self.discriminant_rank().cmp(&other.discriminant_rank());
-        if ord != Ordering::Equal {
-            return ord;
-        }
-        match (self, other) {
-            (Self::Structural(a), Self::Structural(b)) => a.cmp(b),
-            (Self::NthChild(a), Self::NthChild(b))
-            | (Self::NthLastChild(a), Self::NthLastChild(b))
-            | (Self::NthOfType(a), Self::NthOfType(b))
-            | (Self::NthLastOfType(a), Self::NthLastOfType(b)) => a.cmp(b),
-            (Self::Group { state: s1, name: n1 }, Self::Group { state: s2, name: n2 })
-            | (Self::GroupNot { state: s1, name: n1 }, Self::GroupNot { state: s2, name: n2 })
-            | (Self::Peer { state: s1, name: n1 }, Self::Peer { state: s2, name: n2 })
-            | (Self::PeerNot { state: s1, name: n1 }, Self::PeerNot { state: s2, name: n2 }) => {
-                s1.cmp(s2).then_with(|| cmp_opt_str::<S>(n1, n2))
-            }
-            (Self::DirectChild, Self::DirectChild)
-            | (Self::AllDescendants, Self::AllDescendants) => Ordering::Equal,
-            (Self::SelfState(a), Self::SelfState(b)) | (Self::NotState(a), Self::NotState(b)) => {
-                a.cmp(b)
-            }
-            (Self::Pseudo(a), Self::Pseudo(b)) => a.cmp(b),
-            (Self::Media(a), Self::Media(b)) => a.cmp(b),
-            (
-                Self::ContainerMin { px_q: p1, name: n1 },
-                Self::ContainerMin { px_q: p2, name: n2 },
-            )
-            | (
-                Self::ContainerMax { px_q: p1, name: n1 },
-                Self::ContainerMax { px_q: p2, name: n2 },
-            ) => p1.cmp(p2).then_with(|| cmp_opt_str::<S>(n1, n2)),
-            (Self::HasState(a), Self::HasState(b))
-            | (Self::NotHas(a), Self::NotHas(b))
-            | (Self::InState(a), Self::InState(b))
-            | (Self::NotIn(a), Self::NotIn(b)) => a.cmp(b),
-            (Self::HasArbitrary(a), Self::HasArbitrary(b))
-            | (Self::InArbitrary(a), Self::InArbitrary(b))
-            | (Self::NotArbitrary(a), Self::NotArbitrary(b))
-            | (Self::Arbitrary(a), Self::Arbitrary(b)) => a.as_ref().cmp(b.as_ref()),
-            (Self::GroupHas { state: s1, name: n1 }, Self::GroupHas { state: s2, name: n2 })
-            | (Self::PeerHas { state: s1, name: n1 }, Self::PeerHas { state: s2, name: n2 })
-            | (Self::NotGroup { state: s1, name: n1 }, Self::NotGroup { state: s2, name: n2 })
-            | (Self::NotPeer { state: s1, name: n1 }, Self::NotPeer { state: s2, name: n2 }) => {
-                s1.cmp(s2).then_with(|| cmp_opt_str::<S>(n1, n2))
-            }
-            (
-                Self::GroupHasArbitrary { raw: r1, name: n1 },
-                Self::GroupHasArbitrary { raw: r2, name: n2 },
-            )
-            | (
-                Self::PeerHasArbitrary { raw: r1, name: n1 },
-                Self::PeerHasArbitrary { raw: r2, name: n2 },
-            ) => r1.as_ref().cmp(r2.as_ref()).then_with(|| cmp_opt_str::<S>(n1, n2)),
-            (Self::NotNthChild(a), Self::NotNthChild(b))
-            | (Self::NotNthLastChild(a), Self::NotNthLastChild(b))
-            | (Self::NotNthOfType(a), Self::NotNthOfType(b))
-            | (Self::NotNthLastOfType(a), Self::NotNthLastOfType(b)) => a.cmp(b),
-            (
-                Self::Attr {
-                    kind: k1,
-                    target: t1,
-                    key: key1,
-                    value: v1,
-                    scope_name: sc1,
-                },
-                Self::Attr {
-                    kind: k2,
-                    target: t2,
-                    key: key2,
-                    value: v2,
-                    scope_name: sc2,
-                },
-            ) => k1
-                .cmp(k2)
-                .then_with(|| t1.cmp(t2))
-                .then_with(|| key1.as_ref().cmp(key2.as_ref()))
-                .then_with(|| cmp_opt_str::<S>(v1, v2))
-                .then_with(|| cmp_opt_str::<S>(sc1, sc2)),
-            _ => Ordering::Equal,
-        }
+        cmp_selector_atoms(self, other)
     }
 }
 
@@ -536,46 +610,70 @@ impl SelectorMarkers<OwnedStorage> {
         }
     }
 
-    /// Associative, idempotent set union of markers (with right-biased container override).
-    pub fn union(&self, other: &Self) -> Self {
-        let mut g: Vec<Arc<str>> = self.group_names.iter().cloned().collect();
-        for name in other.group_names.iter() {
+    /// Associative, idempotent set union of markers directly over borrowed `S1`/`S2` storage.
+    pub fn union_borrowed<S1: Storage, S2: Storage>(
+        lhs: &SelectorMarkers<S1>,
+        rhs: &SelectorMarkers<S2>,
+    ) -> Self {
+        if lhs.is_empty() {
+            return rhs.to_owned_markers();
+        }
+        if rhs.is_empty() {
+            return lhs.to_owned_markers();
+        }
+        let mut g: Vec<Arc<str>> = lhs
+            .group_names
+            .as_ref()
+            .iter()
+            .map(|s| Arc::from(s.as_ref()))
+            .collect();
+        for name in rhs.group_names.as_ref() {
             if !g.iter().any(|x| x.as_ref() == name.as_ref()) {
-                g.push(Arc::clone(name));
+                g.push(Arc::from(name.as_ref()));
             }
         }
         g.sort_unstable_by(|a, b| a.as_ref().cmp(b.as_ref()));
 
-        let mut p: Vec<Arc<str>> = self.peer_names.iter().cloned().collect();
-        for name in other.peer_names.iter() {
+        let mut p: Vec<Arc<str>> = lhs
+            .peer_names
+            .as_ref()
+            .iter()
+            .map(|s| Arc::from(s.as_ref()))
+            .collect();
+        for name in rhs.peer_names.as_ref() {
             if !p.iter().any(|x| x.as_ref() == name.as_ref()) {
-                p.push(Arc::clone(name));
+                p.push(Arc::from(name.as_ref()));
             }
         }
         p.sort_unstable_by(|a, b| a.as_ref().cmp(b.as_ref()));
 
-        let container_type = if !matches!(other.container_type, ContainerType::None) {
-            other.container_type
+        let container_type = if !matches!(rhs.container_type, ContainerType::None) {
+            rhs.container_type
         } else {
-            self.container_type
+            lhs.container_type
         };
-        let container_name = if !matches!(other.container_type, ContainerType::None) {
-            other.container_name.clone()
+        let container_name = if !matches!(rhs.container_type, ContainerType::None) {
+            rhs.container_name.as_ref().map(|s| Arc::from(s.as_ref()))
         } else {
-            other
-                .container_name
-                .clone()
-                .or_else(|| self.container_name.clone())
+            rhs.container_name
+                .as_ref()
+                .map(|s| Arc::from(s.as_ref()))
+                .or_else(|| lhs.container_name.as_ref().map(|s| Arc::from(s.as_ref())))
         };
 
         Self {
-            is_group: self.is_group || other.is_group,
-            is_peer: self.is_peer || other.is_peer,
+            is_group: lhs.is_group || rhs.is_group,
+            is_peer: lhs.is_peer || rhs.is_peer,
             group_names: Arc::from(g),
             peer_names: Arc::from(p),
             container_type,
             container_name,
         }
+    }
+
+    /// Associative, idempotent set union of markers (with right-biased container override).
+    pub fn union(&self, other: &Self) -> Self {
+        Self::union_borrowed(self, other)
     }
 }
 
@@ -700,24 +798,9 @@ impl<S: Storage> PartialOrd for Predicate<S> {
 }
 
 impl<S: Storage> Ord for Predicate<S> {
+    #[inline]
     fn cmp(&self, other: &Self) -> Ordering {
-        let self_rvp = (self.media_flags & MediaFlags::RESOLVED_VP) != 0;
-        let other_rvp = (other.media_flags & MediaFlags::RESOLVED_VP) != 0;
-        self.specificity
-            .cmp(&other.specificity)
-            .then_with(|| self.vp_min_q.cmp(&other.vp_min_q))
-            .then_with(|| self.vp_max_q.cmp(&other.vp_max_q))
-            .then_with(|| self_rvp.cmp(&other_rvp))
-            .then_with(|| self.cq_min_q.cmp(&other.cq_min_q))
-            .then_with(|| self.cq_max_q.cmp(&other.cq_max_q))
-            .then_with(|| {
-                (self.media_flags & !MediaFlags::RESOLVED_VP)
-                    .cmp(&(other.media_flags & !MediaFlags::RESOLVED_VP))
-            })
-            .then_with(|| self.state_band.cmp(&other.state_band))
-            .then_with(|| self.state_subrank.cmp(&other.state_subrank))
-            .then_with(|| self.state_mask.cmp(&other.state_mask))
-            .then_with(|| self.chain.as_ref().cmp(other.chain.as_ref()))
+        cmp_predicates(self, other)
     }
 }
 
@@ -749,6 +832,83 @@ impl Predicate<StaticStorage> {
         state_mask: NodeStateFlags::NONE,
         chain: &[],
     };
+
+    /// Compact `const fn` constructor for pure state predicates (`hover:`, `focus:`, `disabled:`).
+    #[inline]
+    pub const fn state(
+        specificity: u8,
+        state_band: u8,
+        state_subrank: u8,
+        state_mask: u32,
+    ) -> Self {
+        Self {
+            specificity,
+            vp_min_q: 0,
+            vp_max_q: 0,
+            cq_min_q: 0,
+            cq_max_q: 0,
+            media_flags: 0,
+            state_band,
+            state_subrank,
+            state_mask: NodeStateFlags(state_mask),
+            chain: &[],
+        }
+    }
+
+    /// Compact `const fn` constructor for pure media predicates (`dark:`, `motion-reduce:`).
+    #[inline]
+    pub const fn media(media_flags: u8) -> Self {
+        Self {
+            specificity: 0,
+            vp_min_q: 0,
+            vp_max_q: 0,
+            cq_min_q: 0,
+            cq_max_q: 0,
+            media_flags,
+            state_band: 0,
+            state_subrank: 0,
+            state_mask: NodeStateFlags::NONE,
+            chain: &[],
+        }
+    }
+
+    /// Compact `const fn` constructor for pure viewport breakpoint predicates (`sm:`, `md:`, `max-lg:`).
+    #[inline]
+    pub const fn vp(vp_min_q: u16, vp_max_q: u16) -> Self {
+        Self {
+            specificity: 0,
+            vp_min_q,
+            vp_max_q,
+            cq_min_q: 0,
+            cq_max_q: 0,
+            media_flags: 0,
+            state_band: 0,
+            state_subrank: 0,
+            state_mask: NodeStateFlags::NONE,
+            chain: &[],
+        }
+    }
+
+    #[inline]
+    pub const fn summary_flags_const(&self) -> PredicateFlags {
+        let mut f = PredicateFlags::NONE;
+        if self.vp_min_q != 0 || self.vp_max_q != 0 {
+            f = f.union(PredicateFlags::HAS_RESPONSIVE);
+        }
+        if self.cq_min_q != 0 || self.cq_max_q != 0 {
+            f = f.union(PredicateFlags::HAS_CONTAINER);
+        }
+        if (self.media_flags & !MediaFlags::RESOLVED_VP) != 0 {
+            f = f.union(PredicateFlags::HAS_MEDIA);
+        }
+        if self.state_mask.0 != 0 {
+            f = f.union(PredicateFlags::HAS_STATE);
+        }
+        if !self.chain.is_empty() {
+            f = f.union(PredicateFlags::HAS_CHAIN);
+        }
+        f
+    }
 }
 
 impl Predicate<OwnedStorage> {
@@ -937,13 +1097,30 @@ impl<S: Storage> Predicate<S> {
 }
 
 /// One canonical authored CSS declaration inside [`StyleSpecData`].
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `order` preserves Tailwind CSS v4 `@layer utilities` shorthand/axis/side priority for
+/// opt-in [`StyleSpec::concat_tw_cascade`] while fitting inside existing alignment padding
+/// (0 extra bytes in `Rule<StaticStorage>`). Semantic equality compares
+/// `(predicate, dir, prop, tier, value)`.
+#[derive(Debug, Clone)]
 pub struct Rule<S: Storage> {
     pub predicate: Predicate<S>,
     pub dir: DirMask,
     pub prop: PropId,
     pub tier: IntraTier,
+    pub order: PropertyOrder,
     pub value: PropValue<S>,
+}
+
+impl<S: Storage> PartialEq for Rule<S> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.predicate == other.predicate
+            && self.dir == other.dir
+            && self.prop == other.prop
+            && self.tier == other.tier
+            && self.value == other.value
+    }
 }
 
 impl Copy for Rule<StaticStorage> {}
@@ -955,7 +1132,72 @@ impl<S: Storage> Rule<S> {
             dir: self.dir,
             prop: self.prop,
             tier: self.tier,
+            order: self.order,
             value: self.value.to_owned_value(),
+        }
+    }
+}
+
+impl Rule<StaticStorage> {
+    /// Compact `const fn` constructor for an unconditional base rule with default schema `order`.
+    #[inline]
+    pub const fn c(value: PropValue<StaticStorage>) -> Self {
+        let prop = value.prop_id();
+        Self {
+            predicate: Predicate::BASE,
+            dir: DirMask::Both,
+            prop,
+            tier: IntraTier::Normal,
+            order: prop.meta().order,
+            value,
+        }
+    }
+
+    /// Compact `const fn` constructor for an unconditional base rule with explicit `order`.
+    #[inline]
+    pub const fn co(order: u16, value: PropValue<StaticStorage>) -> Self {
+        let prop = value.prop_id();
+        Self {
+            predicate: Predicate::BASE,
+            dir: DirMask::Both,
+            prop,
+            tier: IntraTier::Normal,
+            order: PropertyOrder(order),
+            value,
+        }
+    }
+
+    /// Compact `const fn` constructor for a conditional rule with `Both`, `Normal`, and default `order`.
+    #[inline]
+    pub const fn p(predicate: Predicate<StaticStorage>, value: PropValue<StaticStorage>) -> Self {
+        let prop = value.prop_id();
+        Self {
+            predicate,
+            dir: DirMask::Both,
+            prop,
+            tier: IntraTier::Normal,
+            order: prop.meta().order,
+            value,
+        }
+    }
+
+    /// Compact `const fn` constructor for a full rule (derives `prop` from `value`).
+    #[inline]
+    pub const fn f(
+        predicate: Predicate<StaticStorage>,
+        dir: DirMask,
+        tier: IntraTier,
+        order: u16,
+        value: PropValue<StaticStorage>,
+    ) -> Self {
+        let prop = value.prop_id();
+        Self {
+            predicate,
+            dir,
+            prop,
+            tier,
+            order: PropertyOrder(order),
+            value,
         }
     }
 }
@@ -970,6 +1212,7 @@ impl Rule<OwnedStorage> {
             dir: DirMask::Both,
             prop,
             tier: IntraTier::Normal,
+            order: prop.meta().order,
             value,
         }
     }
@@ -1028,6 +1271,56 @@ impl StaticStyleSpec {
         present_mask: PropBitSet::EMPTY,
         predicate_flags: PredicateFlags::NONE,
     };
+
+    /// Constructs a `.rodata` [`StaticStyleSpec`] from canonical rules, tokens, and markers,
+    /// deriving `present_mask` and `predicate_flags` at compile time.
+    #[inline]
+    pub const fn from_parts(
+        rules: &'static [Rule<StaticStorage>],
+        tokens: &'static [TokenRule<StaticStorage>],
+        markers: SelectorMarkers<StaticStorage>,
+    ) -> Self {
+        let mut present_mask = PropBitSet::EMPTY;
+        let mut predicate_flags = PredicateFlags::NONE;
+        let mut i = 0;
+        while i < rules.len() {
+            let r = &rules[i];
+            present_mask = present_mask.with(r.prop);
+            predicate_flags = predicate_flags.union(r.predicate.summary_flags_const());
+            if !matches!(r.dir, DirMask::Both) {
+                predicate_flags = predicate_flags.union(PredicateFlags::HAS_DIR_SENSITIVE);
+            }
+            if matches!(r.tier, IntraTier::Important) {
+                predicate_flags = predicate_flags.union(PredicateFlags::HAS_IMPORTANT);
+            }
+            i += 1;
+        }
+        let mut j = 0;
+        while j < tokens.len() {
+            let t = &tokens[j];
+            predicate_flags = predicate_flags.union(t.predicate.summary_flags_const());
+            if !matches!(t.dir, DirMask::Both) {
+                predicate_flags = predicate_flags.union(PredicateFlags::HAS_DIR_SENSITIVE);
+            }
+            if matches!(t.tier, IntraTier::Important) {
+                predicate_flags = predicate_flags.union(PredicateFlags::HAS_IMPORTANT);
+            }
+            j += 1;
+        }
+        Self {
+            rules,
+            tokens,
+            markers,
+            present_mask,
+            predicate_flags,
+        }
+    }
+
+    /// Compact `const fn` constructor for the common rule-only `.rodata` style (empty tokens & markers).
+    #[inline]
+    pub const fn from_rules(rules: &'static [Rule<StaticStorage>]) -> Self {
+        Self::from_parts(rules, &[], SelectorMarkers::EMPTY)
+    }
 }
 
 impl<S: Storage> StyleSpecData<S> {
@@ -1149,12 +1442,16 @@ impl PartialEq for TwStyle {
     }
 }
 
-// Mandatory compile-time invariants (RFC-00 / RFC-01).
+// Mandatory compile-time invariants (RFC-00 / RFC-01 / Stage H1 .rodata budget).
 const _: () = assert!(!core::mem::needs_drop::<StaticStyleSpec>());
 const _: () = assert!(!core::mem::needs_drop::<TwStyle>());
 const _: () = assert!(core::mem::size_of::<TwStyle>() == core::mem::size_of::<usize>());
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<TwStyle>() == 8);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<PropValue<StaticStorage>>() <= 48);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<Rule<StaticStorage>>() <= 88);
 
 /// Composable authored style (static `.rodata` borrow or O(1)-cloned `Arc<OwnedStyleSpec>`).
 ///
@@ -1584,6 +1881,13 @@ mod emit_impls {
 
     impl EmitConst for SelectorMarkers<OwnedStorage> {
         fn emit_const(&self, out: &mut String, root: &str) {
+            if self.is_empty() {
+                let _ = write!(
+                    out,
+                    "{root}::style::spec::SelectorMarkers::EMPTY"
+                );
+                return;
+            }
             let _ = write!(
                 out,
                 "{root}::style::spec::SelectorMarkers::<{root}::storage::StaticStorage> {{ is_group: "
@@ -1605,10 +1909,54 @@ mod emit_impls {
 
     impl EmitConst for Predicate<OwnedStorage> {
         fn emit_const(&self, out: &mut String, root: &str) {
-            if self.is_base() {
+            if self.is_base() && self.media_flags == 0 {
+                let _ = write!(out, "{root}::style::spec::Predicate::BASE");
+                return;
+            }
+            if self.vp_min_q == 0
+                && self.vp_max_q == 0
+                && self.cq_min_q == 0
+                && self.cq_max_q == 0
+                && self.media_flags == 0
+                && self.chain.is_empty()
+            {
                 let _ = write!(
                     out,
-                    "{root}::style::spec::Predicate::<{root}::storage::StaticStorage>::BASE"
+                    "{root}::style::spec::Predicate::state({},{},{},{:#x})",
+                    self.specificity, self.state_band, self.state_subrank, self.state_mask.0
+                );
+                return;
+            }
+            if self.specificity == 0
+                && self.vp_min_q == 0
+                && self.vp_max_q == 0
+                && self.cq_min_q == 0
+                && self.cq_max_q == 0
+                && self.state_band == 0
+                && self.state_subrank == 0
+                && self.state_mask.0 == 0
+                && self.chain.is_empty()
+            {
+                let _ = write!(
+                    out,
+                    "{root}::style::spec::Predicate::media({})",
+                    self.media_flags
+                );
+                return;
+            }
+            if self.specificity == 0
+                && self.cq_min_q == 0
+                && self.cq_max_q == 0
+                && self.media_flags == 0
+                && self.state_band == 0
+                && self.state_subrank == 0
+                && self.state_mask.0 == 0
+                && self.chain.is_empty()
+            {
+                let _ = write!(
+                    out,
+                    "{root}::style::spec::Predicate::vp({},{})",
+                    self.vp_min_q, self.vp_max_q
                 );
                 return;
             }
@@ -1633,20 +1981,38 @@ mod emit_impls {
 
     impl EmitConst for Rule<OwnedStorage> {
         fn emit_const(&self, out: &mut String, root: &str) {
-            let _ = write!(
-                out,
-                "{root}::style::spec::Rule::<{root}::storage::StaticStorage> {{ predicate: "
-            );
+            let default_order = self.prop.meta().order;
+            let is_pure_base = self.predicate.is_base() && self.predicate.media_flags == 0;
+            if is_pure_base && self.dir == DirMask::Both && self.tier == IntraTier::Normal {
+                if self.order == default_order {
+                    let _ = write!(out, "{root}::style::spec::Rule::c(");
+                } else {
+                    let _ = write!(out, "{root}::style::spec::Rule::co({},", self.order.0);
+                }
+                self.value.emit_const(out, root);
+                out.push(')');
+                return;
+            }
+            if self.dir == DirMask::Both
+                && self.tier == IntraTier::Normal
+                && self.order == default_order
+            {
+                let _ = write!(out, "{root}::style::spec::Rule::p(");
+                self.predicate.emit_const(out, root);
+                out.push(',');
+                self.value.emit_const(out, root);
+                out.push(')');
+                return;
+            }
+            let _ = write!(out, "{root}::style::spec::Rule::f(");
             self.predicate.emit_const(out, root);
-            out.push_str(", dir: ");
+            out.push(',');
             self.dir.emit_const(out, root);
-            out.push_str(", prop: ");
-            self.prop.emit_const(out, root);
-            out.push_str(", tier: ");
+            out.push(',');
             self.tier.emit_const(out, root);
-            out.push_str(", value: ");
+            let _ = write!(out, ",{},", self.order.0);
             self.value.emit_const(out, root);
-            out.push_str(" }");
+            out.push(')');
         }
     }
 
@@ -1673,6 +2039,37 @@ mod emit_impls {
         fn emit_const(&self, out: &mut String, root: &str) {
             if self.is_empty() {
                 let _ = write!(out, "{root}::style::spec::StaticStyleSpec::EMPTY");
+                return;
+            }
+            if !self.predicate_flags.contains(PredicateFlags::RTL_RESOLVED) {
+                if self.tokens.is_empty() && self.markers.is_empty() {
+                    let _ = write!(out, "{root}::style::spec::StaticStyleSpec::from_rules(&[");
+                    for (i, r) in self.rules.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        r.emit_const(out, root);
+                    }
+                    out.push_str("])");
+                    return;
+                }
+                let _ = write!(out, "{root}::style::spec::StaticStyleSpec::from_parts(&[");
+                for (i, r) in self.rules.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    r.emit_const(out, root);
+                }
+                out.push_str("],&[");
+                for (i, t) in self.tokens.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    t.emit_const(out, root);
+                }
+                out.push_str("],");
+                self.markers.emit_const(out, root);
+                out.push(')');
                 return;
             }
             let _ = write!(out, "{root}::style::spec::StaticStyleSpec {{ rules: ");

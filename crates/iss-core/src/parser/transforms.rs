@@ -465,16 +465,18 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
     if let Some(rest) = token.strip_prefix("perspective-origin-") {
         if let Some(p) = parse_origin_preset(rest) {
             let (x, y) = bg_pos_preset_to_lengths(p);
-            sink.push_base(PropValue::PerspectiveOrigin([x, y]));
+            sink.push_base(PropValue::PerspectiveOrigin(crate::storage::RefSpec::new([
+                x, y,
+            ])));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let (x, y) = parse_bg_position_arbitrary(inner)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::PerspectiveOrigin([
+            sink.push_base(PropValue::PerspectiveOrigin(crate::storage::RefSpec::new([
                 bg_coord_to_length_expr(x),
                 bg_coord_to_length_expr(y),
-            ]));
+            ])));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -491,17 +493,21 @@ pub(super) fn try_apply_table_transform_token<T: StyleSink>(
     if let Some(rest) = token.strip_prefix("origin-") {
         if let Some(p) = parse_origin_preset(rest) {
             let (x, y) = bg_pos_preset_to_lengths(p);
-            sink.push_base(PropValue::TransformOrigin([x, y, LengthExpr::Px(0.0)]));
+            sink.push_base(PropValue::TransformOrigin(crate::storage::RefSpec::new([
+                x,
+                y,
+                LengthExpr::Px(0.0),
+            ])));
             return Ok(true);
         }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let (x, y, z) = parse_origin_arbitrary(inner)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            sink.push_base(PropValue::TransformOrigin([
+            sink.push_base(PropValue::TransformOrigin(crate::storage::RefSpec::new([
                 bg_coord_to_length_expr(x),
                 bg_coord_to_length_expr(y),
                 LengthExpr::Px(z.unwrap_or(0.0)),
-            ]));
+            ])));
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));

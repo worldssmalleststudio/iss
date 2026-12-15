@@ -19,41 +19,41 @@ use crate::values::{
 macro_rules! impl_visual_builders {
     ($target:ty) => {
         impl $target {
-            #[inline] pub fn bg_blend_normal(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Normal)); self }
-            #[inline] pub fn bg_blend_multiply(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Multiply)); self }
-            #[inline] pub fn bg_blend_screen(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Screen)); self }
-            #[inline] pub fn bg_blend_overlay(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Overlay)); self }
-            #[inline] pub fn bg_blend_darken(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Darken)); self }
-            #[inline] pub fn bg_blend_lighten(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Lighten)); self }
-            #[inline] pub fn bg_blend_color_dodge(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::ColorDodge)); self }
-            #[inline] pub fn bg_blend_color_burn(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::ColorBurn)); self }
-            #[inline] pub fn bg_blend_hard_light(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::HardLight)); self }
-            #[inline] pub fn bg_blend_soft_light(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::SoftLight)); self }
-            #[inline] pub fn bg_blend_difference(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Difference)); self }
-            #[inline] pub fn bg_blend_exclusion(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Exclusion)); self }
-            #[inline] pub fn bg_blend_hue(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Hue)); self }
-            #[inline] pub fn bg_blend_saturation(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Saturation)); self }
-            #[inline] pub fn bg_blend_color(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Color)); self }
-            #[inline] pub fn bg_blend_luminosity(mut self) -> Self { self.push_bg_slot(|s| s.blend = Some(BgBlendMode::Luminosity)); self }
-            #[inline] pub fn bg_fixed(mut self) -> Self { self.push_bg_slot(|s| s.attachment = Some(BgAttachment::Fixed)); self }
-            #[inline] pub fn bg_local(mut self) -> Self { self.push_bg_slot(|s| s.attachment = Some(BgAttachment::Local)); self }
-            #[inline] pub fn bg_scroll(mut self) -> Self { self.push_bg_slot(|s| s.attachment = Some(BgAttachment::Scroll)); self }
+            #[inline] pub fn bg_blend_normal(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Normal)); self }
+            #[inline] pub fn bg_blend_multiply(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Multiply)); self }
+            #[inline] pub fn bg_blend_screen(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Screen)); self }
+            #[inline] pub fn bg_blend_overlay(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Overlay)); self }
+            #[inline] pub fn bg_blend_darken(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Darken)); self }
+            #[inline] pub fn bg_blend_lighten(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Lighten)); self }
+            #[inline] pub fn bg_blend_color_dodge(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::ColorDodge)); self }
+            #[inline] pub fn bg_blend_color_burn(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::ColorBurn)); self }
+            #[inline] pub fn bg_blend_hard_light(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::HardLight)); self }
+            #[inline] pub fn bg_blend_soft_light(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::SoftLight)); self }
+            #[inline] pub fn bg_blend_difference(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Difference)); self }
+            #[inline] pub fn bg_blend_exclusion(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Exclusion)); self }
+            #[inline] pub fn bg_blend_hue(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Hue)); self }
+            #[inline] pub fn bg_blend_saturation(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Saturation)); self }
+            #[inline] pub fn bg_blend_color(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Color)); self }
+            #[inline] pub fn bg_blend_luminosity(mut self) -> Self { self.push_bg_mod(|s| s.blend = Some(BgBlendMode::Luminosity)); self }
+            #[inline] pub fn bg_fixed(mut self) -> Self { self.push_bg_mod(|s| s.attachment = Some(BgAttachment::Fixed)); self }
+            #[inline] pub fn bg_local(mut self) -> Self { self.push_bg_mod(|s| s.attachment = Some(BgAttachment::Local)); self }
+            #[inline] pub fn bg_scroll(mut self) -> Self { self.push_bg_mod(|s| s.attachment = Some(BgAttachment::Scroll)); self }
             #[inline] pub fn bg_clip_border(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Border)); self }
             #[inline] pub fn bg_clip_padding(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Padding)); self }
             #[inline] pub fn bg_clip_content(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Content)); self }
             #[inline] pub fn bg_clip_text(mut self) -> Self { self.push_prop(PropValue::BackgroundClip(BgClip::Text)); self }
-            #[inline] pub fn bg_origin_border(mut self) -> Self { self.push_bg_slot(|s| s.origin = Some(BgOrigin::Border)); self }
-            #[inline] pub fn bg_origin_padding(mut self) -> Self { self.push_bg_slot(|s| s.origin = Some(BgOrigin::Padding)); self }
-            #[inline] pub fn bg_origin_content(mut self) -> Self { self.push_bg_slot(|s| s.origin = Some(BgOrigin::Content)); self }
-            #[inline] pub fn bg_repeat(mut self) -> Self { self.push_bg_slot(|s| s.repeat = Some(BgRepeat::Repeat)); self }
-            #[inline] pub fn bg_no_repeat(mut self) -> Self { self.push_bg_slot(|s| s.repeat = Some(BgRepeat::NoRepeat)); self }
-            #[inline] pub fn bg_repeat_x(mut self) -> Self { self.push_bg_slot(|s| s.repeat = Some(BgRepeat::RepeatX)); self }
-            #[inline] pub fn bg_repeat_y(mut self) -> Self { self.push_bg_slot(|s| s.repeat = Some(BgRepeat::RepeatY)); self }
-            #[inline] pub fn bg_repeat_space(mut self) -> Self { self.push_bg_slot(|s| s.repeat = Some(BgRepeat::Space)); self }
-            #[inline] pub fn bg_repeat_round(mut self) -> Self { self.push_bg_slot(|s| s.repeat = Some(BgRepeat::Round)); self }
-            #[inline] pub fn bg_auto(mut self) -> Self { self.push_bg_slot(|s| s.size = Some(BgSize::Auto)); self }
-            #[inline] pub fn bg_cover(mut self) -> Self { self.push_bg_slot(|s| s.size = Some(BgSize::Cover)); self }
-            #[inline] pub fn bg_contain(mut self) -> Self { self.push_bg_slot(|s| s.size = Some(BgSize::Contain)); self }
+            #[inline] pub fn bg_origin_border(mut self) -> Self { self.push_bg_mod(|s| s.origin = Some(BgOrigin::Border)); self }
+            #[inline] pub fn bg_origin_padding(mut self) -> Self { self.push_bg_mod(|s| s.origin = Some(BgOrigin::Padding)); self }
+            #[inline] pub fn bg_origin_content(mut self) -> Self { self.push_bg_mod(|s| s.origin = Some(BgOrigin::Content)); self }
+            #[inline] pub fn bg_repeat(mut self) -> Self { self.push_bg_mod(|s| s.repeat = Some(BgRepeat::Repeat)); self }
+            #[inline] pub fn bg_no_repeat(mut self) -> Self { self.push_bg_mod(|s| s.repeat = Some(BgRepeat::NoRepeat)); self }
+            #[inline] pub fn bg_repeat_x(mut self) -> Self { self.push_bg_mod(|s| s.repeat = Some(BgRepeat::RepeatX)); self }
+            #[inline] pub fn bg_repeat_y(mut self) -> Self { self.push_bg_mod(|s| s.repeat = Some(BgRepeat::RepeatY)); self }
+            #[inline] pub fn bg_repeat_space(mut self) -> Self { self.push_bg_mod(|s| s.repeat = Some(BgRepeat::Space)); self }
+            #[inline] pub fn bg_repeat_round(mut self) -> Self { self.push_bg_mod(|s| s.repeat = Some(BgRepeat::Round)); self }
+            #[inline] pub fn bg_auto(mut self) -> Self { self.push_bg_mod(|s| s.size = Some(BgSize::Auto)); self }
+            #[inline] pub fn bg_cover(mut self) -> Self { self.push_bg_mod(|s| s.size = Some(BgSize::Cover)); self }
+            #[inline] pub fn bg_contain(mut self) -> Self { self.push_bg_mod(|s| s.size = Some(BgSize::Contain)); self }
             // --- Shadows, Rings, Text Shadow, Blend, Mask ---
             #[inline] pub fn shadow_none(mut self) -> Self { self.push_shadow_slot(|s| s.outer_preset = Some(ShadowPreset::None)); self }
             #[inline] pub fn shadow_2xs(mut self) -> Self { self.push_shadow_slot(|s| s.outer_preset = Some(ShadowPreset::TwoXs)); self }
@@ -119,49 +119,49 @@ macro_rules! impl_visual_builders {
                 mix_blend_luminosity => PropValue::MixBlendMode(MixBlendMode::Luminosity);
                 mix_blend_plus_darker => PropValue::MixBlendMode(MixBlendMode::PlusDarker);
                 mix_blend_plus_lighter => PropValue::MixBlendMode(MixBlendMode::PlusLighter);
-                                                                                                                                                                                                                                                                                mask_none => PropValue::MaskImage(MaskImageDecl::None);
+                mask_none => PropValue::MaskImage(MaskImageDecl::none());
             }
 
-            #[inline] pub fn mask_clip_border(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::Border)); self }
-            #[inline] pub fn mask_clip_padding(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::Padding)); self }
-            #[inline] pub fn mask_clip_content(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::Content)); self }
-            #[inline] pub fn mask_clip_fill(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::Fill)); self }
-            #[inline] pub fn mask_clip_stroke(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::Stroke)); self }
-            #[inline] pub fn mask_clip_view(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::View)); self }
-            #[inline] pub fn mask_no_clip(mut self) -> Self { self.push_mask_slot(|s| s.clip = Some(MaskClip::NoClip)); self }
-            #[inline] pub fn mask_add(mut self) -> Self { self.push_mask_slot(|s| s.composite = Some(MaskComposite::Add)); self }
-            #[inline] pub fn mask_subtract(mut self) -> Self { self.push_mask_slot(|s| s.composite = Some(MaskComposite::Subtract)); self }
-            #[inline] pub fn mask_intersect(mut self) -> Self { self.push_mask_slot(|s| s.composite = Some(MaskComposite::Intersect)); self }
-            #[inline] pub fn mask_exclude(mut self) -> Self { self.push_mask_slot(|s| s.composite = Some(MaskComposite::Exclude)); self }
-            #[inline] pub fn mask_alpha(mut self) -> Self { self.push_mask_slot(|s| s.mode = Some(MaskMode::Alpha)); self }
-            #[inline] pub fn mask_luminance(mut self) -> Self { self.push_mask_slot(|s| s.mode = Some(MaskMode::Luminance)); self }
-            #[inline] pub fn mask_match(mut self) -> Self { self.push_mask_slot(|s| s.mode = Some(MaskMode::MatchSource)); self }
-            #[inline] pub fn mask_origin_border(mut self) -> Self { self.push_mask_slot(|s| s.origin = Some(MaskOrigin::Border)); self }
-            #[inline] pub fn mask_origin_padding(mut self) -> Self { self.push_mask_slot(|s| s.origin = Some(MaskOrigin::Padding)); self }
-            #[inline] pub fn mask_origin_content(mut self) -> Self { self.push_mask_slot(|s| s.origin = Some(MaskOrigin::Content)); self }
-            #[inline] pub fn mask_origin_fill(mut self) -> Self { self.push_mask_slot(|s| s.origin = Some(MaskOrigin::Fill)); self }
-            #[inline] pub fn mask_origin_stroke(mut self) -> Self { self.push_mask_slot(|s| s.origin = Some(MaskOrigin::Stroke)); self }
-            #[inline] pub fn mask_origin_view(mut self) -> Self { self.push_mask_slot(|s| s.origin = Some(MaskOrigin::View)); self }
-            #[inline] pub fn mask_top_left(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopLeft))); self }
-            #[inline] pub fn mask_top(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Top))); self }
-            #[inline] pub fn mask_top_right(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopRight))); self }
-            #[inline] pub fn mask_left(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Left))); self }
-            #[inline] pub fn mask_center(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Center))); self }
-            #[inline] pub fn mask_right(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Right))); self }
-            #[inline] pub fn mask_bottom_left(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomLeft))); self }
-            #[inline] pub fn mask_bottom(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Bottom))); self }
-            #[inline] pub fn mask_bottom_right(mut self) -> Self { self.push_mask_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomRight))); self }
-            #[inline] pub fn mask_repeat(mut self) -> Self { self.push_mask_slot(|s| s.repeat = Some(MaskRepeat::Repeat)); self }
-            #[inline] pub fn mask_no_repeat(mut self) -> Self { self.push_mask_slot(|s| s.repeat = Some(MaskRepeat::NoRepeat)); self }
-            #[inline] pub fn mask_repeat_x(mut self) -> Self { self.push_mask_slot(|s| s.repeat = Some(MaskRepeat::RepeatX)); self }
-            #[inline] pub fn mask_repeat_y(mut self) -> Self { self.push_mask_slot(|s| s.repeat = Some(MaskRepeat::RepeatY)); self }
-            #[inline] pub fn mask_repeat_space(mut self) -> Self { self.push_mask_slot(|s| s.repeat = Some(MaskRepeat::Space)); self }
-            #[inline] pub fn mask_repeat_round(mut self) -> Self { self.push_mask_slot(|s| s.repeat = Some(MaskRepeat::Round)); self }
-            #[inline] pub fn mask_auto(mut self) -> Self { self.push_mask_slot(|s| s.size = Some(BgSize::Auto)); self }
-            #[inline] pub fn mask_cover(mut self) -> Self { self.push_mask_slot(|s| s.size = Some(BgSize::Cover)); self }
-            #[inline] pub fn mask_contain(mut self) -> Self { self.push_mask_slot(|s| s.size = Some(BgSize::Contain)); self }
-            #[inline] pub fn mask_type_alpha(mut self) -> Self { self.push_mask_slot(|s| s.mask_type = Some(MaskType::Alpha)); self }
-            #[inline] pub fn mask_type_luminance(mut self) -> Self { self.push_mask_slot(|s| s.mask_type = Some(MaskType::Luminance)); self }
+            #[inline] pub fn mask_clip_border(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::Border)); self }
+            #[inline] pub fn mask_clip_padding(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::Padding)); self }
+            #[inline] pub fn mask_clip_content(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::Content)); self }
+            #[inline] pub fn mask_clip_fill(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::Fill)); self }
+            #[inline] pub fn mask_clip_stroke(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::Stroke)); self }
+            #[inline] pub fn mask_clip_view(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::View)); self }
+            #[inline] pub fn mask_no_clip(mut self) -> Self { self.push_mask_mod(|s| s.clip = Some(MaskClip::NoClip)); self }
+            #[inline] pub fn mask_add(mut self) -> Self { self.push_mask_mod(|s| s.composite = Some(MaskComposite::Add)); self }
+            #[inline] pub fn mask_subtract(mut self) -> Self { self.push_mask_mod(|s| s.composite = Some(MaskComposite::Subtract)); self }
+            #[inline] pub fn mask_intersect(mut self) -> Self { self.push_mask_mod(|s| s.composite = Some(MaskComposite::Intersect)); self }
+            #[inline] pub fn mask_exclude(mut self) -> Self { self.push_mask_mod(|s| s.composite = Some(MaskComposite::Exclude)); self }
+            #[inline] pub fn mask_alpha(mut self) -> Self { self.push_mask_mod(|s| s.mode = Some(MaskMode::Alpha)); self }
+            #[inline] pub fn mask_luminance(mut self) -> Self { self.push_mask_mod(|s| s.mode = Some(MaskMode::Luminance)); self }
+            #[inline] pub fn mask_match(mut self) -> Self { self.push_mask_mod(|s| s.mode = Some(MaskMode::MatchSource)); self }
+            #[inline] pub fn mask_origin_border(mut self) -> Self { self.push_mask_mod(|s| s.origin = Some(MaskOrigin::Border)); self }
+            #[inline] pub fn mask_origin_padding(mut self) -> Self { self.push_mask_mod(|s| s.origin = Some(MaskOrigin::Padding)); self }
+            #[inline] pub fn mask_origin_content(mut self) -> Self { self.push_mask_mod(|s| s.origin = Some(MaskOrigin::Content)); self }
+            #[inline] pub fn mask_origin_fill(mut self) -> Self { self.push_mask_mod(|s| s.origin = Some(MaskOrigin::Fill)); self }
+            #[inline] pub fn mask_origin_stroke(mut self) -> Self { self.push_mask_mod(|s| s.origin = Some(MaskOrigin::Stroke)); self }
+            #[inline] pub fn mask_origin_view(mut self) -> Self { self.push_mask_mod(|s| s.origin = Some(MaskOrigin::View)); self }
+            #[inline] pub fn mask_top_left(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopLeft))); self }
+            #[inline] pub fn mask_top(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Top))); self }
+            #[inline] pub fn mask_top_right(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopRight))); self }
+            #[inline] pub fn mask_left(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Left))); self }
+            #[inline] pub fn mask_center(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Center))); self }
+            #[inline] pub fn mask_right(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Right))); self }
+            #[inline] pub fn mask_bottom_left(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomLeft))); self }
+            #[inline] pub fn mask_bottom(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Bottom))); self }
+            #[inline] pub fn mask_bottom_right(mut self) -> Self { self.push_mask_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomRight))); self }
+            #[inline] pub fn mask_repeat(mut self) -> Self { self.push_mask_mod(|s| s.repeat = Some(MaskRepeat::Repeat)); self }
+            #[inline] pub fn mask_no_repeat(mut self) -> Self { self.push_mask_mod(|s| s.repeat = Some(MaskRepeat::NoRepeat)); self }
+            #[inline] pub fn mask_repeat_x(mut self) -> Self { self.push_mask_mod(|s| s.repeat = Some(MaskRepeat::RepeatX)); self }
+            #[inline] pub fn mask_repeat_y(mut self) -> Self { self.push_mask_mod(|s| s.repeat = Some(MaskRepeat::RepeatY)); self }
+            #[inline] pub fn mask_repeat_space(mut self) -> Self { self.push_mask_mod(|s| s.repeat = Some(MaskRepeat::Space)); self }
+            #[inline] pub fn mask_repeat_round(mut self) -> Self { self.push_mask_mod(|s| s.repeat = Some(MaskRepeat::Round)); self }
+            #[inline] pub fn mask_auto(mut self) -> Self { self.push_mask_mod(|s| s.size = Some(BgSize::Auto)); self }
+            #[inline] pub fn mask_cover(mut self) -> Self { self.push_mask_mod(|s| s.size = Some(BgSize::Cover)); self }
+            #[inline] pub fn mask_contain(mut self) -> Self { self.push_mask_mod(|s| s.size = Some(BgSize::Contain)); self }
+            #[inline] pub fn mask_type_alpha(mut self) -> Self { self.push_mask_mod(|s| s.mask_type = Some(MaskType::Alpha)); self }
+            #[inline] pub fn mask_type_luminance(mut self) -> Self { self.push_mask_mod(|s| s.mask_type = Some(MaskType::Luminance)); self }
             #[inline] pub fn mask_linear(mut self) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Linear { direction: LinearDirection::AngleDeg(0.0) })); self }
             #[inline] pub fn mask_radial(mut self) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Radial { shape: RadialShape::Ellipse, size: RadialSizeSpec::Extent(RadialExtent::FarthestCorner), center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)) })); self }
             #[inline] pub fn mask_conic(mut self) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Conic { from_angle_deg: 0.0, center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)) })); self }
@@ -222,7 +222,7 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn columns_width(mut self, px: impl Px) -> Self { self.push_prop(PropValue::Columns(Columns::Width(px.to_px_raw()))); self }
             #[inline] pub fn basis(mut self, u: impl TwUnit) -> Self { self.push_prop(PropValue::FlexBasis(SizeExpr::Length(LengthExpr::Px(u.to_px())))); self }
             #[inline] pub fn basis_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::FlexBasis(SizeExpr::Length(LengthExpr::Px(px.to_px_raw())))); self }
-            #[inline] pub fn basis_frac(mut self, n: u16, d: u16) -> Self { self.push_prop(PropValue::FlexBasis(iss_length_to_size_expr(IssLength::Fraction(n, d)))); self }
+            #[inline] pub fn basis_frac(mut self, n: u16, d: u16) -> Self { self.push_prop(PropValue::FlexBasis(iss_length_to_size_expr(IssLength::Fraction(n, d), false))); self }
             #[inline] pub fn basis_percent(mut self, pct: impl Px) -> Self { self.push_prop(PropValue::FlexBasis(SizeExpr::Length(LengthExpr::Percent(pct.to_px_raw())))); self }
 
             #[inline] pub fn flex_1(mut self) -> Self { self.push_prop(PropValue::FlexGrow(1.0)); self.push_prop(PropValue::FlexShrink(1.0)); self.push_prop(PropValue::FlexBasis(SizeExpr::Length(LengthExpr::Percent(0.0)))); self }
@@ -230,7 +230,7 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn flex_initial(mut self) -> Self { self.push_prop(PropValue::FlexGrow(0.0)); self.push_prop(PropValue::FlexShrink(1.0)); self.push_prop(PropValue::FlexBasis(SizeExpr::Auto)); self }
             #[inline] pub fn flex_none(mut self) -> Self { self.push_prop(PropValue::FlexGrow(0.0)); self.push_prop(PropValue::FlexShrink(0.0)); self.push_prop(PropValue::FlexBasis(SizeExpr::Auto)); self }
             #[inline] pub fn flex_num(mut self, n: impl Px) -> Self { self.push_prop(PropValue::FlexGrow(n.to_px_raw())); self.push_prop(PropValue::FlexShrink(1.0)); self.push_prop(PropValue::FlexBasis(SizeExpr::Length(LengthExpr::Percent(0.0)))); self }
-            #[inline] pub fn flex_shorthand(mut self, g: impl Px, s: impl Px, b: IssLength) -> Self { self.push_prop(PropValue::FlexGrow(g.to_px_raw())); self.push_prop(PropValue::FlexShrink(s.to_px_raw())); self.push_prop(PropValue::FlexBasis(iss_length_to_size_expr(b))); self }
+            #[inline] pub fn flex_shorthand(mut self, g: impl Px, s: impl Px, b: IssLength) -> Self { self.push_prop(PropValue::FlexGrow(g.to_px_raw())); self.push_prop(PropValue::FlexShrink(s.to_px_raw())); self.push_prop(PropValue::FlexBasis(iss_length_to_size_expr(b, false))); self }
             #[inline] pub fn grow_n(mut self, n: impl Px) -> Self { self.push_prop(PropValue::FlexGrow(n.to_px_raw())); self }
             #[inline] pub fn shrink_n(mut self, n: impl Px) -> Self { self.push_prop(PropValue::FlexShrink(n.to_px_raw())); self }
             #[inline] pub fn order(mut self, n: i32) -> Self { self.push_prop(PropValue::Order(n)); self }
@@ -257,10 +257,10 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn row_start(mut self, line: i16) -> Self { self.push_prop(PropValue::GridRowStart(GridLine::Line(line))); self }
             #[inline] pub fn row_end(mut self, line: i16) -> Self { self.push_prop(PropValue::GridRowEnd(GridLine::Line(line))); self }
             #[inline] pub fn row_lines(mut self, s: GridLine, e: GridLine) -> Self { self.push_prop(PropValue::GridRowStart(s)); self.push_prop(PropValue::GridRowEnd(e)); self }
-            #[inline] pub fn auto_cols(mut self, track: GridTrack) -> Self { self.push_prop(PropValue::GridAutoColumns(grid_track_to_spec(track))); self }
-            #[inline] pub fn auto_cols_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::GridAutoColumns(grid_track_to_spec(GridTrack::Px(px.to_px_raw())))); self }
-            #[inline] pub fn auto_rows(mut self, track: GridTrack) -> Self { self.push_prop(PropValue::GridAutoRows(grid_track_to_spec(track))); self }
-            #[inline] pub fn auto_rows_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::GridAutoRows(grid_track_to_spec(GridTrack::Px(px.to_px_raw())))); self }
+            #[inline] pub fn auto_cols(mut self, track: GridTrack) -> Self { self.push_prop(PropValue::GridAutoColumns(crate::storage::RefSpec::new(grid_track_to_spec(track)))); self }
+            #[inline] pub fn auto_cols_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::GridAutoColumns(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::Px(px.to_px_raw()))))); self }
+            #[inline] pub fn auto_rows(mut self, track: GridTrack) -> Self { self.push_prop(PropValue::GridAutoRows(crate::storage::RefSpec::new(grid_track_to_spec(track)))); self }
+            #[inline] pub fn auto_rows_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::GridAutoRows(crate::storage::RefSpec::new(grid_track_to_spec(GridTrack::Px(px.to_px_raw()))))); self }
 
             // Inset & offsets
             #[inline] pub fn inset_0(mut self) -> Self { let o = OffsetExpr::Length(LengthExpr::Px(0.0)); self.push_prop(PropValue::InsetTop(o.clone())); self.push_prop(PropValue::InsetRight(o.clone())); self.push_prop(PropValue::InsetBottom(o.clone())); self.push_prop(PropValue::InsetLeft(o)); self }
@@ -322,9 +322,9 @@ macro_rules! impl_visual_builders {
                 }
                 self
             }
-            #[inline] pub fn bg_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_bg_slot(|s| s.position = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
-            #[inline] pub fn bg_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_bg_slot(|s| s.size = Some(BgSize::Custom(w, h))); self }
-            #[inline] pub fn bg_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_bg_slot(|s| s.size = Some(BgSize::Custom(BgSizeDim::Px(w.to_px_raw()), BgSizeDim::Px(h.to_px_raw())))); self }
+            #[inline] pub fn bg_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_bg_mod(|m| m.position = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
+            #[inline] pub fn bg_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_bg_mod(|m| m.size = Some(BgSize::Custom(w, h))); self }
+            #[inline] pub fn bg_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_bg_mod(|m| m.size = Some(BgSize::Custom(BgSizeDim::Px(w.to_px_raw()), BgSizeDim::Px(h.to_px_raw())))); self }
             #[inline] pub fn opacity(mut self, pct: u8) -> Self { self.push_prop(PropValue::Opacity(f32::from(pct.min(100)) / 100.0)); self }
             #[inline] pub fn opacity_f32(mut self, alpha: f32) -> Self { self.push_prop(PropValue::Opacity(alpha.clamp(0.0, 1.0))); self }
 
@@ -349,18 +349,18 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn bg_interp_increasing(self) -> Self { self.bg_interp(GradientInterp::OklchIncreasing) }
             #[inline] pub fn bg_interp_decreasing(self) -> Self { self.bg_interp(GradientInterp::OklchDecreasing) }
             #[inline] pub fn via_none(mut self) -> Self { self.push_bg_slot(|s| s.via = ViaSlot::Cleared); self }
-            #[inline] pub fn bg_top_left(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopLeft))); self }
-            #[inline] pub fn bg_top(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Top))); self }
-            #[inline] pub fn bg_top_right(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopRight))); self }
-            #[inline] pub fn bg_left(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Left))); self }
-            #[inline] pub fn bg_center(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Center))); self }
-            #[inline] pub fn bg_right(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Right))); self }
-            #[inline] pub fn bg_bottom_left(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomLeft))); self }
-            #[inline] pub fn bg_bottom(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Bottom))); self }
-            #[inline] pub fn bg_bottom_right(mut self) -> Self { self.push_bg_slot(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomRight))); self }
+            #[inline] pub fn bg_top_left(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopLeft))); self }
+            #[inline] pub fn bg_top(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Top))); self }
+            #[inline] pub fn bg_top_right(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::TopRight))); self }
+            #[inline] pub fn bg_left(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Left))); self }
+            #[inline] pub fn bg_center(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Center))); self }
+            #[inline] pub fn bg_right(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Right))); self }
+            #[inline] pub fn bg_bottom_left(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomLeft))); self }
+            #[inline] pub fn bg_bottom(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::Bottom))); self }
+            #[inline] pub fn bg_bottom_right(mut self) -> Self { self.push_bg_mod(|s| s.position = Some(bg_pos_preset_to_lens(BgPositionPreset::BottomRight))); self }
 
             prop_fns! {
-                bg_none => PropValue::BackgroundImage(BgImageDecl::None);
+                bg_none => PropValue::BackgroundImage(BgImageDecl::none());
                 border_solid => PropValue::BorderStyle(BorderStyle::Solid);
                 border_dashed => PropValue::BorderStyle(BorderStyle::Dashed);
                 border_dotted => PropValue::BorderStyle(BorderStyle::Dotted);

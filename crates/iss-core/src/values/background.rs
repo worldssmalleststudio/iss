@@ -272,6 +272,9 @@ impl ViaSlot<OwnedStorage> {
 }
 
 /// Composable Tailwind v4 background gradient utility slots (`bg-linear-to-r`, `from-*`, `via-*`, `to-*`).
+///
+/// Layer modifiers (`size`, `position`, `repeat`, `origin`, `attachment`, `blend`) live
+/// orthogonally in [`BgModifiers`] so image source resets never interfere with modifier associativity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BgGradientSlots<S: Storage> {
     pub kind: Option<GradientKind<S>>,
@@ -285,14 +288,6 @@ pub struct BgGradientSlots<S: Storage> {
     pub via_pos: Option<LengthExpr<S>>,
     pub to: Option<GradientStopSpec<S>>,
     pub to_pos: Option<LengthExpr<S>>,
-    pub size: Option<BgSize>,
-    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
-    pub repeat: Option<BgRepeat>,
-    pub origin: Option<BgOrigin>,
-    pub clip: Option<BgClip>,
-    pub attachment: Option<BgAttachment>,
-    pub blend: Option<BgBlendMode>,
-    pub blend_list: Option<S::Slice<BgBlendMode>>,
 }
 
 impl Copy for BgGradientSlots<StaticStorage> {}
@@ -311,15 +306,21 @@ impl<S: Storage> BgGradientSlots<S> {
             via_pos: None,
             to: None,
             to_pos: None,
-            size: None,
-            position: None,
-            repeat: None,
-            origin: None,
-            clip: None,
-            attachment: None,
-            blend: None,
-            blend_list: None,
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kind.is_none()
+            && self.radial_shape.is_none()
+            && self.radial_extent.is_none()
+            && self.interp.is_none()
+            && self.grad_at.is_none()
+            && self.from.is_none()
+            && self.from_pos.is_none()
+            && matches!(self.via, ViaSlot::Unset)
+            && self.via_pos.is_none()
+            && self.to.is_none()
+            && self.to_pos.is_none()
     }
 
     pub fn to_owned_slots(&self) -> BgGradientSlots<OwnedStorage> {
@@ -338,17 +339,6 @@ impl<S: Storage> BgGradientSlots<S> {
             via_pos: self.via_pos.as_ref().map(LengthExpr::to_owned_expr),
             to: self.to.as_ref().map(GradientStopSpec::to_owned_spec),
             to_pos: self.to_pos.as_ref().map(LengthExpr::to_owned_expr),
-            size: self.size,
-            position: self
-                .position
-                .as_ref()
-                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
-            repeat: self.repeat,
-            origin: self.origin,
-            clip: self.clip,
-            attachment: self.attachment,
-            blend: self.blend,
-            blend_list: self.blend_list.as_ref().map(|s| Arc::from(s.as_ref())),
         }
     }
 }
@@ -368,11 +358,73 @@ impl BgGradientSlots<OwnedStorage> {
             via_pos: other.via_pos.clone().or_else(|| self.via_pos.clone()),
             to: other.to.clone().or_else(|| self.to.clone()),
             to_pos: other.to_pos.clone().or_else(|| self.to_pos.clone()),
+        }
+    }
+}
+
+/// Orthogonal background layer modifiers (`size`, `position`, `repeat`, `origin`, `attachment`, `blend`).
+///
+/// Composes via pointwise right-biased overlay independently of [`BgImageSource`], guaranteeing
+/// strict monoid associativity across `Explicit`, `None`, `Unset`, and `Slots`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BgModifiers<S: Storage> {
+    pub size: Option<BgSize>,
+    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub repeat: Option<BgRepeat>,
+    pub origin: Option<BgOrigin>,
+    pub attachment: Option<BgAttachment>,
+    pub blend: Option<BgBlendMode>,
+    pub blend_list: Option<S::Slice<BgBlendMode>>,
+}
+
+impl Copy for BgModifiers<StaticStorage> {}
+
+impl<S: Storage> BgModifiers<S> {
+    pub const fn empty() -> Self {
+        Self {
+            size: None,
+            position: None,
+            repeat: None,
+            origin: None,
+            attachment: None,
+            blend: None,
+            blend_list: None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.size.is_none()
+            && self.position.is_none()
+            && self.repeat.is_none()
+            && self.origin.is_none()
+            && self.attachment.is_none()
+            && self.blend.is_none()
+            && self.blend_list.is_none()
+    }
+
+    pub fn to_owned_mods(&self) -> BgModifiers<OwnedStorage> {
+        BgModifiers {
+            size: self.size,
+            position: self
+                .position
+                .as_ref()
+                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            repeat: self.repeat,
+            origin: self.origin,
+            attachment: self.attachment,
+            blend: self.blend,
+            blend_list: self.blend_list.as_ref().map(|s| Arc::from(s.as_ref())),
+        }
+    }
+}
+
+impl BgModifiers<OwnedStorage> {
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
             size: other.size.or(self.size),
             position: other.position.clone().or_else(|| self.position.clone()),
             repeat: other.repeat.or(self.repeat),
             origin: other.origin.or(self.origin),
-            clip: other.clip.or(self.clip),
             attachment: other.attachment.or(self.attachment),
             blend: if other.blend_list.is_some() {
                 other.blend_list.as_ref().and_then(|v| v.first().copied())
@@ -390,9 +442,10 @@ impl BgGradientSlots<OwnedStorage> {
     }
 }
 
-/// Authored background-image declaration (Reset-Barrier Monoid).
+/// Authored background-image source component (Reset-Barrier Monoid with `Unset` identity).
 #[derive(Debug, Clone, PartialEq)]
-pub enum BgImageDecl<S: Storage> {
+pub enum BgImageSource<S: Storage> {
+    Unset,
     None,
     Explicit(S::Slice<BgLayerSpec<S>>),
     Slots {
@@ -401,24 +454,80 @@ pub enum BgImageDecl<S: Storage> {
     },
 }
 
-impl Copy for BgImageDecl<StaticStorage> {}
+impl Copy for BgImageSource<StaticStorage> {}
 
-impl<S: Storage> BgImageDecl<S> {
-    pub fn to_owned_decl(&self) -> BgImageDecl<OwnedStorage> {
+impl<S: Storage> BgImageSource<S> {
+    pub fn to_owned_source(&self) -> BgImageSource<OwnedStorage> {
         match self {
-            Self::None => BgImageDecl::None,
+            Self::Unset => BgImageSource::Unset,
+            Self::None => BgImageSource::None,
             Self::Explicit(layers) => {
                 let owned: Vec<BgLayerSpec<OwnedStorage>> =
                     layers.as_ref().iter().map(BgLayerSpec::to_owned_spec).collect();
-                BgImageDecl::Explicit(Arc::from(owned))
+                BgImageSource::Explicit(Arc::from(owned))
             }
             Self::Slots {
                 slots,
                 resets_prior,
-            } => BgImageDecl::Slots {
+            } => BgImageSource::Slots {
                 slots: Arc::new(slots.to_owned_slots()),
                 resets_prior: *resets_prior,
             },
+        }
+    }
+}
+
+/// Authored background-image declaration: product monoid of `(source, modifiers)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BgImageDecl<S: Storage> {
+    pub source: BgImageSource<S>,
+    pub modifiers: Option<S::Ref<BgModifiers<S>>>,
+}
+
+impl Copy for BgImageDecl<StaticStorage> {}
+
+impl<S: Storage> BgImageDecl<S> {
+    pub fn to_owned_decl(&self) -> BgImageDecl<OwnedStorage> {
+        BgImageDecl {
+            source: self.source.to_owned_source(),
+            modifiers: self.modifiers.as_ref().map(|m| Arc::new(m.to_owned_mods())),
+        }
+    }
+}
+
+impl BgImageDecl<OwnedStorage> {
+    #[inline]
+    pub fn none() -> Self {
+        Self {
+            source: BgImageSource::None,
+            modifiers: None,
+        }
+    }
+
+    #[inline]
+    pub fn explicit(layers: Arc<[BgLayerSpec<OwnedStorage>]>) -> Self {
+        Self {
+            source: BgImageSource::Explicit(layers),
+            modifiers: None,
+        }
+    }
+
+    #[inline]
+    pub fn slots(slots: BgGradientSlots<OwnedStorage>, resets_prior: bool) -> Self {
+        Self {
+            source: BgImageSource::Slots {
+                slots: Arc::new(slots),
+                resets_prior,
+            },
+            modifiers: None,
+        }
+    }
+
+    #[inline]
+    pub fn modifiers(mods: BgModifiers<OwnedStorage>) -> Self {
+        Self {
+            source: BgImageSource::Unset,
+            modifiers: Some(Arc::new(mods)),
         }
     }
 }
@@ -495,7 +604,10 @@ impl MaskEdgeStopSpec<OwnedStorage> {
     }
 }
 
-/// Composable Tailwind v4 mask utility slots (`mask-linear-*`, `mask-t-from-*`, `mask-alpha`, etc.).
+/// Composable Tailwind v4 mask gradient utility slots (`mask-linear-*`, `mask-t-from-*`, etc.).
+///
+/// Layer modifiers (`mode`, `mask_type`, `composite`, `size`, `position`, `repeat`, `origin`,
+/// `clip`) live orthogonally in [`MaskModifiers`] so image source resets never break associativity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaskGradientSlots<S: Storage> {
     pub kind: Option<GradientKind<S>>,
@@ -509,14 +621,6 @@ pub struct MaskGradientSlots<S: Storage> {
     pub to_pos: Option<LengthExpr<S>>,
     /// Per-edge masks `[top, right, bottom, left]` for Tailwind v4.1 `mask-{t,r,b,l,x,y}-*`.
     pub edge_stops: [Option<MaskEdgeStopSpec<S>>; 4],
-    pub mode: Option<MaskMode>,
-    pub mask_type: Option<crate::MaskType>,
-    pub composite: Option<MaskComposite>,
-    pub size: Option<BgSize>,
-    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
-    pub repeat: Option<MaskRepeat>,
-    pub origin: Option<MaskOrigin>,
-    pub clip: Option<MaskClip>,
 }
 
 impl Copy for MaskGradientSlots<StaticStorage> {}
@@ -534,15 +638,20 @@ impl<S: Storage> MaskGradientSlots<S> {
             to: None,
             to_pos: None,
             edge_stops: [None, None, None, None],
-            mode: None,
-            mask_type: None,
-            composite: None,
-            size: None,
-            position: None,
-            repeat: None,
-            origin: None,
-            clip: None,
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kind.is_none()
+            && self.implicit_kind.is_none()
+            && self.radial_shape.is_none()
+            && self.radial_extent.is_none()
+            && self.radial_at.is_none()
+            && self.from.is_none()
+            && self.from_pos.is_none()
+            && self.to.is_none()
+            && self.to_pos.is_none()
+            && self.edge_stops.iter().all(Option::is_none)
     }
 
     pub fn to_owned_slots(&self) -> MaskGradientSlots<OwnedStorage> {
@@ -565,17 +674,6 @@ impl<S: Storage> MaskGradientSlots<S> {
                 self.edge_stops[2].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
                 self.edge_stops[3].as_ref().map(MaskEdgeStopSpec::to_owned_spec),
             ],
-            mode: self.mode,
-            mask_type: self.mask_type,
-            composite: self.composite,
-            size: self.size,
-            position: self
-                .position
-                .as_ref()
-                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
-            repeat: self.repeat,
-            origin: self.origin,
-            clip: self.clip,
         }
     }
 }
@@ -608,6 +706,70 @@ impl MaskGradientSlots<OwnedStorage> {
                 merge_edge(&self.edge_stops[2], &other.edge_stops[2]),
                 merge_edge(&self.edge_stops[3], &other.edge_stops[3]),
             ],
+        }
+    }
+}
+
+/// Orthogonal mask layer modifiers (`mode`, `mask_type`, `composite`, `size`, `position`, `repeat`, `origin`, `clip`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskModifiers<S: Storage> {
+    pub mode: Option<MaskMode>,
+    pub mask_type: Option<crate::MaskType>,
+    pub composite: Option<MaskComposite>,
+    pub size: Option<BgSize>,
+    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub repeat: Option<MaskRepeat>,
+    pub origin: Option<MaskOrigin>,
+    pub clip: Option<MaskClip>,
+}
+
+impl Copy for MaskModifiers<StaticStorage> {}
+
+impl<S: Storage> MaskModifiers<S> {
+    pub const fn empty() -> Self {
+        Self {
+            mode: None,
+            mask_type: None,
+            composite: None,
+            size: None,
+            position: None,
+            repeat: None,
+            origin: None,
+            clip: None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mode.is_none()
+            && self.mask_type.is_none()
+            && self.composite.is_none()
+            && self.size.is_none()
+            && self.position.is_none()
+            && self.repeat.is_none()
+            && self.origin.is_none()
+            && self.clip.is_none()
+    }
+
+    pub fn to_owned_mods(&self) -> MaskModifiers<OwnedStorage> {
+        MaskModifiers {
+            mode: self.mode,
+            mask_type: self.mask_type,
+            composite: self.composite,
+            size: self.size,
+            position: self
+                .position
+                .as_ref()
+                .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            repeat: self.repeat,
+            origin: self.origin,
+            clip: self.clip,
+        }
+    }
+}
+
+impl MaskModifiers<OwnedStorage> {
+    pub fn overlay(&self, other: &Self) -> Self {
+        Self {
             mode: other.mode.or(self.mode),
             mask_type: other.mask_type.or(self.mask_type),
             composite: other.composite.or(self.composite),
@@ -620,9 +782,10 @@ impl MaskGradientSlots<OwnedStorage> {
     }
 }
 
-/// Authored mask-image declaration (Reset-Barrier Monoid).
+/// Authored mask-image source component (Reset-Barrier Monoid with `Unset` identity).
 #[derive(Debug, Clone, PartialEq)]
-pub enum MaskImageDecl<S: Storage> {
+pub enum MaskImageSource<S: Storage> {
+    Unset,
     None,
     Explicit(S::Slice<MaskLayerSpec<S>>),
     Slots {
@@ -631,24 +794,80 @@ pub enum MaskImageDecl<S: Storage> {
     },
 }
 
-impl Copy for MaskImageDecl<StaticStorage> {}
+impl Copy for MaskImageSource<StaticStorage> {}
 
-impl<S: Storage> MaskImageDecl<S> {
-    pub fn to_owned_decl(&self) -> MaskImageDecl<OwnedStorage> {
+impl<S: Storage> MaskImageSource<S> {
+    pub fn to_owned_source(&self) -> MaskImageSource<OwnedStorage> {
         match self {
-            Self::None => MaskImageDecl::None,
+            Self::Unset => MaskImageSource::Unset,
+            Self::None => MaskImageSource::None,
             Self::Explicit(layers) => {
                 let owned: Vec<MaskLayerSpec<OwnedStorage>> =
                     layers.as_ref().iter().map(MaskLayerSpec::to_owned_spec).collect();
-                MaskImageDecl::Explicit(Arc::from(owned))
+                MaskImageSource::Explicit(Arc::from(owned))
             }
             Self::Slots {
                 slots,
                 resets_prior,
-            } => MaskImageDecl::Slots {
+            } => MaskImageSource::Slots {
                 slots: Arc::new(slots.to_owned_slots()),
                 resets_prior: *resets_prior,
             },
+        }
+    }
+}
+
+/// Authored mask-image declaration: product monoid of `(source, modifiers)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskImageDecl<S: Storage> {
+    pub source: MaskImageSource<S>,
+    pub modifiers: Option<S::Ref<MaskModifiers<S>>>,
+}
+
+impl Copy for MaskImageDecl<StaticStorage> {}
+
+impl<S: Storage> MaskImageDecl<S> {
+    pub fn to_owned_decl(&self) -> MaskImageDecl<OwnedStorage> {
+        MaskImageDecl {
+            source: self.source.to_owned_source(),
+            modifiers: self.modifiers.as_ref().map(|m| Arc::new(m.to_owned_mods())),
+        }
+    }
+}
+
+impl MaskImageDecl<OwnedStorage> {
+    #[inline]
+    pub fn none() -> Self {
+        Self {
+            source: MaskImageSource::None,
+            modifiers: None,
+        }
+    }
+
+    #[inline]
+    pub fn explicit(layers: Arc<[MaskLayerSpec<OwnedStorage>]>) -> Self {
+        Self {
+            source: MaskImageSource::Explicit(layers),
+            modifiers: None,
+        }
+    }
+
+    #[inline]
+    pub fn slots(slots: MaskGradientSlots<OwnedStorage>, resets_prior: bool) -> Self {
+        Self {
+            source: MaskImageSource::Slots {
+                slots: Arc::new(slots),
+                resets_prior,
+            },
+            modifiers: None,
+        }
+    }
+
+    #[inline]
+    pub fn modifiers(mods: MaskModifiers<OwnedStorage>) -> Self {
+        Self {
+            source: MaskImageSource::Unset,
+            modifiers: Some(Arc::new(mods)),
         }
     }
 }

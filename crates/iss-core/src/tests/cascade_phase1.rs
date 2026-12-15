@@ -188,10 +188,10 @@ fn phase1_shadow_alpha_does_not_leak_across_presets() {
 
 #[test]
 fn phase1_base_important_never_dropped_across_merge_resolve_and_css() {
-    // 1. Base-only `p-4!` merged with `p-2` yields 16px on BOTH direct read and resolve
+    // 1. Base-only `p-4!` concatenated with `p-2` via CSS cascade yields 16px on BOTH direct read and resolve
     let m1 = parse_classes("p-4!")
         .unwrap()
-        .merge(parse_classes("p-2").unwrap());
+        .concat_tw_cascade(parse_classes("p-2").unwrap());
     assert_eq!(m1.pad_top(), Some(16.0));
     assert_eq!(m1.resolve(1024.0, false).pad_top(), Some(16.0));
 
@@ -209,10 +209,10 @@ fn phase1_base_important_never_dropped_across_merge_resolve_and_css() {
     assert_eq!(m3.pad_top(), Some(8.0));
     assert_eq!(m3.resolve(1024.0, false).pad_top(), Some(8.0));
 
-    // 4. `p-4! md:p-8` merged with non-important `p-2` keeps 16px with zero split-brain
+    // 4. `p-4! md:p-8` concatenated with non-important `p-2` keeps 16px with zero split-brain
     let m4 = parse_classes("p-4! md:p-8")
         .unwrap()
-        .merge(parse_classes("p-2").unwrap());
+        .concat_tw_cascade(parse_classes("p-2").unwrap());
     assert_eq!(m4.pad_top(), Some(16.0));
     assert_eq!(m4.resolve(1024.0, false).pad_top(), Some(16.0));
 
@@ -492,10 +492,10 @@ fn phase1_merge_extended_preserves_distinct_variant_keys() {
         Some(palette::RED_500)
     );
 
-    // 4. `group-hover:p-4!` + `group-hover:p-2`
+    // 4. `group-hover:p-4!` + `group-hover:p-2` via CSS cascade
     let m4 = parse_classes("group-hover:p-4!")
         .unwrap()
-        .merge(parse_classes("group-hover:p-2").unwrap());
+        .concat_tw_cascade(parse_classes("group-hover:p-2").unwrap());
     assert_eq!(
         m4.resolve_with_selector_ctx(&ctx_light).pad_top(),
         Some(16.0)

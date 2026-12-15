@@ -11,7 +11,8 @@ use crate::schema::{PropBitSet, PropId};
 use crate::storage::OwnedStorage;
 use crate::token::{TokenExpr, TokenId, TokenRef};
 use crate::values::{
-    AlphaMod, AnimationSpec, BgGradientSlots, BgImageDecl, BgLayerSpec, BorderImageOutsetDim,
+    AlphaMod, AnimationSpec, BgGradientSlots, BgImageDecl, BgImageSource, BgLayerSpec, BgModifiers,
+    BorderImageOutsetDim,
     BorderImageOutsetSpec, BorderImageRepeatMode, BorderImageRepeatSpec, BorderImageSliceDim,
     BorderImageSliceSpec, BorderImageSourceSpec, BorderImageWidthDim, BorderImageWidthSpec,
     BoxShadowDecl,
@@ -24,7 +25,8 @@ use crate::values::{
     GridTemplateSpec, GridTrackBoundSpec, GridTrackSpec, ImageFormat, ImageSource, LengthExpr,
     LetterSpacingExpr, LineHeightExpr, LinearDirection, ListStyleTypeSpec, MaskEdgeStopSpec,
     MaskGradientSlots,
-    MaskImageDecl, MaskLayerSpec, OffsetExpr, PaintImageSpec, PathVerb, RadialSizeSpec, RingDecl,
+    MaskImageDecl, MaskImageSource, MaskLayerSpec, MaskModifiers, OffsetExpr, PaintImageSpec,
+    PathVerb, RadialSizeSpec, RingDecl,
     ScrollbarColorsSpec, SizeExpr, SvgPaintSpec, TransformDecl, TransformOpSpec, TransformSlots,
     TransitionTargetSpec, ViaSlot, ViewportUnit,
 };
@@ -163,6 +165,17 @@ impl<T: EmitConst> EmitConst for Arc<T> {
     }
 }
 
+impl<T: EmitConst + PartialEq + core::fmt::Debug + 'static> EmitConst
+    for crate::storage::RefSpec<OwnedStorage, T>
+{
+    #[inline]
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(out, "{root}::storage::RefSpec(&");
+        (**self).emit_const(out, root);
+        out.push(')');
+    }
+}
+
 impl<T: EmitConst> EmitConst for Arc<[T]> {
     fn emit_const(&self, out: &mut String, root: &str) {
         out.push_str("&[");
@@ -204,7 +217,7 @@ impl EmitConst for IssColor {
     fn emit_const(&self, out: &mut String, root: &str) {
         let _ = write!(
             out,
-            "{root}::IssColor::rgba({}_u8, {}_u8, {}_u8, {}_u8)",
+            "{root}::IssColor::rgba({},{},{},{})",
             self.r, self.g, self.b, self.a
         );
     }
@@ -639,7 +652,7 @@ impl EmitConst for AlphaMod {
 
 impl EmitConst for ColorExpr<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::ColorExpr::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::SCol");
         match self {
             Self::Solid(c) => {
                 let _ = write!(out, "{p}::Solid(");
@@ -686,7 +699,7 @@ impl EmitConst for ColorExpr<OwnedStorage> {
 
 impl EmitConst for ColorOrAuto<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::ColorOrAuto::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::SColOrAuto");
         match self {
             Self::Auto => {
                 let _ = write!(out, "{p}::Auto");
@@ -788,10 +801,19 @@ impl EmitConst for CalcOp<OwnedStorage> {
 
 impl EmitConst for CornerRadiusExpr<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let _ = write!(
-            out,
-            "{root}::values::CornerRadiusExpr::<{root}::storage::StaticStorage> {{ x: "
-        );
+        if self.y.is_none() {
+            if let LengthExpr::Px(v) = self.x {
+                let _ = write!(out, "{root}::values::SRad::px(");
+                emit_f32(v, out);
+                out.push(')');
+                return;
+            }
+            let _ = write!(out, "{root}::values::SRad::uniform(");
+            self.x.emit_const(out, root);
+            out.push(')');
+            return;
+        }
+        let _ = write!(out, "{root}::values::SRad {{ x: ");
         self.x.emit_const(out, root);
         out.push_str(", y: ");
         self.y.emit_const(out, root);
@@ -801,7 +823,7 @@ impl EmitConst for CornerRadiusExpr<OwnedStorage> {
 
 impl EmitConst for LengthExpr<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::LengthExpr::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::SLen");
         match self {
             Self::Px(v) => {
                 let _ = write!(out, "{p}::Px(");
@@ -867,7 +889,7 @@ impl EmitConst for LengthExpr<OwnedStorage> {
 
 impl EmitConst for SizeExpr<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::SizeExpr::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::SSize");
         match self {
             Self::Auto => {
                 let _ = write!(out, "{p}::Auto");
@@ -900,7 +922,7 @@ impl EmitConst for SizeExpr<OwnedStorage> {
 
 impl EmitConst for OffsetExpr<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::OffsetExpr::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::SOff");
         match self {
             Self::Auto => {
                 let _ = write!(out, "{p}::Auto");
@@ -1795,7 +1817,16 @@ impl EmitConst for BgGradientSlots<OwnedStorage> {
         self.to.emit_const(out, root);
         out.push_str(", to_pos: ");
         self.to_pos.emit_const(out, root);
-        out.push_str(", size: ");
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for BgModifiers<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BgModifiers::<{root}::storage::StaticStorage> {{ size: "
+        );
         self.size.emit_const(out, root);
         out.push_str(", position: ");
         self.position.emit_const(out, root);
@@ -1803,8 +1834,6 @@ impl EmitConst for BgGradientSlots<OwnedStorage> {
         self.repeat.emit_const(out, root);
         out.push_str(", origin: ");
         self.origin.emit_const(out, root);
-        out.push_str(", clip: ");
-        self.clip.emit_const(out, root);
         out.push_str(", attachment: ");
         self.attachment.emit_const(out, root);
         out.push_str(", blend: ");
@@ -1815,10 +1844,13 @@ impl EmitConst for BgGradientSlots<OwnedStorage> {
     }
 }
 
-impl EmitConst for BgImageDecl<OwnedStorage> {
+impl EmitConst for BgImageSource<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::BgImageDecl::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::BgImageSource::<{root}::storage::StaticStorage>");
         match self {
+            Self::Unset => {
+                let _ = write!(out, "{p}::Unset");
+            }
             Self::None => {
                 let _ = write!(out, "{p}::None");
             }
@@ -1838,6 +1870,19 @@ impl EmitConst for BgImageDecl<OwnedStorage> {
                 out.push_str(" }");
             }
         }
+    }
+}
+
+impl EmitConst for BgImageDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::BgImageDecl::<{root}::storage::StaticStorage> {{ source: "
+        );
+        self.source.emit_const(out, root);
+        out.push_str(", modifiers: ");
+        self.modifiers.emit_const(out, root);
+        out.push_str(" }");
     }
 }
 
@@ -1908,7 +1953,16 @@ impl EmitConst for MaskGradientSlots<OwnedStorage> {
         self.to_pos.emit_const(out, root);
         out.push_str(", edge_stops: ");
         self.edge_stops.emit_const(out, root);
-        out.push_str(", mode: ");
+        out.push_str(" }");
+    }
+}
+
+impl EmitConst for MaskModifiers<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::MaskModifiers::<{root}::storage::StaticStorage> {{ mode: "
+        );
         self.mode.emit_const(out, root);
         out.push_str(", mask_type: ");
         self.mask_type.emit_const(out, root);
@@ -1928,10 +1982,13 @@ impl EmitConst for MaskGradientSlots<OwnedStorage> {
     }
 }
 
-impl EmitConst for MaskImageDecl<OwnedStorage> {
+impl EmitConst for MaskImageSource<OwnedStorage> {
     fn emit_const(&self, out: &mut String, root: &str) {
-        let p = format!("{root}::values::MaskImageDecl::<{root}::storage::StaticStorage>");
+        let p = format!("{root}::values::MaskImageSource::<{root}::storage::StaticStorage>");
         match self {
+            Self::Unset => {
+                let _ = write!(out, "{p}::Unset");
+            }
             Self::None => {
                 let _ = write!(out, "{p}::None");
             }
@@ -1951,6 +2008,19 @@ impl EmitConst for MaskImageDecl<OwnedStorage> {
                 out.push_str(" }");
             }
         }
+    }
+}
+
+impl EmitConst for MaskImageDecl<OwnedStorage> {
+    fn emit_const(&self, out: &mut String, root: &str) {
+        let _ = write!(
+            out,
+            "{root}::values::MaskImageDecl::<{root}::storage::StaticStorage> {{ source: "
+        );
+        self.source.emit_const(out, root);
+        out.push_str(", modifiers: ");
+        self.modifiers.emit_const(out, root);
+        out.push_str(" }");
     }
 }
 
@@ -2237,7 +2307,7 @@ impl EmitConst for BorderImageSourceSpec<OwnedStorage> {
                 let _ = write!(out, "{p}::None");
             }
             Self::Image(img) => {
-                let _ = write!(out, "{p}::Image(&");
+                let _ = write!(out, "{p}::Image(");
                 img.emit_const(out, root);
                 out.push(')');
             }
@@ -2495,7 +2565,8 @@ mod tests {
         });
         let mut out = String::new();
         val.emit_const(&mut out, "_i");
-        assert!(out.contains("_i::schema::PropValue::<_i::storage::StaticStorage>::BackgroundColor("));
+        assert!(out.contains("_i::schema::SVal::BackgroundColor("));
+        assert!(out.contains("_i::values::SCol::Token"));
         assert!(out.contains("\"--brand\""));
         assert!(out.contains("AlphaMod::Fixed(0.8_f32)"));
     }

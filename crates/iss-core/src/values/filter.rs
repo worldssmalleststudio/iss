@@ -118,7 +118,18 @@ impl<S: Storage> FilterSlots<S> {
 
 impl FilterSlots<OwnedStorage> {
     /// Right-biased per-slot overlay (`other` overrides `self` where `Some`).
+    /// Arbitrary `drop_shadow` and preset `drop_shadow_preset` are mutually exclusive so
+    /// setting one clears the other (preserving true associativity and override semantics).
     pub fn overlay(&self, other: &Self) -> Self {
+        let (drop_shadow, drop_shadow_preset) = if other.drop_shadow.is_some() {
+            (other.drop_shadow, None)
+        } else if other.drop_shadow_preset.is_some() {
+            (None, other.drop_shadow_preset)
+        } else {
+            (self.drop_shadow, self.drop_shadow_preset)
+        };
+        let drop_shadow_changed =
+            other.drop_shadow.is_some() || other.drop_shadow_preset.is_some();
         Self {
             blur: other.blur.clone().or_else(|| self.blur.clone()),
             brightness: other.brightness.or(self.brightness),
@@ -129,18 +140,16 @@ impl FilterSlots<OwnedStorage> {
             opacity: other.opacity.or(self.opacity),
             saturate: other.saturate.or(self.saturate),
             sepia: other.sepia.or(self.sepia),
-            drop_shadow: other.drop_shadow.or(self.drop_shadow),
-            drop_shadow_preset: other.drop_shadow_preset.or(self.drop_shadow_preset),
+            drop_shadow,
+            drop_shadow_preset,
             drop_shadow_color: other
                 .drop_shadow_color
                 .clone()
                 .or_else(|| self.drop_shadow_color.clone()),
-            drop_shadow_alpha: other.drop_shadow_alpha.or_else(|| {
-                if other.drop_shadow_preset.is_some() {
-                    None
-                } else {
-                    self.drop_shadow_alpha
-                }
+            drop_shadow_alpha: other.drop_shadow_alpha.or(if drop_shadow_changed {
+                None
+            } else {
+                self.drop_shadow_alpha
             }),
         }
     }

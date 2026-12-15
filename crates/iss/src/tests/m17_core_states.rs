@@ -275,8 +275,9 @@ fn phase1_cascade_macro_and_child_important_invariants() {
     );
     assert_eq!(r_hover_on.pad_top(), Some(16.0), "child hover:p-4! MUST beat parent *:p-8!");
 
-    // 2. Compile-time `tw!()` preserves base-only `!important` across `.merge()` with zero split-brain
-    let m1 = tw!("p-4!").merge(tw!("p-2"));
+    // 2. Compile-time `tw!()` preserves base-only `!important` across CSS cascade (`concat_tw_cascade`)
+    //    and distinct predicates (`merge`), while right-biased `.with()` lets caller override base `p-4!`.
+    let m1 = tw!("p-4!").concat_tw_cascade(tw!("p-2"));
     assert_eq!(m1.pad_top(), Some(16.0));
     assert_eq!(m1.resolve(1024.0, false).pad_top(), Some(16.0));
 

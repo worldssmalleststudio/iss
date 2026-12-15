@@ -211,23 +211,33 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
             return Ok(true);
         }
         "animate-none" => {
-            sink.push_base(PropValue::Animation(AnimationSpec::None));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                AnimationSpec::None,
+            )));
             return Ok(true);
         }
         "animate-spin" => {
-            sink.push_base(PropValue::Animation(AnimationSpec::Spin));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                AnimationSpec::Spin,
+            )));
             return Ok(true);
         }
         "animate-ping" => {
-            sink.push_base(PropValue::Animation(AnimationSpec::Ping));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                AnimationSpec::Ping,
+            )));
             return Ok(true);
         }
         "animate-pulse" => {
-            sink.push_base(PropValue::Animation(AnimationSpec::Pulse));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                AnimationSpec::Pulse,
+            )));
             return Ok(true);
         }
         "animate-bounce" => {
-            sink.push_base(PropValue::Animation(AnimationSpec::Bounce));
+            sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+                AnimationSpec::Bounce,
+            )));
             return Ok(true);
         }
         "forced-color-adjust-auto" => {
@@ -426,7 +436,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if !t.starts_with("--") || t.len() <= 2 {
             return Err(ParseError::unknown(raw_token));
         }
-        sink.push_base(PropValue::Animation(parse_animation_spec(t)));
+        sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+            parse_animation_spec(t),
+        )));
         return Ok(true);
     }
     if let Some(inner) = token
@@ -438,7 +450,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if trimmed.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
-        sink.push_base(PropValue::Animation(parse_animation_spec(trimmed)));
+        sink.push_base(PropValue::Animation(crate::storage::RefSpec::new(
+            parse_animation_spec(trimmed),
+        )));
         return Ok(true);
     }
 

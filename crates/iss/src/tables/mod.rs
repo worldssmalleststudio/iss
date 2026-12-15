@@ -99,29 +99,8 @@ fn iced_color_to_iss(c: Color) -> iss_core::IssColor {
 impl CellStyleCfg {
     pub(super) fn to_base_style(self) -> iss_core::IssStyle {
         use iss_core::schema::PropValue;
-        use iss_core::values::{ColorExpr, LengthExpr, SizeExpr};
+        use iss_core::values::{ColorExpr, LengthExpr};
         use iss_core::Rule;
-
-        let size_from_iss = |len: IssLength| -> SizeExpr<iss_core::storage::OwnedStorage> {
-            match len {
-                IssLength::Px(px) => SizeExpr::Length(LengthExpr::Px(px)),
-                IssLength::Percent(p) => SizeExpr::Length(LengthExpr::Percent(p)),
-                IssLength::Full => SizeExpr::Length(LengthExpr::Percent(100.0)),
-                IssLength::Auto => SizeExpr::Auto,
-                IssLength::MinContent => SizeExpr::MinContent,
-                IssLength::MaxContent => SizeExpr::MaxContent,
-                IssLength::FitContent => SizeExpr::FitContent,
-                IssLength::Ch(c) => SizeExpr::Ch(c),
-                IssLength::Fraction(n, d) => SizeExpr::Length(LengthExpr::Percent(
-                    f32::from(n) / f32::from(d.max(1)) * 100.0,
-                )),
-                IssLength::CalcLinear(pct_q, px_q) => SizeExpr::Length(LengthExpr::Linear {
-                    pct: f32::from(pct_q) * 0.01,
-                    px: f32::from(px_q) * 0.125,
-                }),
-                _ => SizeExpr::Auto,
-            }
-        };
 
         let mut rules = Vec::new();
         let pad_props = [
@@ -193,10 +172,10 @@ impl CellStyleCfg {
         }
         rules.push(Rule::base(PropValue::VerticalAlign(self.vertical_align)));
         if let Some(w) = self.width {
-            rules.push(Rule::base(PropValue::Width(size_from_iss(w))));
+            rules.push(Rule::base(PropValue::Width(w.to_size_expr(false))));
         }
         if let Some(h) = self.height {
-            rules.push(Rule::base(PropValue::Height(size_from_iss(h))));
+            rules.push(Rule::base(PropValue::Height(h.to_size_expr(true))));
         }
         iss_core::IssStyle::from_rules(rules)
     }

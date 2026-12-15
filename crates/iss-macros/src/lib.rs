@@ -10,7 +10,7 @@ mod emit;
 
 use iss_core::{
     parse_classes_spec, parse_classes_spec_with_lints, parse_classes_spec_with_theme,
-    parse_classes_spec_with_theme_and_lints, IssTheme,
+    parse_classes_spec_with_theme_and_lints, validate_runtime_selectors, IssTheme,
 };
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
@@ -105,7 +105,10 @@ fn emit_parsed_with_lints(
             None => parse_classes_spec(class_str),
         };
         return match spec {
-            Ok(s) => emit::emit_style_spec_tokens(&s, root_tokens, &[]),
+            Ok(s) => match validate_runtime_selectors(&s) {
+                Ok(()) => emit::emit_style_spec_tokens(&s, root_tokens, &[]),
+                Err(err) => compile_error_tokens(&err.diagnostic(), lit_span),
+            },
             Err(err) => compile_error_tokens(&err.diagnostic(), lit_span),
         };
     }
@@ -118,6 +121,9 @@ fn emit_parsed_with_lints(
         Ok(pair) => pair,
         Err(err) => return compile_error_tokens(&err.diagnostic(), lit_span),
     };
+    if let Err(err) = validate_runtime_selectors(&spec) {
+        return compile_error_tokens(&err.diagnostic(), lit_span);
+    }
 
     if !lints.is_empty() && lint_mode == LintMode::Deny {
         let joined = lints

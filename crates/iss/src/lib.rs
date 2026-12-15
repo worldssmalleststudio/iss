@@ -457,17 +457,14 @@ macro_rules! cn {
     () => {
         $crate::StyleSpec::EMPTY
     };
-    ($($item:expr),+ $(,)?) => {{
-        let mut __iss_cn = $crate::StyleSpec::EMPTY;
-        $(
-            if let ::core::option::Option::Some(__iss_sr) =
+    ($($item:expr),+ $(,)?) => {
+        $crate::StyleSpec::merge_many_opt(&[
+            $(
                 $crate::IntoOptionalStyle::into_optional_style($item)
-            {
-                __iss_cn = __iss_cn.with(__iss_sr);
-            }
-        )+
-        __iss_cn
-    }};
+                    .map($crate::StyleRef::into_owned),
+            )+
+        ])
+    };
 }
 
 /// Ergonomic macro for building a Tailwind CSS v4 `@theme` [`IssTheme`] token registry.

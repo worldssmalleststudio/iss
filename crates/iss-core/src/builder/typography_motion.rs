@@ -209,7 +209,7 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn perspective_origin_bottom_left(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::BottomLeft); self.perspective_origin_lens(x, y) }
             #[inline] pub fn perspective_origin_left(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::Left); self.perspective_origin_lens(x, y) }
             #[inline] pub fn perspective_origin_top_left(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::TopLeft); self.perspective_origin_lens(x, y) }
-            #[inline] fn perspective_origin_lens(mut self, x: LengthExpr<crate::storage::OwnedStorage>, y: LengthExpr<crate::storage::OwnedStorage>) -> Self { self.push_prop(PropValue::PerspectiveOrigin([x, y])); self }
+            #[inline] fn perspective_origin_lens(mut self, x: LengthExpr<crate::storage::OwnedStorage>, y: LengthExpr<crate::storage::OwnedStorage>) -> Self { self.push_prop(PropValue::PerspectiveOrigin(crate::storage::RefSpec::new([x, y]))); self }
 
             #[inline] pub fn origin_center(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::Center); self.origin_lens(x, y) }
             #[inline] pub fn origin_top(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::Top); self.origin_lens(x, y) }
@@ -220,7 +220,7 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn origin_bottom_left(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::BottomLeft); self.origin_lens(x, y) }
             #[inline] pub fn origin_left(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::Left); self.origin_lens(x, y) }
             #[inline] pub fn origin_top_left(self) -> Self { let (x, y) = bg_pos_preset_to_lens(BgPositionPreset::TopLeft); self.origin_lens(x, y) }
-            #[inline] fn origin_lens(mut self, x: LengthExpr<crate::storage::OwnedStorage>, y: LengthExpr<crate::storage::OwnedStorage>) -> Self { self.push_prop(PropValue::TransformOrigin([x, y, LengthExpr::Px(0.0)])); self }
+            #[inline] fn origin_lens(mut self, x: LengthExpr<crate::storage::OwnedStorage>, y: LengthExpr<crate::storage::OwnedStorage>) -> Self { self.push_prop(PropValue::TransformOrigin(crate::storage::RefSpec::new([x, y, LengthExpr::Px(0.0)]))); self }
 
             #[inline] pub fn translate_full(self) -> Self { self.translate_pct(100.0) }
             #[inline] pub fn translate_x_full(self) -> Self { self.translate_x_pct(100.0) }
@@ -384,9 +384,9 @@ macro_rules! impl_typography_motion_builders {
                 self.push_prop(PropValue::TextShadow(crate::values::BoxShadowDecl::Explicit(Arc::from([crate::values::BoxShadowItemSpec { inset: false, offset_x: LengthExpr::Px(dx), offset_y: LengthExpr::Px(dy), blur: LengthExpr::Px(blur), spread: LengthExpr::Px(0.0), color: ColorExpr::Solid(color) }]))));
                 self
             }
-            #[inline] pub fn mask_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_mask_slot(|s| s.position = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
-            #[inline] pub fn mask_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_mask_slot(|s| s.size = Some(BgSize::Custom(w, h))); self }
-            #[inline] pub fn mask_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_mask_slot(|s| s.size = Some(BgSize::Custom(BgSizeDim::Px(w.to_px_raw()), BgSizeDim::Px(h.to_px_raw())))); self }
+            #[inline] pub fn mask_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_mask_mod(|m| m.position = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
+            #[inline] pub fn mask_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_mask_mod(|m| m.size = Some(BgSize::Custom(w, h))); self }
+            #[inline] pub fn mask_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_mask_mod(|m| m.size = Some(BgSize::Custom(BgSizeDim::Px(w.to_px_raw()), BgSizeDim::Px(h.to_px_raw())))); self }
             #[inline] pub fn mask_linear_deg(mut self, deg: f32) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Linear { direction: LinearDirection::AngleDeg(deg) })); self }
             #[inline] pub fn mask_conic_deg(mut self, deg: f32) -> Self { self.push_mask_slot(|s| s.kind = Some(GradientKind::Conic { from_angle_deg: deg, center: (LengthExpr::Percent(50.0), LengthExpr::Percent(50.0)) })); self }
             #[inline] pub fn mask_radial_at(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_mask_slot(|s| s.radial_at = Some((bg_coord_to_len(x), bg_coord_to_len(y)))); self }
@@ -643,7 +643,7 @@ macro_rules! impl_typography_motion_builders {
 
             // Transforms & Zoom parameterized
             #[inline] pub fn perspective_px(mut self, px: impl Px) -> Self { self.push_prop(PropValue::Perspective(Some(LengthExpr::Px(px.to_px_raw())))); self }
-            #[inline] pub fn perspective_origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_prop(PropValue::PerspectiveOrigin([bg_coord_to_len(x), bg_coord_to_len(y)])); self }
+            #[inline] pub fn perspective_origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_prop(PropValue::PerspectiveOrigin(crate::storage::RefSpec::new([bg_coord_to_len(x), bg_coord_to_len(y)]))); self }
             #[inline] pub fn rotate(mut self, deg: impl Px) -> Self { self.push_transform_slot(|s| s.rotate_z_deg = Some(deg.to_px_raw())); self }
             #[inline] pub fn rotate_x(mut self, deg: impl Px) -> Self { self.push_transform_slot(|s| s.rotate_x_deg = Some(deg.to_px_raw())); self }
             #[inline] pub fn rotate_y(mut self, deg: impl Px) -> Self { self.push_transform_slot(|s| s.rotate_y_deg = Some(deg.to_px_raw())); self }
@@ -665,8 +665,8 @@ macro_rules! impl_typography_motion_builders {
                 }
                 self
             }
-            #[inline] pub fn origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_prop(PropValue::TransformOrigin([bg_coord_to_len(x), bg_coord_to_len(y), LengthExpr::Px(0.0)])); self }
-            #[inline] pub fn origin_3d(mut self, x: BgCoord, y: BgCoord, z: impl Px) -> Self { self.push_prop(PropValue::TransformOrigin([bg_coord_to_len(x), bg_coord_to_len(y), LengthExpr::Px(z.to_px_raw())])); self }
+            #[inline] pub fn origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_prop(PropValue::TransformOrigin(crate::storage::RefSpec::new([bg_coord_to_len(x), bg_coord_to_len(y), LengthExpr::Px(0.0)]))); self }
+            #[inline] pub fn origin_3d(mut self, x: BgCoord, y: BgCoord, z: impl Px) -> Self { self.push_prop(PropValue::TransformOrigin(crate::storage::RefSpec::new([bg_coord_to_len(x), bg_coord_to_len(y), LengthExpr::Px(z.to_px_raw())]))); self }
             #[inline] pub fn translate(mut self, u: impl TwUnit) -> Self { let l = LengthExpr::Px(u.to_px()); self.push_transform_slot(|s| { s.translate_x = Some(l.clone()); s.translate_y = Some(l); }); self }
             #[inline] pub fn translate_px_val(mut self, px: impl Px) -> Self { let l = LengthExpr::Px(px.to_px_raw()); self.push_transform_slot(|s| { s.translate_x = Some(l.clone()); s.translate_y = Some(l); }); self }
             #[inline] pub fn translate_pct(mut self, pct: impl Px) -> Self { let l = LengthExpr::Percent(pct.to_px_raw()); self.push_transform_slot(|s| { s.translate_x = Some(l.clone()); s.translate_y = Some(l); }); self }
@@ -719,11 +719,11 @@ macro_rules! impl_typography_motion_builders {
                 delay_500            => PropValue::TransitionDelay(crate::values::DurationExpr::Ms(500.0));
                 delay_700            => PropValue::TransitionDelay(crate::values::DurationExpr::Ms(700.0));
                 delay_1000           => PropValue::TransitionDelay(crate::values::DurationExpr::Ms(1000.0));
-                animate_none         => PropValue::Animation(AnimationSpec::None);
-                animate_spin         => PropValue::Animation(AnimationSpec::Spin);
-                animate_ping         => PropValue::Animation(AnimationSpec::Ping);
-                animate_pulse        => PropValue::Animation(AnimationSpec::Pulse);
-                animate_bounce       => PropValue::Animation(AnimationSpec::Bounce);
+                animate_none         => PropValue::Animation(crate::storage::RefSpec::new(AnimationSpec::None));
+                animate_spin         => PropValue::Animation(crate::storage::RefSpec::new(AnimationSpec::Spin));
+                animate_ping         => PropValue::Animation(crate::storage::RefSpec::new(AnimationSpec::Ping));
+                animate_pulse        => PropValue::Animation(crate::storage::RefSpec::new(AnimationSpec::Pulse));
+                animate_bounce       => PropValue::Animation(crate::storage::RefSpec::new(AnimationSpec::Bounce));
             }
             #[inline] pub fn transition_property_custom(mut self, props: &str) -> Self {
                 let t = crate::parser::spec_ast::parse_transition_props(props);
@@ -773,7 +773,7 @@ macro_rules! impl_typography_motion_builders {
             }
             #[inline] pub fn animate_custom(mut self, value: &str) -> Self {
                 let a = crate::parser::spec_ast::parse_animation_spec(value);
-                self.push_prop(PropValue::Animation(a));
+                self.push_prop(PropValue::Animation(crate::storage::RefSpec::new(a)));
                 self
             }
 
@@ -868,15 +868,15 @@ macro_rules! impl_typography_motion_builders {
                 resize_x                 => PropValue::Resize(Resize::Horizontal);
                 scroll_auto              => PropValue::ScrollBehavior(ScrollBehavior::Auto);
                 scroll_smooth            => PropValue::ScrollBehavior(ScrollBehavior::Smooth);
-                scrollbar_color_auto     => PropValue::ScrollbarColor(ScrollbarColorsSpec::Auto);
-                scrollbar_thumb_auto     => PropValue::ScrollbarColor(ScrollbarColorsSpec::Auto);
-                scrollbar_thumb_inherit  => PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Inherit), track: None });
-                scrollbar_thumb_current  => PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::CurrentColor { alpha: None }), track: None });
-                scrollbar_thumb_transparent => PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(IssColor::TRANSPARENT)), track: None });
-                scrollbar_track_auto     => PropValue::ScrollbarColor(ScrollbarColorsSpec::Auto);
-                scrollbar_track_inherit  => PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Inherit) });
-                scrollbar_track_current  => PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::CurrentColor { alpha: None }) });
-                scrollbar_track_transparent => PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(IssColor::TRANSPARENT)) });
+                scrollbar_color_auto     => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto));
+                scrollbar_thumb_auto     => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto));
+                scrollbar_thumb_inherit  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Inherit), track: None }));
+                scrollbar_thumb_current  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::CurrentColor { alpha: None }), track: None }));
+                scrollbar_thumb_transparent => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(IssColor::TRANSPARENT)), track: None }));
+                scrollbar_track_auto     => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Auto));
+                scrollbar_track_inherit  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Inherit) }));
+                scrollbar_track_current  => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::CurrentColor { alpha: None }) }));
+                scrollbar_track_transparent => PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(IssColor::TRANSPARENT)) }));
                 scrollbar_auto           => PropValue::ScrollbarWidth(ScrollbarWidth::Auto);
                 scrollbar_thin           => PropValue::ScrollbarWidth(ScrollbarWidth::Thin);
                 scrollbar_none           => PropValue::ScrollbarWidth(ScrollbarWidth::None);
@@ -934,11 +934,11 @@ macro_rules! impl_typography_motion_builders {
                 }
                 self
             }
-            #[inline] pub fn scrollbar_thumb(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(c)), track: None })); self }
-            #[inline] pub fn scrollbar_track(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(c)) })); self }
+            #[inline] pub fn scrollbar_thumb(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: Some(ColorExpr::Solid(c)), track: None }))); self }
+            #[inline] pub fn scrollbar_track(mut self, c: IssColor) -> Self { self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(ScrollbarColorsSpec::Custom { thumb: None, track: Some(ColorExpr::Solid(c)) }))); self }
             #[inline] pub fn scrollbar_color_custom(mut self, value: &str) -> Self {
                 if let Some(sc) = crate::parser::spec_ast::parse_scrollbar_colors_spec(value) {
-                    self.push_prop(PropValue::ScrollbarColor(sc));
+                    self.push_prop(PropValue::ScrollbarColor(crate::storage::RefSpec::new(sc)));
                 }
                 self
             }

@@ -238,16 +238,18 @@ fn round4_p1_4_and_p1_5_snapshot_merge_rtl_important_coupled_fields_and_merge_cs
     assert_eq!(rtl_merged.as_style_ref().resolved_padding(), [0.0, 32.0, 0.0, 0.0]);
     assert_eq!(rtl_merged.get_bg(), Some(palette::BLUE_500));
 
-    // 2. Base `!important` survives snapshot-only merges in BOTH directions
+    // 2. Base `!important` survives snapshot-only CSS cascades in BOTH directions
     let dropped_p2 = evaluate(&parse_classes("p-2 bg-blue-500").unwrap().as_style_ref(), &drop_ltr);
-    let imp_left = parse_classes("p-4! bg-red-500!").unwrap().merge(&dropped_p2);
+    let imp_left = parse_classes("p-4! bg-red-500!")
+        .unwrap()
+        .concat_tw_cascade(dropped_p2.clone());
     assert_eq!(imp_left.as_style_ref().resolved_padding(), [16.0; 4]);
     assert_eq!(imp_left.get_bg(), Some(palette::RED_500));
 
     let imp_chain = dropped_p2
         .clone()
-        .merge(parse_classes("p-4!").unwrap())
-        .merge(parse_classes("p-2").unwrap());
+        .concat_tw_cascade(parse_classes("p-4!").unwrap())
+        .concat_tw_cascade(parse_classes("p-2").unwrap());
     assert_eq!(imp_chain.as_style_ref().resolved_padding(), [16.0; 4]);
 
     // 3. Coupled-field bug 1: FontWeight::Custom (code 10) survives snapshot overlay!
