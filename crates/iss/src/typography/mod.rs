@@ -13,7 +13,6 @@ pub use decorations::{
 #[cfg(feature = "wgpu")]
 pub(crate) use extended::iss_text_cached_hash;
 pub use shaper::end_text_frame;
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub use shaper::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
 pub use list::IssList;
 

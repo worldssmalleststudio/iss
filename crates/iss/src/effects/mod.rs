@@ -44,7 +44,5 @@ pub(crate) use shadows::{
     rounded_rect_sdf,
 };
 pub(crate) use text_shadow::{
-    draw_paragraph_text_shadow, resolve_text_shadow_layers,
+    draw_paragraph_text_shadow, draw_raw_text_shadow, resolve_text_shadow_layers,
 };
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-pub(crate) use text_shadow::draw_raw_text_shadow;

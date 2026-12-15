@@ -29,6 +29,7 @@ pub struct BlurSchedule {
 impl BlurSchedule {
     /// Computes an expanded backdrop blur schedule from `border_box_phys = [bx0, by0, bw, bh]`
     /// inside `surface_phys = [surf_w, surf_h]` for Gaussian standard deviation `sigma_phys`.
+    #[cfg(any(test, feature = "wgpu", feature = "tiny-skia"))]
     pub fn compute(
         border_box_phys: [u32; 4],
         surface_phys: [u32; 2],

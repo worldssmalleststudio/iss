@@ -360,6 +360,7 @@ pub(crate) fn with_backdrop_tracked_translation<R>(
 ) where
     R: iced::advanced::Renderer,
 {
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     let tf = iced::Transformation::translate(shift.x, shift.y);
     #[cfg(feature = "wgpu")]
     let _gtf = crate::gpu::GpuBackdropTransformGuard::push(tf);
@@ -974,7 +975,10 @@ pub(crate) fn draw_subtree_with_opacity_and_mask_with_pad<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     let active_mask = mask.filter(|m| !m.is_empty());
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let _ = (mask, clip_geom);
     #[cfg(feature = "wgpu")]
     {
         let has_mask = active_mask.is_some();
@@ -1804,18 +1808,20 @@ pub(crate) fn clear_active_backdrop_rounded(
         };
         let scale = top.scale;
         let eff_radius = eff_radius.scale(scale);
-        let Some(ref mut pm) = top.pixmap else {
+        let root_x0 = top.origin_x.max(0) as isize;
+        let root_y0 = top.origin_y.max(0) as isize;
+        let top_w = top.width as isize;
+        let top_h = top.height as isize;
+        let Some(pm) = top.ensure_pixmap_mut() else {
             return;
         };
         let pm_w = pm.width();
         let pm_h = pm.height();
-        let root_x0 = top.origin_x.max(0) as isize;
-        let root_y0 = top.origin_y.max(0) as isize;
         let Some(root_rect) = PixelRect::from_signed_clamped(
             root_x0,
             root_y0,
-            root_x0.saturating_add(top.width as isize),
-            root_y0.saturating_add(top.height as isize),
+            root_x0.saturating_add(top_w),
+            root_y0.saturating_add(top_h),
             pm_w,
             pm_h,
         ) else {

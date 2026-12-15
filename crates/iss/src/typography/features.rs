@@ -164,21 +164,7 @@ impl ParsedFontFeatures {
     /// `cosmic-text 0.15` + `harfrust` via OpenType GSUB/GPOS tables.
     #[inline]
     pub(super) fn has_custom_span_shaping(&self) -> bool {
-        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-        {
-            self.small_caps() || self.all_small_caps() || self.stacked_fractions()
-        }
-        #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-        {
-            self.small_caps()
-                || self.all_small_caps()
-                || self.superscript()
-                || self.subscript()
-                || self.slashed_zero()
-                || self.diagonal_fractions()
-                || self.stacked_fractions()
-                || self.ordinal()
-        }
+        self.small_caps() || self.all_small_caps() || self.stacked_fractions()
     }
 }
 
@@ -464,7 +450,6 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
                     x_offset: cursor_x,
                     y_offset: y_off,
                     para,
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     raw_buf: None,
                     color_override: None,
                     bg_box: None,
@@ -484,7 +469,6 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
                     x_offset: num_x,
                     y_offset: -font_sz * 0.10,
                     para: npara,
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     raw_buf: None,
                     color_override: None,
                     bg_box: None,
@@ -498,7 +482,6 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
                     x_offset: den_x,
                     y_offset: line_h_px * 0.44,
                     para: dpara,
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     raw_buf: None,
                     color_override: None,
                     bg_box: None,

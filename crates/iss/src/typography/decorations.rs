@@ -27,7 +27,6 @@ use super::extended::{IssTextState, SpanExtra, TextConfig};
 use super::features::{
     apply_font_smoothing_color, draw_fraction_bar, draw_slashed_zero_overlay, ParsedFontFeatures,
 };
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use super::shaper::draw_raw_text;
 use super::{
     apply_text_transform_cow, current_list_inside_indent, normalize_whitespace_cow,
@@ -162,7 +161,6 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
 
 /// Computes horizontal X exclusion intervals `[x0, x1]` where glyph descender ink intersects the
 /// underline band `[underline_y .. underline_y + thickness]` for CSS `text-decoration-skip-ink: auto`.
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
     spans: &[super::extended::PlacedSpan<P>],
     lx: f32,
@@ -550,7 +548,6 @@ fn draw_text_config<Theme, Renderer>(
     // Native single-paragraph fast mode (bit-identical to `iced::widget::Text::draw`, cached by `TextStyleKey`).
     // When `font-smoothing` or OpenType `font-feature-settings` are active, dispatches through
     // `iced_graphics::text::Renderer::fill_raw` (`cosmic-text 0.15` + `harfrust` + `swash`).
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     if let Some(ref raw) = state.raw_buffer {
         let mut raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
         raw_anchor.y += raw.blink_y_offset;
@@ -745,7 +742,6 @@ fn draw_text_config<Theme, Renderer>(
                     let span_hash = base_text_hash
                         ^ ((idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
                         ^ ((span_idx as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     if let Some(ref raw) = span.raw_buf {
                         crate::effects::draw_raw_text_shadow(
                             renderer,
@@ -766,17 +762,7 @@ fn draw_text_config<Theme, Renderer>(
                             &text_shadows,
                         );
                     }
-                    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                    crate::effects::draw_paragraph_text_shadow(
-                        renderer,
-                        &span.para,
-                        Point::new(lx + span.x_offset, ty + span.y_offset),
-                        clip,
-                        span_hash,
-                        &text_shadows,
-                    );
                 }
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let drew_raw = span.raw_buf.as_ref().is_some_and(|raw| {
                     draw_raw_text(
                         renderer,
@@ -786,8 +772,6 @@ fn draw_text_config<Theme, Renderer>(
                         clip,
                     )
                 });
-                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let drew_raw = false;
                 if !drew_raw {
                     renderer.fill_paragraph(
                         &span.para,

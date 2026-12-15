@@ -11,7 +11,6 @@ use iss_core::values::FontFeatureTag;
 use iss_core::{FontSmoothing, TextAlign};
 
 use super::extended::{PlacedSpan, SpanExtra};
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use super::shaper::shape_raw_text_buffer;
 
 pub(crate) type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32, u64);
@@ -178,7 +177,6 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
     } else {
         0.0
     };
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     if cfg.needs_raw_shaper() {
         let raw = shape_raw_text_buffer(
             s,
@@ -544,7 +542,6 @@ fn build_gradient_char_spans<P: Paragraph<Font = Font>>(
             x_offset: cx,
             y_offset: 0.0,
             para: cp,
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             raw_buf: None,
             color_override: None,
             bg_box: None,
@@ -584,7 +581,6 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
             for w_str in &words {
                 let ww = measure_str_width::<P>(w_str, cfg);
                 let (_, wp) = measure_str_plain::<P>(w_str, cfg.font, cfg.size, cfg.line_height);
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let raw_buf = cfg.needs_raw_shaper().then(|| {
                     shape_raw_text_buffer(
                         w_str,
@@ -601,26 +597,16 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
                     )
                 });
                 sum_w += ww;
-                shaped_words.push((
-                    ww,
-                    wp,
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                    raw_buf,
-                ));
+                shaped_words.push((ww, wp, raw_buf));
             }
             let gap = ((avail_w - sum_w) / ((words.len() - 1) as f32)).max(0.0);
             let mut spans = Vec::with_capacity(shaped_words.len());
             let mut cx = 0.0_f32;
-            for item in shaped_words {
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                let (ww, wp, raw_buf) = item;
-                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let (ww, wp) = item;
+            for (ww, wp, raw_buf) in shaped_words {
                 spans.push(PlacedSpan {
                     x_offset: cx,
                     y_offset: 0.0,
                     para: wp,
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     raw_buf,
                     color_override: None,
                     bg_box: None,
@@ -650,7 +636,6 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
             }
             let ww = measure_str_width::<P>(word, &word_cfg);
             let (_, wp) = measure_str_plain::<P>(word, cfg.font, cfg.size, cfg.line_height);
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             let raw_buf = Some(shape_raw_text_buffer(
                 word,
                 cfg.font,
@@ -668,7 +653,6 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
                 x_offset: cx,
                 y_offset: 0.0,
                 para: wp,
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 raw_buf,
                 color_override: None,
                 bg_box: None,
@@ -682,7 +666,6 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
     // 3. Unified single-span line shaped directly by `cosmic-text 0.15` (preserving GPOS kerning,
     //    `Attrs::letter_spacing`, and OpenType `tnum` / font features with zero software loops).
     let (_, p) = measure_str_plain::<P>(line_text, cfg.font, cfg.size, cfg.line_height);
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     let raw_buf = Some(shape_raw_text_buffer(
         line_text,
         cfg.font,
@@ -700,7 +683,6 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
         x_offset: 0.0,
         y_offset: 0.0,
         para: p,
-        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
         raw_buf,
         color_override: None,
         bg_box: None,

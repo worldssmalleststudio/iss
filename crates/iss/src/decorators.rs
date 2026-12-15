@@ -94,6 +94,19 @@ pub(crate) fn has_active_rounded_clip() -> bool {
     crate::frame_context::FrameContext::with(|ctx| !ctx.rounded_clip_stack.borrow().is_empty())
 }
 
+/// Returns the innermost active `overflow-hidden rounded-*` ancestor's `(bounds, radius)`, if any.
+#[inline]
+pub(crate) fn innermost_rounded_clip() -> Option<(Rectangle, ResolvedCorners)> {
+    crate::frame_context::FrameContext::with(|ctx| {
+        ctx.rounded_clip_stack
+            .borrow()
+            .iter()
+            .rev()
+            .find(|c| !c.radius.is_zero())
+            .map(|c| (c.bounds, c.radius))
+    })
+}
+
 #[inline]
 pub(crate) fn current_child_clamp_radius() -> Option<ResolvedCorners> {
     crate::frame_context::FrameContext::with(|ctx| ctx.child_clamp_radius.get())

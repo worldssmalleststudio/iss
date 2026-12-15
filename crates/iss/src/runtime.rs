@@ -1,7 +1,7 @@
-//! Live verified ISS runtime implementing Jagrit's Law ([`iss_core::schema::VerifiedRuntime`]).
+//! Live verified ISS runtime implementing [`iss_core::schema::VerifiedRuntime`].
 //!
-//! Consumes all 193 resolved CSS properties from [`ComputedStyle`] across all 5 zero-default
-//! consumer sink traits directly on the live widget resolution path
+//! Enforces compile-time registration of all 193 resolved CSS properties from [`ComputedStyle`]
+//! across all 5 zero-default consumer sink traits on the live container resolution path
 //! (`widgets/container.rs::build_iss_box_config_and_inner`):
 //! - `LayoutStyleSink` (72 Layout properties)
 //! - `PaintStyleSink` (50 Paint properties)
@@ -9,9 +9,15 @@
 //! - `InteractionStyleSink` (29 Interaction properties)
 //! - `AnimationStyleSink` (6 Animation properties)
 //!
-//! Adding ANY new CSS property to `define_css_properties!` without implementing its sink method
-//! here fails compilation with `E0046`. This module is the sole crate location outside
-//! `iss-core/src/schema.rs` permitted to construct [`ConsumerWitness`].
+//! Specifically, `IssRuntime` directly wires the 89 container-band fields consumed by
+//! [`crate::iss_box::IssBoxConfig`]. The remaining 104 properties (flex/grid container tracks,
+//! rich typography, animations, and specialized surface/effect payloads) are read directly from
+//! [`ComputedStyle`] by `IssFlex`, `IssGrid`, `IssText`, `paint_surface`, and the animation/effect
+//! subsystems, while their sink methods here keep a compile-time `E0046` registration gate
+//! whenever a new CSS property is added to `define_css_properties!`.
+//!
+//! This module is the sole crate location outside `iss-core/src/schema.rs` permitted to construct
+//! [`ConsumerWitness`].
 
 #![deny(
     clippy::wildcard_enum_match_arm,
@@ -56,8 +62,10 @@ const fn runtime_witness() -> ConsumerWitness {
     ConsumerWitness::__iss_internal_builder_seal()
 }
 
-/// Zero-allocation live runtime consumer bundle proving exhaustive handling of all 193 CSS
-/// properties ([`VerifiedRuntime`]) and driving [`crate::iss_box::IssBoxConfig`] construction.
+/// Zero-allocation live runtime consumer bundle that implements [`VerifiedRuntime`] across all
+/// 193 CSS properties and directly wires the 89 container-band fields driving
+/// [`crate::iss_box::IssBoxConfig`] construction. Flex/grid/text/animation/surface consumers read
+/// their remaining 104 fields directly from [`ComputedStyle`].
 #[derive(Debug, Clone)]
 pub struct IssRuntime {
     // Layout domain (72 properties)
@@ -141,8 +149,9 @@ pub struct IssRuntime {
     pub(crate) touch_action: TouchAction,
     pub(crate) sr_only: bool,
 
-    // Accumulated non-zero verification state across auxiliary properties (ensures every sink
-    // genuinely consumes its input value with zero dead fields or unused parameters).
+    // Auxiliary observation bitset for the 104 non-container properties whose primary runtime
+    // consumers (`IssFlex`, `IssGrid`, `IssText`, `paint_surface`, and animations) read
+    // `ComputedStyle` directly. Keeps every sink parameter consumed under `#![deny(unused_variables)]`.
     pub(crate) consumed_bits: u64,
 }
 

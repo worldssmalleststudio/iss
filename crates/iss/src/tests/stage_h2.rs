@@ -5,6 +5,7 @@
 //! 4. `end_text_frame()` L1 `cosmic-text` pin rotation
 //! 5. `enabled:*` on `IssBox`, keyboard vs pointer `focus-visible:*`, and `IssAlignSnap` safety
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use std::sync::Arc;
 
 #[cfg(feature = "tiny-skia")]

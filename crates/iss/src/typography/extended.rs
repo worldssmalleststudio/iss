@@ -25,7 +25,6 @@ use super::features::{build_feature_line_spans, ParsedFontFeatures};
 use super::shaper::{
     current_inherited_line_height, resolve_iced_line_height, resolve_line_height_px,
 };
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use super::shaper::{shape_raw_text_buffer, RawTextBuffer};
 use super::wrap::{
     build_line_spans, measure_str_plain, measure_str_width, truncate_line_with_ellipsis,
@@ -322,7 +321,6 @@ pub(super) struct PlacedSpan<P: Paragraph> {
     pub(super) x_offset: f32,
     pub(super) y_offset: f32,
     pub(super) para: P,
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(super) raw_buf: Option<RawTextBuffer>,
     pub(super) color_override: Option<Color>,
     pub(super) bg_box: Option<SpanBgBox>,
@@ -349,7 +347,6 @@ pub(super) struct MeasuredLine<P: Paragraph> {
 /// spans, full derived [`TextStyleKey`], and `tabular-nums` digit-width measurements.
 pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) native_para: Option<P>,
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(super) raw_buffer: Option<RawTextBuffer>,
     pub(super) drop_cap: Option<PlacedDropCap<P>>,
     pub(super) lines: Vec<MeasuredLine<P>>,
@@ -363,7 +360,6 @@ pub(crate) struct IssTextState<P: Paragraph> {
     /// Secondary cache slot (`probe` vs `final`) so multi-pass flex/grid probes never thrash
     /// the primary shaped paragraph or extended line-span cache.
     pub(super) alt_native_para: Option<P>,
-    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(super) alt_raw_buffer: Option<RawTextBuffer>,
     pub(super) alt_drop_cap: Option<PlacedDropCap<P>>,
     pub(super) alt_lines: Vec<MeasuredLine<P>>,
@@ -378,7 +374,6 @@ impl<P: Paragraph> Default for IssTextState<P> {
     fn default() -> Self {
         Self {
             native_para: None,
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             raw_buffer: None,
             drop_cap: None,
             lines: Vec::new(),
@@ -390,7 +385,6 @@ impl<P: Paragraph> Default for IssTextState<P> {
             cached_hash: 0,
             cached_rtl: false,
             alt_native_para: None,
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             alt_raw_buffer: None,
             alt_drop_cap: None,
             alt_lines: Vec::new(),
@@ -527,13 +521,7 @@ impl<'a> TextConfig<'a> {
 
     #[inline]
     pub(super) fn can_use_native_paragraph(&self, inside_indent: f32) -> bool {
-        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-        let native_handles_tracking_and_tnum = true;
-        #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-        let native_handles_tracking_and_tnum = self.letter_spacing.is_none() && !self.tabular_nums;
-
         !self.decoration_line.has_any_line()
-            && native_handles_tracking_and_tnum
             && self.word_spacing.is_none()
             && !self.font_features.has_custom_span_shaping()
             && self.text_align != TextAlign::Justify
@@ -600,7 +588,6 @@ impl<'a> TextConfig<'a> {
             let tracking_px = self
                 .letter_spacing
                 .map_or(0.0, |ls| ls.resolve_px(resolved_size.0));
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             let sz = if tracking_px.abs() > 1e-4 || self.tabular_nums || !self.font_features.is_empty()
             {
                 shape_raw_text_buffer(
@@ -631,19 +618,6 @@ impl<'a> TextConfig<'a> {
                 })
                 .min_bounds()
             };
-            #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-            let sz = Renderer::Paragraph::with_text(adv_text::Text {
-                content: &self.content,
-                bounds: probe_bounds,
-                size: resolved_size,
-                line_height: iced_lh,
-                font: resolved_font,
-                align_x: adv_text::Alignment::Left,
-                align_y: alignment::Vertical::Top,
-                shaping: adv_text::Shaping::Advanced,
-                wrapping,
-            })
-            .min_bounds();
             return layout::Node::new(sz);
         }
 
@@ -656,7 +630,6 @@ impl<'a> TextConfig<'a> {
                 .unwrap_or_else(|| renderer.default_size());
             let iced_lh = resolve_iced_line_height(self.line_height, resolved_size.0);
             let h_align = resolve_horizontal_align_dir(Some(self.text_align), rtl);
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             let tracking_px = self
                 .letter_spacing
                 .map_or(0.0, |ls| ls.resolve_px(resolved_size.0));
@@ -673,17 +646,11 @@ impl<'a> TextConfig<'a> {
                     bounds.width,
                     bounds.height,
                 );
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let has_primary = state.native_para.is_some() || state.raw_buffer.is_some();
-                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let has_primary = state.native_para.is_some();
                 if has_primary && state.matches_key(&self.content, props) {
                     return state.total_size;
                 }
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let has_alt = state.alt_native_para.is_some() || state.alt_raw_buffer.is_some();
-                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let has_alt = state.alt_native_para.is_some();
                 if has_alt
                     && state
                         .alt_key
@@ -691,7 +658,6 @@ impl<'a> TextConfig<'a> {
                         .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
                 {
                     std::mem::swap(&mut state.native_para, &mut state.alt_native_para);
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     std::mem::swap(&mut state.raw_buffer, &mut state.alt_raw_buffer);
                     std::mem::swap(&mut state.total_size, &mut state.alt_total_size);
                     std::mem::swap(&mut state.cached_key, &mut state.alt_key);
@@ -704,16 +670,12 @@ impl<'a> TextConfig<'a> {
                 // Demote previous primary slot into secondary probe/final slot before shaping.
                 if has_primary {
                     state.alt_native_para = state.native_para.take();
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                    {
-                        state.alt_raw_buffer = state.raw_buffer.take();
-                    }
+                    state.alt_raw_buffer = state.raw_buffer.take();
                     state.alt_total_size = state.total_size;
                     state.alt_key = state.cached_key.take();
                     state.alt_hash = state.cached_hash;
                 }
                 let shaping = adv_text::Shaping::Advanced;
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let raw_buf = crate::backend::renderer_supports_raw_text::<Renderer>().then(|| {
                     shape_raw_text_buffer(
                         &self.content,
@@ -729,10 +691,7 @@ impl<'a> TextConfig<'a> {
                         self.font_features.tags(),
                     )
                 });
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let need_native_para = raw_buf.is_none();
-                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let need_native_para = true;
                 let para = need_native_para.then(|| {
                     Renderer::Paragraph::with_text(adv_text::Text {
                         content: &self.content,
@@ -746,19 +705,13 @@ impl<'a> TextConfig<'a> {
                         wrapping: self.fast_wrapping,
                     })
                 });
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let eff_min_b = raw_buf
                     .as_ref()
                     .map(|r| r.min_bounds)
                     .or_else(|| para.as_ref().map(Paragraph::min_bounds))
                     .unwrap_or(Size::ZERO);
-                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let eff_min_b = para.as_ref().map(Paragraph::min_bounds).unwrap_or(Size::ZERO);
                 state.native_para = para;
-                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                {
-                    state.raw_buffer = raw_buf;
-                }
+                state.raw_buffer = raw_buf;
                 state.drop_cap = None;
                 state.lines.clear();
                 state.total_size = eff_min_b;
@@ -809,10 +762,7 @@ impl<'a> TextConfig<'a> {
             std::mem::swap(&mut state.cached_key, &mut state.alt_key);
             std::mem::swap(&mut state.cached_hash, &mut state.alt_hash);
             state.native_para = None;
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-            {
-                state.raw_buffer = None;
-            }
+            state.raw_buffer = None;
             state.cached_rtl = rtl;
             let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
@@ -820,10 +770,7 @@ impl<'a> TextConfig<'a> {
         // Demote current extended primary slot into alt slot before re-wrapping.
         if state.native_para.is_none() && state.cached_key.is_some() {
             state.alt_native_para = None;
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-            {
-                state.alt_raw_buffer = None;
-            }
+            state.alt_raw_buffer = None;
             state.alt_lines = std::mem::take(&mut state.lines);
             state.alt_drop_cap = state.drop_cap.take();
             state.alt_total_size = state.total_size;
@@ -832,10 +779,7 @@ impl<'a> TextConfig<'a> {
         }
 
         state.native_para = None;
-        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-        {
-            state.raw_buffer = None;
-        }
+        state.raw_buffer = None;
         state.drop_cap = None;
 
         let line_h_px = resolve_line_height_px(self.line_height, font_sz);
@@ -936,7 +880,6 @@ impl<'a> TextConfig<'a> {
                             x_offset: flet.margin[3],
                             y_offset: y_off,
                             para: cap_para,
-                            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                             raw_buf: None,
                             color_override: cap_color,
                             bg_box: flet.bg.map(|bg| {
@@ -971,7 +914,6 @@ impl<'a> TextConfig<'a> {
                     x_offset: run.margin[3] + run.pad[3],
                     y_offset: y_off + run.pad[0],
                     para: rpara,
-                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                     raw_buf: None,
                     color_override: run.color,
                     bg_box: run.bg.map(|bg| (bg, run.pad, run.radius, box_w, box_h)),
@@ -1331,7 +1273,6 @@ impl<'a> TextConfig<'a> {
                         x_offset: w + ml + pad[3],
                         y_offset: y_off + pad[0],
                         para: rpara,
-                        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                         raw_buf: None,
                         color_override: col,
                         bg_box: bg.map(|c| (c, pad, rad, bw, bh)),
@@ -1433,17 +1374,11 @@ impl<'a> TextConfig<'a> {
                 TextUnderlineOffset::Px(px) => (baseline_y + px).round(),
                 TextUnderlineOffset::Auto => (baseline_y + base_under_off).round(),
             };
-            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             let skip_gaps = if self.decoration_skip_ink != TextDecorationSkipInk::None {
                 super::decorations::compute_underline_skip_ink_gaps(
                     spans, x, line_y, uy, thickness,
                 )
             } else {
-                Vec::new()
-            };
-            #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-            let skip_gaps: Vec<(f32, f32)> = {
-                let _ = spans;
                 Vec::new()
             };
             if skip_gaps.is_empty() {

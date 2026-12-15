@@ -35,6 +35,7 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BackdropDrawMode {
     Normal,
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     Flushed,
     DrawnExternally,
 }
@@ -1398,6 +1399,8 @@ where
                 );
                 let raw_r = raw_ellip.to_circular();
                 let parent_bd_clip = crate::effects::active_backdrop_rounded_clip();
+                let pre_blur_clip =
+                    parent_bd_clip.or_else(crate::decorators::innermost_rounded_clip);
                 let eff_bd_r = if parent_bd_clip.is_some() && raw_ellip.is_zero() {
                     ResolvedCorners::ZERO
                 } else if !raw_ellip.fits_native_quad(bd_bounds.width, bd_bounds.height) {
@@ -1413,7 +1416,7 @@ where
                         cfg.backdrop_filter_chain.clone(),
                         eff_opacity,
                         true,
-                        parent_bd_clip,
+                        pre_blur_clip,
                     );
                     let bd_plan = bd_builder.finish();
                     crate::backend::execute_plan(renderer, &bd_plan, ctx, |_slot, _r| {});
@@ -2176,13 +2179,15 @@ where
             // 0. Backdrop filter (with parent rounded-clip pre-mask before blur/filter)
             if has_active_backdrop && backdrop_mode != BackdropDrawMode::DrawnExternally {
                 let flush_backdrop = backdrop_mode == BackdropDrawMode::Normal;
+                let pre_blur_clip =
+                    parent_backdrop_clip.or_else(crate::decorators::innermost_rounded_clip);
                 builder.draw_backdrop(
                     bounds,
                     eff_radius,
                     cfg.backdrop_filter_chain.clone(),
                     1.0,
                     flush_backdrop,
-                    parent_backdrop_clip,
+                    pre_blur_clip,
                 );
                 builder.push_layer(
                     bounds,

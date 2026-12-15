@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(test, feature = "tiny-skia"))]
 use iced::Color;
 use iced::{Padding, Rectangle};
 
@@ -902,6 +902,8 @@ pub(crate) fn draw_subtree_with_filters_with_pad<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let _ = clip_geom;
     #[cfg(feature = "wgpu")]
     if crate::gpu::is_wgpu_renderer(renderer) {
         let (max_blur, max_ds_pad, _) = filter_chain_extents(chain);
@@ -1287,6 +1289,7 @@ where
 /// authored order via [`iss_core::values::compile_filter_passes`] and shared
 /// [`crate::backend::blur_math::BlurSchedule`] in premultiplied sRGB on both `wgpu` and
 /// `tiny-skia`, crops to `bounds`, and clips to `eff_radius` with analytical SDF anti-aliasing.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_backdrop_filter_with_parent_clip<Renderer>(
     renderer: &mut Renderer,
@@ -1305,6 +1308,8 @@ where
         return false;
     }
 
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let _ = parent_rounded_clip;
     #[cfg(feature = "wgpu")]
     if crate::gpu::is_wgpu_renderer(renderer) {
         let (max_blur_px, _, eff_backdrop_opacity) = filter_chain_extents(chain);
@@ -1596,13 +1601,21 @@ where
                     let ph = pb.height * scale;
                     for py in 0..eh {
                         let ly = (cap_y0 as f32 + py as f32 + 0.5) - py0;
-                        if ly >= max_p_top && ly <= (ph - max_p_bot) {
+                        let dst_row = py * ew;
+                        if ly <= -0.5 || ly >= ph + 0.5 {
+                            for p in &mut rgba_f32[dst_row..dst_row + ew] {
+                                *p = [0.0; 4];
+                            }
                             continue;
                         }
-                        let dst_row = py * ew;
+                        let y_safe = ly >= max_p_top && ly <= (ph - max_p_bot);
                         for px in 0..ew {
                             let lx = (cap_x0 as f32 + px as f32 + 0.5) - px0;
-                            if lx >= max_p_left && lx <= (pw - max_p_right) {
+                            if lx <= -0.5 || lx >= pw + 0.5 {
+                                rgba_f32[dst_row + px] = [0.0; 4];
+                                continue;
+                            }
+                            if y_safe && lx >= max_p_left && lx <= (pw - max_p_right) {
                                 continue;
                             }
                             let d = crate::effects::rounded_rect_sdf(lx, ly, pw, ph, pr_phys);

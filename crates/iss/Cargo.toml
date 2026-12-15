@@ -17,13 +17,17 @@ exclude = [
     "tests/wgpu_invariants.rs",
     "tests/orthogonal_invariants.rs",
     "tests/perf_bench.rs",
+    "examples/radial_inspector.rs",
+    "examples/studio_bento.rs",
 ]
 
 [features]
-default = ["wgpu", "tiny-skia"]
-wgpu = ["iced/wgpu", "dep:iced_wgpu", "dep:iced_graphics"]
-tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:tiny-skia"]
-web-colors = ["iced/web-colors", "iced_wgpu?/web-colors", "iced_graphics?/web-colors"]
+default = ["wgpu", "tiny-skia", "x11", "wayland"]
+wgpu = ["iced/wgpu", "dep:iced_wgpu"]
+tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:tiny-skia"]
+x11 = ["iced/x11"]
+wayland = ["iced/wayland"]
+web-colors = ["iced/web-colors", "iced_wgpu?/web-colors", "iced_graphics/web-colors"]
 tw-lint-warn = ["iss-macros/tw-lint-warn"]
 tw-lint-deny = ["iss-macros/tw-lint-deny"]
 
@@ -33,19 +37,13 @@ iss-macros = { version = "0.3.0", path = "../iss-macros" }
 iced = { version = "0.14", default-features = false, features = ["advanced", "image-without-codecs", "svg"] }
 iced_wgpu = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 iced_tiny_skia = { version = "0.14", default-features = false, features = ["image", "svg"], optional = true }
-iced_graphics = { version = "0.14", optional = true }
+iced_graphics = "0.14"
 tiny-skia = { version = "0.11", optional = true }
 png = "0.17"
 zune-jpeg = "0.4"
 image-webp = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-iced = { version = "0.14", default-features = false, features = ["thread-pool"] }
-
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
-iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 iced = { version = "0.14", default-features = false, features = ["thread-pool"] }
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dev-dependencies]

@@ -4,7 +4,8 @@
 //! Architectural invariants enforced here:
 //! - This module is the ONLY module in `crates/iss` permitted to perform `std::any::Any` /
 //!   `TypeId` renderer or graphics paragraph downcasts.
-//! - Compiling `iss` without either `wgpu` or `tiny-skia` fails immediately at compile time.
+//! - When neither `wgpu` nor `tiny-skia` is enabled, `execute_plan` falls back to
+//!   `replay_minimal_core_fallback` so backend-less builds compile cleanly with zero warnings.
 //! - `CompositorBackend` is sealed and has ZERO default method bodies; `replay_plan` matches
 //!   every `PaintOp` variant exhaustively with zero wildcards.
 
@@ -15,9 +16,6 @@
     dead_code
 )]
 
-#[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-compile_error!("iss requires at least one rendering backend feature: `wgpu` or `tiny-skia`.");
-
 pub(crate) mod blur_math;
 pub(crate) mod clip_mask;
 #[cfg(feature = "tiny-skia")]
@@ -25,7 +23,9 @@ pub(crate) mod skia;
 #[cfg(feature = "wgpu")]
 pub(crate) mod wgpu;
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use std::any::{Any, TypeId};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
@@ -35,14 +35,19 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Point, Rectangle, Shadow};
 use iced_graphics::text::cosmic_text as ct;
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iss_core::values::{CompositorHint, FilterChain, ResolvedClipGeometry};
-use iss_core::{MixBlendMode, ResolvedCorners};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use iss_core::MixBlendMode;
+use iss_core::ResolvedCorners;
 
 use crate::decorators::corners_to_radius;
 use crate::frame_context::FrameContext;
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use crate::paint_plan::{LayerClipSpec, LayerRole};
 use crate::paint_plan::{
-    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, LayerClipSpec, LayerRole,
-    PaintOp, PaintPlan, SvgPaintOp, TextPaintOp,
+    BackgroundPaintOp, BorderPaintOp, BoxShadowPaintOp, ChildSlot, PaintOp, PaintPlan, SvgPaintOp,
+    TextPaintOp,
 };
 
 // ============================================================================
@@ -125,6 +130,7 @@ impl SkiaFrameState {
 }
 
 /// Encapsulated per-backend frame state owned by [`crate::frame_context::FrameContext`].
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(crate) struct BackendFrameState {
     #[cfg(feature = "wgpu")]
     pub(crate) wgpu: WgpuFrameState,
@@ -132,6 +138,7 @@ pub(crate) struct BackendFrameState {
     pub(crate) skia: SkiaFrameState,
 }
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 impl BackendFrameState {
     pub(crate) fn new() -> Self {
         Self {
@@ -147,6 +154,7 @@ impl BackendFrameState {
 // 2. Sealed `CompositorBackend` Trait & Exhaustive DisplayList Player
 // ============================================================================
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(crate) mod sealed {
     pub trait Sealed {}
 }
@@ -223,6 +231,7 @@ impl SkiaTarget<'_> {
 
 /// Callback adapter invoking child/custom slot closures onto the active backend renderer without
 /// exposing `Any` downcasts anywhere outside `backend/mod.rs`.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(crate) trait SubtreeDrawer {
     #[cfg(feature = "wgpu")]
     fn draw_into_wgpu(&mut self, slot: ChildSlot, target: &mut iced_wgpu::Renderer);
@@ -236,6 +245,7 @@ pub(crate) trait SubtreeDrawer {
 ///
 /// Adding any new `PaintOp` variant or method triggers a hard compile error in BOTH
 /// `WgpuBackend` and `SkiaBackend`.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(crate) trait CompositorBackend: sealed::Sealed {
     fn push_clip(&mut self, bounds: Rectangle, shape: &ResolvedClipGeometry, ctx: &FrameContext);
     fn pop_clip(&mut self, ctx: &FrameContext);
@@ -294,6 +304,7 @@ pub(crate) trait CompositorBackend: sealed::Sealed {
 
 /// Exhaustive DisplayList replay shared identically by `WgpuBackend` and `SkiaBackend`.
 /// Zero wildcard arms allowed (`#![deny(clippy::wildcard_enum_match_arm)]`).
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(crate) fn replay_plan<B: CompositorBackend>(
     backend: &mut B,
     plan: &PaintPlan,
@@ -452,6 +463,7 @@ pub(crate) fn paint_divider_quad<R: iced::advanced::Renderer>(
 // ============================================================================
 
 /// The single resolved backend handle in `crates/iss`.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(crate) enum BackendHandle<'a> {
     #[cfg(feature = "wgpu")]
     Wgpu(WgpuTarget<'a>),
@@ -479,6 +491,7 @@ pub(crate) fn renderer_supports_raw_text<R: 'static>() -> bool {
 }
 
 /// THE SINGLE renderer `Any` downcast boundary in `crates/iss`.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[inline]
 pub(crate) fn resolve_backend<R: 'static>(renderer: &mut R) -> Option<BackendHandle<'_>> {
     #[cfg(feature = "wgpu")]
@@ -516,7 +529,10 @@ pub(crate) fn resolve_backend<R: 'static>(renderer: &mut R) -> Option<BackendHan
     None
 }
 
-#[cfg(not(all(feature = "wgpu", feature = "tiny-skia")))]
+#[cfg(any(
+    all(feature = "wgpu", not(feature = "tiny-skia")),
+    all(feature = "tiny-skia", not(feature = "wgpu"))
+))]
 fn warn_feature_mismatch_once(enabled_only: &str) {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -587,11 +603,13 @@ pub(crate) fn downcast_graphics_paragraph<P: 'static>(
     (para as &dyn Any).downcast_ref::<iced_graphics::text::Paragraph>()
 }
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 struct GenericSubtreeDrawer<'a, R, F> {
     draw_fn: &'a mut F,
     _marker: core::marker::PhantomData<fn(&mut R)>,
 }
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 impl<R, F> SubtreeDrawer for GenericSubtreeDrawer<'_, R, F>
 where
     R: 'static,
@@ -631,24 +649,32 @@ pub(crate) fn execute_plan<R, F>(
         + 'static,
     F: FnMut(ChildSlot, &mut R),
 {
-    let mut drawer = GenericSubtreeDrawer {
-        draw_fn: &mut draw_slot,
-        _marker: core::marker::PhantomData,
-    };
-    match resolve_backend(renderer) {
-        #[cfg(feature = "wgpu")]
-        Some(BackendHandle::Wgpu(target)) => {
-            let mut backend = wgpu::WgpuBackend::new(target);
-            replay_plan(&mut backend, plan, &mut drawer, ctx);
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    {
+        let mut drawer = GenericSubtreeDrawer {
+            draw_fn: &mut draw_slot,
+            _marker: core::marker::PhantomData,
+        };
+        match resolve_backend(renderer) {
+            #[cfg(feature = "wgpu")]
+            Some(BackendHandle::Wgpu(target)) => {
+                let mut backend = wgpu::WgpuBackend::new(target);
+                replay_plan(&mut backend, plan, &mut drawer, ctx);
+            }
+            #[cfg(feature = "tiny-skia")]
+            Some(BackendHandle::Skia(target)) => {
+                let mut backend = skia::SkiaBackend::new(target);
+                replay_plan(&mut backend, plan, &mut drawer, ctx);
+            }
+            None => {
+                replay_minimal_core_fallback(renderer, plan, &mut draw_slot);
+            }
         }
-        #[cfg(feature = "tiny-skia")]
-        Some(BackendHandle::Skia(target)) => {
-            let mut backend = skia::SkiaBackend::new(target);
-            replay_plan(&mut backend, plan, &mut drawer, ctx);
-        }
-        None => {
-            replay_minimal_core_fallback(renderer, plan, &mut draw_slot);
-        }
+    }
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    {
+        let _ = ctx;
+        replay_minimal_core_fallback(renderer, plan, &mut draw_slot);
     }
 }
 
@@ -663,16 +689,6 @@ pub(crate) fn draw_raw_text<R: 'static>(
     clip_bounds: Rectangle,
     ctx: &FrameContext,
 ) -> bool {
-    struct NoopDrawer;
-    impl SubtreeDrawer for NoopDrawer {
-        #[cfg(feature = "wgpu")]
-        fn draw_into_wgpu(&mut self, _slot: ChildSlot, _target: &mut iced_wgpu::Renderer) {}
-        #[cfg(feature = "tiny-skia")]
-        fn draw_into_skia(&mut self, _slot: ChildSlot, _target: &mut iced_tiny_skia::Renderer) {}
-        #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
-        fn draw_into_fallback(&mut self, _slot: ChildSlot, _target: &mut iced::Renderer) {}
-    }
-
     let mut builder = crate::paint_plan::PaintPlanBuilder::from_plan(ctx.take_paint_plan());
     builder.draw_text(TextPaintOp::RawBuffer {
         buffer: Arc::clone(buffer),
@@ -681,21 +697,40 @@ pub(crate) fn draw_raw_text<R: 'static>(
         clip_bounds,
     });
     let plan = builder.finish();
-    let mut drawer = NoopDrawer;
-    let drew = match resolve_backend(renderer) {
-        #[cfg(feature = "wgpu")]
-        Some(BackendHandle::Wgpu(target)) => {
-            let mut backend = wgpu::WgpuBackend::new(target);
-            replay_plan(&mut backend, &plan, &mut drawer, ctx);
-            true
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    let drew = {
+        struct NoopDrawer;
+        impl SubtreeDrawer for NoopDrawer {
+            #[cfg(feature = "wgpu")]
+            fn draw_into_wgpu(&mut self, _slot: ChildSlot, _target: &mut iced_wgpu::Renderer) {}
+            #[cfg(feature = "tiny-skia")]
+            fn draw_into_skia(&mut self, _slot: ChildSlot, _target: &mut iced_tiny_skia::Renderer) {
+            }
+            #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+            fn draw_into_fallback(&mut self, _slot: ChildSlot, _target: &mut iced::Renderer) {}
         }
-        #[cfg(feature = "tiny-skia")]
-        Some(BackendHandle::Skia(target)) => {
-            let mut backend = skia::SkiaBackend::new(target);
-            replay_plan(&mut backend, &plan, &mut drawer, ctx);
-            true
+        let mut drawer = NoopDrawer;
+        match resolve_backend(renderer) {
+            #[cfg(feature = "wgpu")]
+            Some(BackendHandle::Wgpu(target)) => {
+                let mut backend = wgpu::WgpuBackend::new(target);
+                replay_plan(&mut backend, &plan, &mut drawer, ctx);
+                true
+            }
+            #[cfg(feature = "tiny-skia")]
+            Some(BackendHandle::Skia(target)) => {
+                let mut backend = skia::SkiaBackend::new(target);
+                replay_plan(&mut backend, &plan, &mut drawer, ctx);
+                true
+            }
+            None => false,
         }
-        None => false,
+    };
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let drew = {
+        let _ = renderer;
+        ctx.pin_text_buffer(buffer);
+        false
     };
     ctx.recycle_paint_plan(plan);
     drew
@@ -713,16 +748,6 @@ pub(crate) fn draw_raster_image<R: 'static>(
     linear_filter: bool,
     ctx: &FrameContext,
 ) -> bool {
-    struct NoopDrawer;
-    impl SubtreeDrawer for NoopDrawer {
-        #[cfg(feature = "wgpu")]
-        fn draw_into_wgpu(&mut self, _slot: ChildSlot, _target: &mut iced_wgpu::Renderer) {}
-        #[cfg(feature = "tiny-skia")]
-        fn draw_into_skia(&mut self, _slot: ChildSlot, _target: &mut iced_tiny_skia::Renderer) {}
-        #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
-        fn draw_into_fallback(&mut self, _slot: ChildSlot, _target: &mut iced::Renderer) {}
-    }
-
     let mut builder = crate::paint_plan::PaintPlanBuilder::from_plan(ctx.take_paint_plan());
     builder.draw_svg(SvgPaintOp::RasterImage {
         handle,
@@ -732,21 +757,39 @@ pub(crate) fn draw_raster_image<R: 'static>(
         linear_filter,
     });
     let plan = builder.finish();
-    let mut drawer = NoopDrawer;
-    let drew = match resolve_backend(renderer) {
-        #[cfg(feature = "wgpu")]
-        Some(BackendHandle::Wgpu(target)) => {
-            let mut backend = wgpu::WgpuBackend::new(target);
-            replay_plan(&mut backend, &plan, &mut drawer, ctx);
-            true
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    let drew = {
+        struct NoopDrawer;
+        impl SubtreeDrawer for NoopDrawer {
+            #[cfg(feature = "wgpu")]
+            fn draw_into_wgpu(&mut self, _slot: ChildSlot, _target: &mut iced_wgpu::Renderer) {}
+            #[cfg(feature = "tiny-skia")]
+            fn draw_into_skia(&mut self, _slot: ChildSlot, _target: &mut iced_tiny_skia::Renderer) {
+            }
+            #[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+            fn draw_into_fallback(&mut self, _slot: ChildSlot, _target: &mut iced::Renderer) {}
         }
-        #[cfg(feature = "tiny-skia")]
-        Some(BackendHandle::Skia(target)) => {
-            let mut backend = skia::SkiaBackend::new(target);
-            replay_plan(&mut backend, &plan, &mut drawer, ctx);
-            true
+        let mut drawer = NoopDrawer;
+        match resolve_backend(renderer) {
+            #[cfg(feature = "wgpu")]
+            Some(BackendHandle::Wgpu(target)) => {
+                let mut backend = wgpu::WgpuBackend::new(target);
+                replay_plan(&mut backend, &plan, &mut drawer, ctx);
+                true
+            }
+            #[cfg(feature = "tiny-skia")]
+            Some(BackendHandle::Skia(target)) => {
+                let mut backend = skia::SkiaBackend::new(target);
+                replay_plan(&mut backend, &plan, &mut drawer, ctx);
+                true
+            }
+            None => false,
         }
-        None => false,
+    };
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let drew = {
+        let _ = renderer;
+        false
     };
     ctx.recycle_paint_plan(plan);
     drew
@@ -860,37 +903,50 @@ fn replay_minimal_core_fallback<R, F>(
 {
     for op in &plan.ops {
         match op {
-            PaintOp::PushClip { bounds, shape: _ } => {
+            PaintOp::PushClip { bounds, shape } => {
+                let _ = shape;
                 renderer.start_layer(*bounds);
             }
             PaintOp::PopClip => {
                 renderer.end_layer();
             }
             PaintOp::PushLayer {
-                border_box: _,
+                border_box,
                 ink_bounds,
-                opacity: _,
-                blend: _,
-                filters: _,
-                clip_path: _,
-                isolate: _,
-                hint: _,
-                cache_key: _,
-                role: _,
+                opacity,
+                blend,
+                filters,
+                clip_path,
+                isolate,
+                hint,
+                cache_key,
+                role,
             } => {
+                let _ = (
+                    border_box, opacity, blend, filters, clip_path, isolate, hint, cache_key, role,
+                );
                 renderer.start_layer(*ink_bounds);
             }
             PaintOp::PopLayer => {
                 renderer.end_layer();
             }
             PaintOp::DrawBackdrop {
-                bounds: _,
-                eff_radius: _,
-                filters: _,
-                opacity: _,
-                flush_before_read: _,
-                parent_rounded_clip: _,
-            } => {}
+                bounds,
+                eff_radius,
+                filters,
+                opacity,
+                flush_before_read,
+                parent_rounded_clip,
+            } => {
+                let _ = (
+                    bounds,
+                    eff_radius,
+                    filters,
+                    opacity,
+                    flush_before_read,
+                    parent_rounded_clip,
+                );
+            }
             PaintOp::DrawBackground(bg) => match bg {
                 BackgroundPaintOp::Solid {
                     bounds,
@@ -979,11 +1035,13 @@ fn replay_minimal_core_fallback<R, F>(
                 }
             },
             PaintOp::DrawText(TextPaintOp::RawBuffer {
-                buffer: _,
-                position: _,
-                color: _,
-                clip_bounds: _,
-            }) => {}
+                buffer,
+                position,
+                color,
+                clip_bounds,
+            }) => {
+                let _ = (buffer, position, color, clip_bounds);
+            }
             PaintOp::DrawSvg(SvgPaintOp::RasterImage {
                 handle,
                 bounds,

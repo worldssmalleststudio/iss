@@ -16,6 +16,7 @@ use iss_core::values::ResolvedLineHeight;
 use iss_core::{IssTheme, ResolvedCorners};
 
 use crate::backend::clip_mask::ActiveClipEntry;
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use crate::backend::BackendFrameState;
 use crate::backgrounds::BgRasterCache;
 use crate::borders::patterned::CachedBorderEntry;
@@ -723,6 +724,7 @@ pub(crate) struct FrameContext {
 
     // 6. Pooled DisplayList plans & backend-specific frame state
     pub(crate) plan_pool: RefCell<Vec<crate::paint_plan::PaintPlan>>,
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     pub(crate) backend: BackendFrameState,
 
     // 7. Asset error diagnostic hook
@@ -807,6 +809,7 @@ impl FrameContext {
             effects_scratch: RefCell::new(EffectsScratch::default()),
             pseudo_solid_cache: RefCell::new(PseudoSolidCache::new()),
             plan_pool: RefCell::new(Vec::new()),
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             backend: BackendFrameState::new(),
             asset_error_hook: RefCell::new(None),
         }
@@ -884,7 +887,7 @@ impl FrameContext {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, any(feature = "wgpu", feature = "tiny-skia")))]
     pub(crate) fn text_pin_counts(&self) -> (usize, usize) {
         (
             self.frame_pinned_buffers.borrow().len(),
@@ -929,12 +932,14 @@ impl FrameContext {
         prev.is_none_or(|p| (p - clamped).abs() > 1e-4)
     }
 
-    /// Clears renderer-observed viewport scale when an `IssGpuPipeline` is dropped so
-    /// subsequent renderers on the same thread start cleanly at their own scale factor.
+    /// Clears renderer-observed viewport scale and GPU trim ownership when an `IssGpuPipeline` is
+    /// dropped so subsequent renderers (including `tiny-skia`) on the same thread start cleanly
+    /// at their own scale factor and re-enable redraw-driven text pin rotation.
     #[cfg(feature = "wgpu")]
     #[inline]
     pub(crate) fn clear_viewport_scale(&self) {
         self.observed_viewport_scale.set(None);
+        self.gpu_trim_seen.set(false);
     }
 
     /// Updates keyboard-vs-pointer focus modality for W3C `:focus-visible` semantics and

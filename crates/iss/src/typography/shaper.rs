@@ -1,22 +1,16 @@
 //! Unified `cosmic-text 0.15` + `harfrust` text shaper, `TextEnv::TAILWIND_PREFLIGHT`
 //! inheritance stack, and L1 `Weak<ct::Buffer>` frame-lifetime pinning.
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use std::sync::Arc;
 
 use iced::advanced::text as adv_text;
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iced::alignment;
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iced::font::Font;
 use iced::Pixels;
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iced::{Color, Point, Rectangle, Size};
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iss_core::values::FontFeatureTag;
 use iss_core::values::{ResolvedLineHeight, TextEnv};
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iss_core::FontSmoothing;
 use iss_core::LineHeight;
 
@@ -117,7 +111,6 @@ pub(crate) fn resolve_iced_line_height(lh: Option<LineHeight>, font_sz: f32) -> 
 // Unified `cosmic-text 0.15` (`harfrust` + `swash`) Buffer Shaper & L1 Pinning
 // ============================================================================
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[derive(Clone)]
 pub(crate) struct RawTextBuffer {
     pub(super) buffer: Arc<iced_graphics::text::cosmic_text::Buffer>,
@@ -129,7 +122,6 @@ pub(crate) struct RawTextBuffer {
     pub(super) blink_y_offset: f32,
 }
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RawTextCacheKey {
     content: String,
@@ -146,7 +138,6 @@ pub(crate) struct RawTextCacheKey {
     features_sig: u64,
 }
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 impl RawTextCacheKey {
     #[inline]
     #[allow(clippy::too_many_arguments)]
@@ -180,15 +171,11 @@ impl RawTextCacheKey {
     }
 }
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 const MAX_RAW_TEXT_CACHE: usize = 256;
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 static RAW_TEXT_SHAPE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 static RAW_TEXT_SHAPE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub fn _raw_text_shape_stats() -> (u64, u64) {
     (
         RAW_TEXT_SHAPE_CALLS.load(std::sync::atomic::Ordering::Relaxed),
@@ -196,14 +183,13 @@ pub fn _raw_text_shape_stats() -> (u64, u64) {
     )
 }
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub fn _reset_raw_text_shape_stats() {
     RAW_TEXT_SHAPE_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
     RAW_TEXT_SHAPE_US.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Pins an `Arc<ct::Buffer>` for the lifetime of the current and next frame (L1 safety).
-#[cfg(all(test, any(feature = "wgpu", feature = "tiny-skia")))]
+#[cfg(test)]
 #[inline]
 pub(crate) fn pin_text_buffer(buf: &Arc<iced_graphics::text::cosmic_text::Buffer>) {
     crate::frame_context::FrameContext::with(|ctx| ctx.pin_text_buffer(buf));
@@ -214,7 +200,6 @@ pub fn end_text_frame() {
     crate::frame_context::FrameContext::with(crate::frame_context::FrameContext::end_frame);
 }
 
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[inline]
 fn f32_norm_bits(v: f32) -> u32 {
     if v == 0.0 {
@@ -226,7 +211,6 @@ fn f32_norm_bits(v: f32) -> u32 {
 
 /// Shapes a text run via `cosmic-text 0.15` + `harfrust`, applying native `Attrs::letter_spacing`
 /// (after HarfRust GPOS kerning) and typed OpenType [`FontFeatureTag`]s (including `tnum`).
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shape_raw_text_buffer(
     content: &str,
@@ -406,7 +390,6 @@ pub(super) fn shape_raw_text_buffer(
 
 /// Zero-`unsafe` dispatch to `iced_graphics::text::Renderer::fill_raw` through the single
 /// [`crate::backend::draw_raw_text`] adapter boundary (pinning `Arc<ct::Buffer>` first for L1).
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 pub(super) fn draw_raw_text<R: 'static>(
     renderer: &mut R,
     raw: &RawTextBuffer,
@@ -419,7 +402,7 @@ pub(super) fn draw_raw_text<R: 'static>(
     })
 }
 
-#[cfg(all(test, any(feature = "wgpu", feature = "tiny-skia")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -3,14 +3,21 @@
 //! Compiles and passes under BOTH `--no-default-features --features wgpu` and
 //! `--no-default-features --features tiny-skia`.
 
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iced::advanced::layout::Limits;
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iced::advanced::widget::tree::Tree;
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iced::advanced::{Clipboard, Shell};
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+use iced::widget::{button, Space};
 use iced::widget::{
-    button, combo_box, mouse_area, pick_list, rule, scrollable, text, text_editor, tooltip,
-    vertical_slider, Space,
+    combo_box, mouse_area, pick_list, rule, scrollable, text, text_editor, tooltip,
+    vertical_slider,
 };
-use iced::{mouse, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, Theme};
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+use iced::{mouse, Event, Font, Length, Pixels, Point, Rectangle, Size};
+use iced::{Element, Theme};
 
 use iss::*;
 
@@ -181,6 +188,7 @@ fn dual_backend_wgpu_scoped_custom_vars_and_pseudo_hit_bridge() {
     run_scoped_vars_and_hit_bridge_check(&renderer);
 }
 
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn run_scoped_vars_and_hit_bridge_check<R>(renderer: &R)
 where
     R: iced::advanced::Renderer
@@ -614,4 +622,338 @@ fn dual_backend_wgpu_white_canvas_backdrop_and_ten_op_color_filter() {
     assert_eq!(shot2x.len(), 160 * 160 * 4);
     // Drop renderer4 so its `IssGpuPipeline::drop()` cleanly clears `observed_viewport_scale`.
     drop(renderer4);
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn render_blur_drop_shadow_chain<R>(renderer: &mut R) -> Vec<u8>
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let root: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!("w-[48px] h-[48px] bg-red-500 blur-md drop-shadow-[8px_8px_4px_rgba(0,0,0,0.8)]"),
+        ),
+        tw!("w-[180px] h-[180px] bg-white flex items-center justify-center"),
+    );
+    render_element_rgba_for_backend(renderer, root, 180, 180, iced::Color::WHITE)
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn render_double_blur_chain<R>(renderer: &mut R) -> Vec<u8>
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let root: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!("w-[48px] h-[48px] bg-blue-600 [filter:blur(8px)_blur(8px)]"),
+        ),
+        tw!("w-[180px] h-[180px] bg-white flex items-center justify-center"),
+    );
+    render_element_rgba_for_backend(renderer, root, 180, 180, iced::Color::WHITE)
+}
+
+#[cfg(all(feature = "wgpu", feature = "tiny-skia"))]
+#[test]
+fn stage_h5_p0_3_blur_md_drop_shadow_and_chained_blur_dual_backend_parity() {
+    let Some(mut wgpu_r) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    let mut skia_r = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+
+    // 1. `blur-md drop-shadow-[8px_8px_4px_rgba(0,0,0,0.8)]`
+    let wgpu_rgba = render_blur_drop_shadow_chain(&mut wgpu_r);
+    let skia_rgba = render_blur_drop_shadow_chain(&mut skia_r);
+    assert_eq!(wgpu_rgba.len(), skia_rgba.len());
+
+    let mut total_abs_diff = 0u64;
+    let mut max_diff = 0u8;
+    for (a, b) in wgpu_rgba.iter().zip(skia_rgba.iter()) {
+        let d = a.abs_diff(*b);
+        total_abs_diff += u64::from(d);
+        if d > max_diff {
+            max_diff = d;
+        }
+    }
+    let mae = (total_abs_diff as f64) / (wgpu_rgba.len() as f64);
+    // Note: `wgpu` blends semi-transparent black `rgba(0,0,0,0.8)` over `bg-white` in linear
+    // swapchain space (`0.5^(1/2.2)*255 = 187`) while `tiny-skia` blends in sRGB (`0.5*255 = 128`,
+    // theoretical max delta = 59), so we check tight MAE (< 5.0), bounded max_diff (<= 64), AND
+    // exact spatial centroid alignment of both the blurred red core and the +8px drop-shadow.
+    assert!(
+        mae < 5.0 && max_diff <= 64,
+        "blur-md + drop-shadow wgpu vs tiny-skia diverged: MAE={mae:.3}, max_diff={max_diff}"
+    );
+
+    let shadow_centroid = |buf: &[u8]| -> (f64, f64) {
+        let mut wx = 0.0f64;
+        let mut wy = 0.0f64;
+        let mut wsum = 0.0f64;
+        for y in 0..180usize {
+            for x in 0..180usize {
+                let i = (y * 180 + x) * 4;
+                let darkness = f64::from(255u8.saturating_sub(buf[i]));
+                if darkness > 8.0 {
+                    wx += (x as f64) * darkness;
+                    wy += (y as f64) * darkness;
+                    wsum += darkness;
+                }
+            }
+        }
+        (wx / wsum.max(1.0), wy / wsum.max(1.0))
+    };
+    let (wcx, wcy) = shadow_centroid(&wgpu_rgba);
+    let (scx, scy) = shadow_centroid(&skia_rgba);
+    assert!(
+        (wcx - 90.0) > 6.0
+            && (wcx - 90.0) < 13.0
+            && (wcy - 90.0) > 6.0
+            && (wcy - 90.0) < 13.0
+            && (wcx - scx).abs() < 2.5
+            && (wcy - scy).abs() < 2.5,
+        "blur-md + drop-shadow centroid diverged (broken 2x-8x downscale shift): wgpu=({wcx:.2},{wcy:.2}) vs skia=({scx:.2},{scy:.2})"
+    );
+
+    // Verify shadow lands near +8px offset (not 4x = +32px away).
+    let px_at = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
+        let i = (y * 180 + x) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+    let far_wgpu = px_at(&wgpu_rgba, 152, 152);
+    let far_skia = px_at(&skia_rgba, 152, 152);
+    assert!(
+        far_wgpu[0] > 235 && far_wgpu[1] > 235 && far_wgpu[2] > 235,
+        "wgpu must not shift drop-shadow 4x out to (152,152): got {far_wgpu:?} (skia={far_skia:?})"
+    );
+    let near_shadow_wgpu = px_at(&wgpu_rgba, 118, 118);
+    let near_shadow_skia = px_at(&skia_rgba, 118, 118);
+    assert!(
+        near_shadow_wgpu[0] < 220 && near_shadow_skia[0] < 220,
+        "drop-shadow must darken near +8px offset (118,118): wgpu={near_shadow_wgpu:?}, skia={near_shadow_skia:?}"
+    );
+
+    // 2. Chained `[filter:blur(8px)_blur(8px)]`
+    let Some(mut wgpu_r2) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    let mut skia_r2 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let wgpu_b2 = render_double_blur_chain(&mut wgpu_r2);
+    let skia_b2 = render_double_blur_chain(&mut skia_r2);
+    let b2_diff: u64 = wgpu_b2
+        .iter()
+        .zip(skia_b2.iter())
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    let b2_mae = (b2_diff as f64) / (wgpu_b2.len() as f64);
+    assert!(
+        b2_mae < 4.0,
+        "[filter:blur(8px)_blur(8px)] wgpu vs tiny-skia diverged: MAE={b2_mae:.3}"
+    );
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_blurred_text_shadow_clipped_by_overflow_hidden<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let w = 200usize;
+    let h = 120usize;
+    // Centered 80x36 `overflow-hidden` box at (60..140, 42..78) with a wide blurred red text-shadow-lg.
+    let inner: Element<'_, (), Theme, R> = box_tw(
+        text_tw(
+            "CLIPME",
+            tw!("text-2xl font-bold text-black tracking-wide text-shadow-lg text-shadow-red-600"),
+        ),
+        tw!("w-[80px] h-[36px] overflow-hidden bg-white flex items-center justify-center"),
+    );
+    let root: Element<'_, (), Theme, R> = box_tw(
+        inner,
+        tw!("w-[200px] h-[120px] bg-white flex items-center justify-center"),
+    );
+    let rgba = render_element_rgba_for_backend(renderer, root, w as u32, h as u32, iced::Color::WHITE);
+
+    // Every pixel strictly outside [60..140, 42..78] (1px AA margin) must remain pure white.
+    for y in 0..h {
+        for x in 0..w {
+            if (59..=140).contains(&x) && (41..=78).contains(&y) {
+                continue;
+            }
+            let i = (y * w + x) * 4;
+            let [r, g, b, a] = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+            assert!(
+                a >= 254 && r >= 252 && g >= 252 && b >= 252,
+                "{label}: blurred text-shadow-lg bled outside overflow-hidden at ({x},{y}): [{r},{g},{b},{a}]"
+            );
+        }
+    }
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+fn assert_parent_rounded_clip_straight_edge_no_dark_bleed<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let w = 200usize;
+    let h = 200usize;
+    // 1. Chroma-bleed oracle: bright `bg-red-600` outer backdrop + 120x120 `rounded-3xl
+    //    overflow-hidden bg-white` card (40..160, 40..160) + `w-full h-full backdrop-blur-md
+    //    bg-white/40`. If pre-blur `parent_rounded_clip` skips straight-edge exterior pixels,
+    //    red bleeds into the mid-edge interior (`r - g > 30`). Properly zeroed exterior pixels
+    //    keep all 4 mid-edges strictly neutral (zero red chroma bleed).
+    let card_red: Element<'_, (), Theme, R> = box_tw(
+        box_tw(Space::new(), tw!("w-full h-full backdrop-blur-md bg-white/40")),
+        tw!("w-[120px] h-[120px] rounded-3xl overflow-hidden bg-white"),
+    );
+    let root_red: Element<'_, (), Theme, R> = backdrop_host(box_tw(
+        card_red,
+        tw!("w-[200px] h-[200px] bg-red-600 flex items-center justify-center"),
+    ));
+    let rgba_red =
+        render_element_rgba_for_backend(renderer, root_red, w as u32, h as u32, iced::Color::BLACK);
+
+    let px_of = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+    for (name, x, y) in [
+        ("left-mid", 44, 100),
+        ("right-mid", 155, 100),
+        ("top-mid", 100, 44),
+        ("bottom-mid", 100, 155),
+        ("center", 100, 100),
+    ] {
+        let p = px_of(&rgba_red, x, y);
+        assert!(
+            p[3] >= 254 && p[0].abs_diff(p[1]) <= 3 && p[0].abs_diff(p[2]) <= 3,
+            "{label}: straight-edge {name} ({x},{y}) leaked exterior bg-red-600 chroma into backdrop-blur-md: {p:?}"
+        );
+    }
+
+    // 2. Exact Wave 3 P1-3 `bg-zinc-950` backdrop scenario: card center stays pure white
+    //    and straight mid-edges stay clean neutral (~200-215) matching both backends.
+    let card_zinc: Element<'_, (), Theme, R> = box_tw(
+        box_tw(Space::new(), tw!("w-full h-full backdrop-blur-md bg-white/40")),
+        tw!("w-[120px] h-[120px] rounded-3xl overflow-hidden bg-white"),
+    );
+    let root_zinc: Element<'_, (), Theme, R> = backdrop_host(box_tw(
+        card_zinc,
+        tw!("w-[200px] h-[200px] bg-zinc-950 flex items-center justify-center"),
+    ));
+    let rgba_zinc =
+        render_element_rgba_for_backend(renderer, root_zinc, w as u32, h as u32, iced::Color::BLACK);
+    let center = px_of(&rgba_zinc, 100, 100);
+    assert!(
+        center[3] >= 254 && center[0] >= 250 && center[1] >= 250 && center[2] >= 250,
+        "{label}: bg-zinc-950 card center must stay pure white: {center:?}"
+    );
+    for (name, x, y) in [
+        ("left-mid", 44, 100),
+        ("right-mid", 155, 100),
+        ("top-mid", 100, 44),
+        ("bottom-mid", 100, 155),
+    ] {
+        let p = px_of(&rgba_zinc, x, y);
+        assert!(
+            p[3] >= 254 && p[0] >= 190 && p[0].abs_diff(p[1]) <= 3 && p[0].abs_diff(p[2]) <= 3,
+            "{label}: bg-zinc-950 straight-edge {name} ({x},{y}) corrupted: {p:?}"
+        );
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn stage_h5_tiny_skia_text_shadow_clip_parent_clip_and_origin_zero_backdrop_clear() {
+    // 1. P1-1: blurred text-shadow-lg inside overflow-hidden does not bleed on tiny-skia.
+    let mut r1 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_blurred_text_shadow_clipped_by_overflow_hidden(&mut r1, "tiny-skia");
+
+    // 2. P1-3: straight-edge exterior pixels in parent_rounded_clip do not bleed dark backdrop.
+    let mut r2 = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    assert_parent_rounded_clip_straight_edge_no_dark_bleed(&mut r2, "tiny-skia");
+
+    // 3. P1-2: `(0, 0)` backdrop root clears unblurred pixels cleanly via `ensure_pixmap_mut()`,
+    //    matching an identically structured backdrop root offset to `(8, 8)`.
+    let make_scene = |offset: bool| -> Element<'static, (), Theme, iced_tiny_skia::Renderer> {
+        let host: Element<'static, (), Theme, iced_tiny_skia::Renderer> = backdrop_host(stack_tw(
+            vec![
+                box_tw(Space::new(), tw!("absolute inset-0 bg-white")),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute top-[60px] left-0 w-[140px] h-[20px] bg-black"),
+                ),
+                box_tw(
+                    box_tw(
+                        Space::new(),
+                        tw!("w-[84px] h-[84px] rounded-2xl backdrop-blur-md bg-white/10"),
+                    ),
+                    tw!("absolute inset-0 flex items-center justify-center"),
+                ),
+            ],
+            tw!("w-[140px] h-[140px] overflow-hidden"),
+        ));
+        if offset {
+            box_tw(host, tw!("w-[160px] h-[160px] pl-[8px] pt-[8px] bg-white"))
+        } else {
+            box_tw(host, tw!("w-[160px] h-[160px] bg-white"))
+        }
+    };
+
+    let mut r_zero = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    // Render twice so frame 2 hits the `(0, 0)` `cached_bgra` path where `top.pixmap == None`.
+    let _ = render_element_rgba_for_backend(&mut r_zero, make_scene(false), 160, 160, iced::Color::WHITE);
+    let zero_rgba =
+        render_element_rgba_for_backend(&mut r_zero, make_scene(false), 160, 160, iced::Color::WHITE);
+
+    let mut r_off = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let off_rgba =
+        render_element_rgba_for_backend(&mut r_off, make_scene(true), 160, 160, iced::Color::WHITE);
+
+    let mut max_diff = 0u8;
+    for gy in 34usize..106 {
+        for gx in 34usize..106 {
+            let i0 = (gy * 160 + gx) * 4;
+            let i1 = ((gy + 8) * 160 + (gx + 8)) * 4;
+            for ch in 0..4 {
+                let d = zero_rgba[i0 + ch].abs_diff(off_rgba[i1 + ch]);
+                if d > max_diff {
+                    max_diff = d;
+                }
+            }
+        }
+    }
+    assert!(
+        max_diff <= 2,
+        "tiny-skia (0,0) backdrop root diverged from (8,8) backdrop root inside glass card (max_diff={max_diff})"
+    );
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn stage_h5_wgpu_text_shadow_clip_and_parent_rounded_clip() {
+    let Some(mut r1) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    assert_blurred_text_shadow_clipped_by_overflow_hidden(&mut r1, "wgpu");
+
+    let Some(mut r2) = new_headless_wgpu_renderer() else {
+        return;
+    };
+    assert_parent_rounded_clip_straight_edge_no_dark_bleed(&mut r2, "wgpu");
 }

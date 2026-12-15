@@ -428,14 +428,20 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                             width: out_w,
                             height: out_h,
                         };
-                        adv_image::Renderer::draw_image(
-                            skia,
-                            adv_image::Image::new(handle)
-                                .filter_method(adv_image::FilterMethod::Linear)
-                                .snap(scale <= 1.05),
-                            draw_rect,
-                            clip,
-                        );
+                        let needs_clip = draw_rect.x < clip.x - 0.25
+                            || draw_rect.y < clip.y - 0.25
+                            || draw_rect.x + draw_rect.width > clip.x + clip.width + 0.25
+                            || draw_rect.y + draw_rect.height > clip.y + clip.height + 0.25;
+                        let img = adv_image::Image::new(handle)
+                            .filter_method(adv_image::FilterMethod::Linear)
+                            .snap(scale <= 1.05);
+                        if needs_clip {
+                            iced::advanced::Renderer::with_layer(skia, clip, |r| {
+                                adv_image::Renderer::draw_image(r, img, draw_rect, clip);
+                            });
+                        } else {
+                            adv_image::Renderer::draw_image(skia, img, draw_rect, clip);
+                        }
                         return;
                     }
                 }
@@ -483,7 +489,6 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
 /// Draws multi-layer text shadows behind a shaped `cosmic_text::Buffer` (`RawTextBuffer`),
 /// preserving exact HarfBuzz GPOS kerning, `letter-spacing`, and OpenType font features on BOTH
 /// `wgpu` and `tiny-skia`.
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_raw_text_shadow<Renderer>(
     renderer: &mut Renderer,
@@ -499,6 +504,8 @@ pub(crate) fn draw_raw_text_shadow<Renderer>(
     if layers.is_empty() || min_bounds.width <= 0.0 || min_bounds.height <= 0.0 {
         return;
     }
+    #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+    let _ = text_hash;
 
     #[cfg(feature = "wgpu")]
     {
@@ -847,14 +854,20 @@ pub(crate) fn draw_raw_text_shadow<Renderer>(
                         width: out_w,
                         height: out_h,
                     };
-                    adv_image::Renderer::draw_image(
-                        skia,
-                        adv_image::Image::new(handle)
-                            .filter_method(adv_image::FilterMethod::Linear)
-                            .snap(scale <= 1.05),
-                        draw_rect,
-                        clip,
-                    );
+                    let needs_clip = draw_rect.x < clip.x - 0.25
+                        || draw_rect.y < clip.y - 0.25
+                        || draw_rect.x + draw_rect.width > clip.x + clip.width + 0.25
+                        || draw_rect.y + draw_rect.height > clip.y + clip.height + 0.25;
+                    let img = adv_image::Image::new(handle)
+                        .filter_method(adv_image::FilterMethod::Linear)
+                        .snap(scale <= 1.05);
+                    if needs_clip {
+                        iced::advanced::Renderer::with_layer(skia, clip, |r| {
+                            adv_image::Renderer::draw_image(r, img, draw_rect, clip);
+                        });
+                    } else {
+                        adv_image::Renderer::draw_image(skia, img, draw_rect, clip);
+                    }
                     return;
                 }
             }

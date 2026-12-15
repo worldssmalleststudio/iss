@@ -10,7 +10,9 @@ pub(crate) use color_interp::{gpu_interp_code, prepare_gpu_stop_color};
 pub(crate) use color_interp::{
     eval_concrete_gradient_at, lerp_color_css4, sample_bg_gradient_color, scale_unit_gradient,
 };
-pub(crate) use url_image::{load_resolved_image_cached, resolve_bg_image_tile_size, CachedUrlImage};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+pub(crate) use url_image::resolve_bg_image_tile_size;
+pub(crate) use url_image::{load_resolved_image_cached, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
 
@@ -1027,7 +1029,6 @@ fn draw_composited_background_stack<Renderer>(
 /// Rasterizes a shaped `cosmic-text 0.15` text buffer masked against a full 2D `bg-clip-text`
 /// background stack (supporting vertical/diagonal/radial/conic/repeating gradients, URL images,
 /// multi-layer `bg-blend-*`, and container-inherited `bg-clip-text`) with native HarfBuzz kerning.
-#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rasterize_bg_clip_text_handle(
     buffer: &iced_graphics::text::cosmic_text::Buffer,

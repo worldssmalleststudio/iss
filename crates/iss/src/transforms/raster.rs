@@ -447,10 +447,12 @@ impl Drop for Scene3DModelGuard {
 
 /// Temporarily suspends the active `Scene3DFrame` while capturing a flattened leaf plane so
 /// descendants inside that leaf render into its 2D texture rather than pushing separate 3D planes.
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 struct Scene3DSuspendGuard {
     saved: Option<Scene3DFrame>,
 }
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 impl Scene3DSuspendGuard {
     fn suspend() -> Self {
         let saved =
@@ -459,6 +461,7 @@ impl Scene3DSuspendGuard {
     }
 }
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 impl Drop for Scene3DSuspendGuard {
     fn drop(&mut self) {
         if let Some(frame) = self.saved.take() {

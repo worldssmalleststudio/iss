@@ -110,6 +110,7 @@ impl PixelRect {
 
     /// Clamps floating-point extents `(x0, y0, x1, y1)` conservatively (`floor`/`ceil`) into
     /// `[0, canvas_w] x [0, canvas_h]`.
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     #[inline]
     pub(crate) fn from_extents_clamped(
         x0: f32,
