@@ -650,6 +650,7 @@ fn hash_filter_chain(chain: &iss_core::values::FilterChain, mut h: u64) -> u64 {
 /// Resolves an ordered [`iss_core::values::FilterChain`] from a [`iss_core::StyleRef`],
 /// preserving exact authored order for arbitrary `[filter:...]` / `[backdrop-filter:...]`
 /// declarations and canonical Tailwind v4 order for utility slots.
+#[cfg(test)]
 pub(crate) fn resolve_filter_chain(
     style: &iss_core::StyleRef<'_>,
     is_backdrop: bool,

@@ -1474,19 +1474,20 @@ pub(crate) fn build_iss_box_config_with_ctx(
     let ring_width = rt.ring_width;
     let ring_inset = rt.ring_inset;
     let ring_color = if ring_width > 0.0 {
-        if style.ring_color_keyword().is_some() {
-            None
-        } else {
+        if style.has_explicit_ring_color() {
             rt.ring_color.map(to_iced_color)
+        } else {
+            None
         }
     } else {
         Some(Color::TRANSPARENT)
     };
     let inset_ring_width = rt.inset_ring_width;
     let inset_ring_color = if inset_ring_width > 0.0 {
-        match style.inset_ring_color() {
-            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) => None,
-            _ => rt.inset_ring_color.map(to_iced_color),
+        if style.has_explicit_inset_ring_color() {
+            rt.inset_ring_color.map(to_iced_color)
+        } else {
+            None
         }
     } else {
         Some(Color::TRANSPARENT)
@@ -1623,7 +1624,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
     let isolated = computed.creates_stacking_context();
     let inherited_typo =
         crate::frame_context::InheritedTypoFrame::from_computed(style, &computed).map(Box::new);
-    let line_height = mask.contains(PropId::LineHeight).then(|| match rt.line_height {
+    let line_height = mask.contains(PropId::LineHeight).then_some(match rt.line_height {
         iss_core::values::ResolvedLineHeight::Relative(r) => LineHeight::Relative(r),
         iss_core::values::ResolvedLineHeight::AbsolutePx(px) => LineHeight::Absolute(px),
     });

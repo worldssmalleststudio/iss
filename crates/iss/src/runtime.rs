@@ -1249,10 +1249,7 @@ impl InteractionStyleSink for IssRuntime {
         Handled::prove(runtime_witness())
     }
     fn cursor(&mut self, v: &ResolvedCursor) -> Handled<prop_tags::Cursor> {
-        self.cursor_kind = match v {
-            ResolvedCursor::Keyword(c) => *c,
-            ResolvedCursor::Url { .. } => Cursor::Custom,
-        };
+        self.cursor_kind = v.fallback_keyword();
         Handled::prove(runtime_witness())
     }
     fn user_select(&mut self, v: &UserSelect) -> Handled<prop_tags::UserSelect> {

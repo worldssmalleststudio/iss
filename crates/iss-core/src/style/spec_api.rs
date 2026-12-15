@@ -5254,26 +5254,24 @@ impl StyleSpec {
                 if !r.predicate.is_base() {
                     continue;
                 }
-                match &r.value {
-                    PropValue::BorderTopLeftRadius(c)
-                    | PropValue::BorderTopRightRadius(c)
-                    | PropValue::BorderBottomRightRadius(c)
-                    | PropValue::BorderBottomLeftRadius(c) => {
-                        if matches!(
-                            c.x,
-                            LengthExpr::Percent(_) | LengthExpr::Linear { .. } | LengthExpr::Calc(_)
-                        ) || c.y.as_ref().is_some_and(|y| {
-                            matches!(
-                                &**y,
-                                LengthExpr::Percent(_)
-                                    | LengthExpr::Linear { .. }
-                                    | LengthExpr::Calc(_)
-                            )
-                        }) {
-                            return true;
-                        }
+                if let PropValue::BorderTopLeftRadius(c)
+                | PropValue::BorderTopRightRadius(c)
+                | PropValue::BorderBottomRightRadius(c)
+                | PropValue::BorderBottomLeftRadius(c) = &r.value
+                {
+                    if matches!(
+                        c.x,
+                        LengthExpr::Percent(_) | LengthExpr::Linear { .. } | LengthExpr::Calc(_)
+                    ) || c.y.as_ref().is_some_and(|y| {
+                        matches!(
+                            &**y,
+                            LengthExpr::Percent(_)
+                                | LengthExpr::Linear { .. }
+                                | LengthExpr::Calc(_)
+                        )
+                    }) {
+                        return true;
                     }
-                    _ => {}
                 }
             }
             false
@@ -5857,6 +5855,42 @@ impl StyleSpec {
     }
 
     #[inline]
+    pub fn has_explicit_ring_color(&self) -> bool {
+        self.with_base_prop(PropId::Ring, |v| match v {
+            BasePropRef::Static(PropValue::Ring(r)) => matches!(
+                r.color,
+                Some(ref c)
+                    if !matches!(c, ColorExpr::CurrentColor { .. } | ColorExpr::Inherit)
+            ),
+            BasePropRef::Owned(PropValue::Ring(r)) => matches!(
+                r.color,
+                Some(ref c)
+                    if !matches!(c, ColorExpr::CurrentColor { .. } | ColorExpr::Inherit)
+            ),
+            _ => false,
+        })
+        .unwrap_or(false)
+    }
+
+    #[inline]
+    pub fn has_explicit_inset_ring_color(&self) -> bool {
+        self.with_base_prop(PropId::Ring, |v| match v {
+            BasePropRef::Static(PropValue::Ring(r)) => matches!(
+                r.inset_color,
+                Some(ref c)
+                    if !matches!(c, ColorExpr::CurrentColor { .. } | ColorExpr::Inherit)
+            ),
+            BasePropRef::Owned(PropValue::Ring(r)) => matches!(
+                r.inset_color,
+                Some(ref c)
+                    if !matches!(c, ColorExpr::CurrentColor { .. } | ColorExpr::Inherit)
+            ),
+            _ => false,
+        })
+        .unwrap_or(false)
+    }
+
+    #[inline]
     pub fn get_ring_color_keyword(&self) -> Option<BorderColorKeyword> {
         self.with_base_prop(PropId::Ring, |v| match v {
             BasePropRef::Static(PropValue::Ring(r)) => match r.color {
@@ -6252,6 +6286,8 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn outline_color(&self) -> Option<OutlineColor> { self.inner.get_outline_color() }
     #[inline] pub fn outline_offset(&self) -> Option<f32> { self.inner.get_outline_offset() }
     #[inline] pub fn border_color(&self) -> Option<IssColor> { self.inner.get_border_color() }
+    #[inline] pub fn has_explicit_ring_color(&self) -> bool { self.inner.has_explicit_ring_color() }
+    #[inline] pub fn has_explicit_inset_ring_color(&self) -> bool { self.inner.has_explicit_inset_ring_color() }
     #[inline] pub fn ring_color(&self) -> Option<IssColor> { self.inner.get_ring_color() }
     #[inline] pub fn text_color(&self) -> Option<IssColor> { self.inner.get_text_color() }
     #[inline] pub fn font_family_custom(&self) -> Option<&str> { self.inner.get_font_family_custom() }

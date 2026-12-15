@@ -136,6 +136,7 @@ impl ThemeTokensInput {
         }
     }
 
+    #[cfg(feature = "wgpu")]
     #[inline]
     pub(crate) fn identity_hash(&self) -> u64 {
         match &self.legacy_theme {
@@ -1208,6 +1209,7 @@ pub(crate) struct IssThemeTokenGuard {
 }
 
 impl IssThemeTokenGuard {
+    #[cfg(test)]
     #[inline]
     pub(crate) fn enter(theme: impl IntoThemeTokens) -> Self {
         Self::enter_input(theme.into_theme_tokens())

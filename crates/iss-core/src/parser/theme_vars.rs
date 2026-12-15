@@ -1120,7 +1120,8 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
 
     if let Some((target, mask, rest)) = match_margin_or_tracking(pos) {
         let allow_calc = !matches!(target, VarTarget::LetterSpacing);
-        if looks_like_var_rhs(rest) || (allow_calc && looks_like_vp_math_rhs(rest)) {
+        let allow_pct_calc = matches!(target, VarTarget::Margin | VarTarget::MarginLogical);
+        if looks_like_var_rhs(rest) || (allow_calc && looks_like_vp_math_rhs(rest, allow_pct_calc)) {
             let v = parse_var_ref_or_calc(rest, false, allow_calc)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
             if emit_var_target(sink, target, mask, neg, &v) {
@@ -1313,7 +1314,7 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
 
     // `size-` emits both Width and Height with SIZE_SHORTHAND order
     if let Some(rest) = token.strip_prefix("size-") {
-        if looks_like_var_rhs(rest) || looks_like_vp_math_rhs(rest) {
+        if looks_like_var_rhs(rest) || looks_like_vp_math_rhs(rest, false) {
             let v = parse_var_ref_or_calc(rest, false, true)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
             if emit_var_target(sink, VarTarget::Width, 1, false, &v)
@@ -1328,7 +1329,8 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
     // Padding, gap, sizing, border-radius, typography, easing
     if let Some((target, mask, rest)) = match_length_or_font_prefix(token) {
         let allow_calc = !matches!(target, VarTarget::FontFamily | VarTarget::TransitionTiming);
-        if looks_like_var_rhs(rest) || (allow_calc && looks_like_vp_math_rhs(rest)) {
+        let allow_pct_calc = matches!(target, VarTarget::Pad | VarTarget::PadLogical | VarTarget::Gap);
+        if looks_like_var_rhs(rest) || (allow_calc && looks_like_vp_math_rhs(rest, allow_pct_calc)) {
             let v = parse_var_ref_or_calc(rest, false, allow_calc)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
             if emit_var_target(sink, target, mask, false, &v) {
@@ -1346,7 +1348,21 @@ fn looks_like_var_rhs(rest: &str) -> bool {
     rest.starts_with('(') || (rest.starts_with('[') && rest.contains("var(--"))
 }
 
-fn looks_like_vp_math_rhs(rest: &str) -> bool {
+fn contains_live_em_or_lh(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    for i in 0..bytes.len().saturating_sub(1) {
+        let pair = &bytes[i..i + 2];
+        if (pair == b"em" || pair == b"lh")
+            && (i == 0 || bytes[i - 1] != b'r')
+            && (i > 0 && bytes[i - 1].is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn looks_like_vp_math_rhs(rest: &str, allow_percent_calc: bool) -> bool {
     let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
         return false;
     };
@@ -1359,7 +1375,24 @@ fn looks_like_vp_math_rhs(rest: &str) -> bool {
         return false;
     }
     let has_fn = |p: &str| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
-    has_fn("min(") || has_fn("max(") || has_fn("clamp(") || has_fn("calc(")
+    if has_fn("min(") || has_fn("max(") || has_fn("clamp(") {
+        return true;
+    }
+    if has_fn("calc(") {
+        return s.contains("vw")
+            || s.contains("vh")
+            || s.contains("vmin")
+            || s.contains("vmax")
+            || s.contains("cqw")
+            || s.contains("cqh")
+            || s.contains("cqi")
+            || s.contains("cqb")
+            || s.contains("cqmin")
+            || s.contains("cqmax")
+            || contains_live_em_or_lh(s)
+            || (allow_percent_calc && s.contains('%'));
+    }
+    false
 }
 
 fn match_margin_or_tracking(pos: &str) -> Option<(VarTarget, u8, &str)> {

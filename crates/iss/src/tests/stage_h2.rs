@@ -501,7 +501,7 @@ fn measure_width_cache_bounded_eviction_keeps_hot_entries() {
         (map.len(), has_hot)
     });
     assert!(
-        len < crate::typography::wrap::MEASURE_WIDTH_CACHE_CAP && len >= 900,
+        (900..crate::typography::wrap::MEASURE_WIDTH_CACHE_CAP).contains(&len),
         "bounded half eviction must keep ~half cache instead of clearing to 0, got {len}"
     );
     assert!(has_hot, "recently accessed hot entry must survive half eviction");
