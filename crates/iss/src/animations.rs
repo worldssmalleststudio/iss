@@ -634,115 +634,101 @@ fn lerp_color(a: IssColor, b: IssColor, t: f32) -> IssColor {
 
 #[derive(Clone, Copy)]
 struct TransitionMask {
-    bg_color: bool,
-    text_color: bool,
-    border_color: bool,
-    ring_color: bool,
-    outline_color: bool,
-    decoration_color: bool,
-    svg_color: bool,
-    opacity: bool,
-    shadow: bool,
-    transform: bool,
-    filters: bool,
-    layout: bool,
-    visibility: bool,
+    all: bool,
+    props: PropBitSet,
 }
 
 impl TransitionMask {
     const NONE: Self = Self {
-        bg_color: false,
-        text_color: false,
-        border_color: false,
-        ring_color: false,
-        outline_color: false,
-        decoration_color: false,
-        svg_color: false,
-        opacity: false,
-        shadow: false,
-        transform: false,
-        filters: false,
-        layout: false,
-        visibility: false,
-    };
-
-    const ALL_COLORS: Self = Self {
-        bg_color: true,
-        text_color: true,
-        border_color: true,
-        ring_color: true,
-        outline_color: true,
-        decoration_color: true,
-        svg_color: true,
-        ..Self::NONE
+        all: false,
+        props: PropBitSet::EMPTY,
     };
 
     const ALL: Self = Self {
-        bg_color: true,
-        text_color: true,
-        border_color: true,
-        ring_color: true,
-        outline_color: true,
-        decoration_color: true,
-        svg_color: true,
-        opacity: true,
-        shadow: true,
-        transform: true,
-        filters: true,
-        layout: true,
-        visibility: true,
+        all: true,
+        props: PropBitSet::EMPTY,
     };
+
+    #[inline]
+    fn allows(&self, prop: PropId) -> bool {
+        self.all || self.props.contains(prop)
+    }
+
+    #[inline]
+    fn allows_any(&self, ids: &[PropId]) -> bool {
+        self.all || ids.iter().any(|&p| self.props.contains(p))
+    }
+
+    fn all_colors() -> Self {
+        let mut props = PropBitSet::EMPTY;
+        for id in [
+            PropId::Color,
+            PropId::BackgroundColor,
+            PropId::BorderTopColor,
+            PropId::BorderRightColor,
+            PropId::BorderBottomColor,
+            PropId::BorderLeftColor,
+            PropId::Ring,
+            PropId::OutlineColor,
+            PropId::TextDecorationColor,
+            PropId::SvgFill,
+            PropId::SvgStroke,
+        ] {
+            props.insert(id);
+        }
+        Self { all: false, props }
+    }
 
     fn from_target(target: &ResolvedTransitionTarget) -> Self {
         match target {
             ResolvedTransitionTarget::None => Self::NONE,
-            ResolvedTransitionTarget::Default => Self {
-                opacity: true,
-                shadow: true,
-                transform: true,
-                filters: true,
-                ..Self::ALL_COLORS
-            },
             ResolvedTransitionTarget::All => Self::ALL,
-            ResolvedTransitionTarget::Colors => Self::ALL_COLORS,
-            ResolvedTransitionTarget::Opacity => Self {
-                opacity: true,
-                ..Self::NONE
-            },
-            ResolvedTransitionTarget::Shadow => Self {
-                shadow: true,
-                ..Self::NONE
-            },
-            ResolvedTransitionTarget::Transform => Self {
-                transform: true,
-                ..Self::NONE
-            },
-            ResolvedTransitionTarget::Props(props) => {
-                let mut mask = Self::NONE;
-                for &p in props.as_slice() {
-                    match p {
-                        PropId::Color => mask.text_color = true,
-                        PropId::BackgroundColor => mask.bg_color = true,
+            ResolvedTransitionTarget::Colors => Self::all_colors(),
+            ResolvedTransitionTarget::Default => {
+                let mut m = Self::all_colors();
+                for id in [
+                    PropId::Opacity,
+                    PropId::BoxShadow,
+                    PropId::TextShadow,
+                    PropId::Transform,
+                    PropId::Filter,
+                    PropId::BackdropFilter,
+                ] {
+                    m.props.insert(id);
+                }
+                m
+            }
+            ResolvedTransitionTarget::Opacity => {
+                let mut props = PropBitSet::EMPTY;
+                props.insert(PropId::Opacity);
+                Self { all: false, props }
+            }
+            ResolvedTransitionTarget::Shadow => {
+                let mut props = PropBitSet::EMPTY;
+                props.insert(PropId::BoxShadow);
+                props.insert(PropId::TextShadow);
+                Self { all: false, props }
+            }
+            ResolvedTransitionTarget::Transform => {
+                let mut props = PropBitSet::EMPTY;
+                props.insert(PropId::Transform);
+                Self { all: false, props }
+            }
+            ResolvedTransitionTarget::Props(list) => {
+                let mut props = PropBitSet::EMPTY;
+                for &p in list.as_slice() {
+                    props.insert(p);
+                    if matches!(
+                        p,
                         PropId::BorderTopColor
-                        | PropId::BorderRightColor
-                        | PropId::BorderBottomColor
-                        | PropId::BorderLeftColor => {
-                            mask.border_color = true;
-                            mask.ring_color = true;
-                        }
-                        PropId::Ring => mask.ring_color = true,
-                        PropId::OutlineColor => mask.outline_color = true,
-                        PropId::TextDecorationColor => mask.decoration_color = true,
-                        PropId::SvgFill | PropId::SvgStroke => mask.svg_color = true,
-                        PropId::Opacity => mask.opacity = true,
-                        PropId::BoxShadow | PropId::TextShadow => mask.shadow = true,
-                        PropId::Transform => mask.transform = true,
-                        PropId::Filter | PropId::BackdropFilter => mask.filters = true,
-                        PropId::Visibility => mask.visibility = true,
-                        _ => mask.layout = true,
+                            | PropId::BorderRightColor
+                            | PropId::BorderBottomColor
+                            | PropId::BorderLeftColor
+                    ) {
+                        props.insert(PropId::Ring);
                     }
                 }
-                mask
+                Self { all: false, props }
             }
         }
     }
@@ -942,7 +928,221 @@ fn lerp_filter_chains(a: &FilterChain, b: &FilterChain, e: f32) -> FilterChain {
     FilterChain::from_vec(out)
 }
 
+#[derive(Default, Clone, Copy)]
+struct CanonicalTrsSlots {
+    translate_pct: Option<(f32, f32)>,
+    translate_px: Option<(f32, f32, f32)>,
+    rotate_z: Option<f32>,
+    scale: Option<(f32, f32, f32)>,
+    rotate_x: Option<f32>,
+    rotate_y: Option<f32>,
+    skew_x: Option<f32>,
+    skew_y: Option<f32>,
+}
+
+/// Extracts canonical CSS Transforms L2 / Tailwind slot order if `list` matches a non-decreasing
+/// subsequence of `(TranslatePct, Translate3d, RotateZ, Scale3d, RotateX, RotateY, SkewX, SkewY)`.
+/// This allows omitted identity slots (e.g. `translate-x-0` omitted on `from` vs `translate-x-6`
+/// on `to`) to interpolate smoothly per axis instead of snapping on index mismatch.
+fn try_extract_canonical_trs(list: &TransformList) -> Option<CanonicalTrsSlots> {
+    let mut slots = CanonicalTrsSlots::default();
+    let mut stage: u8 = 0;
+    for &op in list.as_slice() {
+        match op {
+            TransformOp::TranslatePct(px, py) if stage < 1 => {
+                slots.translate_pct = Some((px, py));
+                stage = 1;
+            }
+            TransformOp::Translate3d(x, y, z) if stage < 2 => {
+                slots.translate_px = Some((x, y, z));
+                stage = 2;
+            }
+            TransformOp::Rotate3d(rx, ry, rz, deg)
+                if rx.abs() < 1e-4 && ry.abs() < 1e-4 && (rz - 1.0).abs() < 1e-4 && stage < 3 =>
+            {
+                slots.rotate_z = Some(deg);
+                stage = 3;
+            }
+            TransformOp::Scale3d(sx, sy, sz) if stage < 4 => {
+                slots.scale = Some((sx, sy, sz));
+                stage = 4;
+            }
+            TransformOp::Rotate3d(rx, ry, rz, deg)
+                if (rx - 1.0).abs() < 1e-4 && ry.abs() < 1e-4 && rz.abs() < 1e-4 && stage < 5 =>
+            {
+                slots.rotate_x = Some(deg);
+                stage = 5;
+            }
+            TransformOp::Rotate3d(rx, ry, rz, deg)
+                if rx.abs() < 1e-4 && (ry - 1.0).abs() < 1e-4 && rz.abs() < 1e-4 && stage < 6 =>
+            {
+                slots.rotate_y = Some(deg);
+                stage = 6;
+            }
+            TransformOp::Skew(kx, ky) if ky.abs() < 1e-4 && stage < 7 => {
+                slots.skew_x = Some(kx);
+                stage = 7;
+            }
+            TransformOp::Skew(kx, ky) if kx.abs() < 1e-4 && stage < 8 => {
+                slots.skew_y = Some(ky);
+                stage = 8;
+            }
+            _ => return None,
+        }
+    }
+    Some(slots)
+}
+
+/// Composes a pure 2D transform list into a 2D affine matrix `[a, b, c, d, e, f]`
+/// (`x' = a*x + c*y + e`, `y' = b*x + d*y + f`), returning `None` for 3D or percentage ops.
+fn try_compose_2d_affine(list: &TransformList) -> Option<[f32; 6]> {
+    let mut m = [1.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mul = |lhs: [f32; 6], rhs: [f32; 6]| -> [f32; 6] {
+        [
+            lhs[0] * rhs[0] + lhs[2] * rhs[1],
+            lhs[1] * rhs[0] + lhs[3] * rhs[1],
+            lhs[0] * rhs[2] + lhs[2] * rhs[3],
+            lhs[1] * rhs[2] + lhs[3] * rhs[3],
+            lhs[0] * rhs[4] + lhs[2] * rhs[5] + lhs[4],
+            lhs[1] * rhs[4] + lhs[3] * rhs[5] + lhs[5],
+        ]
+    };
+    for &op in list.as_slice() {
+        let step = match op {
+            TransformOp::Translate3d(tx, ty, tz) if tz.abs() < 1e-4 => [1.0, 0.0, 0.0, 1.0, tx, ty],
+            TransformOp::Scale3d(sx, sy, sz) if (sz - 1.0).abs() < 1e-4 => {
+                [sx, 0.0, 0.0, sy, 0.0, 0.0]
+            }
+            TransformOp::Rotate3d(rx, ry, rz, deg)
+                if rx.abs() < 1e-4 && ry.abs() < 1e-4 && (rz - 1.0).abs() < 1e-4 =>
+            {
+                let rad = deg.to_radians();
+                let (s, c) = rad.sin_cos();
+                [c, s, -s, c, 0.0, 0.0]
+            }
+            TransformOp::Skew(kx, ky) => [
+                1.0,
+                ky.to_radians().tan(),
+                kx.to_radians().tan(),
+                1.0,
+                0.0,
+                0.0,
+            ],
+            _ => return None,
+        };
+        m = mul(m, step);
+    }
+    Some(m)
+}
+
+/// W3C CSS Transforms L1 Section 10 2D matrix decomposition `(tx, ty, angle_rad, skew_x, sx, sy)`.
+fn decompose_2d_affine(m: [f32; 6]) -> (f32, f32, f32, f32, f32, f32) {
+    let mut row0 = [m[0], m[1]];
+    let mut row1 = [m[2], m[3]];
+    let tx = m[4];
+    let ty = m[5];
+
+    let mut sx = (row0[0] * row0[0] + row0[1] * row0[1]).sqrt();
+    if sx > 1e-6 {
+        row0[0] /= sx;
+        row0[1] /= sx;
+    }
+    let mut skew = row0[0] * row1[0] + row0[1] * row1[1];
+    row1[0] -= row0[0] * skew;
+    row1[1] -= row0[1] * skew;
+
+    let sy = (row1[0] * row1[0] + row1[1] * row1[1]).sqrt();
+    if sy > 1e-6 {
+        row1[0] /= sy;
+        row1[1] /= sy;
+        skew /= sy;
+    } else {
+        skew = 0.0;
+    }
+
+    if row0[0] * row1[1] - row0[1] * row1[0] < 0.0 {
+        sx = -sx;
+        row0[0] = -row0[0];
+        row0[1] = -row0[1];
+    }
+    let angle = row0[1].atan2(row0[0]);
+    (tx, ty, angle, skew, sx, sy)
+}
+
 fn lerp_transform_lists(a: &TransformList, b: &TransformList, e: f32) -> Vec<TransformOpSpec<OwnedStorage>> {
+    // 1. Canonical CSS Transforms L2 slot-aligned interpolation (translate/rotate/scale/skew).
+    if let (Some(sa), Some(sb)) = (try_extract_canonical_trs(a), try_extract_canonical_trs(b)) {
+        let mut out = Vec::with_capacity(8);
+        if sa.translate_pct.is_some() || sb.translate_pct.is_some() {
+            let (ax, ay) = sa.translate_pct.unwrap_or((0.0, 0.0));
+            let (bx, by) = sb.translate_pct.unwrap_or((0.0, 0.0));
+            let lx = lerp_f32(ax, bx, e);
+            let ly = lerp_f32(ay, by, e);
+            if lx.abs() > 1e-5 || ly.abs() > 1e-5 {
+                out.push(TransformOpSpec::Translate3d(
+                    LengthExpr::Percent(lx),
+                    LengthExpr::Percent(ly),
+                    LengthExpr::Px(0.0),
+                ));
+            }
+        }
+        if sa.translate_px.is_some() || sb.translate_px.is_some() {
+            let (ax, ay, az) = sa.translate_px.unwrap_or((0.0, 0.0, 0.0));
+            let (bx, by, bz) = sb.translate_px.unwrap_or((0.0, 0.0, 0.0));
+            let lx = lerp_f32(ax, bx, e);
+            let ly = lerp_f32(ay, by, e);
+            let lz = lerp_f32(az, bz, e);
+            if lx.abs() > 1e-5 || ly.abs() > 1e-5 || lz.abs() > 1e-5 {
+                out.push(TransformOpSpec::Translate3d(
+                    LengthExpr::Px(lx),
+                    LengthExpr::Px(ly),
+                    LengthExpr::Px(lz),
+                ));
+            }
+        }
+        if sa.rotate_z.is_some() || sb.rotate_z.is_some() {
+            let deg = lerp_f32(sa.rotate_z.unwrap_or(0.0), sb.rotate_z.unwrap_or(0.0), e);
+            if deg.abs() > 1e-5 {
+                out.push(TransformOpSpec::Rotate3d(0.0, 0.0, 1.0, deg));
+            }
+        }
+        if sa.scale.is_some() || sb.scale.is_some() {
+            let (ax, ay, az) = sa.scale.unwrap_or((1.0, 1.0, 1.0));
+            let (bx, by, bz) = sb.scale.unwrap_or((1.0, 1.0, 1.0));
+            let sx = lerp_f32(ax, bx, e);
+            let sy = lerp_f32(ay, by, e);
+            let sz = lerp_f32(az, bz, e);
+            if (sx - 1.0).abs() > 1e-5 || (sy - 1.0).abs() > 1e-5 || (sz - 1.0).abs() > 1e-5 {
+                out.push(TransformOpSpec::Scale3d(sx, sy, sz));
+            }
+        }
+        if sa.rotate_x.is_some() || sb.rotate_x.is_some() {
+            let deg = lerp_f32(sa.rotate_x.unwrap_or(0.0), sb.rotate_x.unwrap_or(0.0), e);
+            if deg.abs() > 1e-5 {
+                out.push(TransformOpSpec::Rotate3d(1.0, 0.0, 0.0, deg));
+            }
+        }
+        if sa.rotate_y.is_some() || sb.rotate_y.is_some() {
+            let deg = lerp_f32(sa.rotate_y.unwrap_or(0.0), sb.rotate_y.unwrap_or(0.0), e);
+            if deg.abs() > 1e-5 {
+                out.push(TransformOpSpec::Rotate3d(0.0, 1.0, 0.0, deg));
+            }
+        }
+        if sa.skew_x.is_some() || sb.skew_x.is_some() {
+            let kx = lerp_f32(sa.skew_x.unwrap_or(0.0), sb.skew_x.unwrap_or(0.0), e);
+            if kx.abs() > 1e-5 {
+                out.push(TransformOpSpec::Skew(kx, 0.0));
+            }
+        }
+        if sa.skew_y.is_some() || sb.skew_y.is_some() {
+            let ky = lerp_f32(sa.skew_y.unwrap_or(0.0), sb.skew_y.unwrap_or(0.0), e);
+            if ky.abs() > 1e-5 {
+                out.push(TransformOpSpec::Skew(0.0, ky));
+            }
+        }
+        return out;
+    }
+
     let n = a.len().max(b.len());
     let identity_for = |op: TransformOp| -> TransformOp {
         match op {
@@ -976,6 +1176,52 @@ fn lerp_transform_lists(a: &TransformList, b: &TransformList, e: f32) -> Vec<Tra
             TransformOp::Matrix3d(m) => TransformOpSpec::Matrix3d(m),
         }
     };
+
+    // 2. Check if function sequences match op-by-op; otherwise use CSS Transforms L1 2D matrix decomposition.
+    let ops_compatible = (0..a.len().min(b.len())).all(|i| {
+        matches!(
+            (a.as_slice()[i], b.as_slice()[i]),
+            (TransformOp::Translate3d(..), TransformOp::Translate3d(..))
+                | (TransformOp::TranslatePct(..), TransformOp::TranslatePct(..))
+                | (TransformOp::Scale3d(..), TransformOp::Scale3d(..))
+                | (TransformOp::Skew(..), TransformOp::Skew(..))
+        ) || matches!(
+            (a.as_slice()[i], b.as_slice()[i]),
+            (TransformOp::Rotate3d(ax, ay, az, _), TransformOp::Rotate3d(bx, by, bz, _))
+                if (ax - bx).abs() < 1e-4 && (ay - by).abs() < 1e-4 && (az - bz).abs() < 1e-4
+        )
+    });
+    if !ops_compatible
+        && let (Some(ma), Some(mb)) = (try_compose_2d_affine(a), try_compose_2d_affine(b))
+    {
+        let (tx0, ty0, ang0, sk0, sx0, sy0) = decompose_2d_affine(ma);
+        let (tx1, ty1, ang1, sk1, sx1, sy1) = decompose_2d_affine(mb);
+        let tx = lerp_f32(tx0, tx1, e);
+        let ty = lerp_f32(ty0, ty1, e);
+        let ang_deg = lerp_f32(ang0, ang1, e).to_degrees();
+        let sk_deg = lerp_f32(sk0, sk1, e).atan().to_degrees();
+        let sx = lerp_f32(sx0, sx1, e);
+        let sy = lerp_f32(sy0, sy1, e);
+        let mut out = Vec::with_capacity(4);
+        if tx.abs() > 1e-5 || ty.abs() > 1e-5 {
+            out.push(TransformOpSpec::Translate3d(
+                LengthExpr::Px(tx),
+                LengthExpr::Px(ty),
+                LengthExpr::Px(0.0),
+            ));
+        }
+        if ang_deg.abs() > 1e-5 {
+            out.push(TransformOpSpec::Rotate3d(0.0, 0.0, 1.0, ang_deg));
+        }
+        if sk_deg.abs() > 1e-5 {
+            out.push(TransformOpSpec::Skew(sk_deg, 0.0));
+        }
+        if (sx - 1.0).abs() > 1e-5 || (sy - 1.0).abs() > 1e-5 {
+            out.push(TransformOpSpec::Scale3d(sx, sy, 1.0));
+        }
+        return out;
+    }
+
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let oa = a.as_slice().get(i).copied();
@@ -1110,7 +1356,7 @@ pub fn interpolate_styles<'a, 'b>(
     let mut rules: Vec<Rule<OwnedStorage>> = Vec::new();
     let mut strip = PropBitSet::EMPTY;
 
-    if mask.bg_color
+    if mask.allows(PropId::BackgroundColor)
         && (from_c.surface.background_color.is_some() || to_c.surface.background_color.is_some())
     {
         let a = from_c.surface.background_color.unwrap_or(IssColor::TRANSPARENT);
@@ -1119,7 +1365,7 @@ pub fn interpolate_styles<'a, 'b>(
             lerp_color(a, b, e),
         ))));
     }
-    if mask.text_color {
+    if mask.allows(PropId::Color) {
         match (from_ref.text_color(), to_ref.text_color()) {
             (Some(a), Some(b)) => {
                 rules.push(Rule::base(PropValue::Color(ColorExpr::Solid(lerp_color(
@@ -1135,7 +1381,7 @@ pub fn interpolate_styles<'a, 'b>(
             _ => {}
         }
     }
-    if mask.border_color {
+    {
         let side_props = [
             (PropId::BorderTopColor, from_c.surface.border_colors.top, to_c.surface.border_colors.top),
             (PropId::BorderRightColor, from_c.surface.border_colors.right, to_c.surface.border_colors.right),
@@ -1143,7 +1389,7 @@ pub fn interpolate_styles<'a, 'b>(
             (PropId::BorderLeftColor, from_c.surface.border_colors.left, to_c.surface.border_colors.left),
         ];
         for (pid, fa, tb) in side_props {
-            if from_ref.prop_mask().contains(pid) || to_ref.prop_mask().contains(pid) {
+            if mask.allows(pid) && (from_ref.prop_mask().contains(pid) || to_ref.prop_mask().contains(pid)) {
                 let c = ColorExpr::Solid(lerp_color(fa, tb, e));
                 let pv = match pid {
                     PropId::BorderTopColor => PropValue::BorderTopColor(c),
@@ -1155,7 +1401,7 @@ pub fn interpolate_styles<'a, 'b>(
             }
         }
     }
-    if mask.ring_color && (from_c.surface.ring.is_some() || to_c.surface.ring.is_some()) {
+    if mask.allows(PropId::Ring) && (from_c.surface.ring.is_some() || to_c.surface.ring.is_some()) {
         let fr = from_c.surface.ring;
         let tr = to_c.surface.ring;
         let mut decl = RingDecl::empty();
@@ -1171,7 +1417,7 @@ pub fn interpolate_styles<'a, 'b>(
             iss_core::storage::RefSpec::new(decl),
         )));
     }
-    if mask.outline_color && (from_c.surface.outline.is_some() || to_c.surface.outline.is_some()) {
+    if mask.allows(PropId::OutlineColor) && (from_c.surface.outline.is_some() || to_c.surface.outline.is_some()) {
         let fa = from_c
             .surface
             .outline
@@ -1184,7 +1430,7 @@ pub fn interpolate_styles<'a, 'b>(
             lerp_color(fa, tb, e),
         ))));
     }
-    if mask.decoration_color
+    if mask.allows(PropId::TextDecorationColor)
         && (from_ref.prop_mask().contains(PropId::TextDecorationColor)
             || to_ref.prop_mask().contains(PropId::TextDecorationColor))
     {
@@ -1202,30 +1448,30 @@ pub fn interpolate_styles<'a, 'b>(
             ColorExpr::Solid(lerp_color(fa, tb, e)),
         )));
     }
-    if mask.svg_color {
-        if let (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) =
+    if mask.allows(PropId::SvgFill)
+        && let (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) =
             (from_ref.svg_fill(), to_ref.svg_fill())
-        {
-            rules.push(Rule::base(PropValue::SvgFill(SvgPaintSpec::Color(
-                ColorExpr::Solid(lerp_color(a, b, e)),
-            ))));
-        }
-        if let (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) =
-            (from_ref.svg_stroke(), to_ref.svg_stroke())
-        {
-            rules.push(Rule::base(PropValue::SvgStroke(SvgPaintSpec::Color(
-                ColorExpr::Solid(lerp_color(a, b, e)),
-            ))));
-        }
+    {
+        rules.push(Rule::base(PropValue::SvgFill(SvgPaintSpec::Color(
+            ColorExpr::Solid(lerp_color(a, b, e)),
+        ))));
     }
-    if mask.opacity && (from_ref.opacity().is_some() || to_ref.opacity().is_some()) {
+    if mask.allows(PropId::SvgStroke)
+        && let (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) =
+            (from_ref.svg_stroke(), to_ref.svg_stroke())
+    {
+        rules.push(Rule::base(PropValue::SvgStroke(SvgPaintSpec::Color(
+            ColorExpr::Solid(lerp_color(a, b, e)),
+        ))));
+    }
+    if mask.allows(PropId::Opacity) && (from_ref.opacity().is_some() || to_ref.opacity().is_some()) {
         let a = from_ref.opacity().unwrap_or(1.0);
         let b = to_ref.opacity().unwrap_or(1.0);
         rules.push(Rule::base(PropValue::Opacity(
             lerp_f32(a, b, e).clamp(0.0, 1.0),
         )));
     }
-    if mask.shadow
+    if mask.allows(PropId::BoxShadow)
         && (!from_c.surface.box_shadows.is_empty() || !to_c.surface.box_shadows.is_empty())
     {
         let fs = from_c.surface.box_shadows.as_slice();
@@ -1260,7 +1506,7 @@ pub fn interpolate_styles<'a, 'b>(
             Arc::from(specs),
         ))));
     }
-    if mask.filters {
+    if mask.allows(PropId::Filter) {
         let ff = from_c
             .effects
             .as_ref()
@@ -1279,6 +1525,8 @@ pub fn interpolate_styles<'a, 'b>(
                 FilterChainSpec::Concrete(Arc::from(lerped.as_slice())),
             ))));
         }
+    }
+    if mask.allows(PropId::BackdropFilter) {
         let fbf = from_c
             .effects
             .as_ref()
@@ -1298,7 +1546,7 @@ pub fn interpolate_styles<'a, 'b>(
             ))));
         }
     }
-    if mask.transform {
+    if mask.allows(PropId::Transform) {
         let ft = from_c
             .effects
             .as_ref()
@@ -1318,7 +1566,7 @@ pub fn interpolate_styles<'a, 'b>(
             ))));
         }
     }
-    if mask.visibility {
+    if mask.allows(PropId::Visibility) {
         let fv = from_ref.visibility().unwrap_or(Visibility::Visible);
         let tv = to_ref.visibility().unwrap_or(Visibility::Visible);
         if fv != tv {
@@ -1332,120 +1580,200 @@ pub fn interpolate_styles<'a, 'b>(
             rules.push(Rule::base(PropValue::Visibility(eff_vis)));
         }
     }
-    if mask.layout {
-        if from_ref.has_padding() || to_ref.has_padding() {
-            let fp = from_ref.resolved_padding();
-            let tp = to_ref.resolved_padding();
+    if (from_ref.has_padding() || to_ref.has_padding())
+        && mask.allows_any(&[
+            PropId::PaddingTop,
+            PropId::PaddingRight,
+            PropId::PaddingBottom,
+            PropId::PaddingLeft,
+        ])
+    {
+        let fp = from_ref.resolved_padding();
+        let tp = to_ref.resolved_padding();
+        if mask.allows(PropId::PaddingTop) {
             rules.push(Rule::base(PropValue::PaddingTop(LengthExpr::Px(lerp_f32(fp[0], tp[0], e)))));
+        }
+        if mask.allows(PropId::PaddingRight) {
             rules.push(Rule::base(PropValue::PaddingRight(LengthExpr::Px(lerp_f32(fp[1], tp[1], e)))));
+        }
+        if mask.allows(PropId::PaddingBottom) {
             rules.push(Rule::base(PropValue::PaddingBottom(LengthExpr::Px(lerp_f32(fp[2], tp[2], e)))));
+        }
+        if mask.allows(PropId::PaddingLeft) {
             rules.push(Rule::base(PropValue::PaddingLeft(LengthExpr::Px(lerp_f32(fp[3], tp[3], e)))));
         }
-        if from_ref.has_margin() || to_ref.has_margin() {
-            let fm = from_ref.resolved_margin();
-            let tm = to_ref.resolved_margin();
+    }
+    if (from_ref.has_margin() || to_ref.has_margin())
+        && mask.allows_any(&[
+            PropId::MarginTop,
+            PropId::MarginRight,
+            PropId::MarginBottom,
+            PropId::MarginLeft,
+        ])
+    {
+        let fm = from_ref.resolved_margin();
+        let tm = to_ref.resolved_margin();
+        if mask.allows(PropId::MarginTop) {
             rules.push(Rule::base(PropValue::MarginTop(OffsetExpr::Length(LengthExpr::Px(lerp_f32(fm[0], tm[0], e))))));
+        }
+        if mask.allows(PropId::MarginRight) {
             rules.push(Rule::base(PropValue::MarginRight(OffsetExpr::Length(LengthExpr::Px(lerp_f32(fm[1], tm[1], e))))));
+        }
+        if mask.allows(PropId::MarginBottom) {
             rules.push(Rule::base(PropValue::MarginBottom(OffsetExpr::Length(LengthExpr::Px(lerp_f32(fm[2], tm[2], e))))));
+        }
+        if mask.allows(PropId::MarginLeft) {
             rules.push(Rule::base(PropValue::MarginLeft(OffsetExpr::Length(LengthExpr::Px(lerp_f32(fm[3], tm[3], e))))));
         }
-        if from_ref.gap_x().is_some() || to_ref.gap_x().is_some() {
-            rules.push(Rule::base(PropValue::GapX(LengthExpr::Px(
-                lerp_f32(from_ref.gap_x().unwrap_or(0.0), to_ref.gap_x().unwrap_or(0.0), e).max(0.0),
-            ))));
-        }
-        if from_ref.gap_y().is_some() || to_ref.gap_y().is_some() {
-            rules.push(Rule::base(PropValue::GapY(LengthExpr::Px(
-                lerp_f32(from_ref.gap_y().unwrap_or(0.0), to_ref.gap_y().unwrap_or(0.0), e).max(0.0),
-            ))));
-        }
-        if let Some(w) = lerp_opt_length(from_ref.width(), to_ref.width(), e) {
-            rules.push(Rule::base(PropValue::Width(size_expr_from_iss(w))));
-        }
-        if let Some(h) = lerp_opt_length(from_ref.height(), to_ref.height(), e) {
-            rules.push(Rule::base(PropValue::Height(size_expr_from_iss(h))));
-        }
-        if let Some(mw) = lerp_opt_length(from_ref.min_width(), to_ref.min_width(), e) {
-            rules.push(Rule::base(PropValue::MinWidth(size_expr_from_iss(mw))));
-        }
-        if let Some(mw) = lerp_opt_length(from_ref.max_width(), to_ref.max_width(), e) {
-            rules.push(Rule::base(PropValue::MaxWidth(size_expr_from_iss(mw))));
-        }
-        if let Some(mh) = lerp_opt_length(from_ref.min_height(), to_ref.min_height(), e) {
-            rules.push(Rule::base(PropValue::MinHeight(size_expr_from_iss(mh))));
-        }
-        if let Some(mh) = lerp_opt_length(from_ref.max_height(), to_ref.max_height(), e) {
-            rules.push(Rule::base(PropValue::MaxHeight(size_expr_from_iss(mh))));
-        }
-        if from_ref.flex_grow().is_some() || to_ref.flex_grow().is_some() {
-            rules.push(Rule::base(PropValue::FlexGrow(
-                lerp_f32(from_ref.flex_grow().unwrap_or(0.0), to_ref.flex_grow().unwrap_or(0.0), e).max(0.0),
-            )));
-        }
-        if from_ref.flex_shrink().is_some() || to_ref.flex_shrink().is_some() {
-            rules.push(Rule::base(PropValue::FlexShrink(
-                lerp_f32(from_ref.flex_shrink().unwrap_or(1.0), to_ref.flex_shrink().unwrap_or(1.0), e).max(0.0),
-            )));
-        }
-        if let Some(fb) = lerp_opt_length(from_ref.flex_basis(), to_ref.flex_basis(), e) {
-            rules.push(Rule::base(PropValue::FlexBasis(size_expr_from_iss(fb))));
-        }
-        if let (Some(ft), Some(tt)) = (
+    }
+    if mask.allows(PropId::GapX) && (from_ref.gap_x().is_some() || to_ref.gap_x().is_some()) {
+        rules.push(Rule::base(PropValue::GapX(LengthExpr::Px(
+            lerp_f32(from_ref.gap_x().unwrap_or(0.0), to_ref.gap_x().unwrap_or(0.0), e).max(0.0),
+        ))));
+    }
+    if mask.allows(PropId::GapY) && (from_ref.gap_y().is_some() || to_ref.gap_y().is_some()) {
+        rules.push(Rule::base(PropValue::GapY(LengthExpr::Px(
+            lerp_f32(from_ref.gap_y().unwrap_or(0.0), to_ref.gap_y().unwrap_or(0.0), e).max(0.0),
+        ))));
+    }
+    if mask.allows(PropId::Width)
+        && let Some(w) = lerp_opt_length(from_ref.width(), to_ref.width(), e)
+    {
+        rules.push(Rule::base(PropValue::Width(size_expr_from_iss(w))));
+    }
+    if mask.allows(PropId::Height)
+        && let Some(h) = lerp_opt_length(from_ref.height(), to_ref.height(), e)
+    {
+        rules.push(Rule::base(PropValue::Height(size_expr_from_iss(h))));
+    }
+    if mask.allows(PropId::MinWidth)
+        && let Some(mw) = lerp_opt_length(from_ref.min_width(), to_ref.min_width(), e)
+    {
+        rules.push(Rule::base(PropValue::MinWidth(size_expr_from_iss(mw))));
+    }
+    if mask.allows(PropId::MaxWidth)
+        && let Some(mw) = lerp_opt_length(from_ref.max_width(), to_ref.max_width(), e)
+    {
+        rules.push(Rule::base(PropValue::MaxWidth(size_expr_from_iss(mw))));
+    }
+    if mask.allows(PropId::MinHeight)
+        && let Some(mh) = lerp_opt_length(from_ref.min_height(), to_ref.min_height(), e)
+    {
+        rules.push(Rule::base(PropValue::MinHeight(size_expr_from_iss(mh))));
+    }
+    if mask.allows(PropId::MaxHeight)
+        && let Some(mh) = lerp_opt_length(from_ref.max_height(), to_ref.max_height(), e)
+    {
+        rules.push(Rule::base(PropValue::MaxHeight(size_expr_from_iss(mh))));
+    }
+    if mask.allows(PropId::FlexGrow) && (from_ref.flex_grow().is_some() || to_ref.flex_grow().is_some()) {
+        rules.push(Rule::base(PropValue::FlexGrow(
+            lerp_f32(from_ref.flex_grow().unwrap_or(0.0), to_ref.flex_grow().unwrap_or(0.0), e).max(0.0),
+        )));
+    }
+    if mask.allows(PropId::FlexShrink) && (from_ref.flex_shrink().is_some() || to_ref.flex_shrink().is_some()) {
+        rules.push(Rule::base(PropValue::FlexShrink(
+            lerp_f32(from_ref.flex_shrink().unwrap_or(1.0), to_ref.flex_shrink().unwrap_or(1.0), e).max(0.0),
+        )));
+    }
+    if mask.allows(PropId::FlexBasis)
+        && let Some(fb) = lerp_opt_length(from_ref.flex_basis(), to_ref.flex_basis(), e)
+    {
+        rules.push(Rule::base(PropValue::FlexBasis(size_expr_from_iss(fb))));
+    }
+    if mask.allows(PropId::GridTemplateColumns)
+        && let (Some(ft), Some(tt)) = (
             from_ref.grid_template_columns(),
             to_ref.grid_template_columns(),
         )
-            && let Some(interp) = lerp_grid_template(ft, tt, e) {
-                rules.push(Rule::base(PropValue::GridTemplateColumns(
-                    grid_template_spec(interp),
-                )));
-            }
-        if let (Some(ft), Some(tt)) = (from_ref.grid_template_rows(), to_ref.grid_template_rows())
-            && let Some(interp) = lerp_grid_template(ft, tt, e) {
-                rules.push(Rule::base(PropValue::GridTemplateRows(grid_template_spec(
-                    interp,
-                ))));
-            }
-        if from_ref.has_border_radius() || to_ref.has_border_radius() {
-            let interp = from_ref
-                .authored_border_radius()
-                .interpolate(to_ref.authored_border_radius(), e)
-                .as_authored_raw();
-            let rad_len = |v: f32| {
-                let l = if v < 0.0 {
-                    LengthExpr::Percent(-v)
-                } else {
-                    LengthExpr::Px(v)
-                };
-                iss_core::values::CornerRadiusExpr::uniform(l)
+        && let Some(interp) = lerp_grid_template(ft, tt, e)
+    {
+        rules.push(Rule::base(PropValue::GridTemplateColumns(
+            grid_template_spec(interp),
+        )));
+    }
+    if mask.allows(PropId::GridTemplateRows)
+        && let (Some(ft), Some(tt)) = (from_ref.grid_template_rows(), to_ref.grid_template_rows())
+        && let Some(interp) = lerp_grid_template(ft, tt, e)
+    {
+        rules.push(Rule::base(PropValue::GridTemplateRows(grid_template_spec(
+            interp,
+        ))));
+    }
+    if (from_ref.has_border_radius() || to_ref.has_border_radius())
+        && mask.allows_any(&[
+            PropId::BorderTopLeftRadius,
+            PropId::BorderTopRightRadius,
+            PropId::BorderBottomRightRadius,
+            PropId::BorderBottomLeftRadius,
+        ])
+    {
+        let interp = from_ref
+            .authored_border_radius()
+            .interpolate(to_ref.authored_border_radius(), e)
+            .as_authored_raw();
+        let rad_len = |v: f32| {
+            let l = if v < 0.0 {
+                LengthExpr::Percent(-v)
+            } else {
+                LengthExpr::Px(v)
             };
+            iss_core::values::CornerRadiusExpr::uniform(l)
+        };
+        if mask.allows(PropId::BorderTopLeftRadius) {
             rules.push(Rule::base(PropValue::BorderTopLeftRadius(rad_len(interp[0]))));
+        }
+        if mask.allows(PropId::BorderTopRightRadius) {
             rules.push(Rule::base(PropValue::BorderTopRightRadius(rad_len(interp[1]))));
+        }
+        if mask.allows(PropId::BorderBottomRightRadius) {
             rules.push(Rule::base(PropValue::BorderBottomRightRadius(rad_len(interp[2]))));
+        }
+        if mask.allows(PropId::BorderBottomLeftRadius) {
             rules.push(Rule::base(PropValue::BorderBottomLeftRadius(rad_len(interp[3]))));
         }
-        if from_ref.has_any_border_width_set() || to_ref.has_any_border_width_set() {
-            let fb = from_ref.resolved_border_widths();
-            let tb = to_ref.resolved_border_widths();
+    }
+    if (from_ref.has_any_border_width_set() || to_ref.has_any_border_width_set())
+        && mask.allows_any(&[
+            PropId::BorderTopWidth,
+            PropId::BorderRightWidth,
+            PropId::BorderBottomWidth,
+            PropId::BorderLeftWidth,
+        ])
+    {
+        let fb = from_ref.resolved_border_widths();
+        let tb = to_ref.resolved_border_widths();
+        if mask.allows(PropId::BorderTopWidth) {
             rules.push(Rule::base(PropValue::BorderTopWidth(LengthExpr::Px(lerp_f32(fb[0], tb[0], e).max(0.0)))));
+        }
+        if mask.allows(PropId::BorderRightWidth) {
             rules.push(Rule::base(PropValue::BorderRightWidth(LengthExpr::Px(lerp_f32(fb[1], tb[1], e).max(0.0)))));
+        }
+        if mask.allows(PropId::BorderBottomWidth) {
             rules.push(Rule::base(PropValue::BorderBottomWidth(LengthExpr::Px(lerp_f32(fb[2], tb[2], e).max(0.0)))));
+        }
+        if mask.allows(PropId::BorderLeftWidth) {
             rules.push(Rule::base(PropValue::BorderLeftWidth(LengthExpr::Px(lerp_f32(fb[3], tb[3], e).max(0.0)))));
         }
-        if let (Some(a), Some(b)) = (from_ref.font_size(), to_ref.font_size()) {
-            rules.push(Rule::base(PropValue::FontSize(LengthExpr::Px(
-                lerp_f32(a, b, e).max(1.0),
-            ))));
-        }
-        if let (Some(a), Some(b)) = (from_ref.svg_stroke_width(), to_ref.svg_stroke_width()) {
-            rules.push(Rule::base(PropValue::SvgStrokeWidth(Some(LengthExpr::Px(
-                lerp_f32(a, b, e).max(0.0),
-            )))));
-        }
-        if from_ref.zoom().is_some() || to_ref.zoom().is_some() {
-            let a = from_ref.zoom().unwrap_or(1.0);
-            let b = to_ref.zoom().unwrap_or(1.0);
-            rules.push(Rule::base(PropValue::Zoom(lerp_f32(a, b, e).max(0.05))));
-        }
+    }
+    if mask.allows(PropId::FontSize)
+        && let (Some(a), Some(b)) = (from_ref.font_size(), to_ref.font_size())
+    {
+        rules.push(Rule::base(PropValue::FontSize(LengthExpr::Px(
+            lerp_f32(a, b, e).max(1.0),
+        ))));
+    }
+    if mask.allows(PropId::SvgStrokeWidth)
+        && let (Some(a), Some(b)) = (from_ref.svg_stroke_width(), to_ref.svg_stroke_width())
+    {
+        rules.push(Rule::base(PropValue::SvgStrokeWidth(Some(LengthExpr::Px(
+            lerp_f32(a, b, e).max(0.0),
+        )))));
+    }
+    if mask.allows(PropId::Zoom) && (from_ref.zoom().is_some() || to_ref.zoom().is_some()) {
+        let a = from_ref.zoom().unwrap_or(1.0);
+        let b = to_ref.zoom().unwrap_or(1.0);
+        rules.push(Rule::base(PropValue::Zoom(lerp_f32(a, b, e).max(0.05))));
     }
 
     let mut out = if strip.is_empty() {
