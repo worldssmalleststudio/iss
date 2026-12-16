@@ -340,6 +340,11 @@ where
     h = cache_mix(h, u64::from(crate::selector_ctx::is_current_forced_colors()));
     h = cache_mix(h, u64::from(crate::selector_ctx::is_current_direction_rtl()));
     h = cache_mix(h, u64::from(crate::selector_ctx::current_effective_dark()));
+    h = cache_mix(
+        h,
+        crate::frame_context::current_inherited_color_scheme()
+            .map_or(0u64, |cs| (cs as u64) + 1),
+    );
     h = cache_mix(h, crate::theme_scope::current_theme_stack_hash());
     h = cache_mix(
         h,

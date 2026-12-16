@@ -601,7 +601,8 @@ pub mod __testing {
     #[cfg(feature = "wgpu")]
     pub mod gpu {
         pub use crate::gpu::{
-            bucket_dim, bytes_per_pixel, current_active_gpu_context, downcast_wgpu_mut,
+            _ordered_filter_stats, _reset_ordered_filter_stats, bucket_dim, bytes_per_pixel,
+            current_active_gpu_context, downcast_wgpu_mut,
             draw_gpu_blit_rgba, draw_gpu_filter_chain_region, draw_gpu_solid_sdf,
             draw_gpu_transform_warp, gpu_perf_stats, has_active_gpu_backdrop, is_wgpu_renderer,
             physical_size, reset_gpu_perf_stats, wgpu, BlitMode, BlitUniforms,

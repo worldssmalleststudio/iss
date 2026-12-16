@@ -424,11 +424,14 @@ pub(super) struct PlacedDropCap<P: Paragraph> {
     pub(super) radius: AuthoredCorners,
 }
 
+pub(super) type CachedSkipInkEntry = (u32, u32, u32, Box<[(f32, f32)]>);
+
 pub(super) struct MeasuredLine<P: Paragraph> {
     pub(super) width: f32,
     pub(super) indent: f32,
     pub(super) right_inset: f32,
     pub(super) spans: Vec<PlacedSpan<P>>,
+    pub(super) skip_ink_cache: std::sync::Mutex<Option<CachedSkipInkEntry>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1937,6 +1940,7 @@ impl<'a> TextConfig<'a> {
                     avail_w,
                     self.text_align,
                     self.bg_clip_gradient.is_some(),
+                    crate::backend::renderer_supports_raw_text::<Renderer>(),
                     &line_cfg,
                 )
             };
@@ -1987,6 +1991,7 @@ impl<'a> TextConfig<'a> {
                 indent: ind,
                 right_inset,
                 spans,
+                skip_ink_cache: std::sync::Mutex::new(None),
             });
         }
 
@@ -2067,7 +2072,7 @@ impl<'a> TextConfig<'a> {
         font_weight: iced::font::Weight,
         text_color: Color,
         clip: Rectangle,
-        spans: &[PlacedSpan<Renderer::Paragraph>],
+        line: &MeasuredLine<Renderer::Paragraph>,
     ) where
         Renderer: adv_text::Renderer<Font = Font>,
     {
@@ -2117,8 +2122,8 @@ impl<'a> TextConfig<'a> {
                 TextUnderlineOffset::Auto => (baseline_y + base_under_off).round(),
             };
             let skip_gaps = if self.decoration_skip_ink != TextDecorationSkipInk::None {
-                super::decorations::compute_underline_skip_ink_gaps(
-                    spans, x, line_y, uy, thickness,
+                super::decorations::compute_underline_skip_ink_gaps_cached(
+                    line, x, line_y, uy, thickness,
                 )
             } else {
                 Vec::new()

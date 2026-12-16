@@ -3170,6 +3170,61 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
         }
         h
     }
+    #[inline]
+    fn mix_cosmic_buffer(mut h: u64, buf: &iced_graphics::text::cosmic_text::Buffer) -> u64 {
+        let metrics = buf.metrics();
+        let (bw, bh) = buf.size();
+        h = mix(h, u64::from(metrics.font_size.to_bits()));
+        h = mix(h, u64::from(metrics.line_height.to_bits()));
+        h = mix(h, u64::from(bw.unwrap_or(-1.0).to_bits()));
+        h = mix(h, u64::from(bh.unwrap_or(-1.0).to_bits()));
+        let wrap_code = match buf.wrap() {
+            iced_graphics::text::cosmic_text::Wrap::None => 0u64,
+            iced_graphics::text::cosmic_text::Wrap::Glyph => 1,
+            iced_graphics::text::cosmic_text::Wrap::Word => 2,
+            iced_graphics::text::cosmic_text::Wrap::WordOrGlyph => 3,
+        };
+        h = mix(h, wrap_code);
+        h = mix(h, buf.lines.len() as u64);
+        for line in &buf.lines {
+            h = hash_bytes_u64(h, line.text().as_bytes());
+            h = mix(h, line.text().len() as u64);
+            let align_code = match line.align() {
+                None => 0u64,
+                Some(iced_graphics::text::cosmic_text::Align::Left) => 1,
+                Some(iced_graphics::text::cosmic_text::Align::Right) => 2,
+                Some(iced_graphics::text::cosmic_text::Align::Center) => 3,
+                Some(iced_graphics::text::cosmic_text::Align::Justified) => 4,
+                Some(iced_graphics::text::cosmic_text::Align::End) => 5,
+            };
+            h = mix(h, align_code);
+            let mut dh = std::collections::hash_map::DefaultHasher::new();
+            line.attrs_list().defaults().hash(&mut dh);
+            for (range, attrs) in line.attrs_list().spans_iter() {
+                range.hash(&mut dh);
+                attrs.hash(&mut dh);
+            }
+            h = mix(h, dh.finish());
+        }
+        for run in buf.layout_runs() {
+            h = mix(h, u64::from(run.line_y.to_bits()));
+            h = mix(h, run.glyphs.len() as u64);
+            for glyph in run.glyphs {
+                let phys = glyph.physical((0.0, 0.0), 1.0);
+                let mut dh = std::collections::hash_map::DefaultHasher::new();
+                phys.cache_key.hash(&mut dh);
+                h = mix(h, dh.finish());
+                h = mix(h, (phys.x as i64) as u64);
+                h = mix(h, (phys.y as i64) as u64);
+                let col_u64 = match glyph.color_opt {
+                    Some(c) => (1u64 << 32) | u64::from(c.0),
+                    None => 0,
+                };
+                h = mix(h, col_u64);
+            }
+        }
+        h
+    }
 
     let mut h = 0x517c_c1b7_2722_0a95u64;
     h = mix(h, layers.len() as u64);
@@ -3188,7 +3243,10 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
             h = mix(h, u64::from(q.border.radius.bottom_right.to_bits()));
             h = mix(h, u64::from(q.border.radius.bottom_left.to_bits()));
             h = mix_color(h, q.shadow.color);
+            h = mix(h, u64::from(q.shadow.offset.x.to_bits()));
+            h = mix(h, u64::from(q.shadow.offset.y.to_bits()));
             h = mix(h, u64::from(q.shadow.blur_radius.to_bits()));
+            h = mix(h, u64::from(q.snap));
             match bg {
                 iced::Background::Color(c) => h = mix_color(h, *c),
                 iced::Background::Gradient(_) => return None,
@@ -3197,17 +3255,44 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
         h = mix(h, layer.images.len() as u64);
         for img in &layer.images {
             match img {
-                iced_graphics::Image::Raster { image, bounds, .. } => {
+                iced_graphics::Image::Raster {
+                    image,
+                    bounds,
+                    clip_bounds,
+                } => {
                     h = mix_rect(h, *bounds);
+                    h = mix_rect(h, *clip_bounds);
                     let mut dh = std::collections::hash_map::DefaultHasher::new();
                     image.handle.id().hash(&mut dh);
                     h = mix(h, dh.finish());
+                    h = mix(h, u64::from(image.opacity.to_bits()));
+                    h = mix(h, u64::from(image.rotation.0.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.top_left.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.top_right.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.bottom_right.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.bottom_left.to_bits()));
+                    let fm = match image.filter_method {
+                        adv_image::FilterMethod::Linear => 0u64,
+                        adv_image::FilterMethod::Nearest => 1u64,
+                    };
+                    h = mix(h, fm | (u64::from(image.snap) << 1));
                 }
-                iced_graphics::Image::Vector { svg, bounds, .. } => {
+                iced_graphics::Image::Vector {
+                    svg,
+                    bounds,
+                    clip_bounds,
+                } => {
                     h = mix_rect(h, *bounds);
+                    h = mix_rect(h, *clip_bounds);
                     h = mix(h, svg.handle.id());
-                    if let Some(c) = svg.color {
-                        h = mix_color(h, c);
+                    h = mix(h, u64::from(svg.opacity.to_bits()));
+                    h = mix(h, u64::from(svg.rotation.0.to_bits()));
+                    match svg.color {
+                        Some(c) => {
+                            h = mix(h, 1);
+                            h = mix_color(h, c);
+                        }
+                        None => h = mix(h, 0),
                     }
                 }
             }
@@ -3226,44 +3311,21 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
                         transformation,
                     } => {
                         let p = paragraph.upgrade()?;
-                        let buf = p.buffer();
-                        let metrics = buf.metrics();
-                        let (bw, bh) = buf.size();
                         h = mix(h, 0x5041_5241);
-                        h = mix(h, u64::from(metrics.font_size.to_bits()));
-                        h = mix(h, u64::from(metrics.line_height.to_bits()));
-                        h = mix(h, u64::from(bw.unwrap_or(-1.0).to_bits()));
-                        h = mix(h, u64::from(bh.unwrap_or(-1.0).to_bits()));
+                        h = mix_cosmic_buffer(h, p.buffer());
                         h = mix(h, u64::from(position.x.to_bits()));
                         h = mix(h, u64::from(position.y.to_bits()));
                         h = mix_color(h, *color);
                         h = mix_rect(h, *clip_bounds);
                         h = mix_tf(h, *transformation);
-                        h = mix(h, buf.lines.len() as u64);
-                        for line in &buf.lines {
-                            h = hash_bytes_u64(h, line.text().as_bytes());
-                            h = mix(h, line.text().len() as u64);
-                            let align_code = match line.align() {
-                                None => 0u64,
-                                Some(iced_graphics::text::cosmic_text::Align::Left) => 1,
-                                Some(iced_graphics::text::cosmic_text::Align::Right) => 2,
-                                Some(iced_graphics::text::cosmic_text::Align::Center) => 3,
-                                Some(iced_graphics::text::cosmic_text::Align::Justified) => 4,
-                                Some(iced_graphics::text::cosmic_text::Align::End) => 5,
-                            };
-                            h = mix(h, align_code);
-                        }
                     }
                     Text::Raw {
                         raw,
                         transformation,
                     } => {
-                        let ptr = raw.buffer.as_ptr() as usize as u64;
-                        if ptr == 0 || raw.buffer.strong_count() == 0 {
-                            return None;
-                        }
+                        let buf = raw.buffer.upgrade()?;
                         h = mix(h, 0x5241_5701);
-                        h = mix(h, ptr);
+                        h = mix_cosmic_buffer(h, &buf);
                         h = mix(h, u64::from(raw.position.x.to_bits()));
                         h = mix(h, u64::from(raw.position.y.to_bits()));
                         h = mix_color(h, raw.color);
@@ -3276,8 +3338,11 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
                         color,
                         size,
                         line_height,
+                        font,
+                        align_x,
+                        align_y,
+                        shaping,
                         clip_bounds,
-                        ..
                     } => {
                         h = mix(h, 0x4341_4348);
                         h = hash_bytes_u64(h, content.as_bytes());
@@ -3285,6 +3350,12 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
                         h = mix_color(h, *color);
                         h = mix(h, u64::from(size.0.to_bits()));
                         h = mix(h, u64::from(line_height.0.to_bits()));
+                        let mut dh = std::collections::hash_map::DefaultHasher::new();
+                        font.hash(&mut dh);
+                        align_x.hash(&mut dh);
+                        align_y.hash(&mut dh);
+                        shaping.hash(&mut dh);
+                        h = mix(h, dh.finish());
                         h = mix_rect(h, *clip_bounds);
                     }
                     Text::Editor { .. } => return None,

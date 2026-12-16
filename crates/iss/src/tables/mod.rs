@@ -417,6 +417,22 @@ impl<'a, Message, Theme, Renderer> IssTableCaption<'a, Message, Theme, Renderer>
 }
 
 /// Cached per-layout solved table geometry & reusable scratch buffers stored inside the widget `Tree` state
+/// Pre-sorted grid-relative collapsed border segment cached in [`TableLayoutState`] so `draw()`
+/// performs zero `Vec` allocations and zero per-frame sorting.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CachedCollapsedSeg {
+    pub(super) w_k: u32,
+    pub(super) rank: u8,
+    pub(super) orient: u8,
+    pub(super) x0: f32,
+    pub(super) y0: f32,
+    pub(super) x1: f32,
+    pub(super) y1: f32,
+    pub(super) horizontal: bool,
+    pub(super) border: CollapsedBorder,
+}
+
+/// Persistent layout solution cached inside Iced's `Tree` state for [`IssTable`]
 /// so `draw()` performs zero heap allocations and repeated `layout()` passes reuse existing capacities.
 #[derive(Debug, Clone, Default)]
 pub(super) struct TableLayoutState {
@@ -442,6 +458,8 @@ pub(super) struct TableLayoutState {
     /// 2D per-segment horizontal collapsed borders (`len = (num_rows + 1) * num_cols`),
     /// indexed by `r * num_cols + vis_c` in visual left-to-right column order.
     pub(super) h_edges: Vec<CollapsedBorder>,
+    /// Pre-sorted collapsed border paint segments in grid-relative coordinates.
+    pub(super) collapsed_segs: Vec<CachedCollapsedSeg>,
     /// Reserved vertical seam track widths (`len = num_cols + 1`), visual left-to-right.
     pub(super) col_max_v: Vec<f32>,
     /// Reserved horizontal seam track heights (`len = num_rows + 1`), top-to-bottom.

@@ -160,7 +160,47 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
 }
 
 /// Computes horizontal X exclusion intervals `[x0, x1]` where glyph descender ink intersects the
-/// underline band `[underline_y .. underline_y + thickness]` for CSS `text-decoration-skip-ink: auto`.
+/// underline band `[underline_y .. underline_y + thickness]` for CSS `text-decoration-skip-ink: auto`,
+/// caching line-local intervals on [`super::extended::MeasuredLine`] and reusing a thread-local
+/// `SwashCache` so warm draw frames perform zero `font_system().write()` locks or glyph rasters.
+pub(super) fn compute_underline_skip_ink_gaps_cached<P: Paragraph>(
+    line: &super::extended::MeasuredLine<P>,
+    lx: f32,
+    line_y: f32,
+    underline_y: f32,
+    thickness: f32,
+) -> Vec<(f32, f32)> {
+    let lx_base = lx.floor();
+    let lx_sub = lx - lx_base;
+    let ly_base = line_y.floor();
+    let ly_sub = line_y - ly_base;
+    let rel_uy = underline_y - ly_base;
+    let key_x = crate::effects::f32_q(lx_sub);
+    let key_uy = crate::effects::f32_q(rel_uy);
+    let key_th = crate::effects::f32_q(thickness);
+
+    if let Ok(guard) = line.skip_ink_cache.try_lock()
+        && let Some((kx, kuy, kth, ref rel_gaps)) = *guard
+        && kx == key_x
+        && kuy == key_uy
+        && kth == key_th
+    {
+        return rel_gaps
+            .iter()
+            .map(|&(g0, g1)| (lx_base + g0, lx_base + g1))
+            .collect();
+    }
+
+    let rel_gaps = compute_underline_skip_ink_gaps(&line.spans, lx_sub, ly_sub, rel_uy, thickness);
+    if let Ok(mut guard) = line.skip_ink_cache.try_lock() {
+        *guard = Some((key_x, key_uy, key_th, rel_gaps.clone().into_boxed_slice()));
+    }
+    rel_gaps
+        .into_iter()
+        .map(|(g0, g1)| (lx_base + g0, lx_base + g1))
+        .collect()
+}
+
 pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
     spans: &[super::extended::PlacedSpan<P>],
     lx: f32,
@@ -181,77 +221,82 @@ pub(super) fn compute_underline_skip_ink_gaps<P: Paragraph>(
     let Ok(mut font_system) = gtext::font_system().write() else {
         return intervals;
     };
-    let mut swash_cache = ct::SwashCache::new();
+    crate::frame_context::FrameContext::with(|fc| {
+        let mut swash_cache = fc.skip_ink_swash_cache.borrow_mut();
 
-    for span in spans {
-        let Some(ref raw) = span.raw_buf else {
-            continue;
-        };
-        let span_x = lx + span.x_offset;
-        let span_y = line_y + raw.blink_y_offset + span.y_offset;
-        for run in raw.buffer.layout_runs() {
-            for glyph in run.glyphs.iter() {
-                let phys = glyph.physical((span_x, span_y + run.line_y), 1.0);
-                let Some(img) = swash_cache.get_image_uncached(font_system.raw(), phys.cache_key)
-                else {
-                    continue;
-                };
-                let gw = img.placement.width as usize;
-                let gh = img.placement.height as usize;
-                if gw == 0 || gh == 0 {
-                    continue;
-                }
-                let gx = (phys.x + img.placement.left) as f32;
-                let gy = (phys.y - img.placement.top) as f32;
-                if gy + (gh as f32) <= band_top || gy >= band_bot {
-                    continue;
-                }
-                let r0 = ((band_top - gy).floor().max(0.0) as usize).min(gh);
-                let r1 = ((band_bot - gy).ceil().max(0.0) as usize).min(gh);
-                let mut min_col = usize::MAX;
-                let mut max_col = 0usize;
-                match img.content {
-                    ct::SwashContent::Mask => {
-                        for r in r0..r1 {
-                            let row = r * gw;
-                            for c in 0..gw {
-                                if img.data[row + c] >= 64 {
-                                    min_col = min_col.min(c);
-                                    max_col = max_col.max(c);
+        for span in spans {
+            let Some(ref raw) = span.raw_buf else {
+                continue;
+            };
+            let span_x = lx + span.x_offset;
+            let span_y = line_y + raw.blink_y_offset + span.y_offset;
+            for run in raw.buffer.layout_runs() {
+                for glyph in run.glyphs.iter() {
+                    let phys = glyph.physical((span_x, span_y + run.line_y), 1.0);
+                    let Some(img) = swash_cache.get_image(font_system.raw(), phys.cache_key)
+                    else {
+                        continue;
+                    };
+                    let gw = img.placement.width as usize;
+                    let gh = img.placement.height as usize;
+                    if gw == 0 || gh == 0 {
+                        continue;
+                    }
+                    let gx = (phys.x + img.placement.left) as f32;
+                    let gy = (phys.y - img.placement.top) as f32;
+                    if gy + (gh as f32) <= band_top || gy >= band_bot {
+                        continue;
+                    }
+                    let r0 = ((band_top - gy).floor().max(0.0) as usize).min(gh);
+                    let r1 = ((band_bot - gy).ceil().max(0.0) as usize).min(gh);
+                    let mut min_col = usize::MAX;
+                    let mut max_col = 0usize;
+                    match img.content {
+                        ct::SwashContent::Mask => {
+                            for r in r0..r1 {
+                                let row = r * gw;
+                                for c in 0..gw {
+                                    if img.data[row + c] >= 64 {
+                                        min_col = min_col.min(c);
+                                        max_col = max_col.max(c);
+                                    }
+                                }
+                            }
+                        }
+                        ct::SwashContent::SubpixelMask => {
+                            for r in r0..r1 {
+                                let row = r * gw * 4;
+                                for c in 0..gw {
+                                    let i = row + c * 4;
+                                    if img.data[i].max(img.data[i + 1]).max(img.data[i + 2]) >= 64 {
+                                        min_col = min_col.min(c);
+                                        max_col = max_col.max(c);
+                                    }
+                                }
+                            }
+                        }
+                        ct::SwashContent::Color => {
+                            for r in r0..r1 {
+                                let row = r * gw * 4;
+                                for c in 0..gw {
+                                    if img.data[row + c * 4 + 3] >= 64 {
+                                        min_col = min_col.min(c);
+                                        max_col = max_col.max(c);
+                                    }
                                 }
                             }
                         }
                     }
-                    ct::SwashContent::SubpixelMask => {
-                        for r in r0..r1 {
-                            let row = r * gw * 4;
-                            for c in 0..gw {
-                                let i = row + c * 4;
-                                if img.data[i].max(img.data[i + 1]).max(img.data[i + 2]) >= 64 {
-                                    min_col = min_col.min(c);
-                                    max_col = max_col.max(c);
-                                }
-                            }
-                        }
+                    if min_col <= max_col {
+                        intervals.push((
+                            gx + (min_col as f32) - pad,
+                            gx + (max_col as f32) + 1.0 + pad,
+                        ));
                     }
-                    ct::SwashContent::Color => {
-                        for r in r0..r1 {
-                            let row = r * gw * 4;
-                            for c in 0..gw {
-                                if img.data[row + c * 4 + 3] >= 64 {
-                                    min_col = min_col.min(c);
-                                    max_col = max_col.max(c);
-                                }
-                            }
-                        }
-                    }
-                }
-                if min_col <= max_col {
-                    intervals.push((gx + (min_col as f32) - pad, gx + (max_col as f32) + 1.0 + pad));
                 }
             }
         }
-    }
+    });
 
     if intervals.len() <= 1 {
         return intervals;
@@ -925,7 +970,11 @@ fn draw_text_config<Theme, Renderer>(
                 let span_color = if forced_pal.is_none() {
                     if let Some(ref layers) = cfg.bg_clip_gradient {
                         if base_span_color.a < 0.999 {
-                            let sx = lx + span.x_offset + span.para.min_width() * 0.5;
+                            let sw = span
+                                .raw_buf
+                                .as_ref()
+                                .map_or_else(|| span.para.min_width(), |r| r.min_bounds.width);
+                            let sx = lx + span.x_offset + sw * 0.5;
                             let sy = ly + state.line_h_px * 0.5;
                             let g = crate::backgrounds::sample_bg_gradient_color(
                                 layers,
@@ -1043,7 +1092,7 @@ fn draw_text_config<Theme, Renderer>(
                 state.resolved_font.weight,
                 color,
                 clip,
-                &line.spans,
+                line,
             );
         }
     };

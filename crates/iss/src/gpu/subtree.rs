@@ -475,6 +475,9 @@ pub(super) fn readback_gpu_texture_rgba(tex: &GpuCapturedTexture) -> Vec<u8> {
 /// Cache key for GPU-blurred `FilterChain` outputs owned by an `IssGpuPipeline`.
 pub(super) type BlurCacheKey = (u64, u32, u32, u32, u32, u32, u8, u32, u32);
 
+/// Cache key for multi-stage `OrderedFilterChain` offscreen outputs (`(src_id, rx, ry, rw, rh, stages_hash)`).
+pub(super) type OrderedBlurCacheKey = (u64, u32, u32, u32, u32, u64);
+
 /// Deferred GPU Gaussian blur job enqueued during `Widget::draw` and batched inside one
 /// `wgpu::CommandEncoder` + `queue.submit()` by the owning main `IssGpuPipeline::prepare`.
 #[derive(Clone)]
@@ -493,6 +496,24 @@ pub(super) struct PendingBlurJob {
     pub(super) out_w: u32,
     pub(super) out_h: u32,
     pub(super) ds: u32,
+}
+
+/// Deferred GPU `OrderedFilterChain` job enqueued during `Widget::draw` and batched inside one
+/// shared `wgpu::CommandEncoder` + `queue.submit()` per frame/capture depth.
+#[derive(Clone)]
+pub(super) struct PendingOrderedFilterJob {
+    pub(super) capture_depth: u32,
+    pub(super) key: OrderedBlurCacheKey,
+    pub(super) src_rgba: GpuPixelSource,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) is_srgb: bool,
+    pub(super) src_region: Option<[u32; 4]>,
+    pub(super) blur_edge_mode: u8,
+    pub(super) passes: iss_core::storage::SmallCow<iss_core::values::FilterPass, 4>,
+    pub(super) scale_factor: f32,
+    pub(super) parent_rounded_clip: Option<([f32; 4], [f32; 4])>,
+    pub(super) pin_key: Option<u64>,
 }
 
 struct PooledOffscreenSlot {
@@ -535,6 +556,7 @@ pub struct GpuDeviceContext {
     sub_renderers: Mutex<Vec<(Font, Pixels, iced_wgpu::Renderer)>>,
     tex_pool: Mutex<OffscreenTexPool>,
     pending_blur_jobs: Mutex<Vec<PendingBlurJob>>,
+    pending_ordered_jobs: Mutex<Vec<PendingOrderedFilterJob>>,
     subtree_cache: Mutex<SubtreeCaptureCache>,
     pre_glass_cache: Mutex<SubtreeCaptureCache>,
     text_shadow_cache: Mutex<SubtreeCaptureCache>,
@@ -902,6 +924,57 @@ impl GpuDeviceContext {
         drop(dropped);
     }
 
+    pub(super) fn enqueue_pending_ordered_job(&self, job: PendingOrderedFilterJob) {
+        if !self.is_alive() {
+            return;
+        }
+        let mut jobs = self
+            .pending_ordered_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if jobs.len() < 256
+            && !jobs
+                .iter()
+                .any(|j| j.capture_depth == job.capture_depth && j.key == job.key)
+        {
+            jobs.push(job);
+        }
+    }
+
+    pub(super) fn drain_pending_ordered_jobs_for_depth(
+        &self,
+        depth: u32,
+    ) -> Vec<PendingOrderedFilterJob> {
+        let mut jobs = self
+            .pending_ordered_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if jobs.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < jobs.len() {
+            if jobs[i].capture_depth == depth {
+                out.push(jobs.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    pub(super) fn clear_pending_ordered_jobs(&self) {
+        let dropped = {
+            let mut jobs = self
+                .pending_ordered_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *jobs)
+        };
+        drop(dropped);
+    }
+
     fn get_subtree_cache(&self, key: u64) -> Option<CapturedSubtree> {
         if !self.is_alive() {
             return None;
@@ -1045,6 +1118,14 @@ impl GpuDeviceContext {
                 .unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *g)
         };
+        let dropped_ordered_jobs = {
+            let mut g = self
+                .pending_ordered_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+        };
+        drop(dropped_ordered_jobs);
         let dropped_sub = {
             let mut g = self
                 .subtree_cache
@@ -1297,6 +1378,15 @@ impl RegisteredGpuContext {
     }
 
     #[inline]
+    pub(super) fn any_ctx(&self) -> Option<Arc<GpuDeviceContext>> {
+        match self {
+            Self::Main(ctx) => Some(Arc::clone(ctx)),
+            Self::Nested { ctx, .. } => ctx.upgrade().filter(|c| c.is_alive()),
+            Self::None => None,
+        }
+    }
+
+    #[inline]
     pub(super) fn ensure_active(&self) -> u64 {
         match self {
             Self::None => 0,
@@ -1390,6 +1480,7 @@ pub(super) fn get_or_register_live_gpu_device(
         sub_renderers: Mutex::new(Vec::new()),
         tex_pool: Mutex::new(OffscreenTexPool::new()),
         pending_blur_jobs: Mutex::new(Vec::new()),
+        pending_ordered_jobs: Mutex::new(Vec::new()),
         subtree_cache: Mutex::new(SubtreeCaptureCache::new()),
         pre_glass_cache: Mutex::new(SubtreeCaptureCache::new()),
         text_shadow_cache: Mutex::new(SubtreeCaptureCache::new()),

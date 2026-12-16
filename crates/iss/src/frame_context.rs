@@ -1202,6 +1202,7 @@ pub(crate) struct FrameContext {
     pub(crate) measure_width_tick: Cell<u64>,
     pub(crate) field_content_width_cache: RefCell<Vec<(FieldWidthCacheKey, f32)>>,
     pub(crate) flex_scratch_pool: RefCell<Vec<FlexLayoutScratch>>,
+    pub(crate) skip_ink_swash_cache: RefCell<ct::SwashCache>,
 
     // 5. Backend-agnostic raster caches and CPU scratch buffers
     pub(crate) bg_raster_cache: RefCell<BgRasterCache>,
@@ -1301,6 +1302,7 @@ impl FrameContext {
             measure_width_tick: Cell::new(0),
             field_content_width_cache: RefCell::new(Vec::new()),
             flex_scratch_pool: RefCell::new(Vec::new()),
+            skip_ink_swash_cache: RefCell::new(ct::SwashCache::new()),
             bg_raster_cache: RefCell::new(BgRasterCache::new()),
             rotated_text_cache: RefCell::new(HashMap::new()),
             border_raster_cache: RefCell::new(Vec::new()),

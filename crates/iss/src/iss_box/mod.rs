@@ -1471,6 +1471,17 @@ impl IssBoxConfig {
                 None => h.u64(0),
             }
         }
+        for bd in self.border_deferred {
+            match bd {
+                Some(d) => {
+                    h.u64(1);
+                    for w in d.hash_words() {
+                        h.u64(u64::from(w));
+                    }
+                }
+                None => h.u64(0),
+            }
+        }
         h.u64(u64::from(self.border_styles.raw()));
         for r in self.border_radius.as_authored_raw() {
             h.f32(r);
@@ -1485,6 +1496,20 @@ impl IssBoxConfig {
         if let Some(tc) = self.text_color {
             h.u64(1);
             h.color(tc);
+        } else {
+            h.u64(0);
+        }
+        if let Some(td) = self.text_deferred {
+            h.u64(1);
+            for w in td.hash_words() {
+                h.u64(u64::from(w));
+            }
+        } else {
+            h.u64(0);
+        }
+        match self.own_color_scheme {
+            Some(cs) => h.u64((cs as u64) + 1),
+            None => h.u64(0),
         }
         if let Some((ow, os, oc, oo)) = self.outline {
             h.u64(1);

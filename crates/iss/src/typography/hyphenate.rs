@@ -92,27 +92,51 @@ fn hyphenate_word(word: &str, out: &mut String) {
     // `points[k]` stores the highest Liang score between `padded[k - 1]` and `padded[k]`.
     let mut points = vec![0u8; padded.len() + 1];
 
-    for pat in EN_PATTERNS {
-        let mut pat_letters = [0u8; 32];
-        let mut pat_scores = [0u8; 33];
-        let mut plen = 0usize;
-        for &b in pat.as_bytes() {
-            if b.is_ascii_digit() {
-                if plen < pat_scores.len() {
-                    pat_scores[plen] = b - b'0';
+    struct ParsedLiangPattern {
+        plen: u8,
+        letters: [u8; 32],
+        scores: [u8; 33],
+    }
+
+    static PARSED_EN_PATTERNS: std::sync::OnceLock<Box<[Vec<ParsedLiangPattern>; 128]>> =
+        std::sync::OnceLock::new();
+    let buckets = PARSED_EN_PATTERNS.get_or_init(|| {
+        let mut by_first: [Vec<ParsedLiangPattern>; 128] = std::array::from_fn(|_| Vec::new());
+        for pat in EN_PATTERNS {
+            let mut letters = [0u8; 32];
+            let mut scores = [0u8; 33];
+            let mut plen = 0usize;
+            for &b in pat.as_bytes() {
+                if b.is_ascii_digit() {
+                    if plen < scores.len() {
+                        scores[plen] = b - b'0';
+                    }
+                } else if plen < letters.len() {
+                    letters[plen] = b;
+                    plen += 1;
                 }
-            } else if plen < pat_letters.len() {
-                pat_letters[plen] = b;
-                plen += 1;
+            }
+            if plen > 0 && (letters[0] as usize) < 128 {
+                by_first[letters[0] as usize].push(ParsedLiangPattern {
+                    plen: plen as u8,
+                    letters,
+                    scores,
+                });
             }
         }
-        if plen == 0 || plen > padded.len() {
+        Box::new(by_first)
+    });
+
+    for start in 0..padded.len() {
+        let first_b = padded[start] as usize;
+        if first_b >= 128 {
             continue;
         }
-        let pat_slice = &pat_letters[..plen];
-        for start in 0..=(padded.len() - plen) {
-            if &padded[start..start + plen] == pat_slice {
-                for (j, &sc) in pat_scores[..=plen].iter().enumerate() {
+        let rem_len = padded.len() - start;
+        for pat in &buckets[first_b] {
+            let plen = pat.plen as usize;
+            if plen <= rem_len && &padded[start..start + plen] == &pat.letters[..plen] {
+                for (j, &sc) in pat.scores[..=plen].iter().enumerate() {
                     if sc > points[start + j] {
                         points[start + j] = sc;
                     }

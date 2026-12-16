@@ -24,7 +24,9 @@ use iced_wgpu::primitive::Renderer as _;
 use iss_core::ResolvedCorners;
 
 pub use iced_wgpu::wgpu;
-pub use pipeline::{GpuOp, IssGpuPipeline, IssGpuPrimitive};
+pub use pipeline::{
+    _ordered_filter_stats, _reset_ordered_filter_stats, GpuOp, IssGpuPipeline, IssGpuPrimitive,
+};
 pub use pool::{
     bucket_dim, bytes_per_pixel, physical_size, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
     DEFAULT_MAX_VRAM_BYTES, TEXTURE_BUCKET_QUANTUM,
@@ -116,6 +118,31 @@ pub fn draw_gpu_primitive<Renderer: 'static>(
                         None,
                         *sigma,
                         if *clamp_edge { 1 } else { 0 },
+                    );
+                }
+                GpuOp::OrderedFilterChain {
+                    src_rgba,
+                    width,
+                    height,
+                    is_srgb,
+                    src_region,
+                    blur_edge_mode,
+                    passes,
+                    scale_factor,
+                    parent_rounded_clip,
+                    ..
+                } => {
+                    pipeline::enqueue_pending_ordered_filter_job(
+                        src_rgba,
+                        *width,
+                        *height,
+                        *is_srgb,
+                        *src_region,
+                        *blur_edge_mode,
+                        passes,
+                        *scale_factor,
+                        *parent_rounded_clip,
+                        primitive.pin_key(),
                     );
                 }
                 _ => {}

@@ -1408,6 +1408,19 @@ where
         let _dir_guard = cfg_ref
             .explicit_direction
             .map(crate::selector_ctx::DirectionGuard::enter);
+        let _lh_guard =
+            crate::typography::shaper::TextEnvLineHeightGuard::push(cfg_ref.line_height);
+        let _text_env_guard = if cfg_ref
+            .source_spec
+            .prop_mask()
+            .intersects(iss_core::schema::PropBitSet::INHERITED_TEXT)
+        {
+            crate::frame_context::TextEnvGuard::push(std::sync::Arc::clone(
+                &cfg_ref.computed.text.env,
+            ))
+        } else {
+            crate::frame_context::TextEnvGuard::none()
+        };
 
         let (_anc_guard, _obs_guard, _fwd_guard, _cq_guard) = match &self.mode {
             IssBoxMode::Static(_) | IssBoxMode::StaticLogical(_) => {
@@ -1853,6 +1866,18 @@ where
         let _dir_guard = cfg
             .explicit_direction
             .map(crate::selector_ctx::DirectionGuard::enter);
+        let _lh_guard = crate::typography::shaper::TextEnvLineHeightGuard::push(cfg.line_height);
+        let _text_env_guard = if cfg
+            .source_spec
+            .prop_mask()
+            .intersects(iss_core::schema::PropBitSet::INHERITED_TEXT)
+        {
+            crate::frame_context::TextEnvGuard::push(std::sync::Arc::clone(
+                &cfg.computed.text.env,
+            ))
+        } else {
+            crate::frame_context::TextEnvGuard::none()
+        };
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
         let _control_guard =
@@ -2380,6 +2405,18 @@ where
         let _dir_guard = cfg
             .explicit_direction
             .map(crate::selector_ctx::DirectionGuard::enter);
+        let _lh_guard = crate::typography::shaper::TextEnvLineHeightGuard::push(cfg.line_height);
+        let _text_env_guard = if cfg
+            .source_spec
+            .prop_mask()
+            .intersects(iss_core::schema::PropBitSet::INHERITED_TEXT)
+        {
+            crate::frame_context::TextEnvGuard::push(std::sync::Arc::clone(
+                &cfg.computed.text.env,
+            ))
+        } else {
+            crate::frame_context::TextEnvGuard::none()
+        };
         let _typo_guard =
             crate::frame_context::InheritedTypoGuard::push(cfg.inherited_typo.as_deref());
         let _control_guard =
