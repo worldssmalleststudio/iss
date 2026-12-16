@@ -15,7 +15,7 @@ use super::shadows::{f32_q, fnv1a_u64, MAX_EFFECTS_CACHE_ENTRIES};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::values::{ConcreteGradient, MaskStack, PaintImage};
 #[cfg(feature = "wgpu")]
-use iss_core::values::ResolvedGradientKind;
+use iss_core::values::{ResolvedCalcOp, ResolvedGradientKind, ResolvedLength};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
     BgSize, BgSizeDim, MaskClip, MaskComposite, MaskMode, MaskOrigin, ResolvedCorners,
@@ -122,193 +122,187 @@ pub(crate) fn eval_mask_field(
         bl + user_pad.left,
     );
 
-    let Some(first) = mask.get(0) else {
-        return;
-    };
-    let clip_box: Option<(Rectangle, ResolvedCorners)> = match first.clip {
-        MaskClip::Padding => Some((
-            snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1)),
-            pad_radii,
-        )),
-        MaskClip::Content => Some((
-            snap_rect(box_inset_rect(bounds, border_widths, user_pad, 2)),
-            content_radii,
-        )),
-        MaskClip::NoClip => None,
-        _ => Some((snap_rect(bounds), border_radius)),
-    };
-
-    let origin_rect = match first.origin {
-        MaskOrigin::Padding => snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1)),
-        MaskOrigin::Content => snap_rect(box_inset_rect(bounds, border_widths, user_pad, 2)),
-        _ => snap_rect(bounds),
-    };
-
-    let ow = origin_rect.width.max(1.0);
-    let oh = origin_rect.height.max(1.0);
-    let intrinsic_img_size = match &first.source {
-        PaintImage::Image(src) => crate::backgrounds::load_resolved_image_cached(src)
-            .map(|img| (img.width as f32, img.height as f32)),
-        PaintImage::Gradient(_) => None,
-    };
-    let (raw_tw, raw_th) = if let Some((iw, ih)) = intrinsic_img_size {
-        crate::backgrounds::resolve_bg_image_tile_size(Some(first.size), iw, ih, ow, oh)
-    } else {
-        match first.size {
-            BgSize::Auto | BgSize::Cover | BgSize::Contain => (ow, oh),
-            BgSize::Custom(dx, dy) => {
-                let tw = match dx {
-                    BgSizeDim::Auto => ow,
-                    BgSizeDim::Px(px) => px,
-                    BgSizeDim::Percent(p) => ow * (p / 100.0),
-                };
-                let th = match dy {
-                    BgSizeDim::Auto => oh,
-                    BgSizeDim::Px(px) => px,
-                    BgSizeDim::Percent(p) => oh * (p / 100.0),
-                };
-                (tw.max(1.0), th.max(1.0))
-            }
-        }
-    };
-
-    let (rep_x, rep_y) = super::tiling::mask_repeat_axes(first.repeat);
-    let grid = super::tiling::compute_tile_grid(
-        origin_rect.x,
-        origin_rect.y,
-        ow,
-        oh,
-        raw_tw,
-        raw_th,
-        rep_x,
-        rep_y,
-        &first.position,
-    );
-    let tw = grid.tw;
-    let th = grid.th;
-    let anchor_x = grid.anchor_x;
-    let anchor_y = grid.anchor_y;
-    let stride_x = grid.stride_x;
-    let stride_y = grid.stride_y;
-    let repeat_x = grid.repeat_x;
-    let repeat_y = grid.repeat_y;
-
-    enum ResolvedMaskLayer {
-        Gradient(ConcreteGradient, MaskMode, MaskComposite),
-        Image(crate::backgrounds::CachedUrlImage, MaskMode, MaskComposite),
+    enum ResolvedMaskSource {
+        Gradient(ConcreteGradient),
+        Image(crate::backgrounds::CachedUrlImage),
     }
+
+    struct ResolvedMaskLayer {
+        source: ResolvedMaskSource,
+        mode: MaskMode,
+        composite: MaskComposite,
+        clip_box: Option<(Rectangle, ResolvedCorners)>,
+        grid: super::tiling::TileGridLayout,
+    }
+
+    let border_box_snapped = snap_rect(bounds);
+    let pad_box_snapped = snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1));
+    let content_box_snapped = snap_rect(box_inset_rect(bounds, border_widths, user_pad, 2));
 
     let mut resolved_layers: Vec<ResolvedMaskLayer> = Vec::with_capacity(mask.len());
     for layer in mask.iter() {
-        match &layer.source {
-            PaintImage::Gradient(g) => {
-                resolved_layers.push(ResolvedMaskLayer::Gradient(
-                    scale_unit_gradient_to_tile(g, tw, th),
-                    layer.mode,
-                    layer.composite,
-                ));
-            }
-            PaintImage::Image(src) => {
-                if let Some(img) = crate::backgrounds::load_resolved_image_cached(src) {
-                    resolved_layers.push(ResolvedMaskLayer::Image(
-                        img,
-                        layer.mode,
-                        layer.composite,
-                    ));
+        let clip_box: Option<(Rectangle, ResolvedCorners)> = match layer.clip {
+            MaskClip::Padding => Some((pad_box_snapped, pad_radii)),
+            MaskClip::Content => Some((content_box_snapped, content_radii)),
+            MaskClip::NoClip => None,
+            _ => Some((border_box_snapped, border_radius)),
+        };
+        let origin_rect = match layer.origin {
+            MaskOrigin::Padding => pad_box_snapped,
+            MaskOrigin::Content => content_box_snapped,
+            _ => border_box_snapped,
+        };
+        let ow = origin_rect.width.max(1.0);
+        let oh = origin_rect.height.max(1.0);
+        let loaded_img = match &layer.source {
+            PaintImage::Image(src) => crate::backgrounds::load_resolved_image_cached(src),
+            PaintImage::Gradient(_) => None,
+        };
+        let (raw_tw, raw_th) = if let Some(ref img) = loaded_img {
+            crate::backgrounds::resolve_bg_image_tile_size(
+                Some(layer.size),
+                img.width as f32,
+                img.height as f32,
+                ow,
+                oh,
+            )
+        } else {
+            match layer.size {
+                BgSize::Auto | BgSize::Cover | BgSize::Contain => (ow, oh),
+                BgSize::Custom(dx, dy) => {
+                    let tw = match dx {
+                        BgSizeDim::Auto => ow,
+                        BgSizeDim::Px(px) => px,
+                        BgSizeDim::Percent(p) => ow * (p / 100.0),
+                    };
+                    let th = match dy {
+                        BgSizeDim::Auto => oh,
+                        BgSizeDim::Px(px) => px,
+                        BgSizeDim::Percent(p) => oh * (p / 100.0),
+                    };
+                    (tw.max(1.0), th.max(1.0))
                 }
             }
-        }
+        };
+        let (rep_x, rep_y) = super::tiling::mask_repeat_axes(layer.repeat);
+        let grid = super::tiling::compute_tile_grid(
+            origin_rect.x,
+            origin_rect.y,
+            ow,
+            oh,
+            raw_tw,
+            raw_th,
+            rep_x,
+            rep_y,
+            &layer.position,
+        );
+        let source = match (&layer.source, loaded_img) {
+            (PaintImage::Gradient(g), _) => {
+                ResolvedMaskSource::Gradient(scale_unit_gradient_to_tile(g, grid.tw, grid.th))
+            }
+            (PaintImage::Image(_), Some(img)) => ResolvedMaskSource::Image(img),
+            (PaintImage::Image(_), None) => continue,
+        };
+        resolved_layers.push(ResolvedMaskLayer {
+            source,
+            mode: layer.mode,
+            composite: layer.composite,
+            clip_box,
+            grid,
+        });
     }
     if resolved_layers.is_empty() {
         return;
     }
 
     let inv_scale = 1.0 / scale.max(1e-4);
+    let mut row_ty: Vec<Option<f32>> = vec![None; resolved_layers.len()];
     for py in 0..out_h {
         let page_y = origin_y + (py as f32 + 0.5) * inv_scale;
         let row = py * out_w;
-        let ry = page_y - anchor_y;
-        let ty_opt = super::tiling::sample_tile_axis(ry, th, stride_y, repeat_y);
+        for (li, rl) in resolved_layers.iter().enumerate() {
+            row_ty[li] = super::tiling::sample_tile_axis(
+                page_y - rl.grid.anchor_y,
+                rl.grid.th,
+                rl.grid.stride_y,
+                rl.grid.repeat_y,
+            );
+        }
         for px in 0..out_w {
             let page_x = origin_x + (px as f32 + 0.5) * inv_scale;
-            let clip_cov = if let Some((cr, cr_radii)) = clip_box {
-                if page_x < cr.x
-                    || page_x > cr.x + cr.width
-                    || page_y < cr.y
-                    || page_y > cr.y + cr.height
-                {
-                    field[row + px] = 0.0;
-                    continue;
-                }
-                if !cr_radii.is_zero() {
-                    let d = rounded_rect_sdf(
-                        page_x - cr.x,
-                        page_y - cr.y,
-                        cr.width,
-                        cr.height,
-                        cr_radii,
-                    );
-                    let cov = (0.5 - d * scale).clamp(0.0, 1.0);
-                    if cov <= 1e-5 {
-                        field[row + px] = 0.0;
-                        continue;
-                    }
-                    cov
-                } else {
-                    1.0
-                }
-            } else {
-                1.0
-            };
-            let Some(ty) = ty_opt else {
-                field[row + px] = 0.0;
-                continue;
-            };
-            let rx_off = page_x - anchor_x;
-            let tx_opt = super::tiling::sample_tile_axis(rx_off, tw, stride_x, repeat_x);
-            let Some(tx) = tx_opt else {
-                field[row + px] = 0.0;
-                continue;
-            };
-
             let mut acc = 0.0f32;
             for rev_i in (0..resolved_layers.len()).rev() {
-                let (rgba, mode, comp) = match &resolved_layers[rev_i] {
-                    ResolvedMaskLayer::Gradient(grad, mode, comp) => (
-                        crate::backgrounds::eval_concrete_gradient_at(grad, tx, ty),
-                        *mode,
-                        *comp,
-                    ),
-                    ResolvedMaskLayer::Image(img, mode, comp) => {
-                        let ix = ((tx / tw) * img.width as f32)
-                            .floor()
-                            .clamp(0.0, (img.width.saturating_sub(1)) as f32)
-                            as usize;
-                        let iy = ((ty / th) * img.height as f32)
-                            .floor()
-                            .clamp(0.0, (img.height.saturating_sub(1)) as f32)
-                            as usize;
-                        let off = (iy * img.width as usize + ix) * 4;
-                        let r = f32::from(img.rgba[off]) / 255.0;
-                        let g = f32::from(img.rgba[off + 1]) / 255.0;
-                        let b = f32::from(img.rgba[off + 2]) / 255.0;
-                        let a = f32::from(img.rgba[off + 3]) / 255.0;
-                        ([r, g, b, a], *mode, *comp)
+                let rl = &resolved_layers[rev_i];
+                let clip_cov = if let Some((cr, cr_radii)) = rl.clip_box {
+                    if page_x < cr.x
+                        || page_x > cr.x + cr.width
+                        || page_y < cr.y
+                        || page_y > cr.y + cr.height
+                    {
+                        0.0
+                    } else if !cr_radii.is_zero() {
+                        let d = rounded_rect_sdf(
+                            page_x - cr.x,
+                            page_y - cr.y,
+                            cr.width,
+                            cr.height,
+                            cr_radii,
+                        );
+                        (0.5 - d * scale).clamp(0.0, 1.0)
+                    } else {
+                        1.0
                     }
-                };
-                let val = if mode == MaskMode::Luminance {
-                    ((0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2]) * rgba[3])
-                        .clamp(0.0, 1.0)
                 } else {
-                    rgba[3].clamp(0.0, 1.0)
+                    1.0
+                };
+                let val = if clip_cov <= 1e-5 {
+                    0.0
+                } else if let Some(ty) = row_ty[rev_i]
+                    && let Some(tx) = super::tiling::sample_tile_axis(
+                        page_x - rl.grid.anchor_x,
+                        rl.grid.tw,
+                        rl.grid.stride_x,
+                        rl.grid.repeat_x,
+                    )
+                {
+                    let rgba = match &rl.source {
+                        ResolvedMaskSource::Gradient(grad) => {
+                            crate::backgrounds::eval_concrete_gradient_at(grad, tx, ty)
+                        }
+                        ResolvedMaskSource::Image(img) => {
+                            let ix = ((tx / rl.grid.tw) * img.width as f32)
+                                .floor()
+                                .clamp(0.0, (img.width.saturating_sub(1)) as f32)
+                                as usize;
+                            let iy = ((ty / rl.grid.th) * img.height as f32)
+                                .floor()
+                                .clamp(0.0, (img.height.saturating_sub(1)) as f32)
+                                as usize;
+                            let off = (iy * img.width as usize + ix) * 4;
+                            let r = f32::from(img.rgba[off]) / 255.0;
+                            let g = f32::from(img.rgba[off + 1]) / 255.0;
+                            let b = f32::from(img.rgba[off + 2]) / 255.0;
+                            let a = f32::from(img.rgba[off + 3]) / 255.0;
+                            [r, g, b, a]
+                        }
+                    };
+                    let raw = if rl.mode == MaskMode::Luminance {
+                        ((0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2]) * rgba[3])
+                            .clamp(0.0, 1.0)
+                    } else {
+                        rgba[3].clamp(0.0, 1.0)
+                    };
+                    (raw * clip_cov).clamp(0.0, 1.0)
+                } else {
+                    0.0
                 };
                 if rev_i + 1 == resolved_layers.len() {
                     acc = val;
                 } else {
-                    acc = composite_mask(comp, val, acc);
+                    acc = composite_mask(rl.composite, val, acc);
                 }
             }
-            field[row + px] = acc * clip_cov;
+            field[row + px] = acc;
         }
     }
 }
@@ -369,14 +363,61 @@ fn hash_gpu_mask_key(
                 }
             }
         }
-        fnv1a_u64(
-            &mut h,
-            &f32_q(layer.position.0.resolve_px(100.0)).to_le_bytes(),
-        );
-        fnv1a_u64(
-            &mut h,
-            &f32_q(layer.position.1.resolve_px(100.0)).to_le_bytes(),
-        );
+        for pos_dim in [&layer.position.0, &layer.position.1] {
+            match pos_dim {
+                ResolvedLength::Px(v) => {
+                    fnv1a_u64(&mut h, &[1]);
+                    fnv1a_u64(&mut h, &f32_q(*v).to_le_bytes());
+                }
+                ResolvedLength::Percent(v) => {
+                    fnv1a_u64(&mut h, &[2]);
+                    fnv1a_u64(&mut h, &f32_q(*v).to_le_bytes());
+                }
+                ResolvedLength::Linear { pct, px } => {
+                    fnv1a_u64(&mut h, &[3]);
+                    fnv1a_u64(&mut h, &f32_q(*pct).to_le_bytes());
+                    fnv1a_u64(&mut h, &f32_q(*px).to_le_bytes());
+                }
+                ResolvedLength::Calc(ops) => {
+                    fnv1a_u64(&mut h, &[4]);
+                    fnv1a_u64(&mut h, &(ops.len() as u32).to_le_bytes());
+                    for op in ops.as_slice() {
+                        match *op {
+                            ResolvedCalcOp::Px(v) => {
+                                fnv1a_u64(&mut h, &[1]);
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                            ResolvedCalcOp::Percent(v) => {
+                                fnv1a_u64(&mut h, &[2]);
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                            ResolvedCalcOp::Add => fnv1a_u64(&mut h, &[3]),
+                            ResolvedCalcOp::Sub => fnv1a_u64(&mut h, &[4]),
+                            ResolvedCalcOp::Mul(v) => {
+                                fnv1a_u64(&mut h, &[5]);
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                            ResolvedCalcOp::Div(v) => {
+                                fnv1a_u64(&mut h, &[6]);
+                                fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                            }
+                            ResolvedCalcOp::MulBinary => fnv1a_u64(&mut h, &[7]),
+                            ResolvedCalcOp::DivBinary => fnv1a_u64(&mut h, &[8]),
+                            ResolvedCalcOp::Min => fnv1a_u64(&mut h, &[9]),
+                            ResolvedCalcOp::Max => fnv1a_u64(&mut h, &[10]),
+                            ResolvedCalcOp::Clamp => fnv1a_u64(&mut h, &[11]),
+                            ResolvedCalcOp::Round(strat) => {
+                                fnv1a_u64(&mut h, &[12, strat as u8]);
+                            }
+                            ResolvedCalcOp::Abs => fnv1a_u64(&mut h, &[13]),
+                            ResolvedCalcOp::Sign => fnv1a_u64(&mut h, &[14]),
+                            ResolvedCalcOp::Mod => fnv1a_u64(&mut h, &[15]),
+                            ResolvedCalcOp::RemOp => fnv1a_u64(&mut h, &[16]),
+                        }
+                    }
+                }
+            }
+        }
         match &layer.source {
             PaintImage::Gradient(cg) => {
                 fnv1a_u64(&mut h, &[1, u8::from(cg.repeating), cg.interp as u8]);

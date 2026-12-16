@@ -1756,6 +1756,7 @@ impl IssGpuPipeline {
         use crate::backend::blur_math::BlurSchedule;
         use iss_core::values::FilterPass;
 
+        #[allow(clippy::large_enum_variant)]
         enum StageTarget {
             Pooled(PooledTextureHandle),
             Cached(OrderedBlurCacheKey, bool, BlurTexSlot),

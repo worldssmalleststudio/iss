@@ -890,14 +890,26 @@ impl<'a> ResolveCtx<'a> {
 
     fn mask_image_decl<S: Storage>(&self, decl: &MaskImageDecl<S>) -> MaskStack {
         let mods = decl.modifiers.as_deref();
-        let mod_eff_mode = mods.and_then(|m| match m.mode {
-            Some(MaskMode::MatchSource) | None => match m.mask_type {
-                Some(crate::MaskType::Luminance) => Some(MaskMode::Luminance),
-                Some(crate::MaskType::Alpha) => Some(MaskMode::Alpha),
-                None => m.mode,
-            },
-            other => other,
-        });
+        let resolve_mode = |raw_opt: Option<MaskMode>, fallback: MaskMode| -> MaskMode {
+            let eff = match raw_opt {
+                Some(MaskMode::MatchSource) | None => match mods.and_then(|m| m.mask_type) {
+                    Some(crate::MaskType::Luminance) => Some(MaskMode::Luminance),
+                    Some(crate::MaskType::Alpha) => Some(MaskMode::Alpha),
+                    None => raw_opt,
+                },
+                other => other,
+            };
+            eff.unwrap_or(fallback)
+        };
+        let mode_for = |idx: usize, fallback: MaskMode| -> MaskMode {
+            if let Some(list) = mods.and_then(|m| m.mode_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return resolve_mode(Some(sl[idx % sl.len()]), fallback);
+                }
+            }
+            resolve_mode(mods.and_then(|m| m.mode), fallback)
+        };
         let composite_for = |idx: usize, fallback: MaskComposite| -> MaskComposite {
             if let Some(list) = mods.and_then(|m| m.composite_list.as_ref()) {
                 let sl = list.as_ref();
@@ -906,6 +918,56 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             mods.and_then(|m| m.composite).unwrap_or(fallback)
+        };
+        let size_for = |idx: usize, fallback: BgSize| -> BgSize {
+            if let Some(list) = mods.and_then(|m| m.size_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.size).unwrap_or(fallback)
+        };
+        let pos_for =
+            |idx: usize, fallback: (&LengthExpr<S>, &LengthExpr<S>)| -> (ResolvedLength, ResolvedLength) {
+                if let Some(list) = mods.and_then(|m| m.position_list.as_ref()) {
+                    let sl = list.as_ref();
+                    if !sl.is_empty() {
+                        let (ref x, ref y) = sl[idx % sl.len()];
+                        return (self.length(x), self.length(y));
+                    }
+                }
+                mods.and_then(|m| m.position.as_ref()).map_or_else(
+                    || (self.length(fallback.0), self.length(fallback.1)),
+                    |(x, y)| (self.length(x), self.length(y)),
+                )
+            };
+        let repeat_for = |idx: usize, fallback: MaskRepeat| -> MaskRepeat {
+            if let Some(list) = mods.and_then(|m| m.repeat_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.repeat).unwrap_or(fallback)
+        };
+        let origin_for = |idx: usize, fallback: MaskOrigin| -> MaskOrigin {
+            if let Some(list) = mods.and_then(|m| m.origin_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.origin).unwrap_or(fallback)
+        };
+        let clip_for = |idx: usize, fallback: MaskClip| -> MaskClip {
+            if let Some(list) = mods.and_then(|m| m.clip_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.clip).unwrap_or(fallback)
         };
         match &decl.source {
             crate::values::MaskImageSource::Unset | crate::values::MaskImageSource::None => {
@@ -918,18 +980,13 @@ impl<'a> ResolveCtx<'a> {
                     .enumerate()
                     .map(|(idx, l)| ComputedMaskLayer {
                         source: self.paint_image(&l.source),
-                        mode: mod_eff_mode.unwrap_or(l.mode),
+                        mode: mode_for(idx, l.mode),
                         composite: composite_for(idx, l.composite),
-                        size: mods.and_then(|m| m.size).unwrap_or(l.size),
-                        position: mods
-                            .and_then(|m| m.position.as_ref())
-                            .map_or_else(
-                                || (self.length(&l.position.0), self.length(&l.position.1)),
-                                |(x, y)| (self.length(x), self.length(y)),
-                            ),
-                        repeat: mods.and_then(|m| m.repeat).unwrap_or(l.repeat),
-                        origin: mods.and_then(|m| m.origin).unwrap_or(l.origin),
-                        clip: mods.and_then(|m| m.clip).unwrap_or(l.clip),
+                        size: size_for(idx, l.size),
+                        position: pos_for(idx, (&l.position.0, &l.position.1)),
+                        repeat: repeat_for(idx, l.repeat),
+                        origin: origin_for(idx, l.origin),
+                        clip: clip_for(idx, l.clip),
                     })
                     .collect();
                 SmallCow::from_vec(resolved)
@@ -941,7 +998,7 @@ impl<'a> ResolveCtx<'a> {
                     .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
                         (self.length(x), self.length(y))
                     });
-                let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
+                let eff_mode = mode_for(0, MaskMode::MatchSource);
                 let eff_size = mods.and_then(|m| m.size).unwrap_or(BgSize::Auto);
                 let eff_repeat = mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat);
                 let eff_origin = mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border);

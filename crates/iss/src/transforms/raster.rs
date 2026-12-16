@@ -1403,6 +1403,7 @@ where
                     h,
                     h_inv,
                     z_depth,
+                    opacity,
                     scene_viewport,
                     capture_pad,
                     draw_fn,
@@ -1417,13 +1418,13 @@ where
 
         #[cfg(all(not(feature = "wgpu"), feature = "tiny-skia"))]
         {
-            let _ = opacity;
             capture_plane_3d_skia(
                 renderer,
                 bounds,
                 h,
                 h_inv,
                 z_depth,
+                opacity,
                 scene_viewport,
                 capture_pad,
                 draw_fn,
@@ -1454,6 +1455,7 @@ fn capture_plane_3d_skia<Renderer>(
     h: Mat3,
     h_inv: Mat3,
     z_depth: f32,
+    opacity: f32,
     scene_viewport: &Rectangle,
     capture_pad: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
@@ -1596,7 +1598,7 @@ where
             width: dst_log_w,
             height: dst_log_h,
         },
-        opacity: 1.0,
+        opacity: opacity.clamp(0.0, 1.0),
         payload: Plane3DPayload::Skia {
             rgba,
             dst_w,

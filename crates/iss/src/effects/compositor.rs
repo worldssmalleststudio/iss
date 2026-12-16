@@ -22,23 +22,39 @@ pub(crate) fn current_overlay_draw_bounds() -> Rectangle {
     FrameContext::with(|ctx| ctx.overlay_draw_bounds.get())
 }
 
+/// Returns the root window/viewport dimensions recorded for the active `ScopedOverlay::draw` pass.
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[inline]
+pub(crate) fn current_overlay_viewport_size() -> Option<iced::Size> {
+    FrameContext::with(|ctx| ctx.overlay_viewport_size.get())
+}
+
 /// RAII guard entered around `ScopedOverlay::draw` so cross-overlay `backdrop-blur-*` can
 /// lazily snapshot the already-recorded base-scene layers on both `wgpu` and `tiny-skia` and
 /// evict transient snapshots immediately when overlay drawing ends (zero stale-frame leaks).
 pub(crate) struct OverlayDrawGuard {
     prev_bounds: Rectangle,
+    prev_viewport_size: Option<iced::Size>,
     prev_device_epoch: u64,
 }
 
 impl OverlayDrawGuard {
     #[inline]
-    pub(crate) fn enter_with_device_epoch(bounds: Rectangle, device_epoch: u64) -> Self {
-        let (prev_bounds, prev_device_epoch) = FrameContext::with(|ctx| {
+    pub(crate) fn enter_with_device_epoch(
+        bounds: Rectangle,
+        viewport_size: Option<iced::Size>,
+        device_epoch: u64,
+    ) -> Self {
+        let (prev_bounds, prev_viewport_size, prev_device_epoch) = FrameContext::with(|ctx| {
             let prev_b = ctx.overlay_draw_bounds.get();
             if ctx.overlay_draw_depth.get() == 0 {
                 ctx.overlay_draw_bounds.set(bounds);
             } else {
                 ctx.overlay_draw_bounds.set(prev_b.union(&bounds));
+            }
+            let prev_vp = ctx.overlay_viewport_size.get();
+            if let Some(vp) = viewport_size {
+                ctx.overlay_viewport_size.set(Some(vp));
             }
             let prev_e = ctx.overlay_confirmed_device_epoch.get();
             if device_epoch != 0 {
@@ -46,10 +62,11 @@ impl OverlayDrawGuard {
             }
             ctx.overlay_draw_depth
                 .set(ctx.overlay_draw_depth.get().saturating_add(1));
-            (prev_b, prev_e)
+            (prev_b, prev_vp, prev_e)
         });
         Self {
             prev_bounds,
+            prev_viewport_size,
             prev_device_epoch,
         }
     }
@@ -60,6 +77,7 @@ impl Drop for OverlayDrawGuard {
     fn drop(&mut self) {
         FrameContext::with(|ctx| {
             ctx.overlay_draw_bounds.set(self.prev_bounds);
+            ctx.overlay_viewport_size.set(self.prev_viewport_size);
             ctx.overlay_confirmed_device_epoch
                 .set(self.prev_device_epoch);
             let remaining = ctx.overlay_draw_depth.get().saturating_sub(1);
@@ -749,8 +767,13 @@ impl OffscreenBuffer {
         // sample the live backdrop behind this subtree.
         if flush_outer_backdrop {
             let need_backdrop_flush = FrameContext::with(|ctx| {
-                ctx.backend.skia.offscreen_capture_depth.get() == 0
-                    && !ctx.backend.skia.backdrop_stack.borrow().is_empty()
+                let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
+                ctx.backend
+                    .skia
+                    .backdrop_stack
+                    .borrow()
+                    .last()
+                    .is_some_and(|top| cur_depth <= top.capture_depth)
             });
             if need_backdrop_flush {
                 flush_active_backdrop(renderer);
@@ -3435,6 +3458,18 @@ fn layers_tight_bounds(
         if !l.text.is_empty() {
             use iced_graphics::text::Text;
             for item in &l.text {
+                let item_tf = item.transformation();
+                let item_clip = item.clip_bounds();
+                let clamp_item_clip = |r: Rectangle| -> Rectangle {
+                    if item_clip != Rectangle::INFINITE {
+                        r.intersection(&item_clip).unwrap_or(Rectangle::new(
+                            r.position(),
+                            iced::Size::ZERO,
+                        ))
+                    } else {
+                        r
+                    }
+                };
                 for t in item.as_slice() {
                     match t {
                         Text::Paragraph {
@@ -3444,19 +3479,33 @@ fn layers_tight_bounds(
                             transformation,
                             ..
                         } => {
-                            let clip_t = *clip_bounds * *transformation;
+                            let tf = item_tf * *transformation;
+                            let clip_t = if *clip_bounds != Rectangle::INFINITE {
+                                *clip_bounds * tf
+                            } else {
+                                Rectangle::INFINITE
+                            };
                             if let Some(p) = paragraph.upgrade() {
                                 use iced::advanced::text::Paragraph as _;
-                                let pb = Rectangle::new(*position, p.min_bounds()) * *transformation;
-                                let eff = pb.intersection(&clip_t).unwrap_or(pb);
-                                expand(Rectangle {
-                                    x: eff.x - 2.0,
-                                    y: eff.y - 2.0,
-                                    width: eff.width + 4.0,
-                                    height: eff.height + 4.0,
-                                });
+                                let pb = Rectangle::new(*position, p.min_bounds()) * tf;
+                                let eff = if clip_t != Rectangle::INFINITE {
+                                    pb.intersection(&clip_t).unwrap_or(pb)
+                                } else {
+                                    pb
+                                };
+                                let eff = clamp_item_clip(eff);
+                                if eff.width > 0.0 && eff.height > 0.0 {
+                                    expand(Rectangle {
+                                        x: eff.x - 2.0,
+                                        y: eff.y - 2.0,
+                                        width: eff.width + 4.0,
+                                        height: eff.height + 4.0,
+                                    });
+                                }
                             } else if clip_t != Rectangle::INFINITE {
-                                expand(clip_t);
+                                expand(clamp_item_clip(clip_t));
+                            } else if item_clip != Rectangle::INFINITE {
+                                expand(item_clip);
                             } else if l.bounds != Rectangle::INFINITE {
                                 expand(l.bounds);
                             } else {
@@ -3470,19 +3519,31 @@ fn layers_tight_bounds(
                             clip_bounds,
                             ..
                         } => {
-                            let eff = bounds.intersection(clip_bounds).unwrap_or(*bounds);
-                            expand(Rectangle {
-                                x: eff.x - 2.0,
-                                y: eff.y - 2.0,
-                                width: eff.width + 4.0,
-                                height: eff.height + 4.0,
-                            });
+                            let local_eff = if *clip_bounds != Rectangle::INFINITE {
+                                bounds.intersection(clip_bounds).unwrap_or(*bounds)
+                            } else {
+                                *bounds
+                            };
+                            let eff = clamp_item_clip(local_eff * item_tf);
+                            if eff.width > 0.0 && eff.height > 0.0 {
+                                expand(Rectangle {
+                                    x: eff.x - 2.0,
+                                    y: eff.y - 2.0,
+                                    width: eff.width + 4.0,
+                                    height: eff.height + 4.0,
+                                });
+                            }
                         }
                         Text::Raw {
                             raw,
                             transformation,
                         } => {
-                            let b = raw.clip_bounds * *transformation;
+                            let tf = item_tf * *transformation;
+                            let b = if raw.clip_bounds != Rectangle::INFINITE {
+                                clamp_item_clip(raw.clip_bounds * tf)
+                            } else {
+                                item_clip
+                            };
                             if b != Rectangle::INFINITE {
                                 expand(b);
                             } else if l.bounds != Rectangle::INFINITE {
@@ -3498,7 +3559,12 @@ fn layers_tight_bounds(
                             transformation,
                             ..
                         } => {
-                            let b = *clip_bounds * *transformation;
+                            let tf = item_tf * *transformation;
+                            let b = if *clip_bounds != Rectangle::INFINITE {
+                                clamp_item_clip(*clip_bounds * tf)
+                            } else {
+                                item_clip
+                            };
                             if b != Rectangle::INFINITE {
                                 expand(b);
                             } else if l.bounds != Rectangle::INFINITE {
@@ -4158,7 +4224,14 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
             width: (req_w as f32) / scale,
             height: (req_h as f32) / scale,
         };
-        skia.draw(&mut pm.as_mut(), &mut clip_mask, &vp, &[damage], Color::TRANSPARENT);
+        rasterize_skia_layers_fast(
+            skia,
+            &mut pm.as_mut(),
+            &mut clip_mask,
+            &vp,
+            damage,
+            Color::TRANSPARENT,
+        );
         FrameContext::with(|ctx| {
             let prev = ctx
                 .backend

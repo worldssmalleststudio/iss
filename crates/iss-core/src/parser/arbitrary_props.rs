@@ -1285,107 +1285,171 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.set_mask_composite_list(list);
         }
         "mask-mode" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let mode = match first.as_str() {
-                "alpha" => MaskMode::Alpha,
-                "luminance" => MaskMode::Luminance,
-                "match-source" => MaskMode::MatchSource,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'alpha', 'luminance', or 'match-source'",
-                    ));
-                }
-            };
-            sink.set_mask_mode(mode);
-        }
-        "mask-clip" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let clip = match first.as_str() {
-                "border-box" => MaskClip::Border,
-                "padding-box" => MaskClip::Padding,
-                "content-box" => MaskClip::Content,
-                "fill-box" => MaskClip::Fill,
-                "stroke-box" => MaskClip::Stroke,
-                "view-box" => MaskClip::View,
-                "no-clip" => MaskClip::NoClip,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', 'view-box', or 'no-clip'",
-                    ));
-                }
-            };
-            sink.set_mask_clip(clip);
-        }
-        "mask-origin" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let origin = match first.as_str() {
-                "border-box" => MaskOrigin::Border,
-                "padding-box" => MaskOrigin::Padding,
-                "content-box" => MaskOrigin::Content,
-                "fill-box" => MaskOrigin::Fill,
-                "stroke-box" => MaskOrigin::Stroke,
-                "view-box" => MaskOrigin::View,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', or 'view-box'",
-                    ));
-                }
-            };
-            sink.set_mask_origin(origin);
-        }
-        "mask-repeat" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let tokens: Vec<&str> = first.split_whitespace().collect();
-            let rep = match tokens.as_slice() {
-                ["repeat"] | ["repeat", "repeat"] => MaskRepeat::Repeat,
-                ["no-repeat"] | ["no-repeat", "no-repeat"] => MaskRepeat::NoRepeat,
-                ["repeat-x"] | ["repeat", "no-repeat"] => MaskRepeat::RepeatX,
-                ["repeat-y"] | ["no-repeat", "repeat"] => MaskRepeat::RepeatY,
-                ["space"] | ["space", "space"] => MaskRepeat::Space,
-                ["round"] | ["round", "round"] => MaskRepeat::Round,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
-                    ));
-                }
-            };
-            sink.set_mask_repeat(rep);
-        }
-        "mask-size" => {
-            let first = val.split(',').next().unwrap_or("").trim();
-            let lower = first.to_ascii_lowercase();
-            match lower.as_str() {
-                "auto" => sink.set_mask_size_preset(BgSizePreset::Auto),
-                "cover" => sink.set_mask_size_preset(BgSizePreset::Cover),
-                "contain" => sink.set_mask_size_preset(BgSizePreset::Contain),
-                _ => {
-                    let (w, h) = super::visual::parse_bg_size_arbitrary(first).ok_or_else(|| {
-                        invalid_arbitrary_val_error(
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let mode = match item.as_str() {
+                    "alpha" => MaskMode::Alpha,
+                    "luminance" => MaskMode::Luminance,
+                    "match-source" => MaskMode::MatchSource,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
                             raw_token,
                             prop,
                             val,
-                            "'auto', 'cover', 'contain', or '<len|pct|auto> [<len|pct|auto>]'",
-                        )
-                    })?;
-                    sink.set_mask_size_custom(w, h);
-                }
+                            "'alpha', 'luminance', or 'match-source'",
+                        ));
+                    }
+                };
+                list.push(mode);
             }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'alpha', 'luminance', or 'match-source'",
+                ));
+            }
+            sink.set_mask_mode_list(list);
+        }
+        "mask-clip" => {
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let clip = match item.as_str() {
+                    "border-box" => MaskClip::Border,
+                    "padding-box" => MaskClip::Padding,
+                    "content-box" => MaskClip::Content,
+                    "fill-box" => MaskClip::Fill,
+                    "stroke-box" => MaskClip::Stroke,
+                    "view-box" => MaskClip::View,
+                    "no-clip" => MaskClip::NoClip,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', 'view-box', or 'no-clip'",
+                        ));
+                    }
+                };
+                list.push(clip);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', 'view-box', or 'no-clip'",
+                ));
+            }
+            sink.set_mask_clip_list(list);
+        }
+        "mask-origin" => {
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let origin = match item.as_str() {
+                    "border-box" => MaskOrigin::Border,
+                    "padding-box" => MaskOrigin::Padding,
+                    "content-box" => MaskOrigin::Content,
+                    "fill-box" => MaskOrigin::Fill,
+                    "stroke-box" => MaskOrigin::Stroke,
+                    "view-box" => MaskOrigin::View,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', or 'view-box'",
+                        ));
+                    }
+                };
+                list.push(origin);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', or 'view-box'",
+                ));
+            }
+            sink.set_mask_origin_list(list);
+        }
+        "mask-repeat" => {
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let tokens: Vec<&str> = item.split_whitespace().collect();
+                let rep = match tokens.as_slice() {
+                    ["repeat"] | ["repeat", "repeat"] => MaskRepeat::Repeat,
+                    ["no-repeat"] | ["no-repeat", "no-repeat"] => MaskRepeat::NoRepeat,
+                    ["repeat-x"] | ["repeat", "no-repeat"] => MaskRepeat::RepeatX,
+                    ["repeat-y"] | ["no-repeat", "repeat"] => MaskRepeat::RepeatY,
+                    ["space"] | ["space", "space"] => MaskRepeat::Space,
+                    ["round"] | ["round", "round"] => MaskRepeat::Round,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                        ));
+                    }
+                };
+                list.push(rep);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                ));
+            }
+            sink.set_mask_repeat_list(list);
+        }
+        "mask-size" => {
+            let mut list = Vec::new();
+            for part in super::spec_ast::split_top_level_commas(val) {
+                let item = part.trim();
+                let lower = item.to_ascii_lowercase();
+                let sz = match lower.as_str() {
+                    "auto" => BgSize::Auto,
+                    "cover" => BgSize::Cover,
+                    "contain" => BgSize::Contain,
+                    _ => {
+                        let (w, h) =
+                            super::visual::parse_bg_size_arbitrary(item).ok_or_else(|| {
+                                invalid_arbitrary_val_error(
+                                    raw_token,
+                                    prop,
+                                    val,
+                                    "'auto', 'cover', 'contain', or '<len|pct|auto> [<len|pct|auto>]'",
+                                )
+                            })?;
+                        match (w, h) {
+                            (BgSizeDim::Auto, BgSizeDim::Auto) => BgSize::Auto,
+                            _ => BgSize::Custom(w, h),
+                        }
+                    }
+                };
+                list.push(sz);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'cover', 'contain', or '<len|pct|auto> [<len|pct|auto>]'",
+                ));
+            }
+            sink.set_mask_size_list(list);
         }
         "mask-position" => {
-            let first = val.split(',').next().unwrap_or("").trim();
-            let (x, y) = super::visual::parse_css_position_expr(first).ok_or_else(|| {
+            let list = super::visual::parse_bg_position_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
@@ -1393,7 +1457,7 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     "a CSS position like 'center', 'top left', 'right 12px bottom 8px', or '50% 25%'",
                 )
             })?;
-            sink.set_mask_pos_exprs(x, y);
+            sink.set_mask_position_list(list);
         }
         "isolation" => match val.trim().to_ascii_lowercase().as_str() {
             "isolate" => sink.push_base(PropValue::Isolation(Isolation::Isolate)),

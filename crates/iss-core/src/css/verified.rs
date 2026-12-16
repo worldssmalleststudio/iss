@@ -3095,7 +3095,17 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
         }
     }
     if let Some(ref mods) = decl.modifiers {
-        if let Some(m) = mods.mode {
+        if let Some(ref list) = mods.mode_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|m| m.to_css())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-mode: {joined}{imp}"));
+            }
+        } else if let Some(m) = mods.mode {
             out.push(format!("mask-mode: {}{imp}", m.to_css()));
         }
         if let Some(t) = mods.mask_type {
@@ -3114,23 +3124,73 @@ fn emit_mask_image_decl<S: Storage>(decl: &MaskImageDecl<S>, imp: &str, out: &mu
         } else if let Some(c) = mods.composite {
             out.push(format!("mask-composite: {}{imp}", c.to_css()));
         }
-        if let Some(r) = mods.repeat {
+        if let Some(ref list) = mods.repeat_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|r| r.to_css())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-repeat: {joined}{imp}"));
+            }
+        } else if let Some(r) = mods.repeat {
             out.push(format!("mask-repeat: {}{imp}", r.to_css()));
         }
-        if let Some(o) = mods.origin {
+        if let Some(ref list) = mods.origin_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|o| o.to_css())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-origin: {joined}{imp}"));
+            }
+        } else if let Some(o) = mods.origin {
             out.push(format!("mask-origin: {}{imp}", o.to_css()));
         }
-        if let Some(c) = mods.clip {
+        if let Some(ref list) = mods.clip_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|c| c.to_css())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-clip: {joined}{imp}"));
+            }
+        } else if let Some(c) = mods.clip {
             out.push(format!("mask-clip: {}{imp}", c.to_css()));
         }
-        if let Some((ref x, ref y)) = mods.position {
+        if let Some(ref list) = mods.position_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|(x, y)| format!("{} {}", fmt_length_expr(x), fmt_length_expr(y)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-position: {joined}{imp}"));
+            }
+        } else if let Some((ref x, ref y)) = mods.position {
             out.push(format!(
                 "mask-position: {} {}{imp}",
                 fmt_length_expr(x),
                 fmt_length_expr(y)
             ));
         }
-        if let Some(sz) = mods.size {
+        if let Some(ref list) = mods.size_list {
+            let joined = list
+                .as_ref()
+                .iter()
+                .map(|sz| fmt_bg_size(*sz))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                out.push(format!("mask-size: {joined}{imp}"));
+            }
+        } else if let Some(sz) = mods.size {
             out.push(format!("mask-size: {}{imp}", fmt_bg_size(sz)));
         }
     }

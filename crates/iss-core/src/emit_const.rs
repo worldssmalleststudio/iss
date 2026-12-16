@@ -2055,6 +2055,8 @@ impl EmitConst for MaskModifiers<OwnedStorage> {
             "{root}::values::MaskModifiers::<{root}::storage::StaticStorage> {{ mode: "
         );
         self.mode.emit_const(out, root);
+        out.push_str(", mode_list: ");
+        self.mode_list.emit_const(out, root);
         out.push_str(", mask_type: ");
         self.mask_type.emit_const(out, root);
         out.push_str(", composite: ");
@@ -2063,14 +2065,24 @@ impl EmitConst for MaskModifiers<OwnedStorage> {
         self.composite_list.emit_const(out, root);
         out.push_str(", size: ");
         self.size.emit_const(out, root);
+        out.push_str(", size_list: ");
+        self.size_list.emit_const(out, root);
         out.push_str(", position: ");
         self.position.emit_const(out, root);
+        out.push_str(", position_list: ");
+        self.position_list.emit_const(out, root);
         out.push_str(", repeat: ");
         self.repeat.emit_const(out, root);
+        out.push_str(", repeat_list: ");
+        self.repeat_list.emit_const(out, root);
         out.push_str(", origin: ");
         self.origin.emit_const(out, root);
+        out.push_str(", origin_list: ");
+        self.origin_list.emit_const(out, root);
         out.push_str(", clip: ");
         self.clip.emit_const(out, root);
+        out.push_str(", clip_list: ");
+        self.clip_list.emit_const(out, root);
         out.push_str(" }");
     }
 }

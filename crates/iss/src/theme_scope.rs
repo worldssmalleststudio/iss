@@ -451,6 +451,7 @@ impl CapturedOverlayScope {
 pub(crate) struct ScopedOverlay<'b, Message, Theme, Renderer> {
     inner: overlay::Element<'b, Message, Theme, Renderer>,
     scope: OverlayScope,
+    window_size: std::cell::Cell<Option<Size>>,
 }
 
 impl<'b, Message, Theme, Renderer> ScopedOverlay<'b, Message, Theme, Renderer>
@@ -464,7 +465,11 @@ where
         inner: overlay::Element<'b, Message, Theme, Renderer>,
         scope: OverlayScope,
     ) -> overlay::Element<'b, Message, Theme, Renderer> {
-        overlay::Element::new(Box::new(Self { inner, scope }))
+        overlay::Element::new(Box::new(Self {
+            inner,
+            scope,
+            window_size: std::cell::Cell::new(None),
+        }))
     }
 }
 
@@ -476,6 +481,13 @@ where
     Renderer: iced::advanced::Renderer + 'b,
 {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        if bounds.width.is_finite()
+            && bounds.height.is_finite()
+            && bounds.width > 0.0
+            && bounds.height > 0.0
+        {
+            self.window_size.set(Some(bounds));
+        }
         let _g = self.scope.enter();
         self.inner.as_overlay_mut().layout(renderer, bounds)
     }
@@ -500,6 +512,7 @@ where
         };
         let _ov_guard = crate::effects::OverlayDrawGuard::enter_with_device_epoch(
             layout.bounds(),
+            self.window_size.get(),
             device_epoch,
         );
         self.inner

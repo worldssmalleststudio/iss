@@ -1311,6 +1311,33 @@ where
 // 5. Real Frosted-Glass Backdrop Filter Pipeline (`backdrop-filter: ...`)
 // ============================================================================
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[inline]
+fn expand_overlay_backdrop_bounds(bounds: Rectangle, max_blur_px: f32) -> Rectangle {
+    if !max_blur_px.is_finite() || max_blur_px < 0.15 {
+        return bounds;
+    }
+    let pad = (max_blur_px * 3.0).ceil();
+    let x0 = (bounds.x - pad).max(0.0);
+    let y0 = (bounds.y - pad).max(0.0);
+    let mut x1 = (bounds.x + bounds.width + pad).max(x0 + 1.0);
+    let mut y1 = (bounds.y + bounds.height + pad).max(y0 + 1.0);
+    if let Some(vp) = crate::effects::current_overlay_viewport_size() {
+        if vp.width.is_finite() && vp.width > 0.0 {
+            x1 = x1.min(vp.width.max(bounds.x + bounds.width));
+        }
+        if vp.height.is_finite() && vp.height > 0.0 {
+            y1 = y1.min(vp.height.max(bounds.y + bounds.height));
+        }
+    }
+    Rectangle {
+        x: x0,
+        y: y0,
+        width: (x1 - x0).max(1.0),
+        height: (y1 - y0).max(1.0),
+    }
+}
+
 /// Captures the rendered backdrop behind `bounds` expanded by `3 * sigma` clamped ONLY to the
 /// backdrop-root surface (never pre-cropped at the element border box), applies an enclosing
 /// parent rounded-clip (`parent_rounded_clip`) BEFORE executing `chain` so unclipped child pixels
@@ -1355,7 +1382,7 @@ where
         } else if crate::effects::is_in_overlay_draw() {
             crate::gpu::capture_or_reuse_overlay_gpu_backdrop(
                 renderer,
-                bounds,
+                expand_overlay_backdrop_bounds(bounds, max_blur_px),
                 crate::effects::current_overlay_draw_bounds(),
             )
         } else {
@@ -2232,7 +2259,7 @@ where
         } else {
             crate::effects::with_overlay_skia_backdrop(
                 renderer,
-                bounds,
+                expand_overlay_backdrop_bounds(bounds, max_blur_px),
                 crate::effects::current_overlay_draw_bounds(),
                 process_backdrop,
             )

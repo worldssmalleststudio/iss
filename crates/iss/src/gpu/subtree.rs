@@ -2373,8 +2373,13 @@ impl GpuSubtreeCapture {
         // AND `backdrop-blur-*`), flush the outer backdrop BEFORE swapping to the offscreen
         // sub-renderer so descendant `backdrop-filter` nodes sample the live backdrop behind us.
         let need_backdrop_flush = crate::frame_context::FrameContext::with(|fc| {
-            fc.backend.wgpu.offscreen_capture_depth.get() == 0
-                && !fc.backend.wgpu.gpu_backdrop_stack.borrow().is_empty()
+            let cur_depth = fc.backend.wgpu.offscreen_capture_depth.get();
+            fc.backend
+                .wgpu
+                .gpu_backdrop_stack
+                .borrow()
+                .last()
+                .is_some_and(|top| cur_depth <= top.capture_depth)
         });
         if need_backdrop_flush {
             flush_active_gpu_backdrop(renderer);
@@ -2506,9 +2511,16 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
     renderer: &mut Renderer,
     cover_bounds: Option<Rectangle>,
 ) -> bool {
-    if crate::frame_context::FrameContext::with(|fc| {
-        fc.backend.wgpu.offscreen_capture_depth.get() > 0
-    }) {
+    let can_flush = crate::frame_context::FrameContext::with(|fc| {
+        let cur_depth = fc.backend.wgpu.offscreen_capture_depth.get();
+        fc.backend
+            .wgpu
+            .gpu_backdrop_stack
+            .borrow()
+            .last()
+            .is_some_and(|top| cur_depth <= top.capture_depth)
+    });
+    if !can_flush {
         return false;
     }
     let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {

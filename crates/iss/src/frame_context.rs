@@ -1153,6 +1153,7 @@ pub(crate) struct FrameContext {
     pub(crate) force_fallback_opacity: Cell<bool>,
     pub(crate) overlay_draw_depth: Cell<u32>,
     pub(crate) overlay_draw_bounds: Cell<Rectangle>,
+    pub(crate) overlay_viewport_size: Cell<Option<iced::Size>>,
     pub(crate) overlay_confirmed_device_epoch: Cell<u64>,
 
     // 3. Container query, selector, theme, scroll, transform, and interactivity scopes
@@ -1257,6 +1258,7 @@ impl FrameContext {
                 width: 0.0,
                 height: 0.0,
             }),
+            overlay_viewport_size: Cell::new(None),
             overlay_confirmed_device_epoch: Cell::new(0),
             live_viewport: Cell::new(None),
             cq_depth: Cell::new(0),

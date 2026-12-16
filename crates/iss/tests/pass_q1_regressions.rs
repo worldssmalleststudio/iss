@@ -591,6 +591,420 @@ where
     );
 }
 
+fn render_rgba_with_overlays<R>(
+    renderer: &mut R,
+    tree: &mut Tree,
+    mut elem: Element<'_, (), Theme, R>,
+    w: u32,
+    h: u32,
+    bg: Color,
+) -> Vec<u8>
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    tree.diff(elem.as_widget());
+    let win_size = Size::new(w as f32, h as f32);
+    let limits = Limits::new(Size::ZERO, win_size);
+    let node = elem.as_widget_mut().layout(tree, renderer, &limits);
+    let viewport = iced::Rectangle::new(iced::Point::ORIGIN, win_size);
+    renderer.reset(viewport);
+    let style = iced::advanced::renderer::Style {
+        text_color: Color::BLACK,
+    };
+    {
+        let layout = iced::advanced::Layout::new(&node);
+        elem.as_widget().draw(
+            tree,
+            renderer,
+            &Theme::Light,
+            &style,
+            layout,
+            iced::mouse::Cursor::Unavailable,
+            &viewport,
+        );
+    }
+    {
+        let layout = iced::advanced::Layout::new(&node);
+        if let Some(mut ov) = elem.as_widget_mut().overlay(
+            tree,
+            layout,
+            renderer,
+            &viewport,
+            iced::Vector::ZERO,
+        ) {
+            let ov_node = ov.as_overlay_mut().layout(renderer, win_size);
+            let ov_layout = iced::advanced::Layout::new(&ov_node);
+            ov.as_overlay().draw(
+                renderer,
+                &Theme::Light,
+                &style,
+                ov_layout,
+                iced::mouse::Cursor::Unavailable,
+            );
+        }
+    }
+    renderer.screenshot(Size::new(w, h), 1.0, bg)
+}
+
+fn check_p1_7_backdrop_filter_inside_offscreen_capture_ancestor<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // Outer `opacity-95 rounded-2xl overflow-hidden` forces an enclosing offscreen capture
+    // (`offscreen_capture_depth == 1`). Inside it, `backdrop_host` establishes a nested backdrop
+    // group (`capture_depth == 1`) with a sharp red/blue vertical split at x=50 and an overlapping
+    // `backdrop-blur-md` card spanning x=20..80. Near x=46, blurred glass must blend red AND blue!
+    let build = || -> Element<'static, (), Theme, R> {
+        box_tw(
+            backdrop_host(stack_tw(
+                vec![
+                    row_tw(
+                        vec![
+                            box_tw(Space::new(), tw!("w-[50px] h-[60px] bg-[#ff0000]")),
+                            box_tw(Space::new(), tw!("w-[50px] h-[60px] bg-[#0000ff]")),
+                        ],
+                        tw!("w-[100px] h-[60px]"),
+                    ),
+                    box_tw(
+                        Space::new(),
+                        tw!("absolute left-[20px] top-[10px] w-[60px] h-[40px] backdrop-blur-md"),
+                    ),
+                ],
+                tw!("relative w-[100px] h-[60px]"),
+            )),
+            tw!("w-[100px] h-[60px] opacity-95 rounded-2xl overflow-hidden bg-white"),
+        )
+    };
+    let e1 = build();
+    let mut tree = Tree::new(e1.as_widget());
+    let _ = render_rgba_with_tree(renderer, &mut tree, e1, 100, 60, Color::WHITE);
+    let f2 = render_rgba_with_tree(renderer, &mut tree, build(), 100, 60, Color::WHITE);
+    let p = px_at(&f2, 100, 46, 30);
+    assert!(
+        p[0] >= 55 && p[2] >= 55,
+        "{label}: P1-7 backdrop-blur inside opacity-95 ancestor failed to blur across split (expected mixed red+blue, got {p:?})"
+    );
+}
+
+fn check_p1_8_preserve_3d_plane_opacity_parity<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    let scene: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!("w-[60px] h-[60px] bg-[#ff0000] opacity-40 [transform:rotateY(20deg)]"),
+        ),
+        tw!("w-[100px] h-[80px] p-2 items-center justify-center [transform-style:preserve-3d] [perspective:200px] bg-white"),
+    );
+    let rgba = render_rgba(renderer, scene, 100, 80, Color::WHITE);
+    let p = px_at(&rgba, 100, 38, 38);
+    assert!(
+        p[0] >= 240 && p[1] >= 115 && p[1] <= 215 && p[2] >= 115 && p[2] <= 215,
+        "{label}: P1-8 preserve-3d plane opacity-40 over white must blend to pink (not opaque red), got {p:?}"
+    );
+}
+
+struct FixedPosOverlayHost<'a, R> {
+    base: Element<'a, (), Theme, R>,
+    popup: Element<'a, (), Theme, R>,
+    popup_rect: iced::Rectangle,
+}
+
+struct FixedPosOverlay<'a, 'b, R> {
+    popup: &'b mut Element<'a, (), Theme, R>,
+    tree: &'b mut Tree,
+    rect: iced::Rectangle,
+}
+
+impl<'a, R> iced::advanced::overlay::Overlay<(), Theme, R> for FixedPosOverlay<'a, '_, R>
+where
+    R: iced::advanced::Renderer + 'static,
+{
+    fn layout(&mut self, renderer: &R, _bounds: Size) -> iced::advanced::layout::Node {
+        let limits = Limits::new(self.rect.size(), self.rect.size());
+        self.popup
+            .as_widget_mut()
+            .layout(self.tree, renderer, &limits)
+            .move_to(self.rect.position())
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut R,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+    ) {
+        let vp = self.rect;
+        self.popup
+            .as_widget()
+            .draw(self.tree, renderer, theme, style, layout, cursor, &vp);
+    }
+}
+
+impl<'a, R> iced::advanced::Widget<(), Theme, R> for FixedPosOverlayHost<'a, R>
+where
+    R: iced::advanced::Renderer + 'static,
+{
+    fn size(&self) -> Size<iced::Length> {
+        self.base.as_widget().size()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![
+            Tree::new(self.base.as_widget()),
+            Tree::new(self.popup.as_widget()),
+        ]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&[&self.base, &self.popup]);
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &R,
+        limits: &Limits,
+    ) -> iced::advanced::layout::Node {
+        self.base
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut R,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        self.base.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        _layout: iced::advanced::Layout<'b>,
+        _renderer: &R,
+        _viewport: &iced::Rectangle,
+        _translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, (), Theme, R>> {
+        let [_, popup_tree] = tree.children.as_mut_slice() else {
+            return None;
+        };
+        Some(iced::advanced::overlay::Element::new(Box::new(
+            FixedPosOverlay {
+                popup: &mut self.popup,
+                tree: popup_tree,
+                rect: self.popup_rect,
+            },
+        )))
+    }
+}
+
+fn check_p1_9_overlay_backdrop_3_sigma_blur_padding<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // Base scene is 130x130 vivid pure red (#ff0000) with a 50x50 pure white square at (40, 40).
+    // Overlay modal sits strictly over (40, 40, 50, 50) with `backdrop-blur-lg` (sigma=16px).
+    // Without 3*sigma padding outside (40, 40, 50, 50), edge clamping blurs white with white so
+    // all 4 edges stay pure white (g=255, b=255). With 3*sigma padding, red bleeds inward on all
+    // 4 edges (left, right, top, bottom)!
+    let build = || -> Element<'static, (), Theme, R> {
+        let base = col_tw(
+            vec![box_tw(Space::new(), tw!("w-[50px] h-[50px] bg-white"))],
+            tw!("w-[130px] h-[130px] items-center justify-center bg-[#ff0000]"),
+        );
+        let popup = box_tw(Space::new(), tw!("w-[50px] h-[50px] backdrop-blur-lg"));
+        let host = Element::new(FixedPosOverlayHost {
+            base,
+            popup,
+            popup_rect: iced::Rectangle::new(iced::Point::new(40.0, 40.0), Size::new(50.0, 50.0)),
+        });
+        backdrop_host(host)
+    };
+
+    let e1 = build();
+    let mut tree = Tree::new(e1.as_widget());
+    let _ = render_rgba_with_overlays(renderer, &mut tree, e1, 130, 130, Color::WHITE);
+    let f2 = render_rgba_with_overlays(renderer, &mut tree, build(), 130, 130, Color::WHITE);
+
+    for (edge_name, x, y) in [
+        ("left", 43, 65),
+        ("right", 87, 65),
+        ("top", 65, 43),
+        ("bottom", 65, 87),
+    ] {
+        let p = px_at(&f2, 130, x, y);
+        assert!(
+            p[0] >= 245 && p[1] <= 230 && p[2] <= 230,
+            "{label}: P1-9 overlay backdrop-blur-lg missed 3*sigma red halo on {edge_name} edge at ({x},{y}): {p:?}"
+        );
+    }
+}
+
+fn check_p1_10_translated_text_backdrop_tight_bounds<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // Translated black text positioned at (60, 20) inside a white backdrop group, covered by a
+    // `backdrop-invert` card at (55, 15, 70, 40). Inverted backdrop must turn white -> black and
+    // black glyph ink -> bright white pixels!
+    let scene: Element<'_, (), Theme, R> = backdrop_host(stack_tw(
+        vec![
+            box_tw(Space::new(), tw!("w-[140px] h-[70px] bg-white")),
+            box_tw(
+                text_tw("HI", tw!("text-[24px] font-bold text-black")),
+                tw!("absolute left-[60px] top-[18px]"),
+            ),
+            box_tw(
+                Space::new(),
+                tw!("absolute left-[55px] top-[15px] w-[70px] h-[40px] backdrop-invert"),
+            ),
+        ],
+        tw!("relative w-[140px] h-[70px]"),
+    ));
+    let rgba = render_rgba(renderer, scene, 140, 70, Color::WHITE);
+    let mut inverted_glyph_px = 0usize;
+    for y in 18..50 {
+        for x in 58..120 {
+            let p = px_at(&rgba, 140, x, y);
+            if p[0] >= 180 && p[1] >= 180 && p[2] >= 180 {
+                inverted_glyph_px += 1;
+            }
+        }
+    }
+    assert!(
+        inverted_glyph_px >= 12,
+        "{label}: P1-10 backdrop-invert over translated text missed glyph ink (inverted_glyph_px={inverted_glyph_px})"
+    );
+}
+
+fn check_p1_11_multilayer_mask_geometry_and_position_cache_key<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // Two non-overlapping 30x30 opaque mask spotlights at (0, 0) and (60, 30) on a 100x60 red box.
+    let multi: Element<'_, (), Theme, R> = box_tw(
+        box_tw(
+            Space::new(),
+            tw!("w-[100px] h-[60px] bg-[#ff0000] [mask-image:linear-gradient(#000,#000),linear-gradient(#000,#000)] [mask-size:30px_30px,30px_30px] [mask-repeat:no-repeat,no-repeat] [mask-position:0px_0px,60px_30px]"),
+        ),
+        tw!("w-[100px] h-[60px] bg-white"),
+    );
+    let rgba = render_rgba(renderer, multi, 100, 60, Color::WHITE);
+    let spot1 = px_at(&rgba, 100, 15, 15);
+    let spot2 = px_at(&rgba, 100, 75, 45);
+    let masked_gap = px_at(&rgba, 100, 45, 15);
+    assert!(
+        spot1[0] >= 230 && spot1[1] <= 30,
+        "{label}: P1-11 layer 0 spotlight at (15,15) missing: {spot1:?}"
+    );
+    assert!(
+        spot2[0] >= 230 && spot2[1] <= 30,
+        "{label}: P1-11 layer 1 spotlight at (75,45) dropped by layer 0 geometry: {spot2:?}"
+    );
+    assert!(
+        masked_gap[0] >= 245 && masked_gap[1] >= 245 && masked_gap[2] >= 245,
+        "{label}: P1-11 gap between spotlights at (45,15) should be masked out: {masked_gap:?}"
+    );
+
+    // Verify `50px` vs `50%` mask-position do not collide in GPU mask cache on a 200px-wide box
+    // (with 40px mask width: `50px` places mask at x=50..90; `50%` places mask at x=80..120).
+    let build_pos = |pct: bool| -> Element<'static, (), Theme, R> {
+        let cls = if pct {
+            tw!("w-[200px] h-[40px] bg-[#ff0000] [mask-image:linear-gradient(#000,#000)] [mask-size:40px_40px] [mask-repeat:no-repeat] [mask-position:50%_0px]")
+        } else {
+            tw!("w-[200px] h-[40px] bg-[#ff0000] [mask-image:linear-gradient(#000,#000)] [mask-size:40px_40px] [mask-repeat:no-repeat] [mask-position:50px_0px]")
+        };
+        box_tw(box_tw(Space::new(), cls), tw!("w-[200px] h-[40px] bg-white"))
+    };
+    let e_px = build_pos(false);
+    let mut tree = Tree::new(e_px.as_widget());
+    let f_px = render_rgba_with_tree(renderer, &mut tree, e_px, 200, 40, Color::WHITE);
+    let f_pct = render_rgba_with_tree(renderer, &mut tree, build_pos(true), 200, 40, Color::WHITE);
+    assert!(
+        px_at(&f_px, 200, 60, 20)[1] <= 30 && px_at(&f_px, 200, 110, 20)[1] >= 240,
+        "{label}: P1-11 50px mask-position expected red at x=60 and white at x=110"
+    );
+    assert!(
+        px_at(&f_pct, 200, 60, 20)[1] >= 240 && px_at(&f_pct, 200, 110, 20)[1] <= 30,
+        "{label}: P1-11 50% mask-position collided with 50px mask cache key!"
+    );
+}
+
+fn check_p1_12_bg_blend_plus_bg_space_no_double_blend<R>(renderer: &mut R, label: &str)
+where
+    R: iced::advanced::Renderer
+        + iced::advanced::renderer::Headless
+        + iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced::widget::image::Handle>
+        + 'static,
+{
+    // 20x20 50%-alpha gray SVG data-URI tiled across a 76x20 box with `bg-repeat-space bg-blend-multiply`
+    // over `bg-[#80c0ff]`: fits floor(76/20)=3 tiles at x=0..20, x=28..48, x=56..76 with 8px gaps.
+    // Tile 1 (x=10), Tile 2 (x=38), and Tile 3 (x=66) must have identical blended RGB (zero
+    // double-blend on tiles 2..3), while gap at x=24 must show unblended `#80c0ff`!
+    let scene: Element<'_, (), Theme, R> = box_tw(
+        Space::new(),
+        tw!("w-[76px] h-[20px] bg-[#80c0ff] bg-[url('data:image/svg+xml;utf8,<svg%20xmlns=\"http://www.w3.org/2000/svg\"%20width=\"20\"%20height=\"20\"><rect%20width=\"20\"%20height=\"20\"%20fill=\"%23808080\"%20fill-opacity=\"0.5\"/></svg>')] bg-[length:20px_20px] bg-repeat-space bg-blend-multiply"),
+    );
+    let rgba = render_rgba(renderer, scene, 76, 20, Color::WHITE);
+    let tile1 = px_at(&rgba, 76, 10, 10);
+    let gap12 = px_at(&rgba, 76, 24, 10);
+    let tile2 = px_at(&rgba, 76, 38, 10);
+    let tile3 = px_at(&rgba, 76, 66, 10);
+    for ch in 0..3 {
+        assert!(
+            tile1[ch].abs_diff(tile2[ch]) <= 3 && tile1[ch].abs_diff(tile3[ch]) <= 3,
+            "{label}: P1-12 bg-space + bg-blend-multiply double-blended tiles 2..3 (tile1={tile1:?}, tile2={tile2:?}, tile3={tile3:?})"
+        );
+    }
+    assert!(
+        gap12[2] > tile1[2].saturating_add(25),
+        "{label}: P1-12 inter-tile gap at x=27 must show unblended #80c0ff base (gap={gap12:?}, tile1={tile1:?})"
+    );
+}
+
 #[cfg(feature = "tiny-skia")]
 mod skia_q1 {
     use super::*;
@@ -619,6 +1033,17 @@ mod skia_q1 {
         check_p1_4_iss_box_text_env_guard_in_draw(&mut r, "tiny-skia");
         check_p1_5_object_fit_premultiplied_bilinear_and_cache(&mut r, "tiny-skia");
         check_p1_6_hyphenation_skip_ink_and_collapsed_table_caches(&mut r, "tiny-skia");
+    }
+
+    #[test]
+    fn pass_q1_p1_dual_backend_parity_regressions_tiny_skia() {
+        let mut r = make_renderer();
+        check_p1_7_backdrop_filter_inside_offscreen_capture_ancestor(&mut r, "tiny-skia");
+        check_p1_8_preserve_3d_plane_opacity_parity(&mut r, "tiny-skia");
+        check_p1_9_overlay_backdrop_3_sigma_blur_padding(&mut r, "tiny-skia");
+        check_p1_10_translated_text_backdrop_tight_bounds(&mut r, "tiny-skia");
+        check_p1_11_multilayer_mask_geometry_and_position_cache_key(&mut r, "tiny-skia");
+        check_p1_12_bg_blend_plus_bg_space_no_double_blend(&mut r, "tiny-skia");
     }
 }
 
@@ -653,6 +1078,19 @@ mod wgpu_q1 {
         check_p0_6_extended_text_survives_flex_throwaway_probe_reuse(&mut r, "wgpu");
         check_p0_7_backdrop_plus_opacity_balanced_layer_stack(&mut r, "wgpu");
         check_p0_8_static_sr_only_overridden_by_not_sr_only(&mut r, "wgpu");
+    }
+
+    #[test]
+    fn pass_q1_p1_dual_backend_parity_regressions_wgpu() {
+        let Some(mut r) = make_wgpu_renderer() else {
+            return;
+        };
+        check_p1_7_backdrop_filter_inside_offscreen_capture_ancestor(&mut r, "wgpu");
+        check_p1_8_preserve_3d_plane_opacity_parity(&mut r, "wgpu");
+        check_p1_9_overlay_backdrop_3_sigma_blur_padding(&mut r, "wgpu");
+        check_p1_10_translated_text_backdrop_tight_bounds(&mut r, "wgpu");
+        check_p1_11_multilayer_mask_geometry_and_position_cache_key(&mut r, "wgpu");
+        check_p1_12_bg_blend_plus_bg_space_no_double_blend(&mut r, "wgpu");
     }
 
     #[test]

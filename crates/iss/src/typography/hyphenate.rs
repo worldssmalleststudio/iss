@@ -135,7 +135,7 @@ fn hyphenate_word(word: &str, out: &mut String) {
         let rem_len = padded.len() - start;
         for pat in &buckets[first_b] {
             let plen = pat.plen as usize;
-            if plen <= rem_len && &padded[start..start + plen] == &pat.letters[..plen] {
+            if plen <= rem_len && padded[start..start + plen] == pat.letters[..plen] {
                 for (j, &sc) in pat.scores[..=plen].iter().enumerate() {
                     if sc > points[start + j] {
                         points[start + j] = sc;
