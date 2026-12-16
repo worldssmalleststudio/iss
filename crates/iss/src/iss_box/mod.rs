@@ -1184,7 +1184,7 @@ pub(crate) fn is_sr_only_tree(tree: &Tree) -> bool {
     if inner.tag == tree::Tag::of::<IssSrOnlyTag>() {
         return true;
     }
-    downcast_box_tree_state(inner).is_some_and(|st| st.meta.is_sr_only)
+    read_iss_item_meta(inner).is_some_and(|m| m.is_sr_only)
 }
 
 /// Returns `true` if `tree` (unwrapping transparent theme/dir scopes) represents a block-level
@@ -2924,6 +2924,37 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 if !direct_ops.is_empty() {
+                    let forward_to_text_child = dyn_state.is_direct_child_host
+                        && crate::typography::is_iss_text_tree(unwrap_transparent_scopes(
+                            child_tree,
+                        ));
+                    if forward_to_text_child {
+                        use iss_core::schema::{PropBitSet, PropId};
+                        for r in &direct_ops {
+                            if r.predicate.chain.is_empty()
+                                && (PropBitSet::INHERITED_TEXT.contains(r.prop)
+                                    || matches!(
+                                        r.prop,
+                                        PropId::SrOnly
+                                            | PropId::Display
+                                            | PropId::TextDecorationLine
+                                            | PropId::TextDecorationColor
+                                            | PropId::TextDecorationStyle
+                                            | PropId::TextDecorationThickness
+                                            | PropId::TextUnderlineOffset
+                                            | PropId::TextDecorationSkipInk
+                                            | PropId::TextOverflow
+                                            | PropId::LineClamp
+                                            | PropId::FontVariantNumeric
+                                            | PropId::WritingMode
+                                            | PropId::TextOrientation
+                                            | PropId::BoxDecorationBreak
+                                    ))
+                            {
+                                direct_entries.push(r.clone());
+                            }
+                        }
+                    }
                     let s = IssStyle::from_rules(direct_ops);
                     desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
                     direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));

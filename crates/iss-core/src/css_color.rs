@@ -637,12 +637,30 @@ fn split_mix_arg(arg: &str) -> Option<(&str, Option<f64>)> {
     pct(lead).map(|p| (rest, Some(p)))
 }
 
+/// Maximum nesting depth for recursive CSS `<color>` functions such as `color-mix()`.
+pub const MAX_COLOR_PARSE_DEPTH: usize = 16;
+
 /// Parses the body of `color-mix(in <space> [<hue-method> hue]?, <color> <pct>?, <color> <pct>?)`,
 /// resolving each color argument through `resolve_color`.
 pub fn parse_color_mix_body<F>(inner: &str, resolve_color: F) -> Option<ColorF>
 where
     F: Fn(&str) -> Option<ColorF>,
 {
+    parse_color_mix_body_with_depth(inner, 0, |s, _depth| resolve_color(s))
+}
+
+/// Depth-bounded parser for `color-mix(...)` bodies preventing stack overflow on nested inputs.
+pub fn parse_color_mix_body_with_depth<F>(
+    inner: &str,
+    depth: usize,
+    resolve_color: F,
+) -> Option<ColorF>
+where
+    F: Fn(&str, usize) -> Option<ColorF>,
+{
+    if depth >= MAX_COLOR_PARSE_DEPTH {
+        return None;
+    }
     let args = split_top_level_commas(inner);
     if args.len() != 3 {
         return None;
@@ -664,11 +682,11 @@ where
     let (c1, p1) = split_mix_arg(args[1])?;
     let (c2, p2) = split_mix_arg(args[2])?;
     let a = MixInput {
-        color: resolve_color(c1)?,
+        color: resolve_color(c1, depth + 1)?,
         pct: p1,
     };
     let b = MixInput {
-        color: resolve_color(c2)?,
+        color: resolve_color(c2, depth + 1)?,
         pct: p2,
     };
     color_mix(space, hue, a, b)

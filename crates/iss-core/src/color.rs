@@ -210,6 +210,13 @@ fn strip_css_fn<'a>(s: &'a str, name: &str) -> Option<&'a str> {
 /// Parses a decoded CSS `<color>` into a floating-point sRGB color without intermediate 8-bit
 /// quantization, so nested `color-mix()` arguments and wide-gamut literals keep full precision.
 pub fn parse_css_color_f(s: &str) -> Option<ColorF> {
+    parse_css_color_f_inner(s, 0)
+}
+
+fn parse_css_color_f_inner(s: &str, depth: usize) -> Option<ColorF> {
+    if depth >= css_color::MAX_COLOR_PARSE_DEPTH {
+        return None;
+    }
     let s = s.trim();
     if s.starts_with('#') {
         return parse_arbitrary_hex(s).map(ColorF::from_iss);
@@ -236,7 +243,7 @@ pub fn parse_css_color_f(s: &str) -> Option<ColorF> {
         return css_color::parse_lab_body(body);
     }
     if let Some(body) = strip_css_fn(s, "color-mix") {
-        return css_color::parse_color_mix_body(body, parse_css_color_f);
+        return css_color::parse_color_mix_body_with_depth(body, depth, parse_css_color_f_inner);
     }
     match s.to_ascii_lowercase().as_str() {
         "black" => Some(ColorF::from_iss(palette::BLACK)),

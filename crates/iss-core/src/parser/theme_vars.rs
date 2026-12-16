@@ -213,9 +213,12 @@ fn is_math_fn_expr(expr: &str) -> bool {
     let prefixes = [
         "calc(", "clamp(", "min(", "max(", "round(", "abs(", "sign(", "mod(", "rem(",
     ];
-    prefixes
-        .iter()
-        .any(|p| lower.len() >= p.len() && lower[..p.len()].eq_ignore_ascii_case(p))
+    prefixes.iter().any(|p| {
+        lower
+            .as_bytes()
+            .get(..p.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(p.as_bytes()))
+    })
 }
 
 fn is_viewport_length_literal(expr: &str) -> bool {
@@ -1368,7 +1371,11 @@ fn looks_like_vp_math_rhs(rest: &str, allow_percent_calc: bool) -> bool {
     if !s.ends_with(')') {
         return false;
     }
-    let has_fn = |p: &str| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
+    let has_fn = |p: &str| {
+        s.as_bytes()
+            .get(..p.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(p.as_bytes()))
+    };
     if has_fn("min(")
         || has_fn("max(")
         || has_fn("clamp(")

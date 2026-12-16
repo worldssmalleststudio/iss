@@ -2756,7 +2756,7 @@ where
                 }
             }
 
-            if has_active_backdrop {
+            if has_active_backdrop && backdrop_mode != BackdropDrawMode::DrawnExternally {
                 builder.pop_layer();
             }
 

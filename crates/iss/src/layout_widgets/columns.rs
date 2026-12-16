@@ -205,8 +205,16 @@ where
             limits.min().width
         };
 
-        let rules_out = &mut tree.state.downcast_mut::<IssColumnsState>().rules;
-        rules_out.clear();
+        let in_throwaway_probe =
+            crate::frame_context::FrameContext::with(|fc| fc.throwaway_probe_depth.get() > 0);
+        let mut probe_rules_scratch = Vec::new();
+        let rules_out = if in_throwaway_probe {
+            &mut probe_rules_scratch
+        } else {
+            let r = &mut tree.state.downcast_mut::<IssColumnsState>().rules;
+            r.clear();
+            r
+        };
 
         if self.children.is_empty() {
             let size = limits.resolve(self.width, self.height, Size::new(inner_w, 0.0));

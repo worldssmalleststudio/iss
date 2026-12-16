@@ -743,16 +743,16 @@ fn warp_pixmap_into_rgba(
                 let ub = du_dx * sx_b + du_dy * sy + u_c;
                 let vb = dv_dx * sx_b + dv_dy * sy + v_c;
                 let wb = dw_dx * sx_b + dw_dy * sy + w_c;
-                if wa.abs() >= 1e-6 && wb.abs() >= 1e-6 && (wa > 0.0) == (wb > 0.0) {
+                let fixed16_rgss = if wa.abs() >= 1e-6
+                    && wb.abs() >= 1e-6
+                    && (wa > 0.0) == (wb > 0.0)
+                {
                     let inv_wa = 1.0 / wa;
                     let fxa = ua * inv_wa;
                     let fya = va * inv_wa;
                     let inv_wb = 1.0 / wb;
                     let fxb = ub * inv_wb;
                     let fyb = vb * inv_wb;
-                    let inv_len = if len > 1 { 1.0 / ((len - 1) as f32) } else { 0.0 };
-                    let dfx = (fxb - fxa) * inv_len;
-                    let dfy = (fyb - fya) * inv_len;
                     let mid_fx = (fxa + fxb) * 0.5;
                     let mid_fy = (fya + fyb) * 0.5;
                     let inv_wm = 2.0 / (wa + wb);
@@ -760,6 +760,26 @@ fn warp_pixmap_into_rgba(
                     let dfx_dy = (du_dy - mid_fx * dw_dy) * inv_wm;
                     let dfy_dx = (dv_dx - mid_fy * dw_dx) * inv_wm;
                     let dfy_dy = (dv_dy - mid_fy * dw_dy) * inv_wm;
+                    if fxa.abs() < 30000.0
+                        && fxb.abs() < 30000.0
+                        && fya.abs() < 30000.0
+                        && fyb.abs() < 30000.0
+                        && dfx_dx.abs() < 30000.0
+                        && dfx_dy.abs() < 30000.0
+                        && dfy_dx.abs() < 30000.0
+                        && dfy_dy.abs() < 30000.0
+                    {
+                        Some((fxa, fya, fxb, fyb, dfx_dx, dfx_dy, dfy_dx, dfy_dy))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((fxa, fya, fxb, fyb, dfx_dx, dfx_dy, dfy_dx, dfy_dy)) = fixed16_rgss {
+                    let inv_len = if len > 1 { 1.0 / ((len - 1) as f32) } else { 0.0 };
+                    let dfx = (fxb - fxa) * inv_len;
+                    let dfy = (fyb - fya) * inv_len;
                     let tap_d16: [(i32, i32); 4] = offsets.map(|(ox, oy)| {
                         (
                             ((dfx_dx * ox + dfx_dy * oy) * 65536.0) as i32,
@@ -869,30 +889,55 @@ fn warp_pixmap_into_rgba(
                 let ub = du_dx * sx_b + du_dy * sy + u_c;
                 let vb = dv_dx * sx_b + dv_dy * sy + v_c;
                 let wb = dw_dx * sx_b + dw_dy * sy + w_c;
-                if wa.abs() >= 1e-6 && wb.abs() >= 1e-6 && (wa > 0.0) == (wb > 0.0) {
+                let fixed16_span = if wa.abs() >= 1e-6
+                    && wb.abs() >= 1e-6
+                    && (wa > 0.0) == (wb > 0.0)
+                {
                     let inv_wa = 1.0 / wa;
                     let fxa = ua * inv_wa;
                     let fya = va * inv_wa;
                     let inv_wb = 1.0 / wb;
                     let fxb = ub * inv_wb;
                     let fyb = vb * inv_wb;
+                    if fxa.abs() < 30000.0
+                        && fxb.abs() < 30000.0
+                        && fya.abs() < 30000.0
+                        && fyb.abs() < 30000.0
+                    {
+                        Some((fxa, fya, fxb, fyb))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((fxa, fya, fxb, fyb)) = fixed16_span {
                     let inv_len = if len > 1 { 1.0 / ((len - 1) as f32) } else { 0.0 };
-                    let mut gx_16 = ((fxa - 0.5) * 65536.0) as i32;
-                    let mut gy_16 = ((fya - 0.5) * 65536.0) as i32;
-                    let dgx_16 = ((fxb - fxa) * inv_len * 65536.0) as i32;
-                    let dgy_16 = ((fyb - fya) * inv_len * 65536.0) as i32;
-                    let end_gx_16 = gx_16.wrapping_add(dgx_16.wrapping_mul((len - 1) as i32));
-                    let end_gy_16 = gy_16.wrapping_add(dgy_16.wrapping_mul((len - 1) as i32));
-                    let max_x_in = (cw_i - 2).max(0) as i32;
-                    let max_y_in = (ch_i - 2).max(0) as i32;
-                    let span_interior = (gx_16 >> 16) >= 0
-                        && (gx_16 >> 16) <= max_x_in
-                        && (end_gx_16 >> 16) >= 0
-                        && (end_gx_16 >> 16) <= max_x_in
-                        && (gy_16 >> 16) >= 0
-                        && (gy_16 >> 16) <= max_y_in
-                        && (end_gy_16 >> 16) >= 0
-                        && (end_gy_16 >> 16) <= max_y_in;
+                    let gx_16_i64 = ((fxa - 0.5) * 65536.0) as i64;
+                    let gy_16_i64 = ((fya - 0.5) * 65536.0) as i64;
+                    let dgx_16_i64 = ((fxb - fxa) * inv_len * 65536.0) as i64;
+                    let dgy_16_i64 = ((fyb - fya) * inv_len * 65536.0) as i64;
+                    let steps = (len.saturating_sub(1)) as i64;
+                    let end_gx_16 = gx_16_i64 + dgx_16_i64 * steps;
+                    let end_gy_16 = gy_16_i64 + dgy_16_i64 * steps;
+                    let mut gx_16 = gx_16_i64 as i32;
+                    let mut gy_16 = gy_16_i64 as i32;
+                    let dgx_16 = dgx_16_i64 as i32;
+                    let dgy_16 = dgy_16_i64 as i32;
+                    let span_interior = cw_i >= 2
+                        && ch_i >= 2
+                        && {
+                            let max_x_in = (cw_i - 2) as i64;
+                            let max_y_in = (ch_i - 2) as i64;
+                            (gx_16_i64 >> 16) >= 0
+                                && (gx_16_i64 >> 16) <= max_x_in
+                                && (end_gx_16 >> 16) >= 0
+                                && (end_gx_16 >> 16) <= max_x_in
+                                && (gy_16_i64 >> 16) >= 0
+                                && (gy_16_i64 >> 16) <= max_y_in
+                                && (end_gy_16 >> 16) >= 0
+                                && (end_gy_16 >> 16) <= max_y_in
+                        };
                     if span_interior {
                         let stride_b = cw_u * 4;
                         for p in px..span_end {
@@ -2313,5 +2358,30 @@ mod tests {
         }
         assert!(lookup_skia_warp_cache(base_key).is_none());
         assert!(lookup_skia_warp_cache(base_key + 40).is_some());
+    }
+
+    #[test]
+    fn p0_1_projective_warp_1px_sources_and_steep_perspective_never_oob() {
+        // Genuine 3D projective homography (non-zero perspective row hm[6], hm[7]).
+        let h_persp = Mat3([0.85, 0.05, 0.0, -0.04, 0.9, 0.0, 0.004, 0.002, 1.0]);
+        for (cw, ch) in [(1u32, 1u32), (1, 12), (12, 1)] {
+            let src = vec![255u8; (cw as usize) * (ch as usize) * 4];
+            for ss in [1u32, 2u32] {
+                let out = warp_pixmap_into_rgba(&src, cw, ch, 0.0, 0.0, 24, 24, ss, h_persp, None);
+                assert_eq!(out.len(), 24 * 24 * 4);
+                assert!(
+                    out.chunks_exact(4).any(|px| px[3] > 0),
+                    "1px projective source ({cw}x{ch}, ss={ss}) must produce non-empty pixels"
+                );
+            }
+        }
+
+        // Steep grazing-angle homography producing |fxa| > 50_000 (exceeding 16.16 signed i32).
+        let h_steep = Mat3([800.0, 0.0, 60_000.0, 0.0, 1.0, 0.5, 0.001, 0.0, 1.0]);
+        let src_4x4 = vec![200u8; 4 * 4 * 4];
+        for ss in [1u32, 2u32] {
+            let out = warp_pixmap_into_rgba(&src_4x4, 4, 4, 0.0, 0.0, 32, 8, ss, h_steep, None);
+            assert_eq!(out.len(), 32 * 8 * 4);
+        }
     }
 }

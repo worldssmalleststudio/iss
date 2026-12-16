@@ -478,7 +478,15 @@ pub(crate) fn hue_rotate_matrix(deg: f32) -> [f32; 9] {
 #[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn saturate_matrix(amount: f32) -> [f32; 9] {
-    let s = amount.max(0.0);
+    let s = if amount.is_finite() {
+        amount.max(0.0)
+    } else if amount.is_nan() {
+        1.0
+    } else if amount.is_sign_positive() {
+        1e6
+    } else {
+        0.0
+    };
     [
         0.213 + 0.787 * s,
         0.715 - 0.715 * s,
@@ -1765,7 +1773,10 @@ where
                     }
                     row_y.clear();
                     row_y.resize(dw, [0.0; 4]);
-                    let use_fast_q8 = all_opaque && (single_mat3.is_some() || no_color_ops);
+                    let mat3_q8_safe = single_mat3
+                        .is_none_or(|m| m.iter().all(|v| v.is_finite() && v.abs() <= 32.0));
+                    let use_fast_q8 =
+                        all_opaque && (no_color_ops || (single_mat3.is_some() && mat3_q8_safe));
                     let fast_out_a = (opacity * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
                     if use_fast_q8 {
                         row_y_q8.clear();
@@ -1862,11 +1873,17 @@ where
                                 } else {
                                     (ry_r, ry_g, ry_b)
                                 };
-                                row_y_q8[dx] = [
-                                    (mr * 65280.0).round() as i32,
-                                    (mg * 65280.0).round() as i32,
-                                    (mb * 65280.0).round() as i32,
-                                ];
+                                let clamp_q8 = |v: f32| -> i32 {
+                                    if v.is_finite() {
+                                        (v * 65280.0)
+                                            .round()
+                                            .clamp(-8_388_608.0, 8_388_607.0)
+                                            as i32
+                                    } else {
+                                        0
+                                    }
+                                };
+                                row_y_q8[dx] = [clamp_q8(mr), clamp_q8(mg), clamp_q8(mb)];
                             }
                         }
 
@@ -1917,12 +1934,22 @@ where
                             let xm_q = &x_map_q8[mid_start..mid_end];
                             let dst_mid = &mut dst_row_bytes[mid_start * 4..mid_end * 4];
                             for (dst, &(sx0, sx1, tx_q)) in dst_mid.chunks_exact_mut(4).zip(xm_q.iter()) {
-                                let itx_q = 256 - tx_q;
+                                let itx_q = i64::from(256 - tx_q);
+                                let tx_q64 = i64::from(tx_q);
                                 let c0 = ry_q[sx0 as usize];
                                 let c1 = ry_q[sx1 as usize];
-                                let r = (c0[0] * itx_q + c1[0] * tx_q + 32768) >> 16;
-                                let g = (c0[1] * itx_q + c1[1] * tx_q + 32768) >> 16;
-                                let b = (c0[2] * itx_q + c1[2] * tx_q + 32768) >> 16;
+                                let r = (i64::from(c0[0]) * itx_q
+                                    + i64::from(c1[0]) * tx_q64
+                                    + 32768)
+                                    >> 16;
+                                let g = (i64::from(c0[1]) * itx_q
+                                    + i64::from(c1[1]) * tx_q64
+                                    + 32768)
+                                    >> 16;
+                                let b = (i64::from(c0[2]) * itx_q
+                                    + i64::from(c1[2]) * tx_q64
+                                    + 32768)
+                                    >> 16;
                                 dst[0] = r.clamp(0, 255) as u8;
                                 dst[1] = g.clamp(0, 255) as u8;
                                 dst[2] = b.clamp(0, 255) as u8;

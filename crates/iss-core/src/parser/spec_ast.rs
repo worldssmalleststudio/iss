@@ -510,10 +510,13 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                     ("down", RoundStrategy::Down),
                     ("to-zero", RoundStrategy::ToZero),
                 ] {
-                    if rem_after_open.len() > kw.len()
-                        && rem_after_open[..kw.len()].eq_ignore_ascii_case(kw)
+                    if rem_after_open
+                        .as_bytes()
+                        .get(..kw.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(kw.as_bytes()))
+                        && let Some(tail) = rem_after_open.get(kw.len()..)
                     {
-                        let after = rem_after_open[kw.len()..].trim_start();
+                        let after = tail.trim_start();
                         if after.starts_with(',') {
                             for _ in 0..kw.len() {
                                 cur.bump()?;

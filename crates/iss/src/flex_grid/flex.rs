@@ -429,8 +429,12 @@ where
             || peer_snaps.is_some()
             || tree.children.iter().any(is_selector_tree);
 
-        let probe_mode =
-            crate::frame_context::FrameContext::with(|fc| fc.layout_probe_mode.get());
+        let (probe_mode, in_throwaway_probe) = crate::frame_context::FrameContext::with(|fc| {
+            (
+                fc.layout_probe_mode.get(),
+                fc.throwaway_probe_depth.get() > 0,
+            )
+        });
         let (eff_w_spec, eff_h_spec) = match probe_mode {
             crate::frame_context::LayoutProbeMode::FlexContentMinMain { is_row: true }
             | crate::frame_context::LayoutProbeMode::MinContentWidth => {
@@ -524,7 +528,7 @@ where
         // skipping children dynamically hidden under `@container` / selector queries
         // and treating `sr-only` children (`position: absolute; 1x1`) as out-of-flow.
         let mut hidden_mask = vec![false; n];
-        if need_sel {
+        if need_sel || crate::selector_ctx::has_active_inherited_ops() {
             let probe_limits = layout::Limits::new(Size::ZERO, limits.max());
             for (i, slot) in hidden_mask.iter_mut().enumerate() {
                 if crate::selector_ctx::is_selector_tree_may_hide(&tree.children[i]) {
@@ -596,7 +600,7 @@ where
             crate::iss_box::read_iss_item_meta(&tree.children[idx])
                 .is_some_and(|m| m.has_position || m.z_explicit)
         });
-        {
+        if !in_throwaway_probe {
             let st = tree.state.downcast_mut::<FlexPaintOrderState>();
             st.is_identity_order = is_identity_order;
             st.needs_layered_paint = needs_layered_paint;
@@ -618,10 +622,12 @@ where
         let pad_v = u_pad.top + u_pad.bottom;
 
         if ordered.is_empty() {
-            tree.state
-                .downcast_mut::<FlexPaintOrderState>()
-                .divider_rects
-                .clear();
+            if !in_throwaway_probe {
+                tree.state
+                    .downcast_mut::<FlexPaintOrderState>()
+                    .divider_rects
+                    .clear();
+            }
             let rw = if eff_w_spec.is_fill() && !limits.max().width.is_finite() {
                 Length::Shrink
             } else {
@@ -1901,7 +1907,7 @@ where
             }
         }
 
-        {
+        if !in_throwaway_probe {
             let st = tree.state.downcast_mut::<FlexPaintOrderState>();
             st.divider_rects = divider_rects;
             st.divider_horizontal = !is_row;

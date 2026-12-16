@@ -2704,8 +2704,8 @@ pub fn rasterize_skia_layers_fast(
             {
                 let target_w = (bounds.width * scale).round().max(1.0) as u32;
                 let target_h = (bounds.height * scale).round().max(1.0) as u32;
-                let img_x0 = (bounds.x * (target_w as f32) / bounds.width) as isize;
-                let img_y0 = (bounds.y * (target_h as f32) / bounds.height) as isize;
+                let img_x0 = (bounds.x * scale).round() as isize;
+                let img_y0 = (bounds.y * scale).round() as isize;
                 let bx0 = (img_x0.max(lx0 as isize)) as usize;
                 let by0 = (img_y0.max(ly0 as isize)) as usize;
                 let bx1 = ((img_x0 + target_w as isize).min(lx1 as isize)).max(0) as usize;
@@ -5075,9 +5075,18 @@ where
             return false;
         }
 
-        let (full_w, full_h, scale, default_font, default_size, active_ops) = FrameContext::with(|ctx| {
-            let stack = ctx.backend.skia.backdrop_stack.borrow();
-            let top = stack.last().expect("active backdrop");
+        let (
+            full_w,
+            full_h,
+            scale,
+            default_font,
+            default_size,
+            active_ops,
+            deferred_batches,
+            _deferred_paras,
+        ) = FrameContext::with(|ctx| {
+            let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
+            let top = stack.last_mut().expect("active backdrop");
             (
                 top.full_w,
                 top.full_h,
@@ -5085,6 +5094,8 @@ where
                 top.default_font,
                 top.default_size,
                 top.active_ops.clone(),
+                std::mem::take(&mut top.deferred_fg_batches),
+                std::mem::take(&mut top.deferred_fg_paragraphs),
             )
         });
 
@@ -5097,64 +5108,94 @@ where
             unwind_skia_backdrop_ops(&mut prior_skia, &active_ops);
         }
 
+        // Drain any deferred foreground batches sealed by prior `barrier_active_backdrop()` calls
+        // ahead of `prior_skia` in exact back-to-front paint order so blended siblings composite
+        // against prior backdrop-filter foregrounds and never invert Z-order.
+        if !deferred_batches.is_empty() {
+            use iced::advanced::Renderer as CoreRenderer;
+            let full_stage = Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: (full_w as f32) / scale,
+                height: (full_h as f32) / scale,
+            };
+            let mut combined = PooledRenderer::acquire(default_font, default_size);
+            for batch in &deferred_batches {
+                if !layers_are_empty(batch) {
+                    combined.with_layer(full_stage, |r| {
+                        replay_skia_layers(r, batch);
+                    });
+                }
+            }
+            if !layers_are_empty(prior_skia.layers()) {
+                combined.with_layer(full_stage, |r| {
+                    replay_skia_layers(r, prior_skia.layers());
+                });
+            }
+            prior_skia = combined;
+        }
+
         // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
-        FrameContext::with(|ctx| {
-            let mut sc = ctx.effects_scratch.borrow_mut();
-            if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
-                if let Some(byte_len) = (full_w as usize)
-                    .checked_mul(full_h as usize)
-                    .and_then(|n| n.checked_mul(4))
-                    && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
+        if !layers_are_empty(prior_skia.layers()) {
+            FrameContext::with(|ctx| {
+                let mut sc = ctx.effects_scratch.borrow_mut();
+                if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+                    if let Some(byte_len) = (full_w as usize)
+                        .checked_mul(full_h as usize)
+                        .and_then(|n| n.checked_mul(4))
+                        && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
                         && let Some(mut prior_pm) =
                             tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                    {
+                        let vp = iced_graphics::Viewport::with_physical_size(
+                            iced::Size::new(full_w, full_h),
+                            scale,
+                        );
+                        let damage = Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: (full_w as f32) / scale,
+                            height: (full_h as f32) / scale,
+                        };
+                        prior_skia.draw(
+                            &mut prior_pm,
+                            &mut clip_mask,
+                            &vp,
+                            &[damage],
+                            Color::TRANSPARENT,
+                        );
                         {
-                            let vp = iced_graphics::Viewport::with_physical_size(
-                                iced::Size::new(full_w, full_h),
-                                scale,
-                            );
-                            let damage = Rectangle {
-                                x: 0.0,
-                                y: 0.0,
-                                width: (full_w as f32) / scale,
-                                height: (full_h as f32) / scale,
-                            };
-                            prior_skia.draw(
-                                &mut prior_pm,
-                                &mut clip_mask,
-                                &vp,
-                                &[damage],
-                                Color::TRANSPARENT,
-                            );
-                            {
-                                let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
-                                let top = stack.last_mut().expect("active backdrop");
-                                let x0 = top.origin_x.max(0) as usize;
-                                let y0 = top.origin_y.max(0) as usize;
-                                let x1 = (x0 + top.width as usize).min(full_w as usize);
-                                let y1 = (y0 + top.height as usize).min(full_h as usize);
-                                let EffectsScratch {
-                                    ref pm_bytes,
-                                    ref mut backdrop_pool,
-                                    ..
-                                } = *sc;
-                                if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
-                                    blend_pixmap_region(
-                                        pm,
-                                        &pm_bytes[..byte_len],
-                                        MixBlendMode::Normal,
-                                        x0,
-                                        y0,
-                                        x1,
-                                        y1,
-                                    );
-                                }
-                                top.is_empty = false;
-                                top.flush_key = None;
+                            let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
+                            let top = stack.last_mut().expect("active backdrop");
+                            let x0 = top.origin_x.max(0) as usize;
+                            let y0 = top.origin_y.max(0) as usize;
+                            let x1 = (x0 + top.width as usize).min(full_w as usize);
+                            let y1 = (y0 + top.height as usize).min(full_h as usize);
+                            let EffectsScratch {
+                                ref pm_bytes,
+                                ref mut backdrop_pool,
+                                ..
+                            } = *sc;
+                            if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                blend_pixmap_region(
+                                    pm,
+                                    &pm_bytes[..byte_len],
+                                    MixBlendMode::Normal,
+                                    x0,
+                                    y0,
+                                    x1,
+                                    y1,
+                                );
                             }
+                            top.is_empty = false;
+                            top.flush_key = None;
                         }
-                sc.recycle_clip_mask(clip_mask);
-            }
-        });
+                    }
+                    sc.recycle_clip_mask(clip_mask);
+                }
+            });
+        }
+        drop(_deferred_paras);
 
         // 2. Render THIS blended element into the fresh `renderer` (which is now empty!).
         draw_fn(renderer, viewport);

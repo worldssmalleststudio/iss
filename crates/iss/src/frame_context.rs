@@ -221,8 +221,21 @@ impl FloatExclusionList {
                 }
             }
         }
-        let lx = lx.clamp(0.0, avail_w);
-        let rx = rx.clamp(lx, avail_w);
+        let safe_w = if avail_w.is_finite() {
+            avail_w.max(0.0)
+        } else {
+            0.0
+        };
+        let lx = if lx.is_finite() {
+            lx.clamp(0.0, safe_w)
+        } else {
+            0.0
+        };
+        let rx = if rx.is_finite() {
+            rx.clamp(lx, safe_w)
+        } else {
+            safe_w
+        };
         (lx, rx)
     }
 
@@ -1500,5 +1513,31 @@ mod tests {
             fc.observed_window_scale.set(prev_window);
             fc.observed_viewport_scale.set(prev_viewport);
         });
+    }
+
+    #[test]
+    fn p0_9_float_exclusion_band_edges_handles_non_positive_and_non_finite_avail_w() {
+        let mut fl = FloatExclusionList::default();
+        fl.entries.push(FloatExclusion {
+            rect: iced::Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            border_rect: iced::Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            is_right: false,
+            shape: iss_core::ShapeOutside::None,
+        });
+        assert_eq!(fl.band_edges(0.0, 20.0, -15.0), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, f32::NAN), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, f32::NEG_INFINITY), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, f32::INFINITY), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, 100.0), (40.0, 100.0));
     }
 }

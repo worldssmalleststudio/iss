@@ -115,3 +115,44 @@ fn wave16_arbitrary_scroll_snap_padding_and_margin() {
     assert!(parse_classes("[scroll-padding:-4px]").is_err());
     assert!(parse_classes("[scroll-snap-align:start_end]").is_err());
 }
+
+#[test]
+fn p0_9_non_ascii_utf8_in_math_and_round_never_panics() {
+    for bad in [
+        "w-[round(\u{20AC}\u{20AC},1px)]",
+        "w-[round(\u{20AC})]",
+        "[width:round(\u{20AC}\u{20AC}\u{20AC},2px)]",
+        "w-[\u{20AC}\u{20AC})]",
+        "[--x:\u{20AC}\u{20AC})]",
+        "[--x:round(\u{20AC}\u{20AC})]",
+        "w-[length:\u{20AC}\u{20AC})]",
+        "w-[min(\u{20AC},10px)]",
+    ] {
+        let _ = parse_classes(bad);
+    }
+}
+
+#[test]
+fn p0_10_deeply_nested_color_mix_fails_closed_without_stack_overflow() {
+    // 4-level nested color-mix within MAX_COLOR_PARSE_DEPTH succeeds.
+    let mut ok_expr = String::from("#ff0000");
+    for _ in 0..4 {
+        ok_expr = format!("color-mix(in_srgb,{ok_expr}_50%,#0000ff)");
+    }
+    let ok_cls = format!("bg-[{ok_expr}]");
+    assert!(
+        parse_classes(&ok_cls).is_ok(),
+        "4-level nested color-mix should succeed"
+    );
+
+    // 48-level nested color-mix exceeds MAX_COLOR_PARSE_DEPTH and fails closed cleanly.
+    let mut deep_expr = String::from("#ff0000");
+    for _ in 0..48 {
+        deep_expr = format!("color-mix(in_srgb,{deep_expr}_50%,#0000ff)");
+    }
+    let deep_cls = format!("bg-[{deep_expr}]");
+    assert!(
+        parse_classes(&deep_cls).is_err(),
+        "48-level nested color-mix must fail closed without overflowing the stack"
+    );
+}

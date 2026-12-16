@@ -517,6 +517,8 @@ impl<P: Paragraph> Default for IssTextState<P> {
 /// alongside the concrete [`IssTextState`].
 pub(crate) struct IssTextTreeState {
     pub(crate) meta: crate::iss_box::IssItemMeta,
+    pub(crate) base_sr_only: bool,
+    pub(crate) last_hidden: bool,
     inner: iced::advanced::widget::tree::State,
 }
 
@@ -525,6 +527,8 @@ impl IssTextTreeState {
     pub(crate) fn new<P: Paragraph + 'static>(meta: crate::iss_box::IssItemMeta) -> Self {
         Self {
             meta,
+            base_sr_only: meta.is_sr_only,
+            last_hidden: false,
             inner: iced::advanced::widget::tree::State::new(IssTextState::<P>::default()),
         }
     }
@@ -549,6 +553,30 @@ pub(crate) fn read_iss_text_item_meta(
     } else {
         None
     }
+}
+
+#[inline]
+pub(crate) fn is_iss_text_tree(tree: &iced::advanced::widget::tree::Tree) -> bool {
+    tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>()
+}
+
+#[inline]
+pub(crate) fn is_iss_text_tree_may_hide(tree: &iced::advanced::widget::tree::Tree) -> bool {
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>() {
+        let ts = tree.state.downcast_ref::<IssTextTreeState>();
+        ts.base_sr_only
+            || ts.meta.is_sr_only
+            || ts.last_hidden
+            || crate::selector_ctx::has_active_inherited_ops()
+    } else {
+        false
+    }
+}
+
+#[inline]
+pub(crate) fn is_iss_text_tree_hidden(tree: &iced::advanced::widget::tree::Tree) -> bool {
+    tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>()
+        && tree.state.downcast_ref::<IssTextTreeState>().last_hidden
 }
 
 /// Returns the cached text+style fingerprint hash for an [`IssText`] tree node, if applicable.
@@ -1229,7 +1257,9 @@ impl<'a> TextConfig<'a> {
             f32::INFINITY,
         );
         if state.native_para.is_none() && state.matches_key(&self.content, props) {
-            state.cached_rtl = rtl;
+            if !in_throwaway_probe {
+                state.cached_rtl = rtl;
+            }
             if let Some(mc_out) = state.multicol_layout {
                 crate::frame_context::FrameContext::with(|fc| {
                     fc.multicol_text_used_cols.set(mc_out.cols_used);
@@ -1246,6 +1276,16 @@ impl<'a> TextConfig<'a> {
                 .as_ref()
                 .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
         {
+            if in_throwaway_probe {
+                if let Some(mc_out) = state.alt_multicol_layout {
+                    crate::frame_context::FrameContext::with(|fc| {
+                        fc.multicol_text_used_cols.set(mc_out.cols_used);
+                    });
+                    return layout::Node::new(state.alt_total_size);
+                }
+                let resolved = limits.resolve(eff_w, eff_h, state.alt_total_size);
+                return layout::Node::new(resolved);
+            }
             std::mem::swap(&mut state.lines, &mut state.alt_lines);
             std::mem::swap(&mut state.drop_cap, &mut state.alt_drop_cap);
             std::mem::swap(&mut state.multicol_layout, &mut state.alt_multicol_layout);
@@ -1264,23 +1304,25 @@ impl<'a> TextConfig<'a> {
             let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
         }
-        // Demote current extended primary slot into alt slot before re-wrapping.
-        if state.native_para.is_none() && state.cached_key.is_some() {
-            state.alt_native_para = None;
-            state.alt_raw_buffer = None;
-            state.alt_lines = std::mem::take(&mut state.lines);
-            state.alt_drop_cap = state.drop_cap.take();
-            state.alt_multicol_layout = state.multicol_layout.take();
-            state.alt_total_size = state.total_size;
-            state.alt_key = state.cached_key.take();
-            state.alt_hash = state.cached_hash;
-        }
+        if !in_throwaway_probe {
+            // Demote current extended primary slot into alt slot before re-wrapping.
+            if state.native_para.is_none() && state.cached_key.is_some() {
+                state.alt_native_para = None;
+                state.alt_raw_buffer = None;
+                state.alt_lines = std::mem::take(&mut state.lines);
+                state.alt_drop_cap = state.drop_cap.take();
+                state.alt_multicol_layout = state.multicol_layout.take();
+                state.alt_total_size = state.total_size;
+                state.alt_key = state.cached_key.take();
+                state.alt_hash = state.cached_hash;
+            }
 
-        state.native_para = None;
-        state.raw_buffer = None;
-        state.vertical = None;
-        state.drop_cap = None;
-        state.multicol_layout = None;
+            state.native_para = None;
+            state.raw_buffer = None;
+            state.vertical = None;
+            state.drop_cap = None;
+            state.multicol_layout = None;
+        }
 
         let line_h_px = resolve_line_height_px(self.line_height, font_sz);
         let iced_lh = adv_text::LineHeight::Absolute(Pixels(line_h_px));
@@ -1326,6 +1368,7 @@ impl<'a> TextConfig<'a> {
         let mut drop_cap_indent = 0.0_f32;
         let mut drop_cap_lines = 0usize;
         let mut drop_cap_min_h = 0.0_f32;
+        let mut pending_drop_cap: Option<PlacedDropCap<Renderer::Paragraph>> = None;
         let mut inline_first_letter: Option<(PlacedSpan<Renderer::Paragraph>, f32)> = None;
         let mut body_content: &str = &self.content;
 
@@ -1359,7 +1402,7 @@ impl<'a> TextConfig<'a> {
                     drop_cap_lines = (total_cap_h / line_h_px).ceil().max(1.0) as usize;
                     drop_cap_min_h = total_cap_h;
                     let cap_y_cal = if cap_sz >= 20.0 { -1.0 } else { 0.0 };
-                    state.drop_cap = Some(PlacedDropCap {
+                    pending_drop_cap = Some(PlacedDropCap {
                         para: cap_para,
                         x: flet.margin[3] + flet.pad[3],
                         y: flet.margin[0] + flet.pad[0] + cap_y_cal,
@@ -1959,7 +2002,7 @@ impl<'a> TextConfig<'a> {
         } else {
             final_w
         };
-        let (resolved, out_total_size) = if let Some(mc) = multicol_ctx
+        let (resolved, out_total_size, pending_multicol) = if let Some(mc) = multicol_ctx
             && measured.len() > 1
         {
             let total_lines_n = measured.len();
@@ -1974,17 +2017,17 @@ impl<'a> TextConfig<'a> {
             let span_w = (mc.col_count as f32) * mc.col_w
                 + (mc.col_count.saturating_sub(1) as f32) * mc.col_gap;
             let span_h = (lines_per_col as f32) * line_h_px;
-            state.multicol_layout = Some(MultiColLinesLayout {
+            let mc_layout = MultiColLinesLayout {
                 col_w: mc.col_w,
                 col_gap: mc.col_gap,
                 lines_per_col,
                 cols_used,
-            });
+            };
             crate::frame_context::FrameContext::with(|fc| {
                 fc.multicol_text_used_cols.set(cols_used);
             });
             let sz = Size::new(span_w, span_h);
-            (sz, sz)
+            (sz, sz, Some(mc_layout))
         } else {
             let sz = Size::new(final_w + bb_inset_h, total_h + bb_inset_v);
             let mut rsz = limits.resolve(eff_w, eff_h, sz);
@@ -1994,10 +2037,12 @@ impl<'a> TextConfig<'a> {
             if let Some(oh) = explicit_outer_h {
                 rsz.height = oh;
             }
-            (rsz, sz)
+            (rsz, sz, None)
         };
 
         if !in_throwaway_probe {
+            state.drop_cap = pending_drop_cap;
+            state.multicol_layout = pending_multicol;
             state.lines = measured;
             state.total_size = out_total_size;
             state.line_h_px = line_h_px;

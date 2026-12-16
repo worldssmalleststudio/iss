@@ -88,8 +88,15 @@ where
         let definite_table_w = Self::resolve_explicit_len(self.width, max_size.width);
         let collapse = self.border_collapse == BorderCollapse::Collapse;
 
-        // Reuse TableLayoutState scratch Vecs in-place (zero Vec heap allocs after first layout).
-        let mut st = std::mem::take(tree.state.downcast_mut::<TableLayoutState>());
+        let in_throwaway_probe =
+            crate::frame_context::FrameContext::with(|fc| fc.throwaway_probe_depth.get() > 0);
+        // Reuse TableLayoutState scratch Vecs in-place during real layout passes, while keeping
+        // draw-time `tree.state` untouched during throwaway intrinsic probes.
+        let mut st = if in_throwaway_probe {
+            TableLayoutState::default()
+        } else {
+            std::mem::take(tree.state.downcast_mut::<TableLayoutState>())
+        };
 
         if collapse {
             self.resolve_collapsed_borders_into(
@@ -548,7 +555,9 @@ where
         st.grid_h = grid_h;
         st.caption_rect = caption_rect;
         st.is_rtl = is_rtl;
-        *tree.state.downcast_mut::<TableLayoutState>() = st;
+        if !in_throwaway_probe {
+            *tree.state.downcast_mut::<TableLayoutState>() = st;
+        }
 
         layout::Node::with_children(Size::new(grid_w, total_h), positioned)
     }

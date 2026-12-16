@@ -1447,7 +1447,6 @@ where
                     &crate::layout_m5::IssHidden::new(),
                 )
             }
-            TextSource::Static(cfg) if cfg.sr_only => tree::Tag::of::<crate::iss_box::IssSrOnlyTag>(),
             TextSource::Static(_) | TextSource::Dynamic(_) => {
                 tree::Tag::of::<IssTextTreeState>()
             }
@@ -1457,7 +1456,6 @@ where
     fn state(&self) -> tree::State {
         match &self.source {
             TextSource::Hidden => tree::State::None,
-            TextSource::Static(cfg) if cfg.sr_only => tree::State::None,
             TextSource::Static(_) | TextSource::Dynamic(_) => {
                 tree::State::new(IssTextTreeState::new::<Renderer::Paragraph>(self.item_meta))
             }
@@ -1466,7 +1464,9 @@ where
 
     fn diff(&self, tree: &mut Tree) {
         if tree.tag == tree::Tag::of::<IssTextTreeState>() {
-            tree.state.downcast_mut::<IssTextTreeState>().meta = self.item_meta;
+            let ts = tree.state.downcast_mut::<IssTextTreeState>();
+            ts.meta = self.item_meta;
+            ts.base_sr_only = self.item_meta.is_sr_only;
         }
     }
 
@@ -1526,16 +1526,21 @@ where
         match &self.source {
             TextSource::Hidden => layout::Node::new(Size::ZERO),
             TextSource::Static(cfg) => {
+                let ts = tree.state.downcast_mut::<IssTextTreeState>();
                 if crate::selector_ctx::has_active_inherited_ops() {
                     let Some(mut live_cfg) = resolve_static_text_with_inherited(cfg) else {
+                        ts.meta.is_sr_only = false;
+                        ts.last_hidden = true;
                         return layout::Node::new(Size::ZERO);
                     };
+                    ts.last_hidden = false;
                     if let Some(scope) = list_scope {
                         live_cfg = live_cfg.with_list_scope(scope);
                     }
                     if let Some(ref inh) = inh_typo {
                         live_cfg = live_cfg.with_inherited_typo(inh);
                     }
+                    ts.meta.is_sr_only = live_cfg.sr_only;
                     if live_cfg.sr_only {
                         return layout::Node::new(limits.resolve(
                             Length::Fixed(1.0),
@@ -1543,12 +1548,11 @@ where
                             Size::new(1.0, 1.0),
                         ));
                     }
-                    let state = tree
-                        .state
-                        .downcast_mut::<IssTextTreeState>()
-                        .state_mut::<Renderer::Paragraph>();
+                    let state = ts.state_mut::<Renderer::Paragraph>();
                     return live_cfg.layout_lines(state, renderer, limits, inside_indent);
                 }
+                ts.last_hidden = false;
+                ts.meta.is_sr_only = cfg.sr_only;
                 if cfg.sr_only {
                     return layout::Node::new(limits.resolve(
                         Length::Fixed(1.0),
@@ -1556,10 +1560,7 @@ where
                         Size::new(1.0, 1.0),
                     ));
                 }
-                let state = tree
-                    .state
-                    .downcast_mut::<IssTextTreeState>()
-                    .state_mut::<Renderer::Paragraph>();
+                let state = ts.state_mut::<Renderer::Paragraph>();
                 if list_scope.is_some() || inh_typo.is_some() {
                     let mut eff = if let Some(scope) = list_scope {
                         cfg.with_list_scope(scope)
@@ -1575,15 +1576,20 @@ where
                 }
             }
             TextSource::Dynamic(dyn_src) => {
+                let ts = tree.state.downcast_mut::<IssTextTreeState>();
                 let Some(mut cfg) = dyn_src.resolve_config() else {
+                    ts.meta.is_sr_only = false;
+                    ts.last_hidden = true;
                     return layout::Node::new(Size::ZERO);
                 };
+                ts.last_hidden = false;
                 if let Some(scope) = list_scope {
                     cfg = cfg.with_list_scope(scope);
                 }
                 if let Some(ref inh) = inh_typo {
                     cfg = cfg.with_inherited_typo(inh);
                 }
+                ts.meta.is_sr_only = cfg.sr_only;
                 if cfg.sr_only {
                     return layout::Node::new(limits.resolve(
                         Length::Fixed(1.0),
@@ -1591,10 +1597,7 @@ where
                         Size::new(1.0, 1.0),
                     ));
                 }
-                let state = tree
-                    .state
-                    .downcast_mut::<IssTextTreeState>()
-                    .state_mut::<Renderer::Paragraph>();
+                let state = ts.state_mut::<Renderer::Paragraph>();
                 cfg.layout_lines(state, renderer, limits, inside_indent)
             }
         }

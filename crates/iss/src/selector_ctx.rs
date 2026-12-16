@@ -954,6 +954,7 @@ pub(crate) fn is_selector_tree_may_hide(tree: &Tree) -> bool {
     crate::iss_box::downcast_box_tree_state(inner)
         .and_then(|st| st.selector.as_deref())
         .is_some_and(|sel| sel.may_be_hidden)
+        || crate::typography::is_iss_text_tree_may_hide(inner)
 }
 
 #[inline]
@@ -962,6 +963,7 @@ pub(crate) fn is_selector_tree_hidden(tree: &Tree) -> bool {
     crate::iss_box::downcast_box_tree_state(inner)
         .and_then(|st| st.selector.as_deref())
         .is_some_and(|sel| sel.last_hidden)
+        || crate::typography::is_iss_text_tree_hidden(inner)
 }
 
 /// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.

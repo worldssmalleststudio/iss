@@ -867,7 +867,7 @@ where
         // skipping any children that resolve to `hidden` under live container/selector queries
         // and treating `sr-only` children (`position: absolute; 1x1`) as out-of-flow.
         let mut hidden_mask = vec![false; n];
-        if need_sel {
+        if need_sel || crate::selector_ctx::has_active_inherited_ops() {
             let probe_limits = layout::Limits::new(Size::ZERO, limits.max());
             for (i, slot) in hidden_mask.iter_mut().enumerate() {
                 if crate::selector_ctx::is_selector_tree_may_hide(&tree.children[i]) {
