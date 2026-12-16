@@ -724,6 +724,13 @@ impl EmitConst for ColorExpr<OwnedStorage> {
             Self::Inherit => {
                 let _ = write!(out, "{p}::Inherit");
             }
+            Self::LightDark { light, dark } => {
+                let _ = write!(out, "{p}::LightDark {{ light: ");
+                light.emit_const(out, root);
+                out.push_str(", dark: ");
+                dark.emit_const(out, root);
+                out.push_str(" }");
+            }
             Self::Token {
                 token,
                 alpha,

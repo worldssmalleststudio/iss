@@ -1935,6 +1935,7 @@ fn eval_offset_to_iss_offset<S: Storage>(expr: &OffsetExpr<S>) -> IssOffset {
 fn eval_color_literal<S: Storage>(expr: &ColorExpr<S>) -> Option<IssColor> {
     match expr {
         ColorExpr::Solid(c) => Some(*c),
+        ColorExpr::LightDark { light, .. } => Some(*light),
         ColorExpr::CurrentColor { .. } | ColorExpr::Inherit => None,
         ColorExpr::Token { fallback, alpha, .. }
         | ColorExpr::TokenChain { fallback, alpha, .. } => fallback.map(|c| match alpha {
@@ -3369,6 +3370,37 @@ impl StyleSpec {
         self.base_color(PropId::BackgroundColor)
     }
 
+    /// `(light, dark)` branches of a CSS Color 5 `light-dark()` value authored on the base
+    /// (unconditional) declaration of a color property (`background-color`, `color`,
+    /// `border-*-color`, divide color).
+    #[inline]
+    pub fn get_light_dark_color(&self, prop: PropId) -> Option<(IssColor, IssColor)> {
+        self.with_base_prop(prop, |v| match v {
+            BasePropRef::Static(pv) => color_expr_of(pv).and_then(ColorExpr::light_dark_pair),
+            BasePropRef::Owned(pv) => color_expr_of(pv).and_then(ColorExpr::light_dark_pair),
+        })
+        .flatten()
+    }
+
+    /// Alpha multiplier of a `currentColor` value with an opacity modifier (`bg-current/25`,
+    /// `border-current/40`) authored on the base declaration of a color property.
+    #[inline]
+    pub fn get_current_color_alpha(&self, prop: PropId) -> Option<f32> {
+        fn alpha_of<S: Storage>(pv: &PropValue<S>) -> Option<f32> {
+            match color_expr_of(pv)? {
+                ColorExpr::CurrentColor {
+                    alpha: Some(crate::values::AlphaMod::Fixed(a)),
+                } => Some(*a),
+                _ => None,
+            }
+        }
+        self.with_base_prop(prop, |v| match v {
+            BasePropRef::Static(pv) => alpha_of(pv),
+            BasePropRef::Owned(pv) => alpha_of(pv),
+        })
+        .flatten()
+    }
+
     #[inline]
     pub fn bg_color_keyword(&self) -> Option<BgColorKeyword> {
         self.with_base_prop(PropId::BackgroundColor, |v| match v {
@@ -4634,6 +4666,19 @@ fn extract_offset<S: Storage>(pv: &PropValue<S>) -> Option<IssOffset> {
     }
 }
 
+fn color_expr_of<S: Storage>(pv: &PropValue<S>) -> Option<&ColorExpr<S>> {
+    match pv {
+        PropValue::BackgroundColor(c)
+        | PropValue::Color(c)
+        | PropValue::BorderTopColor(c)
+        | PropValue::BorderRightColor(c)
+        | PropValue::BorderBottomColor(c)
+        | PropValue::BorderLeftColor(c)
+        | PropValue::DivideColor(c) => Some(c),
+        _ => None,
+    }
+}
+
 fn extract_color<S: Storage>(pv: &PropValue<S>) -> Option<IssColor> {
     match pv {
         PropValue::BackgroundColor(c)
@@ -5357,7 +5402,10 @@ impl StyleSpec {
                 if r.prop == PropId::TextDecorationColor && r.predicate.is_base()
                     && let PropValue::TextDecorationColor(c) = &r.value {
                         out = match c {
-                            ColorExpr::Solid(col) => Some(crate::style::DecorationColor::Color(*col)),
+                            ColorExpr::Solid(col)
+                            | ColorExpr::LightDark { light: col, .. } => {
+                                Some(crate::style::DecorationColor::Color(*col))
+                            }
                             ColorExpr::CurrentColor { .. } => {
                                 Some(crate::style::DecorationColor::Current)
                             }
@@ -6471,6 +6519,8 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn resolved_column_rule(&self) -> Option<crate::values::ResolvedColumnRule> { self.inner.resolved_column_rule() }
     #[inline] pub fn order(&self) -> Option<i32> { self.inner.get_order() }
     #[inline] pub fn bg(&self) -> Option<IssColor> { self.inner.get_bg() }
+    #[inline] pub fn light_dark_color(&self, prop: crate::schema::PropId) -> Option<(IssColor, IssColor)> { self.inner.get_light_dark_color(prop) }
+    #[inline] pub fn current_color_alpha(&self, prop: crate::schema::PropId) -> Option<f32> { self.inner.get_current_color_alpha(prop) }
     #[inline] pub fn bg_size(&self) -> Option<BgSize> { self.inner.get_bg_size() }
     #[inline] pub fn opacity(&self) -> Option<f32> { self.inner.get_opacity() }
     #[inline] pub fn bg_repeat(&self) -> Option<BgRepeat> { self.inner.get_bg_repeat() }

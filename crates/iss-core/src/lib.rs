@@ -6,6 +6,7 @@
 pub mod builder;
 pub mod color;
 pub mod css;
+pub mod css_color;
 #[cfg(feature = "macro-emit")]
 pub mod emit_const;
 pub mod palette;

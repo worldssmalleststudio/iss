@@ -160,6 +160,10 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             style.set_font_size(sz, paired_lh);
             return Ok(true);
         }
+        if let Some(expr) = super::visual::parse_deferred_color_utility(rest) {
+            style.push_base(crate::schema::PropValue::Color(expr));
+            return Ok(true);
+        }
         if let Some(color) = parse_color_token(rest) {
             style.set_text_color(color);
             return Ok(true);

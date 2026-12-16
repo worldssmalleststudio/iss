@@ -85,6 +85,9 @@ pub enum ColorExpr<S: Storage> {
         alpha: Option<AlphaMod>,
         fallback: Option<IssColor>,
     },
+    /// CSS Color 5 `light-dark(<light>, <dark>)`, resolved against the element's used
+    /// `color-scheme` (own `scheme-*` or the inherited ancestor scheme).
+    LightDark { light: IssColor, dark: IssColor },
 }
 
 impl Copy for ColorExpr<StaticStorage> {}
@@ -95,6 +98,10 @@ impl<S: Storage> ColorExpr<S> {
             Self::Solid(c) => ColorExpr::Solid(*c),
             Self::CurrentColor { alpha } => ColorExpr::CurrentColor { alpha: *alpha },
             Self::Inherit => ColorExpr::Inherit,
+            Self::LightDark { light, dark } => ColorExpr::LightDark {
+                light: *light,
+                dark: *dark,
+            },
             Self::Token {
                 token,
                 alpha,
@@ -126,7 +133,8 @@ impl<S: Storage> ColorExpr<S> {
         self.resolve_with_tokens(current_color, current_color, |_| None)
     }
 
-    /// Resolves a color expression against `current_color`, `inherited_color`, and a token lookup.
+    /// Resolves a color expression against `current_color`, `inherited_color`, and a token lookup,
+    /// resolving `light-dark()` to its light branch (see [`Self::resolve_with_scheme`]).
     #[inline]
     pub fn resolve_with_tokens<F>(
         &self,
@@ -137,7 +145,33 @@ impl<S: Storage> ColorExpr<S> {
     where
         F: Fn(TokenId) -> Option<IssColor>,
     {
+        self.resolve_with_scheme(current_color, inherited_color, false, lookup_token)
+    }
+
+    /// Returns the `(light, dark)` branches of a `light-dark()` expression.
+    #[inline]
+    pub fn light_dark_pair(&self) -> Option<(IssColor, IssColor)> {
         match self {
+            Self::LightDark { light, dark } => Some((*light, *dark)),
+            _ => None,
+        }
+    }
+
+    /// Resolves a color expression like [`Self::resolve_with_tokens`], picking the `dark` branch of
+    /// `light-dark()` when the used `color-scheme` is dark.
+    #[inline]
+    pub fn resolve_with_scheme<F>(
+        &self,
+        current_color: IssColor,
+        inherited_color: IssColor,
+        dark_scheme: bool,
+        lookup_token: F,
+    ) -> Option<IssColor>
+    where
+        F: Fn(TokenId) -> Option<IssColor>,
+    {
+        match self {
+            Self::LightDark { light, dark } => Some(if dark_scheme { *dark } else { *light }),
             Self::Solid(c) => Some(*c),
             Self::CurrentColor { alpha } => Some(match alpha {
                 Some(AlphaMod::Fixed(a)) => current_color.with_opacity(*a),

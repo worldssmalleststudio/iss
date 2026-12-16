@@ -1,7 +1,12 @@
 //! Backgrounds, gradients, borders, outlines, rings, dividers, shadows, and mask utility parsers.
 
 use super::typography::decode_tailwind_arbitrary_str;
-use crate::color::{parse_alpha_modifier_value, parse_arbitrary_color, parse_color_token, IssColor};
+use crate::color::{
+    parse_alpha_modifier_value, parse_arbitrary_color, parse_color_token, parse_light_dark,
+    split_top_level_color_slash, IssColor,
+};
+use crate::storage::OwnedStorage;
+use crate::values::{AlphaMod, ColorExpr};
 use crate::style::*;
 use super::helpers::*;
 use super::{ParseError, StyleSink};
@@ -259,6 +264,34 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
     Ok(false)
 }
 
+/// Parses Tailwind color utility values that can only be resolved at use time: `current/<alpha>`
+/// (Tailwind v4 lowers it to `color-mix(in oklab, currentcolor <alpha>, transparent)`) and
+/// arbitrary CSS Color 5 `[light-dark(<light>,<dark>)]` with an optional `/<alpha>` modifier.
+/// Returns `None` for every statically resolvable color so callers keep their solid fast path.
+pub(super) fn parse_deferred_color_utility(rest: &str) -> Option<ColorExpr<OwnedStorage>> {
+    let (base, alpha) = match split_top_level_color_slash(rest) {
+        Some((b, op)) => (b, Some(parse_alpha_modifier_value(op)?)),
+        None => (rest, None),
+    };
+    if base == "current" {
+        return alpha.map(|a| ColorExpr::CurrentColor {
+            alpha: Some(AlphaMod::Fixed(a)),
+        });
+    }
+    let inner = base.strip_prefix('[')?.strip_suffix(']')?;
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let value = decoded.trim();
+    let value = value.strip_prefix("color:").map_or(value, str::trim);
+    let (light, dark) = parse_light_dark(value)?;
+    Some(match alpha {
+        Some(a) => ColorExpr::LightDark {
+            light: light.with_opacity(a),
+            dark: dark.with_opacity(a),
+        },
+        None => ColorExpr::LightDark { light, dark },
+    })
+}
+
 pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
     style: &mut T,
     token: &str,
@@ -378,6 +411,10 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
                 return Ok(true);
             }
         }
+        if let Some(expr) = parse_deferred_color_utility(rest) {
+            style.push_base(crate::schema::PropValue::BackgroundColor(expr));
+            return Ok(true);
+        }
         let color = parse_color_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_bg(color);
         return Ok(true);
@@ -431,6 +468,14 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
                 }
                 return Ok(true);
             }
+            if let Some(expr) = parse_deferred_color_utility(rest) {
+                if is_logical {
+                    style.set_border_color_expr_logical(mask, expr);
+                } else {
+                    style.set_border_color_expr_sides(mask, expr);
+                }
+                return Ok(true);
+            }
             if let Some(color) = parse_color_token(rest) {
                 if is_logical {
                     style.set_border_side_color_logical(mask, color);
@@ -460,6 +505,10 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
     if let Some(rest) = token.strip_prefix("border-") {
         if let Some(w) = parse_border_width(rest) {
             style.set_border_widths(Some(w), Some(w), Some(w), Some(w));
+            return Ok(true);
+        }
+        if let Some(expr) = parse_deferred_color_utility(rest) {
+            style.set_border_color_expr_sides(0b1111, expr);
             return Ok(true);
         }
         if let Some(color) = parse_color_token(rest) {

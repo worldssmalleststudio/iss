@@ -24,7 +24,7 @@ fn parse_scrollbar_color_expr(rest: &str) -> Option<ColorExpr<OwnedStorage>> {
     }
 }
 
-fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
+pub(super) fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
     let val = LengthExpr::Px(px);
     if (mask & 0x10) != 0 {
         sink.push_prop(
@@ -71,7 +71,7 @@ fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
     }
 }
 
-fn push_scroll_padding<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
+pub(super) fn push_scroll_padding<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
     let val = LengthExpr::Px(px);
     if (mask & 0x10) != 0 {
         sink.push_prop(

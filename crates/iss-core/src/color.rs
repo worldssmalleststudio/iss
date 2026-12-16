@@ -1,5 +1,6 @@
 //! Official Tailwind CSS v4 color palette and color parsing utilities.
 
+use crate::css_color::{self, ColorF};
 use crate::palette;
 
 /// RGBA color stored as 8-bit sRGB channels plus 8-bit alpha (`0..=255`).
@@ -95,7 +96,7 @@ impl IssColor {
 }
 
 /// Splits a Tailwind color token on the top-level `/` outside `[...]` and `(...)`.
-fn split_top_level_color_slash(token: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_top_level_color_slash(token: &str) -> Option<(&str, &str)> {
     let mut bracket_depth: i32 = 0;
     let mut paren_depth: i32 = 0;
     for (idx, b) in token.bytes().enumerate() {
@@ -161,8 +162,9 @@ pub fn parse_color_token(token: &str) -> Option<IssColor> {
 
 /// Parses an arbitrary CSS color value inside Tailwind `[...]` brackets:
 /// optional `color:` prefix, `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`,
-/// `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`, `oklch(...)`,
-/// or CSS keywords `black`/`white`/`transparent`.
+/// `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`, `hwb(...)`, `oklch(...)`, `oklab(...)`,
+/// `lab(...)`, `lch(...)`, CSS Color 5 `color-mix(...)`, or CSS keywords
+/// `black`/`white`/`transparent`.
 pub fn parse_arbitrary_color(inner: &str) -> Option<IssColor> {
     let mut decoded = String::with_capacity(inner.len());
     let mut chars = inner.chars().peekable();
@@ -181,34 +183,65 @@ pub fn parse_arbitrary_color(inner: &str) -> Option<IssColor> {
         .strip_prefix("color:")
         .map(str::trim)
         .unwrap_or(trimmed);
+    parse_css_color_f(trimmed).map(ColorF::to_iss_color)
+}
 
-    if trimmed.starts_with('#') {
-        return parse_arbitrary_hex(trimmed);
+/// Parses the decoded body of CSS Color 5 `light-dark(<light>, <dark>)` into its two branches.
+pub fn parse_light_dark(s: &str) -> Option<(IssColor, IssColor)> {
+    let body = strip_css_fn(s.trim(), "light-dark")?;
+    let args = css_color::split_top_level_commas(body);
+    if args.len() != 2 {
+        return None;
     }
-    if let Some(rgb_inner) = trimmed
-        .strip_prefix("rgba(")
-        .or_else(|| trimmed.strip_prefix("rgb("))
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        return parse_css_rgb(rgb_inner);
+    let light = parse_css_color_f(args[0])?.to_iss_color();
+    let dark = parse_css_color_f(args[1])?.to_iss_color();
+    Some((light, dark))
+}
+
+/// Strips a case-insensitive CSS function name and its closing parenthesis (`name(` ... `)`).
+fn strip_css_fn<'a>(s: &'a str, name: &str) -> Option<&'a str> {
+    let head = s.get(..name.len())?;
+    if !head.eq_ignore_ascii_case(name) {
+        return None;
     }
-    if let Some(hsl_inner) = trimmed
-        .strip_prefix("hsla(")
-        .or_else(|| trimmed.strip_prefix("hsl("))
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        return parse_css_hsl(hsl_inner);
+    s.get(name.len()..)?.strip_prefix('(')?.strip_suffix(')')
+}
+
+/// Parses a decoded CSS `<color>` into a floating-point sRGB color without intermediate 8-bit
+/// quantization, so nested `color-mix()` arguments and wide-gamut literals keep full precision.
+pub fn parse_css_color_f(s: &str) -> Option<ColorF> {
+    let s = s.trim();
+    if s.starts_with('#') {
+        return parse_arbitrary_hex(s).map(ColorF::from_iss);
     }
-    if let Some(oklch_inner) = trimmed
-        .strip_prefix("oklch(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        return parse_css_oklch(oklch_inner);
+    if let Some(body) = strip_css_fn(s, "rgba").or_else(|| strip_css_fn(s, "rgb")) {
+        return parse_css_rgb(body).map(ColorF::from_iss);
     }
-    match trimmed {
-        "black" => Some(palette::BLACK),
-        "white" => Some(palette::WHITE),
-        "transparent" => Some(palette::TRANSPARENT),
+    if let Some(body) = strip_css_fn(s, "hsla").or_else(|| strip_css_fn(s, "hsl")) {
+        return parse_css_hsl(body).map(ColorF::from_iss);
+    }
+    if let Some(body) = strip_css_fn(s, "hwb") {
+        return css_color::parse_hwb_body(body);
+    }
+    if let Some(body) = strip_css_fn(s, "oklch") {
+        return css_color::parse_oklch_body(body);
+    }
+    if let Some(body) = strip_css_fn(s, "oklab") {
+        return css_color::parse_oklab_body(body);
+    }
+    if let Some(body) = strip_css_fn(s, "lch") {
+        return css_color::parse_lch_body(body);
+    }
+    if let Some(body) = strip_css_fn(s, "lab") {
+        return css_color::parse_lab_body(body);
+    }
+    if let Some(body) = strip_css_fn(s, "color-mix") {
+        return css_color::parse_color_mix_body(body, parse_css_color_f);
+    }
+    match s.to_ascii_lowercase().as_str() {
+        "black" => Some(ColorF::from_iss(palette::BLACK)),
+        "white" => Some(ColorF::from_iss(palette::WHITE)),
+        "transparent" => Some(ColorF::from_iss(palette::TRANSPARENT)),
         _ => None,
     }
 }
@@ -311,70 +344,6 @@ fn parse_css_hsl(inner: &str) -> Option<IssColor> {
         ((g1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
         ((b1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
         a,
-    ))
-}
-
-#[inline]
-fn linear_to_srgb_u8(c: f32) -> u8 {
-    let clamped = c.clamp(0.0, 1.0);
-    let s = if clamped <= 0.0031308 {
-        12.92 * clamped
-    } else {
-        1.055 * clamped.powf(1.0 / 2.4) - 0.055
-    };
-    (s.clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
-/// Converts CSS Color 4 `oklch(L C H [/ A])` to sRGB using exact Ottosson OKLab matrices.
-fn parse_css_oklch(inner: &str) -> Option<IssColor> {
-    let normalized = inner.replace(',', " ").replace('/', " / ");
-    let parts: Vec<&str> = normalized.split_whitespace().filter(|&p| p != "/").collect();
-    if parts.len() != 3 && parts.len() != 4 {
-        return None;
-    }
-    let l = if let Some(pct) = parts[0].strip_suffix('%') {
-        pct.parse::<f32>().ok()? / 100.0
-    } else {
-        parts[0].parse::<f32>().ok()?
-    };
-    let c = if let Some(pct) = parts[1].strip_suffix('%') {
-        (pct.parse::<f32>().ok()? / 100.0) * 0.4
-    } else {
-        parts[1].parse::<f32>().ok()?
-    };
-    let h_deg = parse_css_hue_deg(parts[2])?;
-    if !l.is_finite() || !c.is_finite() || c < 0.0 {
-        return None;
-    }
-    let alpha = if parts.len() == 4 {
-        (parse_css_alpha_channel(parts[3])? * 255.0).round() as u8
-    } else {
-        255
-    };
-
-    let l = f64::from(l);
-    let c = f64::from(c);
-    let h_rad = f64::from(h_deg).to_radians();
-    let a = c * h_rad.cos();
-    let b = c * h_rad.sin();
-
-    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
-    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
-    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
-
-    let l3 = l_ * l_ * l_;
-    let m3 = m_ * m_ * m_;
-    let s3 = s_ * s_ * s_;
-
-    let r_lin = (4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3) as f32;
-    let g_lin = (-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3) as f32;
-    let b_lin = (-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3) as f32;
-
-    Some(IssColor::rgba(
-        linear_to_srgb_u8(r_lin),
-        linear_to_srgb_u8(g_lin),
-        linear_to_srgb_u8(b_lin),
-        alpha,
     ))
 }
 

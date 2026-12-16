@@ -1001,7 +1001,10 @@ pub(crate) trait StyleSink {
     }
     #[inline]
     fn set_border_side_color_logical(&mut self, mask: u8, color: IssColor) {
-        let expr = ColorExpr::Solid(color);
+        self.set_border_color_expr_logical(mask, ColorExpr::Solid(color));
+    }
+    #[inline]
+    fn set_border_color_expr_logical(&mut self, mask: u8, expr: ColorExpr<OwnedStorage>) {
         if (mask & 0b01) != 0 {
             self.push_prop(
                 PropValue::BorderLeftColor(expr.clone()),

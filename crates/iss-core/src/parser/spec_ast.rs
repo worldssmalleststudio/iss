@@ -624,6 +624,15 @@ pub(crate) fn parse_css_color_expr(raw: &str, alpha: Option<f32>) -> Option<Colo
     if s.eq_ignore_ascii_case("transparent") {
         return Some(ColorExpr::Solid(IssColor::TRANSPARENT));
     }
+    if let Some((light, dark)) = crate::color::parse_light_dark(s) {
+        return Some(match alpha {
+            Some(a) => ColorExpr::LightDark {
+                light: light.with_opacity(a),
+                dark: dark.with_opacity(a),
+            },
+            None => ColorExpr::LightDark { light, dark },
+        });
+    }
     if let Some((var_name, fb_opt)) = split_balanced_var_expr(s)
         && is_valid_token_name(var_name) {
             let fallback = fb_opt.and_then(|fb| {
@@ -1667,6 +1676,10 @@ pub(crate) fn parse_box_shadow_list_with_opts(
         if let Some(a) = alpha_override {
             item.color = match item.color {
                 ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),
+                ColorExpr::LightDark { light, dark } => ColorExpr::LightDark {
+                    light: light.with_opacity(a),
+                    dark: dark.with_opacity(a),
+                },
                 ColorExpr::CurrentColor { .. } => ColorExpr::CurrentColor { alpha: alpha_mod },
                 ColorExpr::Inherit => ColorExpr::Inherit,
                 ColorExpr::Token {
@@ -1720,6 +1733,10 @@ pub(crate) fn parse_text_shadow_list_with_opts(
         if let Some(a) = alpha_override {
             item.color = match item.color {
                 ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),
+                ColorExpr::LightDark { light, dark } => ColorExpr::LightDark {
+                    light: light.with_opacity(a),
+                    dark: dark.with_opacity(a),
+                },
                 ColorExpr::CurrentColor { .. } => ColorExpr::CurrentColor { alpha: alpha_mod },
                 ColorExpr::Inherit => ColorExpr::Inherit,
                 ColorExpr::Token {

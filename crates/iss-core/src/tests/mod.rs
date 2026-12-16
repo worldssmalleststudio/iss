@@ -17,6 +17,7 @@ mod parser_spec_v04;
 mod style_spec_laws;
 mod v4_wave1;
 mod v4_wave2;
+mod wave16_color_valign_snap;
 mod visual_and_effects;
 
 use crate::css::{

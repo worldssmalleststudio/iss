@@ -135,6 +135,21 @@ struct ResolveCtx<'a> {
     current_color: IssColor,
     inherited_color: IssColor,
     inherited_accent_color: Option<IssColor>,
+    /// Used `color-scheme` is dark, selecting the dark branch of CSS Color 5 `light-dark()`.
+    dark_scheme: bool,
+}
+
+/// Whether a used `color-scheme` selects the dark branch of `light-dark()`: explicit `dark` /
+/// `only dark` always does, explicit `light` / `only light` never does, and `normal` /
+/// `light dark` follow the environment's preferred scheme (`EvalEnv::dark`).
+#[inline]
+fn scheme_is_dark(scheme: crate::style::ColorScheme, env: &EvalEnv) -> bool {
+    use crate::style::ColorScheme;
+    match scheme {
+        ColorScheme::Dark | ColorScheme::OnlyDark => true,
+        ColorScheme::Light | ColorScheme::OnlyLight => false,
+        ColorScheme::Normal | ColorScheme::LightDark => env.dark,
+    }
 }
 
 impl<'a> ResolveCtx<'a> {
@@ -159,9 +174,12 @@ impl<'a> ResolveCtx<'a> {
 
     #[inline]
     fn color<S: Storage>(&self, expr: &ColorExpr<S>) -> Option<IssColor> {
-        expr.resolve_with_tokens(self.current_color, self.inherited_color, |id| {
-            self.tokens.get_color(id)
-        })
+        expr.resolve_with_scheme(
+            self.current_color,
+            self.inherited_color,
+            self.dark_scheme,
+            |id| self.tokens.get_color(id),
+        )
     }
 
     #[inline]
@@ -1395,6 +1413,7 @@ fn compute_phase_0_tokens<S: Storage>(
             current_color: parent.text.color,
             inherited_color: parent.text.color,
             inherited_accent_color: parent.accent_color,
+            dark_scheme: scheme_is_dark(parent.color_scheme, env),
         };
         for &(id, rule) in &winners {
             match &rule.value {
@@ -1579,6 +1598,21 @@ pub fn compute_data_with_ctx<S: Storage>(
         target_pseudo,
     );
 
+    // Used `color-scheme` (own winning declaration or the inherited ancestor scheme), needed by
+    // CSS Color 5 `light-dark()` in every color-valued property including `color` itself.
+    let used_scheme = if data.present_mask.contains(PropId::ColorScheme) {
+        match find_winner(rules, PropId::ColorScheme, active_dir, env, sel_ctx, target_pseudo) {
+            Some(Rule {
+                value: PropValue::ColorScheme(cs),
+                ..
+            }) => *cs,
+            _ => parent.color_scheme,
+        }
+    } else {
+        parent.color_scheme
+    };
+    let used_dark_scheme = scheme_is_dark(used_scheme, env);
+
     // === Phase 1: Inherited Font, Direction & Color ===
     let mut text_env_arc = Arc::clone(&parent.text);
     let has_inherited_text = data.present_mask.intersects(PropBitSet::INHERITED_TEXT);
@@ -1673,10 +1707,12 @@ pub fn compute_data_with_ctx<S: Storage>(
                 value: PropValue::Color(expr),
                 ..
             }) = w_color
-                && let Some(col) =
-                    expr.resolve_with_tokens(parent.text.color, parent.text.color, |id| {
-                        tokens.get_color(id)
-                    })
+                && let Some(col) = expr.resolve_with_scheme(
+                    parent.text.color,
+                    parent.text.color,
+                    used_dark_scheme,
+                    |id| tokens.get_color(id),
+                )
                 {
                     t.color = col;
                 }
@@ -1785,6 +1821,7 @@ pub fn compute_data_with_ctx<S: Storage>(
             current_color: text_env_arc.color,
             inherited_color: parent.text.color,
             inherited_accent_color: parent.accent_color,
+            dark_scheme: used_dark_scheme,
         };
 
         let mut text_env_mut: Option<crate::values::TextEnv> = None;

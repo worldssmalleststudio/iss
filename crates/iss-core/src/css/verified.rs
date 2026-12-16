@@ -2201,6 +2201,9 @@ fn fmt_color_expr<S: Storage>(expr: &ColorExpr<S>) -> String {
     match expr {
         ColorExpr::Solid(c) => fmt_color(*c),
         ColorExpr::Inherit => String::from("inherit"),
+        ColorExpr::LightDark { light, dark } => {
+            format!("light-dark({}, {})", fmt_color(*light), fmt_color(*dark))
+        }
         ColorExpr::CurrentColor { alpha: None } => String::from("currentColor"),
         ColorExpr::CurrentColor {
             alpha: Some(AlphaMod::Fixed(a)),
