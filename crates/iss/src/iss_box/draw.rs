@@ -1838,7 +1838,10 @@ where
             return;
         };
 
-        let explicit_text_color = cfg.text_color;
+        let explicit_text_color = cfg
+            .text_deferred
+            .map(|d| d.resolve(style.text_color, cfg.own_color_scheme))
+            .or(cfg.text_color);
         let resolved_text_color = explicit_text_color.unwrap_or(style.text_color);
         let mut child_style = renderer::Style {
             text_color: match explicit_text_color {
@@ -1942,7 +1945,16 @@ where
         let has_shadow = quad_shadow.color.a > 0.0;
         let raw_bg_color = cfg
             .background
-            .or_else(|| cfg.bg_is_current.then_some(resolved_text_color))
+            .or_else(|| {
+                cfg.bg_is_current.then(|| {
+                    crate::deferred_color::resolve_or(
+                        cfg.bg_deferred,
+                        resolved_text_color,
+                        resolved_text_color,
+                        cfg.own_color_scheme,
+                    )
+                })
+            })
             .map(|c| scale_color_alpha(c, fallback_opacity));
         let bg_color = match (forced_pal, raw_bg_color) {
             (Some(pal), Some(c)) if c.a > 0.001 => {
@@ -1954,8 +1966,16 @@ where
             (_, c) => c,
         };
         let mut border_colors = if eff_border_widths.iter().any(|&w| w > 0.0) {
-            cfg.border_colors.map(|opt| {
-                scale_color_alpha(opt.unwrap_or(resolved_text_color), fallback_opacity)
+            std::array::from_fn::<Color, 4, _>(|i| {
+                let side = cfg.border_colors[i].unwrap_or_else(|| {
+                    crate::deferred_color::resolve_or(
+                        cfg.border_deferred[i],
+                        resolved_text_color,
+                        resolved_text_color,
+                        cfg.own_color_scheme,
+                    )
+                });
+                scale_color_alpha(side, fallback_opacity)
             })
         } else {
             [Color::TRANSPARENT; 4]

@@ -864,6 +864,18 @@ impl Drop for TextEnvGuard {
     }
 }
 
+/// Returns the inherited `font-size` (px) of the innermost ancestor that propagated its live
+/// text environment through [`TextEnvGuard`], or the Tailwind Preflight root size (`16px`).
+#[inline]
+pub(crate) fn current_inherited_font_size_px() -> f32 {
+    FrameContext::with(|fc| {
+        fc.text_env_stack
+            .borrow()
+            .last()
+            .map_or(iss_core::values::TextEnv::TAILWIND_PREFLIGHT.font_size_px, |env| env.font_size_px)
+    })
+}
+
 /// Returns the active live `(InheritedEnv, EvalEnv)` from [`FrameContext`] for single-pass
 /// `StyleSpec::compute(&inherited, &eval_env)`.
 pub(crate) fn current_live_compute_env(

@@ -54,6 +54,16 @@ pub struct IssFlex<'a, Message, Theme, Renderer> {
     already_rtl_flipped: bool,
     block_auto_width: bool,
     has_backdrop_host_child: bool,
+    inline_formatting: Option<InlineFormatting>,
+}
+
+/// Own typography of a non-flex (`block` / `inline-block` / `flow-root`) row that establishes a
+/// CSS 2.2 Section 10.8 inline formatting context for its inline-level children. `None` fields
+/// inherit the ancestor text environment at layout time.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct InlineFormatting {
+    pub(crate) font_size: Option<f32>,
+    pub(crate) line_height: Option<iss_core::LineHeight>,
 }
 
 impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer>
@@ -95,6 +105,7 @@ where
             already_rtl_flipped: false,
             block_auto_width: false,
             has_backdrop_host_child,
+            inline_formatting: None,
         }
     }
 }
@@ -115,6 +126,14 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
     #[inline]
     pub(crate) fn with_divider(mut self, divider: Option<IssFlexDivider>) -> Self {
         self.divider = divider.filter(|d| d.width > 0.0);
+        self
+    }
+
+    /// Makes this row an inline formatting context root: children are inline-level boxes sharing
+    /// one line box aligned by `vertical-align` against the row's strut (no flex stretching).
+    #[inline]
+    pub(crate) fn with_inline_formatting(mut self, ifc: Option<InlineFormatting>) -> Self {
+        self.inline_formatting = ifc;
         self
     }
 
@@ -347,10 +366,33 @@ where
             .as_ref()
             .and_then(|o| o.align_content)
             .unwrap_or(self.align_content);
-        let eff_align_items = dyn_ov
-            .as_ref()
-            .and_then(|o| o.align_items)
-            .unwrap_or(self.align_items);
+        // CSS 2.2 Section 10.8 inline formatting context: the strut carries the row's own font
+        // and `line-height`; `align-items` / `align-self` do not apply to inline-level boxes.
+        let ifc_is_row = matches!(
+            dyn_ov
+                .as_ref()
+                .and_then(|o| o.flex_direction)
+                .unwrap_or(self.direction),
+            FlexDirection::Row | FlexDirection::RowReverse
+        );
+        let ifc_strut = self
+            .inline_formatting
+            .filter(|_| ifc_is_row)
+            .map(|ifc| {
+                let fs = ifc
+                    .font_size
+                    .unwrap_or_else(crate::frame_context::current_inherited_font_size_px);
+                let lh = crate::typography::shaper::resolve_line_height_px(ifc.line_height, fs);
+                super::inline_line::LineBoxStrut::new(fs, lh)
+            });
+        let eff_align_items = if ifc_strut.is_some() {
+            AlignItems::Start
+        } else {
+            dyn_ov
+                .as_ref()
+                .and_then(|o| o.align_items)
+                .unwrap_or(self.align_items)
+        };
         let eff_rtl_flipped = dyn_ov
             .as_ref()
             .map_or(self.already_rtl_flipped, |o| o.rtl_flipped);
@@ -517,7 +559,13 @@ where
             .children
             .iter()
             .enumerate()
-            .map(|(i, c)| read_flex_child_meta(c, &tree.children[i], is_row))
+            .map(|(i, c)| {
+                let mut m = read_flex_child_meta(c, &tree.children[i], is_row);
+                if ifc_strut.is_some() {
+                    m.align_self = None;
+                }
+                m
+            })
             .collect();
 
         // In-flow flex items ordered stably by `order-*` (excludes hidden, sr-only, and
@@ -833,6 +881,9 @@ where
                     if dynamic_cross || dyn_selector_child {
                         metas[i] =
                             read_flex_child_meta(&self.children[i], &tree.children[i], is_row);
+                        if ifc_strut.is_some() {
+                            metas[i].align_self = None;
+                        }
                     }
                     let raw_pm = if is_row {
                         probe.size().width
@@ -886,6 +937,9 @@ where
                 );
                 if dynamic_cross || dyn_selector_child {
                     metas[i] = read_flex_child_meta(&self.children[i], &tree.children[i], is_row);
+                    if ifc_strut.is_some() {
+                        metas[i].align_self = None;
+                    }
                 }
                 let raw_pm = if is_row {
                     probe.size().width
@@ -1301,6 +1355,9 @@ where
                     if dynamic_cross {
                         metas[i] =
                             read_flex_child_meta(&self.children[i], &tree.children[i], is_row);
+                        if ifc_strut.is_some() {
+                            metas[i].align_self = None;
+                        }
                     }
                     laid
                 };
@@ -1315,6 +1372,54 @@ where
                     }
                 });
                 nodes[i] = Some(node);
+            }
+        }
+
+        // 5b. Inline formatting context: measure each inline-level box's real baseline (first
+        // in-flow line box baseline, or the bottom margin edge when it has no line boxes per
+        // CSS 2.2 Section 10.8.1) and align every line box against the strut.
+        let mut ifc_tops: Vec<f32> = Vec::new();
+        let mut ifc_line_heights: Vec<f32> = Vec::new();
+        if let Some(strut) = ifc_strut {
+            ifc_tops.resize(n, 0.0);
+            for line in &lines {
+                let mut items = Vec::with_capacity(line.len());
+                for &i in line {
+                    let Some(node) = nodes[i].as_ref() else {
+                        items.push(super::inline_line::LineBoxItem {
+                            height: 0.0,
+                            baseline: 0.0,
+                            align: metas[i].vertical_align,
+                        });
+                        continue;
+                    };
+                    let size = node.size();
+                    let guard = crate::frame_context::FirstBaselineProbeGuard::enter();
+                    let tight = layout::Limits::new(size, size);
+                    let relaid = {
+                        let _flex_guard =
+                            crate::frame_context::FlexItemLayoutGuard::enter_with_stretch(true, 0);
+                        self.children[i]
+                            .as_widget_mut()
+                            .layout(&mut tree.children[i], renderer, &tight)
+                    };
+                    let baseline = guard
+                        .take_local_baseline()
+                        .map_or(size.height, |b| super::first_leaf_y_offset(&relaid) + b);
+                    drop(guard);
+                    nodes[i] = Some(relaid);
+                    item_baseline[i] = baseline;
+                    items.push(super::inline_line::LineBoxItem {
+                        height: size.height,
+                        baseline,
+                        align: metas[i].vertical_align,
+                    });
+                }
+                let (line_h, tops) = super::inline_line::align_line_box(&strut, &items);
+                for (&i, t) in line.iter().zip(tops) {
+                    ifc_tops[i] = t;
+                }
+                ifc_line_heights.push(line_h);
             }
         }
 
@@ -1345,6 +1450,9 @@ where
                 }
             })
             .collect();
+        if !ifc_line_heights.is_empty() {
+            line_cross.clone_from(&ifc_line_heights);
+        }
 
         let num_lines = lines.len();
         let total_lines_cross: f32 =
@@ -1462,7 +1570,7 @@ where
             // Precompute effective CSS line-box bottom when vertical-align items (e.g. `align-sub`)
             // extend below the nominal line cross size `lc`.
             let mut effective_lc = lc;
-            if is_row {
+            if is_row && ifc_strut.is_none() {
                 let base_y = if line_max_baseline > 0.0 {
                     line_max_baseline
                 } else {
@@ -1624,7 +1732,9 @@ where
                     node.size().width
                 };
 
-                let cross_off = if has_auto_cross {
+                let cross_off = if ifc_strut.is_some() {
+                    ifc_tops[i].round()
+                } else if has_auto_cross {
                     let free_c = (snap_lc - actual_cross).max(0.0);
                     match (auto_cross_start, auto_cross_end) {
                         (true, true) => (free_c * 0.5).round(),

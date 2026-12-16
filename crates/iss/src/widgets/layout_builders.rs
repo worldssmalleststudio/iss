@@ -146,6 +146,16 @@ where
     let wrap = style.flex_wrap().unwrap_or(FlexWrap::Nowrap);
     let align_content = style.align_content().unwrap_or(AlignContent::Normal);
     let align_items = style.align_items().unwrap_or(AlignItems::Stretch);
+    // A non-flex (`block` / `inline-block` / `flow-root`) row lays its children out as
+    // inline-level boxes in one CSS 2.2 Section 10.8 line box (`vertical-align`, strut).
+    let inline_formatting = matches!(
+        style.display(),
+        Some(Display::Block | Display::InlineBlock | Display::Inline | Display::FlowRoot)
+    )
+    .then(|| crate::flex_grid::InlineFormatting {
+        font_size: style.font_size(),
+        line_height: style.resolved_line_height(),
+    });
 
     let flex = IssFlex::new(
         children_vec,
@@ -160,6 +170,7 @@ where
         inner_height,
     )
     .with_rtl_flipped(style.rtl_flipped())
+    .with_inline_formatting(inline_formatting)
     .with_space_main(space_x, space_x_rev)
     .with_divider(divider)
     .with_surface_visual_hash(delegate_surface_visual_hash(style));
@@ -911,6 +922,10 @@ where
         is_block_container: false,
         background: None,
         bg_is_current: false,
+        bg_deferred: None,
+        border_deferred: [None; 4],
+        text_deferred: None,
+        own_color_scheme: None,
         bg_current_color_source: None,
         filter_chain,
         backdrop_filter_chain,

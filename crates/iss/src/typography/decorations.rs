@@ -478,6 +478,11 @@ fn build_text_config<'a>(
         line_height: style.resolved_line_height(),
         font_override: FontOverride::from_style(style),
         color: text_color,
+        color_deferred: crate::deferred_color::DeferredColor::from_style(
+            style,
+            iss_core::schema::PropId::Color,
+        ),
+        own_color_scheme: style.color_scheme(),
         text_align: style.text_align().unwrap_or(TextAlign::Start),
         white_space: ws,
         truncate: style.truncate(),
@@ -574,7 +579,10 @@ fn draw_text_config<Theme, Renderer>(
     let base_color = if let Some(pal) = forced_pal {
         scale_a(pal.canvas_text)
     } else {
-        match cfg.color.or(tstyle.color) {
+        let deferred = cfg
+            .color_deferred
+            .map(|d| d.resolve(defaults.text_color, cfg.own_color_scheme));
+        match deferred.or(cfg.color).or(tstyle.color) {
             Some(c) => scale_a(c),
             // Inherited `defaults.text_color` already carries ancestor `IssBox` fallback opacity.
             None => defaults.text_color,

@@ -226,6 +226,9 @@ impl IssItemMeta {
                 has_explicit_height: style.has_authored_base_height(),
                 has_dynamic_width: style.has_conditional_width(),
                 has_dynamic_height: style.has_conditional_height(),
+                // `vertical-align` positions inline-level boxes in an inline formatting context
+                // line box even when no flex/grid item property is authored.
+                vertical_align: style.vertical_align(),
                 content_extra_x,
                 content_extra_y,
                 margin_auto_mask: style.margin_auto_mask(),
@@ -1253,6 +1256,15 @@ pub(crate) struct IssBoxConfig {
     pub(crate) is_block_container: bool,
     pub(crate) background: Option<Color>,
     pub(crate) bg_is_current: bool,
+    /// Draw-time `bg-current/<alpha>` or `light-dark()` background (implies `bg_is_current`).
+    pub(crate) bg_deferred: Option<crate::deferred_color::DeferredColor>,
+    /// Draw-time per-side (`[top, right, bottom, left]`) border colors; the matching
+    /// `border_colors` entry is `None` so the side keeps the `currentColor` path.
+    pub(crate) border_deferred: [Option<crate::deferred_color::DeferredColor>; 4],
+    /// Draw-time `light-dark()` / `currentColor`-alpha text color overriding `text_color`.
+    pub(crate) text_deferred: Option<crate::deferred_color::DeferredColor>,
+    /// Own authored `scheme-*` (`None` inherits the ancestor color-scheme).
+    pub(crate) own_color_scheme: Option<iss_core::ColorScheme>,
     pub(crate) bg_current_color_source: Option<Box<IssStyle>>,
     pub(crate) filter_chain: iss_core::values::FilterChain,
     pub(crate) backdrop_filter_chain: iss_core::values::FilterChain,
@@ -1436,6 +1448,11 @@ impl IssBoxConfig {
             h.color(bg);
         } else if self.bg_is_current {
             h.u64(2);
+            if let Some(d) = self.bg_deferred {
+                for w in d.hash_words() {
+                    h.u64(u64::from(w));
+                }
+            }
         } else {
             h.u64(0);
         }

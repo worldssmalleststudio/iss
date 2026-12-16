@@ -86,13 +86,16 @@ pub(crate) fn blink_baseline_y(line_height_px: f32, ascent_px: f32, descent_px: 
     b_asc + half_leading
 }
 
+/// Inter / standard sans-serif `hhea` ascent ratio (`2728 / 2816`).
+pub(crate) const SANS_ASCENT_RATIO: f32 = 2728.0 / 2816.0;
+/// Inter / standard sans-serif `hhea` descent ratio (`680 / 2816`).
+pub(crate) const SANS_DESCENT_RATIO: f32 = 680.0 / 2816.0;
+
 /// Estimates Blink-parity baseline Y inside a single line box when only `(font_size_px, line_height_px)`
 /// are known (e.g. `FlexGridItemMeta::baseline_hint` before font shaping), using Inter / standard
 /// sans-serif ascent/descent ratios (`2728/2816` and `680/2816`) through [`blink_baseline_y`].
 #[inline]
 pub(crate) fn blink_estimated_baseline_y(font_size_px: f32, line_height_px: f32) -> f32 {
-    const SANS_ASCENT_RATIO: f32 = 2728.0 / 2816.0;
-    const SANS_DESCENT_RATIO: f32 = 680.0 / 2816.0;
     blink_baseline_y(
         line_height_px,
         font_size_px * SANS_ASCENT_RATIO,

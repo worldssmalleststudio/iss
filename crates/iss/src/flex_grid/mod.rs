@@ -2,8 +2,10 @@
 
 mod flex;
 mod grid;
+mod inline_line;
 
 pub use flex::IssFlex;
+pub(crate) use flex::InlineFormatting;
 pub(crate) use flex::{
     element_tag_may_need_backdrop_host, is_backdrop_host_flex_tag, is_block_flex_tag,
     IssFlexDivider,
@@ -78,6 +80,7 @@ where
             margin_auto_mask: meta.flex_grid.margin_auto_mask,
             content_extra_x: meta.flex_grid.content_extra_x,
             content_extra_y: meta.flex_grid.content_extra_y,
+            vertical_align: meta.flex_grid.vertical_align,
             ..Default::default()
         };
     }
@@ -116,6 +119,7 @@ where
             margin_auto_mask: meta.flex_grid.margin_auto_mask,
             content_extra_x: meta.flex_grid.content_extra_x,
             content_extra_y: meta.flex_grid.content_extra_y,
+            vertical_align: meta.flex_grid.vertical_align,
             ..Default::default()
         };
     }

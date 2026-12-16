@@ -4764,9 +4764,22 @@ fn invariant_tab4_round2_live_snap_trajectory_resize_wrap_and_field_sizing() {
             shell.redraw_request() != iced::window::RedrawRequest::Wait
         };
 
+        // 0. CSS Scroll Snap 1 Section 6.2 (Chromium snap-after-layout): a `snap-mandatory` deck
+        // comes to rest on a valid snap position as soon as it is laid out, so the inner deck
+        // starts on Card 01 (`p-2` => 8.0) rather than on the non-snap offset 0.0.
+        let (outer_initial, inner_initial) = read_offsets(&mut root, &mut tree, &node);
+        assert!(
+            outer_initial.abs() < 0.01,
+            "non-snap outer scrollable must stay at 0.0 after layout, got {outer_initial}"
+        );
+        assert!(
+            (inner_initial - 8.0).abs() < 0.01,
+            "mandatory snap deck must rest on Card 01 (8.0) right after layout, got {inner_initial}"
+        );
+
         // 1a. Single discrete wheel tick DOWN (`Lines { y: -1.0 }`): must NOT teleport +60px on the
         // wheel event, and must glide monotonically with ZERO stall frames and decelerating steps
-        // from 0.0 -> 128.0 (Card 02) while outer scrollable stays at 0.0!
+        // from Card 01 (8.0) -> Card 02 (128.0) while outer scrollable stays at 0.0!
         dispatch(
             &mut root,
             &mut tree,
@@ -4780,8 +4793,8 @@ fn invariant_tab4_round2_live_snap_trajectory_resize_wrap_and_field_sizing() {
             "outer scrollable must not steal inner deck wheel scroll, got {outer_after_wheel}"
         );
         assert!(
-            inner_after_wheel.abs() < 0.01,
-            "discrete Lines wheel under scroll-smooth must NOT instant-jump before frame 1, got {inner_after_wheel}"
+            (inner_after_wheel - inner_initial).abs() < 0.01,
+            "discrete Lines wheel under scroll-smooth must NOT instant-jump before frame 1, got {inner_after_wheel} (rest {inner_initial})"
         );
 
         let mut trajectory = vec![inner_after_wheel];

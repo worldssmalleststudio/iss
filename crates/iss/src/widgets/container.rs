@@ -1623,12 +1623,29 @@ pub(crate) fn build_iss_box_config_with_ctx(
             has_explicit_height: rt.height_definite,
             has_dynamic_width: style.has_conditional_width(),
             has_dynamic_height: style.has_conditional_height(),
+            // `vertical-align` positions inline-level boxes in an inline formatting context
+            // line box even when no flex/grid item property is authored.
+            vertical_align: mask.contains(PropId::VerticalAlign).then_some(rt.vertical_align),
             content_extra_x: extra.width,
             content_extra_y: extra.height,
             margin_auto_mask: rt.margin_auto_mask,
             ..FlexGridItemMeta::default()
         }
     };
+    let border_side_props = [
+        PropId::BorderTopColor,
+        PropId::BorderRightColor,
+        PropId::BorderBottomColor,
+        PropId::BorderLeftColor,
+    ];
+    let border_deferred: [Option<crate::deferred_color::DeferredColor>; 4] =
+        std::array::from_fn(|i| {
+            if mask.contains(border_side_props[i]) {
+                crate::deferred_color::DeferredColor::from_style(style, border_side_props[i])
+            } else {
+                None
+            }
+        });
     let border_colors = if border_widths.iter().any(|&w| w > 0.0)
         && !border_styles.is_all_none_or_hidden()
     {
@@ -1640,7 +1657,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
         ];
         let side_kws = style.border_side_color_keywords();
         let resolve_side = |idx: usize| {
-            if side_kws[idx].is_some() {
+            if side_kws[idx].is_some() || border_deferred[idx].is_some() {
                 None
             } else if mask.contains(side_props[idx]) {
                 Some(to_iced_color(rt.border_colors[idx]))
@@ -1667,7 +1684,16 @@ pub(crate) fn build_iss_box_config_with_ctx(
         (o.width_px, o.style, opt_col, o.offset_px)
     });
     let opacity = rt.opacity;
-    let bg_is_current = mask.contains(PropId::BackgroundColor) && style.bg_color_keyword().is_some();
+    let bg_deferred = if mask.contains(PropId::BackgroundColor) {
+        crate::deferred_color::DeferredColor::from_style(style, PropId::BackgroundColor)
+    } else {
+        None
+    };
+    let bg_is_current = mask.contains(PropId::BackgroundColor)
+        && (style.bg_color_keyword().is_some() || bg_deferred.is_some());
+    let own_color_scheme = mask
+        .contains(PropId::ColorScheme)
+        .then_some(computed.interaction.color_scheme);
     let raw_bg = if bg_is_current {
         None
     } else {
@@ -1790,6 +1816,14 @@ pub(crate) fn build_iss_box_config_with_ctx(
         is_block_container,
         background: raw_bg,
         bg_is_current,
+        bg_deferred,
+        border_deferred,
+        text_deferred: if mask.contains(PropId::Color) {
+            crate::deferred_color::DeferredColor::from_style(style, PropId::Color)
+        } else {
+            None
+        },
+        own_color_scheme,
         bg_current_color_source: style
             .has_bg_image_current_color()
             .then(|| Box::new(style.clone().into_owned())),

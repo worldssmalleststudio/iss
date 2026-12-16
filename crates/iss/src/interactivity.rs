@@ -855,7 +855,7 @@ pub fn snap_offset_for_items(
     match strictness {
         ScrollSnapStrictness::Mandatory => best_target,
         ScrollSnapStrictness::Proximity => {
-            if best_dist <= viewport_extent * 0.3 {
+            if best_dist <= crate::snap_scroll::proximity_range(snapport) {
                 best_target
             } else {
                 current_offset

@@ -41,6 +41,7 @@ mod backgrounds;
 mod borders;
 mod container_query;
 mod decorators;
+mod deferred_color;
 mod effects;
 mod filters;
 mod flex_grid;

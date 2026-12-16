@@ -321,6 +321,10 @@ pub(super) struct TextConfig<'a> {
     pub(super) line_height: Option<LineHeight>,
     pub(super) font_override: FontOverride,
     pub(super) color: Option<Color>,
+    /// Draw-time `light-dark()` / `currentColor`-alpha text color overriding `color`.
+    pub(super) color_deferred: Option<crate::deferred_color::DeferredColor>,
+    /// Own authored `scheme-*` used to resolve `color_deferred`.
+    pub(super) own_color_scheme: Option<iss_core::ColorScheme>,
     pub(super) text_align: TextAlign,
     pub(super) white_space: WhiteSpace,
     pub(super) truncate: bool,
