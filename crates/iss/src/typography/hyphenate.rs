@@ -165,7 +165,10 @@ pub(super) fn insert_soft_hyphens_auto(input: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(input.len() + input.len() / 4);
     let mut word_start: Option<usize> = None;
     for (idx, ch) in input.char_indices() {
-        if ch.is_ascii_alphabetic() {
+        // A word is a maximal run of Unicode letters plus authored soft hyphens, so a
+        // non-ASCII word (`straßenbahn`, `naïveté`) is never split into ASCII fragments that
+        // would be hyphenated with English patterns, and manual `\u{00AD}` hyphens are honored.
+        if ch.is_alphabetic() || ch == '\u{00AD}' {
             if word_start.is_none() {
                 word_start = Some(idx);
             }
@@ -198,5 +201,19 @@ mod tests {
             "expected hyphenation point before 'tion', got: {h:?}"
         );
         assert!(h.starts_with("Auto "), "short word 'Auto' must not hyphenate: {h:?}");
+    }
+
+    #[test]
+    fn q2_non_ascii_words_are_not_split_into_ascii_fragments() {
+        // A non-ASCII word must pass through untouched (no English patterns on `Stra` / `enbahn...`).
+        let w = "Stra\u{00DF}enbahnstation";
+        assert_eq!(insert_soft_hyphens_auto(w), w);
+        let accented = "caf\u{00E9}internationalization";
+        assert_eq!(insert_soft_hyphens_auto(accented), accented);
+        // Manual soft hyphens are honored: the word is kept exactly as authored.
+        let manual = "inter\u{00AD}nationalization";
+        assert_eq!(insert_soft_hyphens_auto(manual), manual);
+        // Plain ASCII words still hyphenate.
+        assert_ne!(insert_soft_hyphens_auto("internationalization"), "internationalization");
     }
 }

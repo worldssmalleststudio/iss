@@ -81,18 +81,23 @@ pub(crate) fn align_line_box(strut: &LineBoxStrut, items: &[LineBoxItem]) -> (f3
     }
     let mut line_h = max_bottom - min_top;
     let mut baseline_y = -min_top;
-    // `top` / `bottom` boxes are aligned against the line box after every baseline-relative box,
-    // growing it when taller (a taller `bottom` box pushes the baseline group down).
+    // `top` / `bottom` boxes are aligned against the line box after every baseline-relative box.
+    // A taller `bottom` box pushes the baseline group down; a taller `top` box only grows the
+    // line. Both are reduced over all items first so the result never depends on DOM order.
+    let mut max_top_h = 0.0_f32;
+    let mut max_bottom_h = 0.0_f32;
     for it in items {
         match it.align {
-            Some(VerticalAlign::Bottom) if it.height > line_h => {
-                baseline_y += it.height - line_h;
-                line_h = it.height;
-            }
-            Some(VerticalAlign::Top) if it.height > line_h => line_h = it.height,
+            Some(VerticalAlign::Top) => max_top_h = max_top_h.max(it.height),
+            Some(VerticalAlign::Bottom) => max_bottom_h = max_bottom_h.max(it.height),
             _ => {}
         }
     }
+    if max_bottom_h > line_h {
+        baseline_y += max_bottom_h - line_h;
+        line_h = max_bottom_h;
+    }
+    line_h = line_h.max(max_top_h);
     let tops = items
         .iter()
         .zip(rel)
@@ -166,5 +171,19 @@ mod tests {
         let (h2, tops2) = align_line_box(&s, &[item(60.0, 60.0, VerticalAlign::Bottom)]);
         assert_eq!(h2, 60.0);
         assert_eq!(tops2, vec![0.0]);
+    }
+
+    #[test]
+    fn q2_top_and_bottom_alignment_is_dom_order_independent() {
+        let s = LineBoxStrut::new(12.0, 18.0);
+        let top = item(40.0, 40.0, VerticalAlign::Top);
+        let bottom = item(30.0, 30.0, VerticalAlign::Bottom);
+        let base = item(10.0, 10.0, VerticalAlign::Baseline);
+        let (h_a, tops_a) = align_line_box(&s, &[top, bottom, base]);
+        let (h_b, tops_b) = align_line_box(&s, &[bottom, top, base]);
+        assert_eq!(h_a, h_b, "line height must not depend on Top/Bottom order");
+        assert_eq!(tops_a[2], tops_b[2], "baseline group shift must not depend on order");
+        assert_eq!(tops_a[0], tops_b[1], "top box offset");
+        assert_eq!(tops_a[1], tops_b[0], "bottom box offset");
     }
 }

@@ -736,7 +736,7 @@ impl UtilPointerEventsDemo {
 // ============================================================================
 
 const SELECT_TEXT_SAMPLE: &str = "Compile Tailwind utilities in Rust";
-const SELECT_ALL_TOKEN: &str = "iss-v0.4.0-simd128-preview";
+const SELECT_ALL_TOKEN: &str = "iss-v0.3.0-simd128-preview";
 
 pub struct UtilUserSelectDemo {
     pub active_mode: usize,

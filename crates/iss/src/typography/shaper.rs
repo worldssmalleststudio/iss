@@ -39,7 +39,7 @@ impl TextEnvLineHeightGuard {
 impl Drop for TextEnvLineHeightGuard {
     fn drop(&mut self) {
         if self.pushed {
-            crate::frame_context::FrameContext::with(|ctx| {
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
                 ctx.text_env_lh_stack.borrow_mut().pop();
             });
         }

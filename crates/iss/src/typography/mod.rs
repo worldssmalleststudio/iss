@@ -46,7 +46,7 @@ impl ListInsideIndentGuard {
 
 impl Drop for ListInsideIndentGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.list_inside_first_line_indent.set(self.0);
         });
     }

@@ -75,7 +75,7 @@ impl OverlayDrawGuard {
 impl Drop for OverlayDrawGuard {
     #[inline]
     fn drop(&mut self) {
-        FrameContext::with(|ctx| {
+        let _ = FrameContext::try_with(|ctx| {
             ctx.overlay_draw_bounds.set(self.prev_bounds);
             ctx.overlay_viewport_size.set(self.prev_viewport_size);
             ctx.overlay_confirmed_device_epoch
@@ -121,7 +121,7 @@ impl RenderScaleGuard {
 impl Drop for RenderScaleGuard {
     #[inline]
     fn drop(&mut self) {
-        FrameContext::with(|ctx| ctx.explicit_render_scale.set(self.prev));
+        let _ = FrameContext::try_with(|ctx| ctx.explicit_render_scale.set(self.prev));
     }
 }
 
@@ -186,7 +186,7 @@ impl Drop for FallbackOpacityGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            FrameContext::with(|ctx| ctx.inherited_fallback_opacity.set(self.prev));
+            let _ = FrameContext::try_with(|ctx| ctx.inherited_fallback_opacity.set(self.prev));
         }
     }
 }
@@ -204,7 +204,7 @@ pub fn with_fallback_opacity_mode<R>(f: impl FnOnce() -> R) -> R {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
-            FrameContext::with(|ctx| ctx.force_fallback_opacity.set(self.0));
+            let _ = FrameContext::try_with(|ctx| ctx.force_fallback_opacity.set(self.0));
         }
     }
     let prev = FrameContext::with(|ctx| ctx.force_fallback_opacity.replace(true));

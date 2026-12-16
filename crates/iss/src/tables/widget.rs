@@ -175,13 +175,23 @@ where
                 for c in 0..num_cols {
                     st.col_widths[c] = st.scratch_explicit[c].unwrap_or(each);
                 }
+                // CSS 2.1 fixed layout: when every column is explicit and they undershoot the
+                // table width, the surplus is shared across all columns proportionally; when they
+                // overshoot, the table grows to the column sum instead of crushing the last column.
+                if auto_count == 0 && used > 0.0 && used < avail_cols_w {
+                    let scale = avail_cols_w / used;
+                    for w in st.col_widths.iter_mut() {
+                        *w *= scale;
+                    }
+                }
+                let columns_total: f32 = st.col_widths.iter().sum();
                 // Snap columns cleanly to integer pixels via cumulative rounding matching Blink.
                 let mut prev_end = 0.0f32;
                 let mut running = 0.0f32;
                 for (c, w) in st.col_widths.iter_mut().enumerate() {
                     running += *w;
                     let end = if c + 1 == num_cols {
-                        avail_cols_w.round()
+                        columns_total.round()
                     } else {
                         running.round()
                     };
@@ -196,6 +206,8 @@ where
                 st.scratch_explicit.clear();
                 st.scratch_explicit.resize(num_cols, None);
                 let probe_max = layout::Limits::new(Size::ZERO, Size::new(10000.0, 10000.0));
+                // `table-auto` max-content measurement is a throwaway probe.
+                let _max_probe_guard = crate::frame_context::ThrowawayProbeGuard::enter();
                 let mut idx = base_idx;
                 for row in &mut self.rows {
                     for (c, cell) in row.cells.iter_mut().enumerate() {
@@ -267,6 +279,7 @@ where
                         st.scratch_min_w.clear();
                         st.scratch_min_w.resize(num_cols, 0.0);
                         let probe_min = layout::Limits::new(Size::ZERO, Size::new(1.0, 10000.0));
+                        let _min_probe_guard = crate::frame_context::ThrowawayProbeGuard::enter();
                         let mut idx = base_idx;
                         for row in &mut self.rows {
                             for (c, cell) in row.cells.iter_mut().enumerate() {
@@ -910,11 +923,12 @@ where
             };
             let row_over = has_hover && cursor.is_over(row_rect);
             let (eff_row_bg, eff_row_tc) = if row_over {
-                if let (Some(rs), Some((bctx, dops, _))) = (&row.selector_style, &live_draw_env) {
+                if let (Some(rs), Some((bctx, dops, direct))) = (&row.selector_style, &live_draw_env)
+                {
                     let mut rctx = bctx.clone();
                     rctx.child_pos = Some(iss_core::ChildPosition::new(r_idx, row_count));
                     rctx.self_states = rctx.self_states.union(iss_core::NodeStateFlags::HOVER);
-                    let res = crate::selector_ctx::resolve_cascaded_style(rs, &rctx, dops, &[]);
+                    let res = crate::selector_ctx::resolve_cascaded_style(rs, &rctx, dops, direct);
                     let sr = res.as_style_ref();
                     (
                         sr.bg()
@@ -944,7 +958,7 @@ where
                         .resolve(cell_rect.width, cell_rect.height)
                 };
                 let (eff_cell_bg, eff_cell_tc) = if has_hover && cursor.is_over(cell_rect) {
-                    if let (Some(cs), Some((bctx, dops, _))) =
+                    if let (Some(cs), Some((bctx, dops, direct))) =
                         (&cell.selector_style, &live_draw_env)
                     {
                         let mut cctx = bctx.clone();
@@ -952,7 +966,7 @@ where
                         cctx.self_states =
                             cctx.self_states.union(iss_core::NodeStateFlags::HOVER);
                         let res =
-                            crate::selector_ctx::resolve_cascaded_style(cs, &cctx, dops, &[]);
+                            crate::selector_ctx::resolve_cascaded_style(cs, &cctx, dops, direct);
                         let sr = res.as_style_ref();
                         (
                             sr.bg()

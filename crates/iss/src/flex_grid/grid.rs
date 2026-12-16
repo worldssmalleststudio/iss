@@ -1012,7 +1012,10 @@ where
             None
         };
         let subgrid_rows_ctx = if matches!(eff_template_rows, Some(ResolvedGridTemplate::Subgrid)) {
-            crate::frame_context::FrameContext::with(|fc| fc.subgrid_rows_stack.borrow().last().cloned())
+            crate::frame_context::FrameContext::with(|fc| {
+                fc.subgrid_rows_reads.set(fc.subgrid_rows_reads.get().wrapping_add(1));
+                fc.subgrid_rows_stack.borrow().last().cloned()
+            })
         } else {
             None
         };
@@ -1459,6 +1462,8 @@ where
                         )
                     });
                     if needs_col_max {
+                        // `max-content` probes are throwaway: children must not persist state.
+                        let _throwaway = crate::frame_context::ThrowawayProbeGuard::enter();
                         let node = self.children[i].as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
@@ -1623,11 +1628,18 @@ where
             });
             let bl_guard =
                 (ay == AlignItems::Baseline).then(crate::frame_context::FirstBaselineProbeGuard::enter);
+            let subgrid_reads_before =
+                crate::frame_context::FrameContext::with(|fc| fc.subgrid_rows_reads.get());
             let node = self.children[i].as_widget_mut().layout(
                 &mut tree.children[i],
                 renderer,
                 &probe_limits,
             );
+            // A child that consumed an inherited row-track context was measured against tracks
+            // that are not final yet; it must be re-laid out in Pass 6 under `SubgridRowsGuard`.
+            let measured_subgrid_rows = crate::frame_context::FrameContext::with(|fc| {
+                fc.subgrid_rows_reads.get() != subgrid_reads_before
+            });
             let h = node.size().height;
             if let Some(ref g) = bl_guard {
                 let bl = g
@@ -1643,7 +1655,7 @@ where
                 }
             }
             drop(bl_guard);
-            row_nodes[i] = Some(node);
+            row_nodes[i] = (!measured_subgrid_rows).then_some(node);
             if !h.is_finite() {
                 continue;
             }

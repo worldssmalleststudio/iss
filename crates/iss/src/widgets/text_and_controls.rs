@@ -92,7 +92,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = if !style.has_direct_child_entries() {
@@ -251,7 +251,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let needs_box = style.has_padding()

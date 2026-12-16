@@ -421,7 +421,7 @@ pub(super) fn wrap_paragraph_with_floats<P: Paragraph<Font = Font>>(
         }
 
         let allow_shy_here =
-            (cfg.hyphens_manual || (cfg.hyphens_auto && cur_line.is_empty())) && tok.contains('\u{00AD}');
+            (cfg.hyphens_manual || cfg.hyphens_auto) && tok.contains('\u{00AD}');
         if allow_shy_here {
             let mut best_split: Option<usize> = None;
             let mut prev_seg_start = 0usize;

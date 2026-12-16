@@ -15,6 +15,7 @@ mod m19_responsive_dark;
 mod m20_theme_vars;
 mod parser_spec_v04;
 mod pass_q2_core;
+mod pass_q2_parser;
 mod style_spec_laws;
 mod v4_wave1;
 mod v4_wave2;

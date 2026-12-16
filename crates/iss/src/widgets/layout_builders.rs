@@ -87,7 +87,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let children_vec = wrap_direct_children_if_needed(children, style);
@@ -302,7 +302,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let children_vec = wrap_direct_children_if_needed(children, style);
@@ -504,7 +504,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let layers_vec: Vec<Element<'a, Message, Theme, Renderer>> = layers
@@ -553,7 +553,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -594,7 +594,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let (box_w, box_h, _) = resolve_box_lengths(&style);
@@ -666,7 +666,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let children_vec = wrap_direct_children_if_needed(children, &style);
@@ -748,7 +748,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -796,7 +796,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let deco = crate::layout_widgets::InlineDecorationStyle::from_style(&style);
@@ -1038,3 +1038,29 @@ where
     };
     IssBox::new(elem, cfg).into()
 }
+
+#[cfg(test)]
+mod q2_tests {
+    use super::*;
+
+    type El = Element<'static, (), iced::Theme, iced::Renderer>;
+
+    fn is_hidden(classes: &str) -> bool {
+        let style = iss_core::parse_classes(classes).expect("valid classes");
+        let el: El = row_tw(Vec::<El>::new(), style);
+        is_hidden_element(&el)
+    }
+
+    #[test]
+    fn display_none_with_variant_overrides_keeps_the_real_widget() {
+        // Plain `hidden` is replaced by the zero-size placeholder at build time.
+        assert!(is_hidden("hidden"));
+        // `hidden` that a variant can flip back on must stay a real widget so the override works.
+        assert!(!is_hidden("hidden dark:block"));
+        assert!(!is_hidden("hidden group-hover:flex"));
+        assert!(!is_hidden("hidden md:flex"));
+        // Unrelated variants do not keep a statically hidden element alive.
+        assert!(is_hidden("hidden hover:bg-red-500"));
+    }
+}
+

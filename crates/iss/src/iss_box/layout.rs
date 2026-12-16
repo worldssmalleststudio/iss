@@ -84,6 +84,28 @@ where
         )
     }
 
+    /// `(width, height)` flags for a sole child whose authored size is relative to the content box
+    /// (`w-1/2`, `h-1/2`, `h-[50%]`, `calc(100% - x)`) while its layout hint is `Shrink`
+    /// (`surface_size_hint` downgrades fractions for aspect/sized wrappers). Such a child needs a
+    /// finite parent extent, so the aligned / overflow uncapping must not hand it infinity.
+    #[inline]
+    fn child_relative_axes(child_hint: Size<Length>, child_trees: &[Tree]) -> (bool, bool) {
+        let Some(tree) = child_trees.first() else {
+            return (false, false);
+        };
+        let Some(st) = super::downcast_box_tree_state(super::unwrap_transparent_scopes(tree)) else {
+            return (false, false);
+        };
+        let m = &st.meta.flex_grid;
+        let rel = |hint: Length, explicit: bool| {
+            explicit && !hint.is_fill() && !matches!(hint, Length::Fixed(_))
+        };
+        (
+            rel(child_hint.width, m.has_explicit_width),
+            rel(child_hint.height, m.has_explicit_height),
+        )
+    }
+
     #[inline]
     pub(super) fn surface_size_hint(cfg: &IssBoxConfig) -> Size<Length> {
         let mut s = Size::new(cfg.width, cfg.height);
@@ -1322,20 +1344,21 @@ where
             let align_child_fill_w = cfg.align_x.is_some();
             let align_child_fill_h = cfg.align_y.is_some();
             let child_hint = content.as_widget().size();
+            let (child_rel_w, child_rel_h) = Self::child_relative_axes(child_hint, child_trees);
             let inner_min_w =
-                if cfg.allow_overflow_x && !align_child_fill_w && !child_hint.width.is_fill() {
+                if cfg.allow_overflow_x && !align_child_fill_w && !child_hint.width.is_fill() && !child_rel_w {
                     0.0
                 } else {
                     base_inner.min().width
                 };
             let inner_min_h =
-                if cfg.allow_overflow_y && !align_child_fill_h && !child_hint.height.is_fill() {
+                if cfg.allow_overflow_y && !align_child_fill_h && !child_hint.height.is_fill() && !child_rel_h {
                     0.0
                 } else {
                     base_inner.min().height
                 };
             let inner_max_w =
-                if cfg.allow_overflow_x && !align_child_fill_w && !child_hint.width.is_fill() {
+                if cfg.allow_overflow_x && !align_child_fill_w && !child_hint.width.is_fill() && !child_rel_w {
                     f32::INFINITY
                 } else {
                     base_inner.max().width
@@ -1346,7 +1369,10 @@ where
             // symmetrically across the box instead of being crushed to `content_h` and pinned
             // against `padding-top`.
             let inner_max_h =
-                if (cfg.allow_overflow_y || cfg.align_y.is_some()) && !child_hint.height.is_fill() {
+                if (cfg.allow_overflow_y || cfg.align_y.is_some())
+                    && !child_hint.height.is_fill()
+                    && !child_rel_h
+                {
                     f32::INFINITY
                 } else {
                     base_inner.max().height
@@ -1420,6 +1446,7 @@ where
         }
 
         let child_hint = content.as_widget().size();
+        let (child_rel_w, _child_rel_h) = Self::child_relative_axes(child_hint, child_trees);
         let child_has_explicit_fixed_h = !cfg.content_is_layout_delegate
             && !child_hint.height.is_fill()
             && (matches!(child_hint.height, Length::Fixed(_))
@@ -1443,7 +1470,9 @@ where
             child_is_block_auto_w && definite_base_w && !cfg.allow_overflow_x;
         let inner_min_w = if stretch_block_w {
             base_max_w
-        } else if loose_child || (cfg.allow_overflow_x && !child_hint.width.is_fill()) {
+        } else if loose_child
+            || (cfg.allow_overflow_x && !child_hint.width.is_fill() && !child_rel_w)
+        {
             0.0
         } else {
             base_inner.min().width
@@ -1457,7 +1486,7 @@ where
         } else {
             base_inner.min().height
         };
-        let inner_max_w = if cfg.allow_overflow_x && !child_hint.width.is_fill() {
+        let inner_max_w = if cfg.allow_overflow_x && !child_hint.width.is_fill() && !child_rel_w {
             f32::INFINITY
         } else {
             base_inner.max().width

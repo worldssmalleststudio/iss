@@ -60,7 +60,7 @@ impl Drop for ThemeScopeGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            crate::frame_context::FrameContext::with(|ctx| ctx.current_theme_scope.set(self.prev));
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.current_theme_scope.set(self.prev));
             crate::selector_ctx::dec_selector_depth();
         }
     }
@@ -338,7 +338,7 @@ impl Drop for IssThemeTokenStackGuard {
         if self.pushed == 0 {
             return;
         }
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.theme_token_depth
                 .set(ctx.theme_token_depth.get().saturating_sub(self.pushed as u32));
             let mut st = ctx.theme_token_stack.borrow_mut();
@@ -1258,7 +1258,7 @@ impl Drop for IssThemeTokenGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            crate::frame_context::FrameContext::with(|ctx| {
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
                 ctx.theme_token_depth
                     .set(ctx.theme_token_depth.get().saturating_sub(1));
                 ctx.theme_token_stack.borrow_mut().pop();

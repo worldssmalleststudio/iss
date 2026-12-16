@@ -43,7 +43,7 @@ impl ActiveClipGuard {
 
 impl Drop for ActiveClipGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.active_clip_stack.borrow_mut().truncate(self.prev_len);
         });
     }

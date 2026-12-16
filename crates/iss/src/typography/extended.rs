@@ -32,6 +32,58 @@ use super::wrap::{
 };
 use super::{apply_text_transform, resolve_horizontal_align_dir, FontOverride};
 
+/// Byte offset in `para` (always a `char` boundary) just past the characters that produced the
+/// wrapped, transformed first line `line0`. The wrapper may strip collapsed whitespace, drop soft
+/// hyphens, or append a synthesized trailing `-`, so lengths cannot be compared directly: the
+/// original paragraph is walked character by character instead.
+pub(super) fn first_line_split_byte(
+    para: &str,
+    line0: &str,
+    transform: Option<iss_core::TextTransform>,
+) -> usize {
+    let mut want = line0.chars().peekable();
+    let mut end = 0usize;
+    for (idx, ch) in para.char_indices() {
+        let hyphen_only_left = {
+            let mut rest = want.clone();
+            matches!((rest.next(), rest.next()), (Some('-'), None))
+        };
+        let exhausted = want.peek().is_none() || hyphen_only_left;
+        if ch == '\u{00AD}' {
+            // The break happens at the soft hyphen: it belongs to the first line's source text.
+            end = idx + ch.len_utf8();
+            if exhausted {
+                break;
+            }
+            continue;
+        }
+        if exhausted {
+            break;
+        }
+        let mut buf = [0u8; 4];
+        let transformed = apply_text_transform(ch.encode_utf8(&mut buf), transform);
+        let mut cursor = want.clone();
+        let mut matched = true;
+        for tc in transformed.chars() {
+            if cursor.peek() == Some(&tc) {
+                cursor.next();
+            } else {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            want = cursor;
+            end = idx + ch.len_utf8();
+        } else if ch.is_whitespace() {
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
+}
+
 #[inline]
 pub(super) fn f32_bits(v: f32) -> u32 {
     if v == 0.0 {
@@ -1551,7 +1603,7 @@ impl<'a> TextConfig<'a> {
                 let dx = bb.deco.border_widths[3] + bb.deco.padding[3];
                 let dy = bb.deco.border_widths[0] + bb.deco.padding[0];
                 if dx != 0.0 || dy != 0.0 {
-                    fl.shifted(-dx, -dy)
+                    fl.shifted(dx, dy)
                 } else {
                     fl
                 }
@@ -1625,33 +1677,8 @@ impl<'a> TextConfig<'a> {
                     // Split original `para_str` at the character boundary corresponding to
                     // `fl_wrapped[0].0` (handling both normal word wraps and mid-word `break-all`
                     // / `break-words` character splits) so lines 1.. stay untransformed.
-                    let raw_split = if fl.text_transform.is_none() {
-                        line0_transformed_len.min(para_str.len())
-                    } else {
-                        let mut trans_bytes = 0usize;
-                        let mut orig_byte = 0usize;
-                        let mut buf = [0u8; 4];
-                        for (idx, ch) in para_str.char_indices() {
-                            if trans_bytes >= line0_transformed_len {
-                                break;
-                            }
-                            let ch_str = ch.encode_utf8(&mut buf);
-                            let t = apply_text_transform(ch_str, fl.text_transform);
-                            trans_bytes += t.len();
-                            orig_byte = idx + ch.len_utf8();
-                        }
-                        orig_byte
-                    };
-                    let split_byte = if para_str.is_char_boundary(raw_split) {
-                        raw_split
-                    } else {
-                        para_str
-                            .char_indices()
-                            .map(|(i, _)| i)
-                            .take_while(|&i| i <= raw_split)
-                            .last()
-                            .unwrap_or(0)
-                    };
+                    let split_byte =
+                        first_line_split_byte(para_str, &fl_wrapped[0].0, fl.text_transform);
                     let line0_raw = para_str[..split_byte].trim_end().to_owned();
                     let rest_raw = para_str[split_byte..].trim_start().to_owned();
                     let line0_w = fl_wrapped[0].1;
@@ -2163,5 +2190,32 @@ impl<'a> TextConfig<'a> {
                 draw_stroke(r, x, sy, width);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod q2_tests {
+    use super::first_line_split_byte;
+    use iss_core::TextTransform;
+
+    #[test]
+    fn first_line_split_is_char_safe_and_ignores_stripped_or_synthesized_chars() {
+        // Plain split: wrapped line `Hello` (trailing space stripped by the wrapper).
+        assert_eq!(first_line_split_byte("Hello world", "Hello", None), 5);
+        // Leading whitespace stripped by the wrapper does not shift the cut.
+        assert_eq!(first_line_split_byte("  Hello world", "Hello", None), 7);
+        // Multi-byte characters never produce a mid-codepoint offset.
+        let para = "\u{00E9}t\u{00E9} d\u{00E9}j\u{00E0}";
+        let cut = first_line_split_byte(para, "\u{00E9}t\u{00E9}", None);
+        assert!(para.is_char_boundary(cut));
+        assert_eq!(&para[..cut], "\u{00E9}t\u{00E9}");
+        // Synthesized hyphen (soft-hyphen wrap) and dropped soft hyphens are not source bytes.
+        let hyph = "inter\u{00AD}national";
+        let cut = first_line_split_byte(hyph, "inter-", None);
+        assert_eq!(&hyph[..cut], "inter\u{00AD}");
+        // Transform that changes byte length (`\u{00DF}` uppercases to `SS`).
+        let para = "\u{00DF}tra\u{00DF}e";
+        let cut = first_line_split_byte(para, "SSTRASS", Some(TextTransform::Uppercase));
+        assert!(para.is_char_boundary(cut));
     }
 }

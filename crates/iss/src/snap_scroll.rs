@@ -81,7 +81,7 @@ impl ScrollContextGuard {
 
 impl Drop for ScrollContextGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             let _ = fc.scroll_ctx_stack.borrow_mut().pop();
         });
     }
@@ -734,7 +734,11 @@ where
         if let Some(content_node) = node.children().first() {
             st.content_bounds = content_node.bounds();
         }
-        let needs_initial_snap = self.config.has_snap() && !st.initial_snap_done;
+        // Throwaway probes (flex/grid/table intrinsic sizing) must neither scroll nor latch
+        // `initial_snap_done`, otherwise the real layout pass would never perform its initial snap.
+        let in_throwaway_probe =
+            crate::frame_context::FrameContext::with(|fc| fc.throwaway_probe_depth.get() > 0);
+        let needs_initial_snap = self.config.has_snap() && !st.initial_snap_done && !in_throwaway_probe;
         if needs_initial_snap {
             self.snap_after_layout(tree, &node, renderer);
         }

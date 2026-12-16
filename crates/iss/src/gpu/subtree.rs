@@ -1179,7 +1179,7 @@ impl FallbackCaptureScope {
 }
 impl Drop for FallbackCaptureScope {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.backend.wgpu.in_fallback_capture.set(self.0);
         });
     }
@@ -1664,7 +1664,7 @@ impl CaptureCacheKeyGuard {
 impl Drop for CaptureCacheKeyGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             fc.backend.wgpu.pending_capture_cache_key.set(self.prev);
         });
     }
@@ -1776,7 +1776,7 @@ impl FrameZeroHandshakeGuard {
 impl Drop for FrameZeroHandshakeGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             fc.backend.wgpu.in_frame0_handshake.set(self.0);
         });
     }
@@ -1805,7 +1805,7 @@ impl BackdropPreGlassKeyGuard {
 impl Drop for BackdropPreGlassKeyGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             fc.backend
                 .wgpu
                 .pending_backdrop_pre_glass_hint
@@ -2007,7 +2007,7 @@ impl Drop for GpuBackdropClipGuard {
     #[inline]
     fn drop(&mut self) {
         if self.pushed {
-            crate::frame_context::FrameContext::with(|fc| {
+            let _ = crate::frame_context::FrameContext::try_with(|fc| {
                 if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                     let _ = top.active_ops.pop();
                 }
@@ -2044,7 +2044,7 @@ impl Drop for GpuBackdropTransformGuard {
     #[inline]
     fn drop(&mut self) {
         if self.pushed {
-            crate::frame_context::FrameContext::with(|fc| {
+            let _ = crate::frame_context::FrameContext::try_with(|fc| {
                 if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                     let _ = top.active_ops.pop();
                 }

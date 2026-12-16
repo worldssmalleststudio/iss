@@ -239,7 +239,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (w, _, _) = resolve_box_lengths(&style);
@@ -334,7 +334,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let owned = style.clone().into_owned();
@@ -438,7 +438,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (w, _, _) = resolve_box_lengths(&style);
@@ -577,7 +577,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (_, h, _) = resolve_box_lengths(&style);
@@ -639,7 +639,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         if let Some(cur) = style.cursor()
@@ -725,7 +725,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         if let Some(gap) = style.gap_y().or_else(|| style.gap_x()) {
@@ -769,7 +769,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (_, h, _) = resolve_box_lengths(&style);

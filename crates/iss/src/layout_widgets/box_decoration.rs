@@ -48,7 +48,8 @@ impl InlineDecorationStyle {
     /// gradients (`bg-linear-*` / `bg-[...]`), border styles (`border-dashed` / `dotted` / `double`),
     /// per-side widths/colors, corner radii, and multi-layer box shadows.
     pub(crate) fn from_style(style: &StyleRef<'_>) -> Self {
-        let computed = style.compute_default();
+        // Resolve against the live viewport/container/scheme env (not 1280x720 defaults).
+        let computed = crate::frame_context::compute_style_live(style, None);
         let mode = style
             .box_decoration_break()
             .unwrap_or(BoxDecorationBreak::Slice);
@@ -401,12 +402,16 @@ where
             return layout::Node::new(size);
         }
 
-        let loose = layout::Limits::new(Size::ZERO, Size::new(limits.max().width, self.line_height));
         let mut raw_nodes: Vec<layout::Node> = Vec::with_capacity(total);
         let mut frag_widths: Vec<f32> = Vec::with_capacity(total);
         let mut max_w: f32 = 0.0;
 
         for i in 0..total {
+            let (pl, pr, bl, br, _) = self.deco.fragment_edges(i, total);
+            // The fragment's padding + border occupy the line box horizontally, so its content
+            // may only use the remaining inline space.
+            let avail_w = (limits.max().width - (pl + pr + bl + br)).max(0.0);
+            let loose = layout::Limits::new(Size::ZERO, Size::new(avail_w, self.line_height));
             let node = self.lines[i]
                 .as_widget_mut()
                 .layout(&mut tree.children[i], renderer, &loose);
@@ -429,10 +434,16 @@ where
         for (i, node) in raw_nodes.into_iter().enumerate() {
             let (pl, _pr, bl, _br, _) = self.deco.fragment_edges(i, total);
             let fw = frag_widths[i];
+            // `start` / `end` follow the writing direction: they flip in RTL.
+            let rtl = crate::selector_ctx::is_current_direction_rtl();
             let box_x = match self.text_align {
-                TextAlign::Left | TextAlign::Start | TextAlign::Justify => 0.0,
+                TextAlign::Left | TextAlign::Justify => 0.0,
+                TextAlign::Start if !rtl => 0.0,
+                TextAlign::End if rtl => 0.0,
                 TextAlign::Center => ((resolved.width - fw) * 0.5).round().max(0.0),
-                TextAlign::Right | TextAlign::End => (resolved.width - fw).round().max(0.0),
+                TextAlign::Right | TextAlign::Start | TextAlign::End => {
+                    (resolved.width - fw).round().max(0.0)
+                }
             };
             let y = (i as f32) * self.line_height;
             positioned.push(node.move_to(Point::new(box_x + bl + pl, y)));

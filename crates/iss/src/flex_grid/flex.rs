@@ -1082,6 +1082,15 @@ where
                                         is_row,
                                     },
                                 );
+                                // Selector-dependent styles (`first:*`, `last:*`, `nth-*`, `*:*`)
+                                // must see the child's real position during the content probe.
+                                let _sel_guard = need_sel.then(|| {
+                                    ChildSelectorGuard::enter(
+                                        ChildPosition::new(i, n),
+                                        &direct_ops,
+                                        peer_snaps.as_ref().map(|p| (p, i)),
+                                    )
+                                });
                                 let pn = self.children[i].as_widget_mut().layout(
                                     &mut tree.children[i],
                                     renderer,
@@ -1405,6 +1414,13 @@ where
                     let relaid = {
                         let _flex_guard =
                             crate::frame_context::FlexItemLayoutGuard::enter_with_stretch(true, 0);
+                        let _sel_guard = need_sel.then(|| {
+                            ChildSelectorGuard::enter(
+                                ChildPosition::new(i, n),
+                                &direct_ops,
+                                peer_snaps.as_ref().map(|p| (p, i)),
+                            )
+                        });
                         self.children[i]
                             .as_widget_mut()
                             .layout(&mut tree.children[i], renderer, &tight)

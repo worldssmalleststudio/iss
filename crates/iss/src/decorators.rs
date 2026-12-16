@@ -34,7 +34,7 @@ impl ZPassGuard {
 impl Drop for ZPassGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| ctx.active_z_pass.set(self.prev));
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.active_z_pass.set(self.prev));
     }
 }
 
@@ -59,7 +59,7 @@ impl RoundedClipGuard {
 impl Drop for RoundedClipGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.rounded_clip_stack.borrow_mut().pop();
         });
     }
@@ -83,7 +83,7 @@ impl RoundedSurfaceGuard {
 impl Drop for RoundedSurfaceGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.rounded_surface_stack.borrow_mut().pop();
         });
     }
@@ -138,7 +138,7 @@ impl ChildClampRadiusGuard {
 impl Drop for ChildClampRadiusGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| ctx.child_clamp_radius.set(self.prev));
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.child_clamp_radius.set(self.prev));
     }
 }
 
