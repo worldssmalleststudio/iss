@@ -189,6 +189,7 @@ pub enum DemoState {
     UtilOpacity(usize, LandingLook),
     UtilBackdropBlur(usize, LandingLook),
     UtilBoxShadow(usize, LandingLook),
+    UtilBorderRadius(usize, LandingLook),
     UtilScale(usize, LandingLook),
     UtilRotate(usize, LandingLook),
     UtilBgColor(usize, LandingLook),
@@ -214,11 +215,12 @@ impl DemoState {
                 Some(Self::ConceptsThemeVars(concepts::ThemeVarsDemo::default()))
             }
             "util-cursor" => Some(Self::UtilCursor(LandingLook::default())),
-            "util-opacity" => Some(Self::UtilOpacity(3, LandingLook::default())),
+            "util-opacity" => Some(Self::UtilOpacity(2, LandingLook::default())),
             "util-backdrop-blur" => Some(Self::UtilBackdropBlur(3, LandingLook::default())),
             "util-box-shadow" => Some(Self::UtilBoxShadow(2, LandingLook::default())),
+            "util-border-radius" => Some(Self::UtilBorderRadius(2, LandingLook::default())),
             "util-scale" => Some(Self::UtilScale(2, LandingLook::default())),
-            "util-rotate" => Some(Self::UtilRotate(1, LandingLook::default())),
+            "util-rotate" => Some(Self::UtilRotate(2, LandingLook::default())),
             "util-background-color" => Some(Self::UtilBgColor(0, LandingLook::default())),
             _ => None,
         }
@@ -240,6 +242,7 @@ impl DemoState {
             | Self::UtilOpacity(_, l)
             | Self::UtilBackdropBlur(_, l)
             | Self::UtilBoxShadow(_, l)
+            | Self::UtilBorderRadius(_, l)
             | Self::UtilScale(_, l)
             | Self::UtilRotate(_, l)
             | Self::UtilBgColor(_, l) => l.is_dark(),
@@ -262,6 +265,7 @@ impl DemoState {
             | Self::UtilOpacity(_, l)
             | Self::UtilBackdropBlur(_, l)
             | Self::UtilBoxShadow(_, l)
+            | Self::UtilBorderRadius(_, l)
             | Self::UtilScale(_, l)
             | Self::UtilRotate(_, l)
             | Self::UtilBgColor(_, l) => docs_stage_bg(*l),
@@ -286,6 +290,7 @@ impl DemoState {
             | Self::UtilOpacity(_, l)
             | Self::UtilBackdropBlur(_, l)
             | Self::UtilBoxShadow(_, l)
+            | Self::UtilBorderRadius(_, l)
             | Self::UtilScale(_, l)
             | Self::UtilRotate(_, l)
             | Self::UtilBgColor(_, l) => l,
@@ -354,6 +359,7 @@ impl DemoState {
             Self::UtilOpacity(idx, _)
             | Self::UtilBackdropBlur(idx, _)
             | Self::UtilBoxShadow(idx, _)
+            | Self::UtilBorderRadius(idx, _)
             | Self::UtilScale(idx, _)
             | Self::UtilRotate(idx, _)
             | Self::UtilBgColor(idx, _) => *idx as u32,
@@ -474,6 +480,7 @@ impl DemoState {
             Self::UtilOpacity(idx, _)
             | Self::UtilBackdropBlur(idx, _)
             | Self::UtilBoxShadow(idx, _)
+            | Self::UtilBorderRadius(idx, _)
             | Self::UtilScale(idx, _)
             | Self::UtilRotate(idx, _)
             | Self::UtilBgColor(idx, _) => {
@@ -500,6 +507,7 @@ impl DemoState {
             Self::UtilOpacity(idx, look) => utilities::view_opacity(*idx, *look),
             Self::UtilBackdropBlur(idx, look) => utilities::view_backdrop_blur(*idx, *look),
             Self::UtilBoxShadow(idx, look) => utilities::view_box_shadow(*idx, *look),
+            Self::UtilBorderRadius(idx, look) => utilities::view_border_radius(*idx, *look),
             Self::UtilScale(idx, look) => utilities::view_scale(*idx, *look),
             Self::UtilRotate(idx, look) => utilities::view_rotate(*idx, *look),
             Self::UtilBgColor(idx, look) => utilities::view_bg_color(*idx, *look),

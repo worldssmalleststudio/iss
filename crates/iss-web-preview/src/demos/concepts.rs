@@ -161,9 +161,9 @@ impl DarkModeDemo {
                             ),
                             box_tw(
                                 text(if is_dark_island { "Dark" } else { "Light" }).tw(tw!(
-                                    "font-mono text-[11px] font-semibold text-[#1E78B8] dark:text-[#6CB8EB]"
+                                    "text-[11px] font-semibold text-[#1E78B8] dark:text-[#6CB8EB]"
                                 )),
-                                tw!("px-2 py-0.5 rounded-md bg-sky-600/10 dark:bg-sky-400/14 border border-sky-600/25 dark:border-sky-400/30"),
+                                tw!("px-2.5 py-0.5 rounded-full bg-sky-600/10 dark:bg-sky-400/14 border border-sky-600/25 dark:border-sky-400/30"),
                             ),
                         ],
                         tw!("w-full items-start justify-between gap-2"),

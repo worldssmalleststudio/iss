@@ -160,13 +160,13 @@ impl NativeTwState {
 
         let status_pill = if self.checked {
             box_tw(
-                text("active").tw(tw!("font-mono text-[11px] font-semibold text-(--color-accent-hi)")),
-                tw!("px-2.5 py-1 rounded-lg bg-(--color-accent)/12 border border-(--color-accent)/28"),
+                text("active").tw(tw!("text-[11px] font-semibold text-(--color-accent-hi)")),
+                tw!("px-2.5 py-1 rounded-full bg-(--color-accent)/12 border border-(--color-accent)/28"),
             )
         } else {
             box_tw(
-                text("paused").tw(tw!("font-mono text-[11px] font-medium text-(--color-mono)")),
-                tw!("px-2.5 py-1 rounded-lg bg-(--color-subtle) border border-(--color-line)/10"),
+                text("paused").tw(tw!("text-[11px] font-medium text-(--color-mono)")),
+                tw!("px-2.5 py-1 rounded-full bg-(--color-subtle) border border-(--color-line)/10"),
             )
         };
 

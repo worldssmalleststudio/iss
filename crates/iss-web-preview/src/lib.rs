@@ -1898,6 +1898,7 @@ mod tests {
             ("concepts-theme-vars", 680, 224),
             ("util-background-color", 680, 244),
             ("util-box-shadow", 680, 248),
+            ("util-border-radius", 680, 252),
             ("util-opacity", 680, 244),
             ("util-backdrop-blur", 680, 252),
             ("util-rotate", 680, 252),
@@ -1919,6 +1920,52 @@ mod tests {
                     "{demo_id}: switching to look {look} must change rendered pixels"
                 );
                 prev = app.rgba_pixels().to_vec();
+            }
+        }
+    }
+
+    #[test]
+    fn docs_utility_preset_pills_switch_state_and_pixels_across_looks() {
+        for (demo_id, w, h, expected_default) in [
+            ("util-rotate", 680, 252, 2_u32),
+            ("util-border-radius", 680, 252, 2_u32),
+            ("util-scale", 680, 252, 2_u32),
+            ("util-opacity", 680, 244, 2_u32),
+            ("util-background-color", 680, 244, 0_u32),
+            ("util-box-shadow", 680, 248, 2_u32),
+        ] {
+            let mut app = PreviewApp::new_native(demo_id, w, h, 1.0).expect("init util demo");
+            assert!(app.render_frame());
+            assert_eq!(app.state_mask(), expected_default, "{demo_id} default preset");
+            let initial_px = app.rgba_pixels().to_vec();
+
+            // Scan across the bottom preset pill row to click a non-default pill.
+            let pill_y = (h - 24) as f32;
+            let mut switched = false;
+            for x in (140..=540).step_by(24) {
+                app.pointer_move(x as f32, pill_y);
+                let _ = app.render_frame();
+                if app.cursor() == "pointer" {
+                    app.pointer_down(x as f32, pill_y, 0);
+                    app.pointer_up(x as f32, pill_y, 0);
+                    let _ = app.render_frame();
+                    if app.state_mask() != expected_default {
+                        assert_ne!(
+                            app.rgba_pixels(),
+                            initial_px.as_slice(),
+                            "{demo_id}: clicking a preset pill must repaint pixels"
+                        );
+                        switched = true;
+                        break;
+                    }
+                }
+            }
+            assert!(switched, "{demo_id}: clicking bottom preset pills must switch state");
+
+            // Render across all 5 looks without panic after switching preset.
+            for look in 0..5 {
+                app.set_look(look);
+                let _ = app.render_frame();
             }
         }
     }
