@@ -952,7 +952,7 @@ pub(super) fn parse_bg_position_list(
     )>,
 > {
     let mut out = Vec::new();
-    for part in raw.split(',') {
+    for part in super::spec_ast::split_top_level_commas(raw) {
         let trimmed = part.trim();
         if trimmed.is_empty() {
             return None;
@@ -966,7 +966,7 @@ pub(super) fn parse_bg_position_list(
 pub(super) fn parse_bg_size_list(raw: &str) -> Option<Vec<crate::BgSize>> {
     use crate::BgSize;
     let mut out = Vec::new();
-    for part in raw.split(',') {
+    for part in super::spec_ast::split_top_level_commas(raw) {
         let trimmed = part.trim();
         if trimmed.is_empty() {
             return None;
@@ -989,7 +989,7 @@ pub(super) fn parse_bg_size_list(raw: &str) -> Option<Vec<crate::BgSize>> {
 pub(super) fn parse_bg_repeat_list(raw: &str) -> Option<Vec<crate::BgRepeat>> {
     use crate::BgRepeat;
     let mut out = Vec::new();
-    for part in raw.split(',') {
+    for part in super::spec_ast::split_top_level_commas(raw) {
         let norm: Vec<String> = part
             .split_whitespace()
             .map(|s| s.to_ascii_lowercase())
@@ -1012,7 +1012,7 @@ pub(super) fn parse_bg_repeat_list(raw: &str) -> Option<Vec<crate::BgRepeat>> {
 pub(super) fn parse_bg_origin_list(raw: &str) -> Option<Vec<crate::BgOrigin>> {
     use crate::BgOrigin;
     let mut out = Vec::new();
-    for part in raw.split(',') {
+    for part in super::spec_ast::split_top_level_commas(raw) {
         let origin = match part.trim().to_ascii_lowercase().as_str() {
             "border-box" => BgOrigin::Border,
             "padding-box" => BgOrigin::Padding,

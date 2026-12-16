@@ -477,15 +477,49 @@ fn eval_custom_animation_detail(
     let Some(anim_name) = name else {
         return (AnimationFrame::IDENTITY, None);
     };
+    eval_custom_animation_core(
+        anim_name,
+        duration_s,
+        delay_s,
+        timing.map(CustomTiming::Css),
+        if infinite { f32::INFINITY } else { 1.0 },
+        t_secs,
+        base_opacity,
+    )
+}
+
+/// Timing source for a custom animation: an authored CSS string (resolved against the active
+/// theme at evaluation time) or an already-typed [`EasingSpec`] from the computed style.
+#[derive(Clone, Copy)]
+enum CustomTiming<'a> {
+    Css(&'a str),
+    Typed(EasingSpec),
+}
+
+/// Shared evaluator for named custom animations. `iterations` follows CSS
+/// `animation-iteration-count` (`f32::INFINITY` loops forever; finite counts hold the end state).
+fn eval_custom_animation_core(
+    anim_name: &str,
+    duration_s: Option<f32>,
+    delay_s: f32,
+    timing: Option<CustomTiming<'_>>,
+    iterations: f32,
+    t_secs: f32,
+    base_opacity: f32,
+) -> (AnimationFrame, Option<f32>) {
     let dur = duration_s.unwrap_or(0.3).max(0.001);
     let elapsed = (t_secs - delay_s).max(0.0);
-    let raw_p = if infinite {
+    let iterations = if iterations.is_nan() { 1.0 } else { iterations.max(0.0) };
+    let raw_p = if iterations.is_infinite() {
         (elapsed / dur).rem_euclid(1.0)
+    } else if elapsed >= iterations * dur {
+        1.0
     } else {
-        (elapsed / dur).clamp(0.0, 1.0)
+        (elapsed / dur).rem_euclid(1.0)
     };
     let e = match timing {
-        Some(ts) => eval_custom_timing_str(ts, raw_p),
+        Some(CustomTiming::Css(ts)) => eval_custom_timing_str(ts, raw_p),
+        Some(CustomTiming::Typed(spec)) => eval_easing_spec(spec, raw_p),
         None => eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, raw_p),
     };
 
@@ -575,11 +609,17 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
             name,
             duration_ms,
             delay_ms,
-            ..
-        } => {
-            let spec_str = format!("{} {}ms {}ms", name.as_str(), duration_ms, delay_ms);
-            eval_custom_animation_detail(&spec_str, t_secs, base_op)
-        }
+            timing,
+            iterations,
+        } => eval_custom_animation_core(
+            name.as_str(),
+            Some(duration_ms / 1000.0),
+            delay_ms / 1000.0,
+            Some(CustomTiming::Typed(timing)),
+            iterations,
+            t_secs,
+            base_op,
+        ),
         ResolvedAnimationSpec::None => return,
     };
 
@@ -620,6 +660,14 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
         base = base.with(IssStyle::from_rules(rules));
     }
     *style = base;
+}
+
+/// Interpolates two angles (radians) along the shortest arc, so `350deg -> 10deg` crosses `0`
+/// instead of sweeping the long way around.
+#[inline]
+fn lerp_angle_rad(a: f32, b: f32, t: f32) -> f32 {
+    let delta = (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    a + delta * t
 }
 
 #[inline]
@@ -1061,7 +1109,9 @@ fn decompose_2d_affine(m: [f32; 6]) -> (f32, f32, f32, f32, f32, f32) {
     }
 
     if row0[0] * row1[1] - row0[1] * row1[0] < 0.0 {
+        // CSS Transforms L1 unmatrix: a reflected matrix flips the first row, its scale and skew.
         sx = -sx;
+        skew = -skew;
         row0[0] = -row0[0];
         row0[1] = -row0[1];
     }
@@ -1198,7 +1248,7 @@ fn lerp_transform_lists(a: &TransformList, b: &TransformList, e: f32) -> Vec<Tra
         let (tx1, ty1, ang1, sk1, sx1, sy1) = decompose_2d_affine(mb);
         let tx = lerp_f32(tx0, tx1, e);
         let ty = lerp_f32(ty0, ty1, e);
-        let ang_deg = lerp_f32(ang0, ang1, e).to_degrees();
+        let ang_deg = lerp_angle_rad(ang0, ang1, e).to_degrees();
         let sk_deg = lerp_f32(sk0, sk1, e).atan().to_degrees();
         let sx = lerp_f32(sx0, sx1, e);
         let sy = lerp_f32(sy0, sy1, e);
@@ -1351,8 +1401,11 @@ pub fn interpolate_styles<'a, 'b>(
         to_ref.clone().into_owned()
     };
 
-    let from_c = from_ref.compute_default();
-    let to_c = to_ref.compute_default();
+    // Resolve both endpoints against the live viewport/container/scheme env (not 1280x720 defaults)
+    // so `vw`/`cq*`/`light-dark()` values interpolate from what is actually on screen.
+    let (live_parent, live_env) = crate::frame_context::current_live_compute_env(None);
+    let from_c = from_ref.as_spec().compute(&live_parent, &live_env);
+    let to_c = to_ref.as_spec().compute(&live_parent, &live_env);
     let mut rules: Vec<Rule<OwnedStorage>> = Vec::new();
     let mut strip = PropBitSet::EMPTY;
 
@@ -1505,6 +1558,48 @@ pub fn interpolate_styles<'a, 'b>(
         rules.push(Rule::base(PropValue::BoxShadow(BoxShadowDecl::Explicit(
             Arc::from(specs),
         ))));
+    }
+    let text_shadows_of = |c: &iss_core::ComputedStyle| -> Vec<ResolvedBoxShadow> {
+        c.text.reset
+            .as_ref()
+            .map(|t| t.text_shadows.as_slice().to_vec())
+            .unwrap_or_default()
+    };
+    let from_ts = text_shadows_of(&from_c);
+    let to_ts = text_shadows_of(&to_c);
+    if mask.allows(PropId::TextShadow) && (!from_ts.is_empty() || !to_ts.is_empty()) {
+        let fs = from_ts.as_slice();
+        let ts = to_ts.as_slice();
+        let n = fs.len().max(ts.len());
+        let mut specs = Vec::with_capacity(n);
+        for i in 0..n {
+            let zero_for = |s: ResolvedBoxShadow| ResolvedBoxShadow {
+                offset_x: 0.0,
+                offset_y: 0.0,
+                blur: 0.0,
+                spread: 0.0,
+                color: IssColor::rgba(s.color.r, s.color.g, s.color.b, 0),
+                inset: s.inset,
+            };
+            let (a, b) = match (fs.get(i).copied(), ts.get(i).copied()) {
+                (Some(x), Some(y)) => (x, y),
+                (Some(x), None) => (x, zero_for(x)),
+                (None, Some(y)) => (zero_for(y), y),
+                (None, None) => continue,
+            };
+            specs.push(BoxShadowItemSpec {
+                offset_x: LengthExpr::Px(lerp_f32(a.offset_x, b.offset_x, e)),
+                offset_y: LengthExpr::Px(lerp_f32(a.offset_y, b.offset_y, e)),
+                blur: LengthExpr::Px(lerp_f32(a.blur, b.blur, e).max(0.0)),
+                spread: LengthExpr::Px(lerp_f32(a.spread, b.spread, e)),
+                color: ColorExpr::Solid(lerp_color(a.color, b.color, e)),
+                inset: false,
+            });
+        }
+        rules.push(Rule::base(PropValue::TextShadow(BoxShadowDecl::Explicit(
+            Arc::from(specs),
+        ))));
+        strip.insert(PropId::TextShadow);
     }
     if mask.allows(PropId::Filter) {
         let ff = from_c
@@ -1788,7 +1883,12 @@ pub fn interpolate_styles<'a, 'b>(
 }
 
 fn lerp_opt_length(a: Option<IssLength>, b: Option<IssLength>, t: f32) -> Option<IssLength> {
-    match (a, b) {
+    // `w-full` is `100%`: normalize so `Full <-> Percent(n)` interpolates instead of dropping.
+    let norm = |l: Option<IssLength>| match l {
+        Some(IssLength::Full) => Some(IssLength::Percent(100.0)),
+        other => other,
+    };
+    match (norm(a), norm(b)) {
         (Some(IssLength::Px(va)), Some(IssLength::Px(vb))) => {
             Some(IssLength::Px(lerp_f32(va, vb, t).max(0.0)))
         }
@@ -1917,3 +2017,94 @@ impl IssContext {
         interpolate_styles(f, t, elapsed_ms)
     }
 }
+
+#[cfg(test)]
+mod q2_tests {
+    use super::*;
+
+    #[test]
+    fn reflected_matrix_decomposition_negates_skew() {
+        // det < 0 with a shear component: sx and skew must both flip (CSS Transforms unmatrix).
+        let (_, _, angle, skew, sx, sy) = decompose_2d_affine([1.0, 0.0, 0.5, -1.0, 0.0, 0.0]);
+        assert!((skew + 0.5).abs() < 1e-6, "skew must be negated, got {skew}");
+        assert!(sx < 0.0 && sy > 0.0);
+        assert!((angle.abs() - std::f32::consts::PI).abs() < 1e-5);
+    }
+
+    #[test]
+    fn angles_interpolate_along_the_shortest_arc() {
+        let a = 350.0_f32.to_radians();
+        let b = 10.0_f32.to_radians();
+        let mid = lerp_angle_rad(a, b, 0.5).to_degrees().rem_euclid(360.0);
+        assert!(mid < 1e-3 || (360.0 - mid) < 1e-3, "midpoint must be 0deg, got {mid}");
+        let mid2 = lerp_angle_rad(10.0_f32.to_radians(), 350.0_f32.to_radians(), 0.25)
+            .to_degrees()
+            .rem_euclid(360.0);
+        assert!((mid2 - 5.0).abs() < 1e-3, "got {mid2}");
+    }
+
+    #[test]
+    fn full_and_percent_lengths_interpolate() {
+        assert_eq!(
+            lerp_opt_length(Some(IssLength::Full), Some(IssLength::Percent(50.0)), 0.5),
+            Some(IssLength::Percent(75.0))
+        );
+        assert_eq!(
+            lerp_opt_length(Some(IssLength::Percent(0.0)), Some(IssLength::Full), 0.5),
+            Some(IssLength::Percent(50.0))
+        );
+    }
+
+    #[test]
+    fn typed_custom_animation_keeps_iterations_and_timing() {
+        // 3 iterations of a 1s `fade-in`: at t = 1.5s progress is 0.5 of the 2nd iteration, not the
+        // clamped end state a single-iteration string round-trip would produce.
+        let (frame, _) = eval_custom_animation_core(
+            "fade-in",
+            Some(1.0),
+            0.0,
+            Some(CustomTiming::Typed(EasingSpec::Linear)),
+            3.0,
+            1.5,
+            1.0,
+        );
+        assert!((frame.opacity.unwrap() - 0.5).abs() < 1e-4, "{frame:?}");
+        // After all iterations complete the end state is held.
+        let (done, _) = eval_custom_animation_core(
+            "fade-in",
+            Some(1.0),
+            0.0,
+            Some(CustomTiming::Typed(EasingSpec::Linear)),
+            3.0,
+            4.0,
+            1.0,
+        );
+        assert!((done.opacity.unwrap() - 1.0).abs() < 1e-4);
+        // `infinite` loops forever.
+        let (looped, _) = eval_custom_animation_core(
+            "fade-in",
+            Some(1.0),
+            0.0,
+            Some(CustomTiming::Typed(EasingSpec::Linear)),
+            f32::INFINITY,
+            10.25,
+            1.0,
+        );
+        assert!((looped.opacity.unwrap() - 0.25).abs() < 1e-3);
+        // Typed `steps(2)` timing is honored (progress 0.4 snaps to 0.0).
+        let (stepped, _) = eval_custom_animation_core(
+            "fade-in",
+            Some(1.0),
+            0.0,
+            Some(CustomTiming::Typed(EasingSpec::Steps {
+                count: 2,
+                pos: StepPosition::JumpEnd,
+            })),
+            1.0,
+            0.4,
+            1.0,
+        );
+        assert!(stepped.opacity.unwrap().abs() < 1e-4, "{stepped:?}");
+    }
+}
+

@@ -965,11 +965,14 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                     },
                 )
             })?;
+            // Physical multi-value shorthands (`scroll-margin: 1px 2px`) cascade as one shorthand
+            // regardless of how many sides each value covers.
+            let shorthand = side.is_empty();
             for (mask, px) in pairs {
                 if is_padding {
-                    super::interactivity::push_scroll_padding(sink, mask, px);
+                    super::interactivity::push_scroll_padding_ordered(sink, mask, px, shorthand);
                 } else {
-                    super::interactivity::push_scroll_margin(sink, mask, px);
+                    super::interactivity::push_scroll_margin_ordered(sink, mask, px, shorthand);
                 }
             }
         }
@@ -2330,7 +2333,15 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             )));
         }
         "transition-property" => {
-            sink.push_base(PropValue::TransitionProperty(parse_transition_props(val)));
+            let target = super::spec_ast::parse_transition_props_strict(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'all', or a comma-separated list of known CSS property names",
+                )
+            })?;
+            sink.push_base(PropValue::TransitionProperty(target));
         }
         "transition-duration" => {
             if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(val) {

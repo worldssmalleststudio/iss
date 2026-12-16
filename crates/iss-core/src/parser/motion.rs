@@ -2,7 +2,7 @@
 //! and Section 15 accessibility (`#184`) utility parsers.
 
 use super::spec_ast::{
-    parse_animation_spec, parse_easing_spec, parse_transition_props, svg_paint_to_spec,
+    parse_animation_spec, parse_easing_spec, parse_transition_props_strict, svg_paint_to_spec,
 };
 use super::visual::parse_css_color_value;
 use super::{ParseError, StyleSink};
@@ -264,11 +264,10 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         .and_then(|s| s.strip_suffix(')'))
     {
         let t = var_name.trim();
-        if !t.starts_with("--") || t.len() <= 2 {
-            return Err(ParseError::unknown(raw_token));
-        }
-        sink.push_base(PropValue::TransitionProperty(TransitionTargetSpec::Default));
-        return Ok(true);
+        // A `var(--x)` transition-property has no typed token slot yet; rejecting it is the
+        // honest outcome (silently substituting the default property list changes behavior).
+        let _ = t;
+        return Err(ParseError::unknown(raw_token));
     }
     if let Some(inner) = token
         .strip_prefix("transition-[")
@@ -279,7 +278,9 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         if trimmed.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
-        sink.push_base(PropValue::TransitionProperty(parse_transition_props(trimmed)));
+        let target =
+            parse_transition_props_strict(trimmed).ok_or_else(|| ParseError::unknown(raw_token))?;
+        sink.push_base(PropValue::TransitionProperty(target));
         return Ok(true);
     }
 
@@ -346,11 +347,10 @@ pub(super) fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         .and_then(|s| s.strip_suffix(')'))
     {
         let t = var_name.trim();
-        if !t.starts_with("--") || t.len() <= 2 {
-            return Err(ParseError::unknown(raw_token));
-        }
-        sink.push_base(PropValue::TransitionTiming(EasingSpec::EaseInOut));
-        return Ok(true);
+        // A `var(--x)` timing function has no typed token slot yet; reject instead of silently
+        // substituting `ease-in-out`.
+        let _ = t;
+        return Err(ParseError::unknown(raw_token));
     }
     if let Some(inner) = token
         .strip_prefix("ease-[")

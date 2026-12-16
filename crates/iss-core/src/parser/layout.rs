@@ -124,7 +124,9 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        let track = parse_grid_track(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        // Tailwind encodes spaces as `_` inside arbitrary values (`minmax(0,_1fr)`).
+        let track = parse_grid_track(&inner.replace('_', " "))
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_grid_auto_columns(track);
         return Ok(true);
     }
@@ -133,7 +135,9 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        let track = parse_grid_track(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        // Tailwind encodes spaces as `_` inside arbitrary values (`minmax(0,_1fr)`).
+        let track = parse_grid_track(&inner.replace('_', " "))
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_grid_auto_rows(track);
         return Ok(true);
     }
@@ -807,7 +811,8 @@ pub(super) fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Opt
     let single = parse_grid_line_atom(trimmed)?;
     match single {
         GridLine::Span(n) => Some((Some(GridLine::Span(n)), Some(GridLine::Span(n)))),
-        other => Some((Some(other), None)),
+        // `grid-column: 2` is the shorthand `2 / auto`: the end line resets to `auto`.
+        other => Some((Some(other), Some(GridLine::Auto))),
     }
 }
 

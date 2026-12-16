@@ -1430,6 +1430,12 @@ fn emit_prop_value<S: Storage>(value: &PropValue<S>, imp: &str, out: &mut Vec<St
             if (h.0 & CompositorHint::WILL_CHANGE_TRANSFORM.0) != 0 {
                 parts.push("transform");
             }
+            if (h.0 & CompositorHint::WILL_CHANGE_OPACITY.0) != 0 {
+                parts.push("opacity");
+            }
+            if (h.0 & CompositorHint::WILL_CHANGE_FILTER.0) != 0 {
+                parts.push("filter");
+            }
             if (h.0 & CompositorHint::WILL_CHANGE_SCROLL.0) != 0 {
                 parts.push("scroll-position");
             }

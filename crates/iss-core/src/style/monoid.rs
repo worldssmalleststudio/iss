@@ -713,17 +713,23 @@ fn strip_bg_image_decl(
         (Some(lm), None) => Some(Arc::clone(lm)),
         (Some(lm), Some(rm)) => {
             let mut out = (**lm).clone();
-            if rm.size.is_some() {
+            // A modifier overridden by either its scalar or per-layer list form must clear both
+            // forms on the stripped side, otherwise the stale list resurrects the loser.
+            if rm.size.is_some() || rm.size_list.is_some() {
                 out.size = None;
+                out.size_list = None;
             }
-            if rm.position.is_some() {
+            if rm.position.is_some() || rm.position_list.is_some() {
                 out.position = None;
+                out.position_list = None;
             }
-            if rm.repeat.is_some() {
+            if rm.repeat.is_some() || rm.repeat_list.is_some() {
                 out.repeat = None;
+                out.repeat_list = None;
             }
-            if rm.origin.is_some() {
+            if rm.origin.is_some() || rm.origin_list.is_some() {
                 out.origin = None;
+                out.origin_list = None;
             }
             if rm.attachment.is_some() {
                 out.attachment = None;

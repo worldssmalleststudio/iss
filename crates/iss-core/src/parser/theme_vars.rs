@@ -1018,8 +1018,11 @@ fn emit_var_target<T: StyleSink + ?Sized>(
             sink.push_base(PropValue::FontFamily(parse_font_family_stack(fb)));
         }
         VarTarget::TransitionTiming => {
-            let e = parse_easing_spec(&v.fallback)
-                .unwrap_or(crate::values::EasingSpec::EaseInOut);
+            // `PropValue::TransitionTiming` holds a concrete curve (no token slot). An unbound
+            // `ease-(--x)` with no authored fallback must not silently become `ease-in-out`.
+            let Some(e) = parse_easing_spec(&v.fallback) else {
+                return false;
+            };
             sink.push_base(PropValue::TransitionTiming(e));
         }
         VarTarget::Animation => {
