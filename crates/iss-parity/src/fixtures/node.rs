@@ -147,6 +147,20 @@ pub enum ParityNode {
         elapsed_ms: f32,
         child: Option<Box<ParityNode>>,
     },
+    /// Deterministic mid-frame CSS transition flex row (`gap`/`padding`/surface transitions).
+    TransitionRow {
+        from_classes: &'static str,
+        to_classes: &'static str,
+        elapsed_ms: f32,
+        children: Vec<ParityNode>,
+    },
+    /// Deterministic mid-frame CSS transition text node (`color`/typography transitions).
+    TransitionText {
+        content: &'static str,
+        from_classes: &'static str,
+        to_classes: &'static str,
+        elapsed_ms: f32,
+    },
     /// Vector `<svg>` scene (`svg_tw`) testing `fill-*`, `stroke-*`, and `stroke-<n>`.
     Svg {
         scene: SvgScene,
@@ -386,6 +400,34 @@ impl ParityNode {
             to_classes,
             elapsed_ms,
             child: child.map(Box::new),
+        }
+    }
+
+    pub fn transition_row(
+        from_classes: &'static str,
+        to_classes: &'static str,
+        elapsed_ms: f32,
+        children: Vec<ParityNode>,
+    ) -> Self {
+        Self::TransitionRow {
+            from_classes,
+            to_classes,
+            elapsed_ms,
+            children,
+        }
+    }
+
+    pub fn transition_text(
+        content: &'static str,
+        from_classes: &'static str,
+        to_classes: &'static str,
+        elapsed_ms: f32,
+    ) -> Self {
+        Self::TransitionText {
+            content,
+            from_classes,
+            to_classes,
+            elapsed_ms,
         }
     }
 
@@ -760,6 +802,32 @@ impl ParityNode {
                     None => Space::new().into(),
                 };
                 box_tw(inner, style)
+            }
+            Self::TransitionRow {
+                from_classes,
+                to_classes,
+                elapsed_ms,
+                children,
+            } => {
+                let from_s = resolve(from_classes);
+                let to_s = resolve(to_classes);
+                let style = interpolate_styles(from_s, to_s, *elapsed_ms);
+                let elems: Vec<Element<'static, (), Theme, R>> = children
+                    .iter()
+                    .map(|c| c.to_iced_vp_renderer(vp))
+                    .collect();
+                row_tw(elems, style)
+            }
+            Self::TransitionText {
+                content,
+                from_classes,
+                to_classes,
+                elapsed_ms,
+            } => {
+                let from_s = resolve(from_classes);
+                let to_s = resolve(to_classes);
+                let style = interpolate_styles(from_s, to_s, *elapsed_ms);
+                text_tw(*content, style).into()
             }
             Self::Svg { scene, classes } => {
                 let style = resolve(classes);
