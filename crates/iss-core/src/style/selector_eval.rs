@@ -214,6 +214,11 @@ pub struct SelectorEvalContext {
     pub named_peer_attrs: Vec<(String, NodeAttr)>,
     /// Nearest ancestor `@container` inline content width in px (for unnamed `@3xs:`..`@7xl:`, `@min-[...]:`, `@max-[...]:`).
     pub container_width: Option<f32>,
+    /// Block height of the nearest `container-type: size` ancestor in px (for `cqh`/`cqb`);
+    /// `None` falls back to the viewport height per CSS Containment Level 3 section 4.
+    pub container_height: Option<f32>,
+    /// `true` when the nearest query container's inline axis is vertical (`writing-mode: vertical-*`).
+    pub container_vertical: bool,
     /// Nearest named ancestor `@container/<name>` inline content widths `(name, width_px)`.
     pub named_containers: Vec<(String, f32)>,
 }

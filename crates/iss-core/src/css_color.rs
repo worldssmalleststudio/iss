@@ -260,7 +260,7 @@ fn lab_to_xyz_d50(lab: [f64; 3]) -> [f64; 3] {
     [x * D50_WHITE[0], y * D50_WHITE[1], z * D50_WHITE[2]]
 }
 
-/// Converts rectangular `(L, a, b)` into polar `(L, C, H)`; `None` hue marks a powerless hue.
+/// Converts rectangular `(L, a, b)` into polar `(L, C, H)`; the returned flag is `true` when the hue is powerless.
 fn rect_to_polar(lab: [f64; 3], achromatic_eps: f64) -> ([f64; 3], bool) {
     let c = lab[1].hypot(lab[2]);
     let mut h = lab[2].atan2(lab[1]).to_degrees();
@@ -322,10 +322,25 @@ fn hsl_to_srgb(hsl: [f64; 3]) -> [f64; 3] {
 
 /// sRGB -> HWB (`h` in degrees, `w`/`b` in `[0, 100]`). Returns `true` for a powerless hue.
 fn srgb_to_hwb(rgb: [f64; 3]) -> ([f64; 3], bool) {
-    let (hsl, _) = srgb_to_hsl(rgb);
-    let w = rgb[0].min(rgb[1]).min(rgb[2]);
-    let bl = 1.0 - rgb[0].max(rgb[1]).max(rgb[2]);
-    ([hsl[0], w * 100.0, bl * 100.0], w + bl >= 1.0 - 1e-9)
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    let d = max - min;
+    // Unflipped RGB hue: `srgb_to_hsl` adds 180 degrees for out-of-gamut (negative saturation)
+    // colors, which is wrong for HWB where hue is purely the chromatic direction.
+    let mut h = 0.0;
+    if d.abs() > 1e-12 {
+        h = if max == rgb[0] {
+            (rgb[1] - rgb[2]) / d + if rgb[1] < rgb[2] { 6.0 } else { 0.0 }
+        } else if max == rgb[1] {
+            (rgb[2] - rgb[0]) / d + 2.0
+        } else {
+            (rgb[0] - rgb[1]) / d + 4.0
+        };
+        h = (h * 60.0).rem_euclid(360.0);
+    }
+    let w = min;
+    let bl = 1.0 - max;
+    ([h, w * 100.0, bl * 100.0], w + bl >= 1.0 - 1e-9)
 }
 
 fn hwb_to_srgb(hwb: [f64; 3]) -> [f64; 3] {
@@ -396,9 +411,9 @@ fn fixup_hues(mut h1: f64, mut h2: f64, method: HueMethod) -> (f64, f64) {
             }
         }
         HueMethod::Longer => {
-            if (0.0..180.0).contains(&diff) {
+            if diff > 0.0 && diff < 180.0 {
                 h1 += 360.0;
-            } else if (-180.0..=0.0).contains(&diff) {
+            } else if diff > -180.0 && diff <= 0.0 {
                 h2 += 360.0;
             }
         }
@@ -520,6 +535,8 @@ pub fn parse_hue_deg(tok: &str) -> Option<f64> {
     if t.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
+    let lower = t.to_ascii_lowercase();
+    let t = lower.as_str();
     let deg = if let Some(s) = t.strip_suffix("deg") {
         s.trim().parse::<f64>().ok()?
     } else if let Some(s) = t.strip_suffix("grad") {
@@ -582,8 +599,9 @@ pub fn parse_lch_body(inner: &str) -> Option<ColorF> {
 pub fn parse_hwb_body(inner: &str) -> Option<ColorF> {
     let ([h, w, b], alpha) = split_channels(inner)?;
     let h = parse_hue_deg(h)?;
-    let w = parse_num_or_pct(w, 100.0)?.clamp(0.0, 100.0);
-    let b = parse_num_or_pct(b, 100.0)?.clamp(0.0, 100.0);
+    // Whiteness/blackness are normalized by `hwb_to_srgb` when `w + b >= 1`, so only negatives clamp.
+    let w = parse_num_or_pct(w, 100.0)?.max(0.0);
+    let b = parse_num_or_pct(b, 100.0)?.max(0.0);
     Some(color_from_space([h, w, b], parse_alpha(alpha)?, MixSpace::Hwb))
 }
 
@@ -616,7 +634,7 @@ fn split_mix_arg(arg: &str) -> Option<(&str, Option<f64>)> {
         match b {
             b'(' => depth += 1,
             b')' => depth -= 1,
-            b' ' | b'\t' if depth == 0 => split_at = Some(i),
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0c if depth == 0 => split_at = Some(i),
             _ => {}
         }
     }
@@ -665,7 +683,8 @@ where
     if args.len() != 3 {
         return None;
     }
-    let method = args[0].trim().strip_prefix("in")?;
+    let head = args[0].trim();
+    let method = head.get(..2).filter(|p| p.eq_ignore_ascii_case("in")).map(|_| &head[2..])?;
     if !method.starts_with(|c: char| c.is_ascii_whitespace()) {
         return None;
     }

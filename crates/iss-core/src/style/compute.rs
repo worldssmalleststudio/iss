@@ -155,7 +155,7 @@ fn scheme_is_dark(scheme: crate::style::ColorScheme, env: &EvalEnv) -> bool {
 impl<'a> ResolveCtx<'a> {
     #[inline]
     fn length<S: Storage>(&self, expr: &LengthExpr<S>) -> ResolvedLength {
-        expr.resolve_with_tokens(
+        expr.resolve_with_container_axes(
             self.env.root_font_size_px,
             self.font_size_px,
             self.line_height_px,
@@ -163,6 +163,7 @@ impl<'a> ResolveCtx<'a> {
             self.env.viewport_h_px,
             self.env.container_w_px,
             self.env.container_h_px,
+            self.env.container_vertical,
             |id| self.tokens.get_length(id),
         )
     }
@@ -845,8 +846,19 @@ impl<'a> ResolveCtx<'a> {
                         hint: None,
                     });
                 }
+                let mut spec_kind = self.resolve_gradient_kind(kind, slots.grad_at.as_ref());
+                // `bg-radial-circle` / `bg-radial-closest-side` slots override the authored
+                // radial shape and extent (the CSS emitter already honors them).
+                if let GradientKind::Radial { shape, size, .. } = &mut spec_kind {
+                    if let Some(sh) = slots.radial_shape {
+                        *shape = sh;
+                    }
+                    if let Some(ex) = slots.radial_extent {
+                        *size = RadialSizeSpec::Extent(ex);
+                    }
+                }
                 let resolved_spec = GradientSpec {
-                    kind: self.resolve_gradient_kind(kind, slots.grad_at.as_ref()),
+                    kind: spec_kind,
                     repeating: false,
                     interp: slots.interp.unwrap_or(GradientInterp::Oklab),
                     stops: Arc::from(spec_stops),
@@ -1423,6 +1435,7 @@ fn compute_phase_0_tokens<S: Storage>(
     parent: &InheritedEnv,
     env: &EvalEnv,
     active_dir: IssDirection,
+    used_dark_scheme: bool,
     sel_ctx: Option<&SelectorEvalContext>,
     target_pseudo: Option<PseudoElement>,
 ) -> Arc<TokenTable> {
@@ -1470,7 +1483,7 @@ fn compute_phase_0_tokens<S: Storage>(
             current_color: parent.text.color,
             inherited_color: parent.text.color,
             inherited_accent_color: parent.accent_color,
-            dark_scheme: scheme_is_dark(parent.color_scheme, env),
+            dark_scheme: used_dark_scheme,
         };
         for &(id, rule) in &winners {
             match &rule.value {
@@ -1645,16 +1658,6 @@ pub fn compute_data_with_ctx<S: Storage>(
         base_dir
     };
 
-    // === Phase 0: Token Cascade ===
-    let tokens = compute_phase_0_tokens(
-        data.tokens.as_ref(),
-        parent,
-        env,
-        active_dir,
-        sel_ctx,
-        target_pseudo,
-    );
-
     // Used `color-scheme` (own winning declaration or the inherited ancestor scheme), needed by
     // CSS Color 5 `light-dark()` in every color-valued property including `color` itself.
     let used_scheme = if data.present_mask.contains(PropId::ColorScheme) {
@@ -1669,6 +1672,19 @@ pub fn compute_data_with_ctx<S: Storage>(
         parent.color_scheme
     };
     let used_dark_scheme = scheme_is_dark(used_scheme, env);
+
+    // === Phase 0: Token Cascade ===
+    // Runs after the used scheme is known so `[--x:light-dark(..)]` follows the element's own
+    // `color-scheme`, not just the inherited one.
+    let tokens = compute_phase_0_tokens(
+        data.tokens.as_ref(),
+        parent,
+        env,
+        active_dir,
+        used_dark_scheme,
+        sel_ctx,
+        target_pseudo,
+    );
 
     // === Phase 1: Inherited Font, Direction & Color ===
     let mut text_env_arc = Arc::clone(&parent.text);
@@ -1707,7 +1723,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 ..
             }) = w_font_size
             {
-                let resolved = expr.resolve_with_tokens(
+                let resolved = expr.resolve_with_container_axes(
                     env.root_font_size_px,
                     parent.text.font_size_px,
                     parent_lh_px,
@@ -1715,6 +1731,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                     env.viewport_h_px,
                     env.container_w_px,
                     env.container_h_px,
+                    env.container_vertical,
                     |id| tokens.get_length(id),
                 );
                 t.font_size_px = resolved.resolve_px(parent.text.font_size_px).max(0.0);
@@ -1743,7 +1760,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                         if let Some(n) = num_lh {
                             ResolvedLineHeight::Relative(n)
                         } else {
-                            let resolved = l.resolve_with_tokens(
+                            let resolved = l.resolve_with_container_axes(
                                 env.root_font_size_px,
                                 t.font_size_px,
                                 parent_lh_px,
@@ -1751,6 +1768,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                                 env.viewport_h_px,
                                 env.container_w_px,
                                 env.container_h_px,
+                                env.container_vertical,
                                 |id| tokens.get_length(id),
                             );
                             ResolvedLineHeight::AbsolutePx(
@@ -1866,6 +1884,29 @@ pub fn compute_data_with_ctx<S: Storage>(
                 }
                 Err(idx) => winning_rules.insert(idx, WinningEntry::Single(rule)),
             }
+        }
+
+        // CSS cascade: a `border-style` shorthand declared in a strictly higher-ranked
+        // `(tier, predicate)` context (e.g. `hover:border-solid`) must override per-side
+        // `border-*-style` longhands from lower-ranked contexts. Canonical apply order always
+        // runs the shorthand first, so drop the losing longhands before application.
+        if let Ok(sh_idx) = winning_rules.binary_search_by_key(&PropId::BorderStyle, WinningEntry::prop)
+            && let WinningEntry::Single(sh) = winning_rules[sh_idx]
+        {
+            winning_rules.retain(|e| match e {
+                WinningEntry::Single(r)
+                    if matches!(
+                        r.prop,
+                        PropId::BorderTopStyle
+                            | PropId::BorderRightStyle
+                            | PropId::BorderBottomStyle
+                            | PropId::BorderLeftStyle
+                    ) =>
+                {
+                    (r.tier, &r.predicate) >= (sh.tier, &sh.predicate)
+                }
+                WinningEntry::Single(_) | WinningEntry::Multiple(..) => true,
+            });
         }
 
         let ctx = ResolveCtx {
@@ -2205,12 +2246,18 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::DivideXReverse(v) => surface.divide_x_reverse = *v,
                 PropValue::DivideYReverse(v) => surface.divide_y_reverse = *v,
                 PropValue::SvgFill(v) => {
-                    surface.svg_fill =
-                        v.resolve_with_tokens(ctx.current_color, |id| tokens.get_color(id));
+                    surface.svg_fill = v.resolve_with_scheme(
+                        ctx.current_color,
+                        ctx.dark_scheme,
+                        |id| tokens.get_color(id),
+                    );
                 }
                 PropValue::SvgStroke(v) => {
-                    surface.svg_stroke =
-                        v.resolve_with_tokens(ctx.current_color, |id| tokens.get_color(id));
+                    surface.svg_stroke = v.resolve_with_scheme(
+                        ctx.current_color,
+                        ctx.dark_scheme,
+                        |id| tokens.get_color(id),
+                    );
                 }
                 PropValue::SvgStrokeWidth(v) => {
                     surface.svg_stroke_width = v.as_ref().map(|l| ctx.length_px(l).max(0.0));

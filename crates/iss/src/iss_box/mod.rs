@@ -648,6 +648,8 @@ pub(crate) struct CachedResolvedBox {
     pub(crate) is_hidden: bool,
     pub(crate) is_query_container: bool,
     pub(crate) is_size_container: bool,
+    /// Query container's inline axis is vertical (`writing-mode: vertical-*`); swaps `cqi`/`cqb`.
+    pub(crate) is_vertical_container: bool,
     pub(crate) container_name: Option<String>,
     pub(crate) layout_override: Option<DynamicLayoutOverride>,
     pub(crate) inflow_pseudos: Option<InflowPseudos>,
@@ -1962,6 +1964,14 @@ impl<'c> ResolvedBox<'c> {
     }
 
     #[inline]
+    pub(super) fn is_vertical_container(&self) -> bool {
+        match &self.data {
+            ResolvedBoxData::Static(_) => false,
+            ResolvedBoxData::Cached(c) => c.is_vertical_container,
+        }
+    }
+
+    #[inline]
     pub(super) fn container_name(&self) -> Option<&str> {
         match &self.data {
             ResolvedBoxData::Static(_) => None,
@@ -2732,6 +2742,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     is_hidden,
                     is_query_container: effective.is_query_container(),
                     is_size_container: effective.is_size_container(),
+                    is_vertical_container: effective
+                        .writing_mode()
+                        .is_some_and(iss_core::WritingMode::is_vertical),
                     container_name: effective
                         .container_name()
                         .filter(|s| !s.is_empty())
@@ -2893,6 +2906,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         is_hidden: false,
                         is_query_container: false,
                         is_size_container: false,
+                        is_vertical_container: false,
                         container_name: None,
                         layout_override: None,
                         inflow_pseudos: None,
@@ -3170,6 +3184,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 let visual_hash = cfg.visual_hash(true, true, true);
                 let is_query_container = effective.is_query_container();
                 let is_size_container = effective.is_size_container();
+                let is_vertical_container = effective
+                    .writing_mode()
+                    .is_some_and(iss_core::WritingMode::is_vertical);
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
@@ -3190,6 +3207,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     is_hidden,
                     is_query_container,
                     is_size_container,
+                    is_vertical_container,
                     container_name,
                     layout_override,
                     inflow_pseudos,
@@ -3391,7 +3409,7 @@ impl Drop for FocusReportGuard {
     #[inline]
     fn drop(&mut self) {
         if !self.finished {
-            crate::frame_context::FrameContext::with(|ctx| ctx.focus_report_slot.set(self.prev));
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.focus_report_slot.set(self.prev));
         }
     }
 }
@@ -3460,7 +3478,7 @@ where
     impl Drop for ProbeGuard {
         #[inline]
         fn drop(&mut self) {
-            crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.set(self.0));
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.in_focus_probe.set(self.0));
         }
     }
     let prev = crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.replace(true));

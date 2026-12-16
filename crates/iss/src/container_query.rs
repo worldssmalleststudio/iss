@@ -31,6 +31,9 @@ pub struct ContainerQueryFrame {
     pub height: Option<f32>,
     /// Optional container name from `@container/<name>`.
     pub name: Option<String>,
+    /// `true` when the container's inline axis is vertical (`writing-mode: vertical-*`), so
+    /// `cqi` / `cqb` resolve against the physical height / width respectively.
+    pub vertical: bool,
 }
 
 impl ContainerQueryFrame {
@@ -45,7 +48,15 @@ impl ContainerQueryFrame {
             width: width.max(0.0),
             height: height.and_then(|h| h.is_finite().then(|| h.max(0.0))),
             name: name.filter(|s| !s.is_empty()).map(str::to_owned),
+            vertical: false,
         }
+    }
+
+    /// Marks this frame's inline axis as vertical (`writing-mode: vertical-*`).
+    #[inline]
+    pub fn with_vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
     }
 
     #[inline]
@@ -213,6 +224,15 @@ pub(crate) fn current_nearest_container_dims() -> Option<(f32, Option<f32>)> {
     })
 }
 
+/// Returns whether the nearest active `@container` ancestor has a vertical inline axis.
+#[inline]
+pub(crate) fn current_nearest_container_vertical() -> bool {
+    if !has_active_container_query() {
+        return false;
+    }
+    crate::frame_context::FrameContext::with(|fc| fc.cq_stack.borrow().last().is_some_and(|f| f.vertical))
+}
+
 /// Copies the active container query stack widths into `ctx` (zero work when stack is empty).
 #[inline]
 pub(crate) fn snapshot_containers_into(ctx: &mut SelectorEvalContext) {
@@ -223,7 +243,9 @@ pub(crate) fn snapshot_containers_into(ctx: &mut SelectorEvalContext) {
         let stack = fc.cq_stack.borrow();
         if let Some(nearest) = stack.last() {
             ctx.container_width = Some(nearest.width);
+            ctx.container_vertical = nearest.vertical;
         }
+        ctx.container_height = stack.iter().rev().find_map(|f| f.height);
         for frame in stack.iter() {
             if let Some(ref name) = frame.name {
                 ctx.push_named_container(name.as_str(), frame.width);
@@ -245,6 +267,16 @@ impl ContainerQueryGuard {
 
     #[inline]
     pub(crate) fn enter_with_size(width: f32, height: Option<f32>, name: Option<&str>) -> Self {
+        Self::enter_with_axes(width, height, name, false)
+    }
+
+    #[inline]
+    pub(crate) fn enter_with_axes(
+        width: f32,
+        height: Option<f32>,
+        name: Option<&str>,
+        vertical: bool,
+    ) -> Self {
         crate::frame_context::FrameContext::with(|ctx| {
             ctx.cq_depth.set(ctx.cq_depth.get() + 1);
         });
@@ -252,7 +284,7 @@ impl ContainerQueryGuard {
         crate::frame_context::FrameContext::with(|ctx| {
             ctx.cq_stack
                 .borrow_mut()
-                .push(ContainerQueryFrame::with_size(width, height, name));
+                .push(ContainerQueryFrame::with_size(width, height, name).with_vertical(vertical));
         });
         Self { active: true }
     }
@@ -267,7 +299,7 @@ impl Drop for ContainerQueryGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            crate::frame_context::FrameContext::with(|ctx| {
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
                 ctx.cq_stack.borrow_mut().pop();
                 ctx.cq_depth.set(ctx.cq_depth.get().saturating_sub(1));
             });

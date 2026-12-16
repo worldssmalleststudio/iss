@@ -297,6 +297,31 @@ impl Drop for FloatExclusionGuard {
     }
 }
 
+/// RAII marker for a throwaway layout probe that does not change the probe mode (for example a
+/// `max-content` width measurement): widgets observing `throwaway_probe_depth > 0` skip writing
+/// draw-time state so the probe cannot corrupt the final layout.
+pub(crate) struct ThrowawayProbeGuard;
+
+impl ThrowawayProbeGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        FrameContext::with(|ctx| {
+            ctx.throwaway_probe_depth
+                .set(ctx.throwaway_probe_depth.get().saturating_add(1));
+        });
+        Self
+    }
+}
+
+impl Drop for ThrowawayProbeGuard {
+    fn drop(&mut self) {
+        let _ = FrameContext::try_with(|ctx| {
+            ctx.throwaway_probe_depth
+                .set(ctx.throwaway_probe_depth.get().saturating_sub(1));
+        });
+    }
+}
+
 /// Scoped RAII guard for [`FrameContext::layout_probe_mode`].
 pub(crate) struct LayoutProbeGuard {
     prev: LayoutProbeMode,
@@ -924,6 +949,7 @@ pub(crate) fn current_live_compute_env(
                     e.container_w_px = cw;
                 }
                 e.container_h_px = ch_opt.unwrap_or(e.viewport_h_px);
+                e.container_vertical = crate::container_query::current_nearest_container_vertical();
             } else if sc.container_width.is_none() {
                 e.container_w_px = e.viewport_w_px;
                 e.container_h_px = e.viewport_h_px;
@@ -960,6 +986,7 @@ pub(crate) fn current_live_compute_env(
                 viewport_h_px: live_vp_h,
                 container_w_px: cq_w,
                 container_h_px: cq_h,
+                container_vertical: crate::container_query::current_nearest_container_vertical(),
                 root_font_size_px: 16.0,
                 dark,
                 reduced_motion,
@@ -1141,6 +1168,9 @@ pub(crate) struct FrameContext {
     pub(crate) flex_cross_stretch_axis: Cell<u8>,
     pub(crate) subgrid_cols_stack: RefCell<Vec<SubgridAxisCtx>>,
     pub(crate) subgrid_rows_stack: RefCell<Vec<SubgridAxisCtx>>,
+    /// Number of times a `grid-rows-subgrid` grid consumed an inherited row-track context; lets
+    /// parents detect that a measured child depends on tracks that are not final yet.
+    pub(crate) subgrid_rows_reads: Cell<u32>,
     pub(crate) draw_has_abs_cb: Cell<bool>,
     pub(crate) draw_in_static_clip: Cell<bool>,
     pub(crate) draw_abs_escape_cb: Cell<Option<Rectangle>>,
@@ -1243,6 +1273,7 @@ impl FrameContext {
             flex_cross_stretch_axis: Cell::new(0),
             subgrid_cols_stack: RefCell::new(Vec::new()),
             subgrid_rows_stack: RefCell::new(Vec::new()),
+            subgrid_rows_reads: Cell::new(0),
             draw_has_abs_cb: Cell::new(false),
             draw_in_static_clip: Cell::new(false),
             draw_abs_escape_cb: Cell::new(None),

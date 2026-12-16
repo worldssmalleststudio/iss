@@ -553,10 +553,11 @@ where
                 );
                 let cq = if cached.is_query_container {
                     let (cq_w, cq_h) = compute_container_content_size(&cached.cfg, limits);
-                    ContainerQueryGuard::enter_with_size(
+                    ContainerQueryGuard::enter_with_axes(
                         cq_w,
                         cached.is_size_container.then_some(cq_h),
                         cached.container_name.as_deref(),
+                        cached.is_vertical_container,
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -929,10 +930,11 @@ where
                             + cfg.user_pad.bottom;
                         (surface_bounds.height - insets_v).max(0.0)
                     });
-                    ContainerQueryGuard::enter_with_size(
+                    ContainerQueryGuard::enter_with_axes(
                         (surface_bounds.width - insets_h).max(0.0),
                         cq_h,
                         resolved.container_name(),
+                        resolved.is_vertical_container(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -1518,10 +1520,11 @@ where
                             + cfg_ref.user_pad.bottom;
                         (surface_bounds.height - insets_v).max(0.0)
                     });
-                    ContainerQueryGuard::enter_with_size(
+                    ContainerQueryGuard::enter_with_axes(
                         (surface_bounds.width - insets_h).max(0.0),
                         cq_h,
                         cached.container_name.as_deref(),
+                        cached.is_vertical_container,
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -1945,10 +1948,11 @@ where
                             + cfg.user_pad.bottom;
                         (surface_bounds.height - insets_v).max(0.0)
                     });
-                    ContainerQueryGuard::enter_with_size(
+                    ContainerQueryGuard::enter_with_axes(
                         (surface_bounds.width - insets_h).max(0.0),
                         cq_h,
                         resolved.container_name(),
+                        resolved.is_vertical_container(),
                     )
                 } else {
                     ContainerQueryGuard::none()
@@ -2001,7 +2005,13 @@ where
         // Negative z-index absolute pseudos behind host when host does NOT create its own
         // stacking context (isolated/z-indexed hosts paint negative-z pseudos inside
         // `draw_surface_and_ring` right after host background & border per CSS 2.2 Appendix E).
+        // During an escaping-absolute pass the host was already painted by the normal pass; only an
+        // escaped absolute host repaints itself (below, at its shifted position).
+        let in_escape_pass = crate::frame_context::FrameContext::with(|fc| {
+            fc.draw_abs_escape_cb.get().is_some()
+        });
         if !host_is_sc
+            && !in_escape_pass
             && let Some(abs) = resolved.abs_pseudos()
         {
             Self::draw_abs_pseudos_behind(
@@ -2071,6 +2081,19 @@ where
                 let shift = Vector::new(dx, dy);
                 let shifted_vp = shift_viewport(viewport, shift);
                 crate::effects::with_backdrop_tracked_translation(renderer, shift, |renderer| {
+                    if !host_is_sc && let Some(abs) = resolved.abs_pseudos() {
+                        Self::draw_abs_pseudos_behind(
+                            abs,
+                            tree,
+                            abs_before_layout,
+                            abs_after_layout,
+                            renderer,
+                            theme,
+                            style,
+                            eff_cursor,
+                            &shifted_vp,
+                        );
+                    }
                     self.draw_surface_and_ring(
                         cfg,
                         tree,
@@ -2505,10 +2528,11 @@ where
                             + cfg.user_pad.bottom;
                         (surface_bounds.height - insets_v).max(0.0)
                     });
-                    ContainerQueryGuard::enter_with_size(
+                    ContainerQueryGuard::enter_with_axes(
                         (surface_bounds.width - insets_h).max(0.0),
                         cq_h,
                         resolved.container_name(),
+                        resolved.is_vertical_container(),
                     )
                 } else {
                     ContainerQueryGuard::none()

@@ -248,6 +248,38 @@ impl<S: Storage> LengthExpr<S> {
     where
         F: Fn(TokenId) -> Option<ResolvedLength>,
     {
+        self.resolve_with_container_axes(
+            root_font_px,
+            font_px,
+            lh_px,
+            vp_w,
+            vp_h,
+            cq_w,
+            cq_h,
+            false,
+            lookup_token,
+        )
+    }
+
+    /// Like [`Self::resolve_with_tokens`], additionally taking whether the query container's
+    /// inline axis is vertical (`writing-mode: vertical-*`), which swaps `cqi` / `cqb` relative to
+    /// the physical `cqw` / `cqh`. Negative or non-finite container dimensions resolve as `0`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_with_container_axes<F>(
+        &self,
+        root_font_px: f32,
+        font_px: f32,
+        lh_px: f32,
+        vp_w: f32,
+        vp_h: f32,
+        cq_w: f32,
+        cq_h: f32,
+        cq_vertical: bool,
+        lookup_token: F,
+    ) -> ResolvedLength
+    where
+        F: Fn(TokenId) -> Option<ResolvedLength>,
+    {
         match self {
             Self::Px(v) => ResolvedLength::Px(*v),
             Self::Rem(v) => ResolvedLength::Px(*v * root_font_px),
@@ -255,7 +287,9 @@ impl<S: Storage> LengthExpr<S> {
             Self::Lh(v) => ResolvedLength::Px(*v * lh_px),
             Self::Percent(p) => ResolvedLength::Percent(*p),
             Self::Viewport(u, v) => ResolvedLength::Px(resolve_viewport(*u, *v, vp_w, vp_h)),
-            Self::Container(u, v) => ResolvedLength::Px(resolve_container(*u, *v, cq_w, cq_h)),
+            Self::Container(u, v) => {
+                ResolvedLength::Px(resolve_container(*u, *v, cq_w, cq_h, cq_vertical))
+            }
             Self::Linear { pct, px } => ResolvedLength::Linear { pct: *pct, px: *px },
             Self::Token { token, fallback_px } => lookup_token(token.id)
                 .unwrap_or_else(|| ResolvedLength::Px(fallback_px.unwrap_or(0.0))),
@@ -321,7 +355,7 @@ impl<S: Storage> LengthExpr<S> {
                         }),
                         CalcOp::Container(u, v) => stack.push(StackItem::Linear {
                             pct: 0.0,
-                            px: resolve_container(*u, *v, cq_w, cq_h),
+                            px: resolve_container(*u, *v, cq_w, cq_h, cq_vertical),
                         }),
                         CalcOp::Token(t) => match lookup_token(t.id) {
                             Some(resolved) => stack.push(StackItem::from_resolved(resolved)),
@@ -411,7 +445,11 @@ impl<S: Storage> LengthExpr<S> {
                                         }
                                     }
                                 } else {
-                                    stack.push(top);
+                                    // Division by zero is not foldable; defer to the tape so the
+                                    // evaluator yields a non-finite result instead of the dividend.
+                                    let mut t = top.into_tape();
+                                    t.push(ResolvedCalcOp::Div(*k));
+                                    stack.push(StackItem::Tape(t));
                                 }
                             }
                         }
@@ -516,7 +554,7 @@ impl<S: Storage> LengthExpr<S> {
                                     ) if lp == 0.0 && vp == 0.0 && hp == 0.0 => {
                                         stack.push(StackItem::Linear {
                                             pct: 0.0,
-                                            px: vx.max(lx).min(hx),
+                                            px: vx.min(hx).max(lx),
                                         })
                                     }
                                     (l, v, h) => {
@@ -673,12 +711,24 @@ fn resolve_viewport(unit: ViewportUnit, val: f32, vp_w: f32, vp_h: f32) -> f32 {
     }
 }
 
+/// Clamps a container dimension: negative or non-finite sizes resolve to `0`.
 #[inline]
-fn resolve_container(unit: ContainerUnit, val: f32, cq_w: f32, cq_h: f32) -> f32 {
+fn sanitize_container_dim(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
+#[inline]
+fn resolve_container(unit: ContainerUnit, val: f32, cq_w: f32, cq_h: f32, vertical: bool) -> f32 {
     let pct = val * 0.01;
+    let (cq_w, cq_h) = (sanitize_container_dim(cq_w), sanitize_container_dim(cq_h));
+    // `cqi` / `cqb` follow the container's writing mode: the inline axis is the physical
+    // height for vertical writing modes.
+    let (inline, block) = if vertical { (cq_h, cq_w) } else { (cq_w, cq_h) };
     match unit {
-        ContainerUnit::Cqw | ContainerUnit::Cqi => cq_w * pct,
-        ContainerUnit::Cqh | ContainerUnit::Cqb => cq_h * pct,
+        ContainerUnit::Cqw => cq_w * pct,
+        ContainerUnit::Cqh => cq_h * pct,
+        ContainerUnit::Cqi => inline * pct,
+        ContainerUnit::Cqb => block * pct,
         ContainerUnit::Cqmin => cq_w.min(cq_h) * pct,
         ContainerUnit::Cqmax => cq_w.max(cq_h) * pct,
     }
@@ -884,26 +934,46 @@ fn parse_simple_calc_linear(expr: &str, root_font_px: f32) -> Option<ResolvedLen
     }
 }
 
-/// Evaluates a flat RPN [`ResolvedCalcOp`] tape on a fixed `[f32; 16]` stack.
+/// Inline operand stack depth for [`eval_resolved_rpn`]; deeper tapes spill to the heap.
+const RPN_INLINE_STACK: usize = 16;
+
+/// Evaluates a flat RPN [`ResolvedCalcOp`] tape.
+///
+/// Tapes whose operand depth fits `RPN_INLINE_STACK` run on a fixed stack array with zero
+/// allocations; deeper tapes (e.g. nested `clamp()`) re-run on a heap stack sized to the tape so
+/// operands are never silently dropped. Division by zero follows IEEE-754 (`+/-inf` or NaN) and a
+/// non-finite final result resolves to `0.0`.
 ///
 /// Exhaustive match with zero wildcard arms (RFC-00 R7).
 #[inline]
 pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
-    let mut stack = [0.0_f32; 16];
+    let mut inline = [0.0_f32; RPN_INLINE_STACK];
+    if let Some(v) = eval_rpn_on(ops, basis_px, &mut inline) {
+        return v;
+    }
+    let mut heap = vec![0.0_f32; ops.len().max(1)];
+    eval_rpn_on(ops, basis_px, &mut heap).unwrap_or(0.0)
+}
+
+/// Core RPN loop over a caller-provided stack. Returns `None` when `stack` is too small.
+fn eval_rpn_on(ops: &[ResolvedCalcOp], basis_px: f32, stack: &mut [f32]) -> Option<f32> {
+    let cap = stack.len();
     let mut sp = 0usize;
     for &op in ops {
         match op {
             ResolvedCalcOp::Px(v) => {
-                if sp < 16 {
-                    stack[sp] = v;
-                    sp += 1;
+                if sp >= cap {
+                    return None;
                 }
+                stack[sp] = v;
+                sp += 1;
             }
             ResolvedCalcOp::Percent(p) => {
-                if sp < 16 {
-                    stack[sp] = basis_px * (p * 0.01);
-                    sp += 1;
+                if sp >= cap {
+                    return None;
                 }
+                stack[sp] = basis_px * (p * 0.01);
+                sp += 1;
             }
             ResolvedCalcOp::Add => {
                 if sp >= 2 {
@@ -923,7 +993,7 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
                 }
             }
             ResolvedCalcOp::Div(k) => {
-                if sp >= 1 && k.abs() > 1e-12 {
+                if sp >= 1 {
                     stack[sp - 1] /= k;
                 }
             }
@@ -936,9 +1006,7 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
             ResolvedCalcOp::DivBinary => {
                 if sp >= 2 {
                     sp -= 1;
-                    if stack[sp].abs() > 1e-12 {
-                        stack[sp - 1] /= stack[sp];
-                    }
+                    stack[sp - 1] /= stack[sp];
                 }
             }
             ResolvedCalcOp::Min => {
@@ -959,7 +1027,9 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
                     let lo = stack[sp - 1];
                     let val = stack[sp];
                     let hi = stack[sp + 1];
-                    stack[sp - 1] = val.max(lo).min(hi);
+                    // CSS Values 4 section 10.4: `clamp(MIN, VAL, MAX)` is
+                    // `max(MIN, min(VAL, MAX))`, so MIN wins when MIN > MAX.
+                    stack[sp - 1] = val.min(hi).max(lo);
                 }
             }
             ResolvedCalcOp::Round(strategy) => {
@@ -1009,11 +1079,11 @@ pub fn eval_resolved_rpn(ops: &[ResolvedCalcOp], basis_px: f32) -> f32 {
             }
         }
     }
-    if sp > 0 && stack[sp - 1].is_finite() {
+    Some(if sp > 0 && stack[sp - 1].is_finite() {
         stack[sp - 1]
     } else {
         0.0
-    }
+    })
 }
 
 // ============================================================================

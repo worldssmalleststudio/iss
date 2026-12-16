@@ -172,7 +172,7 @@ impl PointerEventsGuard {
 impl Drop for PointerEventsGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.pe_suppressed.set(self.prev_suppressed);
             ctx.pe_saved_cursor.set(self.prev_cursor);
         });
@@ -382,7 +382,7 @@ impl WillChangePinGuard {
 impl Drop for WillChangePinGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| ctx.will_change_pin_key.set(self.prev));
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.will_change_pin_key.set(self.prev));
     }
 }
 
@@ -1002,7 +1002,16 @@ where
             to_iced_color(DEFAULT_BORDER_COLOR)
         };
         let eff_accent = resolve_accent_color_from_style(&er, default_accent);
-        let eff_bg = er.resolved_bg(None).map(to_iced_color);
+        // Draw-time `light-dark()` / `currentColor/alpha` colors resolve against this element's
+        // used `color-scheme` (own `scheme-*` or the inherited ancestor scheme).
+        let own_scheme = er.color_scheme();
+        let defer_current = er.resolved_text_color(None).map(to_iced_color).or(text_color);
+        let defer = |prop: iss_core::schema::PropId| -> Option<Color> {
+            crate::deferred_color::DeferredColor::from_style(&er, prop)
+                .map(|d| d.resolve(defer_current.unwrap_or(Color::BLACK), own_scheme))
+        };
+        let eff_bg = defer(iss_core::schema::PropId::BackgroundColor)
+            .or_else(|| er.resolved_bg(None).map(to_iced_color));
         let has_explicit_accent = matches!(
             er.accent_color(),
             Some(AccentColor::Color(_) | AccentColor::Current | AccentColor::Auto)
@@ -1029,10 +1038,12 @@ where
         let bcol = if checked && !eff_appearance_none && !has_explicit_bw {
             scale_alpha(eff_accent)
         } else if er.border_color().is_some() || has_explicit_bw {
-            to_iced_color(
-                er.resolved_border_color(None)
-                    .unwrap_or(iss_core::DEFAULT_BORDER_COLOR),
-            )
+            defer(iss_core::schema::PropId::BorderTopColor).unwrap_or_else(|| {
+                to_iced_color(
+                    er.resolved_border_color(None)
+                        .unwrap_or(iss_core::DEFAULT_BORDER_COLOR),
+                )
+            })
         } else if eff_appearance_none {
             Color::TRANSPARENT
         } else {
@@ -1042,9 +1053,8 @@ where
                 dyn_default_border
             })
         };
-        let eff_tc = er
-            .resolved_text_color(None)
-            .map(to_iced_color)
+        let eff_tc = defer(iss_core::schema::PropId::Color)
+            .or_else(|| er.resolved_text_color(None).map(to_iced_color))
             .or_else(|| text_color.map(scale_alpha));
         let icon_color = if eff_appearance_none {
             Color::TRANSPARENT
@@ -1375,7 +1385,7 @@ impl VerticalRailInterceptGuard {
 impl Drop for VerticalRailInterceptGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             let _ = ctx.intercept_vertical_rail_stack.borrow_mut().pop();
         });
     }

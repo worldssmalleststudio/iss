@@ -990,6 +990,9 @@ where
                 }
                 let is_query_container = effective.is_query_container();
                 let is_size_container = effective.is_size_container();
+                let is_vertical_container = effective
+                    .writing_mode()
+                    .is_some_and(iss_core::WritingMode::is_vertical);
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
@@ -1030,6 +1033,7 @@ where
                     is_hidden,
                     is_query_container,
                     is_size_container,
+                    is_vertical_container,
                     container_name,
                     layout_override,
                     inflow_pseudos: None,
@@ -2105,6 +2109,8 @@ where
         if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return;
         }
+        // Propagate `color-scheme` / `accent-color` to descendants exactly like `IssBox::draw`.
+        let _control_guard = crate::frame_context::ControlCtxGuard::push(cfg.inherited_control);
 
         let (_anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
             SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {

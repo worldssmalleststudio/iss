@@ -264,15 +264,16 @@ fn parse_css_alpha_channel(tok: &str) -> Option<f32> {
 }
 
 fn parse_css_hue_deg(tok: &str) -> Option<f32> {
-    let t = tok.trim();
+    let t = tok.trim().to_ascii_lowercase();
+    let t = t.as_str();
     let deg = if let Some(s) = t.strip_suffix("deg") {
         s.trim().parse::<f32>().ok()?
     } else if let Some(s) = t.strip_suffix("turn") {
         s.trim().parse::<f32>().ok()? * 360.0
-    } else if let Some(s) = t.strip_suffix("rad") {
-        s.trim().parse::<f32>().ok()?.to_degrees()
     } else if let Some(s) = t.strip_suffix("grad") {
         s.trim().parse::<f32>().ok()? * 0.9
+    } else if let Some(s) = t.strip_suffix("rad") {
+        s.trim().parse::<f32>().ok()?.to_degrees()
     } else {
         t.parse::<f32>().ok()?
     };
@@ -318,11 +319,14 @@ fn parse_css_hsl(inner: &str) -> Option<IssColor> {
         return None;
     }
     let h = parse_css_hue_deg(parts[0])?.rem_euclid(360.0);
-    let s = (parts[1].strip_suffix('%')?.parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0);
-    let l = (parts[2].strip_suffix('%')?.parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0);
-    if !s.is_finite() || !l.is_finite() {
+    // Finiteness must be checked on the raw value: `clamp` would turn `inf%` into a valid `1.0`.
+    let s_raw = parts[1].strip_suffix('%')?.parse::<f32>().ok()? / 100.0;
+    let l_raw = parts[2].strip_suffix('%')?.parse::<f32>().ok()? / 100.0;
+    if !s_raw.is_finite() || !l_raw.is_finite() {
         return None;
     }
+    let s = s_raw.clamp(0.0, 1.0);
+    let l = l_raw.clamp(0.0, 1.0);
     let a = if parts.len() == 4 {
         (parse_css_alpha_channel(parts[3])? * 255.0).round() as u8
     } else {

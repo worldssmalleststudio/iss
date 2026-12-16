@@ -1226,7 +1226,7 @@ where
         );
     }
 
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
 
@@ -1699,7 +1699,17 @@ pub(crate) fn build_iss_box_config_with_ctx(
     } else {
         rt.background_color.map(to_iced_color)
     };
-    let raw_text_color = mask.contains(PropId::Color).then(|| to_iced_color(rt.color));
+    let text_deferred = if mask.contains(PropId::Color) {
+        crate::deferred_color::DeferredColor::from_style(style, PropId::Color)
+    } else {
+        None
+    };
+    // `text-current` / `text-inherit` and deferred `light-dark()` colors resolve at draw time
+    // against the inherited color; baking `rt.color` here would clobber it with the initial color.
+    let raw_text_color = (mask.contains(PropId::Color)
+        && style.text_color_keyword().is_none()
+        && text_deferred.is_none())
+    .then(|| to_iced_color(rt.color));
     let (filter_chain, backdrop_filter_chain) = match computed.effects.as_deref() {
         Some(eff) => (eff.filters.clone(), eff.backdrop_filters.clone()),
         None => (
@@ -1818,11 +1828,7 @@ pub(crate) fn build_iss_box_config_with_ctx(
         bg_is_current,
         bg_deferred,
         border_deferred,
-        text_deferred: if mask.contains(PropId::Color) {
-            crate::deferred_color::DeferredColor::from_style(style, PropId::Color)
-        } else {
-            None
-        },
+        text_deferred,
         own_color_scheme,
         bg_current_color_source: style
             .has_bg_image_current_color()

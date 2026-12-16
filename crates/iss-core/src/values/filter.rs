@@ -32,6 +32,29 @@ pub enum FilterOpSpec<S: Storage> {
 impl Copy for FilterOpSpec<StaticStorage> {}
 
 impl<S: Storage> FilterOpSpec<S> {
+    /// Returns `true` when a length operand depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Blur(l) => l.has_live_unit(),
+            Self::DropShadow {
+                offset_x,
+                offset_y,
+                blur_sigma,
+                ..
+            } => offset_x.has_live_unit() || offset_y.has_live_unit() || blur_sigma.has_live_unit(),
+            Self::Brightness(_)
+            | Self::Contrast(_)
+            | Self::Grayscale(_)
+            | Self::HueRotateDeg(_)
+            | Self::Invert(_)
+            | Self::Opacity(_)
+            | Self::Saturate(_)
+            | Self::Sepia(_) => false,
+        }
+    }
+}
+
+impl<S: Storage> FilterOpSpec<S> {
     pub fn to_owned_spec(&self) -> FilterOpSpec<OwnedStorage> {
         match self {
             Self::Blur(l) => FilterOpSpec::Blur(l.to_owned_expr()),
@@ -77,6 +100,13 @@ pub struct FilterSlots<S: Storage> {
 }
 
 impl Copy for FilterSlots<StaticStorage> {}
+
+impl<S: Storage> FilterSlots<S> {
+    /// Returns `true` when the blur slot depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        self.blur.as_ref().is_some_and(LengthExpr::has_live_unit)
+    }
+}
 
 impl<S: Storage> FilterSlots<S> {
     pub const fn empty() -> Self {
@@ -165,6 +195,16 @@ pub enum FilterChainSpec<S: Storage> {
 impl Copy for FilterChainSpec<StaticStorage> {}
 
 impl<S: Storage> FilterChainSpec<S> {
+    /// Returns `true` when any op length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Concrete(_) => false,
+            Self::Expr(ops) => ops.as_ref().iter().any(FilterOpSpec::has_live_unit),
+        }
+    }
+}
+
+impl<S: Storage> FilterChainSpec<S> {
     pub fn to_owned_spec(&self) -> FilterChainSpec<OwnedStorage> {
         match self {
             Self::Concrete(ops) => FilterChainSpec::Concrete(Arc::from(ops.as_ref())),
@@ -190,6 +230,16 @@ pub enum FilterDecl<S: Storage> {
 }
 
 impl Copy for FilterDecl<StaticStorage> {}
+
+impl<S: Storage> FilterDecl<S> {
+    /// Returns `true` when any authored length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Explicit(chain) => chain.has_live_unit(),
+            Self::Slots { slots, .. } => slots.has_live_unit(),
+        }
+    }
+}
 
 impl<S: Storage> FilterDecl<S> {
     pub fn to_owned_decl(&self) -> FilterDecl<OwnedStorage> {
