@@ -772,7 +772,7 @@ pub(super) fn parse_signed_grid_line(token: &str, negated: bool) -> Option<GridL
     Some(GridLine::Line(super::cursor::sat_neg_i16(v, negated)))
 }
 
-fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
+pub(super) fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
     let trimmed = atom.trim();
     if trimmed == "auto" {
         return Some(GridLine::Auto);
@@ -793,7 +793,7 @@ fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
     }
 }
 
-fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLine>)> {
+pub(super) fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLine>)> {
     let normalized = inner.replace('_', " ");
     let trimmed = normalized.trim();
     if trimmed == "auto" {
@@ -974,7 +974,7 @@ fn parse_grid_track_bound(token: &str) -> Option<GridTrackBound> {
     None
 }
 
-fn parse_grid_track(token: &str) -> Option<GridTrack> {
+pub(super) fn parse_grid_track(token: &str) -> Option<GridTrack> {
     let s = token.trim();
     if let Some(inner) = s.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')) {
         let (a, b) = inner.split_once(',')?;

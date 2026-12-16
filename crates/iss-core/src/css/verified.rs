@@ -2894,10 +2894,43 @@ fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Ve
         }
     }
     if let Some(ref mods) = decl.modifiers {
-        if let Some(sz) = mods.size {
+        let fmt_repeat = |r: BgRepeat| match r {
+            BgRepeat::Repeat => "repeat",
+            BgRepeat::NoRepeat => "no-repeat",
+            BgRepeat::RepeatX => "repeat-x",
+            BgRepeat::RepeatY => "repeat-y",
+            BgRepeat::Space => "space",
+            BgRepeat::Round => "round",
+        };
+        let fmt_origin = |o: BgOrigin| match o {
+            BgOrigin::Border => "border-box",
+            BgOrigin::Padding => "padding-box",
+            BgOrigin::Content => "content-box",
+        };
+        if let Some(ref sl) = mods.size_list {
+            if !sl.as_ref().is_empty() {
+                let joined = sl
+                    .as_ref()
+                    .iter()
+                    .map(|s| fmt_bg_size(*s))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push(format!("background-size: {joined}{imp}"));
+            }
+        } else if let Some(sz) = mods.size {
             out.push(format!("background-size: {}{imp}", fmt_bg_size(sz)));
         }
-        if let Some((ref x, ref y)) = mods.position {
+        if let Some(ref pl) = mods.position_list {
+            if !pl.as_ref().is_empty() {
+                let joined = pl
+                    .as_ref()
+                    .iter()
+                    .map(|(x, y)| format!("{} {}", fmt_length_expr(x), fmt_length_expr(y)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push(format!("background-position: {joined}{imp}"));
+            }
+        } else if let Some((ref x, ref y)) = mods.position {
             if matches!((x, y), (LengthExpr::Percent(px), LengthExpr::Percent(py)) if (*px - 50.0).abs() < 1e-3 && (*py - 50.0).abs() < 1e-3)
             {
                 out.push(format!("background-position: center{imp}"));
@@ -2909,28 +2942,31 @@ fn emit_bg_image_decl<S: Storage>(decl: &BgImageDecl<S>, imp: &str, out: &mut Ve
                 ));
             }
         }
-        if let Some(r) = mods.repeat {
-            out.push(format!(
-                "background-repeat: {}{imp}",
-                match r {
-                    BgRepeat::Repeat => "repeat",
-                    BgRepeat::NoRepeat => "no-repeat",
-                    BgRepeat::RepeatX => "repeat-x",
-                    BgRepeat::RepeatY => "repeat-y",
-                    BgRepeat::Space => "space",
-                    BgRepeat::Round => "round",
-                }
-            ));
+        if let Some(ref rl) = mods.repeat_list {
+            if !rl.as_ref().is_empty() {
+                let joined = rl
+                    .as_ref()
+                    .iter()
+                    .map(|r| fmt_repeat(*r))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push(format!("background-repeat: {joined}{imp}"));
+            }
+        } else if let Some(r) = mods.repeat {
+            out.push(format!("background-repeat: {}{imp}", fmt_repeat(r)));
         }
-        if let Some(o) = mods.origin {
-            out.push(format!(
-                "background-origin: {}{imp}",
-                match o {
-                    BgOrigin::Border => "border-box",
-                    BgOrigin::Padding => "padding-box",
-                    BgOrigin::Content => "content-box",
-                }
-            ));
+        if let Some(ref ol) = mods.origin_list {
+            if !ol.as_ref().is_empty() {
+                let joined = ol
+                    .as_ref()
+                    .iter()
+                    .map(|o| fmt_origin(*o))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push(format!("background-origin: {joined}{imp}"));
+            }
+        } else if let Some(o) = mods.origin {
+            out.push(format!("background-origin: {}{imp}", fmt_origin(o)));
         }
         if let Some(a) = mods.attachment {
             out.push(format!(

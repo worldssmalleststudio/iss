@@ -88,6 +88,15 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "float",
     "font-feature-settings",
     "gap",
+    "grid-auto-columns",
+    "grid-auto-flow",
+    "grid-auto-rows",
+    "grid-column",
+    "grid-column-end",
+    "grid-column-start",
+    "grid-row",
+    "grid-row-end",
+    "grid-row-start",
     "grid-template-columns",
     "grid-template-rows",
     "height",
@@ -1169,15 +1178,15 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
         }
         "mask-position" => {
             let first = val.split(',').next().unwrap_or("").trim();
-            let (x, y) = super::visual::parse_bg_position_arbitrary(first).ok_or_else(|| {
+            let (x, y) = super::visual::parse_css_position_expr(first).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "a CSS position like 'center', 'top left', '50% 25%', or '12px 8px'",
+                    "a CSS position like 'center', 'top left', 'right 12px bottom 8px', or '50% 25%'",
                 )
             })?;
-            sink.set_mask_pos_coords(x, y);
+            sink.set_mask_pos_exprs(x, y);
         }
         "isolation" => match val.trim().to_ascii_lowercase().as_str() {
             "isolate" => sink.push_base(PropValue::Isolation(Isolation::Isolate)),
@@ -2136,6 +2145,75 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 ));
             }
         },
+        "grid-auto-flow" => {
+            let norm: Vec<String> = val
+                .split_whitespace()
+                .map(|s| s.to_ascii_lowercase())
+                .collect();
+            let flow = match norm.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["row"] => Some(GridAutoFlow::Row),
+                ["column"] => Some(GridAutoFlow::Col),
+                ["dense"] => Some(GridAutoFlow::Dense),
+                ["row", "dense"] | ["dense", "row"] => Some(GridAutoFlow::RowDense),
+                ["column", "dense"] | ["dense", "column"] => Some(GridAutoFlow::ColDense),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'row', 'column', 'dense', 'row dense', or 'column dense'",
+                )
+            })?;
+            sink.set_grid_auto_flow(flow);
+        }
+        "grid-auto-columns" | "grid-auto-rows" => {
+            let track = super::layout::parse_grid_track(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS grid track like 'auto', 'min-content', '28px', '1fr', or 'minmax(36px,1fr)'",
+                )
+            })?;
+            if prop == "grid-auto-columns" {
+                sink.set_grid_auto_columns(track);
+            } else {
+                sink.set_grid_auto_rows(track);
+            }
+        }
+        "grid-column" | "grid-row" => {
+            let (s, e) = super::layout::parse_grid_line_pair(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS grid line or range like '2', 'span 2', or '1 / 3'",
+                )
+            })?;
+            if prop == "grid-column" {
+                sink.set_grid_col(s, e);
+            } else {
+                sink.set_grid_row(s, e);
+            }
+        }
+        "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => {
+            let line = super::layout::parse_grid_line_atom(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS grid line like 'auto', '1', '-1', or 'span 2'",
+                )
+            })?;
+            match prop {
+                "grid-column-start" => sink.set_grid_col(Some(line), None),
+                "grid-column-end" => sink.set_grid_col(None, Some(line)),
+                "grid-row-start" => sink.set_grid_row(Some(line), None),
+                _ => sink.set_grid_row(None, Some(line)),
+            }
+        }
         "grid-template-columns" | "grid-template-rows" => {
             let bracketed = format!("[{val}]");
             if let Some(spec) = super::layout::parse_grid_template_spec(val)
@@ -2403,75 +2481,48 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.push_base(PropValue::OverflowClipMargin(expr));
         }
         "background-size" => {
-            let trimmed = val.trim();
-            match trimmed.to_ascii_lowercase().as_str() {
-                "auto" => sink.set_bg_size_preset(BgSizePreset::Auto),
-                "cover" => sink.set_bg_size_preset(BgSizePreset::Cover),
-                "contain" => sink.set_bg_size_preset(BgSizePreset::Contain),
-                _ => {
-                    let (w, h) = super::visual::parse_bg_size_arbitrary(trimmed).ok_or_else(|| {
-                        invalid_arbitrary_val_error(
-                            raw_token,
-                            prop,
-                            val,
-                            "'auto', 'cover', 'contain', or '<width> [<height>]' (e.g. '36px 18px', 'auto 24px', '50% 50%')",
-                        )
-                    })?;
-                    sink.set_bg_size_custom(w, h);
-                }
-            }
+            let sizes = super::visual::parse_bg_size_list(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'cover', 'contain', or '<width> [<height>]' (comma-separated for multi-layer)",
+                )
+            })?;
+            sink.set_bg_size_list(sizes);
         }
         "background-repeat" => {
-            let norm: Vec<String> = val
-                .split_whitespace()
-                .map(|s| s.to_ascii_lowercase())
-                .collect();
-            let rep = match norm.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-                ["repeat"] | ["repeat", "repeat"] => Some(BgRepeat::Repeat),
-                ["no-repeat"] | ["no-repeat", "no-repeat"] => Some(BgRepeat::NoRepeat),
-                ["repeat-x"] | ["repeat", "no-repeat"] => Some(BgRepeat::RepeatX),
-                ["repeat-y"] | ["no-repeat", "repeat"] => Some(BgRepeat::RepeatY),
-                ["space"] | ["space", "space"] => Some(BgRepeat::Space),
-                ["round"] | ["round", "round"] => Some(BgRepeat::Round),
-                _ => None,
-            }
-            .ok_or_else(|| {
+            let reps = super::visual::parse_bg_repeat_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round' (comma-separated for multi-layer)",
                 )
             })?;
-            sink.set_bg_repeat(rep);
+            sink.set_bg_repeat_list(reps);
         }
         "background-position" => {
-            let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
+            let positions = super::visual::parse_bg_position_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "a CSS position like 'center', 'top left', 'bottom right', or '25% 75%'",
+                    "a CSS position like 'center', 'top left', 'right 12px bottom 8px', or comma-separated layers",
                 )
             })?;
-            sink.set_bg_position_coords(x, y);
+            sink.set_bg_position_list(positions);
         }
         "background-origin" => {
-            let origin = match val.trim().to_ascii_lowercase().as_str() {
-                "border-box" => Some(BgOrigin::Border),
-                "padding-box" => Some(BgOrigin::Padding),
-                "content-box" => Some(BgOrigin::Content),
-                _ => None,
-            }
-            .ok_or_else(|| {
+            let origins = super::visual::parse_bg_origin_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "'border-box', 'padding-box', or 'content-box'",
+                    "'border-box', 'padding-box', or 'content-box' (comma-separated for multi-layer)",
                 )
             })?;
-            sink.set_bg_origin(origin);
+            sink.set_bg_origin_list(origins);
         }
         "background-clip" => {
             let parse_clip = |s: &str| match s.trim() {

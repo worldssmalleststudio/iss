@@ -815,3 +815,84 @@ fn arch_pass_b_math_ir_containers_and_controls() {
     assert!(parse_classes("w-[clamp(40px,50%,120px)]").unwrap().has_authored_base_width());
     assert!(parse_classes("@min-[150px]:w-[68px]").unwrap().has_conditional_width());
 }
+
+#[test]
+fn wave15_bg_position_edge_offsets_multilayer_and_grid_auto_flow() {
+    use crate::values::ResolvedLength;
+    use crate::{parse_classes, BgOrigin, BgRepeat, GridAutoFlow};
+
+    // 1. 4-value and 3-value CSS <position> edge offsets
+    let p4 = parse_classes("bg-linear-to-r from-amber-500 to-sky-500 bg-position-[right_12px_bottom_8px]")
+        .unwrap()
+        .compute_default();
+    let layer0 = p4.surface.background_layers.get(0).expect("bg layer");
+    assert_eq!(
+        layer0.position.0,
+        ResolvedLength::Linear { pct: 100.0, px: -12.0 }
+    );
+    assert_eq!(
+        layer0.position.1,
+        ResolvedLength::Linear { pct: 100.0, px: -8.0 }
+    );
+
+    let p4_pct = parse_classes("bg-linear-to-r from-amber-500 to-sky-500 bg-position-[left_10%_top_20%]")
+        .unwrap()
+        .compute_default();
+    let l_pct = p4_pct.surface.background_layers.get(0).expect("bg layer");
+    assert_eq!(l_pct.position.0, ResolvedLength::Percent(10.0));
+    assert_eq!(l_pct.position.1, ResolvedLength::Percent(20.0));
+
+    let p3 = parse_classes("bg-linear-to-r from-amber-500 to-sky-500 [background-position:center_bottom_6px]")
+        .unwrap()
+        .compute_default();
+    let l3 = p3.surface.background_layers.get(0).expect("bg layer");
+    assert_eq!(l3.position.0, ResolvedLength::Percent(50.0));
+    assert_eq!(l3.position.1, ResolvedLength::Linear { pct: 100.0, px: -6.0 });
+
+    // Invalid duplicate axis in 4-value position must fail parsing.
+    assert!(parse_classes("bg-position-[left_10px_right_10px]").is_err());
+
+    // 2. Multi-layer comma-separated background-position, size, repeat, origin
+    let multi = parse_classes(
+        "bg-[radial-gradient(circle,#fb7185,#000),linear-gradient(90deg,#38bdf8,#1e3a8a)] \
+         [background-position:right_8px_top_6px,left_bottom] \
+         [background-size:24px_24px,80px_18px] \
+         [background-repeat:no-repeat,repeat-x] \
+         [background-origin:border-box,content-box]",
+    )
+    .unwrap()
+    .compute_default();
+    assert_eq!(multi.surface.background_layers.len(), 2);
+    let m0 = multi.surface.background_layers.get(0).unwrap();
+    let m1 = multi.surface.background_layers.get(1).unwrap();
+    assert_eq!(m0.position.0, ResolvedLength::Linear { pct: 100.0, px: -8.0 });
+    assert_eq!(m0.position.1, ResolvedLength::Px(6.0));
+    assert_eq!(m0.repeat, BgRepeat::NoRepeat);
+    assert_eq!(m0.origin, BgOrigin::Border);
+    assert_eq!(m1.position.0, ResolvedLength::Percent(0.0));
+    assert_eq!(m1.position.1, ResolvedLength::Percent(100.0));
+    assert_eq!(m1.repeat, BgRepeat::RepeatX);
+    assert_eq!(m1.origin, BgOrigin::Content);
+
+    // 3. Arbitrary [grid-auto-flow:...], [grid-auto-columns:...], [grid-auto-rows:...]
+    let gf = parse_classes(
+        "[grid-auto-flow:column_dense] [grid-auto-columns:minmax(36px,1fr)] [grid-auto-rows:28px]",
+    )
+    .unwrap()
+    .compute_default();
+    assert_eq!(gf.layout.grid_auto_flow, GridAutoFlow::ColDense);
+    assert_eq!(
+        gf.layout.grid_auto_columns,
+        crate::values::ResolvedGridTrack::MinMax {
+            min: crate::values::ResolvedGridTrackBound::Length(ResolvedLength::Px(36.0)),
+            max: crate::values::ResolvedGridTrackBound::Fr(1.0),
+        }
+    );
+    assert_eq!(
+        gf.layout.grid_auto_rows,
+        crate::values::ResolvedGridTrack::Length(ResolvedLength::Px(28.0))
+    );
+    let gf_rev = parse_classes("[grid-auto-flow:dense_row]").unwrap().compute_default();
+    assert_eq!(gf_rev.layout.grid_auto_flow, GridAutoFlow::RowDense);
+    assert!(parse_classes("[grid-auto-flow:bogus]").is_err());
+}

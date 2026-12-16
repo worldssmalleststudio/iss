@@ -103,9 +103,9 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
             .strip_prefix("mask-position-[")
             .and_then(|s| s.strip_suffix(']'))
         {
-            let (x, y) = parse_bg_position_arbitrary(inner)
+            let (x, y) = parse_css_position_expr(inner)
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
-            style.set_mask_pos_coords(x, y);
+            style.set_mask_pos_exprs(x, y);
             return Ok(true);
         }
         if let Some(inner) = token
@@ -232,9 +232,9 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
                 return Ok(true);
             }
             if let Some(pos_inner) = inner.strip_prefix("position:") {
-                let (x, y) = parse_bg_position_arbitrary(pos_inner)
+                let (x, y) = parse_css_position_expr(pos_inner)
                     .ok_or_else(|| ParseError::unknown(raw_token))?;
-                style.set_mask_pos_coords(x, y);
+                style.set_mask_pos_exprs(x, y);
                 return Ok(true);
             }
             let decoded = decode_tailwind_arbitrary_str(inner);
@@ -328,9 +328,9 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
         .strip_prefix("bg-position-[")
         .and_then(|s| s.strip_suffix(']'))
     {
-        let (x, y) = parse_bg_position_arbitrary(inner)
+        let (x, y) = parse_css_position_expr(inner)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_bg_position_coords(x, y);
+        style.set_bg_position_exprs(x, y);
         return Ok(true);
     }
     if let Some(inner) = token
@@ -351,9 +351,9 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
                 return Ok(true);
             }
             if let Some(pos_inner) = inner.strip_prefix("position:") {
-                let (x, y) = parse_bg_position_arbitrary(pos_inner)
+                let (x, y) = parse_css_position_expr(pos_inner)
                     .ok_or_else(|| ParseError::unknown(raw_token))?;
-                style.set_bg_position_coords(x, y);
+                style.set_bg_position_exprs(x, y);
                 return Ok(true);
             }
             if let Some(img_inner) = inner.strip_prefix("image:") {
@@ -736,6 +736,243 @@ pub(super) fn parse_bg_position_arbitrary(inner: &str) -> Option<(BgCoord, BgCoo
     let decoded = decode_tailwind_arbitrary_str(inner);
     let parts: Vec<&str> = decoded.split_whitespace().collect();
     parse_bg_coord_pair(&parts)
+}
+
+fn parse_pos_offset_val(tok: &str) -> Option<(bool, f32)> {
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return v.is_finite().then_some((true, v));
+    }
+    let px = parse_signed_css_px(tok)?;
+    px.is_finite().then_some((false, px))
+}
+
+fn edge_offset_to_length_expr(
+    edge: &str,
+    offset: Option<(bool, f32)>,
+) -> crate::values::LengthExpr<crate::storage::OwnedStorage> {
+    use crate::values::LengthExpr;
+    match edge {
+        "left" | "top" => match offset {
+            None => LengthExpr::Percent(0.0),
+            Some((true, pct)) => LengthExpr::Percent(pct),
+            Some((false, px)) => LengthExpr::Px(px),
+        },
+        "right" | "bottom" => match offset {
+            None => LengthExpr::Percent(100.0),
+            Some((true, pct)) => LengthExpr::Percent(100.0 - pct),
+            Some((false, px)) => {
+                if px.abs() < 1e-6 {
+                    LengthExpr::Percent(100.0)
+                } else {
+                    LengthExpr::Linear {
+                        pct: 100.0,
+                        px: -px,
+                    }
+                }
+            }
+        },
+        _ => LengthExpr::Percent(50.0),
+    }
+}
+
+fn is_horiz_edge(s: &str) -> bool {
+    matches!(s, "left" | "right")
+}
+
+fn is_vert_edge(s: &str) -> bool {
+    matches!(s, "top" | "bottom")
+}
+
+/// Parses CSS Values & Units / CSS Backgrounds 3 `<position>` 1-, 2-, 3-, and 4-value syntax
+/// (including edge offsets like `right 12px bottom 8px`, `left 10% top 20%`, `center bottom 8px`,
+/// and negative offsets `-8px -6px`) into typed `(LengthExpr, LengthExpr)` coordinates.
+pub(super) fn parse_css_position_expr(
+    inner: &str,
+) -> Option<(
+    crate::values::LengthExpr<crate::storage::OwnedStorage>,
+    crate::values::LengthExpr<crate::storage::OwnedStorage>,
+)> {
+    use crate::values::LengthExpr;
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let lower: Vec<String> = decoded
+        .split_whitespace()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let parts: Vec<&str> = lower.iter().map(String::as_str).collect();
+    match parts.as_slice() {
+        [single] => match *single {
+            "left" => Some((LengthExpr::Percent(0.0), LengthExpr::Percent(50.0))),
+            "right" => Some((LengthExpr::Percent(100.0), LengthExpr::Percent(50.0))),
+            "top" => Some((LengthExpr::Percent(50.0), LengthExpr::Percent(0.0))),
+            "bottom" => Some((LengthExpr::Percent(50.0), LengthExpr::Percent(100.0))),
+            "center" => Some((LengthExpr::Percent(50.0), LengthExpr::Percent(50.0))),
+            other => {
+                let off = parse_pos_offset_val(other)?;
+                Some((edge_offset_to_length_expr("left", Some(off)), LengthExpr::Percent(50.0)))
+            }
+        },
+        [a, b] => {
+            if is_vert_edge(a) && (is_horiz_edge(b) || *b == "center") {
+                Some((
+                    edge_offset_to_length_expr(b, None),
+                    edge_offset_to_length_expr(a, None),
+                ))
+            } else if *a == "center" && is_horiz_edge(b) {
+                Some((
+                    edge_offset_to_length_expr(b, None),
+                    LengthExpr::Percent(50.0),
+                ))
+            } else if is_vert_edge(a) || is_horiz_edge(b) {
+                None
+            } else {
+                let x = if is_horiz_edge(a) || *a == "center" {
+                    edge_offset_to_length_expr(a, None)
+                } else {
+                    edge_offset_to_length_expr("left", Some(parse_pos_offset_val(a)?))
+                };
+                let y = if is_vert_edge(b) || *b == "center" {
+                    edge_offset_to_length_expr(b, None)
+                } else {
+                    edge_offset_to_length_expr("top", Some(parse_pos_offset_val(b)?))
+                };
+                Some((x, y))
+            }
+        }
+        [a, b, c] => {
+            // Case 1: <edge1> <offset1> <edge2|center>
+            if let Some(off1) = parse_pos_offset_val(b) {
+                if is_horiz_edge(a) && (is_vert_edge(c) || *c == "center") {
+                    return Some((
+                        edge_offset_to_length_expr(a, Some(off1)),
+                        edge_offset_to_length_expr(c, None),
+                    ));
+                }
+                if is_vert_edge(a) && (is_horiz_edge(c) || *c == "center") {
+                    return Some((
+                        edge_offset_to_length_expr(c, None),
+                        edge_offset_to_length_expr(a, Some(off1)),
+                    ));
+                }
+                return None;
+            }
+            // Case 2: <edge1|center> <edge2> <offset2>
+            let off2 = parse_pos_offset_val(c)?;
+            if (is_horiz_edge(a) || *a == "center") && is_vert_edge(b) {
+                Some((
+                    edge_offset_to_length_expr(a, None),
+                    edge_offset_to_length_expr(b, Some(off2)),
+                ))
+            } else if (is_vert_edge(a) || *a == "center") && is_horiz_edge(b) {
+                Some((
+                    edge_offset_to_length_expr(b, Some(off2)),
+                    edge_offset_to_length_expr(a, None),
+                ))
+            } else {
+                None
+            }
+        }
+        [a, b, c, d] => {
+            let off1 = parse_pos_offset_val(b)?;
+            let off2 = parse_pos_offset_val(d)?;
+            if is_horiz_edge(a) && is_vert_edge(c) {
+                Some((
+                    edge_offset_to_length_expr(a, Some(off1)),
+                    edge_offset_to_length_expr(c, Some(off2)),
+                ))
+            } else if is_vert_edge(a) && is_horiz_edge(c) {
+                Some((
+                    edge_offset_to_length_expr(c, Some(off2)),
+                    edge_offset_to_length_expr(a, Some(off1)),
+                ))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parses a comma-separated CSS `background-position` list (1..N layers).
+pub(super) fn parse_bg_position_list(
+    raw: &str,
+) -> Option<
+    Vec<(
+        crate::values::LengthExpr<crate::storage::OwnedStorage>,
+        crate::values::LengthExpr<crate::storage::OwnedStorage>,
+    )>,
+> {
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        out.push(parse_css_position_expr(trimmed)?);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Parses a comma-separated CSS `background-size` list (1..N layers).
+pub(super) fn parse_bg_size_list(raw: &str) -> Option<Vec<crate::BgSize>> {
+    use crate::BgSize;
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let sz = match trimmed.to_ascii_lowercase().as_str() {
+            "auto" => BgSize::Auto,
+            "cover" => BgSize::Cover,
+            "contain" => BgSize::Contain,
+            _ => {
+                let (w, h) = parse_bg_size_arbitrary(trimmed)?;
+                BgSize::Custom(w, h)
+            }
+        };
+        out.push(sz);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Parses a comma-separated CSS `background-repeat` list (1..N layers).
+pub(super) fn parse_bg_repeat_list(raw: &str) -> Option<Vec<crate::BgRepeat>> {
+    use crate::BgRepeat;
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let norm: Vec<String> = part
+            .split_whitespace()
+            .map(|s| s.to_ascii_lowercase())
+            .collect();
+        let rep = match norm.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            ["repeat"] | ["repeat", "repeat"] => Some(BgRepeat::Repeat),
+            ["no-repeat"] | ["no-repeat", "no-repeat"] => Some(BgRepeat::NoRepeat),
+            ["repeat-x"] | ["repeat", "no-repeat"] => Some(BgRepeat::RepeatX),
+            ["repeat-y"] | ["no-repeat", "repeat"] => Some(BgRepeat::RepeatY),
+            ["space"] | ["space", "space"] => Some(BgRepeat::Space),
+            ["round"] | ["round", "round"] => Some(BgRepeat::Round),
+            _ => None,
+        }?;
+        out.push(rep);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Parses a comma-separated CSS `background-origin` list (1..N layers).
+pub(super) fn parse_bg_origin_list(raw: &str) -> Option<Vec<crate::BgOrigin>> {
+    use crate::BgOrigin;
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let origin = match part.trim().to_ascii_lowercase().as_str() {
+            "border-box" => BgOrigin::Border,
+            "padding-box" => BgOrigin::Padding,
+            "content-box" => BgOrigin::Content,
+            _ => return None,
+        };
+        out.push(origin);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn parse_bg_size_dim(tok: &str) -> Option<BgSizeDim> {

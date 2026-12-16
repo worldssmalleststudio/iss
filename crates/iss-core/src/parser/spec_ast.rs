@@ -1291,6 +1291,20 @@ pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedSto
                     }
                 }
             }
+            "padding-inline" => {
+                for id in [PropId::PaddingLeft, PropId::PaddingRight] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "padding-block" => {
+                for id in [PropId::PaddingTop, PropId::PaddingBottom] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
             "margin" => {
                 for id in [
                     PropId::MarginTop,
@@ -1301,6 +1315,41 @@ pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedSto
                     if !props.contains(&id) {
                         props.push(id);
                     }
+                }
+            }
+            "margin-inline" => {
+                for id in [PropId::MarginLeft, PropId::MarginRight] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "margin-block" => {
+                for id in [PropId::MarginTop, PropId::MarginBottom] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "border" => {
+                for id in [
+                    PropId::BorderTopWidth,
+                    PropId::BorderRightWidth,
+                    PropId::BorderBottomWidth,
+                    PropId::BorderLeftWidth,
+                    PropId::BorderTopColor,
+                    PropId::BorderRightColor,
+                    PropId::BorderBottomColor,
+                    PropId::BorderLeftColor,
+                ] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "translate" | "rotate" | "scale" => {
+                if !props.contains(&PropId::Transform) {
+                    props.push(PropId::Transform);
                 }
             }
             "border-color" => {
@@ -1479,9 +1528,8 @@ fn infer_image_format(path: &str) -> ImageFormat {
 pub(crate) fn parse_easing_spec(raw: &str) -> Option<EasingSpec> {
     let t = raw.trim();
     match t {
-        "initial" => return Some(EasingSpec::Initial),
+        "initial" | "ease" => return Some(EasingSpec::Initial),
         "linear" => return Some(EasingSpec::Linear),
-        "ease" => return Some(EasingSpec::EaseInOut),
         "ease-in" => return Some(EasingSpec::EaseIn),
         "ease-out" => return Some(EasingSpec::EaseOut),
         "ease-in-out" => return Some(EasingSpec::EaseInOut),

@@ -1904,12 +1904,20 @@ impl EmitConst for BgModifiers<OwnedStorage> {
             "{root}::values::BgModifiers::<{root}::storage::StaticStorage> {{ size: "
         );
         self.size.emit_const(out, root);
+        out.push_str(", size_list: ");
+        self.size_list.emit_const(out, root);
         out.push_str(", position: ");
         self.position.emit_const(out, root);
+        out.push_str(", position_list: ");
+        self.position_list.emit_const(out, root);
         out.push_str(", repeat: ");
         self.repeat.emit_const(out, root);
+        out.push_str(", repeat_list: ");
+        self.repeat_list.emit_const(out, root);
         out.push_str(", origin: ");
         self.origin.emit_const(out, root);
+        out.push_str(", origin_list: ");
+        self.origin_list.emit_const(out, root);
         out.push_str(", attachment: ");
         self.attachment.emit_const(out, root);
         out.push_str(", blend: ");

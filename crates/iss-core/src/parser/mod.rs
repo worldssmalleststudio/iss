@@ -665,21 +665,58 @@ pub(crate) trait StyleSink {
         self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
     }
     #[inline]
+    fn set_bg_origin_list(&mut self, list: Vec<BgOrigin>) {
+        let mut m = crate::values::BgModifiers::empty();
+        m.origin = list.first().copied();
+        if list.len() > 1 {
+            m.origin_list = Some(std::sync::Arc::from(list));
+        }
+        self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
+    }
+    #[inline]
     fn set_bg_position_preset(&mut self, p: BgPositionPreset) {
         let mut m = crate::values::BgModifiers::empty();
         m.position = Some(bg_pos_preset_to_lengths(p));
         self.push_bg_mod_order(m, PropertyOrder::BG_POSITION);
     }
     #[inline]
-    fn set_bg_position_coords(&mut self, x: BgCoord, y: BgCoord) {
+    fn set_bg_position_exprs(
+        &mut self,
+        x: crate::values::LengthExpr<OwnedStorage>,
+        y: crate::values::LengthExpr<OwnedStorage>,
+    ) {
         let mut m = crate::values::BgModifiers::empty();
-        m.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        m.position = Some((x, y));
+        self.push_bg_mod_order(m, PropertyOrder::BG_POSITION);
+    }
+    #[inline]
+    fn set_bg_position_list(
+        &mut self,
+        list: Vec<(
+            crate::values::LengthExpr<OwnedStorage>,
+            crate::values::LengthExpr<OwnedStorage>,
+        )>,
+    ) {
+        let mut m = crate::values::BgModifiers::empty();
+        m.position = list.first().cloned();
+        if list.len() > 1 {
+            m.position_list = Some(std::sync::Arc::from(list));
+        }
         self.push_bg_mod_order(m, PropertyOrder::BG_POSITION);
     }
     #[inline]
     fn set_bg_repeat(&mut self, r: BgRepeat) {
         let mut m = crate::values::BgModifiers::empty();
         m.repeat = Some(r);
+        self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
+    }
+    #[inline]
+    fn set_bg_repeat_list(&mut self, list: Vec<BgRepeat>) {
+        let mut m = crate::values::BgModifiers::empty();
+        m.repeat = list.first().copied();
+        if list.len() > 1 {
+            m.repeat_list = Some(std::sync::Arc::from(list));
+        }
         self.push_bg_mod_order(m, PropertyOrder::BG_MISC);
     }
     #[inline]
@@ -692,6 +729,15 @@ pub(crate) trait StyleSink {
     fn set_bg_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
         let mut m = crate::values::BgModifiers::empty();
         m.size = Some(bg_size_dims_to_bg_size(w, h));
+        self.push_bg_mod_order(m, PropertyOrder::BG_SIZE);
+    }
+    #[inline]
+    fn set_bg_size_list(&mut self, list: Vec<crate::BgSize>) {
+        let mut m = crate::values::BgModifiers::empty();
+        m.size = list.first().copied();
+        if list.len() > 1 {
+            m.size_list = Some(std::sync::Arc::from(list));
+        }
         self.push_bg_mod_order(m, PropertyOrder::BG_SIZE);
     }
     #[inline]
@@ -1488,9 +1534,13 @@ pub(crate) trait StyleSink {
         self.push_mask_mod(m);
     }
     #[inline]
-    fn set_mask_pos_coords(&mut self, x: BgCoord, y: BgCoord) {
+    fn set_mask_pos_exprs(
+        &mut self,
+        x: crate::values::LengthExpr<OwnedStorage>,
+        y: crate::values::LengthExpr<OwnedStorage>,
+    ) {
         let mut m = crate::values::MaskModifiers::empty();
-        m.position = Some((bg_coord_to_length_expr(x), bg_coord_to_length_expr(y)));
+        m.position = Some((x, y));
         self.push_mask_mod(m);
     }
     #[inline]
@@ -2208,10 +2258,10 @@ fn push_prop_lint_slots(
             }
             if let Some(ref m) = decl.modifiers {
                 let mflags = [
-                    m.size.is_some(),
-                    m.position.is_some(),
-                    m.repeat.is_some(),
-                    m.origin.is_some(),
+                    m.size.is_some() || m.size_list.is_some(),
+                    m.position.is_some() || m.position_list.is_some(),
+                    m.repeat.is_some() || m.repeat_list.is_some(),
+                    m.origin.is_some() || m.origin_list.is_some(),
                     m.attachment.is_some(),
                     m.blend.is_some() || m.blend_list.is_some(),
                 ];

@@ -362,6 +362,9 @@ impl BgGradientSlots<OwnedStorage> {
     }
 }
 
+/// 2D background position coordinate pair `(x, y)`.
+pub type BgPosExpr<S> = (LengthExpr<S>, LengthExpr<S>);
+
 /// Orthogonal background layer modifiers (`size`, `position`, `repeat`, `origin`, `attachment`, `blend`).
 ///
 /// Composes via pointwise right-biased overlay independently of [`BgImageSource`], guaranteeing
@@ -369,9 +372,13 @@ impl BgGradientSlots<OwnedStorage> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BgModifiers<S: Storage> {
     pub size: Option<BgSize>,
-    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub size_list: Option<S::Slice<BgSize>>,
+    pub position: Option<BgPosExpr<S>>,
+    pub position_list: Option<S::Slice<BgPosExpr<S>>>,
     pub repeat: Option<BgRepeat>,
+    pub repeat_list: Option<S::Slice<BgRepeat>>,
     pub origin: Option<BgOrigin>,
+    pub origin_list: Option<S::Slice<BgOrigin>>,
     pub attachment: Option<BgAttachment>,
     pub blend: Option<BgBlendMode>,
     pub blend_list: Option<S::Slice<BgBlendMode>>,
@@ -383,9 +390,13 @@ impl<S: Storage> BgModifiers<S> {
     pub const fn empty() -> Self {
         Self {
             size: None,
+            size_list: None,
             position: None,
+            position_list: None,
             repeat: None,
+            repeat_list: None,
             origin: None,
+            origin_list: None,
             attachment: None,
             blend: None,
             blend_list: None,
@@ -394,9 +405,13 @@ impl<S: Storage> BgModifiers<S> {
 
     pub fn is_empty(&self) -> bool {
         self.size.is_none()
+            && self.size_list.is_none()
             && self.position.is_none()
+            && self.position_list.is_none()
             && self.repeat.is_none()
+            && self.repeat_list.is_none()
             && self.origin.is_none()
+            && self.origin_list.is_none()
             && self.attachment.is_none()
             && self.blend.is_none()
             && self.blend_list.is_none()
@@ -405,12 +420,23 @@ impl<S: Storage> BgModifiers<S> {
     pub fn to_owned_mods(&self) -> BgModifiers<OwnedStorage> {
         BgModifiers {
             size: self.size,
+            size_list: self.size_list.as_ref().map(|s| Arc::from(s.as_ref())),
             position: self
                 .position
                 .as_ref()
                 .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            position_list: self.position_list.as_ref().map(|s| {
+                Arc::from(
+                    s.as_ref()
+                        .iter()
+                        .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr()))
+                        .collect::<Vec<_>>(),
+                )
+            }),
             repeat: self.repeat,
+            repeat_list: self.repeat_list.as_ref().map(|s| Arc::from(s.as_ref())),
             origin: self.origin,
+            origin_list: self.origin_list.as_ref().map(|s| Arc::from(s.as_ref())),
             attachment: self.attachment,
             blend: self.blend,
             blend_list: self.blend_list.as_ref().map(|s| Arc::from(s.as_ref())),
@@ -421,10 +447,54 @@ impl<S: Storage> BgModifiers<S> {
 impl BgModifiers<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
         Self {
-            size: other.size.or(self.size),
-            position: other.position.clone().or_else(|| self.position.clone()),
-            repeat: other.repeat.or(self.repeat),
-            origin: other.origin.or(self.origin),
+            size: if other.size_list.is_some() {
+                other.size_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.size.or(self.size)
+            },
+            size_list: if other.size_list.is_some() {
+                other.size_list.clone()
+            } else if other.size.is_some() {
+                None
+            } else {
+                self.size_list.clone()
+            },
+            position: if other.position_list.is_some() {
+                other.position_list.as_ref().and_then(|v| v.first().cloned())
+            } else {
+                other.position.clone().or_else(|| self.position.clone())
+            },
+            position_list: if other.position_list.is_some() {
+                other.position_list.clone()
+            } else if other.position.is_some() {
+                None
+            } else {
+                self.position_list.clone()
+            },
+            repeat: if other.repeat_list.is_some() {
+                other.repeat_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.repeat.or(self.repeat)
+            },
+            repeat_list: if other.repeat_list.is_some() {
+                other.repeat_list.clone()
+            } else if other.repeat.is_some() {
+                None
+            } else {
+                self.repeat_list.clone()
+            },
+            origin: if other.origin_list.is_some() {
+                other.origin_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.origin.or(self.origin)
+            },
+            origin_list: if other.origin_list.is_some() {
+                other.origin_list.clone()
+            } else if other.origin.is_some() {
+                None
+            } else {
+                self.origin_list.clone()
+            },
             attachment: other.attachment.or(self.attachment),
             blend: if other.blend_list.is_some() {
                 other.blend_list.as_ref().and_then(|v| v.first().copied())

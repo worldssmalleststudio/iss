@@ -677,15 +677,53 @@ impl<'a> ResolveCtx<'a> {
                     .iter()
                     .enumerate()
                     .map(|(idx, l)| {
-                        let size = mods.and_then(|m| m.size).unwrap_or(l.size);
+                        let size = mods
+                            .and_then(|m| {
+                                if let Some(ref sl) = m.size_list {
+                                    let s = sl.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.size
+                            })
+                            .unwrap_or(l.size);
                         let position = mods
-                            .and_then(|m| m.position.as_ref())
-                            .map_or_else(
-                                || (self.length(&l.position.0), self.length(&l.position.1)),
-                                |(x, y)| (self.length(x), self.length(y)),
-                            );
-                        let repeat = mods.and_then(|m| m.repeat).unwrap_or(l.repeat);
-                        let origin = mods.and_then(|m| m.origin).unwrap_or(l.origin);
+                            .and_then(|m| {
+                                if let Some(ref pl) = m.position_list {
+                                    let s = pl.as_ref();
+                                    if !s.is_empty() {
+                                        let (ref x, ref y) = s[idx % s.len()];
+                                        return Some((self.length(x), self.length(y)));
+                                    }
+                                }
+                                m.position
+                                    .as_ref()
+                                    .map(|(x, y)| (self.length(x), self.length(y)))
+                            })
+                            .unwrap_or_else(|| (self.length(&l.position.0), self.length(&l.position.1)));
+                        let repeat = mods
+                            .and_then(|m| {
+                                if let Some(ref rl) = m.repeat_list {
+                                    let s = rl.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.repeat
+                            })
+                            .unwrap_or(l.repeat);
+                        let origin = mods
+                            .and_then(|m| {
+                                if let Some(ref ol) = m.origin_list {
+                                    let s = ol.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.origin
+                            })
+                            .unwrap_or(l.origin);
                         let attachment = mods.and_then(|m| m.attachment).unwrap_or(l.attachment);
                         let blend = mods
                             .and_then(|m| {
