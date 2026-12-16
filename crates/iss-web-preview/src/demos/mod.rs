@@ -4,6 +4,7 @@ pub mod concepts;
 pub mod guides;
 pub mod landing;
 pub mod utilities;
+pub mod util_preset;
 pub mod utilities_interactive;
 pub mod widgets;
 
@@ -229,6 +230,8 @@ pub enum DemoState {
     UtilTransitionProperty(Box<utilities_interactive::UtilTransitionPropertyDemo>),
     UtilAnimation(utilities_interactive::UtilAnimationDemo),
     UtilAccentColor(utilities_interactive::UtilAccentColorDemo),
+    /// Universal live preset stage for every utility page without a bespoke demo.
+    UtilPreset(Box<util_preset::UtilPresetDemo>),
 }
 
 impl DemoState {
@@ -277,6 +280,7 @@ impl DemoState {
             "util-animation" => Some(Self::UtilAnimation(
                 utilities_interactive::UtilAnimationDemo::default(),
             )),
+            "util-preset" => Some(Self::UtilPreset(Box::default())),
             "util-accent-color" => Some(Self::UtilAccentColor(
                 utilities_interactive::UtilAccentColorDemo::default(),
             )),
@@ -312,6 +316,7 @@ impl DemoState {
             Self::UtilTransitionProperty(s) => s.look.is_dark(),
             Self::UtilAnimation(s) => s.look.is_dark(),
             Self::UtilAccentColor(s) => s.look.is_dark(),
+            Self::UtilPreset(s) => s.look.is_dark(),
         }
     }
 
@@ -343,6 +348,7 @@ impl DemoState {
             Self::UtilTransitionProperty(s) => docs_stage_bg(s.look),
             Self::UtilAnimation(s) => docs_stage_bg(s.look),
             Self::UtilAccentColor(s) => docs_stage_bg(s.look),
+            Self::UtilPreset(s) => docs_stage_bg(s.look),
         }
     }
 
@@ -376,6 +382,7 @@ impl DemoState {
             Self::UtilTransitionProperty(s) => &mut s.look,
             Self::UtilAnimation(s) => &mut s.look,
             Self::UtilAccentColor(s) => &mut s.look,
+            Self::UtilPreset(s) => &mut s.look,
         };
         if *slot != next {
             *slot = next;
@@ -396,6 +403,10 @@ impl DemoState {
                 let ok = s.set_tw_classes(classes);
                 (ok, true)
             }
+            Self::UtilPreset(s) => {
+                let ok = s.set_spec(classes);
+                (ok, true)
+            }
             _ => (false, false),
         }
     }
@@ -405,6 +416,7 @@ impl DemoState {
         match self {
             Self::LandingSoftStatic(s) => &s.diagnostic,
             Self::LandingKibbyReview(s) => &s.diagnostic,
+            Self::UtilPreset(s) => s.diagnostic(),
             _ => "",
         }
     }
@@ -453,6 +465,7 @@ impl DemoState {
             Self::UtilTransitionProperty(s) => s.state_mask(),
             Self::UtilAnimation(s) => s.state_mask(),
             Self::UtilAccentColor(s) => s.state_mask(),
+            Self::UtilPreset(s) => s.state_mask(),
         }
     }
 
@@ -601,6 +614,7 @@ impl DemoState {
             Self::UtilTransitionProperty(s) => s.update(msg),
             Self::UtilAnimation(s) => s.update(msg),
             Self::UtilAccentColor(s) => s.update(msg),
+            Self::UtilPreset(s) => s.update(msg),
         }
     }
 
@@ -632,6 +646,7 @@ impl DemoState {
             Self::UtilTransitionProperty(s) => s.view(),
             Self::UtilAnimation(s) => s.view(),
             Self::UtilAccentColor(s) => s.view(),
+            Self::UtilPreset(s) => s.view(),
         }
     }
 }

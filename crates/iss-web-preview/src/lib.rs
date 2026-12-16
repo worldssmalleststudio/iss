@@ -377,6 +377,19 @@ impl PreviewApp {
         ok
     }
 
+    /// Configures the universal `util-preset` stage from a preset spec (see
+    /// `demos::util_preset`). Returns `true` when every preset class parses cleanly; otherwise
+    /// the first diagnostic is readable via `tw_diagnostic()`.
+    pub fn set_preset_spec(&mut self, spec: &str) -> bool {
+        let (ok, changed) = self.demo.set_tw_classes(spec);
+        if changed {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+        }
+        ok
+    }
+
     /// Returns the most recent `iss::parse_classes` diagnostic message (empty string when valid).
     pub fn tw_diagnostic(&self) -> String {
         self.demo.tw_diagnostic().to_owned()
