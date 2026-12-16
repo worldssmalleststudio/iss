@@ -336,7 +336,7 @@ pub fn landing_soft_static_with_look(look: LandingLook) -> ParityFixture {
                         "w-full items-center gap-3",
                         vec![
                             ParityNode::stack(
-                                "w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2]",
+                                "w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2] bg-origin-border",
                                 vec![
                                     ParityNode::empty_box(
                                         "absolute top-[6px] left-[6px] w-[22px] h-[22px] rounded-full bg-[#fffdf8]/85",

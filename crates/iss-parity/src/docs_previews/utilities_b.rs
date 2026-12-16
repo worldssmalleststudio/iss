@@ -290,20 +290,20 @@ fn backgrounds_borders_specs() -> Vec<PreviewSpec> {
         // Section 6: Backgrounds (6 static; color=WASM, image=interactive)
         // Flagged fix: mini scrolled frame schematic showing viewport-locked vs local vs scroll bands
         PreviewSpec::util("util-background-attachment", compare_row(vec![
-            ("bg-fixed", ParityNode::row("w-40 h-24 p-2 gap-2 rounded-xl overflow-hidden border border-[#111622]/12 dark:border-white/12 bg-linear-to-b from-[#1E78B8] via-[#0F4C81] to-[#0F172A] bg-fixed items-stretch shadow-sm", vec![
+            ("bg-fixed", ParityNode::row("w-40 h-24 p-2 gap-2 rounded-xl overflow-hidden border border-[#111622]/12 dark:border-white/12 bg-linear-to-b from-[#1E78B8] via-[#0F4C81] to-[#0F172A] bg-fixed bg-origin-border items-stretch shadow-sm", vec![
                 ParityNode::col("flex-1 justify-between", vec![
                     ParityNode::box_with("px-2 py-1 rounded bg-white/85 dark:bg-[#171B24]/85", ParityNode::text("Pinned", "font-mono text-[11px] font-semibold text-[#111622] dark:text-[#F0F3F9]")),
                     ParityNode::box_with("px-2 py-1 rounded bg-white/70 dark:bg-[#171B24]/70", ParityNode::text("Viewport", "font-mono text-[11px] text-[#475166] dark:text-[#9AA5BA]")),
                 ]),
                 ParityNode::box_with("w-1.5 h-full rounded-full bg-white/25 flex items-start", ParityNode::empty_box("w-full h-8 rounded-full bg-white")),
             ])),
-            ("bg-local", ParityNode::row("w-40 h-24 p-2 gap-2 rounded-xl overflow-hidden border border-[#111622]/12 dark:border-white/12 bg-linear-to-b from-[#E5A85C] via-[#B4620E] to-[#1E293B] bg-local items-stretch shadow-sm", vec![
+            ("bg-local", ParityNode::row("w-40 h-24 p-2 gap-2 rounded-xl overflow-hidden border border-[#111622]/12 dark:border-white/12 bg-linear-to-b from-[#E5A85C] via-[#B4620E] to-[#1E293B] bg-local bg-origin-border items-stretch shadow-sm", vec![
                 ParityNode::col("flex-1 justify-center", vec![
                     ParityNode::box_with("px-2 py-1.5 rounded bg-white/88 dark:bg-[#171B24]/88", ParityNode::text("Moves w/ text", "font-mono text-[11px] font-semibold text-[#111622] dark:text-[#F0F3F9]")),
                 ]),
                 ParityNode::box_with("w-1.5 h-full rounded-full bg-white/25 flex items-center", ParityNode::empty_box("w-full h-8 rounded-full bg-white")),
             ])),
-            ("bg-scroll", ParityNode::row("w-40 h-24 p-2 gap-2 rounded-xl overflow-hidden border border-[#111622]/12 dark:border-white/12 bg-linear-to-b from-[#1E293B] via-[#334155] to-[#1E78B8] bg-scroll items-stretch shadow-sm", vec![
+            ("bg-scroll", ParityNode::row("w-40 h-24 p-2 gap-2 rounded-xl overflow-hidden border border-[#111622]/12 dark:border-white/12 bg-linear-to-b from-[#1E293B] via-[#334155] to-[#1E78B8] bg-scroll bg-origin-border items-stretch shadow-sm", vec![
                 ParityNode::col("flex-1 justify-end", vec![
                     ParityNode::box_with("px-2 py-1.5 rounded bg-white/88 dark:bg-[#171B24]/88", ParityNode::text("Box locked", "font-mono text-[11px] font-semibold text-[#111622] dark:text-[#F0F3F9]")),
                 ]),
@@ -321,14 +321,14 @@ fn backgrounds_borders_specs() -> Vec<PreviewSpec> {
             ("bg-origin-content", ParityNode::empty_box("w-36 h-22 p-2.5 border-4 border-dashed border-[#111622]/30 dark:border-white/35 bg-linear-to-br from-[#0F4C81] to-[#E5A85C] rounded-xl bg-origin-content")),
         ])),
         PreviewSpec::util("util-background-position", compare_row(vec![
-            ("bg-left-top", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-radial-[at_15%_15%] from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-left-top")),
-            ("bg-center", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-radial from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-center")),
-            ("bg-right-bottom", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-radial-[at_85%_85%] from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-right-bottom")),
+            ("bg-left-top", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-radial-[at_15%_15%] from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-left-top bg-origin-border")),
+            ("bg-center", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-radial from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-center bg-origin-border")),
+            ("bg-right-bottom", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-radial-[at_85%_85%] from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-right-bottom bg-origin-border")),
         ])),
         PreviewSpec::util("util-background-repeat", compare_row(vec![
-            ("bg-repeat", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-linear-to-r from-[#0F4C81] to-[#6CB8EB] bg-[length:36px_24px] bg-repeat")),
-            ("bg-no-repeat", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-[#0F172A] bg-linear-to-r from-[#0F4C81] to-[#6CB8EB] bg-[length:72px_48px] bg-no-repeat")),
-            ("bg-repeat-x", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-[#0F172A] bg-linear-to-r from-[#0F4C81] to-[#6CB8EB] bg-[length:36px_32px] bg-repeat-x")),
+            ("bg-repeat", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-linear-to-r from-[#0F4C81] to-[#6CB8EB] bg-[length:36px_24px] bg-repeat bg-origin-border")),
+            ("bg-no-repeat", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-[#0F172A] bg-linear-to-r from-[#0F4C81] to-[#6CB8EB] bg-[length:72px_48px] bg-no-repeat bg-origin-border")),
+            ("bg-repeat-x", ParityNode::empty_box("w-40 h-24 rounded-xl border border-[#111622]/12 dark:border-white/12 bg-[#0F172A] bg-linear-to-r from-[#0F4C81] to-[#6CB8EB] bg-[length:36px_32px] bg-repeat-x bg-origin-border")),
         ])),
         // Flagged fix: genuine bg-cover / bg-contain / bg-auto on an inline geometric SVG (no fake bg-[length:...])
         PreviewSpec::util("util-background-size", compare_row(vec![

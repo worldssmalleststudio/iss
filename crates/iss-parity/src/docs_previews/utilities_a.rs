@@ -158,13 +158,13 @@ fn layout_specs() -> Vec<PreviewSpec> {
         ])),
         // Flagged fix: sky + warm amber difference blend (zero green, zero purple)
         PreviewSpec::util("util-isolation", compare_row(vec![
-            ("isolation-auto", ParityNode::stack("w-48 h-24 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/10 bg-linear-to-r from-[#1E78B8] via-[#E5A85C] to-[#F8FAFC] shadow-sm", vec![
+            ("isolation-auto", ParityNode::stack("w-48 h-24 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/10 bg-linear-to-r from-[#1E78B8] via-[#E5A85C] to-[#F8FAFC] bg-origin-border shadow-sm", vec![
                 ParityNode::stack("absolute inset-0 isolation-auto", vec![
                     ParityNode::empty_box("absolute top-5 left-10 w-14 h-14 rounded-full bg-[#0F172A]"),
                     ParityNode::empty_box("absolute top-5 left-20 w-14 h-14 rounded-full bg-white mix-blend-difference"),
                 ]),
             ])),
-            ("isolate", ParityNode::stack("w-48 h-24 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/10 bg-linear-to-r from-[#1E78B8] via-[#E5A85C] to-[#F8FAFC] shadow-sm", vec![
+            ("isolate", ParityNode::stack("w-48 h-24 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/10 bg-linear-to-r from-[#1E78B8] via-[#E5A85C] to-[#F8FAFC] bg-origin-border shadow-sm", vec![
                 ParityNode::stack("absolute inset-0 isolate", vec![
                     ParityNode::empty_box("absolute top-5 left-10 w-14 h-14 rounded-full bg-[#0F172A]"),
                     ParityNode::empty_box("absolute top-5 left-20 w-14 h-14 rounded-full bg-white mix-blend-difference"),

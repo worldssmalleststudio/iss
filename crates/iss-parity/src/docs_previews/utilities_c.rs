@@ -62,9 +62,9 @@ fn effects_specs() -> Vec<PreviewSpec> {
             ])),
         ])),
         PreviewSpec::util("util-background-blend-mode", compare_row(vec![
-            ("bg-blend-multiply", ParityNode::empty_box("w-36 h-24 rounded-xl border border-[#111622]/10 dark:border-white/10 bg-[#0284C7] bg-linear-to-br from-[#F8FAFC] to-[#E5A85C] bg-blend-multiply")),
-            ("bg-blend-screen", ParityNode::empty_box("w-36 h-24 rounded-xl border border-[#111622]/10 dark:border-white/10 bg-[#0F355C] bg-linear-to-br from-[#38BDF8] to-[#E5A85C] bg-blend-screen")),
-            ("bg-blend-overlay", ParityNode::empty_box("w-36 h-24 rounded-xl border border-[#111622]/10 dark:border-white/10 bg-[#B4620E] bg-linear-to-br from-[#1E78B8] to-[#0F172A] bg-blend-overlay")),
+            ("bg-blend-multiply", ParityNode::empty_box("w-36 h-24 rounded-xl border border-[#111622]/10 dark:border-white/10 bg-[#0284C7] bg-linear-to-br from-[#F8FAFC] to-[#E5A85C] bg-blend-multiply bg-origin-border")),
+            ("bg-blend-screen", ParityNode::empty_box("w-36 h-24 rounded-xl border border-[#111622]/10 dark:border-white/10 bg-[#0F355C] bg-linear-to-br from-[#38BDF8] to-[#E5A85C] bg-blend-screen bg-origin-border")),
+            ("bg-blend-overlay", ParityNode::empty_box("w-36 h-24 rounded-xl border border-[#111622]/10 dark:border-white/10 bg-[#B4620E] bg-linear-to-br from-[#1E78B8] to-[#0F172A] bg-blend-overlay bg-origin-border")),
         ])),
         PreviewSpec::util("util-mask-clip", compare_row(vec![
             ("mask-clip-border", mask_stage(studio_color_art(0, "w-36 h-20 p-2.5 border-4 border-[#E5A85C] rounded-xl overflow-hidden mask-r-from-45% mask-clip-border"))),
