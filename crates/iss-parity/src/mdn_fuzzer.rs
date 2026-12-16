@@ -907,6 +907,7 @@ pub fn all_scenes() -> Vec<FuzzScene> {
     out.extend(wave_13_scenes());
     out.extend(wave_14_scenes());
     out.extend(wave_15_scenes());
+    out.extend(wave_16_scenes());
     out
 }
 
@@ -1046,6 +1047,16 @@ pub fn wave_15_scenes() -> Vec<FuzzScene> {
         scene_046_background_position(),
         scene_047_grid_auto_flow(),
         scene_048_transition_property(),
+    ]
+}
+
+/// Wave 16 scenes: `color-mix()` / CSS Color 4, `vertical-align` (+ `text-indent`,
+/// `::first-letter`, `::first-line`), and `scroll-snap-type` (+ `scroll-padding`, `scroll-margin`).
+pub fn wave_16_scenes() -> Vec<FuzzScene> {
+    vec![
+        scene_049_color_mix(),
+        scene_050_vertical_align(),
+        scene_051_scroll_snap_type(),
     ]
 }
 
@@ -10995,6 +11006,618 @@ fn scene_048_transition_property() -> FuzzScene {
         mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/transition-property",
         title: "Mid-Frame Transition Matrix (Ease-In-Out, Cubic-Bezier, Color/Radius/Shadow/Opacity/Transform/Padding/Gap, Masks & Arbitrary)",
         tested_classes: "transition-all transition-colors transition-opacity transition-transform transition-none duration-400 ease-in-out ease-linear ease-[cubic-bezier(0.22,1,0.36,1)] [transition-property:padding,gap] [transition-property:border-radius,color] [transition-duration:400ms] [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] [transition-timing-function:linear]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: false,
+        root,
+    }
+}
+
+/// Wave 16 / Scene 049: MDN `color-mix()` and CSS Color 4 (`in oklab` / `srgb` / `hsl` / `oklch`
+/// interpolation spaces, `bg-current/25` + `border-current/40` with inherited `text-*`, arbitrary
+/// `oklch()` / `oklab()` / `hwb()` / `light-dark()` inside `scheme-light` vs `scheme-dark`, CSS
+/// Color 5 alpha normalization when percentages sum below 100%, and arbitrary
+/// `[background-color:color-mix(...)]` / `[border-color:color-mix(...)]`).
+fn scene_049_color_mix() -> FuzzScene {
+    const CARD: &str =
+        "w-[158px] h-full rounded-2xl bg-white border border-zinc-200 p-2.5 justify-between shadow-xs";
+    const TITLE: &str = "text-[10px] leading-4 font-bold tracking-wider text-zinc-500";
+    const SWATCH_LABEL: &str = "text-[8px] leading-3 font-bold tracking-wider text-white";
+
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-100 p-3.5",
+        FuzzNode::col(
+            "w-full h-full justify-between",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full items-center justify-between px-0.5",
+                    vec![
+                        FuzzNode::text(
+                            "PIGMENT MIXING LAB",
+                            "text-[11px] leading-4 font-bold tracking-widest text-zinc-900",
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-white border border-zinc-300 px-2.5 py-0.5 shadow-xs",
+                            FuzzNode::text(
+                                "COLOR-MIX() / CSS COLOR 4",
+                                "text-[10px] leading-4 font-semibold tracking-wider text-violet-700",
+                            ),
+                        ),
+                    ],
+                ),
+                // Row 1: Interpolation spaces, currentColor tints, arbitrary color functions
+                FuzzNode::row(
+                    "w-full h-[146px] justify-between",
+                    vec![
+                        // Card 1: the same 60/40 sky/rose mix in four interpolation spaces
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("MIX SPACES 60/40", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-full h-[22px] rounded-md px-2 items-center bg-[color-mix(in_oklab,#0ea5e9_60%,#f43f5e)]",
+                                            FuzzNode::text("OKLAB", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[22px] rounded-md px-2 items-center bg-[color-mix(in_srgb,#0ea5e9_60%,#f43f5e)]",
+                                            FuzzNode::text("SRGB", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[22px] rounded-md px-2 items-center bg-[color-mix(in_hsl,#0ea5e9_60%,#f43f5e)]",
+                                            FuzzNode::text("HSL", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[22px] rounded-md px-2 items-center bg-[color-mix(in_oklch,#0ea5e9_60%,#f43f5e)]",
+                                            FuzzNode::text("OKLCH", SWATCH_LABEL),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 2: bg-current/25 + border-current/40 resolved from own and inherited text-*
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("CURRENTCOLOR TINTS", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-full h-[30px] rounded-lg text-emerald-600 bg-current/25 border-2 border-current/40 items-center justify-center",
+                                            FuzzNode::text("SYNCED", "text-[10px] leading-4 font-bold"),
+                                        ),
+                                        FuzzNode::col(
+                                            "w-full text-indigo-600",
+                                            vec![FuzzNode::box_with(
+                                                "w-full h-[30px] rounded-lg bg-current/25 border-2 border-current/40 items-center justify-center",
+                                                FuzzNode::text("INHERITED", "text-[10px] leading-4 font-bold"),
+                                            )],
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[30px] rounded-lg text-rose-600 bg-current/10 border border-current/40 items-center justify-center",
+                                            FuzzNode::text("ALERT", "text-[10px] leading-4 font-bold"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 3: arbitrary oklch() / oklab() / hwb() and a default 50/50 oklch mix
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("ARBITRARY SPACES", TITLE),
+                                FuzzNode::grid(
+                                    "w-full h-[102px] grid-cols-2 grid-rows-2 gap-1.5",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-full h-full rounded-lg p-1.5 items-end bg-[oklch(0.68_0.16_45)]",
+                                            FuzzNode::text("OKLCH", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-full rounded-lg p-1.5 items-end bg-[oklab(0.62_-0.08_0.11)]",
+                                            FuzzNode::text("OKLAB", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-full rounded-lg p-1.5 items-end bg-[hwb(205_12%_18%)]",
+                                            FuzzNode::text("HWB", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-full rounded-lg p-1.5 items-end bg-[color-mix(in_oklch,#7c3aed,#facc15)]",
+                                            FuzzNode::text("50/50", SWATCH_LABEL),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: light-dark(), alpha normalization, arbitrary color-mix properties
+                FuzzNode::row(
+                    "w-full h-[146px] justify-between",
+                    vec![
+                        // Card 4: light-dark() resolved against the inherited color-scheme
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("LIGHT-DARK()", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-full rounded-lg bg-zinc-200 p-1 scheme-light",
+                                            FuzzNode::box_with(
+                                                "w-full h-[40px] rounded-md bg-[light-dark(#f4f4f5,#18181b)] border border-[light-dark(#a1a1aa,#52525b)] items-center justify-center",
+                                                FuzzNode::text(
+                                                    "SCHEME LIGHT",
+                                                    "text-[10px] leading-4 font-bold text-[light-dark(#18181b,#f4f4f5)]",
+                                                ),
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full rounded-lg bg-zinc-700 p-1 scheme-dark",
+                                            FuzzNode::box_with(
+                                                "w-full h-[40px] rounded-md bg-[light-dark(#f4f4f5,#18181b)] border border-[light-dark(#a1a1aa,#52525b)] items-center justify-center",
+                                                FuzzNode::text(
+                                                    "SCHEME DARK",
+                                                    "text-[10px] leading-4 font-bold text-[light-dark(#18181b,#f4f4f5)]",
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 5: CSS Color 5 alpha normalization (sum < 100% becomes an alpha multiplier)
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("ALPHA NORMALIZE", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] rounded-lg p-1.5 justify-between bg-[linear-gradient(90deg,#18181b_50%,#ffffff_50%)] border border-zinc-300",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-full h-[26px] rounded-md px-2 items-center bg-[color-mix(in_srgb,#4f46e5_30%,#f59e0b_30%)]",
+                                            FuzzNode::text("30+30", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[26px] rounded-md px-2 items-center bg-[color-mix(in_oklab,#10b981_40%,transparent)]",
+                                            FuzzNode::text("40+T", SWATCH_LABEL),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[26px] rounded-md px-2 items-center bg-[color-mix(in_srgb,#ef4444_25%,#3b82f6_25%)]",
+                                            FuzzNode::text("25+25", SWATCH_LABEL),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 6: arbitrary [background-color:color-mix(...)] / [border-color:color-mix(...)]
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("ARBITRARY PROPS", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::box_with(
+                                            "w-full h-[46px] rounded-lg items-center justify-center [background-color:color-mix(in_oklab,#f97316_70%,white)]",
+                                            FuzzNode::text(
+                                                "BG MIX 70%",
+                                                "text-[10px] leading-4 font-bold text-orange-950",
+                                            ),
+                                        ),
+                                        FuzzNode::box_with(
+                                            "w-full h-[46px] rounded-lg bg-white border-4 items-center justify-center [border-color:color-mix(in_srgb,#0f172a_35%,#38bdf8)]",
+                                            FuzzNode::text(
+                                                "BORDER MIX",
+                                                "text-[10px] leading-4 font-bold text-sky-900",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "049-color-mix-pigment-lab",
+        wave: 16,
+        mdn_property: "color-mix()",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/color-mix",
+        title: "Pigment Mixing Lab (OKLab/sRGB/HSL/OKLCH Spaces, currentColor Tints, oklch/oklab/hwb, light-dark, Alpha Normalization & Arbitrary)",
+        tested_classes: "bg-[color-mix(in_oklab,...)] bg-[color-mix(in_srgb,...)] bg-[color-mix(in_hsl,...)] bg-[color-mix(in_oklch,...)] bg-current/25 bg-current/10 border-current/40 bg-[oklch(0.68_0.16_45)] bg-[oklab(0.62_-0.08_0.11)] bg-[hwb(205_12%_18%)] bg-[light-dark(#f4f4f5,#18181b)] border-[light-dark(...)] text-[light-dark(...)] scheme-light scheme-dark [background-color:color-mix(...)] [border-color:color-mix(...)]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: false,
+        root,
+    }
+}
+
+/// Wave 16 / Scene 050: MDN `vertical-align` on inline-level boxes (`align-baseline` / `top` /
+/// `middle` / `bottom` / `text-top` / `text-bottom` / `sub` / `super` / `align-[6px]`), plus
+/// `text-indent` (`indent-4`, `-indent-3`, `indent-[18px]`), `::first-letter` drop caps,
+/// `::first-line`, and arbitrary `[vertical-align:middle]` / `[text-indent:14px]`.
+fn scene_050_vertical_align() -> FuzzScene {
+    const CARD: &str =
+        "w-[158px] h-full rounded-2xl bg-white border border-stone-200 p-2.5 justify-between shadow-xs";
+    const TITLE: &str = "text-[10px] leading-4 font-bold tracking-wider text-stone-500";
+
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-stone-100 p-3.5",
+        FuzzNode::col(
+            "w-full h-full justify-between",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full items-center justify-between px-0.5",
+                    vec![
+                        FuzzNode::text(
+                            "TYPESETTER'S INLINE PROOF",
+                            "text-[11px] leading-4 font-bold tracking-widest text-stone-900",
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-white border border-stone-300 px-2.5 py-0.5 shadow-xs",
+                            FuzzNode::text(
+                                "VERTICAL-ALIGN / TEXT-INDENT",
+                                "text-[10px] leading-4 font-semibold tracking-wider text-rose-700",
+                            ),
+                        ),
+                    ],
+                ),
+                // Row 1: Line-box keywords, sub/super/length, icon + label alignment
+                FuzzNode::row(
+                    "w-full h-[146px] justify-between",
+                    vec![
+                        // Card 1: baseline / top / middle / bottom and text-top / text-bottom
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("LINE-BOX KEYWORDS", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::row(
+                                            "block w-full h-[46px] rounded-md bg-stone-100 px-1.5 text-sm leading-[46px] text-stone-800",
+                                            vec![
+                                                FuzzNode::text("Ag", "inline text-sm text-stone-800"),
+                                                FuzzNode::empty_box("inline-block w-3 h-5 ml-1 rounded-sm bg-sky-500 align-baseline"),
+                                                FuzzNode::empty_box("inline-block w-3 h-3 ml-1 rounded-sm bg-emerald-500 align-top"),
+                                                FuzzNode::empty_box("inline-block w-3 h-3 ml-1 rounded-sm bg-amber-500 align-middle"),
+                                                FuzzNode::empty_box("inline-block w-3 h-3 ml-1 rounded-sm bg-rose-500 align-bottom"),
+                                            ],
+                                        ),
+                                        FuzzNode::row(
+                                            "block w-full h-[46px] rounded-md bg-stone-100 px-1.5 text-sm leading-[46px] text-stone-800",
+                                            vec![
+                                                FuzzNode::text("Hx", "inline text-sm text-stone-800"),
+                                                FuzzNode::empty_box("inline-block w-3 h-3 ml-1 rounded-sm bg-violet-500 align-text-top"),
+                                                FuzzNode::empty_box("inline-block w-3 h-3 ml-1 rounded-sm bg-cyan-500 align-text-bottom"),
+                                                FuzzNode::empty_box("inline-block w-3 h-2 ml-1 rounded-sm bg-stone-400 align-baseline"),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 2: sub / super scripts and a raised align-[6px] chip
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("SUB / SUPER / LENGTH", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::row(
+                                            "block w-full h-[46px] rounded-md bg-stone-100 px-1.5 text-base leading-[46px] text-stone-800",
+                                            vec![
+                                                FuzzNode::text("H", "inline text-base text-stone-800"),
+                                                FuzzNode::text("2", "inline text-[10px] font-bold text-sky-700 align-sub"),
+                                                FuzzNode::text("O + x", "inline text-base text-stone-800"),
+                                                FuzzNode::text("2", "inline text-[10px] font-bold text-rose-700 align-super"),
+                                            ],
+                                        ),
+                                        FuzzNode::row(
+                                            "block w-full h-[46px] rounded-md bg-stone-100 px-1.5 text-xs leading-[46px] text-stone-800",
+                                            vec![
+                                                FuzzNode::text("BASE", "inline text-xs font-bold text-stone-800"),
+                                                FuzzNode::box_with(
+                                                    "inline-flex h-4 px-1 ml-1 rounded bg-indigo-600 items-center align-[6px]",
+                                                    FuzzNode::text("+6PX", "text-[8px] leading-3 font-bold text-white"),
+                                                ),
+                                                FuzzNode::box_with(
+                                                    "inline-flex h-4 px-1 ml-1 rounded bg-stone-500 items-center align-baseline",
+                                                    FuzzNode::text("0PX", "text-[8px] leading-3 font-bold text-white"),
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 3: icon + label middle alignment in an inline line box
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("ICON + LABEL", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::row(
+                                            "block w-full h-[30px] rounded-md bg-stone-100 px-1.5 text-xs leading-[30px] text-stone-800",
+                                            vec![
+                                                FuzzNode::empty_box("inline-block w-4 h-4 mr-1.5 rounded bg-sky-600 align-middle"),
+                                                FuzzNode::text("Inbox 24", "inline text-xs font-semibold text-stone-800"),
+                                            ],
+                                        ),
+                                        FuzzNode::row(
+                                            "block w-full h-[30px] rounded-md bg-stone-100 px-1.5 text-xs leading-[30px] text-stone-800",
+                                            vec![
+                                                FuzzNode::empty_box("inline-block w-4 h-4 mr-1.5 rounded-full bg-emerald-600 align-text-bottom"),
+                                                FuzzNode::text("Sent 128", "inline text-xs font-semibold text-stone-800"),
+                                            ],
+                                        ),
+                                        FuzzNode::row(
+                                            "block w-full h-[30px] rounded-md bg-stone-100 px-1.5 text-xs leading-[30px] text-stone-800",
+                                            vec![
+                                                FuzzNode::empty_box("inline-block w-4 h-4 mr-1.5 rounded bg-amber-500 align-baseline"),
+                                                FuzzNode::text("Drafts 3", "inline text-xs font-semibold text-stone-800"),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: text-indent, drop cap, arbitrary vertical-align / text-indent
+                FuzzNode::row(
+                    "w-full h-[146px] justify-between",
+                    vec![
+                        // Card 4: indent-4, hanging -indent-3 with pl-3, indent-[18px]
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("TEXT-INDENT", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::text(
+                                            "Lede lines step in before they wrap.",
+                                            "w-full text-[10px] leading-[14px] text-stone-700 indent-4",
+                                        ),
+                                        FuzzNode::text(
+                                            "Hanging notes pull the first line out.",
+                                            "w-full text-[10px] leading-[14px] text-stone-700 pl-3 -indent-3",
+                                        ),
+                                        FuzzNode::text(
+                                            "Wide indents mark a fresh section.",
+                                            "w-full text-[10px] leading-[14px] text-stone-700 indent-[18px]",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 5: ::first-letter drop cap + ::first-line small caps tracking
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("DROP CAP", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-start",
+                                    vec![FuzzNode::text(
+                                        "Quiet type reads best when the first letter leads the eye down the page.",
+                                        "w-full text-[10px] leading-[14px] text-stone-700 first-letter:text-3xl first-letter:font-bold first-letter:float-left first-letter:mr-2 first-letter:text-rose-700 first-line:uppercase first-line:tracking-wider",
+                                    )],
+                                ),
+                            ],
+                        ),
+                        // Card 6: arbitrary [vertical-align:middle] and [text-indent:14px]
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("ARBITRARY", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[102px] justify-between",
+                                    vec![
+                                        FuzzNode::row(
+                                            "block w-full h-[34px] rounded-md bg-stone-100 px-1.5 text-xs leading-[34px] text-stone-800",
+                                            vec![
+                                                FuzzNode::empty_box("inline-block w-5 h-5 mr-1.5 rounded-full bg-amber-500 [vertical-align:middle]"),
+                                                FuzzNode::text("Queued 3", "inline text-xs font-semibold text-stone-800"),
+                                            ],
+                                        ),
+                                        FuzzNode::text(
+                                            "Arbitrary indents nudge the opening words.",
+                                            "w-full text-[10px] leading-[14px] text-stone-700 [text-indent:14px]",
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "050-vertical-align-inline-proof",
+        wave: 16,
+        mdn_property: "vertical-align",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/vertical-align",
+        title: "Typesetter's Inline Proof (Baseline/Top/Middle/Bottom/Text-Top/Text-Bottom/Sub/Super/Length, Text-Indent, Drop Cap & Arbitrary)",
+        tested_classes: "align-baseline align-top align-middle align-bottom align-text-top align-text-bottom align-sub align-super align-[6px] indent-4 -indent-3 indent-[18px] first-letter:text-3xl first-letter:font-bold first-letter:float-left first-letter:mr-2 first-line:uppercase first-line:tracking-wider [vertical-align:middle] [text-indent:14px]",
+        width: FUZZ_WIDTH,
+        height: FUZZ_HEIGHT,
+        is_dark: false,
+        root,
+    }
+}
+
+/// Wave 16 / Scene 051: MDN `scroll-snap-type` (horizontal and vertical galleries with `snap-x` /
+/// `snap-y`, `snap-mandatory` / `snap-proximity`, `snap-start` / `snap-center` / `snap-end`,
+/// `snap-always`, `scroll-p-*` / `scroll-px-*` / `scroll-ps-*`, `scroll-m-*` / `scroll-ml-*`,
+/// `overscroll-*`, initial snapped scroll offsets, and arbitrary scroll-snap properties).
+fn scene_051_scroll_snap_type() -> FuzzScene {
+    const CARD: &str =
+        "w-[158px] h-full rounded-2xl bg-zinc-900 border border-zinc-800 p-2.5 justify-between";
+    const TITLE: &str = "text-[10px] leading-4 font-bold tracking-wider text-zinc-400";
+    const LABEL: &str = "text-[10px] leading-4 font-bold text-white";
+
+    let tile = |classes: &'static str, label: &'static str| {
+        FuzzNode::box_with(classes, FuzzNode::text(label, LABEL))
+    };
+
+    let root = FuzzNode::box_with(
+        "w-[520px] h-[360px] bg-zinc-950 p-3.5",
+        FuzzNode::col(
+            "w-full h-full justify-between",
+            vec![
+                // Header
+                FuzzNode::row(
+                    "w-full items-center justify-between px-0.5",
+                    vec![
+                        FuzzNode::text(
+                            "MEDIA SHELF SNAP RAILS",
+                            "text-[11px] leading-4 font-bold tracking-widest text-zinc-100",
+                        ),
+                        FuzzNode::box_with(
+                            "rounded-full bg-zinc-900 border border-zinc-700 px-2.5 py-0.5",
+                            FuzzNode::text(
+                                "SCROLL-SNAP / PADDING / MARGIN",
+                                "text-[10px] leading-4 font-semibold tracking-wider text-sky-300",
+                            ),
+                        ),
+                    ],
+                ),
+                // Row 1: X mandatory start, X proximity center, Y mandatory end
+                FuzzNode::row(
+                    "w-full h-[146px] justify-between",
+                    vec![
+                        // Card 1: snap-x snap-mandatory + scroll-px-5, snap-start tiles after a lead-in
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("X MANDATORY START", TITLE),
+                                FuzzNode::row(
+                                    "w-full h-[96px] gap-1.5 p-1.5 rounded-xl bg-zinc-950 overflow-x-auto overscroll-contain snap-x snap-mandatory scroll-px-5",
+                                    vec![
+                                        FuzzNode::empty_box("shrink-0 w-[28px] h-full rounded-lg bg-zinc-800"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-sky-600 p-1.5 items-end snap-start", "01"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-indigo-600 p-1.5 items-end snap-start", "02"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-violet-600 p-1.5 items-end snap-start", "03"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 2: snap-x snap-proximity with snap-center tiles
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("X PROXIMITY CENTER", TITLE),
+                                FuzzNode::row(
+                                    "w-full h-[96px] gap-1.5 p-1.5 rounded-xl bg-zinc-950 overflow-x-auto snap-x snap-proximity",
+                                    vec![
+                                        FuzzNode::empty_box("shrink-0 w-[36px] h-full rounded-lg bg-zinc-800"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-emerald-600 p-1.5 items-end snap-center", "A1"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-teal-600 p-1.5 items-end snap-center", "A2"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-cyan-600 p-1.5 items-end snap-center", "A3"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 3: snap-y snap-mandatory + scroll-p-4 with snap-end snap-always rows
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("Y MANDATORY END", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[96px] gap-1.5 p-1.5 rounded-xl bg-zinc-950 overflow-y-auto snap-y snap-mandatory scroll-p-4",
+                                    vec![
+                                        FuzzNode::empty_box("shrink-0 w-full h-[70px] rounded-lg bg-zinc-800"),
+                                        tile("shrink-0 w-full h-[34px] rounded-lg bg-amber-600 px-2 items-center snap-end snap-always", "ROW A"),
+                                        tile("shrink-0 w-full h-[34px] rounded-lg bg-orange-600 px-2 items-center snap-end snap-always", "ROW B"),
+                                        tile("shrink-0 w-full h-[34px] rounded-lg bg-red-600 px-2 items-center snap-end snap-always", "ROW C"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Row 2: Y proximity + scroll-m, logical scroll-ps + scroll-ml, arbitrary properties
+                FuzzNode::row(
+                    "w-full h-[146px] justify-between",
+                    vec![
+                        // Card 4: snap-y snap-proximity with snap-start scroll-m-2 rows
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("Y PROXIMITY + M-2", TITLE),
+                                FuzzNode::col(
+                                    "w-full h-[96px] gap-1.5 p-1.5 rounded-xl bg-zinc-950 overflow-y-auto snap-y snap-proximity",
+                                    vec![
+                                        FuzzNode::empty_box("shrink-0 w-full h-[26px] rounded-lg bg-zinc-800"),
+                                        tile("shrink-0 w-full h-[30px] rounded-lg bg-fuchsia-600 px-2 items-center snap-start scroll-m-2", "TRACK 1"),
+                                        tile("shrink-0 w-full h-[30px] rounded-lg bg-pink-600 px-2 items-center snap-start scroll-m-2", "TRACK 2"),
+                                        tile("shrink-0 w-full h-[30px] rounded-lg bg-rose-600 px-2 items-center snap-start scroll-m-2", "TRACK 3"),
+                                        tile("shrink-0 w-full h-[30px] rounded-lg bg-red-700 px-2 items-center snap-start scroll-m-2", "TRACK 4"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 5: logical scroll-ps-4 + scroll-ml-3 with overscroll-none
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("LOGICAL PS + ML", TITLE),
+                                FuzzNode::row(
+                                    "w-full h-[96px] gap-1.5 p-1.5 rounded-xl bg-zinc-950 overflow-x-auto overscroll-none snap-x snap-mandatory scroll-ps-4",
+                                    vec![
+                                        FuzzNode::empty_box("shrink-0 w-[30px] h-full rounded-lg bg-zinc-800"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-lime-600 p-1.5 items-end snap-start scroll-ml-3", "B1"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-green-600 p-1.5 items-end snap-start scroll-ml-3", "B2"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-emerald-700 p-1.5 items-end snap-start scroll-ml-3", "B3"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        // Card 6: arbitrary [scroll-snap-type] / [scroll-padding-inline] / [scroll-margin-inline] / [scroll-snap-align]
+                        FuzzNode::col(
+                            CARD,
+                            vec![
+                                FuzzNode::text("ARBITRARY [SNAP]", TITLE),
+                                FuzzNode::row(
+                                    "w-full h-[96px] gap-1.5 p-1.5 rounded-xl bg-zinc-950 overflow-x-auto [scroll-snap-type:x_mandatory] [scroll-padding-inline:16px]",
+                                    vec![
+                                        FuzzNode::empty_box("shrink-0 w-[44px] h-full rounded-lg bg-zinc-800"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-blue-600 p-1.5 items-end [scroll-snap-align:center] [scroll-margin-inline:8px]", "C1"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-sky-700 p-1.5 items-end [scroll-snap-align:center] [scroll-margin-inline:8px]", "C2"),
+                                        tile("shrink-0 w-[76px] h-full rounded-lg bg-indigo-700 p-1.5 items-end [scroll-snap-align:center] [scroll-margin-inline:8px]", "C3"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+
+    FuzzScene {
+        id: "051-scroll-snap-type-media-rails",
+        wave: 16,
+        mdn_property: "scroll-snap-type",
+        mdn_url: "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/scroll-snap-type",
+        title: "Media Shelf Snap Rails (X/Y Mandatory vs Proximity, Start/Center/End, Snap-Always, Scroll Padding/Margin, Overscroll & Arbitrary)",
+        tested_classes: "snap-x snap-y snap-mandatory snap-proximity snap-start snap-center snap-end snap-always scroll-p-4 scroll-px-5 scroll-ps-4 scroll-m-2 scroll-ml-3 overscroll-contain overscroll-none overflow-x-auto overflow-y-auto [scroll-snap-type:x_mandatory] [scroll-padding-inline:16px] [scroll-margin-inline:8px] [scroll-snap-align:center]",
         width: FUZZ_WIDTH,
         height: FUZZ_HEIGHT,
         is_dark: false,
