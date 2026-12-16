@@ -4,6 +4,7 @@ pub mod concepts;
 pub mod guides;
 pub mod landing;
 pub mod utilities;
+pub mod utilities_interactive;
 pub mod widgets;
 
 use std::sync::Arc;
@@ -170,6 +171,33 @@ pub enum Msg {
     SetThemeSwatch(usize),
     // Utilities
     SelectUtilPreset(usize),
+    TouchActionPress(usize, widgets::DragPoint),
+    TouchActionDrag(usize, widgets::DragPoint),
+    TouchActionRelease(usize, widgets::DragPoint),
+    PointerEventsUnderlyingClick,
+    PointerEventsShieldBlocked,
+    UserSelectNonePress,
+    UserSelectTextPress(widgets::DragPoint),
+    UserSelectTextDrag(widgets::DragPoint),
+    UserSelectAllToggle,
+    ResizePress(widgets::DragPoint),
+    ResizeDrag(widgets::DragPoint),
+    ResizeRelease,
+    ResizeReset,
+    SnapSetAlign(usize),
+    SnapStep(i32),
+    SnapPress(widgets::DragPoint),
+    SnapDrag(widgets::DragPoint),
+    SnapRelease(widgets::DragPoint),
+    SnapWheel(f32, f32),
+    TransitionToggleState,
+    TransitionHoverMove(f32, f32),
+    TransitionHoverLeave,
+    AnimationTogglePlay,
+    AccentToggleSync(bool),
+    AccentToggleCache(bool),
+    AccentSelectRadio(usize),
+    AccentSlide(f32),
 }
 
 pub enum DemoState {
@@ -179,7 +207,7 @@ pub enum DemoState {
     LandingGlassPass(landing::GlassPassDemo),
     LandingReleasesPanel(landing::ReleasesPanelDemo),
     LandingKibbyReview(landing::KibbyReviewDemo),
-    // 12 active docs demos (all wired to live set_look(0..=4))
+    // 21 active docs demos (all wired to live set_look(0..=4))
     VaultCard(guides::VaultState),
     NativeTw(guides::NativeTwState),
     ConceptsStates(concepts::StatesDemo),
@@ -193,6 +221,14 @@ pub enum DemoState {
     UtilScale(usize, LandingLook),
     UtilRotate(usize, LandingLook),
     UtilBgColor(usize, LandingLook),
+    UtilTouchAction(utilities_interactive::UtilTouchActionDemo),
+    UtilPointerEvents(utilities_interactive::UtilPointerEventsDemo),
+    UtilUserSelect(utilities_interactive::UtilUserSelectDemo),
+    UtilResize(utilities_interactive::UtilResizeDemo),
+    UtilScrollSnapType(utilities_interactive::UtilScrollSnapTypeDemo),
+    UtilTransitionProperty(Box<utilities_interactive::UtilTransitionPropertyDemo>),
+    UtilAnimation(utilities_interactive::UtilAnimationDemo),
+    UtilAccentColor(utilities_interactive::UtilAccentColorDemo),
 }
 
 impl DemoState {
@@ -222,6 +258,28 @@ impl DemoState {
             "util-scale" => Some(Self::UtilScale(2, LandingLook::default())),
             "util-rotate" => Some(Self::UtilRotate(2, LandingLook::default())),
             "util-background-color" => Some(Self::UtilBgColor(0, LandingLook::default())),
+            "util-touch-action" => Some(Self::UtilTouchAction(
+                utilities_interactive::UtilTouchActionDemo::default(),
+            )),
+            "util-pointer-events" => Some(Self::UtilPointerEvents(
+                utilities_interactive::UtilPointerEventsDemo::default(),
+            )),
+            "util-user-select" => Some(Self::UtilUserSelect(
+                utilities_interactive::UtilUserSelectDemo::default(),
+            )),
+            "util-resize" => Some(Self::UtilResize(
+                utilities_interactive::UtilResizeDemo::default(),
+            )),
+            "util-scroll-snap-type" => Some(Self::UtilScrollSnapType(
+                utilities_interactive::UtilScrollSnapTypeDemo::default(),
+            )),
+            "util-transition-property" => Some(Self::UtilTransitionProperty(Box::default())),
+            "util-animation" => Some(Self::UtilAnimation(
+                utilities_interactive::UtilAnimationDemo::default(),
+            )),
+            "util-accent-color" => Some(Self::UtilAccentColor(
+                utilities_interactive::UtilAccentColorDemo::default(),
+            )),
             _ => None,
         }
     }
@@ -246,6 +304,14 @@ impl DemoState {
             | Self::UtilScale(_, l)
             | Self::UtilRotate(_, l)
             | Self::UtilBgColor(_, l) => l.is_dark(),
+            Self::UtilTouchAction(s) => s.look.is_dark(),
+            Self::UtilPointerEvents(s) => s.look.is_dark(),
+            Self::UtilUserSelect(s) => s.look.is_dark(),
+            Self::UtilResize(s) => s.look.is_dark(),
+            Self::UtilScrollSnapType(s) => s.look.is_dark(),
+            Self::UtilTransitionProperty(s) => s.look.is_dark(),
+            Self::UtilAnimation(s) => s.look.is_dark(),
+            Self::UtilAccentColor(s) => s.look.is_dark(),
         }
     }
 
@@ -269,6 +335,14 @@ impl DemoState {
             | Self::UtilScale(_, l)
             | Self::UtilRotate(_, l)
             | Self::UtilBgColor(_, l) => docs_stage_bg(*l),
+            Self::UtilTouchAction(s) => docs_stage_bg(s.look),
+            Self::UtilPointerEvents(s) => docs_stage_bg(s.look),
+            Self::UtilUserSelect(s) => docs_stage_bg(s.look),
+            Self::UtilResize(s) => docs_stage_bg(s.look),
+            Self::UtilScrollSnapType(s) => docs_stage_bg(s.look),
+            Self::UtilTransitionProperty(s) => docs_stage_bg(s.look),
+            Self::UtilAnimation(s) => docs_stage_bg(s.look),
+            Self::UtilAccentColor(s) => docs_stage_bg(s.look),
         }
     }
 
@@ -294,6 +368,14 @@ impl DemoState {
             | Self::UtilScale(_, l)
             | Self::UtilRotate(_, l)
             | Self::UtilBgColor(_, l) => l,
+            Self::UtilTouchAction(s) => &mut s.look,
+            Self::UtilPointerEvents(s) => &mut s.look,
+            Self::UtilUserSelect(s) => &mut s.look,
+            Self::UtilResize(s) => &mut s.look,
+            Self::UtilScrollSnapType(s) => &mut s.look,
+            Self::UtilTransitionProperty(s) => &mut s.look,
+            Self::UtilAnimation(s) => &mut s.look,
+            Self::UtilAccentColor(s) => &mut s.look,
         };
         if *slot != next {
             *slot = next;
@@ -363,6 +445,14 @@ impl DemoState {
             | Self::UtilScale(idx, _)
             | Self::UtilRotate(idx, _)
             | Self::UtilBgColor(idx, _) => *idx as u32,
+            Self::UtilTouchAction(s) => s.state_mask(),
+            Self::UtilPointerEvents(s) => s.state_mask(),
+            Self::UtilUserSelect(s) => s.state_mask(),
+            Self::UtilResize(s) => s.state_mask(),
+            Self::UtilScrollSnapType(s) => s.state_mask(),
+            Self::UtilTransitionProperty(s) => s.state_mask(),
+            Self::UtilAnimation(s) => s.state_mask(),
+            Self::UtilAccentColor(s) => s.state_mask(),
         }
     }
 
@@ -426,6 +516,11 @@ impl DemoState {
             Self::LandingGlassPass(s) => s.set_reduced_motion(reduced),
             Self::LandingReleasesPanel(s) => s.set_reduced_motion(reduced),
             Self::LandingKibbyReview(s) => s.set_reduced_motion(reduced),
+            Self::UtilTouchAction(s) => s.set_reduced_motion(reduced),
+            Self::UtilPointerEvents(s) => s.set_reduced_motion(reduced),
+            Self::UtilScrollSnapType(s) => s.set_reduced_motion(reduced),
+            Self::UtilTransitionProperty(s) => s.set_reduced_motion(reduced),
+            Self::UtilAnimation(s) => s.set_reduced_motion(reduced),
             _ => {}
         }
     }
@@ -437,6 +532,11 @@ impl DemoState {
             Self::LandingGlassPass(s) => s.has_active_motion(),
             Self::LandingReleasesPanel(s) => s.has_active_motion(),
             Self::LandingKibbyReview(s) => s.has_active_motion(),
+            Self::UtilTouchAction(s) => s.has_active_motion(),
+            Self::UtilPointerEvents(s) => s.has_active_motion(),
+            Self::UtilScrollSnapType(s) => s.has_active_motion(),
+            Self::UtilTransitionProperty(s) => s.has_active_motion(),
+            Self::UtilAnimation(s) => s.has_active_motion(),
             _ => false,
         }
     }
@@ -460,6 +560,11 @@ impl DemoState {
             Self::LandingGlassPass(s) => s.tick(dt_ms),
             Self::LandingReleasesPanel(s) => s.tick(dt_ms),
             Self::LandingKibbyReview(s) => s.tick(dt_ms),
+            Self::UtilTouchAction(s) => s.tick(dt_ms),
+            Self::UtilPointerEvents(s) => s.tick(dt_ms),
+            Self::UtilScrollSnapType(s) => s.tick(dt_ms),
+            Self::UtilTransitionProperty(s) => s.tick(dt_ms),
+            Self::UtilAnimation(s) => s.tick(dt_ms),
             _ => false,
         }
     }
@@ -488,6 +593,14 @@ impl DemoState {
                     *idx = n;
                 }
             }
+            Self::UtilTouchAction(s) => s.update(msg),
+            Self::UtilPointerEvents(s) => s.update(msg),
+            Self::UtilUserSelect(s) => s.update(msg),
+            Self::UtilResize(s) => s.update(msg),
+            Self::UtilScrollSnapType(s) => s.update(msg),
+            Self::UtilTransitionProperty(s) => s.update(msg),
+            Self::UtilAnimation(s) => s.update(msg),
+            Self::UtilAccentColor(s) => s.update(msg),
         }
     }
 
@@ -511,6 +624,14 @@ impl DemoState {
             Self::UtilScale(idx, look) => utilities::view_scale(*idx, *look),
             Self::UtilRotate(idx, look) => utilities::view_rotate(*idx, *look),
             Self::UtilBgColor(idx, look) => utilities::view_bg_color(*idx, *look),
+            Self::UtilTouchAction(s) => s.view(),
+            Self::UtilPointerEvents(s) => s.view(),
+            Self::UtilUserSelect(s) => s.view(),
+            Self::UtilResize(s) => s.view(),
+            Self::UtilScrollSnapType(s) => s.view(),
+            Self::UtilTransitionProperty(s) => s.view(),
+            Self::UtilAnimation(s) => s.view(),
+            Self::UtilAccentColor(s) => s.view(),
         }
     }
 }

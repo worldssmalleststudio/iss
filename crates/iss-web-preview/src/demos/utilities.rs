@@ -69,7 +69,7 @@ fn icon_swatch() -> SvgScene {
     lucide_scene().path("M12 3 L18.5 11.5 a6.5 6.5 0 1 1 -13 0 Z")
 }
 
-fn preset_pills<'a>(labels: &[&'static str], active: usize) -> UiElement<'a> {
+pub(super) fn preset_pills<'a>(labels: &[&'static str], active: usize) -> UiElement<'a> {
     let items: Vec<UiElement<'a>> = labels
         .iter()
         .enumerate()
@@ -93,7 +93,35 @@ fn preset_pills<'a>(labels: &[&'static str], active: usize) -> UiElement<'a> {
     row_tw(items, tw!("gap-2 items-center justify-center"))
 }
 
-fn util_shell<'a>(look: LandingLook, stage: UiElement<'a>, footer: UiElement<'a>) -> UiElement<'a> {
+pub(super) fn preset_pills_compact<'a>(labels: &[&'static str], active: usize) -> UiElement<'a> {
+    let items: Vec<UiElement<'a>> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, lbl)| {
+            let (cls, txt_cls) = if i == active {
+                (
+                    tw!("px-2.5 py-1.5 rounded-full bg-(--color-accent) shadow-sm cursor-pointer"),
+                    tw!("text-[11.5px] font-semibold text-(--color-on-accent) tabular-nums"),
+                )
+            } else {
+                (
+                    tw!("px-2.5 py-1.5 rounded-full bg-(--color-card) hover:bg-(--color-subtle) border border-(--color-line)/12 cursor-pointer"),
+                    tw!("text-[11.5px] font-medium text-(--color-ink-2) tabular-nums"),
+                )
+            };
+            button(text(*lbl).tw(txt_cls))
+                .on_press(Msg::SelectUtilPreset(i))
+                .tw(cls)
+        })
+        .collect();
+    row_tw(items, tw!("gap-1.5 items-center justify-center"))
+}
+
+pub(super) fn util_shell<'a>(
+    look: LandingLook,
+    stage: UiElement<'a>,
+    footer: UiElement<'a>,
+) -> UiElement<'a> {
     let root = col_tw(
         [
             box_tw(
