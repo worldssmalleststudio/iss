@@ -34,6 +34,8 @@ const MAX_CACHED_SUBTREES: usize = 96;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SINGLE_CACHE_ENTRY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OFFSCREEN_POOL_BYTES: usize = DEFAULT_MAX_VRAM_BYTES;
+const MAX_GPU_SVG_CACHE_ENTRIES: usize = 256;
+const MAX_GPU_SVG_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Live performance telemetry snapshot for GPU offscreen captures, readbacks, and uploads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -537,6 +539,29 @@ impl OffscreenTexPool {
     }
 }
 
+struct CachedGpuSvgTexture {
+    key: u64,
+    tex: GpuCapturedTexture,
+    byte_size: usize,
+    last_used_frame: u64,
+}
+
+struct GpuSvgTextureCache {
+    entries: Vec<CachedGpuSvgTexture>,
+    total_bytes: usize,
+    frame_index: u64,
+}
+
+impl GpuSvgTextureCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+            frame_index: 0,
+        }
+    }
+}
+
 /// Owned per-engine GPU device context managed via `Arc<GpuDeviceContext>`.
 ///
 /// Every device-bound GPU resource (sub-renderers, offscreen texture pool, batched blur jobs,
@@ -560,6 +585,7 @@ pub struct GpuDeviceContext {
     subtree_cache: Mutex<SubtreeCaptureCache>,
     pre_glass_cache: Mutex<SubtreeCaptureCache>,
     text_shadow_cache: Mutex<SubtreeCaptureCache>,
+    svg_texture_cache: Mutex<GpuSvgTextureCache>,
     overlay_backdrop_cache: Mutex<Option<(u64, GpuBackdropSnapshot)>>,
 }
 
@@ -700,6 +726,194 @@ impl GpuDeviceContext {
             evicted
         };
         drop(evicted_slots);
+
+        let evicted_svgs = {
+            let mut cache = self
+                .svg_texture_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.frame_index = cache.frame_index.wrapping_add(1);
+            let cur = cache.frame_index;
+            let mut evicted = Vec::new();
+            let mut i = cache.entries.len();
+            while i > 0 {
+                i -= 1;
+                let idle = cur.saturating_sub(cache.entries[i].last_used_frame);
+                if idle > DEFAULT_MAX_IDLE_FRAMES {
+                    let removed = cache.entries.remove(i);
+                    cache.total_bytes = cache.total_bytes.saturating_sub(removed.byte_size);
+                    evicted.push(removed);
+                }
+            }
+            let prev_frame = cur.saturating_sub(1);
+            while cache.entries.len() > MAX_GPU_SVG_CACHE_ENTRIES
+                || cache.total_bytes > MAX_GPU_SVG_CACHE_BYTES
+            {
+                let Some(pos) = cache
+                    .entries
+                    .iter()
+                    .position(|e| e.last_used_frame < prev_frame)
+                else {
+                    break;
+                };
+                let removed = cache.entries.remove(pos);
+                cache.total_bytes = cache.total_bytes.saturating_sub(removed.byte_size);
+                evicted.push(removed);
+            }
+            evicted
+        };
+        drop(evicted_svgs);
+    }
+
+    /// Synchronously uploads or retrieves a GPU-resident RGBA8 SVG texture owned by this device
+    /// context, shared across `main_renderer` and all pooled offscreen `sub_renderer`s.
+    pub fn get_or_upload_svg_texture(
+        &self,
+        key: u64,
+        width_px: u32,
+        height_px: u32,
+        rgba: &[u8],
+    ) -> Option<GpuCapturedTexture> {
+        if !self.is_alive()
+            || width_px == 0
+            || height_px == 0
+            || width_px > MAX_TEXTURE_DIM
+            || height_px > MAX_TEXTURE_DIM
+        {
+            return None;
+        }
+        let expected = (width_px as usize)
+            .checked_mul(height_px as usize)?
+            .checked_mul(4)?;
+        if rgba.len() < expected {
+            return None;
+        }
+
+        if key != 0 {
+            let mut cache = self
+                .svg_texture_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let cur_frame = cache.frame_index;
+            if let Some(pos) = cache
+                .entries
+                .iter()
+                .position(|e| e.key == key && e.tex.phys_w == width_px && e.tex.phys_h == height_px)
+            {
+                let mut entry = cache.entries.remove(pos);
+                entry.last_used_frame = cur_frame;
+                let out = entry.tex.clone();
+                cache.entries.push(entry);
+                return Some(out);
+            }
+        }
+
+        let tex_format = if self.is_srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("iss::gpu cached svg rgba texture"),
+            size: wgpu::Extent3d {
+                width: width_px,
+                height: height_px,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: tex_format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        record_gpu_upload(expected);
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba[..expected],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width_px * 4),
+                rows_per_image: Some(height_px),
+            },
+            wgpu::Extent3d {
+                width: width_px,
+                height: height_px,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("iss::gpu cached svg rgba bind group"),
+            layout: &self.texture_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        let slot = Arc::new(GpuTextureSlot {
+            texture,
+            view,
+            view_id: super::pool::next_view_id(),
+            bind_group,
+            format: tex_format,
+            bucket_w: width_px,
+            bucket_h: height_px,
+            byte_size: expected,
+        });
+        let tex = GpuCapturedTexture {
+            device_epoch: self.epoch,
+            tex_gen: NEXT_TEX_GEN.fetch_add(1, Ordering::Relaxed),
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            slot,
+            phys_w: width_px,
+            phys_h: height_px,
+        };
+
+        if key != 0 && expected <= MAX_GPU_SVG_CACHE_BYTES {
+            let evicted = {
+                let mut cache = self
+                    .svg_texture_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let cur_frame = cache.frame_index;
+                let mut dropped = Vec::new();
+                while !cache.entries.is_empty()
+                    && (cache.entries.len() >= MAX_GPU_SVG_CACHE_ENTRIES
+                        || cache.total_bytes.saturating_add(expected) > MAX_GPU_SVG_CACHE_BYTES)
+                {
+                    let Some(pos) = cache
+                        .entries
+                        .iter()
+                        .position(|e| e.last_used_frame != cur_frame)
+                    else {
+                        break;
+                    };
+                    let removed = cache.entries.remove(pos);
+                    cache.total_bytes = cache.total_bytes.saturating_sub(removed.byte_size);
+                    dropped.push(removed);
+                }
+                cache.total_bytes = cache.total_bytes.saturating_add(expected);
+                cache.entries.push(CachedGpuSvgTexture {
+                    key,
+                    tex: tex.clone(),
+                    byte_size: expected,
+                    last_used_frame: cur_frame,
+                });
+                dropped
+            };
+            drop(evicted);
+        }
+
+        Some(tex)
     }
 
     fn acquire_texture(&self, phys_w: u32, phys_h: u32) -> Option<GpuCapturedTexture> {
@@ -1150,6 +1364,14 @@ impl GpuDeviceContext {
             g.total_bytes = 0;
             std::mem::take(&mut g.entries)
         };
+        let dropped_svg = {
+            let mut g = self
+                .svg_texture_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.total_bytes = 0;
+            std::mem::take(&mut g.entries)
+        };
         let dropped_ov = self
             .overlay_backdrop_cache
             .lock()
@@ -1162,6 +1384,7 @@ impl GpuDeviceContext {
         drop(dropped_sub);
         drop(dropped_pre);
         drop(dropped_ts);
+        drop(dropped_svg);
         drop(dropped_ov);
     }
 }
@@ -1484,6 +1707,7 @@ pub(super) fn get_or_register_live_gpu_device(
         subtree_cache: Mutex::new(SubtreeCaptureCache::new()),
         pre_glass_cache: Mutex::new(SubtreeCaptureCache::new()),
         text_shadow_cache: Mutex::new(SubtreeCaptureCache::new()),
+        svg_texture_cache: Mutex::new(GpuSvgTextureCache::new()),
         overlay_backdrop_cache: Mutex::new(None),
     });
     let pruned = {
@@ -1899,6 +2123,19 @@ pub fn insert_cached_text_shadow(key: u64, cap: CapturedSubtree) {
             drop(evicted);
         }
     }
+}
+
+/// Synchronously uploads or retrieves a cached GPU-resident SVG RGBA8 texture from the active
+/// `GpuDeviceContext` (returns `None` on Frame 0 before `IssGpuPipeline::new` registers the
+/// device, allowing the caller to submit `GpuPixelSource::CpuRgba` for synchronous upload).
+pub fn get_or_upload_gpu_svg_texture(
+    key: u64,
+    width_px: u32,
+    height_px: u32,
+    rgba: &[u8],
+) -> Option<GpuCapturedTexture> {
+    let ctx = current_active_gpu_context()?;
+    ctx.get_or_upload_svg_texture(key, width_px, height_px, rgba)
 }
 
 #[inline]

@@ -1241,6 +1241,8 @@ pub(crate) struct FrameContext {
     pub(crate) border_raster_cache: RefCell<Vec<CachedBorderEntry>>,
     pub(crate) shadow_cache: RefCell<ShadowCache>,
     pub(crate) effects_scratch: RefCell<EffectsScratch>,
+    #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+    pub(crate) parsed_svg_handle_cache: RefCell<Vec<(u64, crate::svg::ParsedSvgHandleEntry)>>,
 
     // 6. Pooled DisplayList plans & backend-specific frame state
     pub(crate) plan_pool: RefCell<Vec<crate::paint_plan::PaintPlan>>,
@@ -1341,6 +1343,8 @@ impl FrameContext {
             border_raster_cache: RefCell::new(Vec::new()),
             shadow_cache: RefCell::new(ShadowCache::new()),
             effects_scratch: RefCell::new(EffectsScratch::default()),
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            parsed_svg_handle_cache: RefCell::new(Vec::new()),
             plan_pool: RefCell::new(Vec::new()),
             #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             backend: BackendFrameState::new(),

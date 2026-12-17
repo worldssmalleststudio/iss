@@ -135,6 +135,7 @@ pub(crate) struct SkiaFrameState {
     pub(crate) offscreen_renderer_pool: RefCell<Vec<iced_tiny_skia::Renderer>>,
     pub(crate) filters_scratch: RefCell<crate::filters::FiltersScratch>,
     pub(crate) svg_raster_cache: RefCell<Vec<crate::svg::CachedSvgEntry>>,
+    pub(crate) svg_rgba_handle_cache: RefCell<Vec<(u64, widget_image::Handle)>>,
     pub(crate) warp_cache: RefCell<Vec<crate::transforms::CachedSkiaWarpEntry>>,
     pub(crate) object_fit_cache: RefCell<Vec<CachedObjectFitEntry>>,
 }
@@ -157,6 +158,7 @@ impl SkiaFrameState {
             offscreen_renderer_pool: RefCell::new(Vec::new()),
             filters_scratch: RefCell::new(crate::filters::FiltersScratch::default()),
             svg_raster_cache: RefCell::new(Vec::new()),
+            svg_rgba_handle_cache: RefCell::new(Vec::new()),
             warp_cache: RefCell::new(Vec::new()),
             object_fit_cache: RefCell::new(Vec::new()),
         }
@@ -586,6 +588,13 @@ fn warn_feature_mismatch_once(enabled_only: &str) {
 #[inline]
 pub(crate) fn is_wgpu_renderer<R: 'static>(renderer: &mut R) -> bool {
     matches!(resolve_backend(renderer), Some(BackendHandle::Wgpu(_)))
+}
+
+/// Returns `true` when `renderer` resolves to the active `tiny-skia` backend.
+#[cfg(feature = "tiny-skia")]
+#[inline]
+pub(crate) fn is_skia_renderer<R: 'static>(renderer: &mut R) -> bool {
+    matches!(resolve_backend(renderer), Some(BackendHandle::Skia(_)))
 }
 
 /// Downcasts a generic Iced `&mut R` to `&mut iced_wgpu::Renderer` via [`resolve_backend`].
@@ -1306,6 +1315,37 @@ fn replay_minimal_core_fallback<R, F>(
                 renderer.draw_image(
                     adv_image::Image {
                         handle: handle.clone(),
+                        filter_method: if *linear_filter {
+                            adv_image::FilterMethod::Linear
+                        } else {
+                            adv_image::FilterMethod::Nearest
+                        },
+                        rotation: iced::Radians(0.0),
+                        opacity: *opacity,
+                        snap: true,
+                        border_radius: iced::border::Radius::default(),
+                    },
+                    *bounds,
+                    *clip_bounds,
+                );
+            }
+            PaintOp::DrawSvg(SvgPaintOp::RasterRgba {
+                cache_key: _,
+                rgba,
+                width_px,
+                height_px,
+                bounds,
+                clip_bounds,
+                opacity,
+                linear_filter,
+            }) => {
+                renderer.draw_image(
+                    adv_image::Image {
+                        handle: widget_image::Handle::from_rgba(
+                            *width_px,
+                            *height_px,
+                            rgba.to_vec(),
+                        ),
                         filter_method: if *linear_filter {
                             adv_image::FilterMethod::Linear
                         } else {

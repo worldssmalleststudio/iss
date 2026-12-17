@@ -296,6 +296,7 @@ struct MockWgpuRenderer {
     svgs: Vec<RecordedSvg>,
     texts: Vec<RecordedText>,
     transformations: Vec<Transformation>,
+    measure_svg_calls: AtomicUsize,
 }
 
 impl Default for MockWgpuRenderer {
@@ -313,6 +314,7 @@ impl MockWgpuRenderer {
             svgs: Vec::new(),
             texts: Vec::new(),
             transformations: Vec::new(),
+            measure_svg_calls: AtomicUsize::new(0),
         }
     }
 
@@ -392,6 +394,7 @@ impl adv_image::Renderer for MockWgpuRenderer {
 
 impl adv_svg::Renderer for MockWgpuRenderer {
     fn measure_svg(&self, _handle: &widget_svg::Handle) -> Size<u32> {
+        self.measure_svg_calls.fetch_add(1, Ordering::Relaxed);
         Size::new(24, 24)
     }
 
@@ -10725,5 +10728,135 @@ fn wgpu_pass2_multi_shadow_elliptical_border_image_and_preserve_3d_flip() {
     assert!(
         mid[2] > 190 && mid[0] < 60,
         "wgpu preserve-3d 150deg flip must cull amber FRONT and render sky BACK at center, got {mid:?}"
+    );
+}
+
+/// Item 572 Phase 2A (BUG 1 + PERF 4):
+/// 1. A full-frame 1920x1080 `SvgScene` (8.29 MiB > iced_wgpu's 2 MiB MAX_SYNC_SIZE) renders
+///    synchronously and non-blank on Frame 0 headless `wgpu` (and warm Frame 1 via GPU cache).
+/// 2. A geometric no-`<text>` `IssSvgHandle` (`svg_handle_tw`) resolves layout and draws via
+///    ISS's pure-Rust GPU path without ever invoking `measure_svg` / `usvg::fontdb`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn item572_phase2a_full_hd_svg_scene_and_no_text_svg_handle_wgpu() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_wgpu = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(w, h),
+            1.0,
+            Color::BLACK,
+        )
+    };
+
+    // 1. Full 1920x1080 SvgScene (8,294,400 bytes > 2 MiB MAX_SYNC_SIZE) must draw non-blank on frame 0.
+    let make_hd_svg = || {
+        let scene = SvgScene::new(1920.0, 1080.0).rect(640.0, 320.0, 640.0, 440.0);
+        svg_tw(scene, tw!("w-[1920px] h-[1080px] fill-[#EF4444]"))
+    };
+    let shot0 = render_wgpu(&mut renderer, make_hd_svg(), 1920, 1080);
+    let center0 = &shot0[(540 * 1920 + 960) * 4..(540 * 1920 + 960) * 4 + 4];
+    let corner0 = &shot0[(10 * 1920 + 10) * 4..(10 * 1920 + 10) * 4 + 4];
+    assert!(
+        center0[0] >= 220 && center0[1] <= 90 && center0[2] <= 90 && center0[3] == 255,
+        "1920x1080 SvgScene must render red at center on Frame 0 (not blank!), got {center0:?}"
+    );
+    assert!(
+        corner0[0] <= 10 && corner0[1] <= 10 && corner0[2] <= 10,
+        "1920x1080 SvgScene outside rect must remain black background, got {corner0:?}"
+    );
+
+    // Frame 1 hits cached GPU texture and renders identically.
+    let shot1 = render_wgpu(&mut renderer, make_hd_svg(), 1920, 1080);
+    let center1 = &shot1[(540 * 1920 + 960) * 4..(540 * 1920 + 960) * 4 + 4];
+    assert!(
+        center1[0] >= 220 && center1[1] <= 90 && center1[2] <= 90 && center1[3] == 255,
+        "1920x1080 SvgScene warm Frame 1 must remain red at center, got {center1:?}"
+    );
+
+    // 2. Geometric no-<text> svg_handle_tw renders via pure-Rust GPU path cleanly.
+    let cat_xml = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128"><circle cx="32" cy="32" r="26" fill="#38BDF8" stroke="#181A22" stroke-width="4" stroke-linejoin="round"/><ellipse cx="32" cy="36" rx="10" ry="6" fill="#F5A3AE"/></svg>"##;
+    let handle = widget_svg::Handle::from_memory(cat_xml.as_slice());
+    let handle_shot = render_wgpu(
+        &mut renderer,
+        svg_handle_tw(handle, tw!("w-[128px] h-[128px]")),
+        128,
+        128,
+    );
+    let ring_px = &handle_shot[(24 * 128 + 64) * 4..(24 * 128 + 64) * 4 + 4];
+    let center_px = &handle_shot[(72 * 128 + 64) * 4..(72 * 128 + 64) * 4 + 4];
+    assert!(
+        ring_px[2] >= 200 && ring_px[0] <= 100,
+        "no-text svg_handle_tw outer circle must render sky blue on wgpu, got {ring_px:?}"
+    );
+    assert!(
+        center_px[0] >= 220 && center_px[1] >= 140 && center_px[2] >= 150,
+        "no-text svg_handle_tw inner ellipse must render pink on wgpu, got {center_px:?}"
+    );
+}
+
+/// Item 572 Phase 2A (PERF 4): Verify a pure geometric `svg_handle_tw` resolves its intrinsic
+/// layout size WITHOUT ever calling `adv_svg::Renderer::measure_svg` (proving `usvg::fontdb` is
+/// bypassed), while a `<text>`-containing SVG falls back cleanly to `measure_svg`.
+#[test]
+fn item572_phase2a_no_text_svg_handle_skips_measure_svg_and_fontdb() {
+    let renderer = MockWgpuRenderer::default();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(500.0, 500.0));
+
+    // Geometric no-<text> SVG resolves intrinsic (96, 48) with ZERO measure_svg calls.
+    let pure_xml = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" width="96" height="48"><rect x="2" y="2" width="60" height="28" fill="#181A22"/></svg>"##;
+    let mut pure_elem: Element<'_, (), Theme, MockWgpuRenderer> =
+        svg_handle_tw(widget_svg::Handle::from_memory(pure_xml.as_slice()), tw!(""));
+    let mut pure_tree = Tree::new(&pure_elem);
+    let pure_node = pure_elem
+        .as_widget_mut()
+        .layout(&mut pure_tree, &renderer, &limits);
+    assert_eq!(pure_node.size(), Size::new(96.0, 48.0));
+    assert_eq!(
+        renderer.measure_svg_calls.load(Ordering::Relaxed),
+        0,
+        "pure geometric no-<text> SVG must bypass renderer.measure_svg (and usvg::fontdb)"
+    );
+
+    // SVG containing <text> falls back cleanly to renderer.measure_svg.
+    let text_xml = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" width="96" height="48"><text x="4" y="20">hi</text></svg>"##;
+    let mut text_elem: Element<'_, (), Theme, MockWgpuRenderer> =
+        svg_handle_tw(widget_svg::Handle::from_memory(text_xml.as_slice()), tw!(""));
+    let mut text_tree = Tree::new(&text_elem);
+    let _ = text_elem
+        .as_widget_mut()
+        .layout(&mut text_tree, &renderer, &limits);
+    assert_eq!(
+        renderer.measure_svg_calls.load(Ordering::Relaxed),
+        1,
+        "SVG containing <text> must fall back cleanly to renderer.measure_svg"
     );
 }

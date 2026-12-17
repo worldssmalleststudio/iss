@@ -40,11 +40,11 @@ pub use subtree::{
     active_gpu_backdrop_clip_radii, capture_or_reuse_overlay_gpu_backdrop,
     current_active_gpu_context, current_gpu_backdrop_snapshot, current_live_gpu_device_epoch,
     draw_gpu_with_mix_blend, flush_active_gpu_backdrop, flush_active_gpu_backdrop_for_cover,
-    get_cached_text_shadow, gpu_perf_stats, has_active_gpu_backdrop, insert_cached_text_shadow,
-    reset_gpu_perf_stats, run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig,
-    ActiveGpuScopeGuard, BackdropPreGlassKeyGuard, CaptureCacheKeyGuard, FrameZeroHandshakeGuard,
-    GpuBackdropClipGuard, GpuBackdropTransformGuard, GpuDeviceContext, GpuPerfStats,
-    GpuPixelSource, GpuSubtreeCapture,
+    get_cached_text_shadow, get_or_upload_gpu_svg_texture, gpu_perf_stats, has_active_gpu_backdrop,
+    insert_cached_text_shadow, reset_gpu_perf_stats, run_gpu_backdrop_group_clipped,
+    set_overlay_base_scene_sig, ActiveGpuScopeGuard, BackdropPreGlassKeyGuard,
+    CaptureCacheKeyGuard, FrameZeroHandshakeGuard, GpuBackdropClipGuard,
+    GpuBackdropTransformGuard, GpuDeviceContext, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
 };
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` via the single
