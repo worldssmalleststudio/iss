@@ -2,9 +2,10 @@
 //!
 //! Four layer cards rest in a matte sleeve. The front card pulls out, flips into a frosted
 //! optics dial whose live backdrop blur you scrub, the canvas wipes from paper to carbon, the
-//! layers collapse into a release capsule you press and hold, and the scene settles on the ISS
-//! cat mark. Every pixel is ISS styling on Iced: `tw!` classes for the look, the typed builder
-//! for spring values, real backdrop blur, real 3D perspective and concentric shadows.
+//! layers collapse into a release capsule you press and hold, and the shipped capsule unfolds
+//! into a frosted end card over a dithered horizon of light. Every pixel is ISS styling on Iced:
+//! `tw!` classes for the look, the typed builder for spring values, real backdrop blur, real 3D
+//! perspective and concentric shadows. Dithered pixels are plain ISS boxes, batched by the GPU.
 //!
 //! Interactive window (hover, drag, scrub, press and hold, `t` toggles theme, `r` restarts):
 //!     cargo run --release -p iss --example v03_launch_showcase
@@ -14,6 +15,10 @@
 //!
 //! PNG stills sampled from the same timeline:
 //!     cargo run --release -p iss --example v03_launch_showcase -- --stills 0.6,2.2 --out-dir /tmp/s
+//!
+//! Wall-clock frame timings (view, layout, draw, GPU render and readback) for the dither wipe
+//! and the closer, with the quad count of every dithered frame:
+//!     cargo run --release -p iss --example v03_launch_showcase -- --bench-wipe
 
 #![forbid(unsafe_code)]
 
@@ -50,6 +55,8 @@ const INTER_400: &[u8] = include_bytes!("../../iss-parity/assets/fonts/Inter-Reg
 const INTER_500: &[u8] = include_bytes!("../../iss-parity/assets/fonts/Inter-Medium.otf");
 const INTER_600: &[u8] = include_bytes!("../../iss-parity/assets/fonts/Inter-SemiBold.otf");
 const INTER_700: &[u8] = include_bytes!("../../iss-parity/assets/fonts/Inter-Bold.otf");
+/// The one monospace face, used only inside the closer's code pill.
+const MONO_400: &[u8] = include_bytes!("../../iss-parity/assets/fonts/LiberationMono-Regular.ttf");
 
 /// The ISS cat mark from the brand kit, ink outline for light grounds.
 const CAT_MARK_LIGHT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512"><path d="M9.5 25.5L18 6L29 22.8L35 22.8L46 6L54.5 25.5A24 24 0 1 1 9.5 25.5Z" fill="#FFF6EE" stroke="#181A22" stroke-width="4.2" stroke-linejoin="round"/><path d="M16.2 20.6L18.2 14.9Q18.6 13.8 19.2 14.8L22.6 20.4Q23.1 21.2 22.1 21.3L17.1 21.6Q15.8 21.6 16.2 20.6Z" fill="#F5A3AE"/><path d="M47.8 20.6L45.8 14.9Q45.4 13.8 44.8 14.8L41.4 20.4Q40.9 21.2 41.9 21.3L46.9 21.6Q48.2 21.6 47.8 20.6Z" fill="#F5A3AE"/><ellipse cx="18.6" cy="46.2" rx="3.7" ry="2.25" fill="#F5A3AE"/><ellipse cx="45.4" cy="46.2" rx="3.7" ry="2.25" fill="#F5A3AE"/><path d="M18.6 40Q22.2 34.8 25.8 40" fill="none" stroke="#181A22" stroke-width="3.6" stroke-linecap="round"/><path d="M38.2 40Q41.8 34.8 45.4 40" fill="none" stroke="#181A22" stroke-width="3.6" stroke-linecap="round"/><path d="M27.2 46.8Q29.6 50.2 32 46.8Q34.4 50.2 36.8 46.8" fill="none" stroke="#181A22" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -124,14 +131,41 @@ const PILL_PAD_L: f32 = 32.0 + PILL_CAT + 18.0;
 const PILL_PAD_R: f32 = 36.0;
 const HOLD_SECONDS: f32 = 1.0;
 
-const CLOSER_CAT_Y: f32 = -96.0;
-const CLOSER_CAT: f32 = 152.0;
+/// The end card the shipped capsule unfolds into. Its radius is the capsule's own, so the
+/// corners stay concentric through the whole unfold.
+const END_W: f32 = 1120.0;
+const END_H: f32 = 452.0;
+const END_R: f32 = PILL_H * 0.5;
+const END_Y: f32 = -44.0;
+/// The inner glass plate sits this far inside the card, on a radius of `END_R - END_INSET`.
+const END_INSET: f32 = 12.0;
+const LOCKUP_Y: f32 = END_Y - 104.0;
+const LOCKUP_CAT: f32 = 112.0;
+const LOCKUP_GAP: f32 = 24.0;
+/// Rendered width of the "iss" wordmark, its gap and the version badge (measured from frames).
+const LOCKUP_TEXT_W: f32 = 296.0;
+const MOTTO_Y: f32 = END_Y + 52.0;
+/// The code pill docks on the card's bottom edge, half on the glass and half off it.
+const CODE_Y: f32 = END_Y + END_H * 0.5;
+const CODE_H: f32 = 64.0;
+const FOOTER_Y: f32 = 402.0;
+
+/// The closer's light: two sources just past the lower corners, amber left and sky right,
+/// quantized at their falloff into 32 px Bayer pixels, twice the wipe's cells. The fields never
+/// meet, so the two hues never mix.
+const BLOOM_CELL: f32 = 32.0;
+const BLOOM_RX: f32 = 1000.0;
+const BLOOM_RY: f32 = 840.0;
+const BLOOM_OUT: f32 = 60.0;
 
 const WIPE_SECONDS: f32 = 1.0;
-/// The wipe front is an ordered dither: 8 px cells across an 84 px band, accent on the edge.
-const WIPE_CELL: f32 = 8.0;
-const WIPE_BAND: f32 = 84.0;
-const WIPE_FRONT: f32 = 0.08;
+/// The wipe front is an ordered dither on a 16 px grid: an 80 px band, five cells deep,
+/// thresholded by a 4x4 Bayer matrix, with accent cells riding the threshold edge.
+const WIPE_CELL: f32 = 16.0;
+const WIPE_BAND: f32 = 80.0;
+const WIPE_FRONT: f32 = 0.10;
+/// Accent cells sit inside their grid square, so they read as lit pixels.
+const WIPE_ACCENT_INSET: f32 = 2.0;
 
 /// Spring presets as `(stiffness, damping ratio)` with unit mass.
 mod motion {
@@ -147,6 +181,17 @@ mod motion {
     pub const FLIP: (f32, f32) = (62.0, 0.78);
     /// Critically damped reveals that never overshoot.
     pub const REVEAL: (f32, f32) = (46.0, 1.0);
+    /// The capsule unfolding into the end card: heavy, with one soft overshoot.
+    pub const UNFOLD: (f32, f32) = (58.0, 0.74);
+    /// The code pill docking onto the card: weighted, with a visible settle.
+    pub const DOCK: (f32, f32) = (120.0, 0.52);
+    /// The closer's light coming up, about 1.3 s and no overshoot.
+    pub const DAWN: (f32, f32) = (13.0, 1.0);
+}
+
+/// Stage x of the closer lockup's left edge: cat, gap, then wordmark and badge, centered.
+fn lockup_left() -> f32 {
+    -(LOCKUP_CAT + LOCKUP_GAP + LOCKUP_TEXT_W) * 0.5
 }
 
 // ============================================================================
@@ -233,19 +278,20 @@ fn minimum_jerk(u: f32) -> f32 {
     u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
 }
 
-/// 8x8 Bayer threshold in (0, 1), from the recursive `[[4M, 4M+2], [4M+3, 4M+1]]` construction.
-fn bayer8(x: u32, y: u32) -> f32 {
+/// Bayer threshold in (0, 1) for a `2^order` square matrix, from the recursive
+/// `[[4M, 4M+2], [4M+3, 4M+1]]` construction. Order 2 is the 4x4 matrix, order 3 the 8x8.
+fn bayer(order: u32, x: u32, y: u32) -> f32 {
     let mut v = 0;
-    for bit in 0..3 {
+    for bit in 0..order {
         let quadrant = match ((x >> bit) & 1, (y >> bit) & 1) {
             (0, 0) => 0,
             (1, 0) => 2,
             (0, 1) => 3,
             _ => 1,
         };
-        v += quadrant << (2 * (2 - bit));
+        v += quadrant << (2 * (order - 1 - bit));
     }
-    (v as f32 + 0.5) / 64.0
+    (v as f32 + 0.5) / (1u32 << (2 * order)) as f32
 }
 
 fn ease_out_cubic(u: f32) -> f32 {
@@ -257,6 +303,61 @@ fn mix(a: IssColor, b: IssColor, t: f32) -> IssColor {
     let t = clamp01(t);
     let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     IssColor::rgba(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
+}
+
+/// Mixes in premultiplied space, so an opaque fill fading into a faint translucent tint never
+/// passes through a brighter half-transparent grey.
+fn mix_premul(a: IssColor, b: IssColor, t: f32) -> IssColor {
+    let t = clamp01(t);
+    let (aa, ba) = (f32::from(a.a) / 255.0, f32::from(b.a) / 255.0);
+    let out_a = aa + (ba - aa) * t;
+    if out_a <= 0.0 {
+        return IssColor::rgba(0, 0, 0, 0);
+    }
+    let ch = |x: u8, y: u8| {
+        let pre = f32::from(x) * aa + (f32::from(y) * ba - f32::from(x) * aa) * t;
+        (pre / out_a).round().clamp(0.0, 255.0) as u8
+    };
+    IssColor::rgba(
+        ch(a.r, b.r),
+        ch(a.g, b.g),
+        ch(a.b, b.b),
+        (out_a * 255.0).round() as u8,
+    )
+}
+
+fn srgb_to_linear(channel: u8) -> f32 {
+    let c = f32::from(channel) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// `color` with the alpha that lands, once the GPU blends it in linear light over carbon, where
+/// an sRGB mix of `t` toward it would. Translucent light on the dark ground blends about three
+/// times brighter than the same alpha reads in CSS, so faint glows are specified this way.
+fn glaze(color: IssColor, t: f32) -> IssColor {
+    let pick = |c: IssColor| {
+        if color.r >= color.g && color.r >= color.b {
+            c.r
+        } else if color.g >= color.b {
+            c.g
+        } else {
+            c.b
+        }
+    };
+    let (lit, ground) = (pick(color), pick(CARBON));
+    let target = f32::from(ground) + (f32::from(lit) - f32::from(ground)) * clamp01(t);
+    let target = srgb_to_linear(target.round() as u8);
+    let (lo, hi) = (srgb_to_linear(ground), srgb_to_linear(lit));
+    let a = if hi > lo {
+        clamp01((target - lo) / (hi - lo))
+    } else {
+        0.0
+    };
+    IssColor::rgba(color.r, color.g, color.b, (a * 255.0).round() as u8)
 }
 
 fn alpha(c: IssColor, a: f32) -> IssColor {
@@ -276,6 +377,114 @@ fn runtime_tw(classes: &str) -> IssStyle {
         }
         style()
     })
+}
+
+// ============================================================================
+// Pixel grids: dithered cells drawn as plain ISS boxes
+// ============================================================================
+
+/// A horizontal run of lit cells, columns `[start, end)` of one grid row.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    start: u32,
+    end: u32,
+    color: IssColor,
+    /// Pixels trimmed from each side of the cell. Inset cells never merge with neighbours.
+    inset: f32,
+}
+
+/// The lit cells of one frame on a square grid, kept row by row.
+///
+/// Neighbouring full cells of one color merge into a single run, so the frame costs one quad
+/// per run. Rows are static flex children of one positioned column, so the whole grid paints
+/// in a single layer and the quads batch together; nothing is rasterized on the CPU.
+#[derive(Debug)]
+struct PixelRows {
+    cell: f32,
+    /// Viewport position of the top-left corner of grid cell `(0, 0)`.
+    origin: (f32, f32),
+    cols: u32,
+    rows: Vec<(u32, Vec<Run>)>,
+}
+
+impl PixelRows {
+    fn new(cell: f32, origin: (f32, f32), cols: u32) -> Self {
+        Self {
+            cell,
+            origin,
+            cols,
+            rows: Vec::new(),
+        }
+    }
+
+    /// Lights cell `(row, col)`. Cells must arrive in row-major order.
+    fn light(&mut self, row: u32, col: u32, color: IssColor, inset: f32) {
+        if self.rows.last().is_none_or(|(r, _)| *r != row) {
+            self.rows.push((row, Vec::new()));
+        }
+        let Some((_, runs)) = self.rows.last_mut() else {
+            return;
+        };
+        if inset == 0.0
+            && let Some(last) = runs.last_mut()
+            && last.inset == 0.0
+            && last.end == col
+            && last.color == color
+        {
+            last.end += 1;
+            return;
+        }
+        runs.push(Run {
+            start: col,
+            end: col + 1,
+            color,
+            inset,
+        });
+    }
+
+    fn quads(&self) -> usize {
+        self.rows.iter().map(|(_, runs)| runs.len()).sum()
+    }
+
+    /// One absolutely placed column of static rows; every run is a margin-placed box.
+    fn element<'a>(&self) -> Element<'a, Message> {
+        let c = self.cell;
+        let mut rows: Vec<Element<'a, Message>> = Vec::with_capacity(self.rows.len());
+        let mut y = 0.0;
+        for (row, runs) in &self.rows {
+            let top = *row as f32 * c;
+            let mut x = 0.0;
+            let mut cells: Vec<Element<'a, Message>> = Vec::with_capacity(runs.len());
+            for run in runs {
+                let left = run.start as f32 * c + run.inset;
+                let w = (run.end - run.start) as f32 * c - 2.0 * run.inset;
+                let mut s = style().w_px(w).h_px(c - 2.0 * run.inset).bg(run.color);
+                if left > x {
+                    s = s.ml_px(left - x);
+                }
+                if run.inset > 0.0 {
+                    s = s.mt_px(run.inset);
+                }
+                cells.push(box_tw(Space::new(), s));
+                x = left + w;
+            }
+            let mut s = style().h_px(c).items_start();
+            if top > y {
+                s = s.mt_px(top - y);
+            }
+            rows.push(row_tw(cells, s));
+            y = top + c;
+        }
+        col_tw(
+            rows,
+            style()
+                .absolute()
+                .left_px(self.origin.0)
+                .top_px(self.origin.1)
+                .w_px(self.cols as f32 * c)
+                .h_px(y),
+        )
+    }
 }
 
 // ============================================================================
@@ -376,15 +585,22 @@ struct Studio {
     sweep: Spring,
 
     // Beat 4: the closer.
-    capsule_exit: Spring,
+    /// The shipped capsule opening into the frosted end card.
+    unfold: Spring,
     cat_x: Spring,
     cat_y: Spring,
     cat_size: Spring,
     cat_tilt: Spring,
-    closer_text: [Spring; 2],
+    /// Wordmark with badge, motto, footer.
+    closer_text: [Spring; 3],
+    code_pill: Spring,
+    /// The horizon light coming up behind the card.
+    bloom: Spring,
 
     cat_light: svg::Handle,
     cat_dark: svg::Handle,
+    /// Off only in the benchmark's control pass, to price the dithered layers on their own.
+    dither: bool,
 }
 
 impl Studio {
@@ -460,14 +676,17 @@ impl Studio {
             shipped_at: None,
             ship_label: unit(motion::WEIGHTED),
             sweep: unit((150.0, 1.0)),
-            capsule_exit: unit(motion::HERO),
+            unfold: unit(motion::UNFOLD),
             cat_x: Spring::new(0.0, motion::HERO, 0.02),
             cat_y: Spring::new(0.0, motion::HERO, 0.02),
             cat_size: Spring::new(PILL_CAT, motion::HERO, 0.02),
             cat_tilt: Spring::new(0.0, (150.0, 0.45), 0.01),
-            closer_text: [unit(motion::HERO); 2],
+            closer_text: [unit(motion::HERO); 3],
+            code_pill: unit(motion::DOCK),
+            bloom: unit(motion::DAWN),
             cat_light: handles.0,
             cat_dark: handles.1,
+            dither: true,
         }
     }
 
@@ -504,16 +723,17 @@ impl Studio {
             }
             Message::Resized(size) => self.size = size,
             Message::Restart => self.restart_scene(self.clock),
-            Message::ToggleTheme => {
-                if self.phase == Phase::Lens {
-                    // The dial's own Carbon toggle: the lens condenses before the canvas wipes.
-                    self.enter_capsule();
-                } else {
+            Message::ToggleTheme => match self.phase {
+                // The dial's own Carbon toggle: the lens condenses before the canvas wipes.
+                Phase::Lens => self.enter_capsule(),
+                // The end card is a carbon composition; `r` starts over on paper.
+                Phase::Closer => {}
+                Phase::Deck | Phase::Capsule => {
                     let origin = self.pointer.unwrap_or(Point::ORIGIN);
                     let to_dark = !self.target_dark();
                     self.start_wipe(origin, to_dark);
                 }
-            }
+            },
         }
         if !self.is_animating() {
             self.last_frame = None;
@@ -743,11 +963,11 @@ impl Studio {
         self.cat_x.snap(cx);
         self.cat_y.snap(cy);
         self.cat_size.snap(PILL_CAT);
-        self.cat_x.to(0.0);
-        self.cat_y.to(CLOSER_CAT_Y);
-        self.cat_size.to(CLOSER_CAT);
-        self.cat_tilt.kick(-70.0);
-        self.capsule_exit.to(1.0);
+        self.cat_x.to(lockup_left() + LOCKUP_CAT * 0.5);
+        self.cat_y.to(LOCKUP_Y);
+        self.cat_size.to(LOCKUP_CAT);
+        self.cat_tilt.kick(-60.0);
+        self.unfold.to(1.0);
     }
 
     // ------------------------------------------------------------------------
@@ -816,11 +1036,21 @@ impl Studio {
                 self.step_hold(dt);
             }
             Phase::Closer => {
-                if since >= 0.22 {
+                if since >= 0.10 {
+                    self.bloom.to(1.0);
+                }
+                if since >= 0.30 {
                     self.closer_text[0].to(1.0);
                 }
-                if since >= 0.34 {
+                if since >= 0.42 {
                     self.closer_text[1].to(1.0);
+                }
+                // The code pill docks right as the glass finishes frosting over.
+                if since >= 0.56 {
+                    self.code_pill.to(1.0);
+                }
+                if since >= 0.86 {
+                    self.closer_text[2].to(1.0);
                 }
             }
         }
@@ -908,7 +1138,7 @@ impl Studio {
             Phase::Deck => self.card_rise[3].target < 1.0,
             Phase::Lens => self.toggle_in.target < 1.0,
             Phase::Capsule => self.merge.target < 1.0,
-            Phase::Closer => self.closer_text[1].target < 1.0,
+            Phase::Closer => self.closer_text[2].target < 1.0,
         };
         if pending_cues {
             return true;
@@ -944,7 +1174,9 @@ impl Studio {
             &mut self.pill_pop,
             &mut self.ship_label,
             &mut self.sweep,
-            &mut self.capsule_exit,
+            &mut self.unfold,
+            &mut self.code_pill,
+            &mut self.bloom,
             &mut self.cat_x,
             &mut self.cat_y,
             &mut self.cat_size,
@@ -1086,101 +1318,72 @@ impl Studio {
         box_tw(Space::new(), style().absolute().inset_0().bg(base))
     }
 
-    /// The incoming ground grows from the press point: a crisp masked circle for the body and
-    /// an ordered-dither band for the front, with accent cells riding the threshold edge.
+    /// The incoming ground grows from the press point as whole grid cells: solid inside, an
+    /// ordered dither across the band, and inset accent cells where a cell has just switched on.
     fn push_wipe<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
-        use std::fmt::Write as _;
-        let Some(w) = self.wipe else {
-            return;
-        };
-        let r = self.wipe_radius(&w);
-        let half = WIPE_BAND * 0.5;
-        let color = if w.to_dark { CARBON } else { PAPER };
+        if let Some(w) = self.wipe
+            && self.dither
+        {
+            layers.push(self.wipe_pixels(&w).element());
+        }
+    }
+
+    /// This frame's wipe cells. The interior is the same grid as the band, one solid run per
+    /// row, so the disc and its dither share every edge and no seam or smooth arc can show.
+    fn wipe_pixels(&self, w: &Wipe) -> PixelRows {
+        let c = WIPE_CELL;
+        let r = self.wipe_radius(w);
+        let outer = r + WIPE_BAND * 0.5;
+        // Every cell the band's inner edge passes through stays solid.
+        let solid = r - WIPE_BAND * 0.5 + c * 0.75;
+        let ground = if w.to_dark { CARBON } else { PAPER };
         let ox = self.size.width * 0.5 + w.origin.x;
         let oy = self.size.height * 0.5 + w.origin.y;
-
-        // The body ends where the band starts; the band's first row of cells overlaps it, so
-        // the boundary is owned by the dither and no smooth arc or paper sliver shows.
-        let body_r = r - half;
-        if body_r > 0.0 {
-            layers.push(box_tw(
-                Space::new(),
-                style()
-                    .absolute()
-                    .inset_0()
-                    .bg(color)
-                    .mask_radial()
-                    .mask_circle()
-                    .mask_radial_at(BgCoord::Px(ox), BgCoord::Px(oy))
-                    .mask_radial_from_px((body_r - 0.75).max(0.0))
-                    .mask_radial_to_px(body_r + 0.75),
-            ));
-        }
-
-        // Cells are batched into 240 x 216 tiles (30 x 27 cells): one small path per tile and
-        // color keeps each raster cheap, where one full-frame scene would not draw at all.
-        const TILE_COLS: u32 = 30;
-        const TILE_ROWS: u32 = 27;
-        let cols = (self.size.width / WIPE_CELL).ceil() as u32;
-        let rows = (self.size.height / WIPE_CELL).ceil() as u32;
-        let tiles_x = cols.div_ceil(TILE_COLS);
-        let tiles_y = rows.div_ceil(TILE_ROWS);
-        let mut tiles: Vec<(String, String)> =
-            vec![(String::new(), String::new()); (tiles_x * tiles_y) as usize];
-        let inner = r - half;
-        let outer = r + half;
-        for cy in 0..rows {
-            for cx in 0..cols {
-                let x = cx as f32 * WIPE_CELL;
-                let y = cy as f32 * WIPE_CELL;
-                let d = (x + WIPE_CELL * 0.5 - ox).hypot(y + WIPE_CELL * 0.5 - oy);
-                if d < inner - WIPE_CELL || d > outer {
+        let cols = (self.size.width / c).ceil() as u32;
+        let rows = (self.size.height / c).ceil() as u32;
+        let mut px = PixelRows::new(c, (0.0, 0.0), cols);
+        for row in 0..rows {
+            let cy = (row as f32 + 0.5) * c;
+            let dy = (cy - oy).abs();
+            if dy > outer {
+                continue;
+            }
+            let chord = (outer * outer - dy * dy).sqrt();
+            let first = ((ox - chord) / c).floor().clamp(0.0, cols as f32) as u32;
+            let last = ((ox + chord) / c).ceil().clamp(0.0, cols as f32) as u32;
+            for col in first..last {
+                let d = ((col as f32 + 0.5) * c - ox).hypot(cy - oy);
+                if d > outer {
+                    continue;
+                }
+                if d < solid {
+                    px.light(row, col, ground, 0.0);
                     continue;
                 }
                 let f = (outer - d) / WIPE_BAND;
-                let threshold = bayer8(cx, cy);
-                // The last few percent of the band are solid, so no stray hole sits on the body edge.
-                let f = if f > 0.96 { 1.0 } else { f };
-                if f < 1.0 && threshold >= f {
+                let threshold = bayer(2, col, row);
+                if threshold >= f {
                     continue;
                 }
-                let tile = &mut tiles[((cy / TILE_ROWS) * tiles_x + cx / TILE_COLS) as usize];
-                let lx = (cx % TILE_COLS) as f32 * WIPE_CELL;
-                let ly = (cy % TILE_ROWS) as f32 * WIPE_CELL;
-                if f < 1.0 && f - threshold < WIPE_FRONT {
-                    let inset = WIPE_CELL - 2.0;
-                    let _ = write!(
-                        tile.1,
-                        "M{} {}h{inset}v{inset}h-{inset}Z",
-                        lx + 1.0,
-                        ly + 1.0
-                    );
+                if f - threshold < WIPE_FRONT {
+                    px.light(row, col, AMBER, WIPE_ACCENT_INSET);
                 } else {
-                    let c = WIPE_CELL;
-                    let _ = write!(tile.0, "M{lx} {ly}h{c}v{c}h-{c}Z");
+                    px.light(row, col, ground, 0.0);
                 }
             }
         }
-        let tw = TILE_COLS as f32 * WIPE_CELL;
-        let th = TILE_ROWS as f32 * WIPE_CELL;
-        for (i, (solid, edge)) in tiles.into_iter().enumerate() {
-            let left = (i as u32 % tiles_x) as f32 * tw;
-            let top = (i as u32 / tiles_x) as f32 * th;
-            for (path, fill) in [(solid, color), (edge, AMBER)] {
-                if !path.is_empty() {
-                    layers.push(svg_tw(
-                        SvgScene::new(tw, th).path(path),
-                        style()
-                            .absolute()
-                            .left_px(left)
-                            .top_px(top)
-                            .w_px(tw)
-                            .h_px(th)
-                            .fill(fill),
-                    ));
-                }
-            }
-        }
+        px
+    }
+
+    /// GPU quads spent on dithered pixels this frame (wipe cells, bloom cells and glows).
+    fn dither_quads(&self) -> usize {
+        let wipe = self.wipe.map_or(0, |w| self.wipe_pixels(&w).quads());
+        let bloom = if self.phase == Phase::Closer && self.bloom.x > 0.002 {
+            self.bloom_pixels(self.bloom.x).quads() + 2
+        } else {
+            0
+        };
+        wipe + bloom
     }
 
     // --- Beat 1: deck -------------------------------------------------------
@@ -1876,18 +2079,17 @@ impl Studio {
 
     fn push_capsule<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
         let merge = self.merge.x;
-        if self.phase != Phase::Capsule && self.phase != Phase::Closer || merge < 0.6 {
+        // In the closer the capsule's shell becomes the end card, drawn by `end_card`.
+        if self.phase != Phase::Capsule || merge < 0.6 {
             return;
         }
-        let exit = self.capsule_exit.x;
-        let appear = smoothstep(0.6, 1.0, merge);
-        let opacity = appear * (1.0 - smoothstep(0.0, 0.7, exit));
+        let opacity = smoothstep(0.6, 1.0, merge);
         if opacity <= 0.002 {
             return;
         }
         let press = 1.0 - 0.03 * self.pill_press.x;
         let pop = 1.0 + 0.035 * self.pill_pop.x;
-        let scale = press * pop * lerp(1.0, 0.94, exit);
+        let scale = press * pop;
 
         // The amber fill spans [tail, head] of the pill: the head follows the hold, and once
         // shipped the tail sweeps after it. Edge masks clip a full-size overlay, so its dark
@@ -1922,16 +2124,13 @@ impl Studio {
             .merge(
                 self.at(0.0, 0.0, PILL_W, PILL_H)
                     .opacity_f32(opacity)
-                    .scale_factor(scale)
-                    .blur_px(exit * 10.0),
+                    .scale_factor(scale),
             ),
         );
         layers.push(shell);
 
-        if self.phase == Phase::Capsule {
-            let (cx, cy) = self.pill_cat_center();
-            layers.push(self.cat(cx * scale, cy, PILL_CAT * scale, 1.0, opacity, 0.0));
-        }
+        let (cx, cy) = self.pill_cat_center();
+        layers.push(self.cat(cx * scale, cy, PILL_CAT * scale, 1.0, opacity, 0.0));
     }
 
     fn push_sparks<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
@@ -2012,51 +2211,287 @@ impl Studio {
         stack_tw(layers, s)
     }
 
+    /// The end frame: the shipped capsule opens into a frosted card over a dithered horizon,
+    /// the cat lands in the lockup, the motto arrives, and a code pill docks on the glass
+    /// wearing exactly the classes it shows.
     fn push_closer<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
         if self.phase != Phase::Closer {
             return;
         }
-        let dark = self.darkness_at(Point::new(0.0, CLOSER_CAT_Y));
+        self.push_bloom(layers);
+        layers.push(self.end_card());
+        self.push_shipped_echo(layers);
         layers.push(self.cat(
             self.cat_x.x,
             self.cat_y.x,
             self.cat_size.x,
-            dark,
+            1.0,
             1.0,
             self.cat_tilt.x,
         ));
-        let ink = mix(PAPER_INK, CARBON_INK, dark);
-        let muted = mix(PAPER_MUTED, CARBON_MUTED, dark);
-        let a = self.closer_text[0].x;
-        let b = self.closer_text[1].x;
-        if a > 0.002 {
+        self.push_lockup(layers);
+        self.push_code_pill(layers);
+    }
+
+    /// Light at viewport point `(x, y)` from the amber and sky sources, each 0 outside its
+    /// ellipse. `reach` scales both ellipses while the light comes up.
+    fn bloom_field(&self, x: f32, y: f32, reach: f32) -> (f32, f32) {
+        let sy = self.size.height + BLOOM_OUT;
+        let falloff = |sx: f32| {
+            let d = ((x - sx) / (BLOOM_RX * reach)).hypot((y - sy) / (BLOOM_RY * reach));
+            1.0 - smoothstep(0.0, 1.0, d)
+        };
+        (falloff(-BLOOM_OUT), falloff(self.size.width + BLOOM_OUT))
+    }
+
+    /// The bloom's pixels: none in the smooth core, a Bayer ring where the light falls off,
+    /// three quiet alpha steps so neighbouring cells still merge into runs.
+    fn bloom_pixels(&self, dawn: f32) -> PixelRows {
+        let c = BLOOM_CELL;
+        let rows = (self.size.height / c).ceil() as u32;
+        let cols = (self.size.width / c).ceil() as u32;
+        // The grid hangs from the bottom edge, so the bottom row of pixels is always whole.
+        let origin = (0.0, self.size.height - rows as f32 * c);
+        let reach = lerp(0.42, 1.0, dawn);
+        let fade = smoothstep(0.0, 0.55, dawn);
+        let top = self.size.height + BLOOM_OUT - BLOOM_RY * reach;
+        let mut px = PixelRows::new(c, origin, cols);
+        for row in 0..rows {
+            let cy = origin.1 + (row as f32 + 0.5) * c;
+            if cy < top {
+                continue;
+            }
+            for col in 0..cols {
+                let (amber, sky) = self.bloom_field((col as f32 + 0.5) * c, cy, reach);
+                let f = amber.max(sky);
+                let density = smoothstep(0.03, 0.38, f) * (1.0 - smoothstep(0.55, 0.85, f)) * 0.5;
+                // Mirrored thresholds keep the two corners symmetric.
+                let bx = if amber >= sky { col } else { cols - 1 - col };
+                if bayer(3, bx, rows - 1 - row) >= density {
+                    continue;
+                }
+                let step = ((smoothstep(0.05, 0.7, f) * 3.0) as usize).min(2);
+                // Rim pixels fade with the light, so the field dissolves instead of ending.
+                let level = [0.05, 0.085, 0.13][step] * smoothstep(0.02, 0.22, f);
+                let hue = if amber >= sky { AMBER } else { ICE };
+                px.light(row, col, glaze(hue, level * fade), 0.0);
+            }
+        }
+        px
+    }
+
+    fn push_bloom<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
+        let dawn = self.bloom.x;
+        if dawn <= 0.002 {
+            return;
+        }
+        let reach = lerp(0.42, 1.0, dawn);
+        let fade = smoothstep(0.0, 0.55, dawn);
+        let (rx, ry) = (BLOOM_RX * reach, BLOOM_RY * reach);
+        let sy = self.size.height + BLOOM_OUT;
+        for (sx, hue, peak) in [
+            (-BLOOM_OUT, AMBER, 0.23),
+            (self.size.width + BLOOM_OUT, ICE, 0.20),
+        ] {
+            // Seven stops trace the same smoothstep falloff as the pixel field, each glazed,
+            // so the light fades evenly to the eye and ends at zero inside its own box.
+            let mut gradient = String::from("radial-gradient(closest-side");
+            for stop in [0.0_f32, 0.18, 0.36, 0.54, 0.70, 0.85, 1.0] {
+                let c = glaze(hue, peak * fade * (1.0 - smoothstep(0.0, 1.0, stop)));
+                gradient.push_str(&format!(
+                    ",rgba({},{},{},{:.4}) {:.0}%",
+                    c.r,
+                    c.g,
+                    c.b,
+                    f32::from(c.a) / 255.0,
+                    stop * 100.0
+                ));
+            }
+            gradient.push(')');
             layers.push(box_tw(
-                text_tw(
-                    "iss",
-                    tw!("text-[120px] font-semibold tracking-[-0.04em] leading-none whitespace-nowrap")
-                        .merge(style().text_color(ink)),
-                ),
-                self.at(0.0, 58.0 + (1.0 - a) * 20.0, 520.0, 132.0)
-                    .items_center()
-                    .justify_center()
-                    .opacity_f32(clamp01(a * 1.2))
-                    .blur_px((1.0 - clamp01(a)) * 8.0),
+                Space::new(),
+                style()
+                    .absolute()
+                    .left_px(sx - rx)
+                    .top_px(sy - ry)
+                    .w_px(rx * 2.0)
+                    .h_px(ry * 2.0)
+                    .bg_image_raw(&gradient),
             ));
         }
-        if b > 0.002 {
-            layers.push(box_tw(
+        let pixels = self.bloom_pixels(dawn);
+        if pixels.quads() > 0 && self.dither {
+            layers.push(pixels.element());
+        }
+    }
+
+    /// The capsule's shell grows into the card on one constant corner radius, and its solid
+    /// fill frosts into glass over the horizon light.
+    fn end_card(&self) -> Element<'_, Message> {
+        let u = self.unfold.x;
+        let w = lerp(PILL_W, END_W, u);
+        let h = lerp(PILL_H, END_H, u);
+        let y = lerp(0.0, END_Y, u);
+        let frost = smoothstep(0.2, 0.9, u);
+        // Smoked glass: a raised-carbon tint, a little over a third opaque, so the light
+        // behind shows through blurred. White tints would blend far too bright on carbon.
+        let top = mix_premul(CARBON_RAISED, IssColor::rgba(44, 48, 58, 97), frost);
+        let bottom = mix_premul(CARBON_RAISED, IssColor::rgba(34, 37, 45, 74), frost);
+        let plate = box_tw(
+            Space::new(),
+            tw!("w-full h-full bg-linear-to-b border-[1px]").merge(
+                style()
+                    .rounded_px(END_R - END_INSET)
+                    .from_color(IssColor::rgba(48, 52, 62, (64.0 * frost).round() as u8))
+                    .to_color(IssColor::rgba(48, 52, 62, 0))
+                    .border_color(alpha(CARBON_HAIRLINE, 0.7 * frost)),
+            ),
+        );
+        let mut s = tw!(
+            "bg-linear-to-b bg-origin-border border-[1px] \
+             shadow-[0_2px_4px_rgba(0,0,0,0.30),0_24px_48px_-16px_rgba(0,0,0,0.55),0_72px_140px_-48px_rgba(0,0,0,0.70)] \
+             inset-shadow-[0_1px_0_rgba(255,255,255,0.022)]"
+        )
+        .merge(
+            self.at(0.0, y, w, h)
+                .rounded_px(END_R)
+                .p_px(END_INSET)
+                .from_color(top)
+                .to_color(bottom)
+                .border_color(alpha(CARBON_HAIRLINE, frost)),
+        );
+        let blur = 34.0 * frost;
+        if blur > 0.25 {
+            s = s.merge(style().backdrop_blur_px(blur).backdrop_saturate_factor(1.4));
+        }
+        box_tw(plate, s)
+    }
+
+    /// "Shipped · 0.3.0" lingers where the capsule was and dissolves as the shell opens.
+    fn push_shipped_echo<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
+        let fade = 1.0 - smoothstep(0.0, 0.26, self.unfold.x);
+        if fade <= 0.002 {
+            return;
+        }
+        layers.push(box_tw(
+            self.capsule_labels(CARBON_INK, CARBON_MUTED, IssColor::hex(0xF4A93C)),
+            self.at(0.0, -8.0 * (1.0 - fade), PILL_W, PILL_H)
+                .opacity_f32(fade)
+                .blur_px((1.0 - fade) * 6.0),
+        ));
+    }
+
+    fn push_lockup<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
+        let [mark, motto, footer] = self.closer_text.map(|s| s.x);
+        if mark > 0.002 {
+            let badge = box_tw(
                 text_tw(
-                    "Tailwind for native Rust",
-                    tw!("text-[30px] font-normal tracking-tight whitespace-nowrap")
-                        .merge(style().text_color(muted)),
+                    "v0.3",
+                    tw!(
+                        "text-[26px] font-semibold tabular-nums tracking-tight leading-none whitespace-nowrap text-[#F4A93C]"
+                    ),
                 ),
-                self.at(0.0, 152.0 + (1.0 - b) * 14.0, 760.0, 46.0)
+                tw!("h-[42px] px-[15px] rounded-full items-center justify-center border-[1px]")
+                    .merge(
+                        style()
+                            .bg(glaze(AMBER, 0.10))
+                            .border_color(glaze(AMBER, 0.30))
+                            .translate_y_px(10.0),
+                    ),
+            );
+            let wordmark = row_tw(
+                [
+                    text_tw(
+                        "iss",
+                        tw!("text-[132px] font-bold tracking-[-0.035em] leading-none whitespace-nowrap text-[#F3F4F6]"),
+                    )
+                    .into(),
+                    badge,
+                ],
+                tw!("items-center gap-[20px]"),
+            );
+            let left = lockup_left() + LOCKUP_CAT + LOCKUP_GAP;
+            let w = LOCKUP_TEXT_W + 120.0;
+            layers.push(box_tw(
+                wordmark,
+                self.at(left + w * 0.5, LOCKUP_Y + (1.0 - mark) * 18.0, w, 150.0)
                     .items_center()
-                    .justify_center()
-                    .opacity_f32(clamp01(b * 1.2))
-                    .blur_px((1.0 - clamp01(b)) * 6.0),
+                    .justify_start()
+                    .opacity_f32(clamp01(mark * 1.3))
+                    .blur_px((1.0 - clamp01(mark)) * 8.0),
             ));
         }
+        if motto > 0.002 {
+            layers.push(box_tw(
+                text_tw(
+                    "Tailwind for native Rust.",
+                    tw!("text-[76px] font-semibold tracking-[-0.03em] leading-none whitespace-nowrap text-[#F3F4F6]"),
+                ),
+                self.at(0.0, MOTTO_Y + (1.0 - motto) * 22.0, END_W, 100.0)
+                    .items_center()
+                    .justify_center()
+                    .opacity_f32(clamp01(motto * 1.25))
+                    .blur_px((1.0 - clamp01(motto)) * 8.0),
+            ));
+        }
+        if footer > 0.002 {
+            layers.push(box_tw(
+                text_tw(
+                    "iss.worldssmalleststudio.com",
+                    tw!("text-[21px] font-medium tracking-[0.01em] whitespace-nowrap")
+                        .merge(style().text_color(CARBON_MUTED)),
+                ),
+                self.at(0.0, FOOTER_Y + (1.0 - footer) * 10.0, 720.0, 40.0)
+                    .items_center()
+                    .justify_center()
+                    .opacity_f32(clamp01(footer)),
+            ));
+        }
+    }
+
+    /// The one line of code in the film, styled by the very classes it spells out.
+    fn push_code_pill<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
+        let k = self.code_pill.x;
+        if k <= 0.002 {
+            return;
+        }
+        let spans: [(&'static str, IssColor); 4] = [
+            ("tw!", ICE),
+            ("(\"", CARBON_MUTED),
+            ("rounded-3xl backdrop-blur-xl shadow-2xl", CARBON_INK),
+            ("\")", CARBON_MUTED),
+        ];
+        let code = row_tw(
+            spans.map(|(text, color)| {
+                text_tw(
+                    text,
+                    tw!("font-mono text-[23px] leading-none whitespace-nowrap")
+                        .merge(style().text_color(color)),
+                )
+                .into()
+            }),
+            tw!("items-center"),
+        );
+        let pill = box_tw(
+            code,
+            tw!(
+                "rounded-3xl backdrop-blur-xl shadow-2xl h-[64px] px-7 items-center justify-center \
+                 border-[1px] inset-shadow-[0_1px_0_rgba(255,255,255,0.025)]"
+            )
+            .merge(
+                style()
+                    .bg(IssColor::rgba(25, 27, 32, 184))
+                    .border_color(CARBON_HAIRLINE)
+                    .opacity_f32(clamp01(k * 1.8))
+                    .scale_factor(lerp(0.86, 1.0, k)),
+            ),
+        );
+        layers.push(box_tw(
+            pill,
+            self.at(0.0, CODE_Y + (1.0 - k) * 30.0, END_W, CODE_H + 40.0)
+                .items_center()
+                .justify_center(),
+        ));
     }
 
     // --- Film cursor --------------------------------------------------------
@@ -2221,7 +2656,9 @@ impl Script {
         let scrub_end = 40.0 * 6.0 - 90.0;
         let scrub_over = scrub_end + 7.0;
         let after_scrub = ring(scrub_end);
-        let toggle = (-18.0, TOGGLE_Y + 2.0);
+        // The click lands on the pill's lower-right shoulder, so the arrow, which hangs down
+        // and right of its tip, never covers the "Carbon" label.
+        let toggle = (61.0, TOGGLE_Y + 15.0);
         let pill = (64.0, 6.0);
         let grab = (40.0, MOUTH_Y - 30.0);
         let segments = vec![
@@ -2414,9 +2851,16 @@ impl Film {
     }
 
     fn frame(&mut self, studio: &Studio) -> Vec<u8> {
+        self.frame_timed(studio).0
+    }
+
+    /// Renders one frame and reports where the wall-clock time went.
+    fn frame_timed(&mut self, studio: &Studio) -> (Vec<u8>, FrameTime) {
         use iced::advanced::Renderer as _;
 
+        let started = Instant::now();
         let mut element = studio.view();
+        let viewed = Instant::now();
         let tree = match self.tree.as_mut() {
             Some(tree) => {
                 tree.diff(&element);
@@ -2430,6 +2874,7 @@ impl Film {
             &self.renderer,
             &layout::Limits::new(Size::ZERO, self.size),
         );
+        let laid_out = Instant::now();
         let mut messages: Vec<Message> = Vec::new();
         let mut shell = Shell::new(&mut messages);
         let mut clip = clipboard::Null;
@@ -2460,12 +2905,172 @@ impl Film {
         } else {
             iss::to_iced_color(PAPER)
         };
+        let drawn = Instant::now();
         let rgba = self
             .renderer
             .screenshot(Size::new(FILM_W, FILM_H), 1.0, ground);
         iss::end_text_frame();
-        rgba
+        let done = Instant::now();
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        let time = FrameTime {
+            view: ms(viewed - started),
+            layout: ms(laid_out - viewed),
+            draw: ms(drawn - laid_out),
+            gpu: ms(done - drawn),
+        };
+        (rgba, time)
     }
+}
+
+/// Wall-clock milliseconds of one offscreen frame, stage by stage.
+#[derive(Debug, Clone, Copy, Default)]
+struct FrameTime {
+    /// Building the element tree.
+    view: f64,
+    /// Diffing widget state and laying out.
+    layout: f64,
+    /// Widget update and draw into the renderer's layers.
+    draw: f64,
+    /// GPU render of the frame and readback of the 1920x1080 RGBA image.
+    gpu: f64,
+}
+
+impl FrameTime {
+    fn cpu(&self) -> f64 {
+        self.view + self.layout + self.draw
+    }
+}
+
+/// Per-frame samples for one window of the film timeline.
+struct FrameStats {
+    name: &'static str,
+    from: f32,
+    to: f32,
+    times: Vec<FrameTime>,
+    quads: Vec<usize>,
+}
+
+impl FrameStats {
+    fn new(name: &'static str, from: f32, to: f32) -> Self {
+        Self {
+            name,
+            from,
+            to,
+            times: Vec::new(),
+            quads: Vec::new(),
+        }
+    }
+
+    fn record(&mut self, t: f32, time: FrameTime, quads: usize) {
+        if t >= self.from - 1e-4 && t <= self.to + 1e-4 {
+            self.times.push(time);
+            self.quads.push(quads);
+        }
+    }
+
+    fn avg(&self, f: impl Fn(&FrameTime) -> f64) -> f64 {
+        self.times.iter().map(f).sum::<f64>() / self.times.len().max(1) as f64
+    }
+
+    fn report(&self) -> String {
+        fn summary(samples: Vec<f64>) -> String {
+            if samples.is_empty() {
+                return "no frames".to_owned();
+            }
+            let mut sorted = samples;
+            sorted.sort_by(f64::total_cmp);
+            let avg = sorted.iter().sum::<f64>() / sorted.len() as f64;
+            let p95 = sorted[((sorted.len() as f64 * 0.95).ceil() as usize).max(1) - 1];
+            let max = sorted[sorted.len() - 1];
+            format!("avg {avg:6.2}  p95 {p95:6.2}  max {max:6.2} ms")
+        }
+        let col = |f: fn(&FrameTime) -> f64| summary(self.times.iter().map(f).collect());
+        let quad_avg = self.quads.iter().sum::<usize>() as f64 / self.quads.len().max(1) as f64;
+        let quad_max = self.quads.iter().copied().max().unwrap_or(0);
+        format!(
+            "{} ({:.2}s..{:.2}s, {} frames)\n  \
+             view                {}\n  \
+             diff+layout         {}\n  \
+             update+draw         {}\n  \
+             cpu subtotal        {}\n  \
+             gpu render+readback {}\n  \
+             total               {}\n  \
+             dither quads        avg {quad_avg:.0}  max {quad_max}",
+            self.name,
+            self.from,
+            self.to,
+            self.times.len(),
+            col(|t| t.view),
+            col(|t| t.layout),
+            col(|t| t.draw),
+            col(FrameTime::cpu),
+            col(|t| t.gpu),
+            col(|t| t.cpu() + t.gpu),
+        )
+    }
+}
+
+/// Times every frame of the scripted film twice: once as filmed, once with the dithered
+/// layers left out, so the report can price the dither on its own.
+fn bench_wipe(csv: Option<PathBuf>) -> Result<(), String> {
+    let mut film = Film::new()?;
+    let script = Script::launch();
+    let total = (FILM_SECONDS * FILM_FPS as f32).round() as u32;
+    let windows = || {
+        [
+            FrameStats::new("dither wipe", 7.30, 8.50),
+            FrameStats::new("closer", 10.80, FILM_SECONDS),
+            FrameStats::new("whole film", 0.0, FILM_SECONDS),
+        ]
+    };
+    let mut passes = [windows(), windows()];
+    let mut rows = String::from("t,quads,view,layout,draw,gpu,control_cpu,control_gpu\n");
+    let mut per_frame: Vec<(f32, usize, FrameTime)> = Vec::new();
+    for (pass, stats) in passes.iter_mut().enumerate() {
+        let mut studio = Studio::new(film.size, true);
+        studio.dither = pass == 0;
+        for frame in 0..total {
+            drive(&mut studio, &script, frame);
+            let (rgba, time) = film.frame_timed(&studio);
+            std::hint::black_box(&rgba);
+            let t = frame as f32 / FILM_FPS as f32;
+            let quads = if studio.dither {
+                studio.dither_quads()
+            } else {
+                0
+            };
+            for w in stats.iter_mut() {
+                w.record(t, time, quads);
+            }
+            if pass == 0 {
+                per_frame.push((t, quads, time));
+            } else if let Some((t, quads, lit)) = per_frame.get(frame as usize) {
+                rows.push_str(&format!(
+                    "{t:.4},{quads},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}\n",
+                    lit.view,
+                    lit.layout,
+                    lit.draw,
+                    lit.gpu,
+                    time.cpu(),
+                    time.gpu
+                ));
+            }
+        }
+    }
+    let [lit, control] = passes;
+    for (w, c) in lit.iter().zip(&control) {
+        println!("{}", w.report());
+        println!(
+            "  dither cost         cpu {:+.2} ms  gpu {:+.2} ms per frame (avg, vs a pass without dither)\n",
+            w.avg(FrameTime::cpu) - c.avg(FrameTime::cpu),
+            w.avg(|t| t.gpu) - c.avg(|t| t.gpu),
+        );
+    }
+    if let Some(path) = csv {
+        std::fs::write(&path, rows).map_err(|e| format!("write {}: {e}", path.display()))?;
+        println!("per-frame timings: {}", path.display());
+    }
+    Ok(())
 }
 
 /// Advances a scripted studio to `frame`, feeding the virtual hand through the pointer API.
@@ -2537,11 +3142,13 @@ fn record_mp4(out: &Path) -> Result<(), String> {
         .map_err(|e| format!("spawn ffmpeg: {e}"))?;
     let total = (FILM_SECONDS * FILM_FPS as f32).round() as u32;
     let started = Instant::now();
+    let mut wipe_stats = FrameStats::new("dither wipe", 7.30, 8.50);
     {
         let stdin = ffmpeg.stdin.as_mut().ok_or("ffmpeg stdin unavailable")?;
         for frame in 0..total {
             drive(&mut studio, &script, frame);
-            let rgba = film.frame(&studio);
+            let (rgba, time) = film.frame_timed(&studio);
+            wipe_stats.record(frame as f32 / FILM_FPS as f32, time, studio.dither_quads());
             stdin
                 .write_all(&rgba)
                 .map_err(|e| format!("write frame {frame}: {e}"))?;
@@ -2559,9 +3166,10 @@ fn record_mp4(out: &Path) -> Result<(), String> {
         return Err(format!("ffmpeg exited with {status}"));
     }
     eprintln!(
-        "wrote {} ({total} frames in {:.1}s)",
+        "wrote {} ({total} frames in {:.1}s)\n{}",
         out.display(),
-        started.elapsed().as_secs_f32()
+        started.elapsed().as_secs_f32(),
+        wipe_stats.report()
     );
     Ok(())
 }
@@ -2607,10 +3215,12 @@ fn write_png(path: &Path, rgba: &[u8]) -> Result<(), String> {
 
 fn load_fonts() {
     if let Ok(mut fonts) = iced_graphics::text::font_system().write() {
-        for bytes in [INTER_400, INTER_500, INTER_600, INTER_700] {
+        for bytes in [INTER_400, INTER_500, INTER_600, INTER_700, MONO_400] {
             fonts.load_font(Cow::Borrowed(bytes));
         }
-        fonts.raw().db_mut().set_sans_serif_family("Inter");
+        let db = fonts.raw().db_mut();
+        db.set_sans_serif_family("Inter");
+        db.set_monospace_family("Liberation Mono");
     }
 }
 
@@ -2623,6 +3233,9 @@ fn main() -> Result<(), String> {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
+    if args.iter().any(|a| a == "--bench-wipe") {
+        return bench_wipe(value_of("--csv").map(PathBuf::from));
+    }
     if let Some(out) = value_of("--record-mp4") {
         return record_mp4(&PathBuf::from(out));
     }
