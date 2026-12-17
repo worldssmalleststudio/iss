@@ -51,6 +51,7 @@ export class PreviewApp {
     pointer_leave(): void;
     pointer_move(x: number, y: number): void;
     pointer_up(x: number, y: number, button: number): void;
+    pointer_wheel(x: number, y: number, dx: number, dy: number): void;
     /**
      * Renders into the persistent `rgba_buf` ONLY if hovered bounds, cursor, widget state, or
      * drawn primitives actually changed since the previous paint. Returns `true` if new pixels
@@ -91,6 +92,12 @@ export class PreviewApp {
      * Updates demo-specific runtime parameters (hero toggle mask, blur radius, deck state).
      */
     set_params(a: number, b: number): void;
+    /**
+     * Configures the universal `util-preset` stage from a preset spec (see
+     * `demos::util_preset`). Returns `true` when every preset class parses cleanly; otherwise
+     * the first diagnostic is readable via `tw_diagnostic()`.
+     */
+    set_preset_spec(spec: string): boolean;
     /**
      * Forwards the host `prefers-reduced-motion: reduce` setting to active demos.
      */
@@ -146,6 +153,7 @@ export interface InitOutput {
     readonly previewapp_pointer_leave: (a: number) => void;
     readonly previewapp_pointer_move: (a: number, b: number, c: number) => void;
     readonly previewapp_pointer_up: (a: number, b: number, c: number, d: number) => void;
+    readonly previewapp_pointer_wheel: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly previewapp_render_frame: (a: number) => number;
     readonly previewapp_resize: (a: number, b: number, c: number, d: number) => void;
     readonly previewapp_resize_physical: (a: number, b: number, c: number, d: number) => void;
@@ -155,6 +163,7 @@ export interface InitOutput {
     readonly previewapp_set_demo: (a: number, b: number, c: number) => [number, number];
     readonly previewapp_set_look: (a: number, b: number) => void;
     readonly previewapp_set_params: (a: number, b: number, c: number) => void;
+    readonly previewapp_set_preset_spec: (a: number, b: number, c: number) => number;
     readonly previewapp_set_reduced_motion: (a: number, b: number) => void;
     readonly previewapp_set_tw_classes: (a: number, b: number, c: number) => number;
     readonly previewapp_state_mask: (a: number) => number;

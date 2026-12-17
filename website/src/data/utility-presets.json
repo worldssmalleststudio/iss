@@ -1,0 +1,3104 @@
+{
+ "version": 1,
+ "width": 680,
+ "height": 264,
+ "pages": {
+  "align-content": {
+   "kind": "flex-box",
+   "frame": "flex-wrap",
+   "item": "w-24 h-9",
+   "count": 8,
+   "presets": [
+    {
+     "label": "content-start",
+     "classes": "content-start"
+    },
+    {
+     "label": "content-center",
+     "classes": "content-center"
+    },
+    {
+     "label": "content-between",
+     "classes": "content-between"
+    },
+    {
+     "label": "content-end",
+     "classes": "content-end"
+    }
+   ]
+  },
+  "align-self": {
+   "kind": "flex-item",
+   "item": "h-10",
+   "presets": [
+    {
+     "label": "self-start",
+     "classes": "self-start"
+    },
+    {
+     "label": "self-center",
+     "classes": "self-center"
+    },
+    {
+     "label": "self-end",
+     "classes": "self-end"
+    },
+    {
+     "label": "self-stretch",
+     "classes": "self-stretch h-auto"
+    }
+   ]
+  },
+  "flex-basis": {
+   "kind": "flex-item",
+   "presets": [
+    {
+     "label": "basis-1/4",
+     "classes": "basis-1/4"
+    },
+    {
+     "label": "basis-1/2",
+     "classes": "basis-1/2"
+    },
+    {
+     "label": "basis-2/3",
+     "classes": "basis-2/3"
+    },
+    {
+     "label": "basis-full",
+     "classes": "basis-full"
+    }
+   ]
+  },
+  "flex-grow": {
+   "kind": "flex-item",
+   "siblings": "grow",
+   "presets": [
+    {
+     "label": "grow-0",
+     "classes": "grow-0"
+    },
+    {
+     "label": "grow",
+     "classes": "grow"
+    },
+    {
+     "label": "grow-2",
+     "classes": "grow-2"
+    },
+    {
+     "label": "grow-3",
+     "classes": "grow-3"
+    }
+   ]
+  },
+  "flex-shrink": {
+   "kind": "flex-item",
+   "item": "w-[260px]",
+   "siblings": "w-[260px]",
+   "presets": [
+    {
+     "label": "shrink-0",
+     "classes": "shrink-0"
+    },
+    {
+     "label": "shrink",
+     "classes": "shrink"
+    },
+    {
+     "label": "shrink-2",
+     "classes": "shrink-2"
+    },
+    {
+     "label": "shrink-4",
+     "classes": "shrink-4"
+    }
+   ]
+  },
+  "flex": {
+   "kind": "flex-item",
+   "item": "w-[260px]",
+   "siblings": "w-[260px]",
+   "presets": [
+    {
+     "label": "flex-1",
+     "classes": "flex-1"
+    },
+    {
+     "label": "flex-auto",
+     "classes": "flex-auto"
+    },
+    {
+     "label": "flex-none",
+     "classes": "flex-none"
+    }
+   ]
+  },
+  "flex-wrap": {
+   "kind": "flex-box",
+   "item": "w-28 h-10",
+   "count": 6,
+   "presets": [
+    {
+     "label": "flex-nowrap",
+     "classes": "flex-nowrap"
+    },
+    {
+     "label": "flex-wrap",
+     "classes": "flex-wrap"
+    },
+    {
+     "label": "flex-wrap-reverse",
+     "classes": "flex-wrap-reverse"
+    }
+   ]
+  },
+  "float": {
+   "kind": "float",
+   "presets": [
+    {
+     "label": "float-left",
+     "classes": "float-left"
+    },
+    {
+     "label": "float-right",
+     "classes": "float-right"
+    },
+    {
+     "label": "float-none",
+     "classes": "float-none"
+    }
+   ]
+  },
+  "grid-auto-columns": {
+   "kind": "grid-box",
+   "frame": "grid-cols-none grid-flow-col grid-rows-1",
+   "item": "px-5",
+   "count": 4,
+   "presets": [
+    {
+     "label": "auto-cols-auto",
+     "classes": "auto-cols-auto"
+    },
+    {
+     "label": "auto-cols-min",
+     "classes": "auto-cols-min"
+    },
+    {
+     "label": "auto-cols-fr",
+     "classes": "auto-cols-fr"
+    }
+   ]
+  },
+  "grid-auto-flow": {
+   "kind": "grid-box",
+   "frame": "grid-cols-3 grid-rows-2",
+   "presets": [
+    {
+     "label": "grid-flow-row",
+     "classes": "grid-flow-row"
+    },
+    {
+     "label": "grid-flow-col",
+     "classes": "grid-flow-col"
+    }
+   ]
+  },
+  "grid-auto-rows": {
+   "kind": "grid-box",
+   "frame": "grid-cols-3 content-start",
+   "presets": [
+    {
+     "label": "auto-rows-auto",
+     "classes": "auto-rows-auto"
+    },
+    {
+     "label": "auto-rows-fr",
+     "classes": "auto-rows-fr"
+    },
+    {
+     "label": "auto-rows-[56px]",
+     "classes": "auto-rows-[56px]"
+    }
+   ]
+  },
+  "grid-column": {
+   "kind": "grid-item",
+   "presets": [
+    {
+     "label": "col-span-2",
+     "classes": "col-span-2"
+    },
+    {
+     "label": "col-span-3",
+     "classes": "col-span-3"
+    },
+    {
+     "label": "col-span-full",
+     "classes": "col-span-full"
+    },
+    {
+     "label": "col-start-3",
+     "classes": "col-start-3"
+    }
+   ]
+  },
+  "grid-row": {
+   "kind": "grid-item",
+   "frame": "grid-cols-4 grid-rows-2",
+   "presets": [
+    {
+     "label": "row-span-2",
+     "classes": "row-span-2"
+    },
+    {
+     "label": "row-span-full",
+     "classes": "row-span-full"
+    },
+    {
+     "label": "row-start-2",
+     "classes": "row-start-2"
+    },
+    {
+     "label": "row-start-2 row-span-2",
+     "classes": "row-start-2 row-span-2"
+    }
+   ]
+  },
+  "grid-template-columns": {
+   "kind": "grid-box",
+   "presets": [
+    {
+     "label": "grid-cols-2",
+     "classes": "grid-cols-2"
+    },
+    {
+     "label": "grid-cols-3",
+     "classes": "grid-cols-3"
+    },
+    {
+     "label": "grid-cols-4",
+     "classes": "grid-cols-4"
+    },
+    {
+     "label": "grid-cols-6",
+     "classes": "grid-cols-6"
+    }
+   ]
+  },
+  "grid-template-rows": {
+   "kind": "grid-box",
+   "frame": "grid-cols-none grid-flow-col auto-cols-fr",
+   "presets": [
+    {
+     "label": "grid-rows-1",
+     "classes": "grid-rows-1"
+    },
+    {
+     "label": "grid-rows-2",
+     "classes": "grid-rows-2"
+    },
+    {
+     "label": "grid-rows-3",
+     "classes": "grid-rows-3"
+    }
+   ]
+  },
+  "justify-items": {
+   "kind": "grid-box",
+   "frame": "grid-cols-3 grid-rows-2",
+   "item": "w-[72px] h-9",
+   "presets": [
+    {
+     "label": "justify-items-start",
+     "classes": "justify-items-start"
+    },
+    {
+     "label": "justify-items-center",
+     "classes": "justify-items-center"
+    },
+    {
+     "label": "justify-items-end",
+     "classes": "justify-items-end"
+    }
+   ]
+  },
+  "justify-self": {
+   "kind": "grid-item",
+   "frame": "grid-cols-3 grid-rows-2",
+   "item": "w-16",
+   "count": 6,
+   "presets": [
+    {
+     "label": "justify-self-start",
+     "classes": "justify-self-start"
+    },
+    {
+     "label": "justify-self-center",
+     "classes": "justify-self-center"
+    },
+    {
+     "label": "justify-self-end",
+     "classes": "justify-self-end"
+    },
+    {
+     "label": "justify-self-stretch",
+     "classes": "justify-self-stretch w-auto"
+    }
+   ]
+  },
+  "order": {
+   "kind": "flex-item",
+   "presets": [
+    {
+     "label": "order-none",
+     "classes": "order-none"
+    },
+    {
+     "label": "order-first",
+     "classes": "order-first"
+    },
+    {
+     "label": "order-last",
+     "classes": "order-last"
+    }
+   ]
+  },
+  "place-content": {
+   "kind": "flex-box",
+   "frame": "flex-wrap",
+   "item": "w-20 h-9",
+   "count": 4,
+   "presets": [
+    {
+     "label": "place-content-start",
+     "classes": "place-content-start"
+    },
+    {
+     "label": "place-content-center",
+     "classes": "place-content-center"
+    },
+    {
+     "label": "place-content-end",
+     "classes": "place-content-end"
+    },
+    {
+     "label": "place-content-between",
+     "classes": "place-content-between"
+    }
+   ]
+  },
+  "place-items": {
+   "kind": "grid-box",
+   "frame": "grid-cols-3 grid-rows-2",
+   "item": "w-[72px] h-9",
+   "presets": [
+    {
+     "label": "place-items-start",
+     "classes": "place-items-start"
+    },
+    {
+     "label": "place-items-center",
+     "classes": "place-items-center"
+    },
+    {
+     "label": "place-items-end",
+     "classes": "place-items-end"
+    }
+   ]
+  },
+  "place-self": {
+   "kind": "grid-item",
+   "frame": "grid-cols-3 grid-rows-2",
+   "item": "w-16 h-9",
+   "count": 6,
+   "presets": [
+    {
+     "label": "place-self-start",
+     "classes": "place-self-start"
+    },
+    {
+     "label": "place-self-center",
+     "classes": "place-self-center"
+    },
+    {
+     "label": "place-self-end",
+     "classes": "place-self-end"
+    },
+    {
+     "label": "place-self-stretch",
+     "classes": "place-self-stretch w-auto h-auto"
+    }
+   ]
+  },
+  "aspect-ratio": {
+   "kind": "box",
+   "item": "w-[120px] h-auto",
+   "presets": [
+    {
+     "label": "aspect-square",
+     "classes": "aspect-square"
+    },
+    {
+     "label": "aspect-video",
+     "classes": "aspect-video"
+    },
+    {
+     "label": "aspect-3/2",
+     "classes": "aspect-3/2"
+    },
+    {
+     "label": "aspect-auto",
+     "classes": "aspect-auto"
+    }
+   ]
+  },
+  "box-decoration-break": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "box-decoration-slice",
+     "classes": "box-decoration-slice",
+     "note": "A fragmented box keeps one continuous background and border across the break."
+    },
+    {
+     "label": "box-decoration-clone",
+     "classes": "box-decoration-clone",
+     "note": "Every fragment repeats the padding, border and background as if it were whole."
+    }
+   ]
+  },
+  "box-sizing": {
+   "kind": "box",
+   "item": "w-[200px] h-[92px] p-6 border-4 border-(--color-accent)",
+   "presets": [
+    {
+     "label": "box-border",
+     "classes": "box-border"
+    },
+    {
+     "label": "box-content",
+     "classes": "box-content"
+    }
+   ]
+  },
+  "break-after": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "break-after-auto",
+     "classes": "break-after-auto",
+     "note": "Lets the column or page flow decide where the break lands."
+    },
+    {
+     "label": "break-after-column",
+     "classes": "break-after-column",
+     "note": "Forces the next block to start in a new column."
+    },
+    {
+     "label": "break-after-avoid",
+     "classes": "break-after-avoid",
+     "note": "Keeps the following block on the same page or column."
+    }
+   ]
+  },
+  "break-before": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "break-before-auto",
+     "classes": "break-before-auto",
+     "note": "Lets the column or page flow decide where the break lands."
+    },
+    {
+     "label": "break-before-column",
+     "classes": "break-before-column",
+     "note": "Starts this block at the top of a new column."
+    },
+    {
+     "label": "break-before-avoid",
+     "classes": "break-before-avoid",
+     "note": "Avoids a break right before this block."
+    }
+   ]
+  },
+  "break-inside": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "break-inside-auto",
+     "classes": "break-inside-auto",
+     "note": "The block may split across columns or pages."
+    },
+    {
+     "label": "break-inside-avoid",
+     "classes": "break-inside-avoid",
+     "note": "Keeps the whole block together in one column or page."
+    },
+    {
+     "label": "break-inside-avoid-column",
+     "classes": "break-inside-avoid-column",
+     "note": "Keeps the block together inside a single column."
+    }
+   ]
+  },
+  "clear": {
+   "kind": "clear",
+   "presets": [
+    {
+     "label": "clear-none",
+     "classes": "clear-none"
+    },
+    {
+     "label": "clear-left",
+     "classes": "clear-left"
+    }
+   ]
+  },
+  "columns": {
+   "kind": "columns",
+   "presets": [
+    {
+     "label": "columns-1",
+     "classes": "columns-1"
+    },
+    {
+     "label": "columns-2",
+     "classes": "columns-2"
+    },
+    {
+     "label": "columns-3",
+     "classes": "columns-3"
+    },
+    {
+     "label": "columns-4",
+     "classes": "columns-4"
+    }
+   ]
+  },
+  "display": {
+   "kind": "ghost",
+   "presets": [
+    {
+     "label": "block",
+     "classes": "block"
+    },
+    {
+     "label": "contents",
+     "classes": "contents"
+    },
+    {
+     "label": "hidden",
+     "classes": "hidden"
+    }
+   ]
+  },
+  "isolation": {
+   "kind": "isolate",
+   "presets": [
+    {
+     "label": "isolation-auto",
+     "classes": "isolation-auto"
+    },
+    {
+     "label": "isolate",
+     "classes": "isolate"
+    }
+   ]
+  },
+  "object-fit": {
+   "kind": "image",
+   "presets": [
+    {
+     "label": "object-contain",
+     "classes": "object-contain"
+    },
+    {
+     "label": "object-cover",
+     "classes": "object-cover"
+    },
+    {
+     "label": "object-fill",
+     "classes": "object-fill"
+    },
+    {
+     "label": "object-none",
+     "classes": "object-none"
+    }
+   ]
+  },
+  "object-position": {
+   "kind": "image",
+   "item": "object-cover",
+   "presets": [
+    {
+     "label": "object-top",
+     "classes": "object-top"
+    },
+    {
+     "label": "object-center",
+     "classes": "object-center"
+    },
+    {
+     "label": "object-bottom",
+     "classes": "object-bottom"
+    }
+   ]
+  },
+  "overflow": {
+   "kind": "clip",
+   "presets": [
+    {
+     "label": "overflow-visible",
+     "classes": "overflow-visible"
+    },
+    {
+     "label": "overflow-hidden",
+     "classes": "overflow-hidden"
+    }
+   ]
+  },
+  "overscroll-behavior": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "overscroll-auto",
+     "classes": "overscroll-auto",
+     "note": "Scroll chaining continues into the parent at the edge."
+    },
+    {
+     "label": "overscroll-contain",
+     "classes": "overscroll-contain",
+     "note": "Stops chaining but keeps the bounce effect inside this scroller."
+    },
+    {
+     "label": "overscroll-none",
+     "classes": "overscroll-none",
+     "note": "No chaining and no bounce at the scroll edge."
+    }
+   ]
+  },
+  "position": {
+   "kind": "position",
+   "item": "top-4 left-8",
+   "presets": [
+    {
+     "label": "static",
+     "classes": "static"
+    },
+    {
+     "label": "relative",
+     "classes": "relative"
+    },
+    {
+     "label": "absolute",
+     "classes": "absolute"
+    }
+   ]
+  },
+  "top-right-bottom-left": {
+   "kind": "position",
+   "presets": [
+    {
+     "label": "top-3 left-3",
+     "classes": "top-3 left-3"
+    },
+    {
+     "label": "top-3 right-3",
+     "classes": "top-3 right-3"
+    },
+    {
+     "label": "bottom-3 left-3",
+     "classes": "bottom-3 left-3"
+    },
+    {
+     "label": "bottom-3 right-3",
+     "classes": "bottom-3 right-3"
+    }
+   ]
+  },
+  "visibility": {
+   "kind": "ghost",
+   "presets": [
+    {
+     "label": "visible",
+     "classes": "visible"
+    },
+    {
+     "label": "invisible",
+     "classes": "invisible"
+    }
+   ]
+  },
+  "z-index": {
+   "kind": "stack",
+   "presets": [
+    {
+     "label": "z-0",
+     "classes": "z-0"
+    },
+    {
+     "label": "z-20",
+     "classes": "z-20"
+    },
+    {
+     "label": "z-40",
+     "classes": "z-40"
+    }
+   ]
+  },
+  "block-size": {
+   "kind": "box",
+   "item": "w-[200px]",
+   "presets": [
+    {
+     "label": "block-8",
+     "classes": "block-8"
+    },
+    {
+     "label": "block-12",
+     "classes": "block-12"
+    },
+    {
+     "label": "block-20",
+     "classes": "block-20"
+    },
+    {
+     "label": "block-full",
+     "classes": "block-full"
+    }
+   ]
+  },
+  "height": {
+   "kind": "box",
+   "item": "w-[200px]",
+   "presets": [
+    {
+     "label": "h-10",
+     "classes": "h-10"
+    },
+    {
+     "label": "h-16",
+     "classes": "h-16"
+    },
+    {
+     "label": "h-24",
+     "classes": "h-24"
+    },
+    {
+     "label": "h-full",
+     "classes": "h-full"
+    }
+   ]
+  },
+  "inline-size": {
+   "kind": "box",
+   "presets": [
+    {
+     "label": "inline-1/4",
+     "classes": "inline-1/4"
+    },
+    {
+     "label": "inline-1/2",
+     "classes": "inline-1/2"
+    },
+    {
+     "label": "inline-3/4",
+     "classes": "inline-3/4"
+    },
+    {
+     "label": "inline-full",
+     "classes": "inline-full"
+    }
+   ]
+  },
+  "width": {
+   "kind": "box",
+   "presets": [
+    {
+     "label": "w-1/4",
+     "classes": "w-1/4"
+    },
+    {
+     "label": "w-1/2",
+     "classes": "w-1/2"
+    },
+    {
+     "label": "w-3/4",
+     "classes": "w-3/4"
+    },
+    {
+     "label": "w-full",
+     "classes": "w-full"
+    }
+   ]
+  },
+  "max-block-size": {
+   "kind": "box",
+   "item": "h-full w-[200px]",
+   "presets": [
+    {
+     "label": "max-block-12",
+     "classes": "max-block-12"
+    },
+    {
+     "label": "max-block-20",
+     "classes": "max-block-20"
+    },
+    {
+     "label": "max-block-32",
+     "classes": "max-block-32"
+    },
+    {
+     "label": "max-block-full",
+     "classes": "max-block-full"
+    }
+   ]
+  },
+  "max-height": {
+   "kind": "box",
+   "item": "h-full w-[200px]",
+   "presets": [
+    {
+     "label": "max-h-12",
+     "classes": "max-h-12"
+    },
+    {
+     "label": "max-h-20",
+     "classes": "max-h-20"
+    },
+    {
+     "label": "max-h-32",
+     "classes": "max-h-32"
+    },
+    {
+     "label": "max-h-full",
+     "classes": "max-h-full"
+    }
+   ]
+  },
+  "max-inline-size": {
+   "kind": "box",
+   "item": "w-full",
+   "presets": [
+    {
+     "label": "max-inline-xs",
+     "classes": "max-inline-xs"
+    },
+    {
+     "label": "max-inline-sm",
+     "classes": "max-inline-sm"
+    },
+    {
+     "label": "max-inline-md",
+     "classes": "max-inline-md"
+    },
+    {
+     "label": "max-inline-lg",
+     "classes": "max-inline-lg"
+    }
+   ]
+  },
+  "max-width": {
+   "kind": "box",
+   "item": "w-full",
+   "presets": [
+    {
+     "label": "max-w-xs",
+     "classes": "max-w-xs"
+    },
+    {
+     "label": "max-w-sm",
+     "classes": "max-w-sm"
+    },
+    {
+     "label": "max-w-md",
+     "classes": "max-w-md"
+    },
+    {
+     "label": "max-w-lg",
+     "classes": "max-w-lg"
+    }
+   ]
+  },
+  "min-block-size": {
+   "kind": "box",
+   "item": "h-8 w-[200px]",
+   "presets": [
+    {
+     "label": "min-block-0",
+     "classes": "min-block-0"
+    },
+    {
+     "label": "min-block-16",
+     "classes": "min-block-16"
+    },
+    {
+     "label": "min-block-24",
+     "classes": "min-block-24"
+    },
+    {
+     "label": "min-block-32",
+     "classes": "min-block-32"
+    }
+   ]
+  },
+  "min-height": {
+   "kind": "box",
+   "item": "h-8 w-[200px]",
+   "presets": [
+    {
+     "label": "min-h-0",
+     "classes": "min-h-0"
+    },
+    {
+     "label": "min-h-16",
+     "classes": "min-h-16"
+    },
+    {
+     "label": "min-h-24",
+     "classes": "min-h-24"
+    },
+    {
+     "label": "min-h-32",
+     "classes": "min-h-32"
+    }
+   ]
+  },
+  "min-inline-size": {
+   "kind": "box",
+   "item": "w-16",
+   "presets": [
+    {
+     "label": "min-inline-0",
+     "classes": "min-inline-0"
+    },
+    {
+     "label": "min-inline-32",
+     "classes": "min-inline-32"
+    },
+    {
+     "label": "min-inline-56",
+     "classes": "min-inline-56"
+    },
+    {
+     "label": "min-inline-80",
+     "classes": "min-inline-80"
+    }
+   ]
+  },
+  "min-width": {
+   "kind": "box",
+   "item": "w-16",
+   "presets": [
+    {
+     "label": "min-w-0",
+     "classes": "min-w-0"
+    },
+    {
+     "label": "min-w-32",
+     "classes": "min-w-32"
+    },
+    {
+     "label": "min-w-56",
+     "classes": "min-w-56"
+    },
+    {
+     "label": "min-w-80",
+     "classes": "min-w-80"
+    }
+   ]
+  },
+  "color": {
+   "kind": "type",
+   "item": "text-[30px] font-bold",
+   "presets": [
+    {
+     "label": "text-sky-500",
+     "classes": "text-sky-500"
+    },
+    {
+     "label": "text-amber-500",
+     "classes": "text-amber-500"
+    },
+    {
+     "label": "text-rose-500",
+     "classes": "text-rose-500"
+    },
+    {
+     "label": "text-slate-400",
+     "classes": "text-slate-400"
+    }
+   ]
+  },
+  "content": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "content-none",
+     "classes": "content-none",
+     "note": "Removes generated content from the pseudo-element."
+    },
+    {
+     "label": "content-['Tip']",
+     "classes": "content-['Tip']",
+     "note": "Inserts the string as generated content before or after the element."
+    },
+    {
+     "label": "content-['>']",
+     "classes": "content-['>']",
+     "note": "Any short string works, including punctuation."
+    }
+   ]
+  },
+  "font-family": {
+   "kind": "type",
+   "item": "text-[26px] font-semibold",
+   "presets": [
+    {
+     "label": "font-sans",
+     "classes": "font-sans"
+    },
+    {
+     "label": "font-serif",
+     "classes": "font-serif"
+    },
+    {
+     "label": "font-mono",
+     "classes": "font-mono"
+    }
+   ]
+  },
+  "font-feature-settings": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "font-features-['tnum']",
+     "classes": "font-features-['tnum']",
+     "note": "Enables tabular figures when the font ships the tnum feature."
+    },
+    {
+     "label": "font-features-['liga']",
+     "classes": "font-features-['liga']",
+     "note": "Enables standard ligatures where the font defines them."
+    },
+    {
+     "label": "font-features-['ss01']",
+     "classes": "font-features-['ss01']",
+     "note": "Switches on the font's first stylistic set."
+    }
+   ]
+  },
+  "font-smoothing": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "antialiased",
+     "classes": "antialiased",
+     "note": "Greyscale anti-aliasing, the default on macOS and Windows text."
+    },
+    {
+     "label": "subpixel-antialiased",
+     "classes": "subpixel-antialiased",
+     "note": "Restores the platform's subpixel text rendering."
+    }
+   ]
+  },
+  "font-stretch": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "font-stretch-condensed",
+     "classes": "font-stretch-condensed",
+     "note": "Picks a narrower width axis when the font offers one."
+    },
+    {
+     "label": "font-stretch-normal",
+     "classes": "font-stretch-normal",
+     "note": "The font's regular width."
+    },
+    {
+     "label": "font-stretch-expanded",
+     "classes": "font-stretch-expanded",
+     "note": "Picks a wider width axis when the font offers one."
+    }
+   ]
+  },
+  "font-style": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "italic",
+     "classes": "italic",
+     "note": "Slants the glyphs using the font's italic face or a synthesized oblique."
+    },
+    {
+     "label": "not-italic",
+     "classes": "not-italic",
+     "note": "Resets the text to upright glyphs."
+    }
+   ]
+  },
+  "font-variant-numeric": {
+   "kind": "type-num",
+   "item": "text-[24px] font-semibold",
+   "presets": [
+    {
+     "label": "normal-nums",
+     "classes": "normal-nums"
+    },
+    {
+     "label": "tabular-nums",
+     "classes": "tabular-nums"
+    },
+    {
+     "label": "slashed-zero",
+     "classes": "slashed-zero"
+    }
+   ]
+  },
+  "hyphens": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "hyphens-none",
+     "classes": "hyphens-none",
+     "note": "Words never break at hyphenation points, even at soft hyphens."
+    },
+    {
+     "label": "hyphens-manual",
+     "classes": "hyphens-manual",
+     "note": "Words break only at soft hyphens you place in the text."
+    },
+    {
+     "label": "hyphens-auto",
+     "classes": "hyphens-auto",
+     "note": "The engine picks hyphenation points using the page language."
+    }
+   ]
+  },
+  "letter-spacing": {
+   "kind": "type",
+   "item": "text-[28px] font-semibold",
+   "presets": [
+    {
+     "label": "tracking-tighter",
+     "classes": "tracking-tighter"
+    },
+    {
+     "label": "tracking-normal",
+     "classes": "tracking-normal"
+    },
+    {
+     "label": "tracking-wide",
+     "classes": "tracking-wide"
+    },
+    {
+     "label": "tracking-widest",
+     "classes": "tracking-widest"
+    }
+   ]
+  },
+  "line-clamp": {
+   "kind": "type-long",
+   "item": "w-[360px] text-[13px]",
+   "presets": [
+    {
+     "label": "line-clamp-1",
+     "classes": "line-clamp-1"
+    },
+    {
+     "label": "line-clamp-2",
+     "classes": "line-clamp-2"
+    },
+    {
+     "label": "line-clamp-3",
+     "classes": "line-clamp-3"
+    }
+   ]
+  },
+  "line-height": {
+   "kind": "type-long",
+   "item": "w-[400px] text-[13px]",
+   "presets": [
+    {
+     "label": "leading-tight",
+     "classes": "leading-tight"
+    },
+    {
+     "label": "leading-snug",
+     "classes": "leading-snug"
+    },
+    {
+     "label": "leading-normal",
+     "classes": "leading-normal"
+    },
+    {
+     "label": "leading-loose",
+     "classes": "leading-loose"
+    }
+   ]
+  },
+  "list-style-image": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "list-image-none",
+     "classes": "list-image-none",
+     "note": "Uses the list-style-type marker."
+    },
+    {
+     "label": "list-image-[url(dot.svg)]",
+     "classes": "list-image-[url(dot.svg)]",
+     "note": "Replaces the marker with an image."
+    }
+   ]
+  },
+  "list-style-position": {
+   "kind": "list",
+   "item": "list-disc",
+   "presets": [
+    {
+     "label": "list-inside",
+     "classes": "list-inside"
+    },
+    {
+     "label": "list-outside",
+     "classes": "list-outside"
+    }
+   ]
+  },
+  "list-style-type": {
+   "kind": "list",
+   "presets": [
+    {
+     "label": "list-none",
+     "classes": "list-none"
+    },
+    {
+     "label": "list-disc",
+     "classes": "list-disc"
+    },
+    {
+     "label": "list-decimal",
+     "classes": "list-decimal"
+    }
+   ]
+  },
+  "overflow-wrap": {
+   "kind": "type-word",
+   "item": "w-[260px] text-[14px]",
+   "presets": [
+    {
+     "label": "wrap-normal",
+     "classes": "wrap-normal"
+    },
+    {
+     "label": "wrap-break-word",
+     "classes": "wrap-break-word"
+    }
+   ]
+  },
+  "tab-size": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "tab-2",
+     "classes": "tab-2",
+     "note": "A tab character renders two columns wide."
+    },
+    {
+     "label": "tab-4",
+     "classes": "tab-4",
+     "note": "A tab character renders four columns wide."
+    },
+    {
+     "label": "tab-8",
+     "classes": "tab-8",
+     "note": "A tab character renders eight columns wide."
+    }
+   ]
+  },
+  "text-align": {
+   "kind": "type-long",
+   "item": "text-[13px]",
+   "presets": [
+    {
+     "label": "text-left",
+     "classes": "text-left"
+    },
+    {
+     "label": "text-center",
+     "classes": "text-center"
+    },
+    {
+     "label": "text-right",
+     "classes": "text-right"
+    },
+    {
+     "label": "text-justify",
+     "classes": "text-justify"
+    }
+   ]
+  },
+  "text-decoration-color": {
+   "kind": "type",
+   "item": "underline decoration-2 text-[28px] font-semibold",
+   "presets": [
+    {
+     "label": "decoration-sky-500",
+     "classes": "decoration-sky-500"
+    },
+    {
+     "label": "decoration-amber-500",
+     "classes": "decoration-amber-500"
+    },
+    {
+     "label": "decoration-rose-500",
+     "classes": "decoration-rose-500"
+    },
+    {
+     "label": "decoration-slate-400",
+     "classes": "decoration-slate-400"
+    }
+   ]
+  },
+  "text-decoration-line": {
+   "kind": "type",
+   "item": "text-[28px] font-semibold",
+   "presets": [
+    {
+     "label": "underline",
+     "classes": "underline"
+    },
+    {
+     "label": "overline",
+     "classes": "overline"
+    },
+    {
+     "label": "line-through",
+     "classes": "line-through"
+    },
+    {
+     "label": "no-underline",
+     "classes": "no-underline"
+    }
+   ]
+  },
+  "text-decoration-style": {
+   "kind": "type",
+   "item": "underline decoration-2 text-[28px] font-semibold",
+   "presets": [
+    {
+     "label": "decoration-solid",
+     "classes": "decoration-solid"
+    },
+    {
+     "label": "decoration-double",
+     "classes": "decoration-double"
+    },
+    {
+     "label": "decoration-dotted",
+     "classes": "decoration-dotted"
+    },
+    {
+     "label": "decoration-dashed",
+     "classes": "decoration-dashed"
+    }
+   ]
+  },
+  "text-decoration-thickness": {
+   "kind": "type",
+   "item": "underline text-[28px] font-semibold",
+   "presets": [
+    {
+     "label": "decoration-1",
+     "classes": "decoration-1"
+    },
+    {
+     "label": "decoration-2",
+     "classes": "decoration-2"
+    },
+    {
+     "label": "decoration-4",
+     "classes": "decoration-4"
+    },
+    {
+     "label": "decoration-8",
+     "classes": "decoration-8"
+    }
+   ]
+  },
+  "text-indent": {
+   "kind": "type-long",
+   "item": "text-[13px]",
+   "presets": [
+    {
+     "label": "indent-0",
+     "classes": "indent-0"
+    },
+    {
+     "label": "indent-4",
+     "classes": "indent-4"
+    },
+    {
+     "label": "indent-8",
+     "classes": "indent-8"
+    },
+    {
+     "label": "indent-12",
+     "classes": "indent-12"
+    }
+   ]
+  },
+  "text-overflow": {
+   "kind": "type-long",
+   "item": "w-[340px] whitespace-nowrap overflow-hidden text-[14px]",
+   "presets": [
+    {
+     "label": "text-clip",
+     "classes": "text-clip"
+    },
+    {
+     "label": "text-ellipsis",
+     "classes": "text-ellipsis"
+    }
+   ]
+  },
+  "text-shadow": {
+   "kind": "type",
+   "item": "text-[32px] font-bold",
+   "presets": [
+    {
+     "label": "text-shadow-2xs",
+     "classes": "text-shadow-2xs"
+    },
+    {
+     "label": "text-shadow-sm",
+     "classes": "text-shadow-sm"
+    },
+    {
+     "label": "text-shadow-md",
+     "classes": "text-shadow-md"
+    },
+    {
+     "label": "text-shadow-lg",
+     "classes": "text-shadow-lg"
+    }
+   ]
+  },
+  "text-transform": {
+   "kind": "type",
+   "item": "text-[26px] font-semibold",
+   "presets": [
+    {
+     "label": "uppercase",
+     "classes": "uppercase"
+    },
+    {
+     "label": "lowercase",
+     "classes": "lowercase"
+    },
+    {
+     "label": "capitalize",
+     "classes": "capitalize"
+    },
+    {
+     "label": "normal-case",
+     "classes": "normal-case"
+    }
+   ]
+  },
+  "text-underline-offset": {
+   "kind": "type",
+   "item": "underline decoration-2 text-[28px] font-semibold",
+   "presets": [
+    {
+     "label": "underline-offset-1",
+     "classes": "underline-offset-1"
+    },
+    {
+     "label": "underline-offset-2",
+     "classes": "underline-offset-2"
+    },
+    {
+     "label": "underline-offset-4",
+     "classes": "underline-offset-4"
+    },
+    {
+     "label": "underline-offset-8",
+     "classes": "underline-offset-8"
+    }
+   ]
+  },
+  "text-wrap": {
+   "kind": "type-long",
+   "item": "w-[300px] text-[13px]",
+   "presets": [
+    {
+     "label": "text-wrap",
+     "classes": "text-wrap"
+    },
+    {
+     "label": "text-nowrap",
+     "classes": "text-nowrap"
+    },
+    {
+     "label": "text-balance",
+     "classes": "text-balance"
+    }
+   ]
+  },
+  "vertical-align": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "align-baseline",
+     "classes": "align-baseline",
+     "note": "Aligns the box baseline with the parent's baseline."
+    },
+    {
+     "label": "align-middle",
+     "classes": "align-middle",
+     "note": "Centers the box on the parent's baseline plus half the x-height."
+    },
+    {
+     "label": "align-top",
+     "classes": "align-top",
+     "note": "Aligns the top of the box with the top of the line."
+    }
+   ]
+  },
+  "white-space": {
+   "kind": "type-long",
+   "item": "w-[300px] text-[13px]",
+   "presets": [
+    {
+     "label": "whitespace-normal",
+     "classes": "whitespace-normal"
+    },
+    {
+     "label": "whitespace-nowrap",
+     "classes": "whitespace-nowrap"
+    }
+   ]
+  },
+  "word-break": {
+   "kind": "type-word",
+   "item": "w-[220px] text-[14px]",
+   "presets": [
+    {
+     "label": "break-normal",
+     "classes": "break-normal"
+    },
+    {
+     "label": "break-words",
+     "classes": "break-words"
+    }
+   ]
+  },
+  "background-attachment": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "bg-fixed",
+     "classes": "bg-fixed",
+     "note": "The background stays fixed relative to the viewport while content scrolls."
+    },
+    {
+     "label": "bg-local",
+     "classes": "bg-local",
+     "note": "The background scrolls with the element's own content."
+    },
+    {
+     "label": "bg-scroll",
+     "classes": "bg-scroll",
+     "note": "The background scrolls with the element but not its content."
+    }
+   ]
+  },
+  "background-blend-mode": {
+   "kind": "bg-blend",
+   "presets": [
+    {
+     "label": "bg-blend-normal",
+     "classes": "bg-blend-normal"
+    },
+    {
+     "label": "bg-blend-multiply",
+     "classes": "bg-blend-multiply"
+    },
+    {
+     "label": "bg-blend-screen",
+     "classes": "bg-blend-screen"
+    },
+    {
+     "label": "bg-blend-soft-light",
+     "classes": "bg-blend-soft-light"
+    }
+   ]
+  },
+  "background-clip": {
+   "kind": "box",
+   "item": "border-[8px] border-dashed border-sky-400/60 p-3 bg-(--color-accent)",
+   "presets": [
+    {
+     "label": "bg-clip-border",
+     "classes": "bg-clip-border"
+    },
+    {
+     "label": "bg-clip-padding",
+     "classes": "bg-clip-padding"
+    },
+    {
+     "label": "bg-clip-content",
+     "classes": "bg-clip-content"
+    }
+   ]
+  },
+  "background-origin": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "bg-origin-border",
+     "classes": "bg-origin-border",
+     "note": "The background image is positioned relative to the border box."
+    },
+    {
+     "label": "bg-origin-padding",
+     "classes": "bg-origin-padding",
+     "note": "The background image is positioned relative to the padding box."
+    },
+    {
+     "label": "bg-origin-content",
+     "classes": "bg-origin-content",
+     "note": "The background image is positioned relative to the content box."
+    }
+   ]
+  },
+  "background-position": {
+   "kind": "box",
+   "item": "w-[240px] h-[110px] bg-linear-to-br from-sky-400 to-amber-400 bg-size-[72px_72px] bg-no-repeat",
+   "presets": [
+    {
+     "label": "bg-top-left",
+     "classes": "bg-top-left"
+    },
+    {
+     "label": "bg-center",
+     "classes": "bg-center"
+    },
+    {
+     "label": "bg-bottom-right",
+     "classes": "bg-bottom-right"
+    },
+    {
+     "label": "bg-right-top",
+     "classes": "bg-right-top"
+    }
+   ]
+  },
+  "background-repeat": {
+   "kind": "box",
+   "item": "w-[240px] h-[110px] bg-linear-to-br from-sky-400 to-amber-400 bg-size-[48px_48px]",
+   "presets": [
+    {
+     "label": "bg-repeat",
+     "classes": "bg-repeat"
+    },
+    {
+     "label": "bg-repeat-x",
+     "classes": "bg-repeat-x"
+    },
+    {
+     "label": "bg-repeat-y",
+     "classes": "bg-repeat-y"
+    },
+    {
+     "label": "bg-no-repeat",
+     "classes": "bg-no-repeat"
+    }
+   ]
+  },
+  "background-size": {
+   "kind": "box",
+   "item": "w-[240px] h-[110px] bg-linear-to-br from-sky-400 to-amber-400",
+   "presets": [
+    {
+     "label": "bg-size-[32px_32px]",
+     "classes": "bg-size-[32px_32px]"
+    },
+    {
+     "label": "bg-size-[64px_64px]",
+     "classes": "bg-size-[64px_64px]"
+    },
+    {
+     "label": "bg-size-[96px_48px]",
+     "classes": "bg-size-[96px_48px]"
+    },
+    {
+     "label": "bg-cover",
+     "classes": "bg-cover"
+    }
+   ]
+  },
+  "border-color": {
+   "kind": "box",
+   "item": "border-4",
+   "presets": [
+    {
+     "label": "border-sky-500",
+     "classes": "border-sky-500"
+    },
+    {
+     "label": "border-amber-500",
+     "classes": "border-amber-500"
+    },
+    {
+     "label": "border-rose-500",
+     "classes": "border-rose-500"
+    },
+    {
+     "label": "border-slate-400",
+     "classes": "border-slate-400"
+    }
+   ]
+  },
+  "border-width": {
+   "kind": "box",
+   "presets": [
+    {
+     "label": "border",
+     "classes": "border"
+    },
+    {
+     "label": "border-2",
+     "classes": "border-2"
+    },
+    {
+     "label": "border-4",
+     "classes": "border-4"
+    },
+    {
+     "label": "border-8",
+     "classes": "border-8"
+    }
+   ]
+  },
+  "border-collapse": {
+   "kind": "table",
+   "presets": [
+    {
+     "label": "border-collapse",
+     "classes": "border-collapse"
+    },
+    {
+     "label": "border-separate",
+     "classes": "border-separate"
+    },
+    {
+     "label": "border-separate spacing",
+     "classes": "border-separate border-spacing-2"
+    }
+   ]
+  },
+  "outline-color": {
+   "kind": "box",
+   "item": "outline outline-4 outline-offset-2",
+   "presets": [
+    {
+     "label": "outline-sky-500",
+     "classes": "outline-sky-500"
+    },
+    {
+     "label": "outline-amber-500",
+     "classes": "outline-amber-500"
+    },
+    {
+     "label": "outline-rose-500",
+     "classes": "outline-rose-500"
+    },
+    {
+     "label": "outline-slate-400",
+     "classes": "outline-slate-400"
+    }
+   ]
+  },
+  "outline-offset": {
+   "kind": "box",
+   "item": "outline outline-2 outline-sky-500",
+   "presets": [
+    {
+     "label": "outline-offset-0",
+     "classes": "outline-offset-0"
+    },
+    {
+     "label": "outline-offset-2",
+     "classes": "outline-offset-2"
+    },
+    {
+     "label": "outline-offset-4",
+     "classes": "outline-offset-4"
+    },
+    {
+     "label": "outline-offset-8",
+     "classes": "outline-offset-8"
+    }
+   ]
+  },
+  "outline-style": {
+   "kind": "box",
+   "item": "outline-2 outline-sky-500 outline-offset-2",
+   "presets": [
+    {
+     "label": "outline-solid",
+     "classes": "outline-solid"
+    },
+    {
+     "label": "outline-dashed",
+     "classes": "outline-dashed"
+    },
+    {
+     "label": "outline-dotted",
+     "classes": "outline-dotted"
+    }
+   ]
+  },
+  "outline-width": {
+   "kind": "box",
+   "item": "outline-sky-500 outline-offset-2",
+   "presets": [
+    {
+     "label": "outline-1",
+     "classes": "outline-1"
+    },
+    {
+     "label": "outline-2",
+     "classes": "outline-2"
+    },
+    {
+     "label": "outline-4",
+     "classes": "outline-4"
+    },
+    {
+     "label": "outline-8",
+     "classes": "outline-8"
+    }
+   ]
+  },
+  "border-spacing": {
+   "kind": "table",
+   "item": "border-separate",
+   "presets": [
+    {
+     "label": "border-spacing-0",
+     "classes": "border-spacing-0"
+    },
+    {
+     "label": "border-spacing-1",
+     "classes": "border-spacing-1"
+    },
+    {
+     "label": "border-spacing-2",
+     "classes": "border-spacing-2"
+    },
+    {
+     "label": "border-spacing-4",
+     "classes": "border-spacing-4"
+    }
+   ]
+  },
+  "caption-side": {
+   "kind": "table-caption",
+   "presets": [
+    {
+     "label": "caption-top",
+     "classes": "caption-top"
+    },
+    {
+     "label": "caption-bottom",
+     "classes": "caption-bottom"
+    }
+   ]
+  },
+  "table-layout": {
+   "kind": "table",
+   "item": "w-[420px]",
+   "presets": [
+    {
+     "label": "table-auto",
+     "classes": "table-auto"
+    },
+    {
+     "label": "table-fixed",
+     "classes": "table-fixed"
+    }
+   ]
+  },
+  "mix-blend-mode": {
+   "kind": "blend",
+   "presets": [
+    {
+     "label": "mix-blend-normal",
+     "classes": "mix-blend-normal"
+    },
+    {
+     "label": "mix-blend-multiply",
+     "classes": "mix-blend-multiply"
+    },
+    {
+     "label": "mix-blend-screen",
+     "classes": "mix-blend-screen"
+    },
+    {
+     "label": "mix-blend-overlay",
+     "classes": "mix-blend-overlay"
+    }
+   ]
+  },
+  "mask-image": {
+   "kind": "mask",
+   "presets": [
+    {
+     "label": "mask-r-from-20%",
+     "classes": "mask-r-from-20% mask-r-to-100%"
+    },
+    {
+     "label": "mask-b-from-30%",
+     "classes": "mask-b-from-30% mask-b-to-100%"
+    },
+    {
+     "label": "mask-t-from-30%",
+     "classes": "mask-t-from-30% mask-t-to-100%"
+    },
+    {
+     "label": "mask-radial-from-40%",
+     "classes": "mask-radial-from-40%"
+    }
+   ]
+  },
+  "mask-clip": {
+   "kind": "mask",
+   "item": "p-4 border-[10px] border-(--color-ink)/40 mask-r-from-40% mask-r-to-100%",
+   "presets": [
+    {
+     "label": "mask-clip-border",
+     "classes": "mask-clip-border"
+    },
+    {
+     "label": "mask-clip-padding",
+     "classes": "mask-clip-padding"
+    },
+    {
+     "label": "mask-clip-content",
+     "classes": "mask-clip-content"
+    },
+    {
+     "label": "mask-no-clip",
+     "classes": "mask-no-clip"
+    }
+   ]
+  },
+  "mask-composite": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "mask-add",
+     "classes": "mask-add",
+     "note": "Stacked mask layers are summed."
+    },
+    {
+     "label": "mask-subtract",
+     "classes": "mask-subtract",
+     "note": "Upper layers are cut out of lower ones."
+    },
+    {
+     "label": "mask-intersect",
+     "classes": "mask-intersect",
+     "note": "Only where every layer is opaque."
+    },
+    {
+     "label": "mask-exclude",
+     "classes": "mask-exclude",
+     "note": "Only where exactly one layer is opaque."
+    }
+   ]
+  },
+  "mask-mode": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "mask-alpha",
+     "classes": "mask-alpha",
+     "note": "Reads the mask image's alpha channel."
+    },
+    {
+     "label": "mask-luminance",
+     "classes": "mask-luminance",
+     "note": "Reads the mask image's luminance."
+    },
+    {
+     "label": "mask-match",
+     "classes": "mask-match",
+     "note": "Chooses alpha or luminance from the mask source type."
+    }
+   ]
+  },
+  "mask-origin": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "mask-origin-border",
+     "classes": "mask-origin-border",
+     "note": "Positions the mask image against the border box."
+    },
+    {
+     "label": "mask-origin-padding",
+     "classes": "mask-origin-padding",
+     "note": "Positions the mask image against the padding box."
+    },
+    {
+     "label": "mask-origin-content",
+     "classes": "mask-origin-content",
+     "note": "Positions the mask image against the content box."
+    }
+   ]
+  },
+  "mask-position": {
+   "kind": "mask",
+   "item": "mask-radial-from-40% mask-size-[120px_80px] mask-no-repeat",
+   "presets": [
+    {
+     "label": "mask-top-left",
+     "classes": "mask-top-left"
+    },
+    {
+     "label": "mask-center",
+     "classes": "mask-center"
+    },
+    {
+     "label": "mask-bottom-right",
+     "classes": "mask-bottom-right"
+    },
+    {
+     "label": "mask-right-top",
+     "classes": "mask-right-top"
+    }
+   ]
+  },
+  "mask-repeat": {
+   "kind": "mask",
+   "item": "mask-radial-from-40% mask-size-[80px_60px]",
+   "presets": [
+    {
+     "label": "mask-repeat",
+     "classes": "mask-repeat"
+    },
+    {
+     "label": "mask-repeat-x",
+     "classes": "mask-repeat-x"
+    },
+    {
+     "label": "mask-repeat-y",
+     "classes": "mask-repeat-y"
+    },
+    {
+     "label": "mask-no-repeat",
+     "classes": "mask-no-repeat"
+    }
+   ]
+  },
+  "mask-size": {
+   "kind": "mask",
+   "item": "mask-radial-from-40% mask-no-repeat",
+   "presets": [
+    {
+     "label": "mask-auto",
+     "classes": "mask-auto"
+    },
+    {
+     "label": "mask-size-[160px_100px]",
+     "classes": "mask-size-[160px_100px]"
+    },
+    {
+     "label": "mask-size-[80px_60px]",
+     "classes": "mask-size-[80px_60px]"
+    },
+    {
+     "label": "mask-size-[40px_30px]",
+     "classes": "mask-size-[40px_30px]"
+    }
+   ]
+  },
+  "mask-type": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "mask-type-alpha",
+     "classes": "mask-type-alpha",
+     "note": "An SVG <mask> element is read through its alpha channel."
+    },
+    {
+     "label": "mask-type-luminance",
+     "classes": "mask-type-luminance",
+     "note": "An SVG <mask> element is read through its luminance."
+    }
+   ]
+  },
+  "filter": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "filter-none",
+     "classes": "filter-none"
+    },
+    {
+     "label": "blur-sm",
+     "classes": "blur-sm"
+    },
+    {
+     "label": "brightness-125 contrast-125",
+     "classes": "brightness-125 contrast-125"
+    },
+    {
+     "label": "grayscale sepia",
+     "classes": "grayscale sepia"
+    }
+   ]
+  },
+  "filter-brightness": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "brightness-50",
+     "classes": "brightness-50"
+    },
+    {
+     "label": "brightness-75",
+     "classes": "brightness-75"
+    },
+    {
+     "label": "brightness-100",
+     "classes": "brightness-100"
+    },
+    {
+     "label": "brightness-125",
+     "classes": "brightness-125"
+    },
+    {
+     "label": "brightness-150",
+     "classes": "brightness-150"
+    }
+   ]
+  },
+  "filter-contrast": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "contrast-50",
+     "classes": "contrast-50"
+    },
+    {
+     "label": "contrast-75",
+     "classes": "contrast-75"
+    },
+    {
+     "label": "contrast-125",
+     "classes": "contrast-125"
+    },
+    {
+     "label": "contrast-200",
+     "classes": "contrast-200"
+    }
+   ]
+  },
+  "filter-drop-shadow": {
+   "kind": "box",
+   "item": "shadow-none",
+   "presets": [
+    {
+     "label": "drop-shadow-sm",
+     "classes": "drop-shadow-sm"
+    },
+    {
+     "label": "drop-shadow-md",
+     "classes": "drop-shadow-md"
+    },
+    {
+     "label": "drop-shadow-xl",
+     "classes": "drop-shadow-xl"
+    },
+    {
+     "label": "drop-shadow-2xl",
+     "classes": "drop-shadow-2xl"
+    }
+   ]
+  },
+  "filter-grayscale": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "grayscale-0",
+     "classes": "grayscale-0"
+    },
+    {
+     "label": "grayscale-50",
+     "classes": "grayscale-50"
+    },
+    {
+     "label": "grayscale",
+     "classes": "grayscale"
+    }
+   ]
+  },
+  "filter-hue-rotate": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "hue-rotate-0",
+     "classes": "hue-rotate-0"
+    },
+    {
+     "label": "hue-rotate-15",
+     "classes": "hue-rotate-15"
+    },
+    {
+     "label": "-hue-rotate-15",
+     "classes": "-hue-rotate-15"
+    },
+    {
+     "label": "-hue-rotate-30",
+     "classes": "-hue-rotate-30"
+    }
+   ]
+  },
+  "filter-invert": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "invert-0",
+     "classes": "invert-0"
+    },
+    {
+     "label": "invert-50",
+     "classes": "invert-50"
+    },
+    {
+     "label": "invert",
+     "classes": "invert"
+    }
+   ]
+  },
+  "filter-saturate": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "saturate-0",
+     "classes": "saturate-0"
+    },
+    {
+     "label": "saturate-50",
+     "classes": "saturate-50"
+    },
+    {
+     "label": "saturate-100",
+     "classes": "saturate-100"
+    },
+    {
+     "label": "saturate-200",
+     "classes": "saturate-200"
+    }
+   ]
+  },
+  "filter-sepia": {
+   "kind": "filter",
+   "presets": [
+    {
+     "label": "sepia-0",
+     "classes": "sepia-0"
+    },
+    {
+     "label": "sepia-50",
+     "classes": "sepia-50"
+    },
+    {
+     "label": "sepia",
+     "classes": "sepia"
+    }
+   ]
+  },
+  "backdrop-filter": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-filter-none",
+     "classes": "backdrop-filter-none"
+    },
+    {
+     "label": "backdrop-blur-md",
+     "classes": "backdrop-blur-md"
+    },
+    {
+     "label": "backdrop-blur-md saturate",
+     "classes": "backdrop-blur-md backdrop-saturate-150"
+    },
+    {
+     "label": "backdrop-grayscale",
+     "classes": "backdrop-grayscale"
+    }
+   ]
+  },
+  "backdrop-filter-brightness": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-brightness-50",
+     "classes": "backdrop-brightness-50"
+    },
+    {
+     "label": "backdrop-brightness-75",
+     "classes": "backdrop-brightness-75"
+    },
+    {
+     "label": "backdrop-brightness-125",
+     "classes": "backdrop-brightness-125"
+    },
+    {
+     "label": "backdrop-brightness-150",
+     "classes": "backdrop-brightness-150"
+    }
+   ]
+  },
+  "backdrop-filter-contrast": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-contrast-50",
+     "classes": "backdrop-contrast-50"
+    },
+    {
+     "label": "backdrop-contrast-75",
+     "classes": "backdrop-contrast-75"
+    },
+    {
+     "label": "backdrop-contrast-125",
+     "classes": "backdrop-contrast-125"
+    },
+    {
+     "label": "backdrop-contrast-200",
+     "classes": "backdrop-contrast-200"
+    }
+   ]
+  },
+  "backdrop-filter-grayscale": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-grayscale-0",
+     "classes": "backdrop-grayscale-0"
+    },
+    {
+     "label": "backdrop-grayscale-50",
+     "classes": "backdrop-grayscale-50"
+    },
+    {
+     "label": "backdrop-grayscale",
+     "classes": "backdrop-grayscale"
+    }
+   ]
+  },
+  "backdrop-filter-hue-rotate": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-hue-rotate-0",
+     "classes": "backdrop-hue-rotate-0"
+    },
+    {
+     "label": "backdrop-hue-rotate-15",
+     "classes": "backdrop-hue-rotate-15"
+    },
+    {
+     "label": "-backdrop-hue-rotate-15",
+     "classes": "-backdrop-hue-rotate-15"
+    },
+    {
+     "label": "-backdrop-hue-rotate-30",
+     "classes": "-backdrop-hue-rotate-30"
+    }
+   ]
+  },
+  "backdrop-filter-invert": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-invert-0",
+     "classes": "backdrop-invert-0"
+    },
+    {
+     "label": "backdrop-invert-50",
+     "classes": "backdrop-invert-50"
+    },
+    {
+     "label": "backdrop-invert",
+     "classes": "backdrop-invert"
+    }
+   ]
+  },
+  "backdrop-filter-opacity": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-opacity-100",
+     "classes": "backdrop-opacity-100"
+    },
+    {
+     "label": "backdrop-opacity-75",
+     "classes": "backdrop-opacity-75"
+    },
+    {
+     "label": "backdrop-opacity-50",
+     "classes": "backdrop-opacity-50"
+    },
+    {
+     "label": "backdrop-opacity-25",
+     "classes": "backdrop-opacity-25"
+    }
+   ]
+  },
+  "backdrop-filter-saturate": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-saturate-0",
+     "classes": "backdrop-saturate-0"
+    },
+    {
+     "label": "backdrop-saturate-50",
+     "classes": "backdrop-saturate-50"
+    },
+    {
+     "label": "backdrop-saturate-100",
+     "classes": "backdrop-saturate-100"
+    },
+    {
+     "label": "backdrop-saturate-200",
+     "classes": "backdrop-saturate-200"
+    }
+   ]
+  },
+  "backdrop-filter-sepia": {
+   "kind": "backdrop",
+   "presets": [
+    {
+     "label": "backdrop-sepia-0",
+     "classes": "backdrop-sepia-0"
+    },
+    {
+     "label": "backdrop-sepia-50",
+     "classes": "backdrop-sepia-50"
+    },
+    {
+     "label": "backdrop-sepia",
+     "classes": "backdrop-sepia"
+    }
+   ]
+  },
+  "backface-visibility": {
+   "kind": "ghost",
+   "presets": [
+    {
+     "label": "front face",
+     "classes": "rotate-y-0 backface-hidden"
+    },
+    {
+     "label": "backface-visible",
+     "classes": "rotate-y-180 backface-visible"
+    },
+    {
+     "label": "backface-hidden",
+     "classes": "rotate-y-180 backface-hidden"
+    }
+   ]
+  },
+  "perspective": {
+   "kind": "persp",
+   "item": "rotate-y-35",
+   "presets": [
+    {
+     "label": "perspective-dramatic",
+     "classes": "perspective-dramatic"
+    },
+    {
+     "label": "perspective-near",
+     "classes": "perspective-near"
+    },
+    {
+     "label": "perspective-normal",
+     "classes": "perspective-normal"
+    },
+    {
+     "label": "perspective-distant",
+     "classes": "perspective-distant"
+    }
+   ]
+  },
+  "perspective-origin": {
+   "kind": "persp",
+   "frame": "perspective-midrange",
+   "item": "rotate-y-30",
+   "presets": [
+    {
+     "label": "perspective-origin-left",
+     "classes": "perspective-origin-left"
+    },
+    {
+     "label": "perspective-origin-center",
+     "classes": "perspective-origin-center"
+    },
+    {
+     "label": "perspective-origin-right",
+     "classes": "perspective-origin-right"
+    },
+    {
+     "label": "perspective-origin-top",
+     "classes": "perspective-origin-top"
+    }
+   ]
+  },
+  "skew": {
+   "kind": "ghost",
+   "presets": [
+    {
+     "label": "skew-x-6",
+     "classes": "skew-x-6"
+    },
+    {
+     "label": "skew-x-12",
+     "classes": "skew-x-12"
+    },
+    {
+     "label": "-skew-y-6",
+     "classes": "-skew-y-6"
+    },
+    {
+     "label": "skew-y-12",
+     "classes": "skew-y-12"
+    }
+   ]
+  },
+  "transform": {
+   "kind": "ghost",
+   "presets": [
+    {
+     "label": "transform-none",
+     "classes": "transform-none"
+    },
+    {
+     "label": "rotate-6",
+     "classes": "rotate-6"
+    },
+    {
+     "label": "scale-110",
+     "classes": "scale-110"
+    },
+    {
+     "label": "-rotate-6 scale-95",
+     "classes": "-rotate-6 scale-95"
+    }
+   ]
+  },
+  "transform-origin": {
+   "kind": "ghost",
+   "item": "rotate-12",
+   "presets": [
+    {
+     "label": "origin-center",
+     "classes": "origin-center"
+    },
+    {
+     "label": "origin-top-left",
+     "classes": "origin-top-left"
+    },
+    {
+     "label": "origin-bottom-right",
+     "classes": "origin-bottom-right"
+    },
+    {
+     "label": "origin-top",
+     "classes": "origin-top"
+    }
+   ]
+  },
+  "transform-style": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "transform-flat",
+     "classes": "transform-flat",
+     "note": "Children are flattened into the parent's plane."
+    },
+    {
+     "label": "transform-3d",
+     "classes": "transform-3d",
+     "note": "Children keep their own 3D position inside the parent."
+    }
+   ]
+  },
+  "translate": {
+   "kind": "ghost",
+   "presets": [
+    {
+     "label": "translate-x-6",
+     "classes": "translate-x-6"
+    },
+    {
+     "label": "-translate-x-6",
+     "classes": "-translate-x-6"
+    },
+    {
+     "label": "translate-y-4",
+     "classes": "translate-y-4"
+    },
+    {
+     "label": "-translate-y-4",
+     "classes": "-translate-y-4"
+    }
+   ]
+  },
+  "appearance": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "appearance-none",
+     "classes": "appearance-none",
+     "note": "Removes the native control chrome so you can restyle it."
+    },
+    {
+     "label": "appearance-auto",
+     "classes": "appearance-auto",
+     "note": "Restores the platform's native control rendering."
+    }
+   ]
+  },
+  "caret-color": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "caret-sky-500",
+     "classes": "caret-sky-500",
+     "note": "Colors the text insertion caret in inputs and editable areas."
+    },
+    {
+     "label": "caret-amber-500",
+     "classes": "caret-amber-500",
+     "note": "Any palette or theme color works."
+    },
+    {
+     "label": "caret-transparent",
+     "classes": "caret-transparent",
+     "note": "Hides the caret while keeping the field editable."
+    }
+   ]
+  },
+  "color-scheme": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scheme-light",
+     "classes": "scheme-light",
+     "note": "Native controls and scrollbars render in their light variants."
+    },
+    {
+     "label": "scheme-dark",
+     "classes": "scheme-dark",
+     "note": "Native controls and scrollbars render in their dark variants."
+    },
+    {
+     "label": "scheme-light-dark",
+     "classes": "scheme-light-dark",
+     "note": "Follows the user's system preference."
+    }
+   ]
+  },
+  "field-sizing": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "field-sizing-fixed",
+     "classes": "field-sizing-fixed",
+     "note": "The field keeps its set size regardless of content."
+    },
+    {
+     "label": "field-sizing-content",
+     "classes": "field-sizing-content",
+     "note": "The field grows and shrinks to fit what you type."
+    }
+   ]
+  },
+  "forced-color-adjust": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "forced-color-adjust-auto",
+     "classes": "forced-color-adjust-auto",
+     "note": "High contrast mode may override your colors."
+    },
+    {
+     "label": "forced-color-adjust-none",
+     "classes": "forced-color-adjust-none",
+     "note": "Keeps your colors when forced colors mode is active."
+    }
+   ]
+  },
+  "scroll-behavior": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scroll-auto",
+     "classes": "scroll-auto",
+     "note": "Programmatic scrolls jump straight to the target."
+    },
+    {
+     "label": "scroll-smooth",
+     "classes": "scroll-smooth",
+     "note": "Programmatic scrolls animate to the target."
+    }
+   ]
+  },
+  "scroll-margin": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scroll-m-0",
+     "classes": "scroll-m-0",
+     "note": "Snap and scroll-into-view stop flush with the edge."
+    },
+    {
+     "label": "scroll-m-4",
+     "classes": "scroll-m-4",
+     "note": "Leaves 16px of breathing room above the target."
+    },
+    {
+     "label": "scroll-mt-16",
+     "classes": "scroll-mt-16",
+     "note": "Leaves 64px above the target, useful under a sticky header."
+    }
+   ]
+  },
+  "scroll-padding": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scroll-p-0",
+     "classes": "scroll-p-0",
+     "note": "The snapport matches the scroller's edge."
+    },
+    {
+     "label": "scroll-p-4",
+     "classes": "scroll-p-4",
+     "note": "Shrinks the snapport by 16px on every side."
+    },
+    {
+     "label": "scroll-pt-16",
+     "classes": "scroll-pt-16",
+     "note": "Keeps targets 64px clear of the top edge."
+    }
+   ]
+  },
+  "scroll-snap-align": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "snap-start",
+     "classes": "snap-start",
+     "note": "The item's start edge aligns with the snapport start."
+    },
+    {
+     "label": "snap-center",
+     "classes": "snap-center",
+     "note": "The item centers inside the snapport."
+    },
+    {
+     "label": "snap-end",
+     "classes": "snap-end",
+     "note": "The item's end edge aligns with the snapport end."
+    }
+   ]
+  },
+  "scroll-snap-stop": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "snap-normal",
+     "classes": "snap-normal",
+     "note": "A fast scroll may skip past this snap point."
+    },
+    {
+     "label": "snap-always",
+     "classes": "snap-always",
+     "note": "The scroller must stop at this snap point."
+    }
+   ]
+  },
+  "scrollbar-color": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scrollbar-thumb-sky-500",
+     "classes": "scrollbar-thumb-sky-500",
+     "note": "Colors the draggable thumb."
+    },
+    {
+     "label": "scrollbar-track-slate-200",
+     "classes": "scrollbar-track-slate-200",
+     "note": "Colors the scrollbar track."
+    },
+    {
+     "label": "scrollbar-auto",
+     "classes": "scrollbar-auto",
+     "note": "Restores the platform colors."
+    }
+   ]
+  },
+  "scrollbar-gutter": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scrollbar-gutter-auto",
+     "classes": "scrollbar-gutter-auto",
+     "note": "Space is reserved only while the scrollbar is visible."
+    },
+    {
+     "label": "scrollbar-gutter-stable",
+     "classes": "scrollbar-gutter-stable",
+     "note": "Space is always reserved so layout never shifts."
+    },
+    {
+     "label": "scrollbar-gutter-both-edges",
+     "classes": "scrollbar-gutter-both-edges",
+     "note": "Reserves space on both inline edges."
+    }
+   ]
+  },
+  "scrollbar-width": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "scrollbar-auto",
+     "classes": "scrollbar-auto",
+     "note": "The platform's default scrollbar width."
+    },
+    {
+     "label": "scrollbar-thin",
+     "classes": "scrollbar-thin",
+     "note": "A thinner scrollbar."
+    },
+    {
+     "label": "scrollbar-none",
+     "classes": "scrollbar-none",
+     "note": "Hides the scrollbar while keeping the element scrollable."
+    }
+   ]
+  },
+  "will-change": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "will-change-auto",
+     "classes": "will-change-auto",
+     "note": "No hint is given to the compositor."
+    },
+    {
+     "label": "will-change-scroll",
+     "classes": "will-change-scroll",
+     "note": "Warns that the scroll position will change."
+    },
+    {
+     "label": "will-change-contents",
+     "classes": "will-change-contents",
+     "note": "Warns that the content will change."
+    },
+    {
+     "label": "will-change-transform",
+     "classes": "will-change-transform",
+     "note": "Promotes the layer ahead of a transform animation."
+    }
+   ]
+  },
+  "zoom": {
+   "kind": "box",
+   "presets": [
+    {
+     "label": "zoom-75",
+     "classes": "zoom-75"
+    },
+    {
+     "label": "zoom-100",
+     "classes": "zoom-100"
+    },
+    {
+     "label": "zoom-125",
+     "classes": "zoom-125"
+    },
+    {
+     "label": "zoom-150",
+     "classes": "zoom-150"
+    }
+   ]
+  },
+  "fill": {
+   "kind": "svg",
+   "presets": [
+    {
+     "label": "fill-none",
+     "classes": "fill-none"
+    },
+    {
+     "label": "fill-sky-400/30",
+     "classes": "fill-sky-400/30"
+    },
+    {
+     "label": "fill-amber-400/40",
+     "classes": "fill-amber-400/40"
+    },
+    {
+     "label": "fill-rose-400/30",
+     "classes": "fill-rose-400/30"
+    }
+   ]
+  },
+  "stroke": {
+   "kind": "svg",
+   "presets": [
+    {
+     "label": "stroke-sky-500",
+     "classes": "stroke-sky-500"
+    },
+    {
+     "label": "stroke-amber-500",
+     "classes": "stroke-amber-500"
+    },
+    {
+     "label": "stroke-rose-500",
+     "classes": "stroke-rose-500"
+    },
+    {
+     "label": "stroke-slate-400",
+     "classes": "stroke-slate-400"
+    }
+   ]
+  },
+  "stroke-width": {
+   "kind": "svg",
+   "presets": [
+    {
+     "label": "stroke-1",
+     "classes": "stroke-1"
+    },
+    {
+     "label": "stroke-2",
+     "classes": "stroke-2"
+    },
+    {
+     "label": "stroke-[3]",
+     "classes": "stroke-[3]"
+    },
+    {
+     "label": "stroke-[4]",
+     "classes": "stroke-[4]"
+    }
+   ]
+  },
+  "transition-behavior": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "transition-normal",
+     "classes": "transition-normal",
+     "note": "Discrete properties such as display do not transition."
+    },
+    {
+     "label": "transition-discrete",
+     "classes": "transition-discrete",
+     "note": "Discrete properties flip at the halfway point of the transition."
+    }
+   ]
+  },
+  "transition-delay": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "delay-0",
+     "classes": "delay-0",
+     "note": "The transition starts immediately."
+    },
+    {
+     "label": "delay-150",
+     "classes": "delay-150",
+     "note": "The transition waits 150ms before it starts."
+    },
+    {
+     "label": "delay-300",
+     "classes": "delay-300",
+     "note": "The transition waits 300ms before it starts."
+    },
+    {
+     "label": "delay-700",
+     "classes": "delay-700",
+     "note": "The transition waits 700ms before it starts."
+    }
+   ]
+  },
+  "transition-duration": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "duration-75",
+     "classes": "duration-75",
+     "note": "A 75ms transition, close to instant."
+    },
+    {
+     "label": "duration-150",
+     "classes": "duration-150",
+     "note": "A 150ms transition, the Tailwind default."
+    },
+    {
+     "label": "duration-300",
+     "classes": "duration-300",
+     "note": "A 300ms transition, clearly visible."
+    },
+    {
+     "label": "duration-700",
+     "classes": "duration-700",
+     "note": "A 700ms transition, slow and deliberate."
+    }
+   ]
+  },
+  "transition-timing-function": {
+   "kind": "note",
+   "presets": [
+    {
+     "label": "ease-linear",
+     "classes": "ease-linear",
+     "note": "Constant speed from start to finish."
+    },
+    {
+     "label": "ease-in",
+     "classes": "ease-in",
+     "note": "Starts slowly and accelerates."
+    },
+    {
+     "label": "ease-out",
+     "classes": "ease-out",
+     "note": "Starts fast and decelerates."
+    },
+    {
+     "label": "ease-in-out",
+     "classes": "ease-in-out",
+     "note": "Accelerates, then decelerates."
+    }
+   ]
+  }
+ }
+}

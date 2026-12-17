@@ -1,6 +1,12 @@
 ---
-import Icon from './Icon.astro';
 import rendersManifest from '../data/renders-manifest.json';
+import IssLiveCanvas from './IssLiveCanvas.astro';
+import {
+  UTILITY_PRESET_DEMO_ID,
+  UTILITY_PRESET_SIZE,
+  buildPresetSpec,
+  presetPageForPoster,
+} from '../lib/utility-presets';
 
 export interface PreviewFrame {
   label: string;
@@ -16,7 +22,7 @@ interface Props {
   alt: string;
   /** Optional interactive multi-frame list */
   frames?: PreviewFrame[];
-  /** Optional subtle caption displayed in the footer */
+  /** Screen reader description of the render (not shown on screen) */
   caption?: string;
 }
 
@@ -45,9 +51,15 @@ function normalizeRenderFile(raw: string): { file: string; stem: string } {
   return { file, stem };
 }
 
+// Single-render utility pages with a manifest entry upgrade to the universal live preset stage:
+// the same Studio frame, a real ISS canvas, and clickable preset pills drawn by the engine.
+const presetEntry = !frames?.length && src ? presetPageForPoster(src) : null;
+const presetSpec = presetEntry ? buildPresetSpec(presetEntry.page) : undefined;
+
+const fromFrames = Boolean(frames && frames.length > 0);
 const isMulti = Boolean(frames && frames.length > 1);
 const fallbackWidth = 680;
-const fallbackHeight = isMulti ? 256 : 240;
+const fallbackHeight = fromFrames ? 256 : 240;
 
 function resolveFrame(frame: PreviewFrame): ResolvedFrame {
   const { file, stem } = normalizeRenderFile(frame.src);
@@ -61,87 +73,89 @@ function resolveFrame(frame: PreviewFrame): ResolvedFrame {
   };
 }
 
-const activeFrames: ResolvedFrame[] =
-  frames && frames.length > 0
-    ? frames.map(resolveFrame)
-    : src
-      ? [resolveFrame({ label: '', src })]
-      : [];
+const activeFrames: ResolvedFrame[] = fromFrames
+  ? frames!.map(resolveFrame)
+  : src
+    ? [resolveFrame({ label: '', src })]
+    : [];
 
 const initial = activeFrames[0];
+
+// Preset renders bake a class caption into their bottom 30 logical px. Measured across every
+// preset render in light and dark: the frame sits 16px in from the top and sides, and the caption
+// glyphs start 13 to 16px under the frame, so a 30px crop always clears them with at least 1px to
+// spare. The preset row takes the caption's place, and its 2px top pad evens out the gap under
+// the frame. Single renders carry no caption and keep an even 13 to 16px margin, so they show whole.
+const CAPTION_BAND = 30;
+const captionBand = fromFrames ? CAPTION_BAND : 0;
+const cropHeight = (frame: ResolvedFrame) => Math.max(1, frame.height - captionBand);
 ---
 
-{initial && (
-  <figure class="iss-preview not-content" data-iss-preview>
-    <div class="iss-preview-head">
-      <div class="iss-preview-badge">
-        <Icon name="layers" size={13} />
-        <span>ISS preview</span>
-      </div>
-      {isMulti && (
-        <div class="iss-preview-pills" role="tablist" aria-label="Interactive ISS render presets">
-          {activeFrames.map((frame, i) => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={i === 0 ? 'true' : 'false'}
-              class:list={['iss-preview-pill', { 'is-active': i === 0 }]}
-              data-frame-light={frame.lightSrc}
-              data-frame-dark={frame.darkSrc}
-              data-frame-width={frame.width}
-              data-frame-height={frame.height}
-              data-frame-tw={frame.twClass ?? frame.label}
-              data-frame-typed={frame.typedCall ?? ''}
-            >
-              {frame.label}
-            </button>
-          ))}
+{presetEntry && presetSpec && (
+  <IssLiveCanvas
+    demoId={UTILITY_PRESET_DEMO_ID}
+    poster={src ?? ''}
+    width={UTILITY_PRESET_SIZE.width}
+    height={UTILITY_PRESET_SIZE.height}
+    alt={alt}
+    caption="Click a preset to apply it to the live Iced widget"
+    presetSpec={presetSpec}
+  />
+)}
+
+{initial && !presetEntry && (
+  <figure class="iss-studio not-content" data-iss-preview>
+    <div class="iss-studio-col" style={`--iss-w: ${initial.width};`} data-preview-col>
+      <div class="iss-studio-window iss-studio-window--still">
+        <div
+          class="iss-studio-crop"
+          style={`--iss-crop: ${initial.width} / ${cropHeight(initial)};`}
+          data-preview-crop
+          data-caption-band={captionBand}
+        >
+          <img
+            class="iss-studio-img iss-studio-img--light"
+            src={initial.lightSrc}
+            alt={alt}
+            width={initial.width}
+            height={initial.height}
+            loading="eager"
+            decoding="async"
+            data-preview-img="light"
+          />
+          <img
+            class="iss-studio-img iss-studio-img--dark"
+            src={initial.darkSrc}
+            alt={alt}
+            width={initial.width}
+            height={initial.height}
+            loading="eager"
+            decoding="async"
+            data-preview-img="dark"
+          />
         </div>
-      )}
-    </div>
-
-    <div class="iss-preview-stage">
-      <img
-        class="iss-preview-img iss-preview-img--light"
-        src={initial.lightSrc}
-        alt={alt}
-        width={initial.width}
-        height={initial.height}
-        style={`max-width: min(100%, ${initial.width}px);`}
-        loading="eager"
-        decoding="async"
-        data-preview-img="light"
-      />
-      <img
-        class="iss-preview-img iss-preview-img--dark"
-        src={initial.darkSrc}
-        alt={alt}
-        width={initial.width}
-        height={initial.height}
-        style={`max-width: min(100%, ${initial.width}px);`}
-        loading="eager"
-        decoding="async"
-        data-preview-img="dark"
-      />
-    </div>
-
-    {(isMulti || caption) && (
-      <figcaption class="iss-preview-foot">
-        {isMulti ? (
-          <div class="iss-preview-meta">
-            <code data-preview-tw>{initial.twClass ?? initial.label}</code>
-            {initial.typedCall && (
-              <>
-                <span class="iss-sep">/</span>
-                <code class="iss-typed-chip" data-preview-typed>{initial.typedCall}</code>
-              </>
-            )}
+        {isMulti && (
+          <div class="iss-studio-presets" role="radiogroup" aria-label="Render presets">
+            {activeFrames.map((frame, i) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={i === 0 ? 'true' : 'false'}
+                tabindex={i === 0 ? 0 : -1}
+                class="iss-studio-pill"
+                data-frame-light={frame.lightSrc}
+                data-frame-dark={frame.darkSrc}
+                data-frame-width={frame.width}
+                data-frame-height={frame.height}
+              >
+                {frame.label}
+              </button>
+            ))}
           </div>
-        ) : (
-          <span class="iss-preview-cap">{caption}</span>
         )}
-      </figcaption>
-    )}
+      </div>
+    </div>
+    {caption && <figcaption class="iss-studio-sr">{caption}</figcaption>}
   </figure>
 )}
 
@@ -152,196 +166,52 @@ const initial = activeFrames[0];
       root.dataset.bound = '1';
       const lightImg = root.querySelector<HTMLImageElement>('[data-preview-img="light"]');
       const darkImg = root.querySelector<HTMLImageElement>('[data-preview-img="dark"]');
-      const twOut = root.querySelector<HTMLElement>('[data-preview-tw]');
-      const typedOut = root.querySelector<HTMLElement>('[data-preview-typed]');
-      const pills = Array.from(root.querySelectorAll<HTMLButtonElement>('.iss-preview-pill'));
+      const crop = root.querySelector<HTMLElement>('[data-preview-crop]');
+      const col = root.querySelector<HTMLElement>('[data-preview-col]');
+      const pills = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-frame-light]'));
+      if (!pills.length) return;
 
       const applyFrame = (btn: HTMLButtonElement) => {
-        const nextLight = btn.dataset.frameLight;
-        const nextDark = btn.dataset.frameDark;
-        const nextW = btn.dataset.frameWidth;
-        const nextH = btn.dataset.frameHeight;
-
-        if (lightImg && nextLight) {
-          lightImg.src = nextLight;
-          if (nextW) {
-            lightImg.width = Number(nextW);
-            lightImg.style.maxWidth = `min(100%, ${nextW}px)`;
-          }
-          if (nextH) lightImg.height = Number(nextH);
+        const { frameLight, frameDark, frameWidth, frameHeight } = btn.dataset;
+        if (lightImg && frameLight) lightImg.src = frameLight;
+        if (darkImg && frameDark) darkImg.src = frameDark;
+        const w = Number(frameWidth);
+        const h = Number(frameHeight);
+        if (w > 0 && h > 0) {
+          [lightImg, darkImg].forEach((img) => {
+            if (!img) return;
+            img.width = w;
+            img.height = h;
+          });
+          const band = Number(crop?.dataset.captionBand || 0);
+          crop?.style.setProperty('--iss-crop', `${w} / ${Math.max(1, h - band)}`);
+          col?.style.setProperty('--iss-w', String(w));
         }
-        if (darkImg && nextDark) {
-          darkImg.src = nextDark;
-          if (nextW) {
-            darkImg.width = Number(nextW);
-            darkImg.style.maxWidth = `min(100%, ${nextW}px)`;
-          }
-          if (nextH) darkImg.height = Number(nextH);
-        }
-
-        if (twOut && btn.dataset.frameTw) twOut.textContent = btn.dataset.frameTw;
-        if (typedOut && btn.dataset.frameTyped) typedOut.textContent = btn.dataset.frameTyped;
         pills.forEach((p) => {
           const on = p === btn;
-          p.classList.toggle('is-active', on);
-          p.setAttribute('aria-selected', on ? 'true' : 'false');
+          p.setAttribute('aria-checked', on ? 'true' : 'false');
+          p.tabIndex = on ? 0 : -1;
         });
       };
 
-      pills.forEach((btn) => {
+      pills.forEach((btn, i) => {
         btn.addEventListener('click', () => applyFrame(btn));
+        btn.addEventListener('keydown', (e) => {
+          const last = pills.length - 1;
+          const next =
+            e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i === last ? 0 : i + 1)
+            : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i === 0 ? last : i - 1)
+            : e.key === 'Home' ? 0
+            : e.key === 'End' ? last
+            : -1;
+          if (next < 0) return;
+          e.preventDefault();
+          pills[next].focus();
+          applyFrame(pills[next]);
+        });
       });
     });
   }
   initIssPreviews();
   document.addEventListener('astro:page-load', initIssPreviews);
 </script>
-
-<style>
-  .iss-preview {
-    margin: 1.25rem 0 1.5rem;
-    border-radius: 14px;
-    overflow: hidden;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow);
-  }
-
-  .iss-preview-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem;
-    padding: 0.6rem 0.9rem;
-    border-bottom: 1px solid var(--iss-line);
-    background: var(--iss-head);
-  }
-
-  .iss-preview-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.74rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--sl-color-text-accent);
-  }
-
-  .iss-preview-pills {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    padding: 3px;
-    border-radius: 11px;
-    background: var(--iss-head);
-    border: 1px solid var(--iss-line);
-  }
-
-  .iss-preview-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 32px;
-    border: none;
-    background: transparent;
-    color: var(--iss-muted);
-    font-family: inherit;
-    font-size: 0.75rem;
-    font-weight: 500;
-    padding: 0.35rem 0.75rem;
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-      color 140ms var(--iss-ease),
-      background-color 140ms var(--iss-ease),
-      transform 140ms var(--iss-ease);
-  }
-
-  .iss-preview-pill:hover {
-    color: var(--iss-ink);
-  }
-
-  .iss-preview-pill:active {
-    transform: scale(0.965);
-  }
-
-  .iss-preview-pill.is-active {
-    background: var(--iss-accent-soft);
-    color: var(--iss-current-ink, var(--sl-color-text-accent));
-    font-weight: 600;
-  }
-
-  .iss-preview-stage {
-    background: var(--iss-stage-bg);
-    display: grid;
-    place-items: center;
-    padding: 0.75rem 1rem;
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .iss-preview-stage .iss-preview-img {
-    width: 100%;
-    height: auto;
-    min-width: 0;
-    border-radius: 0;
-  }
-
-  .iss-preview-stage .iss-preview-img--light {
-    display: none;
-  }
-
-  .iss-preview-stage .iss-preview-img--dark {
-    display: block;
-  }
-
-  :global(:root[data-theme='light']) .iss-preview-stage .iss-preview-img--light {
-    display: block;
-  }
-
-  :global(:root[data-theme='light']) .iss-preview-stage .iss-preview-img--dark {
-    display: none;
-  }
-
-  .iss-preview-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.55rem 0.9rem;
-    border-top: 1px solid var(--iss-line);
-    font-size: 0.76rem;
-    color: var(--iss-ink-2);
-  }
-
-  .iss-preview-meta {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .iss-preview-meta code {
-    font-family: var(--sl-font-mono);
-    font-size: 0.74rem;
-    padding: 0.14rem 0.45rem;
-    border-radius: 5px;
-    background: var(--sl-color-bg-inline-code);
-    color: var(--iss-ink);
-  }
-
-  .iss-typed-chip {
-    color: var(--sl-color-text-accent) !important;
-  }
-
-  .iss-sep {
-    opacity: 0.45;
-  }
-
-  .iss-engine-tag {
-    font-size: 0.7rem;
-    color: var(--iss-muted);
-  }
-</style>

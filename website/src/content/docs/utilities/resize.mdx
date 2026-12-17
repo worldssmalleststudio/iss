@@ -4,7 +4,7 @@ description: "Utilities for controlling whether an element exposes horizontal, v
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for controlling whether an element exposes horizontal, vertical, or bidirectional resize handles.
 
@@ -13,10 +13,13 @@ Utilities for controlling whether an element exposes horizontal, vertical, or bi
   <a class="iss-pill" href="https://tailwindcss.com/docs/resize" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
-  src="util-resize.webp"
+<IssLiveCanvas
+  demoId="util-resize"
+  poster="util-resize.webp"
+  width={680}
+  height={264}
   alt="Iced + ISS preview demonstrating resize"
-  caption="ISS preview for resize"
+  caption="Drag the corner handle to resize the live Iced surface across resize presets"
 />
 
 ## Examples

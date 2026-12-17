@@ -23,6 +23,7 @@ export const previewapp_pointer_down: (a: number, b: number, c: number, d: numbe
 export const previewapp_pointer_leave: (a: number) => void;
 export const previewapp_pointer_move: (a: number, b: number, c: number) => void;
 export const previewapp_pointer_up: (a: number, b: number, c: number, d: number) => void;
+export const previewapp_pointer_wheel: (a: number, b: number, c: number, d: number, e: number) => void;
 export const previewapp_render_frame: (a: number) => number;
 export const previewapp_resize: (a: number, b: number, c: number, d: number) => void;
 export const previewapp_resize_physical: (a: number, b: number, c: number, d: number) => void;
@@ -32,6 +33,7 @@ export const previewapp_set_blur_px: (a: number, b: number) => void;
 export const previewapp_set_demo: (a: number, b: number, c: number) => [number, number];
 export const previewapp_set_look: (a: number, b: number) => void;
 export const previewapp_set_params: (a: number, b: number, c: number) => void;
+export const previewapp_set_preset_spec: (a: number, b: number, c: number) => number;
 export const previewapp_set_reduced_motion: (a: number, b: number) => void;
 export const previewapp_set_tw_classes: (a: number, b: number, c: number) => number;
 export const previewapp_state_mask: (a: number) => number;

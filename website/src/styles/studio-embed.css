@@ -1,0 +1,402 @@
+/*
+ * Studio embed shell for every docs preview (IssPreview stills and IssLiveCanvas demos).
+ *
+ * Anatomy, matched to the home page bento: one scene (the home stage backdrop for the active look)
+ * holding one window, which is the ISS render itself at 1:1. No head bar, no foot bar, no extra
+ * card. The window clips at --iss-r (32px by default) because util renders draw their frame 16px
+ * in with a 16px radius (rounded-2xl), so 16 + 16 keeps both curves concentric. Below its logical
+ * width the render scales down, so the radius scales with it in container units (r / w * 100cqi).
+ */
+
+:root {
+  --iss-scene: url('/assets/backdrops/backdrop-daylight.webp') center 42% / cover no-repeat, #dbe8f5;
+  --iss-scene-ring: rgba(17, 22, 34, 0.08);
+  --iss-window-ring: rgba(17, 22, 34, 0.09);
+  --iss-window-lip: rgba(255, 255, 255, 0.7);
+  --iss-window-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.08),
+    0 10px 24px -8px rgba(15, 23, 42, 0.22),
+    0 30px 60px -24px rgba(15, 23, 42, 0.30);
+  --iss-btn: #141a28;
+  --iss-btn-ink: #f8fafd;
+  --iss-badge-bg: rgba(255, 255, 255, 0.74);
+  --iss-badge-ring: rgba(255, 255, 255, 0.65);
+  --iss-badge-ink: #1f2838;
+}
+
+:root {
+  /* Quiet keyboard focus ring: a low-contrast accent tint, never a solid bright line on dark scenes. */
+  --iss-focus-ring: color-mix(in srgb, var(--sl-color-accent) 40%, transparent);
+}
+
+:root[data-look='roki'],
+:root[data-theme='dark']:not([data-look]) {
+  --iss-scene: url('/assets/backdrops/backdrop-midnight.webp') center 58% / cover no-repeat, #14161b;
+  --iss-scene-ring: rgba(255, 255, 255, 0.07);
+  --iss-window-ring: rgba(255, 255, 255, 0.10);
+  --iss-window-lip: rgba(255, 255, 255, 0.06);
+  --iss-window-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.40),
+    0 12px 28px -8px rgba(0, 0, 0, 0.55),
+    0 32px 64px -24px rgba(0, 0, 0, 0.70);
+  --iss-btn: #f3f4f6;
+  --iss-btn-ink: #0d0e12;
+  --iss-badge-bg: rgba(13, 14, 18, 0.62);
+  --iss-badge-ring: rgba(255, 255, 255, 0.10);
+  --iss-badge-ink: #e5e7eb;
+}
+
+:root[data-look='carbon'] {
+  --iss-scene: url('/assets/backdrops/backdrop-carbon.webp') center 50% / cover no-repeat, #18181b;
+  --iss-scene-ring: rgba(255, 255, 255, 0.07);
+  --iss-window-ring: rgba(255, 255, 255, 0.10);
+  --iss-window-lip: rgba(255, 255, 255, 0.06);
+  --iss-window-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.40),
+    0 12px 28px -8px rgba(0, 0, 0, 0.55),
+    0 32px 64px -24px rgba(0, 0, 0, 0.70);
+  --iss-btn: #f5e027;
+  --iss-btn-ink: #111113;
+  --iss-badge-bg: rgba(17, 17, 19, 0.64);
+  --iss-badge-ring: rgba(255, 255, 255, 0.10);
+  --iss-badge-ink: #e4e4e7;
+}
+
+:root[data-look='swiss'] {
+  --iss-scene: url('/assets/backdrops/backdrop-swiss.webp') center 50% / cover no-repeat, #f5f4f3;
+  --iss-btn: #d63a24;
+  --iss-btn-ink: #ffffff;
+}
+
+:root[data-look='paper'] {
+  --iss-scene: url('/assets/backdrops/backdrop-paper.webp') center 50% / cover no-repeat, #e7dbc7;
+  --iss-scene-ring: rgba(38, 30, 22, 0.10);
+  --iss-window-ring: rgba(38, 30, 22, 0.12);
+  --iss-btn: #261e16;
+  --iss-btn-ink: #faf6ec;
+  --iss-badge-ink: #261e16;
+}
+
+/* ---------- Scene ---------- */
+
+.iss-studio {
+  position: relative;
+  isolation: isolate;
+  margin: 1.75rem 0 2.25rem;
+  padding: 40px;
+  border-radius: 22px;
+  background: var(--iss-scene);
+  box-shadow: inset 0 0 0 1px var(--iss-scene-ring);
+}
+
+/*
+ * Out-of-focus surround, for demos that paint the look's own scene photo inside the render (the
+ * glass pass). The same photo sharp on both sides of the window reads as a repeat; softening the
+ * outside one keeps the ISS pixels as the only thing in focus. The pseudo overhangs by 24px so the
+ * blur has no transparent fringe, and overflow: clip trims it to the rounded scene without adding
+ * scrollable overflow on phones (clip-path alone would still widen the page).
+ */
+.iss-studio--soft-scene {
+  overflow: clip;
+}
+
+.iss-studio--soft-scene::before,
+.iss-studio--soft-scene::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+
+.iss-studio--soft-scene::before {
+  inset: -24px;
+  z-index: -1;
+  background: var(--iss-scene);
+  filter: blur(16px) saturate(1.06);
+}
+
+/* The negative layer covers the scene ring, so it is drawn again on top. */
+.iss-studio--soft-scene::after {
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--iss-scene-ring);
+}
+
+/* Column that the window and badge share. It is the size container for the window radius. */
+.iss-studio-col {
+  --iss-r: 32;
+  position: relative;
+  width: min(100%, var(--iss-w, 680) * 1px);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+/* ---------- Window: the ISS render at 1:1 ---------- */
+
+.iss-studio-window {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: min(calc(var(--iss-r) * 1px), calc(var(--iss-r) / var(--iss-w, 680) * 100cqi));
+  box-shadow: var(--iss-window-shadow);
+}
+
+/* Hairline ring and top lip drawn above the pixels, so the canvas cannot cover them. */
+.iss-studio-window::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px var(--iss-window-ring),
+    inset 0 1px 0 var(--iss-window-lip);
+}
+
+.iss-studio-window--still {
+  background: var(--iss-stage-bg);
+}
+
+.iss-studio-window--live {
+  background: var(--iss-live-stage-bg, var(--iss-stage-bg));
+}
+
+.iss-studio-window--banded {
+  padding-bottom: 2px;
+}
+
+.iss-studio-window:has(canvas:focus-visible) {
+  outline: 1px solid var(--iss-focus-ring);
+  outline-offset: 3px;
+}
+
+/* Still renders: the bottom band of a multi-frame render holds a baked class caption. The crop
+   drops it (IssPreview CAPTION_BAND) and the preset row takes its place. */
+.iss-studio-crop {
+  overflow: hidden;
+  aspect-ratio: var(--iss-crop);
+}
+
+.iss-studio-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.iss-studio-img--light {
+  display: none;
+}
+
+:root[data-theme='light'] .iss-studio-img--light {
+  display: block;
+}
+
+:root[data-theme='light'] .iss-studio-img--dark {
+  display: none;
+}
+
+/* Live canvases: the stage keeps the canvas at its full logical aspect, so a caption crop only
+   clips pixels and never squeezes the Iced layout. Poster until the canvas paints, then canvas. */
+.iss-studio-stage {
+  position: relative;
+  width: 100%;
+}
+
+.iss-live-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: opacity 160ms var(--iss-ease);
+}
+
+.iss-live-poster--light {
+  display: none;
+}
+
+:root[data-theme='light'] .iss-live-poster--light {
+  display: block;
+}
+
+:root[data-theme='light'] .iss-live-poster--dark {
+  display: none;
+}
+
+.iss-live-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  outline: none;
+  touch-action: pan-y;
+  transition: opacity 160ms var(--iss-ease);
+}
+
+.iss-live-canvas:focus,
+.iss-live-canvas:focus-visible {
+  outline: none;
+}
+
+.iss-studio.is-live .iss-live-canvas {
+  opacity: 1;
+}
+
+.iss-studio.is-live .iss-live-poster {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- Presets (still renders) ---------- */
+
+.iss-studio-presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 2px 16px 16px;
+}
+
+.iss-studio-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--iss-line);
+  background: var(--iss-surface);
+  color: var(--iss-ink-2);
+  font-family: var(--sl-font);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition:
+    transform 140ms var(--iss-ease),
+    background-color 160ms var(--iss-ease),
+    color 160ms var(--iss-ease),
+    border-color 160ms var(--iss-ease);
+}
+
+/* 44px tall hit area without growing the pill; the 3px sides meet across the 6px gap. */
+.iss-studio-pill::before {
+  content: '';
+  position: absolute;
+  inset: -8px -3px;
+}
+
+/* When the render scales below about 70%, the pills scale with it so they never outweigh it. */
+@container (max-width: 480px) {
+  .iss-studio-presets {
+    gap: 4px;
+    padding: 0 10px 10px;
+  }
+
+  .iss-studio-pill {
+    min-height: 24px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .iss-studio-pill::before {
+    inset: -10px -2px;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .iss-studio-pill:hover {
+    color: var(--iss-ink);
+    border-color: var(--iss-line-hi);
+  }
+}
+
+.iss-studio-pill:active {
+  transform: scale(0.965);
+}
+
+.iss-studio-pill:focus-visible {
+  outline: 2px solid var(--iss-focus-ring);
+  outline-offset: 2px;
+}
+
+.iss-studio-pill[aria-checked='true'] {
+  background: var(--iss-btn);
+  color: var(--iss-btn-ink);
+  border-color: transparent;
+}
+
+/* ---------- Live badge ---------- */
+
+.iss-studio-badge {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 9px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 8px;
+  border-radius: 999px;
+  background: var(--iss-badge-bg);
+  box-shadow: inset 0 0 0 1px var(--iss-badge-ring);
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+  color: var(--iss-badge-ink);
+  font-family: var(--sl-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity 200ms var(--iss-ease),
+    transform 200ms var(--iss-ease);
+}
+
+.iss-studio-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sl-color-accent);
+}
+
+.iss-studio.is-live .iss-studio-badge {
+  opacity: 1;
+  transform: none;
+}
+
+.iss-studio-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .iss-studio {
+    padding: 12px;
+    border-radius: 18px;
+  }
+
+  .iss-studio-badge {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iss-studio-pill,
+  .iss-studio-badge {
+    transition-property: opacity, background-color, color, border-color;
+  }
+
+  .iss-studio-pill:active {
+    transform: none;
+  }
+}

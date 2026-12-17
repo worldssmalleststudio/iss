@@ -4,7 +4,7 @@ description: "Utilities for configuring scroll snapping axes and strictness on a
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for configuring scroll snapping axes and strictness on a scroll container.
 
@@ -13,10 +13,13 @@ Utilities for configuring scroll snapping axes and strictness on a scroll contai
   <a class="iss-pill" href="https://tailwindcss.com/docs/scroll-snap-type" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
-  src="util-scroll-snap-type.webp"
+<IssLiveCanvas
+  demoId="util-scroll-snap-type"
+  poster="util-scroll-snap-type.webp"
+  width={680}
+  height={264}
   alt="Iced + ISS preview demonstrating scroll-snap-type"
-  caption="ISS preview for scroll-snap-type"
+  caption="Drag, scroll, or step the horizontal snap rail across mandatory, proximity, and alignment modes"
 />
 
 ## Examples

@@ -203,6 +203,15 @@ export class PreviewApp {
         wasm.previewapp_pointer_up(this.__wbg_ptr, x, y, button);
     }
     /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} dx
+     * @param {number} dy
+     */
+    pointer_wheel(x, y, dx, dy) {
+        wasm.previewapp_pointer_wheel(this.__wbg_ptr, x, y, dx, dy);
+    }
+    /**
      * Renders into the persistent `rgba_buf` ONLY if hovered bounds, cursor, widget state, or
      * drawn primitives actually changed since the previous paint. Returns `true` if new pixels
      * were written and JS should blit `rgba_ptr()`/`rgba_len()` via `putImageData`.
@@ -281,6 +290,19 @@ export class PreviewApp {
      */
     set_params(a, b) {
         wasm.previewapp_set_params(this.__wbg_ptr, a, b);
+    }
+    /**
+     * Configures the universal `util-preset` stage from a preset spec (see
+     * `demos::util_preset`). Returns `true` when every preset class parses cleanly; otherwise
+     * the first diagnostic is readable via `tw_diagnostic()`.
+     * @param {string} spec
+     * @returns {boolean}
+     */
+    set_preset_spec(spec) {
+        const ptr0 = passStringToWasm0(spec, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.previewapp_set_preset_spec(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
     }
     /**
      * Forwards the host `prefers-reduced-motion: reduce` setting to active demos.

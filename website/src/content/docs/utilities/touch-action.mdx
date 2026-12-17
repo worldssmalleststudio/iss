@@ -4,7 +4,7 @@ description: "Utilities for controlling permitted touch pan and pinch-zoom gestu
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for controlling permitted touch pan and pinch-zoom gestures on an element.
 
@@ -13,10 +13,13 @@ Utilities for controlling permitted touch pan and pinch-zoom gestures on an elem
   <a class="iss-pill" href="https://tailwindcss.com/docs/touch-action" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
-  src="util-touch-action.webp"
+<IssLiveCanvas
+  demoId="util-touch-action"
+  poster="util-touch-action.webp"
+  width={680}
+  height={260}
   alt="Iced + ISS preview demonstrating touch-action"
-  caption="ISS preview for touch-action"
+  caption="Drag each gesture pad to compare 2D pan, horizontal spring track, and custom vector steering"
 />
 
 ## Examples

@@ -49,6 +49,7 @@ interface IssPreviewInstance {
   set_tw_classes?(classes: string): boolean;
   tw_diagnostic?(): string;
   set_blur_px?(blurPx: number): void;
+  set_preset_spec?(spec: string): boolean;
   cursor(): string;
   rgba_ptr(): number;
   rgba_len(): number;
@@ -60,6 +61,7 @@ interface IssPreviewInstance {
   pointer_down(x: number, y: number, button: number): void;
   pointer_up(x: number, y: number, button: number): void;
   pointer_leave(): void;
+  pointer_wheel?(x: number, y: number, dx: number, dy: number): void;
   key_down(
     key: string,
     text: string,
@@ -96,6 +98,7 @@ type InMessage =
       params?: [number, number] | null;
       blurPx?: number | null;
       twClasses?: string | null;
+      presetSpec?: string | null;
     }
   | {
       type: 'resize';
@@ -117,6 +120,7 @@ type InMessage =
   | { type: 'pointer_down'; id: number; x: number; y: number; button: number }
   | { type: 'pointer_up'; id: number; x: number; y: number; button: number }
   | { type: 'pointer_leave'; id: number }
+  | { type: 'pointer_wheel'; id: number; x: number; y: number; dx: number; dy: number }
   | {
       type: 'key_down';
       id: number;
@@ -568,6 +572,9 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
       if (msg.twClasses !== undefined && msg.twClasses !== null && typeof app.set_tw_classes === 'function') {
         app.set_tw_classes(msg.twClasses);
       }
+      if (msg.presetSpec && typeof app.set_preset_spec === 'function') {
+        app.set_preset_spec(msg.presetSpec);
+      }
 
       const offscreen = msg.canvas ?? null;
       if (offscreen && (offscreen.width !== msg.physW || offscreen.height !== msg.physH)) {
@@ -784,6 +791,17 @@ self.onmessage = async (ev: MessageEvent<InMessage>) => {
         renderAndPublish(entry, true);
         scheduleTick(entry);
         wakeAmbientEntries(entry.id);
+        break;
+      }
+
+      case 'pointer_wheel': {
+        if (typeof entry.app.pointer_wheel === 'function') {
+          entry.hovered = true;
+          entry.lastInteractionTs = performance.now();
+          entry.app.pointer_wheel(msg.x, msg.y, msg.dx, msg.dy);
+          renderAndPublish(entry, false);
+          scheduleTick(entry);
+        }
         break;
       }
 

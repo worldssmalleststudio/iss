@@ -1,0 +1,394 @@
+<!doctype html>
+<!--
+  ISS social card (1200x630), rendered by scripts/og/render-og-card.mjs into public/og-v03.png.
+  Daylight Glass look from the live landing page: sky veils, 4x4 Bayer dither, orbit rings,
+  the flat Cat Mark with the Inter "ISS" wordmark, and a frosted widget over the daylight backdrop.
+  Bump the output filename whenever this card changes so X and Cloudflare fetch the new image.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ISS social card</title>
+    <style>
+      @font-face { font-family: 'Inter'; src: url('/public/fonts/Inter-Regular.otf') format('opentype'); font-weight: 400; }
+      @font-face { font-family: 'Inter'; src: url('/public/fonts/Inter-Medium.otf') format('opentype'); font-weight: 500; }
+      @font-face { font-family: 'Inter'; src: url('/public/fonts/Inter-SemiBold.otf') format('opentype'); font-weight: 600; }
+      @font-face { font-family: 'Inter'; src: url('/public/fonts/Inter-Bold.otf') format('opentype'); font-weight: 700; }
+      @font-face {
+        font-family: 'JetBrains Mono';
+        src: url('/node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+        font-weight: 100 800;
+      }
+
+      :root {
+        --ink: #111622;
+        --ink-2: #445066;
+        --muted: #67738a;
+        --line: rgba(17, 22, 34, 0.085);
+        --accent: #1e78b8;
+        --accent-soft: rgba(30, 120, 184, 0.10);
+        --accent-deep: #134f7b;
+        --warm-soft: rgba(224, 152, 58, 0.16);
+        --warm-deep: #7a4408;
+        --rose-soft: rgba(206, 86, 108, 0.13);
+        --rose-deep: #8f263c;
+        --spec: rgba(255, 255, 255, 0.92);
+      }
+
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        font-family: 'Inter', system-ui, sans-serif;
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: geometricPrecision;
+        font-feature-settings: 'ss01' 0;
+      }
+
+      .card {
+        position: relative;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        background:
+          radial-gradient(70% 62% at 26% 0%, rgba(132, 198, 248, 0.58) 0%, rgba(190, 226, 252, 0.26) 48%, transparent 80%),
+          radial-gradient(52% 60% at 96% 6%, rgba(144, 204, 248, 0.46) 0%, rgba(202, 230, 250, 0.18) 54%, transparent 82%),
+          radial-gradient(60% 70% at 92% 100%, rgba(250, 218, 162, 0.56) 0%, rgba(252, 235, 202, 0.22) 54%, transparent 82%),
+          radial-gradient(48% 56% at 4% 100%, rgba(252, 226, 180, 0.40) 0%, rgba(253, 238, 210, 0.14) 56%, transparent 84%),
+          linear-gradient(180deg, #e4f0fb 0%, #f4f8fc 44%, #f9f4ec 100%);
+      }
+
+      /* Hard pixel Bayer field, same 4x4 matrix and ink as the live DitherBackdrop. */
+      .dither {
+        position: absolute;
+        inset: 0;
+        width: 1200px;
+        height: 630px;
+        image-rendering: pixelated;
+        opacity: 0.17;
+      }
+
+      .orbit {
+        position: absolute;
+        inset: 0;
+        color: var(--ink);
+        opacity: 0.07;
+        /* Rings orbit the floating stage and fade out before the text column. */
+        -webkit-mask-image: linear-gradient(90deg, transparent 0, transparent 600px, #000 680px);
+        mask-image: linear-gradient(90deg, transparent 0, transparent 600px, #000 680px);
+      }
+
+      /* ---------- Left column: lockup, headline, lede, install command ---------- */
+      .copy {
+        position: absolute;
+        left: 80px;
+        top: 74px;
+        width: 600px;
+      }
+
+      .lockup {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+      }
+      .lockup svg { width: 66px; height: 66px; display: block; }
+      .lockup-word {
+        font-weight: 700;
+        font-size: 50px;
+        letter-spacing: -0.045em;
+        line-height: 1;
+        transform: translateY(0.06em);
+      }
+      .ver {
+        margin-left: 6px;
+        padding: 7px 14px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--accent-soft);
+        color: var(--accent-deep);
+        font-size: 21px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        line-height: 1;
+        box-shadow: inset 0 1px 0 var(--spec), 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.045);
+      }
+
+      h1 {
+        margin: 54px 0 0;
+        font-weight: 700;
+        font-size: 72px;
+        line-height: 1.02;
+        letter-spacing: -0.048em;
+        color: var(--ink);
+      }
+
+      .lede {
+        margin: 26px 0 0;
+        width: 520px;
+        font-size: 27px;
+        line-height: 1.36;
+        letter-spacing: -0.012em;
+        color: var(--ink-2);
+      }
+
+      .cmd {
+        position: absolute;
+        left: 80px;
+        bottom: 66px;
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        padding: 13px 22px 13px 22px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.86);
+        border: 1px solid var(--line);
+        box-shadow: inset 0 1px 0 var(--spec), 0 2px 6px rgba(15, 23, 42, 0.045), 0 18px 42px rgba(15, 23, 42, 0.075);
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 21px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        color: var(--ink);
+      }
+      .cmd .prompt { color: var(--accent); font-weight: 600; }
+
+      /* ---------- Right column: floating stage with a frosted native widget ---------- */
+      .stage {
+        position: absolute;
+        right: 64px;
+        top: 62px;
+        width: 456px;
+        height: 506px;
+        padding: 12px;
+        border-radius: 32px;
+        background: rgba(255, 255, 255, 0.74);
+        border: 1px solid rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(14px) saturate(1.1);
+        box-shadow:
+          inset 0 1px 0 var(--spec),
+          0 4px 12px rgba(15, 23, 42, 0.05),
+          0 28px 64px rgba(15, 23, 42, 0.12),
+          0 60px 120px rgba(30, 120, 184, 0.10);
+      }
+
+      .sky {
+        position: relative;
+        height: 410px;
+        border-radius: 22px;
+        overflow: hidden;
+        background: url('/public/assets/backdrops/backdrop-daylight.webp') 24.3% 3.3% / auto 160% no-repeat, #8cc2ec;
+        box-shadow: inset 0 0 0 1px rgba(17, 22, 34, 0.06);
+      }
+
+      .widget {
+        position: absolute;
+        left: 26px;
+        right: 26px;
+        top: 96px;
+        padding: 22px 22px 22px;
+        border-radius: 28px;
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.84) 0%, rgba(246, 250, 255, 0.70) 100%);
+        border: 1px solid rgba(255, 255, 255, 0.92);
+        backdrop-filter: blur(24px) saturate(1.25);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.95),
+          0 2px 6px rgba(15, 23, 42, 0.06),
+          0 24px 48px rgba(15, 23, 42, 0.16);
+      }
+
+      .w-head { display: flex; align-items: center; gap: 15px; }
+      .art {
+        width: 58px;
+        height: 58px;
+        flex: 0 0 auto;
+        border-radius: 15px;
+        background: url('/public/assets/backdrops/backdrop-daylight.webp') 34% 30% / auto 260% no-repeat;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 4px 12px rgba(15, 23, 42, 0.14);
+      }
+      .w-meta { flex: 1 1 auto; min-width: 0; }
+      .w-title { font-size: 23px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; color: var(--ink); }
+      .w-sub { margin-top: 4px; font-size: 16.5px; font-weight: 400; letter-spacing: -0.005em; line-height: 1.2; color: var(--ink-2); }
+      .w-star {
+        width: 40px;
+        height: 40px;
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.9);
+        box-shadow: inset 0 0 0 1px rgba(17, 22, 34, 0.06), 0 2px 6px rgba(15, 23, 42, 0.06);
+        color: var(--accent);
+      }
+
+      .track {
+        position: relative;
+        margin: 24px 2px 0;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(17, 22, 34, 0.12);
+      }
+      .track i {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 63%;
+        border-radius: 999px;
+        background: var(--ink);
+      }
+
+      .controls {
+        margin-top: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 34px;
+        color: #2a3346;
+      }
+      .play {
+        width: 56px;
+        height: 56px;
+        display: grid;
+        place-items: center;
+        border-radius: 999px;
+        background: #141a28;
+        color: #f8fafd;
+        box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
+      }
+
+      .chips {
+        display: flex;
+        gap: 10px;
+        padding: 18px 4px 0;
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 19px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+      }
+      .chip {
+        padding: 9px 14px 10px;
+        border-radius: 999px;
+        line-height: 1;
+        border: 1px solid var(--line);
+      }
+      .chip.blue { background: var(--accent-soft); color: var(--accent-deep); }
+      .chip.warm { background: var(--warm-soft); color: var(--warm-deep); }
+      .chip.rose { background: var(--rose-soft); color: var(--rose-deep); }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="card">
+      <canvas class="dither" id="dither" width="86" height="45"></canvas>
+
+      <svg class="orbit" viewBox="0 0 1200 630" aria-hidden="true">
+        <circle cx="908" cy="315" r="330" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="908" cy="315" r="460" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="642" cy="119" r="7" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="660" cy="585" r="5" fill="none" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+
+      <div class="copy">
+        <div class="lockup">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M9.5 25.5L18 6L29 22.8L35 22.8L46 6L54.5 25.5A24 24 0 1 1 9.5 25.5Z" fill="#FFF6EE" stroke="#181A22" stroke-width="4.2" stroke-linejoin="round" />
+            <path d="M16.2 20.6L18.2 14.9Q18.6 13.8 19.2 14.8L22.6 20.4Q23.1 21.2 22.1 21.3L17.1 21.6Q15.8 21.6 16.2 20.6Z" fill="#F5A3AE" />
+            <path d="M47.8 20.6L45.8 14.9Q45.4 13.8 44.8 14.8L41.4 20.4Q40.9 21.2 41.9 21.3L46.9 21.6Q48.2 21.6 47.8 20.6Z" fill="#F5A3AE" />
+            <ellipse cx="18.6" cy="46.2" rx="3.7" ry="2.25" fill="#F5A3AE" />
+            <ellipse cx="45.4" cy="46.2" rx="3.7" ry="2.25" fill="#F5A3AE" />
+            <path d="M18.6 40Q22.2 34.8 25.8 40" fill="none" stroke="#181A22" stroke-width="3.6" stroke-linecap="round" />
+            <path d="M38.2 40Q41.8 34.8 45.4 40" fill="none" stroke="#181A22" stroke-width="3.6" stroke-linecap="round" />
+            <path d="M27.2 46.8Q29.6 50.2 32 46.8Q34.4 50.2 36.8 46.8" fill="none" stroke="#181A22" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="lockup-word">ISS</span>
+          <span class="ver">v0.3</span>
+        </div>
+
+        <h1>Tailwind CSS<br />for native Rust.</h1>
+        <p class="lede">Style Iced apps with Tailwind classes, checked when your app compiles.</p>
+      </div>
+
+      <div class="cmd"><span class="prompt">$</span><span>cargo add iced iss</span></div>
+
+      <div class="stage">
+        <div class="sky">
+          <div class="widget">
+            <div class="w-head">
+              <div class="art"></div>
+              <div class="w-meta">
+                <div class="w-title">Soft Static</div>
+                <div class="w-sub">Kibby and the Iced Loops</div>
+              </div>
+              <div class="w-star">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 3.5l2.6 5.3 5.9.86-4.25 4.14 1 5.86L12 16.9l-5.25 2.76 1-5.86L3.5 9.66l5.9-.86z" />
+                </svg>
+              </div>
+            </div>
+            <div class="track"><i></i></div>
+            <div class="controls">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M18 6.6v10.8a.7.7 0 0 1-1.08.58L9 12.58a.7.7 0 0 1 0-1.16l7.92-5.4A.7.7 0 0 1 18 6.6z" fill="currentColor" stroke="none" /><path d="M6.5 6v12" />
+              </svg>
+              <div class="play">
+                <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="6.75" y="5.25" width="3.75" height="13.5" rx="1.1" fill="currentColor" /><rect x="13.5" y="5.25" width="3.75" height="13.5" rx="1.1" fill="currentColor" />
+                </svg>
+              </div>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6.6v10.8a.7.7 0 0 0 1.08.58L15 12.58a.7.7 0 0 0 0-1.16L7.08 6.02A.7.7 0 0 0 6 6.6z" fill="currentColor" stroke="none" /><path d="M17.5 6v12" />
+              </svg>
+            </div>
+          </div>
+        </div>
+        <div class="chips">
+          <span class="chip blue">rounded-3xl</span>
+          <span class="chip warm">backdrop-blur-xl</span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // 14px cells, 4x4 ordered Bayer, cream look ink (#1e78b8), as in DitherBackdrop.astro.
+      const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+      const SHAPES = [
+        { kind: 'top-right', u0: 0.5, v0: 0.62, base: 0.08, peak: 0.46, gamma: 0.85 },
+        { kind: 'top-right', u0: 0.66, v0: 0.92, base: 0.08, peak: 0.46, gamma: 0.85 },
+        { kind: 'bottom-right', u0: 0.54, v0: 0.46, base: 0.08, peak: 0.46, gamma: 0.85 },
+      ];
+      function evalShape(s, u, v) {
+        const t = s.kind === 'top-right'
+          ? (u - s.u0) / (1 - s.u0) - v / s.v0
+          : (u - s.u0) / (1 - s.u0) - (1 - v) / (1 - s.v0);
+        if (t <= 0) return 0;
+        return s.base + (s.peak - s.base) * Math.pow(Math.min(1, t), s.gamma);
+      }
+      function field(u, v) {
+        let sum = 0, hits = 0;
+        for (const s of SHAPES) { const d = evalShape(s, u, v); if (d > 0) { sum += d; hits++; } }
+        if (!hits) return 0;
+        return hits > 1 ? Math.min(0.94, sum + 0.16 * (hits - 1)) : sum;
+      }
+      const canvas = document.getElementById('dither');
+      const ctx = canvas.getContext('2d');
+      const cols = canvas.width, rows = canvas.height, cell = 14;
+      const img = ctx.createImageData(cols, rows);
+      for (let y = 0; y < rows; y++) {
+        const v = Math.min(1, ((y + 0.5) * cell) / 630);
+        for (let x = 0; x < cols; x++) {
+          const u = Math.min(1, ((x + 0.5) * cell) / 1200);
+          const d = field(u, v);
+          if (d > 0 && d > (BAYER4[(y & 3) * 4 + (x & 3)] + 0.5) / 16) {
+            const i = (y * cols + x) * 4;
+            img.data[i] = 0x1e; img.data[i + 1] = 0x78; img.data[i + 2] = 0xb8; img.data[i + 3] = 255;
+          }
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      canvas.style.width = cols * cell + 'px';
+      canvas.style.height = rows * cell + 'px';
+      document.body.dataset.ready = 'true';
+    </script>
+  </body>
+</html>

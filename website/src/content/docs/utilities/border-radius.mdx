@@ -4,7 +4,7 @@ description: "Utilities for controlling uniform, per-side, per-corner, and logic
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for controlling uniform, per-side, per-corner, and logical corner rounding.
 
@@ -13,9 +13,13 @@ Utilities for controlling uniform, per-side, per-corner, and logical corner roun
   <a class="iss-pill" href="https://tailwindcss.com/docs/border-radius" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
+<IssLiveCanvas
+  demoId="util-border-radius"
+  poster="rounded-xl.webp"
+  width={680}
+  height={252}
   alt="Iced + ISS preview demonstrating border-radius"
-  frames={[{"label": "rounded-none", "src": "rounded-none.webp", "twClass": "rounded-none", "typedCall": ".rounded_none()"}, {"label": "rounded-md", "src": "rounded-md.webp", "twClass": "rounded-md", "typedCall": ".rounded_md()"}, {"label": "rounded-xl", "src": "rounded-xl.webp", "twClass": "rounded-xl", "typedCall": ".rounded_xl()"}, {"label": "rounded-full", "src": "rounded-full.webp", "twClass": "rounded-full", "typedCall": ".rounded_full()"}]}
+  caption="Click radius presets to switch live concentric corner rounding in Iced"
 />
 
 ## Examples

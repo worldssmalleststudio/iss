@@ -9,11 +9,12 @@ import Looks from '../components/site/Looks.astro';
 import Proof from '../components/site/Proof.astro';
 import SiteFooter from '../components/site/SiteFooter.astro';
 import DitherBackdrop from '../components/site/DitherBackdrop.astro';
+import { SITE_URL, socialCardHead } from '../data/social-card.mjs';
 
 const title = 'ISS: Tailwind for Rust';
 const description =
   'ISS brings Tailwind CSS v4 classes to native Rust Iced apps. Every class is checked when your app compiles, and typed builders cover the same styles.';
-const site = 'https://iss.worldssmalleststudio.com';
+const site = SITE_URL;
 ---
 
 <!doctype html>
@@ -33,13 +34,9 @@ const site = 'https://iss.worldssmalleststudio.com';
     <meta property="og:url" content={`${site}/`} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={`${site}/assets/og-card.png`} />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={`${site}/assets/og-card.png`} />
+    {socialCardHead.map(({ attrs }) => <meta {...attrs} />)}
 
     <script is:inline>
       // Pick the look before first paint: ?look=<id>, then the saved look, then the docs'

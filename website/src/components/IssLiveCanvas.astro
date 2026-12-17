@@ -1,5 +1,4 @@
 ---
-import Icon from './Icon.astro';
 import rendersManifest from '../data/renders-manifest.json';
 
 interface Props {
@@ -13,11 +12,48 @@ interface Props {
   height?: number;
   /** Accessible description */
   alt: string;
-  /** Optional interactive hint caption */
+  /** Screen reader hint for the interaction (not shown on screen) */
   caption?: string;
+  /**
+   * Logical px cropped off the bottom of the canvas, for demos that paint a text caption there
+   * and nothing interactive. A 2px pad then evens out the margin under the demo frame.
+   */
+  captionBand?: number;
+  /**
+   * Window corner radius in logical px. 32 matches util demos (a 16px frame 16px in); the home
+   * glass pass wants 24 (a 12px stage 12px in). Scales down with the canvas below its width.
+   */
+  windowRadius?: number;
+  /**
+   * Starting blur radius for blur-aware demos (the glass pass boots at 20px, between Tailwind
+   * steps). Sent through setBlurPx, so the in-canvas slider and readout follow it.
+   */
+  initialBlurPx?: number;
+  /**
+   * Blur the scene around the window. For demos that paint the look's scene photo inside the
+   * render, so the photo is not repeated sharp on both sides of the frame.
+   */
+  softScene?: boolean;
+  /**
+   * Plain-text preset spec for the universal `util-preset` stage (see `buildPresetSpec`). Applied
+   * before the first frame so the live canvas boots on the same preset as the poster.
+   */
+  presetSpec?: string;
 }
 
-const { demoId, poster, width, height, alt, caption } = Astro.props;
+const {
+  demoId,
+  poster,
+  width,
+  height,
+  alt,
+  caption,
+  captionBand = 0,
+  windowRadius = 32,
+  initialBlurPx,
+  softScene = false,
+  presetSpec,
+} = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 const trimmed = poster.trim().replace(/^\/+/, '');
@@ -30,64 +66,60 @@ const posterStem = posterFile.replace(/\.webp$/, '');
 const manifestEntry = rendersManifest.renders.find((r) => r.name === posterStem);
 const resolvedWidth = width ?? manifestEntry?.width ?? 680;
 const resolvedHeight = height ?? manifestEntry?.height ?? 240;
+const visibleHeight = Math.max(1, resolvedHeight - captionBand);
 
 const posterLightSrc = `${base}/renders/light/${posterFile}`;
 const posterDarkSrc = `${base}/renders/dark/${posterFile}`;
+const captionId = `iss-live-cap-${demoId}`;
 ---
 
 <figure
-  class="iss-live-card not-content"
+  class:list={['iss-studio', 'not-content', { 'iss-studio--soft-scene': softScene }]}
   data-iss-live-host
   data-demo-id={demoId}
   data-width={resolvedWidth}
   data-height={resolvedHeight}
   data-base={base}
+  data-initial-blur={initialBlurPx}
+  data-preset-spec={presetSpec ? JSON.stringify(presetSpec) : undefined}
 >
-  <div class="iss-live-head">
-    <div class="iss-live-badge" data-live-badge>
-      <Icon name="layers" size={14} />
-      <span data-live-label>Interactive Iced</span>
-    </div>
-    <span class="iss-live-engine">Rust · WASM</span>
-  </div>
-
-  <div class="iss-live-stage">
-    <div
-      class="iss-live-frame"
-      style={`aspect-ratio: ${resolvedWidth} / ${resolvedHeight}; max-width: min(100%, ${resolvedWidth}px);`}
-    >
-      <img
-        class="iss-live-poster iss-live-poster--light"
-        src={posterLightSrc}
-        alt={alt}
-        width={resolvedWidth}
-        height={resolvedHeight}
-        loading="eager"
-        decoding="async"
-      />
-      <img
-        class="iss-live-poster iss-live-poster--dark"
-        src={posterDarkSrc}
-        alt={alt}
-        width={resolvedWidth}
-        height={resolvedHeight}
-        loading="eager"
-        decoding="async"
-      />
-      <canvas
-        class="iss-live-canvas"
-        tabindex="0"
-        aria-label={alt}
-        data-iss-canvas
-      />
+  <div class="iss-studio-col" style={`--iss-w: ${resolvedWidth}; --iss-r: ${windowRadius};`}>
+    <span class="iss-studio-badge" title="Rendered live by ISS in WebAssembly">
+      <i aria-hidden="true"></i>Live
+    </span>
+    <div class:list={['iss-studio-window', 'iss-studio-window--live', { 'iss-studio-window--banded': captionBand > 0 }]}>
+      <div class="iss-studio-crop" style={`--iss-crop: ${resolvedWidth} / ${visibleHeight};`}>
+        <div class="iss-studio-stage" style={`aspect-ratio: ${resolvedWidth} / ${resolvedHeight};`}>
+          <img
+            class="iss-live-poster iss-live-poster--light"
+            src={posterLightSrc}
+            alt={alt}
+            width={resolvedWidth}
+            height={resolvedHeight}
+            loading="eager"
+            decoding="async"
+          />
+          <img
+            class="iss-live-poster iss-live-poster--dark"
+            src={posterDarkSrc}
+            alt={alt}
+            width={resolvedWidth}
+            height={resolvedHeight}
+            loading="eager"
+            decoding="async"
+          />
+          <canvas
+            class="iss-live-canvas"
+            tabindex="0"
+            aria-label={alt}
+            aria-describedby={caption ? captionId : undefined}
+            data-iss-canvas
+          />
+        </div>
+      </div>
     </div>
   </div>
-
-  {caption && (
-    <figcaption class="iss-live-foot">
-      <span>{caption}</span>
-    </figcaption>
-  )}
+  {caption && <figcaption class="iss-studio-sr" id={captionId}>{caption}</figcaption>}
 </figure>
 
 <script>
@@ -99,134 +131,20 @@ const posterDarkSrc = `${base}/renders/dark/${posterFile}`;
       host.dataset.bound = '1';
       const canvas = host.querySelector<HTMLCanvasElement>('[data-iss-canvas]');
       if (!canvas) return;
-      mountIssCanvas({
+      const ctrl = mountIssCanvas({
         host,
         canvas,
         demoId: host.dataset.demoId || 'vault-card',
         logicalWidth: Number(host.dataset.width || '680'),
         logicalHeight: Number(host.dataset.height || '240'),
         baseUrl: host.dataset.base ?? '',
+        presetSpec: host.dataset.presetSpec ? (JSON.parse(host.dataset.presetSpec) as string) : undefined,
       });
+      const blur = Number(host.dataset.initialBlur);
+      if (host.dataset.initialBlur && Number.isFinite(blur)) ctrl.setBlurPx(blur);
     });
   }
 
   initLiveCards();
   document.addEventListener('astro:page-load', initLiveCards);
 </script>
-
-<style>
-  .iss-live-card {
-    margin: 1.25rem 0 1.5rem;
-    border-radius: 14px;
-    overflow: hidden;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow);
-  }
-
-  .iss-live-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem;
-    padding: 0.6rem 0.9rem;
-    border-bottom: 1px solid var(--iss-line);
-    background: var(--iss-head);
-  }
-
-  .iss-live-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.42rem;
-    font-size: 0.74rem;
-    font-weight: 500;
-    letter-spacing: 0.01em;
-    color: var(--iss-muted);
-    transition: color 180ms var(--iss-ease);
-  }
-
-  .iss-live-card.is-live .iss-live-badge {
-    color: var(--iss-ink-2);
-  }
-
-  .iss-live-engine {
-    font-size: 0.7rem;
-    color: var(--iss-muted);
-  }
-
-  .iss-live-stage {
-    background: var(--iss-live-stage-bg, var(--iss-stage-bg));
-    display: grid;
-    place-items: center;
-    padding: 0.5rem;
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .iss-live-frame {
-    position: relative;
-    width: 100%;
-    min-width: 0;
-    border-radius: 0;
-    overflow: hidden;
-  }
-
-  .iss-live-poster {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    transition: opacity 160ms var(--iss-ease);
-  }
-
-  .iss-live-poster--light {
-    display: none;
-  }
-
-  .iss-live-poster--dark {
-    display: block;
-  }
-
-  :global(:root[data-theme='light']) .iss-live-poster--light {
-    display: block;
-  }
-
-  :global(:root[data-theme='light']) .iss-live-poster--dark {
-    display: none;
-  }
-
-  .iss-live-canvas {
-    position: absolute;
-    inset: 0;
-    margin: auto;
-    width: 100%;
-    height: 100%;
-    display: block;
-    opacity: 0;
-    outline: none;
-    touch-action: pan-y;
-    transition: opacity 160ms var(--iss-ease);
-  }
-
-  .iss-live-canvas:focus,
-  .iss-live-canvas:focus-visible {
-    outline: none;
-    box-shadow: none;
-  }
-
-  .iss-live-card.is-live .iss-live-canvas {
-    opacity: 1;
-  }
-
-  .iss-live-card.is-live .iss-live-poster {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .iss-live-foot {
-    padding: 0.55rem 0.9rem;
-    border-top: 1px solid var(--iss-line);
-    font-size: 0.76rem;
-    color: var(--iss-ink-2);
-  }
-</style>

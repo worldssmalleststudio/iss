@@ -33,6 +33,7 @@ export interface IssPreviewInstance {
   state_mask(): number;
   set_params(a: number, b: number): void;
   set_tw_classes?(classes: string): boolean;
+  set_preset_spec?(spec: string): boolean;
   tw_diagnostic?(): string;
   set_blur_px?(blurPx: number): void;
   cursor(): string;
@@ -46,6 +47,7 @@ export interface IssPreviewInstance {
   pointer_down(x: number, y: number, button: number): void;
   pointer_up(x: number, y: number, button: number): void;
   pointer_leave(): void;
+  pointer_wheel?(x: number, y: number, dx: number, dy: number): void;
   key_down(
     key: string,
     text: string,
@@ -74,6 +76,8 @@ export interface MountOptions {
   onStateChange?: (mask: number) => void;
   onTwResult?: (result: TwClassResult) => void;
   enableTabFocus?: boolean;
+  /** Preset spec for the universal `util-preset` stage, applied before the first frame. */
+  presetSpec?: string;
 }
 
 export interface TwClassResult {
@@ -344,6 +348,10 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let lastPhysW = 0;
   let lastPhysH = 0;
   let lastIcedScale = 0;
+  let lastDpr = 0;
+  // Backing size of the frame the worker last painted, paired with logicalW/H for hit-testing.
+  let framePhysW = 0;
+  let framePhysH = 0;
   let logicalW = logicalWidth;
   let logicalH = logicalHeight;
   let cachedRect: DOMRect | null = null;
@@ -377,49 +385,71 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     return cachedRect;
   }
 
+  /**
+   * Backing store size for the canvas, in device pixels, matched to the box the browser paints it
+   * into so every canvas pixel lands on exactly one screen pixel.
+   *
+   * The browser rounds each edge of the canvas box to the device pixel grid before compositing,
+   * so the painted size is round(bottom * dpr) - round(top * dpr). That can be one pixel off
+   * round(height * dpr): at 110% zoom a 236px tall canvas at y = 239.9 paints 259 rows, not 260.
+   * A backing store one row taller than the painted box gets resampled to fit, which softens
+   * every row of text in the render.
+   */
   function computeSurfaceSize(): {
     physW: number;
     physH: number;
     icedScale: number;
-    nativeDpr: number;
+    dpr: number;
   } {
-    // Always render at crisp full native DPR, clamped to [1, 2] (never sub-1.0).
-    const rawDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+    // The real ratio, uncapped: 0.9 at 90% zoom, 1.1 at 110%, 3 on most phones.
+    const rawDpr = window.devicePixelRatio;
+    const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
     const minLogW = minLogicalWidth ?? logicalWidth;
     const rect = canvas.getBoundingClientRect();
-    const cssW =
-      rect.width > 1
-        ? rect.width
-        : measureTarget.clientWidth > 1
-          ? measureTarget.clientWidth
-          : logicalWidth;
-    const cssH =
-      rect.height > 1
-        ? rect.height
-        : measureTarget.clientHeight > 1
-          ? measureTarget.clientHeight
-          : logicalHeight;
-    const expectedPhysW = Math.max(1, Math.round(cssW * rawDpr));
-    const expectedPhysH = Math.max(1, Math.round(cssH * rawDpr));
+    let snapW: number;
+    let snapH: number;
+    if (rect.width > 1 && rect.height > 1) {
+      snapW = Math.round(rect.right * dpr) - Math.round(rect.left * dpr);
+      snapH = Math.round(rect.bottom * dpr) - Math.round(rect.top * dpr);
+    } else {
+      const cssW = measureTarget.clientWidth > 1 ? measureTarget.clientWidth : logicalWidth;
+      const cssH = measureTarget.clientHeight > 1 ? measureTarget.clientHeight : logicalHeight;
+      snapW = Math.round(cssW * dpr);
+      snapH = Math.round(cssH * dpr);
+    }
 
-    // Only trust devicePixelContentBoxSize when it agrees with CSS size * DPR;
-    // some browsers and emulated HiDPI modes report unscaled 1x values here.
+    // devicePixelContentBoxSize is the browser's own count of painted pixels, so it wins when
+    // present. DevTools device emulation reports unscaled CSS sizes here, hence the agreement check.
+    const obs = observedDevicePx;
     const useObserved =
-      observedDevicePx !== null &&
-      observedDevicePx.w > 1 &&
-      observedDevicePx.h > 1 &&
-      Math.abs(observedDevicePx.w - expectedPhysW) <= 2 &&
-      Math.abs(observedDevicePx.h - expectedPhysH) <= 2;
+      obs !== null && Math.abs(obs.w - snapW) <= 1 && Math.abs(obs.h - snapH) <= 1;
+    const physW = Math.max(1, useObserved ? obs.w : snapW);
+    const physH = Math.max(1, useObserved ? obs.h : snapH);
 
-    const physW = useObserved ? Math.max(1, Math.round(observedDevicePx!.w)) : expectedPhysW;
-    const physH = useObserved ? Math.max(1, Math.round(observedDevicePx!.h)) : expectedPhysH;
-    if (canvas.style.width) canvas.style.width = '';
-    if (canvas.style.height) canvas.style.height = '';
+    // Iced lays out at the device ratio, or narrower than minLogW it scales the layout to fit.
+    const icedScale = physW / dpr >= minLogW - 0.5 ? dpr : Math.max(0.25, physW / minLogW);
+    return { physW, physH, icedScale, dpr };
+  }
 
-    const effectiveCssW = physW / rawDpr;
-    const icedScale =
-      effectiveCssW >= minLogW - 0.5 ? rawDpr : Math.max(0.5, physW / minLogW);
-    return { physW, physH, icedScale, nativeDpr: rawDpr };
+  function observeDevicePixels() {
+    if (ro || typeof ResizeObserver === 'undefined') return;
+    ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const dp = entry.devicePixelContentBoxSize?.[0];
+        if (dp && dp.inlineSize > 0 && dp.blockSize > 0) {
+          observedDevicePx = {
+            w: Math.round(dp.inlineSize),
+            h: Math.round(dp.blockSize),
+          };
+        }
+      }
+      scheduleResize();
+    });
+    try {
+      ro.observe(canvas, { box: 'device-pixel-content-box' });
+    } catch {
+      ro.observe(canvas);
+    }
   }
 
   function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
@@ -434,7 +464,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   function syncSurfaceSize() {
     if (!slot || !live || destroyed) return;
     invalidateRect();
-    const { physW, physH, icedScale, nativeDpr } = computeSurfaceSize();
+    const { physW, physH, icedScale, dpr } = computeSurfaceSize();
+    lastDpr = dpr;
     if (
       physW !== lastPhysW ||
       physH !== lastPhysH ||
@@ -443,7 +474,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       lastPhysW = physW;
       lastPhysH = physH;
       lastIcedScale = icedScale;
-      canvas.dataset.dpr = String(nativeDpr);
+      canvas.dataset.dpr = String(dpr);
       post({ type: 'resize', id, physW, physH, icedScale });
     }
   }
@@ -489,11 +520,26 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     post({ type: 'pointer_move', id, x, y });
   }
 
-  function toLogical(e: PointerEvent): [number, number] {
+  /**
+   * Maps a client point to Iced logical coordinates through the same device pixels the frame was
+   * painted on: offset from the snapped canvas origin, then the worker's own logical per physical
+   * ratio, so a hit lands on the pixel under the pointer at any zoom or DPR.
+   */
+  function clientToLogical(clientX: number, clientY: number): [number, number] {
     const rect = getCanvasRect();
+    const dpr = lastDpr || window.devicePixelRatio || 1;
+    if (framePhysW > 0 && framePhysH > 0) {
+      const px = clientX * dpr - Math.round(rect.left * dpr);
+      const py = clientY * dpr - Math.round(rect.top * dpr);
+      return [(px * logicalW) / framePhysW, (py * logicalH) / framePhysH];
+    }
     const sx = logicalW / Math.max(rect.width, 1);
     const sy = logicalH / Math.max(rect.height, 1);
-    return [(e.clientX - rect.left) * sx, (e.clientY - rect.top) * sy];
+    return [(clientX - rect.left) * sx, (clientY - rect.top) * sy];
+  }
+
+  function toLogical(e: PointerEvent): [number, number] {
+    return clientToLogical(e.clientX, e.clientY);
   }
 
   const onPointerEnter = () => {
@@ -572,6 +618,16 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     applyCursor('default');
   };
 
+  const onWheel = (e: WheelEvent) => {
+    if (!live || currentDemo !== 'util-scroll-snap-type') return;
+    const isHorizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+    if (!isHorizontal) return;
+    e.preventDefault();
+    const [x, y] = clientToLogical(e.clientX, e.clientY);
+    const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    post({ type: 'pointer_wheel', id, x, y, dx, dy: 0 });
+  };
+
   const onFocus = () => {
     if (!live || !enableTabFocus || pointerFocusing) return;
     post({ type: 'set_params', id, a: 1, b: 0 });
@@ -641,6 +697,8 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   async function hydrate() {
     if (hydrateStarted || live || destroyed) return;
     hydrateStarted = true;
+    // Start measuring now, so the browser's painted size is usually known before the first frame.
+    observeDevicePixels();
     try {
       const assets = await preloadSharedAssets(baseUrl);
       if (destroyed) return;
@@ -649,11 +707,12 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       if (destroyed) return;
 
       slot = chosenSlot;
-      const { physW, physH, icedScale, nativeDpr } = computeSurfaceSize();
+      const { physW, physH, icedScale, dpr } = computeSurfaceSize();
       lastPhysW = physW;
       lastPhysH = physH;
       lastIcedScale = icedScale;
-      canvas.dataset.dpr = String(nativeDpr);
+      lastDpr = dpr;
+      canvas.dataset.dpr = String(dpr);
       currentLook = getActiveLookIdx();
       const reducedMotion =
         typeof window.matchMedia === 'function'
@@ -680,10 +739,14 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           if (destroyed) return;
           logicalW = lw || logicalWidth;
           logicalH = lh || logicalHeight;
+          framePhysW = lastPhysW;
+          framePhysH = lastPhysH;
           live = true;
           host.classList.add('is-live');
           host.dataset.issLive = '1';
           applyStateMask(stateMask);
+          // Size observations that arrived while mounting were dropped (not live yet); apply them.
+          syncSurfaceSize();
 
           if (pendingTwClasses !== null) {
             const cls = pendingTwClasses;
@@ -710,6 +773,10 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           const t0 = performance.now();
           logicalW = msg.lw || logicalW;
           logicalH = msg.lh || logicalH;
+          if (msg.pw > 0 && msg.ph > 0) {
+            framePhysW = msg.pw;
+            framePhysH = msg.ph;
+          }
           applyCursor(msg.cursor);
 
           if (!usingOffscreen && msg.painted && msg.rgbaBuf && fallbackCtx) {
@@ -802,6 +869,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         params: pendingParams,
         blurPx: pendingBlurPx,
         twClasses: pendingTwClasses,
+        presetSpec: opts.presetSpec ?? null,
       };
       pendingParams = null;
       pendingBlurPx = null;
@@ -824,6 +892,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       canvas.addEventListener('pointerup', onPointerUp);
       canvas.addEventListener('pointercancel', onPointerCancel);
       canvas.addEventListener('pointerleave', onPointerLeave, { passive: true });
+      canvas.addEventListener('wheel', onWheel, { passive: false });
       canvas.addEventListener('keydown', onKeyDown);
       if (enableTabFocus) {
         canvas.addEventListener('focus', onFocus);
@@ -841,25 +910,6 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         });
       }
       window.addEventListener('resize', scheduleResize, { passive: true });
-      if (typeof ResizeObserver !== 'undefined') {
-        ro = new ResizeObserver((entries) => {
-          for (const entry of entries) {
-            const dp = entry.devicePixelContentBoxSize?.[0];
-            if (dp && dp.inlineSize > 0 && dp.blockSize > 0) {
-              observedDevicePx = {
-                w: Math.round(dp.inlineSize),
-                h: Math.round(dp.blockSize),
-              };
-            }
-          }
-          scheduleResize();
-        });
-        try {
-          ro.observe(canvas, { box: 'device-pixel-content-box' });
-        } catch {
-          ro.observe(canvas);
-        }
-      }
     } catch (err) {
       hydrateStarted = false;
       console.error('ISS WASM preview hydration failed:', err);
@@ -980,6 +1030,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('pointerleave', onPointerLeave);
+      canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('keydown', onKeyDown);
       if (enableTabFocus) {
         canvas.removeEventListener('focus', onFocus);

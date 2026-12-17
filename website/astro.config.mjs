@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { socialCardHead } from './src/data/social-card.mjs';
 
 function computeWasmVersion() {
   const hash = createHash('sha256');
@@ -60,6 +61,7 @@ export default defineConfig({
         '@fontsource-variable/plus-jakarta-sans',
         '@fontsource-variable/jetbrains-mono',
         './src/styles/custom.css',
+        './src/styles/studio-embed.css',
       ],
       head: [
         {
@@ -78,33 +80,10 @@ export default defineConfig({
           tag: 'meta',
           attrs: { property: 'og:site_name', content: 'ISS' },
         },
-        {
-          tag: 'meta',
-          attrs: {
-            property: 'og:image',
-            content: 'https://iss.worldssmalleststudio.com/assets/og-card.png',
-          },
-        },
-        {
-          tag: 'meta',
-          attrs: { property: 'og:image:width', content: '1200' },
-        },
-        {
-          tag: 'meta',
-          attrs: { property: 'og:image:height', content: '630' },
-        },
-        {
-          tag: 'meta',
-          attrs: { name: 'twitter:card', content: 'summary_large_image' },
-        },
-        {
-          tag: 'meta',
-          attrs: {
-            name: 'twitter:image',
-            content: 'https://iss.worldssmalleststudio.com/assets/og-card.png',
-          },
-        },
+        ...socialCardHead,
       ],
+      // Adds per-page twitter:title and twitter:description (Starlight only emits the og: pair).
+      routeMiddleware: './src/routeData.ts',
       sidebar: [
   {
     "label": "Guides",
