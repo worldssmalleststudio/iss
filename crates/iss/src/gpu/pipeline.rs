@@ -3866,7 +3866,11 @@ impl primitive::Primitive for IssGpuPrimitive {
     ) {
         let device_epoch = pipeline.ctx.ensure_active();
         let vp_scale = viewport.scale_factor();
-        crate::effects::observe_viewport_scale(vp_scale);
+        // Propagate HiDPI scale only from the main window pipeline, never from offscreen
+        // sub-renderer captures (which render at oversampled transform scales such as 1.1x).
+        if pipeline.ctx.main_ctx().is_some() {
+            crate::effects::observe_viewport_scale(vp_scale);
+        }
         let scale = vp_scale.clamp(0.5, 4.0);
         let (phys_w, phys_h) = physical_size(bounds.width, bounds.height, scale);
         let eff_scale = scale.clamp(1.0, 3.0);

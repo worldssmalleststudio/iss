@@ -1,5 +1,6 @@
 //! Software `tiny-skia` and zero-dependency pure-Rust `wgpu` rasterization + LRU caching for [`SvgScene`].
 
+#[cfg(feature = "tiny-skia")]
 use iced::widget::image as widget_image;
 use iced::Color;
 
