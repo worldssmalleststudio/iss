@@ -10860,3 +10860,109 @@ fn item572_phase2a_no_text_svg_handle_skips_measure_svg_and_fontdb() {
         "SVG containing <text> must fall back cleanly to renderer.measure_svg"
     );
 }
+
+/// Item 572 Phase 2B (BUG 2):
+/// 1. Stacking an `SvgScene` (including >2 MiB large scenes) underneath a `backdrop-blur` glass
+///    card samples the SVG colors cleanly instead of flashing white.
+/// 2. Overlapping 2-pass (`!single_pass && !full_cover`) glass cards over a semi-transparent
+///    surface and SVG neither double-blend the pre-glass layer nor invert z-order.
+#[cfg(feature = "wgpu")]
+#[test]
+fn item572_phase2b_svg_under_backdrop_blur_and_two_pass_no_white_flash_wgpu() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_wgpu = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Light,
+            &renderer::Style {
+                text_color: Color::BLACK,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(w, h),
+            1.0,
+            Color::WHITE,
+        )
+    };
+
+    // Case 1: Large 1000x600 (>2 MiB!) deep-blue SvgScene on white paper underneath a frosted
+    // white glass card (`bg-white/30 backdrop-blur-md`). Before Phase 2A/2B, the SVG dropped
+    // from the backdrop snapshot and the glass flashed near-white (>230 across all channels).
+    let make_case1 = || {
+        let svg_bg = SvgScene::new(1000.0, 600.0).rect(0.0, 0.0, 1000.0, 600.0);
+        stack_tw(
+            [
+                svg_tw(svg_bg, tw!("w-[1000px] h-[600px] fill-[#0F172A]")),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-[300px] top-[150px] w-[400px] h-[300px] rounded-2xl bg-white/30 backdrop-blur-md"),
+                ),
+            ],
+            tw!("relative w-[1000px] h-[600px] bg-[#F4F3EF]"),
+        )
+    };
+    let shot1 = render_wgpu(&mut renderer, make_case1(), 1000, 600);
+    let glass_mid = &shot1[(300 * 1000 + 500) * 4..(300 * 1000 + 500) * 4 + 4];
+    assert!(
+        glass_mid[0] < 160 && glass_mid[1] < 165 && glass_mid[2] < 185,
+        "glass over >2 MiB dark SVG must sample dark SVG instead of flashing white, got {glass_mid:?}"
+    );
+
+    // Case 2: 2-pass `!single_pass && !full_cover` (two overlapping glass cards) over a
+    // semi-transparent red wash (`bg-[#EF4444]/50`) on white paper + blue SVG strip.
+    // Outside both glass cards, the red wash must composite ONCE (not double-blended!).
+    let make_case2 = || {
+        let svg_strip = SvgScene::new(240.0, 160.0).rect(0.0, 0.0, 120.0, 160.0);
+        stack_tw(
+            [
+                box_tw(Space::new(), tw!("w-[240px] h-[160px] bg-[#EF4444]/50")),
+                svg_tw(svg_strip, tw!("w-[240px] h-[160px] fill-[#1D4ED8]")),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-[40px] top-[30px] w-[100px] h-[90px] rounded-xl bg-white/25 backdrop-blur-sm"),
+                ),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-[90px] top-[50px] w-[100px] h-[90px] rounded-xl bg-white/25 backdrop-blur-sm"),
+                ),
+            ],
+            tw!("relative w-[240px] h-[160px] bg-white"),
+        )
+    };
+    let shot2 = render_wgpu(&mut renderer, make_case2(), 240, 160);
+    // Uncovered top-right corner (220, 10) has white + 50% #EF4444: expected G/B around ~150-190.
+    // If double-blended (75% red), G/B drops to ~105-125!
+    let uncovered = &shot2[(10 * 240 + 220) * 4..(10 * 240 + 220) * 4 + 4];
+    assert!(
+        uncovered[0] >= 230 && uncovered[1] >= 145 && uncovered[2] >= 145,
+        "2-pass backdrop flush must not double-blend pre-glass semi-transparent wash, got {uncovered:?}"
+    );
+    // Center of first glass card (70, 70) sits over deep blue SVG: must stay clearly blue-tinted, not white.
+    let card1 = &shot2[(70 * 240 + 70) * 4..(70 * 240 + 70) * 4 + 4];
+    assert!(
+        card1[2] > card1[0] + 40 && card1[0] < 160,
+        "first overlapping glass card over blue SVG must preserve blurred blue backdrop, got {card1:?}"
+    );
+}

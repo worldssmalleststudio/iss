@@ -1444,27 +1444,38 @@ where
                 let p_h = pb.height * snap.scale;
                 ([p_off_x, p_off_y, p_w, p_h], pr.scale(snap.scale).to_array())
             });
+        // Pre-backdrop layer barrier: isolate `OrderedFilterChain` (sublayer 3 primitive) into
+        // its own `iced_wgpu` layer strictly AFTER prior siblings so native `Image` (sublayer 4)
+        // or `Text` (sublayer 5) drawn before this glass surface can never sort above the blur.
+        let barrier_bounds = Rectangle {
+            x: dst_bounds.x - 1.0,
+            y: dst_bounds.y - 1.0,
+            width: dst_bounds.width + 2.0,
+            height: dst_bounds.height + 2.0,
+        };
         match snap.pixels {
             crate::gpu::GpuPixelSource::GpuTexture(tex) => {
-                crate::gpu::draw_gpu_ordered_filter_chain_clipped(
-                    renderer,
-                    dst_bounds,
-                    tex,
-                    snap.phys_w,
-                    snap.phys_h,
-                    snap.is_srgb,
-                    Some([ex0, ey0, ew, eh]),
-                    crop_rect,
-                    1, // Clamp strictly at backdrop-root edges
-                    passes,
-                    snap.scale,
-                    opacity,
-                    eff_radius,
-                    None,
-                    0,
-                    [0.0; 4],
-                    parent_pre_clip,
-                );
+                renderer.with_layer(barrier_bounds, |r| {
+                    crate::gpu::draw_gpu_ordered_filter_chain_clipped(
+                        r,
+                        dst_bounds,
+                        tex,
+                        snap.phys_w,
+                        snap.phys_h,
+                        snap.is_srgb,
+                        Some([ex0, ey0, ew, eh]),
+                        crop_rect,
+                        1, // Clamp strictly at backdrop-root edges
+                        passes,
+                        snap.scale,
+                        opacity,
+                        eff_radius,
+                        None,
+                        0,
+                        [0.0; 4],
+                        parent_pre_clip,
+                    );
+                });
             }
             crate::gpu::GpuPixelSource::CpuRgba(rgba) => {
                 let mut crop_rgba = vec![0u8; (ew as usize) * (eh as usize) * 4];
@@ -1478,25 +1489,27 @@ where
                             .copy_from_slice(&rgba[src_off..src_off + dst_stride]);
                     }
                 }
-                crate::gpu::draw_gpu_ordered_filter_chain_clipped(
-                    renderer,
-                    dst_bounds,
-                    Arc::from(crop_rgba),
-                    ew,
-                    eh,
-                    snap.is_srgb,
-                    None,
-                    crop_rect,
-                    1,
-                    passes,
-                    snap.scale,
-                    opacity,
-                    eff_radius,
-                    None,
-                    0,
-                    [0.0; 4],
-                    parent_pre_clip,
-                );
+                renderer.with_layer(barrier_bounds, |r| {
+                    crate::gpu::draw_gpu_ordered_filter_chain_clipped(
+                        r,
+                        dst_bounds,
+                        Arc::from(crop_rgba),
+                        ew,
+                        eh,
+                        snap.is_srgb,
+                        None,
+                        crop_rect,
+                        1,
+                        passes,
+                        snap.scale,
+                        opacity,
+                        eff_radius,
+                        None,
+                        0,
+                        [0.0; 4],
+                        parent_pre_clip,
+                    );
+                });
             }
         }
         return true;

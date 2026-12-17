@@ -2953,6 +2953,30 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
                 top.has_post_replace_layer = false;
             }
         });
+    } else {
+        // 2-pass `!full_cover` path: `present_offscreen()` / `screenshot()` mutates
+        // `group_r.layers` in place via `layers.merge()` + `trim()`. Reset `group_r`, seed Layer 0
+        // with the exact captured `flushed` backdrop texture, and open a clean post-replace layer
+        // so pre-glass surfaces are never double-rendered and `OrderedFilterChain` strictly
+        // composites above `flushed` (matching `draw_gpu_with_mix_blend`).
+        suspended.renderer_mut().reset(local_rect);
+        draw_gpu_blit_captured(
+            suspended.renderer_mut(),
+            local_rect,
+            flushed.clone(),
+            phys_w,
+            phys_h,
+            ResolvedCorners::ZERO,
+            1.0,
+            true,
+            is_srgb,
+        );
+        suspended.post_replace_layer = Some(local_rect);
+        crate::frame_context::FrameContext::with(|fc| {
+            if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
+                top.has_post_replace_layer = true;
+            }
+        });
     }
     // `suspended` drops here and restores `Transformation::translate(-ox, -oy)` + every clip layer.
     drop(suspended);
