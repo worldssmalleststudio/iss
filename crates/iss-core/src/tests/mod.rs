@@ -14,9 +14,12 @@ mod m18_states_p2;
 mod m19_responsive_dark;
 mod m20_theme_vars;
 mod parser_spec_v04;
+mod pass_q2_core;
+mod pass_q2_parser;
 mod style_spec_laws;
 mod v4_wave1;
 mod v4_wave2;
+mod wave16_color_valign_snap;
 mod visual_and_effects;
 
 use crate::css::{

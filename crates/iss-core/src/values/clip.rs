@@ -53,6 +53,16 @@ pub enum ClipRadiusSpec<S: Storage> {
 impl Copy for ClipRadiusSpec<StaticStorage> {}
 
 impl<S: Storage> ClipRadiusSpec<S> {
+    /// Returns `true` when the radius depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Length(l) => l.has_live_unit(),
+            Self::ClosestSide | Self::FarthestSide => false,
+        }
+    }
+}
+
+impl<S: Storage> ClipRadiusSpec<S> {
     pub fn to_owned_spec(&self) -> ClipRadiusSpec<OwnedStorage> {
         match self {
             Self::Length(l) => ClipRadiusSpec::Length(l.to_owned_expr()),
@@ -106,6 +116,42 @@ pub enum ClipShapeSpec<S: Storage> {
 }
 
 impl Copy for ClipShapeSpec<StaticStorage> {}
+
+impl<S: Storage> ClipShapeSpec<S> {
+    /// Returns `true` when any authored length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::None | Self::Path { .. } => false,
+            Self::Inset {
+                top,
+                right,
+                bottom,
+                left,
+                radius,
+                ..
+            } => {
+                top.has_live_unit()
+                    || right.has_live_unit()
+                    || bottom.has_live_unit()
+                    || left.has_live_unit()
+                    || radius.iter().any(LengthExpr::has_live_unit)
+            }
+            Self::Circle { radius, center, .. } => {
+                radius.has_live_unit() || center.0.has_live_unit() || center.1.has_live_unit()
+            }
+            Self::Ellipse { rx, ry, center, .. } => {
+                rx.has_live_unit()
+                    || ry.has_live_unit()
+                    || center.0.has_live_unit()
+                    || center.1.has_live_unit()
+            }
+            Self::Polygon { points, .. } => points
+                .as_ref()
+                .iter()
+                .any(|(x, y)| x.has_live_unit() || y.has_live_unit()),
+        }
+    }
+}
 
 impl<S: Storage> ClipShapeSpec<S> {
     pub fn to_owned_spec(&self) -> ClipShapeSpec<OwnedStorage> {

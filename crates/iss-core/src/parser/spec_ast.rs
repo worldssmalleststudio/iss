@@ -224,17 +224,11 @@ pub(crate) fn parse_css_length_expr(raw: &str) -> Option<LengthExpr<OwnedStorage
     }
 
     // Direct `var(--name)` or `var(--name, fallback)`
-    if let Some((var_name, fb_opt)) = split_balanced_var_expr(s)
-        && is_valid_token_name(var_name) {
-            let fallback_px = fb_opt.and_then(|fb| {
-                let t = fb.trim();
-                parse_theme_length_px_strict(t).or_else(|| parse_signed_css_px(t))
-            });
-            return Some(LengthExpr::Token {
-                token: TokenRef::from_owned_name(var_name),
-                fallback_px,
-            });
-        }
+    if let Some((names, leaf)) = split_var_chain(s) {
+        let fallback_px =
+            leaf.and_then(|t| parse_theme_length_px_strict(t).or_else(|| parse_signed_css_px(t)));
+        return Some(length_expr_for_var_chain(&names, fallback_px));
+    }
 
     // Math function expression: `calc(...)`, `min(...)`, `max(...)`, `clamp(...)`,
     // `round(...)`, `abs(...)`, `sign(...)`, `mod(...)`, `rem(...)`
@@ -308,7 +302,7 @@ fn parse_simple_length_atom(s: &str) -> Option<LengthExpr<OwnedStorage>> {
 pub(crate) fn parse_calc_to_length_expr(raw: &str) -> Option<LengthExpr<OwnedStorage>> {
     let mut cur = ParseCursor::new(raw.trim());
     let mut ops: Vec<CalcOp<OwnedStorage>> = Vec::new();
-    parse_rpn_add_sub(&mut cur, &mut ops)?;
+    let _dim = parse_rpn_add_sub(&mut cur, &mut ops)?;
     cur.skip_ws();
     if !cur.is_eof() || ops.is_empty() {
         return None;
@@ -332,9 +326,45 @@ pub(crate) fn parse_calc_to_length_expr(raw: &str) -> Option<LengthExpr<OwnedSto
     Some(LengthExpr::Calc(Arc::from(ops)))
 }
 
-fn parse_rpn_add_sub(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>>) -> Option<()> {
+/// Dimension of a parsed `calc()` sub-expression, used to reject unit-conflating math such as
+/// `calc(10px * 20px)` (length squared), `calc(10px / 2px)`, or `calc(100% - 16)`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CalcDim {
+    /// A unitless `<number>`.
+    Number,
+    /// A `<length>` or `<percentage>`.
+    Length,
+    /// A `var()` token whose dimension is only known after substitution.
+    Unknown,
+}
+
+impl CalcDim {
+    /// Dimension of `a +/- b`, `min(a, b)`, etc.: operands must agree (unknown adopts the other).
+    fn same(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Unknown, o) | (o, Self::Unknown) => Some(o),
+            (a, b) if a == b => Some(a),
+            _ => None,
+        }
+    }
+
+    /// Dimension of `a * b`: at most one operand may carry a length.
+    fn mul(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Length, Self::Length) => None,
+            (Self::Length, _) | (_, Self::Length) => Some(Self::Length),
+            (Self::Unknown, _) | (_, Self::Unknown) => Some(Self::Unknown),
+            (Self::Number, Self::Number) => Some(Self::Number),
+        }
+    }
+}
+
+fn parse_rpn_add_sub(
+    cur: &mut ParseCursor<'_>,
+    ops: &mut Vec<CalcOp<OwnedStorage>>,
+) -> Option<CalcDim> {
     cur.with_depth(|cur| {
-        parse_rpn_mul_div(cur, ops)?;
+        let mut dim = parse_rpn_mul_div(cur, ops)?;
         loop {
             cur.skip_ws();
             let Some(ch) = cur.peek() else {
@@ -344,21 +374,25 @@ fn parse_rpn_add_sub(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
                 break;
             }
             cur.bump()?;
-            parse_rpn_mul_div(cur, ops)?;
+            let rhs = parse_rpn_mul_div(cur, ops)?;
+            dim = dim.same(rhs)?;
             ops.push(if ch == b'+' {
                 CalcOp::Add
             } else {
                 CalcOp::Sub
             });
         }
-        Some(())
+        Some(dim)
     })
 }
 
-fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>>) -> Option<()> {
+fn parse_rpn_mul_div(
+    cur: &mut ParseCursor<'_>,
+    ops: &mut Vec<CalcOp<OwnedStorage>>,
+) -> Option<CalcDim> {
     cur.with_depth(|cur| {
         let lhs_start = ops.len();
-        parse_rpn_unary(cur, ops)?;
+        let mut dim = parse_rpn_unary(cur, ops)?;
         loop {
             cur.skip_ws();
             let Some(ch) = cur.peek() else {
@@ -370,27 +404,39 @@ fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
             cur.bump()?;
             cur.skip_ws();
             let mut rhs_ops = Vec::new();
-            parse_rpn_unary(cur, &mut rhs_ops)?;
+            let rhs_dim = parse_rpn_unary(cur, &mut rhs_ops)?;
+            if ch == b'*' {
+                dim = dim.mul(rhs_dim)?;
+            } else {
+                // Typed division (`length / length`) is not representable; the divisor must be
+                // a number (or a token resolved later).
+                if rhs_dim == CalcDim::Length {
+                    return None;
+                }
+            }
             if rhs_ops.len() == 1
-                && let CalcOp::Px(k) = rhs_ops[0] {
-                    if ch == b'/' {
-                        if k.abs() < 1e-12 {
-                            return None;
-                        }
-                        ops.push(CalcOp::Div(k));
-                    } else {
-                        ops.push(CalcOp::Mul(k));
+                && let CalcOp::Px(k) = rhs_ops[0]
+            {
+                if ch == b'/' {
+                    if k.abs() < 1e-12 {
+                        return None;
                     }
-                    continue;
-                }
-            // Support `scalar * dim` by flipping when LHS was a single scalar.
-            if ch == b'*' && ops.len() - lhs_start == 1
-                && let CalcOp::Px(k) = ops[lhs_start] {
-                    ops.truncate(lhs_start);
-                    ops.extend(rhs_ops);
+                    ops.push(CalcOp::Div(k));
+                } else {
                     ops.push(CalcOp::Mul(k));
-                    continue;
                 }
+                continue;
+            }
+            // Support `scalar * dim` by flipping when LHS was a single scalar.
+            if ch == b'*'
+                && ops.len() - lhs_start == 1
+                && let CalcOp::Px(k) = ops[lhs_start]
+            {
+                ops.truncate(lhs_start);
+                ops.extend(rhs_ops);
+                ops.push(CalcOp::Mul(k));
+                continue;
+            }
             // Dynamic binary multiply/divide (e.g. `var(--rsvp-i) * (100% + 2px)`).
             ops.extend(rhs_ops);
             ops.push(if ch == b'*' {
@@ -399,11 +445,14 @@ fn parse_rpn_mul_div(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorag
                 CalcOp::DivBinary
             });
         }
-        Some(())
+        Some(dim)
     })
 }
 
-fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>>) -> Option<()> {
+fn parse_rpn_unary(
+    cur: &mut ParseCursor<'_>,
+    ops: &mut Vec<CalcOp<OwnedStorage>>,
+) -> Option<CalcDim> {
     cur.with_depth(|cur| {
         cur.skip_ws();
         let next = cur.peek()?;
@@ -413,18 +462,18 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
         }
         if next == b'-' {
             cur.bump()?;
-            parse_rpn_unary(cur, ops)?;
+            let dim = parse_rpn_unary(cur, ops)?;
             ops.push(CalcOp::Mul(-1.0));
-            return Some(());
+            return Some(dim);
         }
         if next == b'(' {
             cur.bump()?;
-            parse_rpn_add_sub(cur, ops)?;
+            let dim = parse_rpn_add_sub(cur, ops)?;
             cur.skip_ws();
             if !cur.eat(b')') {
                 return None;
             }
-            return Some(());
+            return Some(dim);
         }
         // Check for function call: `calc(`, `min(`, `max(`, `clamp(`, `var(`
         let rem = cur.rest();
@@ -435,70 +484,68 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                 return None;
             }
             if ident.eq_ignore_ascii_case("calc") {
-                parse_rpn_add_sub(cur, ops)?;
+                let dim = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
-                return cur.eat(b')').then_some(());
+                return cur.eat(b')').then_some(dim);
             }
             if ident.eq_ignore_ascii_case("min") || ident.eq_ignore_ascii_case("max") {
                 let is_min = ident.eq_ignore_ascii_case("min");
-                parse_rpn_add_sub(cur, ops)?;
-                let mut arg_count = 1usize;
+                let mut dim = parse_rpn_add_sub(cur, ops)?;
                 loop {
                     cur.skip_ws();
                     if cur.eat(b',') {
-                        parse_rpn_add_sub(cur, ops)?;
-                        arg_count += 1;
+                        dim = dim.same(parse_rpn_add_sub(cur, ops)?)?;
                         ops.push(if is_min { CalcOp::Min } else { CalcOp::Max });
                     } else {
                         break;
                     }
                 }
                 cur.skip_ws();
-                return (arg_count >= 1 && cur.eat(b')')).then_some(());
+                return cur.eat(b')').then_some(dim);
             }
             if ident.eq_ignore_ascii_case("clamp") {
-                parse_rpn_add_sub(cur, ops)?;
+                let lo = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if !cur.eat(b',') {
                     return None;
                 }
-                parse_rpn_add_sub(cur, ops)?;
+                let val = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if !cur.eat(b',') {
                     return None;
                 }
-                parse_rpn_add_sub(cur, ops)?;
+                let hi = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if !cur.eat(b')') {
                     return None;
                 }
                 ops.push(CalcOp::Clamp);
-                return Some(());
+                return lo.same(val)?.same(hi);
             }
             if ident.eq_ignore_ascii_case("abs") || ident.eq_ignore_ascii_case("sign") {
                 let is_abs = ident.eq_ignore_ascii_case("abs");
-                parse_rpn_add_sub(cur, ops)?;
+                let dim = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if !cur.eat(b')') {
                     return None;
                 }
                 ops.push(if is_abs { CalcOp::Abs } else { CalcOp::Sign });
-                return Some(());
+                return Some(if is_abs { dim } else { CalcDim::Number });
             }
             if ident.eq_ignore_ascii_case("mod") || ident.eq_ignore_ascii_case("rem") {
                 let is_mod = ident.eq_ignore_ascii_case("mod");
-                parse_rpn_add_sub(cur, ops)?;
+                let lhs = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if !cur.eat(b',') {
                     return None;
                 }
-                parse_rpn_add_sub(cur, ops)?;
+                let rhs = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if !cur.eat(b')') {
                     return None;
                 }
                 ops.push(if is_mod { CalcOp::Mod } else { CalcOp::RemOp });
-                return Some(());
+                return lhs.same(rhs);
             }
             if ident.eq_ignore_ascii_case("round") {
                 cur.skip_ws();
@@ -510,10 +557,13 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                     ("down", RoundStrategy::Down),
                     ("to-zero", RoundStrategy::ToZero),
                 ] {
-                    if rem_after_open.len() > kw.len()
-                        && rem_after_open[..kw.len()].eq_ignore_ascii_case(kw)
+                    if rem_after_open
+                        .as_bytes()
+                        .get(..kw.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(kw.as_bytes()))
+                        && let Some(tail) = rem_after_open.get(kw.len()..)
                     {
-                        let after = rem_after_open[kw.len()..].trim_start();
+                        let after = tail.trim_start();
                         if after.starts_with(',') {
                             for _ in 0..kw.len() {
                                 cur.bump()?;
@@ -525,10 +575,10 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                         }
                     }
                 }
-                parse_rpn_add_sub(cur, ops)?;
+                let mut dim = parse_rpn_add_sub(cur, ops)?;
                 cur.skip_ws();
                 if cur.eat(b',') {
-                    parse_rpn_add_sub(cur, ops)?;
+                    dim = dim.same(parse_rpn_add_sub(cur, ops)?)?;
                     cur.skip_ws();
                 } else {
                     ops.push(CalcOp::Px(1.0));
@@ -537,11 +587,12 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                     return None;
                 }
                 ops.push(CalcOp::Round(strategy));
-                return Some(());
+                return Some(dim);
             }
             if ident.eq_ignore_ascii_case("var") {
                 cur.skip_ws();
-                let var_name = cur.take_while(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')?;
+                let var_name =
+                    cur.take_while(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')?;
                 if !is_valid_token_name(var_name) {
                     return None;
                 }
@@ -552,7 +603,7 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
                     ops.push(CalcOp::Fallback);
                     cur.skip_ws();
                 }
-                return cur.eat(b')').then_some(());
+                return cur.eat(b')').then_some(CalcDim::Unknown);
             }
             return None;
         }
@@ -600,7 +651,11 @@ fn parse_rpn_unary(cur: &mut ParseCursor<'_>, ops: &mut Vec<CalcOp<OwnedStorage>
             _ => return None,
         };
         ops.push(op);
-        Some(())
+        Some(if suffix.is_empty() {
+            CalcDim::Number
+        } else {
+            CalcDim::Length
+        })
     })
 }
 
@@ -624,20 +679,23 @@ pub(crate) fn parse_css_color_expr(raw: &str, alpha: Option<f32>) -> Option<Colo
     if s.eq_ignore_ascii_case("transparent") {
         return Some(ColorExpr::Solid(IssColor::TRANSPARENT));
     }
-    if let Some((var_name, fb_opt)) = split_balanced_var_expr(s)
-        && is_valid_token_name(var_name) {
-            let fallback = fb_opt.and_then(|fb| {
-                let t = fb.trim();
-                parse_theme_color_str(t)
-                    .or_else(|| parse_css_color_value(t))
-                    .or_else(|| parse_color_token(t))
-            });
-            return Some(ColorExpr::Token {
-                token: TokenRef::from_owned_name(var_name),
-                alpha: alpha_mod,
-                fallback,
-            });
-        }
+    if let Some((light, dark)) = crate::color::parse_light_dark(s) {
+        return Some(match alpha {
+            Some(a) => ColorExpr::LightDark {
+                light: light.with_opacity(a),
+                dark: dark.with_opacity(a),
+            },
+            None => ColorExpr::LightDark { light, dark },
+        });
+    }
+    if let Some((names, leaf)) = split_var_chain(s) {
+        let fallback = leaf.and_then(|t| {
+            parse_theme_color_str(t)
+                .or_else(|| parse_css_color_value(t))
+                .or_else(|| parse_color_token(t))
+        });
+        return Some(color_expr_for_var_chain(&names, fallback, alpha_mod));
+    }
     let col = parse_theme_color_str(s)
         .or_else(|| parse_css_color_value(s))
         .or_else(|| parse_color_token(s))
@@ -649,49 +707,102 @@ pub(crate) fn parse_css_color_expr(raw: &str, alpha: Option<f32>) -> Option<Colo
     Some(ColorExpr::Solid(col))
 }
 
+/// Splits `var(--a, var(--b, leaf))` into its ordered valid token names and the final non-`var()`
+/// fallback text (`None` when the chain ends without a literal fallback).
+fn split_var_chain(s: &str) -> Option<(Vec<&str>, Option<&str>)> {
+    let (first, mut cur_fb) = split_balanced_var_expr(s.trim())?;
+    if !is_valid_token_name(first) {
+        return None;
+    }
+    let mut names = vec![first];
+    let mut leaf = None;
+    while let Some(fb) = cur_fb {
+        let t = fb.trim();
+        match split_balanced_var_expr(t) {
+            Some((next, next_fb)) if is_valid_token_name(next) => {
+                names.push(next);
+                cur_fb = next_fb;
+            }
+            _ => {
+                leaf = Some(t);
+                break;
+            }
+        }
+    }
+    Some((names, leaf))
+}
+
+/// Builds a color expression for a `var()` chain, keeping every intermediate token.
+fn color_expr_for_var_chain(
+    names: &[&str],
+    fallback: Option<IssColor>,
+    alpha: Option<AlphaMod>,
+) -> ColorExpr<OwnedStorage> {
+    if names.len() == 1 {
+        ColorExpr::Token {
+            token: TokenRef::from_owned_name(names[0]),
+            alpha,
+            fallback,
+        }
+    } else {
+        let tokens: Vec<TokenRef<OwnedStorage>> =
+            names.iter().map(|n| TokenRef::from_owned_name(n)).collect();
+        ColorExpr::TokenChain {
+            tokens: Arc::from(tokens),
+            alpha,
+            fallback,
+        }
+    }
+}
+
+/// Builds a length expression for a `var()` chain with a px leaf fallback, nesting
+/// `Fallback` ops so `var(--a, var(--b, 4px))` resolves `--a`, then `--b`, then `4px`.
+fn length_expr_for_var_chain(names: &[&str], fallback_px: Option<f32>) -> LengthExpr<OwnedStorage> {
+    if names.len() == 1 {
+        return LengthExpr::Token {
+            token: TokenRef::from_owned_name(names[0]),
+            fallback_px,
+        };
+    }
+    let mut ops: Vec<CalcOp<OwnedStorage>> = names
+        .iter()
+        .map(|n| CalcOp::Token(TokenRef::from_owned_name(n)))
+        .collect();
+    let mut fallbacks = names.len() - 1;
+    if let Some(px) = fallback_px {
+        ops.push(CalcOp::Px(px));
+        fallbacks += 1;
+    }
+    ops.extend(std::iter::repeat_n(CalcOp::Fallback, fallbacks));
+    LengthExpr::Calc(Arc::from(ops))
+}
+
 /// Parses a `[--var:val]` value into a typed [`TokenExpr<OwnedStorage>`] (zero string round-trip).
 pub(crate) fn parse_token_expr(raw: &str) -> TokenExpr<OwnedStorage> {
     let s = raw.trim();
     // 1. Alias chain: `var(--a)` or `var(--a, var(--b))`
-    if let Some((first_var, fb_opt)) = split_balanced_var_expr(s)
-        && is_valid_token_name(first_var) {
-            let mut chain = vec![TokenRef::from_owned_name(first_var)];
-            let mut cur_fb = fb_opt;
-            let mut leaf_fallback: Option<&str> = None;
-            while let Some(fb) = cur_fb {
-                let t = fb.trim();
-                if let Some((next_var, next_fb)) = split_balanced_var_expr(t)
-                    && is_valid_token_name(next_var) {
-                        chain.push(TokenRef::from_owned_name(next_var));
-                        cur_fb = next_fb;
-                        continue;
-                    }
-                leaf_fallback = Some(t);
-                break;
+    if let Some((names, leaf)) = split_var_chain(s) {
+        if let Some(lf) = leaf {
+            if let Some(c) = parse_theme_color_str(lf)
+                .or_else(|| parse_css_color_value(lf))
+                .or_else(|| parse_color_token(lf))
+            {
+                return TokenExpr::Color(color_expr_for_var_chain(&names, Some(c), None));
             }
-            if let Some(lf) = leaf_fallback {
-                if let Some(c) = parse_theme_color_str(lf)
-                    .or_else(|| parse_css_color_value(lf))
-                    .or_else(|| parse_color_token(lf))
-                {
-                    return TokenExpr::Color(ColorExpr::Token {
-                        token: TokenRef::from_owned_name(first_var),
-                        alpha: None,
-                        fallback: Some(c),
-                    });
-                }
-                if let Some(px) = parse_theme_length_px_strict(lf).or_else(|| parse_signed_css_px(lf))
-                {
-                    return TokenExpr::Length(LengthExpr::Token {
-                        token: TokenRef::from_owned_name(first_var),
-                        fallback_px: Some(px),
-                    });
-                }
+            if let Some(px) = parse_theme_length_px_strict(lf).or_else(|| parse_signed_css_px(lf)) {
+                return TokenExpr::Length(length_expr_for_var_chain(&names, Some(px)));
             }
-            return TokenExpr::Alias {
-                chain: Arc::from(chain),
-            };
         }
+        let chain: Vec<TokenRef<OwnedStorage>> =
+            names.iter().map(|n| TokenRef::from_owned_name(n)).collect();
+        return TokenExpr::Alias {
+            chain: Arc::from(chain),
+        };
+    }
+    // 1b. CSS Color 5 `light-dark(<light>, <dark>)` must not fall through to the font-stack arm.
+    if let Some((light, dark)) = crate::color::parse_light_dark(s) {
+        return TokenExpr::Color(ColorExpr::LightDark { light, dark });
+    }
     // 2. Color
     if let Some(c) = parse_theme_color_str(s).or_else(|| parse_css_color_value(s)) {
         return TokenExpr::Color(ColorExpr::Solid(c));
@@ -1263,19 +1374,34 @@ pub(crate) fn parse_font_feature_list(raw: &str) -> FontFeatureListSpec<OwnedSto
 
 /// Parses CSS `transition-property` list into [`TransitionTargetSpec<OwnedStorage>`].
 pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedStorage> {
+    parse_transition_props_strict(raw).unwrap_or(TransitionTargetSpec::Default)
+}
+
+/// Strict variant of [`parse_transition_props`]: returns `None` when the list is empty or names a
+/// property that is not a known CSS property (so `transition-[bogus]` is rejected, not defaulted).
+pub(crate) fn parse_transition_props_strict(
+    raw: &str,
+) -> Option<TransitionTargetSpec<OwnedStorage>> {
     let trimmed = raw.trim();
     match trimmed {
-        "none" => return TransitionTargetSpec::None,
-        "all" => return TransitionTargetSpec::All,
-        "opacity" => return TransitionTargetSpec::Opacity,
-        "transform" => return TransitionTargetSpec::Transform,
-        "box-shadow" => return TransitionTargetSpec::Shadow,
+        "none" => return Some(TransitionTargetSpec::None),
+        "all" => return Some(TransitionTargetSpec::All),
+        "opacity" => return Some(TransitionTargetSpec::Opacity),
+        "transform" => return Some(TransitionTargetSpec::Transform),
+        "box-shadow" => return Some(TransitionTargetSpec::Shadow),
         _ => {}
     }
     let mut props: Vec<PropId> = Vec::new();
+    // Custom properties (`--wp-accent`) have no `PropId`; they drive derived colors, so a list that
+    // names one transitions the default animatable set (an explicit rule, not a typo fallback).
+    let mut names_custom_property = false;
     for part in split_top_level_commas(trimmed) {
         let name = part.trim();
         if name.is_empty() {
+            continue;
+        }
+        if is_valid_token_name(name) {
+            names_custom_property = true;
             continue;
         }
         match name {
@@ -1291,6 +1417,20 @@ pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedSto
                     }
                 }
             }
+            "padding-inline" => {
+                for id in [PropId::PaddingLeft, PropId::PaddingRight] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "padding-block" => {
+                for id in [PropId::PaddingTop, PropId::PaddingBottom] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
             "margin" => {
                 for id in [
                     PropId::MarginTop,
@@ -1301,6 +1441,41 @@ pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedSto
                     if !props.contains(&id) {
                         props.push(id);
                     }
+                }
+            }
+            "margin-inline" => {
+                for id in [PropId::MarginLeft, PropId::MarginRight] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "margin-block" => {
+                for id in [PropId::MarginTop, PropId::MarginBottom] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "border" => {
+                for id in [
+                    PropId::BorderTopWidth,
+                    PropId::BorderRightWidth,
+                    PropId::BorderBottomWidth,
+                    PropId::BorderLeftWidth,
+                    PropId::BorderTopColor,
+                    PropId::BorderRightColor,
+                    PropId::BorderBottomColor,
+                    PropId::BorderLeftColor,
+                ] {
+                    if !props.contains(&id) {
+                        props.push(id);
+                    }
+                }
+            }
+            "translate" | "rotate" | "scale" => {
+                if !props.contains(&PropId::Transform) {
+                    props.push(PropId::Transform);
                 }
             }
             "border-color" => {
@@ -1347,17 +1522,19 @@ pub(crate) fn parse_transition_props(raw: &str) -> TransitionTargetSpec<OwnedSto
                 }
             }
             _ => {
-                if let Some(meta) = PROP_META.iter().find(|m| m.css_name == name)
-                    && !props.contains(&meta.id) {
-                        props.push(meta.id);
-                    }
+                let meta = PROP_META.iter().find(|m| m.css_name == name)?;
+                if !props.contains(&meta.id) {
+                    props.push(meta.id);
+                }
             }
         }
     }
-    if props.is_empty() {
-        TransitionTargetSpec::Default
+    if names_custom_property {
+        Some(TransitionTargetSpec::Default)
+    } else if props.is_empty() {
+        None
     } else {
-        TransitionTargetSpec::Props(Arc::from(props))
+        Some(TransitionTargetSpec::Props(Arc::from(props)))
     }
 }
 
@@ -1479,9 +1656,8 @@ fn infer_image_format(path: &str) -> ImageFormat {
 pub(crate) fn parse_easing_spec(raw: &str) -> Option<EasingSpec> {
     let t = raw.trim();
     match t {
-        "initial" => return Some(EasingSpec::Initial),
+        "initial" | "ease" => return Some(EasingSpec::Initial),
         "linear" => return Some(EasingSpec::Linear),
-        "ease" => return Some(EasingSpec::EaseInOut),
         "ease-in" => return Some(EasingSpec::EaseIn),
         "ease-out" => return Some(EasingSpec::EaseOut),
         "ease-in-out" => return Some(EasingSpec::EaseInOut),
@@ -1619,6 +1795,10 @@ pub(crate) fn parse_box_shadow_list_with_opts(
         if let Some(a) = alpha_override {
             item.color = match item.color {
                 ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),
+                ColorExpr::LightDark { light, dark } => ColorExpr::LightDark {
+                    light: light.with_opacity(a),
+                    dark: dark.with_opacity(a),
+                },
                 ColorExpr::CurrentColor { .. } => ColorExpr::CurrentColor { alpha: alpha_mod },
                 ColorExpr::Inherit => ColorExpr::Inherit,
                 ColorExpr::Token {
@@ -1672,6 +1852,10 @@ pub(crate) fn parse_text_shadow_list_with_opts(
         if let Some(a) = alpha_override {
             item.color = match item.color {
                 ColorExpr::Solid(c) => ColorExpr::Solid(c.with_opacity(a)),
+                ColorExpr::LightDark { light, dark } => ColorExpr::LightDark {
+                    light: light.with_opacity(a),
+                    dark: dark.with_opacity(a),
+                },
                 ColorExpr::CurrentColor { .. } => ColorExpr::CurrentColor { alpha: alpha_mod },
                 ColorExpr::Inherit => ColorExpr::Inherit,
                 ColorExpr::Token {

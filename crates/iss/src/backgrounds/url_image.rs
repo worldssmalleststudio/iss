@@ -565,84 +565,89 @@ pub(crate) fn draw_cached_image_layer<Renderer>(
     // (`bg-no-repeat`, `bg-repeat-x`, `bg-repeat-y`, `bg-space`) so the solid `bg-*` still shows
     // outside the image tile without double-blending inside the tile.
     if let Some((bc, bm)) = blend_base
-        && bm != BgBlendMode::Normal && bc.a > 0.0 {
-            let full_tile_cover = repeat_x && repeat_y && gap_x <= 0.0 && gap_y <= 0.0;
-            if !full_tile_cover {
-                use iced::advanced::renderer as adv_renderer;
-                let cov_x0 = if repeat_x && gap_x <= 0.0 {
-                    clip_rect.x
-                } else {
-                    anchor_x.max(clip_rect.x)
-                };
-                let cov_x1 = if repeat_x && gap_x <= 0.0 {
-                    clip_rect.x + clip_rect.width
-                } else {
-                    (anchor_x + tw).min(clip_rect.x + clip_rect.width)
-                };
-                let cov_y0 = if repeat_y && gap_y <= 0.0 {
-                    clip_rect.y
-                } else {
-                    anchor_y.max(clip_rect.y)
-                };
-                let cov_y1 = if repeat_y && gap_y <= 0.0 {
-                    clip_rect.y + clip_rect.height
-                } else {
-                    (anchor_y + th).min(clip_rect.y + clip_rect.height)
-                };
-                let quad = adv_renderer::Quad {
-                    bounds: clip_rect,
-                    border: iced::border::Border {
-                        color: Color::TRANSPARENT,
-                        width: 0.0,
-                        radius,
-                    },
-                    shadow: iced::Shadow::default(),
-                    snap: false,
-                };
-                let bg = iced::Background::Color(bc);
-                if cov_x0 >= cov_x1 || cov_y0 >= cov_y1 {
-                    renderer.fill_quad(quad, bg);
-                } else {
-                    let strips = [
-                        // Top strip
-                        Rectangle {
-                            x: clip_rect.x,
-                            y: clip_rect.y,
-                            width: clip_rect.width,
-                            height: (cov_y0 - clip_rect.y).max(0.0),
-                        },
-                        // Bottom strip
-                        Rectangle {
-                            x: clip_rect.x,
-                            y: cov_y1,
-                            width: clip_rect.width,
-                            height: (clip_rect.y + clip_rect.height - cov_y1).max(0.0),
-                        },
-                        // Left strip (between cov_y0 and cov_y1)
-                        Rectangle {
-                            x: clip_rect.x,
-                            y: cov_y0,
-                            width: (cov_x0 - clip_rect.x).max(0.0),
-                            height: (cov_y1 - cov_y0).max(0.0),
-                        },
-                        // Right strip (between cov_y0 and cov_y1)
-                        Rectangle {
-                            x: cov_x1,
-                            y: cov_y0,
-                            width: (clip_rect.x + clip_rect.width - cov_x1).max(0.0),
-                            height: (cov_y1 - cov_y0).max(0.0),
-                        },
-                    ];
-                    for s in strips {
-                        if s.width > 0.0 && s.height > 0.0 {
-                            renderer.with_layer(s, |r| {
-                                r.fill_quad(quad, bg);
-                            });
+        && bm != BgBlendMode::Normal
+        && bc.a > 0.0
+    {
+        let full_tile_cover = repeat_x && repeat_y && gap_x <= 0.0 && gap_y <= 0.0;
+        if !full_tile_cover {
+            use iced::advanced::renderer as adv_renderer;
+            let quad = adv_renderer::Quad {
+                bounds: clip_rect,
+                border: iced::border::Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius,
+                },
+                shadow: iced::Shadow::default(),
+                snap: false,
+            };
+            let bg = iced::Background::Color(bc);
+            let clip_x0 = clip_rect.x;
+            let clip_y0 = clip_rect.y;
+            let clip_x1 = clip_rect.x + clip_rect.width;
+            let clip_y1 = clip_rect.y + clip_rect.height;
+
+            let mut fill_gap = |x0: f32, y0: f32, x1: f32, y1: f32| {
+                let gx0 = x0.max(clip_x0);
+                let gy0 = y0.max(clip_y0);
+                let gx1 = x1.min(clip_x1);
+                let gy1 = y1.min(clip_y1);
+                if gx1 > gx0 && gy1 > gy0 {
+                    let s = Rectangle {
+                        x: gx0,
+                        y: gy0,
+                        width: gx1 - gx0,
+                        height: gy1 - gy0,
+                    };
+                    renderer.with_layer(s, |r| {
+                        r.fill_quad(quad, bg);
+                    });
+                }
+            };
+
+            // Paint strictly the complement of all visible tiles `(ix, iy)` inside `clip_rect`
+            // (including inter-tile gaps for `bg-space`) so tiles `2..N` are never double-blended.
+            let y_first = anchor_y + (iy_min as f32) * stride_y;
+            fill_gap(clip_x0, clip_y0, clip_x1, y_first);
+
+            let mut gap_ops = 0usize;
+            for iy in iy_min..iy_max {
+                if gap_ops >= MAX_TILES_PER_DRAW {
+                    break;
+                }
+                let ty0 = anchor_y + (iy as f32) * stride_y;
+                let ty1 = ty0 + th;
+                let band_y0 = ty0.max(clip_y0);
+                let band_y1 = ty1.min(clip_y1);
+                if band_y1 > band_y0 && !(repeat_x && gap_x <= 0.0) {
+                    let x_first = anchor_x + (ix_min as f32) * stride_x;
+                    fill_gap(clip_x0, band_y0, x_first, band_y1);
+                    for ix in ix_min..ix_max {
+                        if gap_ops >= MAX_TILES_PER_DRAW {
+                            break;
+                        }
+                        gap_ops += 1;
+                        if ix + 1 < ix_max && gap_x > 0.0 {
+                            let gx0 = anchor_x + (ix as f32) * stride_x + tw;
+                            let gx1 = anchor_x + ((ix + 1) as f32) * stride_x;
+                            fill_gap(gx0, band_y0, gx1, band_y1);
                         }
                     }
+                    let x_last_end = anchor_x + ((ix_max - 1) as f32) * stride_x + tw;
+                    fill_gap(x_last_end, band_y0, clip_x1, band_y1);
+                } else {
+                    gap_ops += 1;
+                }
+                if iy + 1 < iy_max && gap_y > 0.0 {
+                    let next_ty0 = anchor_y + ((iy + 1) as f32) * stride_y;
+                    fill_gap(clip_x0, ty1, clip_x1, next_ty0);
                 }
             }
+
+            let y_last_end = anchor_y + ((iy_max - 1) as f32) * stride_y + th;
+            fill_gap(clip_x0, y_last_end, clip_x1, clip_y1);
         }
+    }
     // Never rely on `iced_tiny_skia` / `iced_wgpu` unimplemented `Image::clip_bounds` or
     // `Image::border_radius`: always clip rectangularly via `with_layer(clip_rect)` and, when
     // `clip_radii` is non-zero, clip analytically via `draw_subtree_rounded_clip`.

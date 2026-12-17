@@ -377,6 +377,19 @@ impl PreviewApp {
         ok
     }
 
+    /// Configures the universal `util-preset` stage from a preset spec (see
+    /// `demos::util_preset`). Returns `true` when every preset class parses cleanly; otherwise
+    /// the first diagnostic is readable via `tw_diagnostic()`.
+    pub fn set_preset_spec(&mut self, spec: &str) -> bool {
+        let (ok, changed) = self.demo.set_tw_classes(spec);
+        if changed {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+        }
+        ok
+    }
+
     /// Returns the most recent `iss::parse_classes` diagnostic message (empty string when valid).
     pub fn tw_diagnostic(&self) -> String {
         self.demo.tw_diagnostic().to_owned()
@@ -474,6 +487,20 @@ impl PreviewApp {
         self.cursor = Cursor::Unavailable;
         self.pending_cursor = Some(PendingCursorEvent::Left);
         self.dirty = true;
+    }
+
+    pub fn pointer_wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
+        if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.flush_pending_cursor();
+        self.cursor = Cursor::Available(Point::new(x, y));
+        self.dispatch_event(
+            Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Pixels { x: dx, y: dy },
+            }),
+            true,
+        );
     }
 
     pub fn key_down(
@@ -1898,11 +1925,20 @@ mod tests {
             ("concepts-theme-vars", 680, 224),
             ("util-background-color", 680, 244),
             ("util-box-shadow", 680, 248),
+            ("util-border-radius", 680, 252),
             ("util-opacity", 680, 244),
             ("util-backdrop-blur", 680, 252),
             ("util-rotate", 680, 252),
             ("util-scale", 680, 252),
             ("util-cursor", 680, 236),
+            ("util-touch-action", 680, 260),
+            ("util-pointer-events", 680, 256),
+            ("util-user-select", 680, 260),
+            ("util-resize", 680, 264),
+            ("util-scroll-snap-type", 680, 264),
+            ("util-transition-property", 680, 256),
+            ("util-animation", 680, 256),
+            ("util-accent-color", 680, 256),
         ] {
             let mut app = PreviewApp::new_native(demo_id, w, h, 2.0).expect("init docs demo");
             assert_eq!(app.physical_width(), w * 2);
@@ -1921,6 +1957,299 @@ mod tests {
                 prev = app.rgba_pixels().to_vec();
             }
         }
+    }
+
+    #[test]
+    fn docs_utility_preset_pills_switch_state_and_pixels_across_looks() {
+        for (demo_id, w, h, expected_default) in [
+            ("util-rotate", 680, 252, 2_u32),
+            ("util-border-radius", 680, 252, 2_u32),
+            ("util-scale", 680, 252, 2_u32),
+            ("util-opacity", 680, 244, 2_u32),
+            ("util-background-color", 680, 244, 0_u32),
+            ("util-box-shadow", 680, 248, 2_u32),
+        ] {
+            let mut app = PreviewApp::new_native(demo_id, w, h, 1.0).expect("init util demo");
+            assert!(app.render_frame());
+            assert_eq!(app.state_mask(), expected_default, "{demo_id} default preset");
+            let initial_px = app.rgba_pixels().to_vec();
+
+            // Scan across the bottom preset pill row to click a non-default pill.
+            let pill_y = (h - 24) as f32;
+            let mut switched = false;
+            for x in (140..=540).step_by(24) {
+                app.pointer_move(x as f32, pill_y);
+                let _ = app.render_frame();
+                if app.cursor() == "pointer" {
+                    app.pointer_down(x as f32, pill_y, 0);
+                    app.pointer_up(x as f32, pill_y, 0);
+                    let _ = app.render_frame();
+                    if app.state_mask() != expected_default {
+                        assert_ne!(
+                            app.rgba_pixels(),
+                            initial_px.as_slice(),
+                            "{demo_id}: clicking a preset pill must repaint pixels"
+                        );
+                        switched = true;
+                        break;
+                    }
+                }
+            }
+            assert!(switched, "{demo_id}: clicking bottom preset pills must switch state");
+
+            // Render across all 5 looks without panic after switching preset.
+            for look in 0..5 {
+                app.set_look(look);
+                let _ = app.render_frame();
+            }
+        }
+    }
+
+    #[test]
+    fn docs_interactive_wasm_utilities_drag_click_snap_transition_animate_and_accent() {
+        // 1. util-touch-action: drag all 3 gesture arenas (2D free pan, clamped X spring, locked vector)
+        let mut ta = PreviewApp::new_native("util-touch-action", 680, 260, 1.0)
+            .expect("init util-touch-action");
+        assert!(ta.render_frame());
+        let ta_init = ta.state_mask();
+        // Drag left surface (touch-auto) diagonally
+        ta.pointer_move(140.0, 110.0);
+        let _ = ta.render_frame();
+        assert_eq!(ta.cursor(), "grab");
+        ta.pointer_down(140.0, 110.0, 0);
+        ta.pointer_move(176.0, 124.0);
+        let _ = ta.render_frame();
+        assert_eq!(ta.cursor(), "grabbing");
+        ta.pointer_up(176.0, 124.0, 0);
+        let _ = ta.render_frame();
+        assert_ne!(ta.state_mask(), ta_init, "touch-auto drag must update offset");
+
+        // Drag middle surface (touch-pan-x) horizontally -> releases into spring return
+        ta.pointer_move(340.0, 110.0);
+        let _ = ta.render_frame();
+        ta.pointer_down(340.0, 110.0, 0);
+        ta.pointer_move(382.0, 130.0);
+        let _ = ta.render_frame();
+        let pan_drag_mask = ta.state_mask();
+        assert_ne!((pan_drag_mask >> 12) & 0xff, 128, "touch-pan-x drag must offset X");
+        ta.pointer_up(382.0, 130.0, 0);
+        let _ = ta.render_frame();
+        assert!(ta.needs_animation(), "touch-pan-x release must start spring return");
+        for _ in 0..40 {
+            if !ta.needs_tick() {
+                break;
+            }
+            ta.tick(24.0);
+            let _ = ta.render_frame();
+        }
+        assert_eq!((ta.state_mask() >> 12) & 0xff, 128, "touch-pan-x must spring back to 0px");
+
+        // Drag right surface (touch-none) to steer custom gesture vector
+        let pre_vec = (ta.state_mask() >> 20) & 0xff;
+        ta.pointer_move(540.0, 110.0);
+        let _ = ta.render_frame();
+        assert_eq!(ta.cursor(), "crosshair");
+        ta.pointer_down(510.0, 120.0, 0);
+        ta.pointer_move(500.0, 95.0);
+        let _ = ta.render_frame();
+        ta.pointer_up(500.0, 95.0, 0);
+        for _ in 0..30 {
+            if !ta.needs_tick() {
+                break;
+            }
+            ta.tick(24.0);
+            let _ = ta.render_frame();
+        }
+        assert_ne!((ta.state_mask() >> 20) & 0xff, pre_vec, "touch-none drag must steer vector");
+        assert!(!ta.needs_tick(), "touch-action must settle to 0% idle CPU");
+
+        // 2. util-pointer-events: pass-through click on none vs intercepted click on auto
+        let mut pe = PreviewApp::new_native("util-pointer-events", 680, 256, 1.0)
+            .expect("init util-pointer-events");
+        assert!(pe.render_frame());
+        assert_eq!(pe.state_mask(), 0);
+        // Underlying button sits inside left arena around x=224, y=118
+        pe.pointer_move(224.0, 118.0);
+        let _ = pe.render_frame();
+        assert_eq!(pe.cursor(), "pointer", "pointer-events-none shield must expose button pointer");
+        pe.pointer_down(224.0, 118.0, 0);
+        pe.pointer_up(224.0, 118.0, 0);
+        let _ = pe.render_frame();
+        assert_eq!((pe.state_mask() >> 4) & 0xff, 1, "pass-through click must increment button hits");
+
+        // Click second bottom pill (`pointer-events-auto`)
+        let pill_y = 232.0;
+        let mut switched_auto = false;
+        for x in (340..=520).step_by(20) {
+            pe.pointer_move(x as f32, pill_y);
+            let _ = pe.render_frame();
+            if pe.cursor() == "pointer" {
+                pe.pointer_down(x as f32, pill_y, 0);
+                pe.pointer_up(x as f32, pill_y, 0);
+                let _ = pe.render_frame();
+                if (pe.state_mask() & 1) == 1 {
+                    switched_auto = true;
+                    break;
+                }
+            }
+        }
+        assert!(switched_auto, "clicking pointer-events-auto pill must engage shield");
+        pe.pointer_move(224.0, 118.0);
+        let _ = pe.render_frame();
+        assert_eq!(pe.cursor(), "not-allowed", "pointer-events-auto shield must expose not-allowed");
+        pe.pointer_down(224.0, 118.0, 0);
+        pe.pointer_up(224.0, 118.0, 0);
+        let _ = pe.render_frame();
+        assert_eq!((pe.state_mask() >> 4) & 0xff, 1, "button hits must remain 1 behind shield");
+        assert_eq!((pe.state_mask() >> 12) & 0xff, 1, "shield blocked count must increment to 1");
+
+        // 3. util-user-select: drag character range on select-text & single-click select-all
+        let mut us = PreviewApp::new_native("util-user-select", 680, 260, 1.0)
+            .expect("init util-user-select");
+        assert!(us.render_frame());
+        let us_init = us.state_mask();
+        // Middle row (`select-text`) sits around y=108, x=220..420
+        us.pointer_move(240.0, 108.0);
+        let _ = us.render_frame();
+        assert_eq!(us.cursor(), "text");
+        us.pointer_down(220.0, 108.0, 0);
+        us.pointer_move(380.0, 108.0);
+        let _ = us.render_frame();
+        us.pointer_up(380.0, 108.0, 0);
+        let _ = us.render_frame();
+        assert_ne!(us.state_mask(), us_init, "dragging select-text must update highlighted range");
+
+        // Bottom row (`select-all`) sits around y=156
+        us.pointer_move(300.0, 156.0);
+        let _ = us.render_frame();
+        us.pointer_down(300.0, 156.0, 0);
+        us.pointer_up(300.0, 156.0, 0);
+        let _ = us.render_frame();
+        assert_ne!(us.state_mask() & (1 << 3), 0, "single click on select-all must select full token");
+
+        // 4. util-resize: drag bottom-right corner handle to resize W x H
+        let mut rs = PreviewApp::new_native("util-resize", 680, 264, 1.0)
+            .expect("init util-resize");
+        assert!(rs.render_frame());
+        let w0 = (rs.state_mask() >> 4) & 0x3ff;
+        let h0 = (rs.state_mask() >> 14) & 0x3ff;
+        let mut grip_pos = None;
+        'find_grip: for y in (100..=165).step_by(4) {
+            for x in (280..=360).step_by(4) {
+                rs.pointer_move(x as f32, y as f32);
+                let _ = rs.render_frame();
+                if rs.cursor() == "nwse-resize" {
+                    grip_pos = Some((x as f32, y as f32));
+                    break 'find_grip;
+                }
+            }
+        }
+        let (gx, gy) = grip_pos.expect("resize corner handle must expose nwse-resize cursor");
+        rs.pointer_down(gx, gy, 0);
+        rs.pointer_move(gx + 48.0, gy + 18.0);
+        let _ = rs.render_frame();
+        rs.pointer_up(gx + 48.0, gy + 18.0, 0);
+        let _ = rs.render_frame();
+        let w1 = (rs.state_mask() >> 4) & 0x3ff;
+        let h1 = (rs.state_mask() >> 14) & 0x3ff;
+        assert!(w1 > w0 && h1 > h0, "dragging resize handle must grow W and H ({w0}x{h0} -> {w1}x{h1})");
+
+        // 5. util-scroll-snap-type: drag rail, wheel scroll, and switch alignment
+        let mut sn = PreviewApp::new_native("util-scroll-snap-type", 680, 264, 1.0)
+            .expect("init util-scroll-snap-type");
+        assert!(sn.render_frame());
+        assert_eq!((sn.state_mask() >> 16) & 0xf, 2, "default snap card must be Card 03 (idx 2)");
+        // Drag rail left by 170px to snap to next card
+        sn.pointer_move(340.0, 130.0);
+        let _ = sn.render_frame();
+        assert_eq!(sn.cursor(), "grab");
+        sn.pointer_down(400.0, 130.0, 0);
+        sn.pointer_move(220.0, 130.0);
+        let _ = sn.render_frame();
+        sn.pointer_up(220.0, 130.0, 0);
+        for _ in 0..40 {
+            if !sn.needs_tick() {
+                break;
+            }
+            sn.tick(24.0);
+            let _ = sn.render_frame();
+        }
+        assert_eq!((sn.state_mask() >> 16) & 0xf, 3, "dragging rail left must snap to Card 04 (idx 3)");
+        // Wheel scroll back left
+        sn.pointer_wheel(340.0, 130.0, -190.0, 0.0);
+        for _ in 0..40 {
+            if !sn.needs_tick() {
+                break;
+            }
+            sn.tick(24.0);
+            let _ = sn.render_frame();
+        }
+        assert_eq!((sn.state_mask() >> 16) & 0xf, 2, "wheel scrolling left must snap back to Card 03");
+
+        // 6. util-transition-property: real interpolate_styles animation & 0% idle settle
+        let mut tr = PreviewApp::new_native("util-transition-property", 680, 256, 1.0)
+            .expect("init util-transition-property");
+        assert!(tr.render_frame());
+        let tr_rest = tr.rgba_pixels().to_vec();
+        // Hover over specimen card (around x=210, y=108) -> triggers 300ms transition
+        tr.pointer_move(210.0, 108.0);
+        let _ = tr.render_frame();
+        assert!(tr.needs_animation(), "hovering transition card must start interpolation");
+        assert!(tr.tick(150.0));
+        assert!(tr.render_frame());
+        let tr_mid = tr.rgba_pixels().to_vec();
+        assert_ne!(tr_mid, tr_rest, "mid-transition frame must interpolate pixels");
+        let _ = tr.tick(200.0);
+        let _ = tr.render_frame();
+        assert!(!tr.needs_tick(), "settled transition must drop to 0% idle CPU");
+
+        // 7. util-animation: continuous keyframe playback + Pause settles to 0% CPU
+        let mut an = PreviewApp::new_native("util-animation", 680, 256, 1.0)
+            .expect("init util-animation");
+        assert!(an.render_frame());
+        assert!(an.needs_animation(), "util-animation must play continuously by default");
+        let an_f0 = an.rgba_pixels().to_vec();
+        assert!(an.tick(180.0));
+        assert!(an.render_frame());
+        assert_ne!(an.rgba_pixels(), an_f0.as_slice(), "animate-spin tick must rotate pixels");
+        // Click Pause button on right control card (around x=500, y=76)
+        let mut paused = false;
+        for y in (60..=105).step_by(5) {
+            an.pointer_move(500.0, y as f32);
+            let _ = an.render_frame();
+            if an.cursor() == "pointer" {
+                an.pointer_down(500.0, y as f32, 0);
+                an.pointer_up(500.0, y as f32, 0);
+                let _ = an.render_frame();
+                if (an.state_mask() & (1 << 8)) == 0 {
+                    paused = true;
+                    break;
+                }
+            }
+        }
+        assert!(paused, "clicking Pause must pause keyframe animation");
+        assert!(!an.needs_tick() && an.next_tick_ms() == u32::MAX);
+
+        // 8. util-accent-color: switch presets + toggle checkbox/radio/slider
+        let mut ac = PreviewApp::new_native("util-accent-color", 680, 256, 1.0)
+            .expect("init util-accent-color");
+        assert!(ac.render_frame());
+        let ac_sky = ac.rgba_pixels().to_vec();
+        // Switch preset pill to amber / rose / ink
+        for x in (260..=560).step_by(30) {
+            ac.pointer_move(x as f32, 232.0);
+            let _ = ac.render_frame();
+            if ac.cursor() == "pointer" {
+                ac.pointer_down(x as f32, 232.0, 0);
+                ac.pointer_up(x as f32, 232.0, 0);
+                let _ = ac.render_frame();
+                if (ac.state_mask() & 0x7) != 0 {
+                    break;
+                }
+            }
+        }
+        assert_ne!(ac.state_mask() & 0x7, 0, "clicking accent preset pill must switch accent");
+        assert_ne!(ac.rgba_pixels(), ac_sky.as_slice(), "switching accent preset must re-tint controls");
     }
 
     #[test]

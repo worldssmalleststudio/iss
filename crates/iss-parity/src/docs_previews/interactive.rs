@@ -390,22 +390,22 @@ pub fn specs() -> Vec<PreviewSpec> {
         // 10. background-image (4 frames)
         bg_image_frame(
             "bg-grad-r",
-            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-linear-to-r from-[#0F172A] via-[#1E78B8] to-[#E5A85C] shadow-lg",
+            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-linear-to-r from-[#0F172A] via-[#1E78B8] to-[#E5A85C] bg-origin-border shadow-lg",
             "bg-linear-to-r",
         ),
         bg_image_frame(
             "bg-grad-br",
-            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-linear-to-br from-[#0F172A] via-[#1E4E79] to-[#6CB8EB] shadow-lg",
+            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-linear-to-br from-[#0F172A] via-[#1E4E79] to-[#6CB8EB] bg-origin-border shadow-lg",
             "bg-linear-to-br",
         ),
         bg_image_frame(
             "bg-grad-radial",
-            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-radial from-[#E5A85C] via-[#1E78B8] to-[#0F172A] shadow-lg",
+            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-radial from-[#E5A85C] via-[#1E78B8] to-[#0F172A] bg-origin-border shadow-lg",
             "bg-radial",
         ),
         bg_image_frame(
             "bg-grad-conic",
-            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-conic from-[#0F172A] via-[#3898D8] to-[#0F172A] shadow-lg",
+            "w-96 h-28 rounded-xl overflow-hidden border border-[#111622]/10 dark:border-white/12 bg-conic from-[#0F172A] via-[#3898D8] to-[#0F172A] bg-origin-border shadow-lg",
             "bg-conic",
         ),
         // 11. border-style (4 frames)

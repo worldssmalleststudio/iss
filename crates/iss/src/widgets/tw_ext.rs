@@ -850,7 +850,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let has_logical =
@@ -1175,7 +1175,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let text_style_hash = hash_style_quick(style, &state);
@@ -1626,7 +1626,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let has_per_side_border = style.features().contains(FeatureFlags::HAS_PER_SIDE_BORDER);
@@ -1891,7 +1891,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let styled = apply_checkbox_style(cb, style, &state);
@@ -1948,7 +1948,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let container_features = FeatureFlags(style.features().0 & FeatureFlags::CONTAINER_MASK);
@@ -2039,7 +2039,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if style.is_hidden() {
+    if style.is_statically_hidden() {
         return IssHidden::new().into();
     }
     let mut scroller = apply_scrollable_style_with_state(scroller, style, &state, false);
@@ -2150,7 +2150,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (w, h, _) = resolve_box_lengths(&style);
@@ -3004,7 +3004,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (w, _, _) = resolve_box_lengths(&style);
@@ -3071,7 +3071,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let (w, h, _) = resolve_box_lengths(&style);
@@ -3139,7 +3139,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         if let Some(IssLength::Px(h)) = style.effective_height() {
@@ -3212,7 +3212,7 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
-        if style.is_hidden() {
+        if style.is_statically_hidden() {
             return IssHidden::new().into();
         }
         let radio_size = match style.effective_width() {

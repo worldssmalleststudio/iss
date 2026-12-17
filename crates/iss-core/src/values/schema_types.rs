@@ -31,6 +31,16 @@ pub struct BoxShadowItemSpec<S: Storage> {
 impl Copy for BoxShadowItemSpec<StaticStorage> {}
 
 impl<S: Storage> BoxShadowItemSpec<S> {
+    /// Returns `true` when any authored length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        self.offset_x.has_live_unit()
+            || self.offset_y.has_live_unit()
+            || self.blur.has_live_unit()
+            || self.spread.has_live_unit()
+    }
+}
+
+impl<S: Storage> BoxShadowItemSpec<S> {
     pub fn to_owned_spec(&self) -> BoxShadowItemSpec<OwnedStorage> {
         BoxShadowItemSpec {
             inset: self.inset,
@@ -117,6 +127,16 @@ pub enum BoxShadowDecl<S: Storage> {
 }
 
 impl Copy for BoxShadowDecl<StaticStorage> {}
+
+impl<S: Storage> BoxShadowDecl<S> {
+    /// Returns `true` when any authored length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::None | Self::Slots { .. } => false,
+            Self::Explicit(items) => items.as_ref().iter().any(BoxShadowItemSpec::has_live_unit),
+        }
+    }
+}
 
 impl<S: Storage> BoxShadowDecl<S> {
     pub fn to_owned_decl(&self) -> BoxShadowDecl<OwnedStorage> {
@@ -947,6 +967,16 @@ pub enum GridTrackBoundSpec<S: Storage> {
 impl Copy for GridTrackBoundSpec<StaticStorage> {}
 
 impl<S: Storage> GridTrackBoundSpec<S> {
+    /// Returns `true` when the bound depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Length(l) => l.has_live_unit(),
+            Self::Auto | Self::MinContent | Self::MaxContent | Self::Fr(_) => false,
+        }
+    }
+}
+
+impl<S: Storage> GridTrackBoundSpec<S> {
     pub fn to_owned_spec(&self) -> GridTrackBoundSpec<OwnedStorage> {
         match self {
             Self::Auto => GridTrackBoundSpec::Auto,
@@ -984,6 +1014,17 @@ pub enum GridTrackSpec<S: Storage> {
 }
 
 impl Copy for GridTrackSpec<StaticStorage> {}
+
+impl<S: Storage> GridTrackSpec<S> {
+    /// Returns `true` when the track size depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Length(l) => l.has_live_unit(),
+            Self::MinMax { min, max } => min.has_live_unit() || max.has_live_unit(),
+            Self::Auto | Self::MinContent | Self::MaxContent | Self::Fr(_) => false,
+        }
+    }
+}
 
 impl<S: Storage> GridTrackSpec<S> {
     pub fn to_owned_spec(&self) -> GridTrackSpec<OwnedStorage> {
@@ -1039,6 +1080,13 @@ impl<S: Storage> ContainerNameSpec<S> {
 pub struct ClipPathSpec<S: Storage>(pub S::Ref<crate::values::ClipShapeSpec<S>>);
 
 impl Copy for ClipPathSpec<StaticStorage> {}
+
+impl<S: Storage> ClipPathSpec<S> {
+    /// Returns `true` when any authored length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        self.0.has_live_unit()
+    }
+}
 
 impl<S: Storage> ClipPathSpec<S> {
     pub fn to_owned_spec(&self) -> ClipPathSpec<OwnedStorage> {
@@ -1102,6 +1150,18 @@ pub enum GridTemplateSpec<S: Storage> {
 impl Copy for GridTemplateSpec<StaticStorage> {}
 
 impl<S: Storage> GridTemplateSpec<S> {
+    /// Returns `true` when any track size depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::None | Self::Subgrid | Self::RepeatEqual(_) => false,
+            Self::Tracks(ts) | Self::AutoRepeat { tracks: ts, .. } => {
+                ts.as_ref().iter().any(GridTrackSpec::has_live_unit)
+            }
+        }
+    }
+}
+
+impl<S: Storage> GridTemplateSpec<S> {
     pub fn to_owned_spec(&self) -> GridTemplateSpec<OwnedStorage> {
         match self {
             Self::None => GridTemplateSpec::None,
@@ -1153,6 +1213,14 @@ pub struct RingDecl<S: Storage> {
 }
 
 impl Copy for RingDecl<StaticStorage> {}
+
+impl<S: Storage> RingDecl<S> {
+    /// Returns `true` when a ring width depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        self.width.as_ref().is_some_and(LengthExpr::has_live_unit)
+            || self.inset_width.as_ref().is_some_and(LengthExpr::has_live_unit)
+    }
+}
 
 impl<S: Storage> RingDecl<S> {
     pub const fn empty() -> Self {
@@ -1238,9 +1306,25 @@ impl<S: Storage> SvgPaintSpec<S> {
         }
     }
 
+    /// Resolves against `current_color` and tokens, choosing the light branch of `light-dark()`
+    /// (see [`Self::resolve_with_scheme`]).
     pub fn resolve_with_tokens<F>(
         &self,
         current_color: IssColor,
+        lookup_token: F,
+    ) -> Option<SvgPaint>
+    where
+        F: Fn(crate::token::TokenId) -> Option<IssColor>,
+    {
+        self.resolve_with_scheme(current_color, false, lookup_token)
+    }
+
+    /// Resolves against `current_color` and tokens, picking the `dark` branch of `light-dark()`
+    /// when the element's used `color-scheme` is dark.
+    pub fn resolve_with_scheme<F>(
+        &self,
+        current_color: IssColor,
+        dark_scheme: bool,
         lookup_token: F,
     ) -> Option<SvgPaint>
     where
@@ -1252,7 +1336,7 @@ impl<S: Storage> SvgPaintSpec<S> {
             Self::Inherit => Some(SvgPaint::Inherit),
             Self::Current => Some(SvgPaint::Current),
             Self::Color(c) => c
-                .resolve_with_tokens(current_color, current_color, lookup_token)
+                .resolve_with_scheme(current_color, current_color, dark_scheme, lookup_token)
                 .map(SvgPaint::Color),
         }
     }

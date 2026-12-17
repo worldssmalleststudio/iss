@@ -226,6 +226,9 @@ impl IssItemMeta {
                 has_explicit_height: style.has_authored_base_height(),
                 has_dynamic_width: style.has_conditional_width(),
                 has_dynamic_height: style.has_conditional_height(),
+                // `vertical-align` positions inline-level boxes in an inline formatting context
+                // line box even when no flex/grid item property is authored.
+                vertical_align: style.vertical_align(),
                 content_extra_x,
                 content_extra_y,
                 margin_auto_mask: style.margin_auto_mask(),
@@ -645,6 +648,8 @@ pub(crate) struct CachedResolvedBox {
     pub(crate) is_hidden: bool,
     pub(crate) is_query_container: bool,
     pub(crate) is_size_container: bool,
+    /// Query container's inline axis is vertical (`writing-mode: vertical-*`); swaps `cqi`/`cqb`.
+    pub(crate) is_vertical_container: bool,
     pub(crate) container_name: Option<String>,
     pub(crate) layout_override: Option<DynamicLayoutOverride>,
     pub(crate) inflow_pseudos: Option<InflowPseudos>,
@@ -1181,7 +1186,7 @@ pub(crate) fn is_sr_only_tree(tree: &Tree) -> bool {
     if inner.tag == tree::Tag::of::<IssSrOnlyTag>() {
         return true;
     }
-    downcast_box_tree_state(inner).is_some_and(|st| st.meta.is_sr_only)
+    read_iss_item_meta(inner).is_some_and(|m| m.is_sr_only)
 }
 
 /// Returns `true` if `tree` (unwrapping transparent theme/dir scopes) represents a block-level
@@ -1253,6 +1258,15 @@ pub(crate) struct IssBoxConfig {
     pub(crate) is_block_container: bool,
     pub(crate) background: Option<Color>,
     pub(crate) bg_is_current: bool,
+    /// Draw-time `bg-current/<alpha>` or `light-dark()` background (implies `bg_is_current`).
+    pub(crate) bg_deferred: Option<crate::deferred_color::DeferredColor>,
+    /// Draw-time per-side (`[top, right, bottom, left]`) border colors; the matching
+    /// `border_colors` entry is `None` so the side keeps the `currentColor` path.
+    pub(crate) border_deferred: [Option<crate::deferred_color::DeferredColor>; 4],
+    /// Draw-time `light-dark()` / `currentColor`-alpha text color overriding `text_color`.
+    pub(crate) text_deferred: Option<crate::deferred_color::DeferredColor>,
+    /// Own authored `scheme-*` (`None` inherits the ancestor color-scheme).
+    pub(crate) own_color_scheme: Option<iss_core::ColorScheme>,
     pub(crate) bg_current_color_source: Option<Box<IssStyle>>,
     pub(crate) filter_chain: iss_core::values::FilterChain,
     pub(crate) backdrop_filter_chain: iss_core::values::FilterChain,
@@ -1436,6 +1450,11 @@ impl IssBoxConfig {
             h.color(bg);
         } else if self.bg_is_current {
             h.u64(2);
+            if let Some(d) = self.bg_deferred {
+                for w in d.hash_words() {
+                    h.u64(u64::from(w));
+                }
+            }
         } else {
             h.u64(0);
         }
@@ -1454,6 +1473,17 @@ impl IssBoxConfig {
                 None => h.u64(0),
             }
         }
+        for bd in self.border_deferred {
+            match bd {
+                Some(d) => {
+                    h.u64(1);
+                    for w in d.hash_words() {
+                        h.u64(u64::from(w));
+                    }
+                }
+                None => h.u64(0),
+            }
+        }
         h.u64(u64::from(self.border_styles.raw()));
         for r in self.border_radius.as_authored_raw() {
             h.f32(r);
@@ -1468,6 +1498,20 @@ impl IssBoxConfig {
         if let Some(tc) = self.text_color {
             h.u64(1);
             h.color(tc);
+        } else {
+            h.u64(0);
+        }
+        if let Some(td) = self.text_deferred {
+            h.u64(1);
+            for w in td.hash_words() {
+                h.u64(u64::from(w));
+            }
+        } else {
+            h.u64(0);
+        }
+        match self.own_color_scheme {
+            Some(cs) => h.u64((cs as u64) + 1),
+            None => h.u64(0),
         }
         if let Some((ow, os, oc, oo)) = self.outline {
             h.u64(1);
@@ -1916,6 +1960,14 @@ impl<'c> ResolvedBox<'c> {
         match &self.data {
             ResolvedBoxData::Static(_) => false,
             ResolvedBoxData::Cached(c) => c.is_size_container,
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_vertical_container(&self) -> bool {
+        match &self.data {
+            ResolvedBoxData::Static(_) => false,
+            ResolvedBoxData::Cached(c) => c.is_vertical_container,
         }
     }
 
@@ -2690,6 +2742,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     is_hidden,
                     is_query_container: effective.is_query_container(),
                     is_size_container: effective.is_size_container(),
+                    is_vertical_container: effective
+                        .writing_mode()
+                        .is_some_and(iss_core::WritingMode::is_vertical),
                     container_name: effective
                         .container_name()
                         .filter(|s| !s.is_empty())
@@ -2851,6 +2906,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         is_hidden: false,
                         is_query_container: false,
                         is_size_container: false,
+                        is_vertical_container: false,
                         container_name: None,
                         layout_override: None,
                         inflow_pseudos: None,
@@ -2907,6 +2963,37 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
                 }
                 if !direct_ops.is_empty() {
+                    let forward_to_text_child = dyn_state.is_direct_child_host
+                        && crate::typography::is_iss_text_tree(unwrap_transparent_scopes(
+                            child_tree,
+                        ));
+                    if forward_to_text_child {
+                        use iss_core::schema::{PropBitSet, PropId};
+                        for r in &direct_ops {
+                            if r.predicate.chain.is_empty()
+                                && (PropBitSet::INHERITED_TEXT.contains(r.prop)
+                                    || matches!(
+                                        r.prop,
+                                        PropId::SrOnly
+                                            | PropId::Display
+                                            | PropId::TextDecorationLine
+                                            | PropId::TextDecorationColor
+                                            | PropId::TextDecorationStyle
+                                            | PropId::TextDecorationThickness
+                                            | PropId::TextUnderlineOffset
+                                            | PropId::TextDecorationSkipInk
+                                            | PropId::TextOverflow
+                                            | PropId::LineClamp
+                                            | PropId::FontVariantNumeric
+                                            | PropId::WritingMode
+                                            | PropId::TextOrientation
+                                            | PropId::BoxDecorationBreak
+                                    ))
+                            {
+                                direct_entries.push(r.clone());
+                            }
+                        }
+                    }
                     let s = IssStyle::from_rules(direct_ops);
                     desc_entries.extend(s.descendant_rules_for_ctx(&ctx));
                     direct_entries.extend(s.direct_child_rules_for_ctx(&ctx));
@@ -3097,6 +3184,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 let visual_hash = cfg.visual_hash(true, true, true);
                 let is_query_container = effective.is_query_container();
                 let is_size_container = effective.is_size_container();
+                let is_vertical_container = effective
+                    .writing_mode()
+                    .is_some_and(iss_core::WritingMode::is_vertical);
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
@@ -3117,6 +3207,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     is_hidden,
                     is_query_container,
                     is_size_container,
+                    is_vertical_container,
                     container_name,
                     layout_override,
                     inflow_pseudos,
@@ -3318,7 +3409,7 @@ impl Drop for FocusReportGuard {
     #[inline]
     fn drop(&mut self) {
         if !self.finished {
-            crate::frame_context::FrameContext::with(|ctx| ctx.focus_report_slot.set(self.prev));
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.focus_report_slot.set(self.prev));
         }
     }
 }
@@ -3387,7 +3478,7 @@ where
     impl Drop for ProbeGuard {
         #[inline]
         fn drop(&mut self) {
-            crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.set(self.0));
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| ctx.in_focus_probe.set(self.0));
         }
     }
     let prev = crate::frame_context::FrameContext::with(|ctx| ctx.in_focus_probe.replace(true));

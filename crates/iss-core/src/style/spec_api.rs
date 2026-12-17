@@ -429,7 +429,8 @@ impl EvalEnv {
             viewport_w_px: ctx.viewport_width.unwrap_or(1280.0),
             viewport_h_px: ctx.viewport_height.unwrap_or(720.0),
             container_w_px: ctx.container_width.unwrap_or(ctx.viewport_width.unwrap_or(1280.0)),
-            container_h_px: ctx.viewport_height.unwrap_or(720.0),
+            container_h_px: ctx.container_height.unwrap_or(ctx.viewport_height.unwrap_or(720.0)),
+            container_vertical: ctx.container_vertical,
             root_font_size_px: 16.0,
             dark: ctx.is_dark.unwrap_or(false) || ctx.self_states.contains(NodeStateFlags::DARK),
             reduced_motion: ctx.reduced_motion,
@@ -447,6 +448,7 @@ impl EvalEnv {
             viewport_h_px: if vp.height > 0.0 { vp.height } else { 720.0 },
             container_w_px: if vp.width > 0.0 { vp.width } else { 1280.0 },
             container_h_px: if vp.height > 0.0 { vp.height } else { 720.0 },
+            container_vertical: false,
             root_font_size_px: 16.0,
             dark: vp.is_dark,
             reduced_motion: vp.reduced_motion,
@@ -535,6 +537,7 @@ fn fold_prop_tokens(
     vp_h: f32,
     cq_w: f32,
     cq_h: f32,
+    cq_vertical: bool,
     fold_tokens: bool,
     has_explicit_vp: bool,
 ) -> PropValue<OwnedStorage> {
@@ -563,11 +566,21 @@ fn fold_prop_tokens(
         {
             return expr;
         }
-        let r = expr.resolve_with_tokens(16.0, font_px, lh_px, vp_w, vp_h, cq_w, cq_h, |id| {
-            tokens
-                .get_length(id)
-                .or_else(|| tokens.get_number(id).map(ResolvedLength::Px))
-        });
+        let r = expr.resolve_with_container_axes(
+            16.0,
+            font_px,
+            lh_px,
+            vp_w,
+            vp_h,
+            cq_w,
+            cq_h,
+            cq_vertical,
+            |id| {
+                tokens
+                    .get_length(id)
+                    .or_else(|| tokens.get_number(id).map(ResolvedLength::Px))
+            },
+        );
         r.to_length_expr()
     };
     let fold_size = |expr: SizeExpr<OwnedStorage>| -> SizeExpr<OwnedStorage> {
@@ -1469,6 +1482,7 @@ fn evaluate_spec_data<S: Storage>(
         .map_or(24.0, |c| c.text.env.line_height.to_abs_px(c.text.env.font_size_px));
     let cq_w = env.container_w_px;
     let cq_h = env.container_h_px;
+    let cq_vertical = env.container_vertical;
     let has_explicit_vp = ctx.viewport_width.is_some() || ctx.viewport_height.is_some();
 
     type WinningRuleEntry = (
@@ -1526,6 +1540,7 @@ fn evaluate_spec_data<S: Storage>(
                         vp_h,
                         cq_w,
                         cq_h,
+                        cq_vertical,
                         fold_tokens,
                         has_explicit_vp,
                     )
@@ -1560,6 +1575,7 @@ fn evaluate_spec_data<S: Storage>(
                 vp_h,
                 cq_w,
                 cq_h,
+                cq_vertical,
                 fold_tokens,
                 has_explicit_vp,
             )
@@ -1868,6 +1884,57 @@ fn eval_len_px<S: Storage>(expr: &LengthExpr<S>) -> Option<f32> {
     }
 }
 
+/// Packs linear `pct%` + `px` terms into a compact [`IssLength`], returning `None` when either
+/// term is non-finite or does not fit the quantized `i16` fields (`pct * 100`, `px * 8`).
+fn pack_linear_length(pct: f32, px: f32) -> Option<IssLength> {
+    if !pct.is_finite() || !px.is_finite() {
+        return None;
+    }
+    if pct.abs() < 1e-4 {
+        return Some(IssLength::Px(px));
+    }
+    let pct_q = (pct * 100.0).round();
+    let px_q = (px * 8.0).round();
+    let range = f32::from(i16::MIN)..=f32::from(i16::MAX);
+    if !range.contains(&pct_q) || !range.contains(&px_q) {
+        return None;
+    }
+    Some(IssLength::CalcLinear(pct_q as i16, px_q as i16))
+}
+
+/// Returns `true` when `rl` is exactly representable as `pct% * basis + px` (verified at several
+/// bases so `min()` / `max()` / `clamp()` kinks are never mistaken for linear expressions).
+fn resolved_length_is_linear(rl: &ResolvedLength, b: f32, slope: f32) -> bool {
+    [50.0_f32, 200.0, 1000.0, 10_000.0].into_iter().all(|basis| {
+        let got = rl.resolve_px(basis);
+        let want = b + slope * basis;
+        (got - want).abs() <= 1e-3 * (1.0 + want.abs())
+    })
+}
+
+/// Legacy compact summary of a [`ResolvedLength`]. Non-linear `calc()` / `min()` / `max()` /
+/// `clamp()` mixing `%` and `px` cannot be represented by `Px`/`Percent`/`CalcLinear`; they yield
+/// [`IssLength::Auto`] (callers needing the exact value evaluate the resolved tape live).
+fn resolved_length_to_iss(rl: ResolvedLength) -> IssLength {
+    match rl {
+        ResolvedLength::Px(v) => IssLength::Px(v),
+        ResolvedLength::Percent(p) => IssLength::Percent(p),
+        ResolvedLength::Linear { pct, px } => pack_linear_length(pct, px).unwrap_or(IssLength::Auto),
+        ResolvedLength::Calc(_) => {
+            let b = rl.resolve_px(0.0);
+            let f100 = rl.resolve_px(100.0);
+            let pct = f100 - b;
+            if !b.is_finite() || !f100.is_finite() {
+                return IssLength::Auto;
+            }
+            if !resolved_length_is_linear(&rl, b, pct / 100.0) {
+                return IssLength::Auto;
+            }
+            pack_linear_length(pct, b).unwrap_or(IssLength::Auto)
+        }
+    }
+}
+
 #[inline]
 fn eval_size_to_iss_length<S: Storage>(expr: &SizeExpr<S>) -> IssLength {
     match expr {
@@ -1883,18 +1950,11 @@ fn eval_size_to_iss_length<S: Storage>(expr: &SizeExpr<S>) -> IssLength {
             LengthExpr::Percent(p) if (*p - 100.0).abs() < 1e-4 => IssLength::Full,
             LengthExpr::Percent(p) => IssLength::Percent(*p),
             LengthExpr::Linear { pct, px } => {
-                IssLength::CalcLinear((*pct * 100.0).round() as i16, (*px * 8.0).round() as i16)
+                pack_linear_length(*pct, *px).unwrap_or(IssLength::Auto)
             }
             LengthExpr::Calc(_) => {
                 let rl = l.resolve_to_length(16.0, 16.0, 24.0, 1280.0, 720.0, 1280.0, 720.0);
-                let b = rl.resolve_px(0.0);
-                let f100 = rl.resolve_px(100.0);
-                let pct = f100 - b;
-                if pct.abs() < 1e-4 {
-                    IssLength::Px(b)
-                } else {
-                    IssLength::CalcLinear((pct * 100.0).round() as i16, (b * 8.0).round() as i16)
-                }
+                resolved_length_to_iss(rl)
             }
             LengthExpr::Viewport(crate::values::ViewportUnit::Vw, v) if (*v - 100.0).abs() < 1e-4 => IssLength::Screen,
             LengthExpr::Viewport(crate::values::ViewportUnit::Svw, v) if (*v - 100.0).abs() < 1e-4 => IssLength::Svw,
@@ -1935,6 +1995,7 @@ fn eval_offset_to_iss_offset<S: Storage>(expr: &OffsetExpr<S>) -> IssOffset {
 fn eval_color_literal<S: Storage>(expr: &ColorExpr<S>) -> Option<IssColor> {
     match expr {
         ColorExpr::Solid(c) => Some(*c),
+        ColorExpr::LightDark { light, .. } => Some(*light),
         ColorExpr::CurrentColor { .. } | ColorExpr::Inherit => None,
         ColorExpr::Token { fallback, alpha, .. }
         | ColorExpr::TokenChain { fallback, alpha, .. } => fallback.map(|c| match alpha {
@@ -3369,6 +3430,37 @@ impl StyleSpec {
         self.base_color(PropId::BackgroundColor)
     }
 
+    /// `(light, dark)` branches of a CSS Color 5 `light-dark()` value authored on the base
+    /// (unconditional) declaration of a color property (`background-color`, `color`,
+    /// `border-*-color`, divide color).
+    #[inline]
+    pub fn get_light_dark_color(&self, prop: PropId) -> Option<(IssColor, IssColor)> {
+        self.with_base_prop(prop, |v| match v {
+            BasePropRef::Static(pv) => color_expr_of(pv).and_then(ColorExpr::light_dark_pair),
+            BasePropRef::Owned(pv) => color_expr_of(pv).and_then(ColorExpr::light_dark_pair),
+        })
+        .flatten()
+    }
+
+    /// Alpha multiplier of a `currentColor` value with an opacity modifier (`bg-current/25`,
+    /// `border-current/40`) authored on the base declaration of a color property.
+    #[inline]
+    pub fn get_current_color_alpha(&self, prop: PropId) -> Option<f32> {
+        fn alpha_of<S: Storage>(pv: &PropValue<S>) -> Option<f32> {
+            match color_expr_of(pv)? {
+                ColorExpr::CurrentColor {
+                    alpha: Some(crate::values::AlphaMod::Fixed(a)),
+                } => Some(*a),
+                _ => None,
+            }
+        }
+        self.with_base_prop(prop, |v| match v {
+            BasePropRef::Static(pv) => alpha_of(pv),
+            BasePropRef::Owned(pv) => alpha_of(pv),
+        })
+        .flatten()
+    }
+
     #[inline]
     pub fn bg_color_keyword(&self) -> Option<BgColorKeyword> {
         self.with_base_prop(PropId::BackgroundColor, |v| match v {
@@ -4634,6 +4726,23 @@ fn extract_offset<S: Storage>(pv: &PropValue<S>) -> Option<IssOffset> {
     }
 }
 
+fn color_expr_of<S: Storage>(pv: &PropValue<S>) -> Option<&ColorExpr<S>> {
+    match pv {
+        PropValue::BackgroundColor(c)
+        | PropValue::Color(c)
+        | PropValue::BorderTopColor(c)
+        | PropValue::BorderRightColor(c)
+        | PropValue::BorderBottomColor(c)
+        | PropValue::BorderLeftColor(c)
+        | PropValue::DivideColor(c)
+        | PropValue::OutlineColor(c)
+        | PropValue::ColumnRuleColor(c)
+        | PropValue::TextDecorationColor(c) => Some(c),
+        PropValue::Ring(r) => r.color.as_ref(),
+        _ => None,
+    }
+}
+
 fn extract_color<S: Storage>(pv: &PropValue<S>) -> Option<IssColor> {
     match pv {
         PropValue::BackgroundColor(c)
@@ -5357,7 +5466,10 @@ impl StyleSpec {
                 if r.prop == PropId::TextDecorationColor && r.predicate.is_base()
                     && let PropValue::TextDecorationColor(c) = &r.value {
                         out = match c {
-                            ColorExpr::Solid(col) => Some(crate::style::DecorationColor::Color(*col)),
+                            ColorExpr::Solid(col)
+                            | ColorExpr::LightDark { light: col, .. } => {
+                                Some(crate::style::DecorationColor::Color(*col))
+                            }
                             ColorExpr::CurrentColor { .. } => {
                                 Some(crate::style::DecorationColor::Current)
                             }
@@ -5536,6 +5648,15 @@ impl StyleSpec {
                     PropValue::LetterSpacing(crate::values::LetterSpacingExpr::Length(l)) => {
                         check_len(l)
                     }
+                    PropValue::Transform(d) => d.has_live_unit(),
+                    PropValue::ClipPath(c) => c.has_live_unit(),
+                    PropValue::Filter(d) | PropValue::BackdropFilter(d) => d.has_live_unit(),
+                    PropValue::BoxShadow(d) | PropValue::TextShadow(d) => d.has_live_unit(),
+                    PropValue::Ring(r) => r.has_live_unit(),
+                    PropValue::GridTemplateColumns(t) | PropValue::GridTemplateRows(t) => {
+                        t.has_live_unit()
+                    }
+                    PropValue::GridAutoColumns(t) | PropValue::GridAutoRows(t) => t.has_live_unit(),
                     _ => false,
                 };
                 if hit {
@@ -5548,6 +5669,28 @@ impl StyleSpec {
             Self::Static(s) => check(s),
             Self::Owned(o) => check(o),
         }
+    }
+
+    /// Returns `true` when any `display` declaration is gated behind a variant predicate
+    /// (`hidden dark:block`, `hidden group-hover:flex`, `hidden md:flex`).
+    pub fn has_conditional_display(&self) -> bool {
+        fn check<S: Storage>(data: &StyleSpecData<S>) -> bool {
+            data.rules
+                .as_ref()
+                .iter()
+                .any(|r| r.prop == PropId::Display && !r.predicate.is_base())
+        }
+        match self {
+            Self::Static(s) => check(s),
+            Self::Owned(o) => check(o),
+        }
+    }
+
+    /// `display: none` that no variant can override: safe to replace the widget with a zero-size
+    /// hidden placeholder at build time (a conditional `display` must keep the real widget).
+    #[inline]
+    pub fn is_statically_hidden(&self) -> bool {
+        self.is_hidden() && !self.has_conditional_display()
     }
 
     /// Returns `true` when any box sizing, padding, margin, or inset rule carries `calc()`,
@@ -6387,32 +6530,6 @@ fn extract_forwarded_rules(
     }
 }
 
-fn resolved_length_to_iss(rl: ResolvedLength) -> IssLength {
-    match rl {
-        ResolvedLength::Px(v) => IssLength::Px(v),
-        ResolvedLength::Percent(p) => IssLength::Percent(p),
-        ResolvedLength::Linear { pct, px } => {
-            if pct == 0.0 {
-                IssLength::Px(px)
-            } else if px == 0.0 {
-                IssLength::Percent(pct)
-            } else {
-                IssLength::CalcLinear((pct * 100.0).round() as i16, (px * 8.0).round() as i16)
-            }
-        }
-        ResolvedLength::Calc(_) => {
-            let b = rl.resolve_px(0.0);
-            let f100 = rl.resolve_px(100.0);
-            let pct = f100 - b;
-            if pct.abs() < 1e-4 {
-                IssLength::Px(b)
-            } else {
-                IssLength::CalcLinear((pct * 100.0).round() as i16, (b * 8.0).round() as i16)
-            }
-        }
-    }
-}
-
 fn resolved_grid_bound_to_legacy(b: &ResolvedGridTrackBound) -> GridTrackBound {
     match b {
         ResolvedGridTrackBound::Auto => GridTrackBound::Auto,
@@ -6471,6 +6588,8 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn resolved_column_rule(&self) -> Option<crate::values::ResolvedColumnRule> { self.inner.resolved_column_rule() }
     #[inline] pub fn order(&self) -> Option<i32> { self.inner.get_order() }
     #[inline] pub fn bg(&self) -> Option<IssColor> { self.inner.get_bg() }
+    #[inline] pub fn light_dark_color(&self, prop: crate::schema::PropId) -> Option<(IssColor, IssColor)> { self.inner.get_light_dark_color(prop) }
+    #[inline] pub fn current_color_alpha(&self, prop: crate::schema::PropId) -> Option<f32> { self.inner.get_current_color_alpha(prop) }
     #[inline] pub fn bg_size(&self) -> Option<BgSize> { self.inner.get_bg_size() }
     #[inline] pub fn opacity(&self) -> Option<f32> { self.inner.get_opacity() }
     #[inline] pub fn bg_repeat(&self) -> Option<BgRepeat> { self.inner.get_bg_repeat() }
@@ -6550,3 +6669,36 @@ fn eval_svg_paint<S: Storage>(p: &crate::values::SvgPaintSpec<S>) -> Option<SvgP
         crate::values::SvgPaintSpec::Color(c) => eval_color_literal(c).map(SvgPaint::Color),
     }
 }
+
+#[cfg(test)]
+mod q2_tests {
+    use super::*;
+
+    #[test]
+    fn packed_linear_lengths_never_wrap_i16() {
+        // `px * 8` and `pct * 100` that exceed `i16` must be rejected, not saturated or wrapped.
+        assert_eq!(pack_linear_length(50.0, 9000.0), None);
+        assert_eq!(pack_linear_length(400.0, 10.0), None);
+        assert_eq!(pack_linear_length(f32::NAN, 1.0), None);
+        assert_eq!(pack_linear_length(50.0, 12.0), Some(IssLength::CalcLinear(5_000, 96)));
+        assert_eq!(pack_linear_length(0.0, -12.0), Some(IssLength::Px(-12.0)));
+    }
+
+    #[test]
+    fn resolved_calc_summary_rejects_non_linear_tapes() {
+        use crate::values::ResolvedCalcOp as Op;
+        let min_pct_px = ResolvedLength::Calc(crate::storage::SmallCopyCow::from_vec(vec![
+            Op::Percent(100.0),
+            Op::Px(400.0),
+            Op::Min,
+        ]));
+        assert_eq!(resolved_length_to_iss(min_pct_px), IssLength::Auto);
+        let linear = ResolvedLength::Calc(crate::storage::SmallCopyCow::from_vec(vec![
+            Op::Percent(100.0),
+            Op::Px(32.0),
+            Op::Sub,
+        ]));
+        assert_eq!(resolved_length_to_iss(linear), IssLength::CalcLinear(10_000, -256));
+    }
+}
+

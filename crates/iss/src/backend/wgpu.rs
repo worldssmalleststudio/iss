@@ -321,6 +321,74 @@ impl CompositorBackend for WgpuBackend<'_> {
                     *clip_bounds,
                 );
             }
+            SvgPaintOp::RasterRgba {
+                cache_key,
+                rgba,
+                width_px,
+                height_px,
+                bounds,
+                clip_bounds,
+                opacity,
+                linear_filter,
+            } => {
+                if *opacity <= 0.0
+                    || *width_px == 0
+                    || *height_px == 0
+                    || !bounds.width.is_finite()
+                    || !bounds.height.is_finite()
+                    || bounds.width <= 0.0
+                    || bounds.height <= 0.0
+                {
+                    return;
+                }
+                let Some(draw_bounds) = bounds.intersection(clip_bounds) else {
+                    return;
+                };
+                if draw_bounds.width <= 0.0 || draw_bounds.height <= 0.0 {
+                    return;
+                }
+                let needs_crop = draw_bounds.x > bounds.x + 0.1
+                    || draw_bounds.y > bounds.y + 0.1
+                    || draw_bounds.x + draw_bounds.width < bounds.x + bounds.width - 0.1
+                    || draw_bounds.y + draw_bounds.height < bounds.y + bounds.height - 0.1;
+                let uv_crop = if needs_crop {
+                    let u0 = ((draw_bounds.x - bounds.x) / bounds.width).clamp(0.0, 1.0);
+                    let v0 = ((draw_bounds.y - bounds.y) / bounds.height).clamp(0.0, 1.0);
+                    let u1 = (((draw_bounds.x + draw_bounds.width) - bounds.x) / bounds.width)
+                        .clamp(u0, 1.0);
+                    let v1 = (((draw_bounds.y + draw_bounds.height) - bounds.y) / bounds.height)
+                        .clamp(v0, 1.0);
+                    if u1 <= u0 || v1 <= v0 {
+                        return;
+                    }
+                    Some([u0, v0, u1, v1])
+                } else {
+                    None
+                };
+                let pixel_source = if *cache_key != 0 {
+                    crate::gpu::get_or_upload_gpu_svg_texture(
+                        *cache_key,
+                        *width_px,
+                        *height_px,
+                        rgba,
+                    )
+                    .map(crate::gpu::GpuPixelSource::GpuTexture)
+                    .unwrap_or_else(|| crate::gpu::GpuPixelSource::cpu_rgba(Arc::clone(rgba)))
+                } else {
+                    crate::gpu::GpuPixelSource::cpu_rgba(Arc::clone(rgba))
+                };
+                let prim = crate::gpu::IssGpuPrimitive::blit_rgba(
+                    pixel_source,
+                    *width_px,
+                    *height_px,
+                    ResolvedCorners::ZERO,
+                    *opacity,
+                    false,
+                    !*linear_filter,
+                )
+                .with_uv_crop(uv_crop);
+                crate::gpu::draw_gpu_primitive(self.target.as_wgpu_mut(), draw_bounds, prim);
+            }
         }
     }
 

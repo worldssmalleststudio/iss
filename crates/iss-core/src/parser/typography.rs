@@ -74,6 +74,11 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
         }
         let val = decode_tailwind_arbitrary_str(inner);
         let img = parse_list_style_image_spec(&val);
+        // `None` is ambiguous between the `none` keyword and an unparseable value: only the
+        // former is valid, anything else must surface as an error instead of silently resetting.
+        if img.is_none() && !val.trim().eq_ignore_ascii_case("none") {
+            return Err(ParseError::unknown(raw_token));
+        }
         style.push_base(PropValue::ListStyleImage(img));
         return Ok(true);
     }
@@ -158,6 +163,10 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
             }
         if let Some((sz, paired_lh)) = parse_font_size(rest) {
             style.set_font_size(sz, paired_lh);
+            return Ok(true);
+        }
+        if let Some(expr) = super::visual::parse_deferred_color_utility(rest) {
+            style.push_base(crate::schema::PropValue::Color(expr));
             return Ok(true);
         }
         if let Some(color) = parse_color_token(rest) {

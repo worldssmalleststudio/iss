@@ -24,7 +24,9 @@ use iced_wgpu::primitive::Renderer as _;
 use iss_core::ResolvedCorners;
 
 pub use iced_wgpu::wgpu;
-pub use pipeline::{GpuOp, IssGpuPipeline, IssGpuPrimitive};
+pub use pipeline::{
+    _ordered_filter_stats, _reset_ordered_filter_stats, GpuOp, IssGpuPipeline, IssGpuPrimitive,
+};
 pub use pool::{
     bucket_dim, bytes_per_pixel, physical_size, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
     DEFAULT_MAX_VRAM_BYTES, TEXTURE_BUCKET_QUANTUM,
@@ -38,11 +40,11 @@ pub use subtree::{
     active_gpu_backdrop_clip_radii, capture_or_reuse_overlay_gpu_backdrop,
     current_active_gpu_context, current_gpu_backdrop_snapshot, current_live_gpu_device_epoch,
     draw_gpu_with_mix_blend, flush_active_gpu_backdrop, flush_active_gpu_backdrop_for_cover,
-    get_cached_text_shadow, gpu_perf_stats, has_active_gpu_backdrop, insert_cached_text_shadow,
-    reset_gpu_perf_stats, run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig,
-    ActiveGpuScopeGuard, BackdropPreGlassKeyGuard, CaptureCacheKeyGuard, FrameZeroHandshakeGuard,
-    GpuBackdropClipGuard, GpuBackdropTransformGuard, GpuDeviceContext, GpuPerfStats,
-    GpuPixelSource, GpuSubtreeCapture,
+    get_cached_text_shadow, get_or_upload_gpu_svg_texture, gpu_perf_stats, has_active_gpu_backdrop,
+    insert_cached_text_shadow, reset_gpu_perf_stats, run_gpu_backdrop_group_clipped,
+    set_overlay_base_scene_sig, ActiveGpuScopeGuard, BackdropPreGlassKeyGuard,
+    CaptureCacheKeyGuard, FrameZeroHandshakeGuard, GpuBackdropClipGuard,
+    GpuBackdropTransformGuard, GpuDeviceContext, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
 };
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` via the single
@@ -116,6 +118,31 @@ pub fn draw_gpu_primitive<Renderer: 'static>(
                         None,
                         *sigma,
                         if *clamp_edge { 1 } else { 0 },
+                    );
+                }
+                GpuOp::OrderedFilterChain {
+                    src_rgba,
+                    width,
+                    height,
+                    is_srgb,
+                    src_region,
+                    blur_edge_mode,
+                    passes,
+                    scale_factor,
+                    parent_rounded_clip,
+                    ..
+                } => {
+                    pipeline::enqueue_pending_ordered_filter_job(
+                        src_rgba,
+                        *width,
+                        *height,
+                        *is_srgb,
+                        *src_region,
+                        *blur_edge_mode,
+                        passes,
+                        *scale_factor,
+                        *parent_rounded_clip,
+                        primitive.pin_key(),
                     );
                 }
                 _ => {}

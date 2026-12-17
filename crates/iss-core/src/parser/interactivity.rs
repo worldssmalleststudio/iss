@@ -24,7 +24,18 @@ fn parse_scrollbar_color_expr(rest: &str) -> Option<ColorExpr<OwnedStorage>> {
     }
 }
 
-fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
+pub(super) fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
+    push_scroll_margin_ordered(sink, mask, px, false);
+}
+
+/// Like [`push_scroll_margin`]; `shorthand` forces `PropertyOrder::SCROLL_MARGIN_ALL` so every side of
+/// an authored multi-value `scroll-margin` shorthand shares the shorthand cascade tier.
+pub(super) fn push_scroll_margin_ordered<T: StyleSink + ?Sized>(
+    sink: &mut T,
+    mask: u8,
+    px: f32,
+    shorthand: bool,
+) {
     let val = LengthExpr::Px(px);
     if (mask & 0x10) != 0 {
         sink.push_prop(
@@ -52,10 +63,14 @@ fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
         );
         return;
     }
-    let order = match (mask & 0b1111).count_ones() {
-        4 => PropertyOrder::SCROLL_MARGIN_ALL,
-        2 => PropertyOrder::SCROLL_MARGIN_AXIS,
-        _ => PropertyOrder::SCROLL_MARGIN_SIDE,
+    let order = if shorthand {
+        PropertyOrder::SCROLL_MARGIN_ALL
+    } else {
+        match (mask & 0b1111).count_ones() {
+            4 => PropertyOrder::SCROLL_MARGIN_ALL,
+            2 => PropertyOrder::SCROLL_MARGIN_AXIS,
+            _ => PropertyOrder::SCROLL_MARGIN_SIDE,
+        }
     };
     if (mask & 0b0001) != 0 {
         sink.push_base_order(PropValue::ScrollMarginTop(val.clone()), order);
@@ -71,7 +86,18 @@ fn push_scroll_margin<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
     }
 }
 
-fn push_scroll_padding<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
+pub(super) fn push_scroll_padding<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
+    push_scroll_padding_ordered(sink, mask, px, false);
+}
+
+/// Like [`push_scroll_padding`]; `shorthand` forces `PropertyOrder::SCROLL_PADDING_ALL` so every side of
+/// an authored multi-value `scroll-padding` shorthand shares the shorthand cascade tier.
+pub(super) fn push_scroll_padding_ordered<T: StyleSink + ?Sized>(
+    sink: &mut T,
+    mask: u8,
+    px: f32,
+    shorthand: bool,
+) {
     let val = LengthExpr::Px(px);
     if (mask & 0x10) != 0 {
         sink.push_prop(
@@ -99,10 +125,14 @@ fn push_scroll_padding<T: StyleSink + ?Sized>(sink: &mut T, mask: u8, px: f32) {
         );
         return;
     }
-    let order = match (mask & 0b1111).count_ones() {
-        4 => PropertyOrder::SCROLL_PADDING_ALL,
-        2 => PropertyOrder::SCROLL_PADDING_AXIS,
-        _ => PropertyOrder::SCROLL_PADDING_SIDE,
+    let order = if shorthand {
+        PropertyOrder::SCROLL_PADDING_ALL
+    } else {
+        match (mask & 0b1111).count_ones() {
+            4 => PropertyOrder::SCROLL_PADDING_ALL,
+            2 => PropertyOrder::SCROLL_PADDING_AXIS,
+            _ => PropertyOrder::SCROLL_PADDING_SIDE,
+        }
     };
     if (mask & 0b0001) != 0 {
         sink.push_base_order(PropValue::ScrollPaddingTop(val.clone()), order);

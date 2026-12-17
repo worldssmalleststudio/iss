@@ -296,6 +296,7 @@ struct MockWgpuRenderer {
     svgs: Vec<RecordedSvg>,
     texts: Vec<RecordedText>,
     transformations: Vec<Transformation>,
+    measure_svg_calls: AtomicUsize,
 }
 
 impl Default for MockWgpuRenderer {
@@ -313,6 +314,7 @@ impl MockWgpuRenderer {
             svgs: Vec::new(),
             texts: Vec::new(),
             transformations: Vec::new(),
+            measure_svg_calls: AtomicUsize::new(0),
         }
     }
 
@@ -392,6 +394,7 @@ impl adv_image::Renderer for MockWgpuRenderer {
 
 impl adv_svg::Renderer for MockWgpuRenderer {
     fn measure_svg(&self, _handle: &widget_svg::Handle) -> Size<u32> {
+        self.measure_svg_calls.fetch_add(1, Ordering::Relaxed);
         Size::new(24, 24)
     }
 
@@ -10726,4 +10729,467 @@ fn wgpu_pass2_multi_shadow_elliptical_border_image_and_preserve_3d_flip() {
         mid[2] > 190 && mid[0] < 60,
         "wgpu preserve-3d 150deg flip must cull amber FRONT and render sky BACK at center, got {mid:?}"
     );
+}
+
+/// Item 572 Phase 2A (BUG 1 + PERF 4):
+/// 1. A full-frame 1920x1080 `SvgScene` (8.29 MiB > iced_wgpu's 2 MiB MAX_SYNC_SIZE) renders
+///    synchronously and non-blank on Frame 0 headless `wgpu` (and warm Frame 1 via GPU cache).
+/// 2. A geometric no-`<text>` `IssSvgHandle` (`svg_handle_tw`) resolves layout and draws via
+///    ISS's pure-Rust GPU path without ever invoking `measure_svg` / `usvg::fontdb`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn item572_phase2a_full_hd_svg_scene_and_no_text_svg_handle_wgpu() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_wgpu = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(w, h),
+            1.0,
+            Color::BLACK,
+        )
+    };
+
+    // 1. Full 1920x1080 SvgScene (8,294,400 bytes > 2 MiB MAX_SYNC_SIZE) must draw non-blank on frame 0.
+    let make_hd_svg = || {
+        let scene = SvgScene::new(1920.0, 1080.0).rect(640.0, 320.0, 640.0, 440.0);
+        svg_tw(scene, tw!("w-[1920px] h-[1080px] fill-[#EF4444]"))
+    };
+    let shot0 = render_wgpu(&mut renderer, make_hd_svg(), 1920, 1080);
+    let center0 = &shot0[(540 * 1920 + 960) * 4..(540 * 1920 + 960) * 4 + 4];
+    let corner0 = &shot0[(10 * 1920 + 10) * 4..(10 * 1920 + 10) * 4 + 4];
+    assert!(
+        center0[0] >= 220 && center0[1] <= 90 && center0[2] <= 90 && center0[3] == 255,
+        "1920x1080 SvgScene must render red at center on Frame 0 (not blank!), got {center0:?}"
+    );
+    assert!(
+        corner0[0] <= 10 && corner0[1] <= 10 && corner0[2] <= 10,
+        "1920x1080 SvgScene outside rect must remain black background, got {corner0:?}"
+    );
+
+    // Frame 1 hits cached GPU texture and renders identically.
+    let shot1 = render_wgpu(&mut renderer, make_hd_svg(), 1920, 1080);
+    let center1 = &shot1[(540 * 1920 + 960) * 4..(540 * 1920 + 960) * 4 + 4];
+    assert!(
+        center1[0] >= 220 && center1[1] <= 90 && center1[2] <= 90 && center1[3] == 255,
+        "1920x1080 SvgScene warm Frame 1 must remain red at center, got {center1:?}"
+    );
+
+    // 2. Geometric no-<text> svg_handle_tw renders via pure-Rust GPU path cleanly.
+    let cat_xml = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128"><circle cx="32" cy="32" r="26" fill="#38BDF8" stroke="#181A22" stroke-width="4" stroke-linejoin="round"/><ellipse cx="32" cy="36" rx="10" ry="6" fill="#F5A3AE"/></svg>"##;
+    let handle = widget_svg::Handle::from_memory(cat_xml.as_slice());
+    let handle_shot = render_wgpu(
+        &mut renderer,
+        svg_handle_tw(handle, tw!("w-[128px] h-[128px]")),
+        128,
+        128,
+    );
+    let ring_px = &handle_shot[(24 * 128 + 64) * 4..(24 * 128 + 64) * 4 + 4];
+    let center_px = &handle_shot[(72 * 128 + 64) * 4..(72 * 128 + 64) * 4 + 4];
+    assert!(
+        ring_px[2] >= 200 && ring_px[0] <= 100,
+        "no-text svg_handle_tw outer circle must render sky blue on wgpu, got {ring_px:?}"
+    );
+    assert!(
+        center_px[0] >= 220 && center_px[1] >= 140 && center_px[2] >= 150,
+        "no-text svg_handle_tw inner ellipse must render pink on wgpu, got {center_px:?}"
+    );
+}
+
+/// Item 572 Phase 2A (PERF 4): Verify a pure geometric `svg_handle_tw` resolves its intrinsic
+/// layout size WITHOUT ever calling `adv_svg::Renderer::measure_svg` (proving `usvg::fontdb` is
+/// bypassed), while a `<text>`-containing SVG falls back cleanly to `measure_svg`.
+#[test]
+fn item572_phase2a_no_text_svg_handle_skips_measure_svg_and_fontdb() {
+    let renderer = MockWgpuRenderer::default();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(500.0, 500.0));
+
+    // Geometric no-<text> SVG resolves intrinsic (96, 48) with ZERO measure_svg calls.
+    let pure_xml = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" width="96" height="48"><rect x="2" y="2" width="60" height="28" fill="#181A22"/></svg>"##;
+    let mut pure_elem: Element<'_, (), Theme, MockWgpuRenderer> =
+        svg_handle_tw(widget_svg::Handle::from_memory(pure_xml.as_slice()), tw!(""));
+    let mut pure_tree = Tree::new(&pure_elem);
+    let pure_node = pure_elem
+        .as_widget_mut()
+        .layout(&mut pure_tree, &renderer, &limits);
+    assert_eq!(pure_node.size(), Size::new(96.0, 48.0));
+    assert_eq!(
+        renderer.measure_svg_calls.load(Ordering::Relaxed),
+        0,
+        "pure geometric no-<text> SVG must bypass renderer.measure_svg (and usvg::fontdb)"
+    );
+
+    // SVG containing <text> falls back cleanly to renderer.measure_svg.
+    let text_xml = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" width="96" height="48"><text x="4" y="20">hi</text></svg>"##;
+    let mut text_elem: Element<'_, (), Theme, MockWgpuRenderer> =
+        svg_handle_tw(widget_svg::Handle::from_memory(text_xml.as_slice()), tw!(""));
+    let mut text_tree = Tree::new(&text_elem);
+    let _ = text_elem
+        .as_widget_mut()
+        .layout(&mut text_tree, &renderer, &limits);
+    assert_eq!(
+        renderer.measure_svg_calls.load(Ordering::Relaxed),
+        1,
+        "SVG containing <text> must fall back cleanly to renderer.measure_svg"
+    );
+}
+
+/// Item 572 Phase 2B (BUG 2):
+/// 1. Stacking an `SvgScene` (including >2 MiB large scenes) underneath a `backdrop-blur` glass
+///    card samples the SVG colors cleanly instead of flashing white.
+/// 2. Overlapping 2-pass (`!single_pass && !full_cover`) glass cards over a semi-transparent
+///    surface and SVG neither double-blend the pre-glass layer nor invert z-order.
+#[cfg(feature = "wgpu")]
+#[test]
+fn item572_phase2b_svg_under_backdrop_blur_and_two_pass_no_white_flash_wgpu() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let render_wgpu = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        renderer.reset(vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Light,
+            &renderer::Style {
+                text_color: Color::BLACK,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(w, h),
+            1.0,
+            Color::WHITE,
+        )
+    };
+
+    // Case 1: Large 1000x600 (>2 MiB!) deep-blue SvgScene on white paper underneath a frosted
+    // white glass card (`bg-white/30 backdrop-blur-md`). Before Phase 2A/2B, the SVG dropped
+    // from the backdrop snapshot and the glass flashed near-white (>230 across all channels).
+    let make_case1 = || {
+        let svg_bg = SvgScene::new(1000.0, 600.0).rect(0.0, 0.0, 1000.0, 600.0);
+        stack_tw(
+            [
+                svg_tw(svg_bg, tw!("w-[1000px] h-[600px] fill-[#0F172A]")),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-[300px] top-[150px] w-[400px] h-[300px] rounded-2xl bg-white/30 backdrop-blur-md"),
+                ),
+            ],
+            tw!("relative w-[1000px] h-[600px] bg-[#F4F3EF]"),
+        )
+    };
+    let shot1 = render_wgpu(&mut renderer, make_case1(), 1000, 600);
+    let glass_mid = &shot1[(300 * 1000 + 500) * 4..(300 * 1000 + 500) * 4 + 4];
+    assert!(
+        glass_mid[0] < 160 && glass_mid[1] < 165 && glass_mid[2] < 185,
+        "glass over >2 MiB dark SVG must sample dark SVG instead of flashing white, got {glass_mid:?}"
+    );
+
+    // Case 2: 2-pass `!single_pass && !full_cover` (two overlapping glass cards) over a
+    // semi-transparent red wash (`bg-[#EF4444]/50`) on white paper + blue SVG strip.
+    // Outside both glass cards, the red wash must composite ONCE (not double-blended!).
+    let make_case2 = || {
+        let svg_strip = SvgScene::new(240.0, 160.0).rect(0.0, 0.0, 120.0, 160.0);
+        stack_tw(
+            [
+                box_tw(Space::new(), tw!("w-[240px] h-[160px] bg-[#EF4444]/50")),
+                svg_tw(svg_strip, tw!("w-[240px] h-[160px] fill-[#1D4ED8]")),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-[40px] top-[30px] w-[100px] h-[90px] rounded-xl bg-white/25 backdrop-blur-sm"),
+                ),
+                box_tw(
+                    Space::new(),
+                    tw!("absolute left-[90px] top-[50px] w-[100px] h-[90px] rounded-xl bg-white/25 backdrop-blur-sm"),
+                ),
+            ],
+            tw!("relative w-[240px] h-[160px] bg-white"),
+        )
+    };
+    let shot2 = render_wgpu(&mut renderer, make_case2(), 240, 160);
+    // Uncovered top-right corner (220, 10) has white + 50% #EF4444: expected G/B around ~150-190.
+    // If double-blended (75% red), G/B drops to ~105-125!
+    let uncovered = &shot2[(10 * 240 + 220) * 4..(10 * 240 + 220) * 4 + 4];
+    assert!(
+        uncovered[0] >= 230 && uncovered[1] >= 145 && uncovered[2] >= 145,
+        "2-pass backdrop flush must not double-blend pre-glass semi-transparent wash, got {uncovered:?}"
+    );
+    // Center of first glass card (70, 70) sits over deep blue SVG: must stay clearly blue-tinted, not white.
+    let card1 = &shot2[(70 * 240 + 70) * 4..(70 * 240 + 70) * 4 + 4];
+    assert!(
+        card1[2] > card1[0] + 40 && card1[0] < 160,
+        "first overlapping glass card over blue SVG must preserve blurred blue backdrop, got {card1:?}"
+    );
+}
+
+/// Item 572 Phase 2C (PERF 3):
+/// 1. Two 550x550 60-line dial-tick `SvgScene`s at DPR 2 fit cleanly inside the DPR-scaled
+///    frame-pinned SVG cache with 100% hit rate after frame 0 (0 mid-frame evictions).
+/// 2. Tight ink-bbox cropping + analytical rect/line fast paths + AET 4x4 SSAA render accurate
+///    pixels at exact coordinates across lines, rects, and curved paths.
+#[cfg(feature = "wgpu")]
+#[test]
+fn item572_phase2c_dpr2_multi_svg_cache_no_thrashing_and_raster_accuracy() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let build_dial = |start_deg: f32, count: usize| {
+        let mut s = SvgScene::new(550.0, 550.0).line_cap(SvgLineCap::Round);
+        for i in 0..count {
+            let ang = (start_deg + (i as f32) * 6.0).to_radians();
+            let (sin_a, cos_a) = ang.sin_cos();
+            let x1 = 275.0 + cos_a * 220.0;
+            let y1 = 275.0 + sin_a * 220.0;
+            let x2 = 275.0 + cos_a * 250.0;
+            let y2 = 275.0 + sin_a * 250.0;
+            s = s.line(x1, y1, x2, y2);
+        }
+        s
+    };
+    let dial_idle = build_dial(0.0, 60);
+    let dial_active = build_dial(3.0, 60);
+
+    let draw_pair_at_dpr2 = |renderer: &mut iced_wgpu::Renderer| -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(550.0, 550.0));
+        renderer.reset(vp);
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+            [
+                svg_tw(
+                    dial_idle.clone(),
+                    tw!("w-[550px] h-[550px] fill-none stroke-[#38BDF8] stroke-[3]"),
+                ),
+                svg_tw(
+                    dial_active.clone(),
+                    tw!("w-[550px] h-[550px] fill-none stroke-[#F59E0B] stroke-[3]"),
+                ),
+            ],
+            tw!("relative w-[550px] h-[550px] bg-[#111215]"),
+        );
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        iss::with_render_scale(2.0, || {
+            elem.as_widget().draw(
+                &tree,
+                renderer,
+                &Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &vp,
+            );
+        });
+        let shot = iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(1100, 1100),
+            2.0,
+            Color::BLACK,
+        );
+        iss::end_text_frame();
+        shot
+    };
+
+    let (hits0, misses0) = iss::_svg_wgpu_cache_stats();
+    let shot_f0 = draw_pair_at_dpr2(&mut renderer);
+    let (hits1, misses1) = iss::_svg_wgpu_cache_stats();
+    assert_eq!(
+        misses1 - misses0,
+        2,
+        "Frame 0 must rasterize each distinct 550x550 DPR-2 dial exactly once"
+    );
+    assert_eq!(hits1 - hits0, 0);
+
+    for _ in 0..4 {
+        let _ = draw_pair_at_dpr2(&mut renderer);
+    }
+    let (hits5, misses5) = iss::_svg_wgpu_cache_stats();
+    assert_eq!(
+        misses5, misses1,
+        "DPR-2 multi-SVG cache must not thrash across frames (0 new misses expected)"
+    );
+    assert_eq!(
+        hits5 - hits1,
+        8,
+        "4 subsequent frames x 2 DPR-2 dials must yield 8/8 cache hits"
+    );
+
+    // Tick at 0 degrees lies along y=275, x in [495..525] logical -> (x=1020, y=550) physical @ DPR 2.
+    let tick_px = &shot_f0[(550 * 1100 + 1020) * 4..(550 * 1100 + 1020) * 4 + 4];
+    let center_px = &shot_f0[(550 * 1100 + 550) * 4..(550 * 1100 + 550) * 4 + 4];
+    assert!(
+        tick_px[2] >= 180 && tick_px[1] >= 140,
+        "0-degree sky dial tick must land at exact DPR-2 coordinate with tight-bbox crop, got {tick_px:?}"
+    );
+    assert!(
+        center_px[0] <= 30 && center_px[1] <= 30 && center_px[2] <= 35,
+        "dial interior center must remain carbon background, got {center_px:?}"
+    );
+
+    // Verify analytical Rect fast path + AET curved path + tight ink crop on a sparse 200x200 scene.
+    let sparse = SvgScene::new(200.0, 200.0)
+        .rect(140.0, 120.0, 30.0, 40.0)
+        .circle(60.0, 60.0, 20.0);
+    let vp = Rectangle::with_size(Size::new(200.0, 200.0));
+    renderer.reset(vp);
+    let mut sparse_elem: Element<'_, (), Theme, iced_wgpu::Renderer> =
+        svg_tw(sparse, tw!("w-[200px] h-[200px] fill-[#22C55E]"));
+    let mut tree = Tree::new(&sparse_elem);
+    let node = sparse_elem.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp.size()),
+    );
+    sparse_elem.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let sparse_shot = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer,
+        Size::new(200, 200),
+        1.0,
+        Color::BLACK,
+    );
+    let rect_px = &sparse_shot[(140 * 200 + 155) * 4..(140 * 200 + 155) * 4 + 4];
+    let circle_px = &sparse_shot[(60 * 200 + 60) * 4..(60 * 200 + 60) * 4 + 4];
+    let bg_px = &sparse_shot[(10 * 200 + 10) * 4..(10 * 200 + 10) * 4 + 4];
+    assert!(
+        rect_px[1] >= 180 && rect_px[0] <= 70,
+        "cropped analytical rect must render green at (155, 140), got {rect_px:?}"
+    );
+    assert!(
+        circle_px[1] >= 180 && circle_px[0] <= 70,
+        "cropped AET circle must render green at (60, 60), got {circle_px:?}"
+    );
+    assert!(
+        bg_px[0] <= 10 && bg_px[1] <= 10 && bg_px[2] <= 10,
+        "uncovered corner must remain black, got {bg_px:?}"
+    );
+}
+
+/// Item 572 Phase 2D (PERF 4):
+/// Verify `whitespace-nowrap` `IssText` canonicalizes `RawTextCacheKey` across varying container
+/// widths (preventing duplicate shaping during flex probes and width animations) and that
+/// `iss::warm_text_faces` pre-warms font faces cleanly.
+#[test]
+fn item572_phase2d_nowrap_text_cache_canonicalization_and_font_warmup() {
+    iss::warm_text_faces(&[
+        Font::DEFAULT,
+        Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        },
+        Font {
+            weight: Weight::Bold,
+            ..Font::DEFAULT
+        },
+    ]);
+
+    #[cfg(feature = "wgpu")]
+    if let Some(renderer) = new_headless_wgpu_renderer() {
+        iss::_reset_raw_text_shape_stats();
+        let label = "Phase 2D Unique Wgpu Nowrap Label 0.3.0";
+        for max_w in [f32::INFINITY, 180.0, 260.0, 420.0] {
+            let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = text_tw(
+                label,
+                tw!("text-[22px] font-semibold tracking-tight whitespace-nowrap tabular-nums"),
+            )
+            .into();
+            let mut tree = Tree::new(&elem);
+            let _ = elem.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(max_w, 64.0)),
+            );
+        }
+        let (shape_calls, _) = iss::_raw_text_shape_stats();
+        assert_eq!(
+            shape_calls, 1,
+            "wgpu whitespace-nowrap IssText laid out across 4 widths must shape once, got {shape_calls}"
+        );
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    {
+        let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        iss::_reset_raw_text_shape_stats();
+        let label = "Phase 2D Unique Skia Nowrap Label 0.3.0";
+        for max_w in [f32::INFINITY, 180.0, 260.0, 420.0] {
+            let mut elem: Element<'_, (), Theme, iced_tiny_skia::Renderer> = text_tw(
+                label,
+                tw!("text-[22px] font-semibold tracking-tight whitespace-nowrap tabular-nums"),
+            )
+            .into();
+            let mut tree = Tree::new(&elem);
+            let _ = elem.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(max_w, 64.0)),
+            );
+        }
+        let (shape_calls, _) = iss::_raw_text_shape_stats();
+        assert_eq!(
+            shape_calls, 1,
+            "tiny-skia whitespace-nowrap IssText laid out across 4 widths must shape once, got {shape_calls}"
+        );
+    }
 }

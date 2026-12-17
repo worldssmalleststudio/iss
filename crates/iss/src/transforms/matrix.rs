@@ -362,7 +362,7 @@ impl PerspectiveGuard {
 
 impl Drop for PerspectiveGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             let _ = fc.perspective_stack.borrow_mut().pop();
         });
     }

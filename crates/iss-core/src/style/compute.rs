@@ -135,12 +135,27 @@ struct ResolveCtx<'a> {
     current_color: IssColor,
     inherited_color: IssColor,
     inherited_accent_color: Option<IssColor>,
+    /// Used `color-scheme` is dark, selecting the dark branch of CSS Color 5 `light-dark()`.
+    dark_scheme: bool,
+}
+
+/// Whether a used `color-scheme` selects the dark branch of `light-dark()`: explicit `dark` /
+/// `only dark` always does, explicit `light` / `only light` never does, and `normal` /
+/// `light dark` follow the environment's preferred scheme (`EvalEnv::dark`).
+#[inline]
+fn scheme_is_dark(scheme: crate::style::ColorScheme, env: &EvalEnv) -> bool {
+    use crate::style::ColorScheme;
+    match scheme {
+        ColorScheme::Dark | ColorScheme::OnlyDark => true,
+        ColorScheme::Light | ColorScheme::OnlyLight => false,
+        ColorScheme::Normal | ColorScheme::LightDark => env.dark,
+    }
 }
 
 impl<'a> ResolveCtx<'a> {
     #[inline]
     fn length<S: Storage>(&self, expr: &LengthExpr<S>) -> ResolvedLength {
-        expr.resolve_with_tokens(
+        expr.resolve_with_container_axes(
             self.env.root_font_size_px,
             self.font_size_px,
             self.line_height_px,
@@ -148,6 +163,7 @@ impl<'a> ResolveCtx<'a> {
             self.env.viewport_h_px,
             self.env.container_w_px,
             self.env.container_h_px,
+            self.env.container_vertical,
             |id| self.tokens.get_length(id),
         )
     }
@@ -159,9 +175,12 @@ impl<'a> ResolveCtx<'a> {
 
     #[inline]
     fn color<S: Storage>(&self, expr: &ColorExpr<S>) -> Option<IssColor> {
-        expr.resolve_with_tokens(self.current_color, self.inherited_color, |id| {
-            self.tokens.get_color(id)
-        })
+        expr.resolve_with_scheme(
+            self.current_color,
+            self.inherited_color,
+            self.dark_scheme,
+            |id| self.tokens.get_color(id),
+        )
     }
 
     #[inline]
@@ -677,15 +696,53 @@ impl<'a> ResolveCtx<'a> {
                     .iter()
                     .enumerate()
                     .map(|(idx, l)| {
-                        let size = mods.and_then(|m| m.size).unwrap_or(l.size);
+                        let size = mods
+                            .and_then(|m| {
+                                if let Some(ref sl) = m.size_list {
+                                    let s = sl.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.size
+                            })
+                            .unwrap_or(l.size);
                         let position = mods
-                            .and_then(|m| m.position.as_ref())
-                            .map_or_else(
-                                || (self.length(&l.position.0), self.length(&l.position.1)),
-                                |(x, y)| (self.length(x), self.length(y)),
-                            );
-                        let repeat = mods.and_then(|m| m.repeat).unwrap_or(l.repeat);
-                        let origin = mods.and_then(|m| m.origin).unwrap_or(l.origin);
+                            .and_then(|m| {
+                                if let Some(ref pl) = m.position_list {
+                                    let s = pl.as_ref();
+                                    if !s.is_empty() {
+                                        let (ref x, ref y) = s[idx % s.len()];
+                                        return Some((self.length(x), self.length(y)));
+                                    }
+                                }
+                                m.position
+                                    .as_ref()
+                                    .map(|(x, y)| (self.length(x), self.length(y)))
+                            })
+                            .unwrap_or_else(|| (self.length(&l.position.0), self.length(&l.position.1)));
+                        let repeat = mods
+                            .and_then(|m| {
+                                if let Some(ref rl) = m.repeat_list {
+                                    let s = rl.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.repeat
+                            })
+                            .unwrap_or(l.repeat);
+                        let origin = mods
+                            .and_then(|m| {
+                                if let Some(ref ol) = m.origin_list {
+                                    let s = ol.as_ref();
+                                    if !s.is_empty() {
+                                        return Some(s[idx % s.len()]);
+                                    }
+                                }
+                                m.origin
+                            })
+                            .unwrap_or(l.origin);
                         let attachment = mods.and_then(|m| m.attachment).unwrap_or(l.attachment);
                         let blend = mods
                             .and_then(|m| {
@@ -789,8 +846,19 @@ impl<'a> ResolveCtx<'a> {
                         hint: None,
                     });
                 }
+                let mut spec_kind = self.resolve_gradient_kind(kind, slots.grad_at.as_ref());
+                // `bg-radial-circle` / `bg-radial-closest-side` slots override the authored
+                // radial shape and extent (the CSS emitter already honors them).
+                if let GradientKind::Radial { shape, size, .. } = &mut spec_kind {
+                    if let Some(sh) = slots.radial_shape {
+                        *shape = sh;
+                    }
+                    if let Some(ex) = slots.radial_extent {
+                        *size = RadialSizeSpec::Extent(ex);
+                    }
+                }
                 let resolved_spec = GradientSpec {
-                    kind: self.resolve_gradient_kind(kind, slots.grad_at.as_ref()),
+                    kind: spec_kind,
                     repeating: false,
                     interp: slots.interp.unwrap_or(GradientInterp::Oklab),
                     stops: Arc::from(spec_stops),
@@ -834,14 +902,26 @@ impl<'a> ResolveCtx<'a> {
 
     fn mask_image_decl<S: Storage>(&self, decl: &MaskImageDecl<S>) -> MaskStack {
         let mods = decl.modifiers.as_deref();
-        let mod_eff_mode = mods.and_then(|m| match m.mode {
-            Some(MaskMode::MatchSource) | None => match m.mask_type {
-                Some(crate::MaskType::Luminance) => Some(MaskMode::Luminance),
-                Some(crate::MaskType::Alpha) => Some(MaskMode::Alpha),
-                None => m.mode,
-            },
-            other => other,
-        });
+        let resolve_mode = |raw_opt: Option<MaskMode>, fallback: MaskMode| -> MaskMode {
+            let eff = match raw_opt {
+                Some(MaskMode::MatchSource) | None => match mods.and_then(|m| m.mask_type) {
+                    Some(crate::MaskType::Luminance) => Some(MaskMode::Luminance),
+                    Some(crate::MaskType::Alpha) => Some(MaskMode::Alpha),
+                    None => raw_opt,
+                },
+                other => other,
+            };
+            eff.unwrap_or(fallback)
+        };
+        let mode_for = |idx: usize, fallback: MaskMode| -> MaskMode {
+            if let Some(list) = mods.and_then(|m| m.mode_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return resolve_mode(Some(sl[idx % sl.len()]), fallback);
+                }
+            }
+            resolve_mode(mods.and_then(|m| m.mode), fallback)
+        };
         let composite_for = |idx: usize, fallback: MaskComposite| -> MaskComposite {
             if let Some(list) = mods.and_then(|m| m.composite_list.as_ref()) {
                 let sl = list.as_ref();
@@ -850,6 +930,56 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             mods.and_then(|m| m.composite).unwrap_or(fallback)
+        };
+        let size_for = |idx: usize, fallback: BgSize| -> BgSize {
+            if let Some(list) = mods.and_then(|m| m.size_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.size).unwrap_or(fallback)
+        };
+        let pos_for =
+            |idx: usize, fallback: (&LengthExpr<S>, &LengthExpr<S>)| -> (ResolvedLength, ResolvedLength) {
+                if let Some(list) = mods.and_then(|m| m.position_list.as_ref()) {
+                    let sl = list.as_ref();
+                    if !sl.is_empty() {
+                        let (ref x, ref y) = sl[idx % sl.len()];
+                        return (self.length(x), self.length(y));
+                    }
+                }
+                mods.and_then(|m| m.position.as_ref()).map_or_else(
+                    || (self.length(fallback.0), self.length(fallback.1)),
+                    |(x, y)| (self.length(x), self.length(y)),
+                )
+            };
+        let repeat_for = |idx: usize, fallback: MaskRepeat| -> MaskRepeat {
+            if let Some(list) = mods.and_then(|m| m.repeat_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.repeat).unwrap_or(fallback)
+        };
+        let origin_for = |idx: usize, fallback: MaskOrigin| -> MaskOrigin {
+            if let Some(list) = mods.and_then(|m| m.origin_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.origin).unwrap_or(fallback)
+        };
+        let clip_for = |idx: usize, fallback: MaskClip| -> MaskClip {
+            if let Some(list) = mods.and_then(|m| m.clip_list.as_ref()) {
+                let sl = list.as_ref();
+                if !sl.is_empty() {
+                    return sl[idx % sl.len()];
+                }
+            }
+            mods.and_then(|m| m.clip).unwrap_or(fallback)
         };
         match &decl.source {
             crate::values::MaskImageSource::Unset | crate::values::MaskImageSource::None => {
@@ -862,18 +992,13 @@ impl<'a> ResolveCtx<'a> {
                     .enumerate()
                     .map(|(idx, l)| ComputedMaskLayer {
                         source: self.paint_image(&l.source),
-                        mode: mod_eff_mode.unwrap_or(l.mode),
+                        mode: mode_for(idx, l.mode),
                         composite: composite_for(idx, l.composite),
-                        size: mods.and_then(|m| m.size).unwrap_or(l.size),
-                        position: mods
-                            .and_then(|m| m.position.as_ref())
-                            .map_or_else(
-                                || (self.length(&l.position.0), self.length(&l.position.1)),
-                                |(x, y)| (self.length(x), self.length(y)),
-                            ),
-                        repeat: mods.and_then(|m| m.repeat).unwrap_or(l.repeat),
-                        origin: mods.and_then(|m| m.origin).unwrap_or(l.origin),
-                        clip: mods.and_then(|m| m.clip).unwrap_or(l.clip),
+                        size: size_for(idx, l.size),
+                        position: pos_for(idx, (&l.position.0, &l.position.1)),
+                        repeat: repeat_for(idx, l.repeat),
+                        origin: origin_for(idx, l.origin),
+                        clip: clip_for(idx, l.clip),
                     })
                     .collect();
                 SmallCow::from_vec(resolved)
@@ -885,7 +1010,7 @@ impl<'a> ResolveCtx<'a> {
                     .map_or((ResolvedLength::ZERO, ResolvedLength::ZERO), |(x, y)| {
                         (self.length(x), self.length(y))
                     });
-                let eff_mode = mod_eff_mode.unwrap_or(MaskMode::MatchSource);
+                let eff_mode = mode_for(0, MaskMode::MatchSource);
                 let eff_size = mods.and_then(|m| m.size).unwrap_or(BgSize::Auto);
                 let eff_repeat = mods.and_then(|m| m.repeat).unwrap_or(MaskRepeat::Repeat);
                 let eff_origin = mods.and_then(|m| m.origin).unwrap_or(MaskOrigin::Border);
@@ -1310,6 +1435,7 @@ fn compute_phase_0_tokens<S: Storage>(
     parent: &InheritedEnv,
     env: &EvalEnv,
     active_dir: IssDirection,
+    used_dark_scheme: bool,
     sel_ctx: Option<&SelectorEvalContext>,
     target_pseudo: Option<PseudoElement>,
 ) -> Arc<TokenTable> {
@@ -1357,6 +1483,7 @@ fn compute_phase_0_tokens<S: Storage>(
             current_color: parent.text.color,
             inherited_color: parent.text.color,
             inherited_accent_color: parent.accent_color,
+            dark_scheme: used_dark_scheme,
         };
         for &(id, rule) in &winners {
             match &rule.value {
@@ -1531,12 +1658,30 @@ pub fn compute_data_with_ctx<S: Storage>(
         base_dir
     };
 
+    // Used `color-scheme` (own winning declaration or the inherited ancestor scheme), needed by
+    // CSS Color 5 `light-dark()` in every color-valued property including `color` itself.
+    let used_scheme = if data.present_mask.contains(PropId::ColorScheme) {
+        match find_winner(rules, PropId::ColorScheme, active_dir, env, sel_ctx, target_pseudo) {
+            Some(Rule {
+                value: PropValue::ColorScheme(cs),
+                ..
+            }) => *cs,
+            _ => parent.color_scheme,
+        }
+    } else {
+        parent.color_scheme
+    };
+    let used_dark_scheme = scheme_is_dark(used_scheme, env);
+
     // === Phase 0: Token Cascade ===
+    // Runs after the used scheme is known so `[--x:light-dark(..)]` follows the element's own
+    // `color-scheme`, not just the inherited one.
     let tokens = compute_phase_0_tokens(
         data.tokens.as_ref(),
         parent,
         env,
         active_dir,
+        used_dark_scheme,
         sel_ctx,
         target_pseudo,
     );
@@ -1578,7 +1723,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                 ..
             }) = w_font_size
             {
-                let resolved = expr.resolve_with_tokens(
+                let resolved = expr.resolve_with_container_axes(
                     env.root_font_size_px,
                     parent.text.font_size_px,
                     parent_lh_px,
@@ -1586,6 +1731,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                     env.viewport_h_px,
                     env.container_w_px,
                     env.container_h_px,
+                    env.container_vertical,
                     |id| tokens.get_length(id),
                 );
                 t.font_size_px = resolved.resolve_px(parent.text.font_size_px).max(0.0);
@@ -1614,7 +1760,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                         if let Some(n) = num_lh {
                             ResolvedLineHeight::Relative(n)
                         } else {
-                            let resolved = l.resolve_with_tokens(
+                            let resolved = l.resolve_with_container_axes(
                                 env.root_font_size_px,
                                 t.font_size_px,
                                 parent_lh_px,
@@ -1622,6 +1768,7 @@ pub fn compute_data_with_ctx<S: Storage>(
                                 env.viewport_h_px,
                                 env.container_w_px,
                                 env.container_h_px,
+                                env.container_vertical,
                                 |id| tokens.get_length(id),
                             );
                             ResolvedLineHeight::AbsolutePx(
@@ -1635,10 +1782,12 @@ pub fn compute_data_with_ctx<S: Storage>(
                 value: PropValue::Color(expr),
                 ..
             }) = w_color
-                && let Some(col) =
-                    expr.resolve_with_tokens(parent.text.color, parent.text.color, |id| {
-                        tokens.get_color(id)
-                    })
+                && let Some(col) = expr.resolve_with_scheme(
+                    parent.text.color,
+                    parent.text.color,
+                    used_dark_scheme,
+                    |id| tokens.get_color(id),
+                )
                 {
                     t.color = col;
                 }
@@ -1737,6 +1886,29 @@ pub fn compute_data_with_ctx<S: Storage>(
             }
         }
 
+        // CSS cascade: a `border-style` shorthand declared in a strictly higher-ranked
+        // `(tier, predicate)` context (e.g. `hover:border-solid`) must override per-side
+        // `border-*-style` longhands from lower-ranked contexts. Canonical apply order always
+        // runs the shorthand first, so drop the losing longhands before application.
+        if let Ok(sh_idx) = winning_rules.binary_search_by_key(&PropId::BorderStyle, WinningEntry::prop)
+            && let WinningEntry::Single(sh) = winning_rules[sh_idx]
+        {
+            winning_rules.retain(|e| match e {
+                WinningEntry::Single(r)
+                    if matches!(
+                        r.prop,
+                        PropId::BorderTopStyle
+                            | PropId::BorderRightStyle
+                            | PropId::BorderBottomStyle
+                            | PropId::BorderLeftStyle
+                    ) =>
+                {
+                    (r.tier, &r.predicate) >= (sh.tier, &sh.predicate)
+                }
+                WinningEntry::Single(_) | WinningEntry::Multiple(..) => true,
+            });
+        }
+
         let ctx = ResolveCtx {
             env,
             tokens: &tokens,
@@ -1747,6 +1919,7 @@ pub fn compute_data_with_ctx<S: Storage>(
             current_color: text_env_arc.color,
             inherited_color: parent.text.color,
             inherited_accent_color: parent.accent_color,
+            dark_scheme: used_dark_scheme,
         };
 
         let mut text_env_mut: Option<crate::values::TextEnv> = None;
@@ -2073,12 +2246,18 @@ pub fn compute_data_with_ctx<S: Storage>(
                 PropValue::DivideXReverse(v) => surface.divide_x_reverse = *v,
                 PropValue::DivideYReverse(v) => surface.divide_y_reverse = *v,
                 PropValue::SvgFill(v) => {
-                    surface.svg_fill =
-                        v.resolve_with_tokens(ctx.current_color, |id| tokens.get_color(id));
+                    surface.svg_fill = v.resolve_with_scheme(
+                        ctx.current_color,
+                        ctx.dark_scheme,
+                        |id| tokens.get_color(id),
+                    );
                 }
                 PropValue::SvgStroke(v) => {
-                    surface.svg_stroke =
-                        v.resolve_with_tokens(ctx.current_color, |id| tokens.get_color(id));
+                    surface.svg_stroke = v.resolve_with_scheme(
+                        ctx.current_color,
+                        ctx.dark_scheme,
+                        |id| tokens.get_color(id),
+                    );
                 }
                 PropValue::SvgStrokeWidth(v) => {
                     surface.svg_stroke_width = v.as_ref().map(|l| ctx.length_px(l).max(0.0));

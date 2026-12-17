@@ -362,6 +362,9 @@ impl BgGradientSlots<OwnedStorage> {
     }
 }
 
+/// 2D background position coordinate pair `(x, y)`.
+pub type BgPosExpr<S> = (LengthExpr<S>, LengthExpr<S>);
+
 /// Orthogonal background layer modifiers (`size`, `position`, `repeat`, `origin`, `attachment`, `blend`).
 ///
 /// Composes via pointwise right-biased overlay independently of [`BgImageSource`], guaranteeing
@@ -369,9 +372,13 @@ impl BgGradientSlots<OwnedStorage> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BgModifiers<S: Storage> {
     pub size: Option<BgSize>,
-    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub size_list: Option<S::Slice<BgSize>>,
+    pub position: Option<BgPosExpr<S>>,
+    pub position_list: Option<S::Slice<BgPosExpr<S>>>,
     pub repeat: Option<BgRepeat>,
+    pub repeat_list: Option<S::Slice<BgRepeat>>,
     pub origin: Option<BgOrigin>,
+    pub origin_list: Option<S::Slice<BgOrigin>>,
     pub attachment: Option<BgAttachment>,
     pub blend: Option<BgBlendMode>,
     pub blend_list: Option<S::Slice<BgBlendMode>>,
@@ -383,9 +390,13 @@ impl<S: Storage> BgModifiers<S> {
     pub const fn empty() -> Self {
         Self {
             size: None,
+            size_list: None,
             position: None,
+            position_list: None,
             repeat: None,
+            repeat_list: None,
             origin: None,
+            origin_list: None,
             attachment: None,
             blend: None,
             blend_list: None,
@@ -394,9 +405,13 @@ impl<S: Storage> BgModifiers<S> {
 
     pub fn is_empty(&self) -> bool {
         self.size.is_none()
+            && self.size_list.is_none()
             && self.position.is_none()
+            && self.position_list.is_none()
             && self.repeat.is_none()
+            && self.repeat_list.is_none()
             && self.origin.is_none()
+            && self.origin_list.is_none()
             && self.attachment.is_none()
             && self.blend.is_none()
             && self.blend_list.is_none()
@@ -405,12 +420,23 @@ impl<S: Storage> BgModifiers<S> {
     pub fn to_owned_mods(&self) -> BgModifiers<OwnedStorage> {
         BgModifiers {
             size: self.size,
+            size_list: self.size_list.as_ref().map(|s| Arc::from(s.as_ref())),
             position: self
                 .position
                 .as_ref()
                 .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            position_list: self.position_list.as_ref().map(|s| {
+                Arc::from(
+                    s.as_ref()
+                        .iter()
+                        .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr()))
+                        .collect::<Vec<_>>(),
+                )
+            }),
             repeat: self.repeat,
+            repeat_list: self.repeat_list.as_ref().map(|s| Arc::from(s.as_ref())),
             origin: self.origin,
+            origin_list: self.origin_list.as_ref().map(|s| Arc::from(s.as_ref())),
             attachment: self.attachment,
             blend: self.blend,
             blend_list: self.blend_list.as_ref().map(|s| Arc::from(s.as_ref())),
@@ -421,10 +447,54 @@ impl<S: Storage> BgModifiers<S> {
 impl BgModifiers<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
         Self {
-            size: other.size.or(self.size),
-            position: other.position.clone().or_else(|| self.position.clone()),
-            repeat: other.repeat.or(self.repeat),
-            origin: other.origin.or(self.origin),
+            size: if other.size_list.is_some() {
+                other.size_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.size.or(self.size)
+            },
+            size_list: if other.size_list.is_some() {
+                other.size_list.clone()
+            } else if other.size.is_some() {
+                None
+            } else {
+                self.size_list.clone()
+            },
+            position: if other.position_list.is_some() {
+                other.position_list.as_ref().and_then(|v| v.first().cloned())
+            } else {
+                other.position.clone().or_else(|| self.position.clone())
+            },
+            position_list: if other.position_list.is_some() {
+                other.position_list.clone()
+            } else if other.position.is_some() {
+                None
+            } else {
+                self.position_list.clone()
+            },
+            repeat: if other.repeat_list.is_some() {
+                other.repeat_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.repeat.or(self.repeat)
+            },
+            repeat_list: if other.repeat_list.is_some() {
+                other.repeat_list.clone()
+            } else if other.repeat.is_some() {
+                None
+            } else {
+                self.repeat_list.clone()
+            },
+            origin: if other.origin_list.is_some() {
+                other.origin_list.as_ref().and_then(|v| v.first().copied())
+            } else {
+                other.origin.or(self.origin)
+            },
+            origin_list: if other.origin_list.is_some() {
+                other.origin_list.clone()
+            } else if other.origin.is_some() {
+                None
+            } else {
+                self.origin_list.clone()
+            },
             attachment: other.attachment.or(self.attachment),
             blend: if other.blend_list.is_some() {
                 other.blend_list.as_ref().and_then(|v| v.first().copied())
@@ -715,21 +785,27 @@ impl MaskGradientSlots<OwnedStorage> {
     }
 }
 
-/// Orthogonal mask layer modifiers (`mode`, `mask_type`, `composite`, `composite_list`, `size`,
-/// `position`, `repeat`, `origin`, `clip`).
+/// Orthogonal mask layer modifiers (`mode`, `mask_type`, `composite`, `size`, `position`,
+/// `repeat`, `origin`, `clip`, and per-layer comma-separated lists).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaskModifiers<S: Storage> {
     pub mode: Option<MaskMode>,
+    pub mode_list: Option<S::Slice<MaskMode>>,
     pub mask_type: Option<crate::MaskType>,
     pub composite: Option<MaskComposite>,
     /// Multi-layer per-layer `mask-composite` list (e.g. `[mask-composite:add,exclude]`),
     /// cyclically applied across layers per CSS Masking Level 1 7.13.
     pub composite_list: Option<S::Slice<MaskComposite>>,
     pub size: Option<BgSize>,
-    pub position: Option<(LengthExpr<S>, LengthExpr<S>)>,
+    pub size_list: Option<S::Slice<BgSize>>,
+    pub position: Option<BgPosExpr<S>>,
+    pub position_list: Option<S::Slice<BgPosExpr<S>>>,
     pub repeat: Option<MaskRepeat>,
+    pub repeat_list: Option<S::Slice<MaskRepeat>>,
     pub origin: Option<MaskOrigin>,
+    pub origin_list: Option<S::Slice<MaskOrigin>>,
     pub clip: Option<MaskClip>,
+    pub clip_list: Option<S::Slice<MaskClip>>,
 }
 
 impl Copy for MaskModifiers<StaticStorage> {}
@@ -738,32 +814,45 @@ impl<S: Storage> MaskModifiers<S> {
     pub const fn empty() -> Self {
         Self {
             mode: None,
+            mode_list: None,
             mask_type: None,
             composite: None,
             composite_list: None,
             size: None,
+            size_list: None,
             position: None,
+            position_list: None,
             repeat: None,
+            repeat_list: None,
             origin: None,
+            origin_list: None,
             clip: None,
+            clip_list: None,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.mode.is_none()
+            && self.mode_list.is_none()
             && self.mask_type.is_none()
             && self.composite.is_none()
             && self.composite_list.is_none()
             && self.size.is_none()
+            && self.size_list.is_none()
             && self.position.is_none()
+            && self.position_list.is_none()
             && self.repeat.is_none()
+            && self.repeat_list.is_none()
             && self.origin.is_none()
+            && self.origin_list.is_none()
             && self.clip.is_none()
+            && self.clip_list.is_none()
     }
 
     pub fn to_owned_mods(&self) -> MaskModifiers<OwnedStorage> {
         MaskModifiers {
             mode: self.mode,
+            mode_list: self.mode_list.as_ref().map(|sl| Arc::from(sl.as_ref())),
             mask_type: self.mask_type,
             composite: self.composite,
             composite_list: self
@@ -771,19 +860,41 @@ impl<S: Storage> MaskModifiers<S> {
                 .as_ref()
                 .map(|sl| Arc::from(sl.as_ref())),
             size: self.size,
+            size_list: self.size_list.as_ref().map(|sl| Arc::from(sl.as_ref())),
             position: self
                 .position
                 .as_ref()
                 .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr())),
+            position_list: self.position_list.as_ref().map(|sl| {
+                Arc::from(
+                    sl.as_ref()
+                        .iter()
+                        .map(|(x, y)| (x.to_owned_expr(), y.to_owned_expr()))
+                        .collect::<Vec<_>>(),
+                )
+            }),
             repeat: self.repeat,
+            repeat_list: self.repeat_list.as_ref().map(|sl| Arc::from(sl.as_ref())),
             origin: self.origin,
+            origin_list: self.origin_list.as_ref().map(|sl| Arc::from(sl.as_ref())),
             clip: self.clip,
+            clip_list: self.clip_list.as_ref().map(|sl| Arc::from(sl.as_ref())),
         }
     }
 }
 
 impl MaskModifiers<OwnedStorage> {
     pub fn overlay(&self, other: &Self) -> Self {
+        let (mode, mode_list) = if other.mode_list.is_some() {
+            (
+                other.mode_list.as_ref().and_then(|v| v.first().copied()),
+                other.mode_list.clone(),
+            )
+        } else if other.mode.is_some() {
+            (other.mode, None)
+        } else {
+            (self.mode, self.mode_list.clone())
+        };
         let (composite, composite_list) = if other.composite_list.is_some() {
             (None, other.composite_list.clone())
         } else if other.composite.is_some() {
@@ -791,16 +902,75 @@ impl MaskModifiers<OwnedStorage> {
         } else {
             (self.composite, self.composite_list.clone())
         };
+        let (size, size_list) = if other.size_list.is_some() {
+            (
+                other.size_list.as_ref().and_then(|v| v.first().copied()),
+                other.size_list.clone(),
+            )
+        } else if other.size.is_some() {
+            (other.size, None)
+        } else {
+            (self.size, self.size_list.clone())
+        };
+        let (position, position_list) = if other.position_list.is_some() {
+            (
+                other
+                    .position_list
+                    .as_ref()
+                    .and_then(|v| v.first().cloned()),
+                other.position_list.clone(),
+            )
+        } else if other.position.is_some() {
+            (other.position.clone(), None)
+        } else {
+            (self.position.clone(), self.position_list.clone())
+        };
+        let (repeat, repeat_list) = if other.repeat_list.is_some() {
+            (
+                other.repeat_list.as_ref().and_then(|v| v.first().copied()),
+                other.repeat_list.clone(),
+            )
+        } else if other.repeat.is_some() {
+            (other.repeat, None)
+        } else {
+            (self.repeat, self.repeat_list.clone())
+        };
+        let (origin, origin_list) = if other.origin_list.is_some() {
+            (
+                other.origin_list.as_ref().and_then(|v| v.first().copied()),
+                other.origin_list.clone(),
+            )
+        } else if other.origin.is_some() {
+            (other.origin, None)
+        } else {
+            (self.origin, self.origin_list.clone())
+        };
+        let (clip, clip_list) = if other.clip_list.is_some() {
+            (
+                other.clip_list.as_ref().and_then(|v| v.first().copied()),
+                other.clip_list.clone(),
+            )
+        } else if other.clip.is_some() {
+            (other.clip, None)
+        } else {
+            (self.clip, self.clip_list.clone())
+        };
         Self {
-            mode: other.mode.or(self.mode),
+            mode,
+            mode_list,
             mask_type: other.mask_type.or(self.mask_type),
             composite,
             composite_list,
-            size: other.size.or(self.size),
-            position: other.position.clone().or_else(|| self.position.clone()),
-            repeat: other.repeat.or(self.repeat),
-            origin: other.origin.or(self.origin),
-            clip: other.clip.or(self.clip),
+            size,
+            size_list,
+            position,
+            position_list,
+            repeat,
+            repeat_list,
+            origin,
+            origin_list,
+            clip,
+            clip_list,
         }
     }
 }

@@ -227,16 +227,16 @@ use crate::*;
 
         // 3. Tailwind v4 CSS custom-property shorthands `(--my-var)` parse cleanly into typed ASTs
         //    (v0.4 closes raw-string CustomVars slots for scalar/enum motion properties).
-        let vars_s = parse_classes(
-            "transition-(--my-prop) duration-(--my-dur) ease-(--my-ease) delay-(--my-delay) animate-(--my-anim)",
-        )
-        .unwrap();
+        let vars_s =
+            parse_classes("duration-(--my-dur) delay-(--my-delay) animate-(--my-anim)").unwrap();
         let vars_css = vars_s.to_inline_css();
-        assert!(vars_css.contains("transition-property:"));
         assert!(vars_css.contains("transition-duration:"));
-        assert!(vars_css.contains("transition-timing-function:"));
         assert!(vars_css.contains("transition-delay:"));
         assert!(vars_css.contains("animation:"));
+        // `transition-property` / `transition-timing-function` have no typed token slot, so a bare
+        // `var(--x)` is rejected instead of silently substituting a default (Pass Q2).
+        assert!(parse_classes("transition-(--my-prop)").is_err());
+        assert!(parse_classes("ease-(--my-ease)").is_err());
 
         // 4. Variant reset & re-apply matrix (`animate-none dark:animate-spin`, `sr-only dark:not-sr-only`, `md:stroke-2`)
         let reapply = parse_classes(
@@ -260,7 +260,7 @@ use crate::*;
         assert_eq!(md_dark.get_svg_stroke_width(), Some(2.0));
 
         // 5. `mix()` clearing custom slots when overridden by concrete presets
-        let custom_then_preset = parse_classes("duration-(--my-dur) ease-(--my-ease) animate-(--my-anim)")
+        let custom_then_preset = parse_classes("duration-(--my-dur) animate-(--my-anim)")
             .unwrap()
             .mix(parse_classes("duration-300 ease-out animate-pulse").unwrap());
         let ctp_anim = custom_then_preset.compute_default().animation.unwrap();

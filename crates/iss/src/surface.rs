@@ -94,6 +94,9 @@ struct SurfaceQuadParams {
     opacity: f32,
     background: Option<Color>,
     bg_is_current: bool,
+    bg_deferred: Option<crate::deferred_color::DeferredColor>,
+    border_deferred: [Option<crate::deferred_color::DeferredColor>; 4],
+    own_scheme: Option<iss_core::ColorScheme>,
     border_radius: iss_core::AuthoredCorners,
     border_widths: [f32; 4],
     border_colors: [Option<Color>; 4],
@@ -119,9 +122,16 @@ fn paint_surface_quads<R: iced::advanced::Renderer>(
     let resolved_radius = params.border_radius.resolve(bounds.width, bounds.height);
     let radius = corners_to_radius(resolved_radius);
     let [bt, br, bb, bl] = params.border_widths;
-    let bcols = params
-        .border_colors
-        .map(|opt| opt.unwrap_or(resolved_text_color));
+    let bcols: [Color; 4] = std::array::from_fn(|i| {
+        params.border_colors[i].unwrap_or_else(|| {
+            crate::deferred_color::resolve_or(
+                params.border_deferred[i],
+                resolved_text_color,
+                resolved_text_color,
+                params.own_scheme,
+            )
+        })
+    });
     let uniform_w = (bt - br).abs() < 1e-3 && (bt - bb).abs() < 1e-3 && (bt - bl).abs() < 1e-3;
     let uniform_c = bcols[0] == bcols[1] && bcols[0] == bcols[2] && bcols[0] == bcols[3];
     let has_border = bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0;
@@ -131,7 +141,16 @@ fn paint_surface_quads<R: iced::advanced::Renderer>(
     shadow.color = scale_alpha(shadow.color, op);
     let eff_bg = params
         .background
-        .or_else(|| params.bg_is_current.then_some(resolved_text_color));
+        .or_else(|| {
+            params.bg_is_current.then(|| {
+                crate::deferred_color::resolve_or(
+                    params.bg_deferred,
+                    resolved_text_color,
+                    resolved_text_color,
+                    params.own_scheme,
+                )
+            })
+        });
 
     if let Some(bg) = eff_bg {
         let bg_c = scale_alpha(bg, op);
@@ -467,10 +486,12 @@ pub fn paint_surface<R: iced::advanced::Renderer>(
     fallback: &renderer::Style,
 ) -> renderer::Style {
     let opacity = style.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
-    let resolved_text_color = style
-        .text_color()
-        .map(crate::to_iced_color)
-        .unwrap_or(fallback.text_color);
+    let own_scheme = style.color_scheme();
+    let resolved_text_color =
+        crate::deferred_color::DeferredColor::from_style(style, iss_core::schema::PropId::Color)
+            .map(|d| d.resolve(fallback.text_color, own_scheme))
+            .or_else(|| style.text_color().map(crate::to_iced_color))
+            .unwrap_or(fallback.text_color);
     let child_style = renderer::Style {
         text_color: scale_alpha(resolved_text_color, opacity),
     };
@@ -482,8 +503,24 @@ pub fn paint_surface<R: iced::advanced::Renderer>(
         return child_style;
     }
 
-    let background = style.bg().map(crate::to_iced_color);
-    let bg_is_current = background.is_none() && style.bg_color_keyword().is_some();
+    let bg_deferred = crate::deferred_color::DeferredColor::from_style(
+        style,
+        iss_core::schema::PropId::BackgroundColor,
+    );
+    let background = if bg_deferred.is_some() {
+        None
+    } else {
+        style.bg().map(crate::to_iced_color)
+    };
+    let bg_is_current =
+        background.is_none() && (style.bg_color_keyword().is_some() || bg_deferred.is_some());
+    let border_deferred: [Option<crate::deferred_color::DeferredColor>; 4] = [
+        iss_core::schema::PropId::BorderTopColor,
+        iss_core::schema::PropId::BorderRightColor,
+        iss_core::schema::PropId::BorderBottomColor,
+        iss_core::schema::PropId::BorderLeftColor,
+    ]
+    .map(|p| crate::deferred_color::DeferredColor::from_style(style, p));
     let border_widths = style.effective_border_widths();
     let border_style = style.border_style().unwrap_or(iss_core::BorderStyle::Solid);
     let border_colors = if border_widths.iter().any(|&w| w > 0.0)
@@ -499,7 +536,9 @@ pub fn paint_surface<R: iced::advanced::Renderer>(
         let sides = style.border_side_colors();
         let side_kws = style.border_side_color_keywords();
         let resolve_side = |idx: usize| {
-            if let Some(c) = sides[idx] {
+            if border_deferred[idx].is_some() {
+                None
+            } else if let Some(c) = sides[idx] {
                 Some(crate::to_iced_color(c))
             } else if side_kws[idx].is_some() {
                 None
@@ -561,6 +600,9 @@ pub fn paint_surface<R: iced::advanced::Renderer>(
         opacity,
         background,
         bg_is_current,
+        bg_deferred,
+        border_deferred,
+        own_scheme,
         border_radius: style.authored_border_radius(),
         border_widths,
         border_colors,
@@ -948,6 +990,9 @@ where
                 }
                 let is_query_container = effective.is_query_container();
                 let is_size_container = effective.is_size_container();
+                let is_vertical_container = effective
+                    .writing_mode()
+                    .is_some_and(iss_core::WritingMode::is_vertical);
                 let container_name = effective
                     .container_name()
                     .filter(|s| !s.is_empty())
@@ -988,6 +1033,7 @@ where
                     is_hidden,
                     is_query_container,
                     is_size_container,
+                    is_vertical_container,
                     container_name,
                     layout_override,
                     inflow_pseudos: None,
@@ -1303,6 +1349,9 @@ where
             opacity: cfg.opacity,
             background: cfg.background,
             bg_is_current: cfg.bg_is_current,
+            bg_deferred: cfg.bg_deferred,
+            border_deferred: cfg.border_deferred,
+            own_scheme: cfg.own_color_scheme,
             border_radius: cfg.border_radius,
             border_widths: cfg.border_widths,
             border_colors: cfg.border_colors,
@@ -2060,6 +2109,8 @@ where
         if resolved.is_hidden() || cfg.sr_only || cfg.visibility != Visibility::Visible {
             return;
         }
+        // Propagate `color-scheme` / `accent-color` to descendants exactly like `IssBox::draw`.
+        let _control_guard = crate::frame_context::ControlCtxGuard::push(cfg.inherited_control);
 
         let (_anc_guard, _fwd_guard, _cq_guard) = match &self.mode {
             SurfaceMode::Static(_) | SurfaceMode::StaticLogical(_) => {
@@ -2108,7 +2159,11 @@ where
             }
         };
 
-        let resolved_text_color = cfg.text_color.unwrap_or(style.text_color);
+        let resolved_text_color = cfg
+            .text_deferred
+            .map(|d| d.resolve(style.text_color, cfg.own_color_scheme))
+            .or(cfg.text_color)
+            .unwrap_or(style.text_color);
         let child_style = renderer::Style {
             text_color: scale_alpha(resolved_text_color, cfg.opacity),
         };

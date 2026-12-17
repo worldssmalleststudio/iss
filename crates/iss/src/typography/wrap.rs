@@ -421,7 +421,7 @@ pub(super) fn wrap_paragraph_with_floats<P: Paragraph<Font = Font>>(
         }
 
         let allow_shy_here =
-            (cfg.hyphens_manual || (cfg.hyphens_auto && cur_line.is_empty())) && tok.contains('\u{00AD}');
+            (cfg.hyphens_manual || cfg.hyphens_auto) && tok.contains('\u{00AD}');
         if allow_shy_here {
             let mut best_split: Option<usize> = None;
             let mut prev_seg_start = 0usize;
@@ -696,6 +696,7 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
     avail_w: f32,
     text_align: TextAlign,
     per_char: bool,
+    supports_raw_text: bool,
     cfg: &WrapConfig,
 ) -> Vec<PlacedSpan<P>> {
     if line_text.is_empty() {
@@ -714,10 +715,8 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
             let mut sum_w = 0.0_f32;
             let mut shaped_words = Vec::with_capacity(words.len());
             for w_str in &words {
-                let ww = measure_str_width::<P>(w_str, cfg);
-                let (_, wp) = measure_str_plain::<P>(w_str, cfg.font, cfg.size, cfg.line_height);
-                let raw_buf = cfg.needs_raw_shaper().then(|| {
-                    shape_raw_text_buffer(
+                let (ww, wp, raw_buf) = if supports_raw_text {
+                    let raw = shape_raw_text_buffer(
                         w_str,
                         cfg.font,
                         cfg.size,
@@ -729,8 +728,37 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
                         alignment::Vertical::Top,
                         cfg.smoothing,
                         cfg.features.as_slice(),
-                    )
-                });
+                    );
+                    let ww = if cfg.needs_raw_shaper() {
+                        raw.min_bounds.width.max(0.0)
+                    } else {
+                        measure_str_width::<P>(w_str, cfg)
+                    };
+                    (ww, P::default(), Some(raw))
+                } else {
+                    let (_, wp) = measure_str_plain::<P>(w_str, cfg.font, cfg.size, cfg.line_height);
+                    let raw_buf = cfg.needs_raw_shaper().then(|| {
+                        shape_raw_text_buffer(
+                            w_str,
+                            cfg.font,
+                            cfg.size,
+                            cfg.line_height,
+                            cfg.tracking_px,
+                            Size::new(f32::INFINITY, f32::INFINITY),
+                            adv_text::Wrapping::None,
+                            adv_text::Alignment::Left,
+                            alignment::Vertical::Top,
+                            cfg.smoothing,
+                            cfg.features.as_slice(),
+                        )
+                    });
+                    let ww = if let Some(ref raw) = raw_buf {
+                        raw.min_bounds.width.max(0.0)
+                    } else {
+                        wp.min_width().max(0.0)
+                    };
+                    (ww, wp, raw_buf)
+                };
                 sum_w += ww;
                 shaped_words.push((ww, wp, raw_buf));
             }
@@ -769,21 +797,48 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
             if word.is_empty() {
                 continue;
             }
-            let ww = measure_str_width::<P>(word, &word_cfg);
-            let (_, wp) = measure_str_plain::<P>(word, cfg.font, cfg.size, cfg.line_height);
-            let raw_buf = Some(shape_raw_text_buffer(
-                word,
-                cfg.font,
-                cfg.size,
-                cfg.line_height,
-                cfg.tracking_px,
-                Size::new(f32::INFINITY, f32::INFINITY),
-                adv_text::Wrapping::None,
-                adv_text::Alignment::Left,
-                alignment::Vertical::Top,
-                cfg.smoothing,
-                cfg.features.as_slice(),
-            ));
+            let (ww, wp, raw_buf) = if supports_raw_text {
+                let raw = shape_raw_text_buffer(
+                    word,
+                    cfg.font,
+                    cfg.size,
+                    cfg.line_height,
+                    cfg.tracking_px,
+                    Size::new(f32::INFINITY, f32::INFINITY),
+                    adv_text::Wrapping::None,
+                    adv_text::Alignment::Left,
+                    alignment::Vertical::Top,
+                    cfg.smoothing,
+                    cfg.features.as_slice(),
+                );
+                let ww = if word_cfg.needs_raw_shaper() {
+                    raw.min_bounds.width.max(0.0)
+                } else {
+                    measure_str_width::<P>(word, &word_cfg)
+                };
+                (ww, P::default(), Some(raw))
+            } else {
+                let (_, wp) = measure_str_plain::<P>(word, cfg.font, cfg.size, cfg.line_height);
+                let raw = shape_raw_text_buffer(
+                    word,
+                    cfg.font,
+                    cfg.size,
+                    cfg.line_height,
+                    cfg.tracking_px,
+                    Size::new(f32::INFINITY, f32::INFINITY),
+                    adv_text::Wrapping::None,
+                    adv_text::Alignment::Left,
+                    alignment::Vertical::Top,
+                    cfg.smoothing,
+                    cfg.features.as_slice(),
+                );
+                let ww = if word_cfg.needs_raw_shaper() {
+                    raw.min_bounds.width.max(0.0)
+                } else {
+                    wp.min_width().max(0.0)
+                };
+                (ww, wp, Some(raw))
+            };
             spans.push(PlacedSpan {
                 x_offset: cx,
                 y_offset: 0.0,
@@ -799,8 +854,12 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
     }
 
     // 3. Unified single-span line shaped directly by `cosmic-text 0.15` (preserving GPOS kerning,
-    //    `Attrs::letter_spacing`, and OpenType `tnum` / font features with zero software loops).
-    let (_, p) = measure_str_plain::<P>(line_text, cfg.font, cfg.size, cfg.line_height);
+    //    `Attrs::letter_spacing`, and OpenType `tnum` / font features with zero duplicate shaping).
+    let p = if supports_raw_text {
+        P::default()
+    } else {
+        measure_str_plain::<P>(line_text, cfg.font, cfg.size, cfg.line_height).1
+    };
     let raw_buf = Some(shape_raw_text_buffer(
         line_text,
         cfg.font,

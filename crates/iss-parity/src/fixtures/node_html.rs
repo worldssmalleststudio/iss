@@ -831,6 +831,67 @@ impl ParityNode {
                     r#"<div {from_attr} data-iss-transition-to="{to_joined}" data-iss-transition-ms="{elapsed_ms}">{inner}</div>"#
                 )
             }
+            Self::TransitionRow {
+                from_classes,
+                to_classes,
+                elapsed_ms,
+                children,
+            } => {
+                ctx.has_transitions = true;
+                let from_user = parse_tokens(from_classes, scope);
+                let mut from_tokens = Vec::with_capacity(from_user.len() + 3);
+                if !has_explicit_display(&from_user) {
+                    from_tokens.push(String::from("flex"));
+                }
+                if !has_explicit_flex_dir(&from_user) {
+                    from_tokens.push(String::from("flex-row"));
+                }
+                from_tokens.extend(from_user);
+                let to_user = parse_tokens(to_classes, scope);
+                let mut to_tokens = Vec::with_capacity(to_user.len() + 3);
+                if !has_explicit_display(&to_user) {
+                    to_tokens.push(String::from("flex"));
+                }
+                if !has_explicit_flex_dir(&to_user) {
+                    to_tokens.push(String::from("flex-row"));
+                }
+                to_tokens.extend(to_user);
+                ctx.record_classes(&from_tokens);
+                ctx.record_classes(&to_tokens);
+                let from_attr = format_class_attr(&from_tokens);
+                let to_joined = escape_html_attr(&to_tokens.join(" "));
+                let inner: String = children.iter().map(|c| c.emit_tw4_html(ctx, scope)).collect();
+                format!(
+                    r#"<div {from_attr} data-iss-transition-to="{to_joined}" data-iss-transition-ms="{elapsed_ms}">{inner}</div>"#
+                )
+            }
+            Self::TransitionText {
+                content,
+                from_classes,
+                to_classes,
+                elapsed_ms,
+            } => {
+                ctx.has_transitions = true;
+                let from_user = parse_tokens(from_classes, scope);
+                let mut from_tokens = Vec::with_capacity(from_user.len() + 2);
+                if !has_explicit_display(&from_user) {
+                    from_tokens.push(String::from("block"));
+                }
+                from_tokens.extend(from_user);
+                let to_user = parse_tokens(to_classes, scope);
+                let mut to_tokens = Vec::with_capacity(to_user.len() + 2);
+                if !has_explicit_display(&to_user) {
+                    to_tokens.push(String::from("block"));
+                }
+                to_tokens.extend(to_user);
+                ctx.record_classes(&from_tokens);
+                ctx.record_classes(&to_tokens);
+                let from_attr = format_class_attr(&from_tokens);
+                let to_joined = escape_html_attr(&to_tokens.join(" "));
+                format!(
+                    r#"<span {from_attr} data-iss-transition-to="{to_joined}" data-iss-transition-ms="{elapsed_ms}">{content}</span>"#
+                )
+            }
             Self::Svg { scene, classes } => {
                 let (vx, vy, vw, vh) = scene.view_box;
                 let cap = match scene.line_cap {

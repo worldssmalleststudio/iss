@@ -541,7 +541,7 @@ impl Drop for DescendantHoverObserverGuard {
     #[inline]
     fn drop(&mut self) {
         if self.0 {
-            crate::frame_context::FrameContext::with(|ctx| {
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
                 ctx.descendant_hover_observers
                     .set(ctx.descendant_hover_observers.get().saturating_sub(1));
             });
@@ -768,7 +768,7 @@ impl SuppressNativeChildSurfaceGuard {
 impl Drop for SuppressNativeChildSurfaceGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.suppress_native_child_surface.set(self.0);
         });
     }
@@ -954,6 +954,7 @@ pub(crate) fn is_selector_tree_may_hide(tree: &Tree) -> bool {
     crate::iss_box::downcast_box_tree_state(inner)
         .and_then(|st| st.selector.as_deref())
         .is_some_and(|sel| sel.may_be_hidden)
+        || crate::typography::is_iss_text_tree_may_hide(inner)
 }
 
 #[inline]
@@ -962,6 +963,7 @@ pub(crate) fn is_selector_tree_hidden(tree: &Tree) -> bool {
     crate::iss_box::downcast_box_tree_state(inner)
         .and_then(|st| st.selector.as_deref())
         .is_some_and(|sel| sel.last_hidden)
+        || crate::typography::is_iss_text_tree_hidden(inner)
 }
 
 /// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.
@@ -1000,7 +1002,7 @@ impl DirectionGuard {
 impl Drop for DirectionGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.current_dir_rtl.set(self.0);
             ctx.selector_active_depth
                 .set(ctx.selector_active_depth.get().saturating_sub(1));
@@ -1213,7 +1215,7 @@ impl AncestorScopeGuard {
 
 impl Drop for AncestorScopeGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             if let Some(prev) = self.prev_dir_rtl {
                 ctx.current_dir_rtl.set(prev);
             }
@@ -1361,7 +1363,7 @@ impl ChildSelectorGuard {
 
 impl Drop for ChildSelectorGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             {
                 let mut st = ctx.selector_tls.borrow_mut();
                 st.current_direct = self.prev_direct.take();
@@ -1898,7 +1900,7 @@ impl Drop for CapturedSelectorGuard {
         if !self.active {
             return;
         }
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             if self.has_media {
                 ctx.has_media_override.set(self.prev_media_flag);
             }
@@ -2059,7 +2061,7 @@ impl ForcedColorAdjustGuard {
 impl Drop for ForcedColorAdjustGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.forced_color_adjust_opt_out.set(self.prev);
         });
     }
@@ -2103,7 +2105,7 @@ pub fn with_media_prefs<R>(vp: &crate::IssViewport, f: impl FnOnce() -> R) -> R 
     struct Reset(bool, Option<ViewportResolveCtx>);
     impl Drop for Reset {
         fn drop(&mut self) {
-            crate::frame_context::FrameContext::with(|ctx| {
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
                 ctx.has_media_override.set(self.0);
                 ctx.selector_tls.borrow_mut().media_override = self.1;
             });

@@ -478,7 +478,15 @@ pub(crate) fn hue_rotate_matrix(deg: f32) -> [f32; 9] {
 #[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn saturate_matrix(amount: f32) -> [f32; 9] {
-    let s = amount.max(0.0);
+    let s = if amount.is_finite() {
+        amount.max(0.0)
+    } else if amount.is_nan() {
+        1.0
+    } else if amount.is_sign_positive() {
+        1e6
+    } else {
+        0.0
+    };
     [
         0.213 + 0.787 * s,
         0.715 - 0.715 * s,
@@ -1303,6 +1311,33 @@ where
 // 5. Real Frosted-Glass Backdrop Filter Pipeline (`backdrop-filter: ...`)
 // ============================================================================
 
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[inline]
+fn expand_overlay_backdrop_bounds(bounds: Rectangle, max_blur_px: f32) -> Rectangle {
+    if !max_blur_px.is_finite() || max_blur_px < 0.15 {
+        return bounds;
+    }
+    let pad = (max_blur_px * 3.0).ceil();
+    let x0 = (bounds.x - pad).max(0.0);
+    let y0 = (bounds.y - pad).max(0.0);
+    let mut x1 = (bounds.x + bounds.width + pad).max(x0 + 1.0);
+    let mut y1 = (bounds.y + bounds.height + pad).max(y0 + 1.0);
+    if let Some(vp) = crate::effects::current_overlay_viewport_size() {
+        if vp.width.is_finite() && vp.width > 0.0 {
+            x1 = x1.min(vp.width.max(bounds.x + bounds.width));
+        }
+        if vp.height.is_finite() && vp.height > 0.0 {
+            y1 = y1.min(vp.height.max(bounds.y + bounds.height));
+        }
+    }
+    Rectangle {
+        x: x0,
+        y: y0,
+        width: (x1 - x0).max(1.0),
+        height: (y1 - y0).max(1.0),
+    }
+}
+
 /// Captures the rendered backdrop behind `bounds` expanded by `3 * sigma` clamped ONLY to the
 /// backdrop-root surface (never pre-cropped at the element border box), applies an enclosing
 /// parent rounded-clip (`parent_rounded_clip`) BEFORE executing `chain` so unclipped child pixels
@@ -1347,7 +1382,7 @@ where
         } else if crate::effects::is_in_overlay_draw() {
             crate::gpu::capture_or_reuse_overlay_gpu_backdrop(
                 renderer,
-                bounds,
+                expand_overlay_backdrop_bounds(bounds, max_blur_px),
                 crate::effects::current_overlay_draw_bounds(),
             )
         } else {
@@ -1409,27 +1444,38 @@ where
                 let p_h = pb.height * snap.scale;
                 ([p_off_x, p_off_y, p_w, p_h], pr.scale(snap.scale).to_array())
             });
+        // Pre-backdrop layer barrier: isolate `OrderedFilterChain` (sublayer 3 primitive) into
+        // its own `iced_wgpu` layer strictly AFTER prior siblings so native `Image` (sublayer 4)
+        // or `Text` (sublayer 5) drawn before this glass surface can never sort above the blur.
+        let barrier_bounds = Rectangle {
+            x: dst_bounds.x - 1.0,
+            y: dst_bounds.y - 1.0,
+            width: dst_bounds.width + 2.0,
+            height: dst_bounds.height + 2.0,
+        };
         match snap.pixels {
             crate::gpu::GpuPixelSource::GpuTexture(tex) => {
-                crate::gpu::draw_gpu_ordered_filter_chain_clipped(
-                    renderer,
-                    dst_bounds,
-                    tex,
-                    snap.phys_w,
-                    snap.phys_h,
-                    snap.is_srgb,
-                    Some([ex0, ey0, ew, eh]),
-                    crop_rect,
-                    1, // Clamp strictly at backdrop-root edges
-                    passes,
-                    snap.scale,
-                    opacity,
-                    eff_radius,
-                    None,
-                    0,
-                    [0.0; 4],
-                    parent_pre_clip,
-                );
+                renderer.with_layer(barrier_bounds, |r| {
+                    crate::gpu::draw_gpu_ordered_filter_chain_clipped(
+                        r,
+                        dst_bounds,
+                        tex,
+                        snap.phys_w,
+                        snap.phys_h,
+                        snap.is_srgb,
+                        Some([ex0, ey0, ew, eh]),
+                        crop_rect,
+                        1, // Clamp strictly at backdrop-root edges
+                        passes,
+                        snap.scale,
+                        opacity,
+                        eff_radius,
+                        None,
+                        0,
+                        [0.0; 4],
+                        parent_pre_clip,
+                    );
+                });
             }
             crate::gpu::GpuPixelSource::CpuRgba(rgba) => {
                 let mut crop_rgba = vec![0u8; (ew as usize) * (eh as usize) * 4];
@@ -1443,25 +1489,27 @@ where
                             .copy_from_slice(&rgba[src_off..src_off + dst_stride]);
                     }
                 }
-                crate::gpu::draw_gpu_ordered_filter_chain_clipped(
-                    renderer,
-                    dst_bounds,
-                    Arc::from(crop_rgba),
-                    ew,
-                    eh,
-                    snap.is_srgb,
-                    None,
-                    crop_rect,
-                    1,
-                    passes,
-                    snap.scale,
-                    opacity,
-                    eff_radius,
-                    None,
-                    0,
-                    [0.0; 4],
-                    parent_pre_clip,
-                );
+                renderer.with_layer(barrier_bounds, |r| {
+                    crate::gpu::draw_gpu_ordered_filter_chain_clipped(
+                        r,
+                        dst_bounds,
+                        Arc::from(crop_rgba),
+                        ew,
+                        eh,
+                        snap.is_srgb,
+                        None,
+                        crop_rect,
+                        1,
+                        passes,
+                        snap.scale,
+                        opacity,
+                        eff_radius,
+                        None,
+                        0,
+                        [0.0; 4],
+                        parent_pre_clip,
+                    );
+                });
             }
         }
         return true;
@@ -1765,7 +1813,10 @@ where
                     }
                     row_y.clear();
                     row_y.resize(dw, [0.0; 4]);
-                    let use_fast_q8 = all_opaque && (single_mat3.is_some() || no_color_ops);
+                    let mat3_q8_safe = single_mat3
+                        .is_none_or(|m| m.iter().all(|v| v.is_finite() && v.abs() <= 32.0));
+                    let use_fast_q8 =
+                        all_opaque && (no_color_ops || (single_mat3.is_some() && mat3_q8_safe));
                     let fast_out_a = (opacity * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
                     if use_fast_q8 {
                         row_y_q8.clear();
@@ -1862,11 +1913,17 @@ where
                                 } else {
                                     (ry_r, ry_g, ry_b)
                                 };
-                                row_y_q8[dx] = [
-                                    (mr * 65280.0).round() as i32,
-                                    (mg * 65280.0).round() as i32,
-                                    (mb * 65280.0).round() as i32,
-                                ];
+                                let clamp_q8 = |v: f32| -> i32 {
+                                    if v.is_finite() {
+                                        (v * 65280.0)
+                                            .round()
+                                            .clamp(-8_388_608.0, 8_388_607.0)
+                                            as i32
+                                    } else {
+                                        0
+                                    }
+                                };
+                                row_y_q8[dx] = [clamp_q8(mr), clamp_q8(mg), clamp_q8(mb)];
                             }
                         }
 
@@ -1917,12 +1974,22 @@ where
                             let xm_q = &x_map_q8[mid_start..mid_end];
                             let dst_mid = &mut dst_row_bytes[mid_start * 4..mid_end * 4];
                             for (dst, &(sx0, sx1, tx_q)) in dst_mid.chunks_exact_mut(4).zip(xm_q.iter()) {
-                                let itx_q = 256 - tx_q;
+                                let itx_q = i64::from(256 - tx_q);
+                                let tx_q64 = i64::from(tx_q);
                                 let c0 = ry_q[sx0 as usize];
                                 let c1 = ry_q[sx1 as usize];
-                                let r = (c0[0] * itx_q + c1[0] * tx_q + 32768) >> 16;
-                                let g = (c0[1] * itx_q + c1[1] * tx_q + 32768) >> 16;
-                                let b = (c0[2] * itx_q + c1[2] * tx_q + 32768) >> 16;
+                                let r = (i64::from(c0[0]) * itx_q
+                                    + i64::from(c1[0]) * tx_q64
+                                    + 32768)
+                                    >> 16;
+                                let g = (i64::from(c0[1]) * itx_q
+                                    + i64::from(c1[1]) * tx_q64
+                                    + 32768)
+                                    >> 16;
+                                let b = (i64::from(c0[2]) * itx_q
+                                    + i64::from(c1[2]) * tx_q64
+                                    + 32768)
+                                    >> 16;
                                 dst[0] = r.clamp(0, 255) as u8;
                                 dst[1] = g.clamp(0, 255) as u8;
                                 dst[2] = b.clamp(0, 255) as u8;
@@ -2205,7 +2272,7 @@ where
         } else {
             crate::effects::with_overlay_skia_backdrop(
                 renderer,
-                bounds,
+                expand_overlay_backdrop_bounds(bounds, max_blur_px),
                 crate::effects::current_overlay_draw_bounds(),
                 process_backdrop,
             )

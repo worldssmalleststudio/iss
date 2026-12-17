@@ -42,6 +42,8 @@ pub struct EvalEnv {
     pub viewport_h_px: f32,
     pub container_w_px: f32,
     pub container_h_px: f32,
+    /// `true` when the nearest query container's inline axis is vertical (`writing-mode: vertical-*`).
+    pub container_vertical: bool,
     pub root_font_size_px: f32,
     pub dark: bool,
     pub reduced_motion: bool,
@@ -59,6 +61,7 @@ impl Default for EvalEnv {
             viewport_h_px: 720.0,
             container_w_px: 1280.0,
             container_h_px: 720.0,
+            container_vertical: false,
             root_font_size_px: 16.0,
             dark: false,
             reduced_motion: false,

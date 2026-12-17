@@ -34,6 +34,8 @@ const MAX_CACHED_SUBTREES: usize = 96;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SINGLE_CACHE_ENTRY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OFFSCREEN_POOL_BYTES: usize = DEFAULT_MAX_VRAM_BYTES;
+const MAX_GPU_SVG_CACHE_ENTRIES: usize = 256;
+const MAX_GPU_SVG_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Live performance telemetry snapshot for GPU offscreen captures, readbacks, and uploads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -475,6 +477,9 @@ pub(super) fn readback_gpu_texture_rgba(tex: &GpuCapturedTexture) -> Vec<u8> {
 /// Cache key for GPU-blurred `FilterChain` outputs owned by an `IssGpuPipeline`.
 pub(super) type BlurCacheKey = (u64, u32, u32, u32, u32, u32, u8, u32, u32);
 
+/// Cache key for multi-stage `OrderedFilterChain` offscreen outputs (`(src_id, rx, ry, rw, rh, stages_hash)`).
+pub(super) type OrderedBlurCacheKey = (u64, u32, u32, u32, u32, u64);
+
 /// Deferred GPU Gaussian blur job enqueued during `Widget::draw` and batched inside one
 /// `wgpu::CommandEncoder` + `queue.submit()` by the owning main `IssGpuPipeline::prepare`.
 #[derive(Clone)]
@@ -495,6 +500,24 @@ pub(super) struct PendingBlurJob {
     pub(super) ds: u32,
 }
 
+/// Deferred GPU `OrderedFilterChain` job enqueued during `Widget::draw` and batched inside one
+/// shared `wgpu::CommandEncoder` + `queue.submit()` per frame/capture depth.
+#[derive(Clone)]
+pub(super) struct PendingOrderedFilterJob {
+    pub(super) capture_depth: u32,
+    pub(super) key: OrderedBlurCacheKey,
+    pub(super) src_rgba: GpuPixelSource,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) is_srgb: bool,
+    pub(super) src_region: Option<[u32; 4]>,
+    pub(super) blur_edge_mode: u8,
+    pub(super) passes: iss_core::storage::SmallCow<iss_core::values::FilterPass, 4>,
+    pub(super) scale_factor: f32,
+    pub(super) parent_rounded_clip: Option<([f32; 4], [f32; 4])>,
+    pub(super) pin_key: Option<u64>,
+}
+
 struct PooledOffscreenSlot {
     slot: Arc<GpuTextureSlot>,
     last_used_frame: u64,
@@ -510,6 +533,29 @@ impl OffscreenTexPool {
     const fn new() -> Self {
         Self {
             slots: Vec::new(),
+            total_bytes: 0,
+            frame_index: 0,
+        }
+    }
+}
+
+struct CachedGpuSvgTexture {
+    key: u64,
+    tex: GpuCapturedTexture,
+    byte_size: usize,
+    last_used_frame: u64,
+}
+
+struct GpuSvgTextureCache {
+    entries: Vec<CachedGpuSvgTexture>,
+    total_bytes: usize,
+    frame_index: u64,
+}
+
+impl GpuSvgTextureCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
             total_bytes: 0,
             frame_index: 0,
         }
@@ -535,9 +581,11 @@ pub struct GpuDeviceContext {
     sub_renderers: Mutex<Vec<(Font, Pixels, iced_wgpu::Renderer)>>,
     tex_pool: Mutex<OffscreenTexPool>,
     pending_blur_jobs: Mutex<Vec<PendingBlurJob>>,
+    pending_ordered_jobs: Mutex<Vec<PendingOrderedFilterJob>>,
     subtree_cache: Mutex<SubtreeCaptureCache>,
     pre_glass_cache: Mutex<SubtreeCaptureCache>,
     text_shadow_cache: Mutex<SubtreeCaptureCache>,
+    svg_texture_cache: Mutex<GpuSvgTextureCache>,
     overlay_backdrop_cache: Mutex<Option<(u64, GpuBackdropSnapshot)>>,
 }
 
@@ -678,6 +726,194 @@ impl GpuDeviceContext {
             evicted
         };
         drop(evicted_slots);
+
+        let evicted_svgs = {
+            let mut cache = self
+                .svg_texture_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.frame_index = cache.frame_index.wrapping_add(1);
+            let cur = cache.frame_index;
+            let mut evicted = Vec::new();
+            let mut i = cache.entries.len();
+            while i > 0 {
+                i -= 1;
+                let idle = cur.saturating_sub(cache.entries[i].last_used_frame);
+                if idle > DEFAULT_MAX_IDLE_FRAMES {
+                    let removed = cache.entries.remove(i);
+                    cache.total_bytes = cache.total_bytes.saturating_sub(removed.byte_size);
+                    evicted.push(removed);
+                }
+            }
+            let prev_frame = cur.saturating_sub(1);
+            while cache.entries.len() > MAX_GPU_SVG_CACHE_ENTRIES
+                || cache.total_bytes > MAX_GPU_SVG_CACHE_BYTES
+            {
+                let Some(pos) = cache
+                    .entries
+                    .iter()
+                    .position(|e| e.last_used_frame < prev_frame)
+                else {
+                    break;
+                };
+                let removed = cache.entries.remove(pos);
+                cache.total_bytes = cache.total_bytes.saturating_sub(removed.byte_size);
+                evicted.push(removed);
+            }
+            evicted
+        };
+        drop(evicted_svgs);
+    }
+
+    /// Synchronously uploads or retrieves a GPU-resident RGBA8 SVG texture owned by this device
+    /// context, shared across `main_renderer` and all pooled offscreen `sub_renderer`s.
+    pub fn get_or_upload_svg_texture(
+        &self,
+        key: u64,
+        width_px: u32,
+        height_px: u32,
+        rgba: &[u8],
+    ) -> Option<GpuCapturedTexture> {
+        if !self.is_alive()
+            || width_px == 0
+            || height_px == 0
+            || width_px > MAX_TEXTURE_DIM
+            || height_px > MAX_TEXTURE_DIM
+        {
+            return None;
+        }
+        let expected = (width_px as usize)
+            .checked_mul(height_px as usize)?
+            .checked_mul(4)?;
+        if rgba.len() < expected {
+            return None;
+        }
+
+        if key != 0 {
+            let mut cache = self
+                .svg_texture_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let cur_frame = cache.frame_index;
+            if let Some(pos) = cache
+                .entries
+                .iter()
+                .position(|e| e.key == key && e.tex.phys_w == width_px && e.tex.phys_h == height_px)
+            {
+                let mut entry = cache.entries.remove(pos);
+                entry.last_used_frame = cur_frame;
+                let out = entry.tex.clone();
+                cache.entries.push(entry);
+                return Some(out);
+            }
+        }
+
+        let tex_format = if self.is_srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("iss::gpu cached svg rgba texture"),
+            size: wgpu::Extent3d {
+                width: width_px,
+                height: height_px,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: tex_format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        record_gpu_upload(expected);
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba[..expected],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width_px * 4),
+                rows_per_image: Some(height_px),
+            },
+            wgpu::Extent3d {
+                width: width_px,
+                height: height_px,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("iss::gpu cached svg rgba bind group"),
+            layout: &self.texture_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        let slot = Arc::new(GpuTextureSlot {
+            texture,
+            view,
+            view_id: super::pool::next_view_id(),
+            bind_group,
+            format: tex_format,
+            bucket_w: width_px,
+            bucket_h: height_px,
+            byte_size: expected,
+        });
+        let tex = GpuCapturedTexture {
+            device_epoch: self.epoch,
+            tex_gen: NEXT_TEX_GEN.fetch_add(1, Ordering::Relaxed),
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            slot,
+            phys_w: width_px,
+            phys_h: height_px,
+        };
+
+        if key != 0 && expected <= MAX_GPU_SVG_CACHE_BYTES {
+            let evicted = {
+                let mut cache = self
+                    .svg_texture_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let cur_frame = cache.frame_index;
+                let mut dropped = Vec::new();
+                while !cache.entries.is_empty()
+                    && (cache.entries.len() >= MAX_GPU_SVG_CACHE_ENTRIES
+                        || cache.total_bytes.saturating_add(expected) > MAX_GPU_SVG_CACHE_BYTES)
+                {
+                    let Some(pos) = cache
+                        .entries
+                        .iter()
+                        .position(|e| e.last_used_frame != cur_frame)
+                    else {
+                        break;
+                    };
+                    let removed = cache.entries.remove(pos);
+                    cache.total_bytes = cache.total_bytes.saturating_sub(removed.byte_size);
+                    dropped.push(removed);
+                }
+                cache.total_bytes = cache.total_bytes.saturating_add(expected);
+                cache.entries.push(CachedGpuSvgTexture {
+                    key,
+                    tex: tex.clone(),
+                    byte_size: expected,
+                    last_used_frame: cur_frame,
+                });
+                dropped
+            };
+            drop(evicted);
+        }
+
+        Some(tex)
     }
 
     fn acquire_texture(&self, phys_w: u32, phys_h: u32) -> Option<GpuCapturedTexture> {
@@ -902,6 +1138,57 @@ impl GpuDeviceContext {
         drop(dropped);
     }
 
+    pub(super) fn enqueue_pending_ordered_job(&self, job: PendingOrderedFilterJob) {
+        if !self.is_alive() {
+            return;
+        }
+        let mut jobs = self
+            .pending_ordered_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if jobs.len() < 256
+            && !jobs
+                .iter()
+                .any(|j| j.capture_depth == job.capture_depth && j.key == job.key)
+        {
+            jobs.push(job);
+        }
+    }
+
+    pub(super) fn drain_pending_ordered_jobs_for_depth(
+        &self,
+        depth: u32,
+    ) -> Vec<PendingOrderedFilterJob> {
+        let mut jobs = self
+            .pending_ordered_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if jobs.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < jobs.len() {
+            if jobs[i].capture_depth == depth {
+                out.push(jobs.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    pub(super) fn clear_pending_ordered_jobs(&self) {
+        let dropped = {
+            let mut jobs = self
+                .pending_ordered_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *jobs)
+        };
+        drop(dropped);
+    }
+
     fn get_subtree_cache(&self, key: u64) -> Option<CapturedSubtree> {
         if !self.is_alive() {
             return None;
@@ -1045,6 +1332,14 @@ impl GpuDeviceContext {
                 .unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *g)
         };
+        let dropped_ordered_jobs = {
+            let mut g = self
+                .pending_ordered_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+        };
+        drop(dropped_ordered_jobs);
         let dropped_sub = {
             let mut g = self
                 .subtree_cache
@@ -1069,6 +1364,14 @@ impl GpuDeviceContext {
             g.total_bytes = 0;
             std::mem::take(&mut g.entries)
         };
+        let dropped_svg = {
+            let mut g = self
+                .svg_texture_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.total_bytes = 0;
+            std::mem::take(&mut g.entries)
+        };
         let dropped_ov = self
             .overlay_backdrop_cache
             .lock()
@@ -1081,6 +1384,7 @@ impl GpuDeviceContext {
         drop(dropped_sub);
         drop(dropped_pre);
         drop(dropped_ts);
+        drop(dropped_svg);
         drop(dropped_ov);
     }
 }
@@ -1098,7 +1402,7 @@ impl FallbackCaptureScope {
 }
 impl Drop for FallbackCaptureScope {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.backend.wgpu.in_fallback_capture.set(self.0);
         });
     }
@@ -1297,6 +1601,15 @@ impl RegisteredGpuContext {
     }
 
     #[inline]
+    pub(super) fn any_ctx(&self) -> Option<Arc<GpuDeviceContext>> {
+        match self {
+            Self::Main(ctx) => Some(Arc::clone(ctx)),
+            Self::Nested { ctx, .. } => ctx.upgrade().filter(|c| c.is_alive()),
+            Self::None => None,
+        }
+    }
+
+    #[inline]
     pub(super) fn ensure_active(&self) -> u64 {
         match self {
             Self::None => 0,
@@ -1390,9 +1703,11 @@ pub(super) fn get_or_register_live_gpu_device(
         sub_renderers: Mutex::new(Vec::new()),
         tex_pool: Mutex::new(OffscreenTexPool::new()),
         pending_blur_jobs: Mutex::new(Vec::new()),
+        pending_ordered_jobs: Mutex::new(Vec::new()),
         subtree_cache: Mutex::new(SubtreeCaptureCache::new()),
         pre_glass_cache: Mutex::new(SubtreeCaptureCache::new()),
         text_shadow_cache: Mutex::new(SubtreeCaptureCache::new()),
+        svg_texture_cache: Mutex::new(GpuSvgTextureCache::new()),
         overlay_backdrop_cache: Mutex::new(None),
     });
     let pruned = {
@@ -1573,7 +1888,7 @@ impl CaptureCacheKeyGuard {
 impl Drop for CaptureCacheKeyGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             fc.backend.wgpu.pending_capture_cache_key.set(self.prev);
         });
     }
@@ -1685,7 +2000,7 @@ impl FrameZeroHandshakeGuard {
 impl Drop for FrameZeroHandshakeGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             fc.backend.wgpu.in_frame0_handshake.set(self.0);
         });
     }
@@ -1714,7 +2029,7 @@ impl BackdropPreGlassKeyGuard {
 impl Drop for BackdropPreGlassKeyGuard {
     #[inline]
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             fc.backend
                 .wgpu
                 .pending_backdrop_pre_glass_hint
@@ -1808,6 +2123,19 @@ pub fn insert_cached_text_shadow(key: u64, cap: CapturedSubtree) {
             drop(evicted);
         }
     }
+}
+
+/// Synchronously uploads or retrieves a cached GPU-resident SVG RGBA8 texture from the active
+/// `GpuDeviceContext` (returns `None` on Frame 0 before `IssGpuPipeline::new` registers the
+/// device, allowing the caller to submit `GpuPixelSource::CpuRgba` for synchronous upload).
+pub fn get_or_upload_gpu_svg_texture(
+    key: u64,
+    width_px: u32,
+    height_px: u32,
+    rgba: &[u8],
+) -> Option<GpuCapturedTexture> {
+    let ctx = current_active_gpu_context()?;
+    ctx.get_or_upload_svg_texture(key, width_px, height_px, rgba)
 }
 
 #[inline]
@@ -1916,7 +2244,7 @@ impl Drop for GpuBackdropClipGuard {
     #[inline]
     fn drop(&mut self) {
         if self.pushed {
-            crate::frame_context::FrameContext::with(|fc| {
+            let _ = crate::frame_context::FrameContext::try_with(|fc| {
                 if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                     let _ = top.active_ops.pop();
                 }
@@ -1953,7 +2281,7 @@ impl Drop for GpuBackdropTransformGuard {
     #[inline]
     fn drop(&mut self) {
         if self.pushed {
-            crate::frame_context::FrameContext::with(|fc| {
+            let _ = crate::frame_context::FrameContext::try_with(|fc| {
                 if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                     let _ = top.active_ops.pop();
                 }
@@ -2282,8 +2610,13 @@ impl GpuSubtreeCapture {
         // AND `backdrop-blur-*`), flush the outer backdrop BEFORE swapping to the offscreen
         // sub-renderer so descendant `backdrop-filter` nodes sample the live backdrop behind us.
         let need_backdrop_flush = crate::frame_context::FrameContext::with(|fc| {
-            fc.backend.wgpu.offscreen_capture_depth.get() == 0
-                && !fc.backend.wgpu.gpu_backdrop_stack.borrow().is_empty()
+            let cur_depth = fc.backend.wgpu.offscreen_capture_depth.get();
+            fc.backend
+                .wgpu
+                .gpu_backdrop_stack
+                .borrow()
+                .last()
+                .is_some_and(|top| cur_depth <= top.capture_depth)
         });
         if need_backdrop_flush {
             flush_active_gpu_backdrop(renderer);
@@ -2415,9 +2748,16 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
     renderer: &mut Renderer,
     cover_bounds: Option<Rectangle>,
 ) -> bool {
-    if crate::frame_context::FrameContext::with(|fc| {
-        fc.backend.wgpu.offscreen_capture_depth.get() > 0
-    }) {
+    let can_flush = crate::frame_context::FrameContext::with(|fc| {
+        let cur_depth = fc.backend.wgpu.offscreen_capture_depth.get();
+        fc.backend
+            .wgpu
+            .gpu_backdrop_stack
+            .borrow()
+            .last()
+            .is_some_and(|top| cur_depth <= top.capture_depth)
+    });
+    if !can_flush {
         return false;
     }
     let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
@@ -2611,6 +2951,30 @@ pub fn flush_active_gpu_backdrop_for_cover<Renderer: 'static>(
         crate::frame_context::FrameContext::with(|fc| {
             if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
                 top.has_post_replace_layer = false;
+            }
+        });
+    } else {
+        // 2-pass `!full_cover` path: `present_offscreen()` / `screenshot()` mutates
+        // `group_r.layers` in place via `layers.merge()` + `trim()`. Reset `group_r`, seed Layer 0
+        // with the exact captured `flushed` backdrop texture, and open a clean post-replace layer
+        // so pre-glass surfaces are never double-rendered and `OrderedFilterChain` strictly
+        // composites above `flushed` (matching `draw_gpu_with_mix_blend`).
+        suspended.renderer_mut().reset(local_rect);
+        draw_gpu_blit_captured(
+            suspended.renderer_mut(),
+            local_rect,
+            flushed.clone(),
+            phys_w,
+            phys_h,
+            ResolvedCorners::ZERO,
+            1.0,
+            true,
+            is_srgb,
+        );
+        suspended.post_replace_layer = Some(local_rect);
+        crate::frame_context::FrameContext::with(|fc| {
+            if let Some(top) = fc.backend.wgpu.gpu_backdrop_stack.borrow_mut().last_mut() {
+                top.has_post_replace_layer = true;
             }
         });
     }

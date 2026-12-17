@@ -326,45 +326,79 @@ impl CompositorBackend for SkiaBackend<'_> {
         }
     }
 
-    fn draw_svg(&mut self, op: &SvgPaintOp, _ctx: &FrameContext) {
-        match op {
+    fn draw_svg(&mut self, op: &SvgPaintOp, ctx: &FrameContext) {
+        let (handle, bounds, clip_bounds, opacity, linear_filter) = match op {
             SvgPaintOp::RasterImage {
                 handle,
                 bounds,
                 clip_bounds,
                 opacity,
                 linear_filter,
+            } => (handle.clone(), *bounds, *clip_bounds, *opacity, *linear_filter),
+            SvgPaintOp::RasterRgba {
+                cache_key,
+                rgba,
+                width_px,
+                height_px,
+                bounds,
+                clip_bounds,
+                opacity,
+                linear_filter,
             } => {
-                let img = adv_image::Image {
-                    handle: handle.clone(),
-                    filter_method: if *linear_filter {
-                        adv_image::FilterMethod::Linear
+                let handle = if *cache_key != 0 {
+                    let mut cache = ctx.backend.skia.svg_rgba_handle_cache.borrow_mut();
+                    if let Some(pos) = cache.iter().position(|(k, _)| *k == *cache_key) {
+                        let last = cache.len() - 1;
+                        if pos != last {
+                            cache[pos..].rotate_left(1);
+                        }
+                        cache[last].1.clone()
                     } else {
-                        adv_image::FilterMethod::Nearest
-                    },
-                    rotation: iced::Radians(0.0),
-                    opacity: *opacity,
-                    snap: true,
-                    border_radius: iced::border::Radius::default(),
-                };
-                // `iced_tiny_skia` ignores `Image::Raster.clip_bounds`, so enforce clipping via
-                // an explicit layer whenever `clip_bounds` is tighter than `bounds`.
-                let needs_clip = clip_bounds.x > bounds.x + 0.25
-                    || clip_bounds.y > bounds.y + 0.25
-                    || clip_bounds.x + clip_bounds.width < bounds.x + bounds.width - 0.25
-                    || clip_bounds.y + clip_bounds.height < bounds.y + bounds.height - 0.25;
-                if needs_clip {
-                    let skia = self.target.as_skia_mut();
-                    let _bclip = SkiaBackdropClipGuard::push(*clip_bounds);
-                    skia.with_layer(*clip_bounds, |r| {
-                        r.draw_image(img, *bounds, *clip_bounds);
-                    });
+                        let h = iced::widget::image::Handle::from_rgba(
+                            *width_px,
+                            *height_px,
+                            rgba.to_vec(),
+                        );
+                        if cache.len() >= 64 {
+                            cache.remove(0);
+                        }
+                        cache.push((*cache_key, h.clone()));
+                        h
+                    }
                 } else {
-                    self.target
-                        .as_skia_mut()
-                        .draw_image(img, *bounds, *clip_bounds);
-                }
+                    iced::widget::image::Handle::from_rgba(*width_px, *height_px, rgba.to_vec())
+                };
+                (handle, *bounds, *clip_bounds, *opacity, *linear_filter)
             }
+        };
+        let img = adv_image::Image {
+            handle,
+            filter_method: if linear_filter {
+                adv_image::FilterMethod::Linear
+            } else {
+                adv_image::FilterMethod::Nearest
+            },
+            rotation: iced::Radians(0.0),
+            opacity,
+            snap: true,
+            border_radius: iced::border::Radius::default(),
+        };
+        // `iced_tiny_skia` ignores `Image::Raster.clip_bounds`, so enforce clipping via
+        // an explicit layer whenever `clip_bounds` is tighter than `bounds`.
+        let needs_clip = clip_bounds.x > bounds.x + 0.25
+            || clip_bounds.y > bounds.y + 0.25
+            || clip_bounds.x + clip_bounds.width < bounds.x + bounds.width - 0.25
+            || clip_bounds.y + clip_bounds.height < bounds.y + bounds.height - 0.25;
+        if needs_clip {
+            let skia = self.target.as_skia_mut();
+            let _bclip = SkiaBackdropClipGuard::push(clip_bounds);
+            skia.with_layer(clip_bounds, |r| {
+                r.draw_image(img, bounds, clip_bounds);
+            });
+        } else {
+            self.target
+                .as_skia_mut()
+                .draw_image(img, bounds, clip_bounds);
         }
     }
 

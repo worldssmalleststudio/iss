@@ -784,3 +784,77 @@ use crate::*;
             Some(2.0)
         );
     }
+
+    #[test]
+    fn wave15_transition_property_mask_isolation_and_trs_transform_interp() {
+        use iss_core::values::TransformOp;
+
+        // 1. Exact per-PropId mask isolation: [transition-property:padding,gap] must interpolate
+        // padding and gap while snapping border-radius and background-color immediately to `to`.
+        let from_pg = parse_classes(
+            "[transition-property:padding,gap] [transition-duration:400ms] [transition-timing-function:linear] \
+             p-1 gap-1 bg-slate-800 rounded-none",
+        )
+        .unwrap();
+        let to_pg = parse_classes(
+            "[transition-property:padding,gap] [transition-duration:400ms] [transition-timing-function:linear] \
+             p-5 gap-5 bg-emerald-600 rounded-2xl",
+        )
+        .unwrap();
+        let mid_pg = interpolate_styles(&from_pg, &to_pg, 200.0);
+        assert!((mid_pg.pad_top().unwrap() - 12.0).abs() < 0.05, "padding must lerp 4 -> 20 = 12");
+        assert!((mid_pg.as_style_ref().gap_x().unwrap() - 12.0).abs() < 0.05, "gap must lerp 4 -> 20 = 12");
+        assert_eq!(mid_pg.get_bg(), Some(palette::EMERALD_600), "bg must snap to target");
+        let r_pg = mid_pg.as_style_ref().authored_border_radius().as_authored_raw();
+        assert!((r_pg[0] - 16.0).abs() < 0.05, "border-radius must snap to 16px, got {}", r_pg[0]);
+
+        // 2. Inverse isolation: [transition-property:border-radius] must interpolate border-radius
+        // while snapping padding and gap immediately to `to`.
+        let from_r = parse_classes(
+            "[transition-property:border-radius] [transition-duration:400ms] [transition-timing-function:linear] \
+             rounded-none p-1 gap-1",
+        )
+        .unwrap();
+        let to_r = parse_classes(
+            "[transition-property:border-radius] [transition-duration:400ms] [transition-timing-function:linear] \
+             rounded-2xl p-5 gap-5",
+        )
+        .unwrap();
+        let mid_r = interpolate_styles(&from_r, &to_r, 200.0);
+        let r_mid = mid_r.as_style_ref().authored_border_radius().as_authored_raw();
+        assert!((r_mid[0] - 8.0).abs() < 0.05, "border-radius must lerp 0 -> 16 = 8, got {}", r_mid[0]);
+        assert!((mid_r.pad_top().unwrap() - 20.0).abs() < 0.05, "padding must snap to 20px");
+        assert!((mid_r.as_style_ref().gap_x().unwrap() - 20.0).abs() < 0.05, "gap must snap to 20px");
+
+        // 3. Canonical TRS slot-aligned interpolation: omitted identity translate-x-0/rotate-0 on
+        // `from` must NOT snap `translate-x-6` / `rotate-12` to 100% or start `scale-90` at 1.0.
+        let from_t = parse_classes(
+            "transition-transform duration-400 ease-linear translate-x-0 rotate-0 scale-90",
+        )
+        .unwrap();
+        let to_t = parse_classes(
+            "transition-transform duration-400 ease-linear translate-x-6 rotate-12 scale-110",
+        )
+        .unwrap();
+        let mid_t = interpolate_styles(&from_t, &to_t, 200.0).compute_default();
+        let ops = &mid_t.effects.as_ref().expect("effects").transforms;
+        assert_eq!(ops.len(), 2, "scale 0.9->1.1 at 50% is identity 1.0, translate=12px & rotate=6deg remain");
+        assert!(
+            matches!(ops.as_slice()[0], TransformOp::Translate3d(tx, 0.0, 0.0) if (tx - 12.0).abs() < 0.05),
+            "expected Translate3d(12,0,0), got {:?}",
+            ops.as_slice()[0]
+        );
+        assert!(
+            matches!(ops.as_slice()[1], TransformOp::Rotate3d(0.0, 0.0, 1.0, deg) if (deg - 6.0).abs() < 0.05),
+            "expected Rotate3d(0,0,1,6), got {:?}",
+            ops.as_slice()[1]
+        );
+
+        let q_t = interpolate_styles(&from_t, &to_t, 100.0).compute_default();
+        let q_ops = &q_t.effects.as_ref().expect("effects").transforms;
+        assert!(
+            q_ops.as_slice().iter().any(|op| matches!(*op, TransformOp::Scale3d(sx, sy, 1.0) if (sx - 0.95).abs() < 0.01 && (sy - 0.95).abs() < 0.01)),
+            "at t=0.25 scale 0.9->1.1 must be 0.95, got {:?}",
+            q_ops.as_slice()
+        );
+    }

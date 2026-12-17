@@ -71,6 +71,7 @@ pub(crate) struct WgpuFrameState {
     pub(crate) svg_wgpu_handle_cache: RefCell<Vec<crate::svg::CachedSvgWgpuEntry>>,
     pub(crate) svg_wgpu_cache_hits: Cell<u64>,
     pub(crate) svg_wgpu_cache_misses: Cell<u64>,
+    pub(crate) premul_rgba_cache: RefCell<Vec<(u64, std::sync::Arc<[u8]>)>>,
 }
 
 #[cfg(feature = "wgpu")]
@@ -92,8 +93,29 @@ impl WgpuFrameState {
             svg_wgpu_handle_cache: RefCell::new(Vec::new()),
             svg_wgpu_cache_hits: Cell::new(0),
             svg_wgpu_cache_misses: Cell::new(0),
+            premul_rgba_cache: RefCell::new(Vec::new()),
         }
     }
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+const MAX_OBJECT_FIT_CACHE_ENTRIES: usize = 64;
+
+#[cfg(feature = "tiny-skia")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ObjectFitCacheKey {
+    handle_hash: u64,
+    out_w: u32,
+    out_h: u32,
+    scale_bits: u32,
+    geom: [u32; 8],
+    radii_bits: [u32; 4],
+}
+
+#[cfg(feature = "tiny-skia")]
+pub(crate) struct CachedObjectFitEntry {
+    key: ObjectFitCacheKey,
+    handle: widget_image::Handle,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -113,7 +135,9 @@ pub(crate) struct SkiaFrameState {
     pub(crate) offscreen_renderer_pool: RefCell<Vec<iced_tiny_skia::Renderer>>,
     pub(crate) filters_scratch: RefCell<crate::filters::FiltersScratch>,
     pub(crate) svg_raster_cache: RefCell<Vec<crate::svg::CachedSvgEntry>>,
+    pub(crate) svg_rgba_handle_cache: RefCell<Vec<(u64, widget_image::Handle)>>,
     pub(crate) warp_cache: RefCell<Vec<crate::transforms::CachedSkiaWarpEntry>>,
+    pub(crate) object_fit_cache: RefCell<Vec<CachedObjectFitEntry>>,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -134,7 +158,9 @@ impl SkiaFrameState {
             offscreen_renderer_pool: RefCell::new(Vec::new()),
             filters_scratch: RefCell::new(crate::filters::FiltersScratch::default()),
             svg_raster_cache: RefCell::new(Vec::new()),
+            svg_rgba_handle_cache: RefCell::new(Vec::new()),
             warp_cache: RefCell::new(Vec::new()),
+            object_fit_cache: RefCell::new(Vec::new()),
         }
     }
 }
@@ -564,6 +590,13 @@ pub(crate) fn is_wgpu_renderer<R: 'static>(renderer: &mut R) -> bool {
     matches!(resolve_backend(renderer), Some(BackendHandle::Wgpu(_)))
 }
 
+/// Returns `true` when `renderer` resolves to the active `tiny-skia` backend.
+#[cfg(feature = "tiny-skia")]
+#[inline]
+pub(crate) fn is_skia_renderer<R: 'static>(renderer: &mut R) -> bool {
+    matches!(resolve_backend(renderer), Some(BackendHandle::Skia(_)))
+}
+
 /// Downcasts a generic Iced `&mut R` to `&mut iced_wgpu::Renderer` via [`resolve_backend`].
 #[cfg(feature = "wgpu")]
 #[inline]
@@ -836,74 +869,123 @@ pub(crate) fn draw_object_fit_image<R>(
                     || (draw_rect.width - *src_w as f32).abs() > 0.5
                     || (draw_rect.height - *src_h as f32).abs() > 0.5) =>
             {
+                use std::hash::{Hash as _, Hasher as _};
                 let s = crate::effects::current_render_scale().clamp(1.0, 3.0);
                 let out_w = (clip.width * s).round().clamp(1.0, 4096.0) as u32;
                 let out_h = (clip.height * s).round().clamp(1.0, 4096.0) as u32;
-                let sw = *src_w as f32;
-                let sh = *src_h as f32;
-                let inv_dw = sw / draw_rect.width.max(1e-4);
-                let inv_dh = sh / draw_rect.height.max(1e-4);
-                let inv_s = 1.0 / s;
-                let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
-                for py in 0..out_h {
-                    let ly = clip.y + (py as f32 + 0.5) * inv_s;
-                    let v = (ly - draw_rect.y) * inv_dh - 0.5;
-                    if v < -0.5 || v >= sh - 0.5 {
-                        continue;
+                let mut dh = std::collections::hash_map::DefaultHasher::new();
+                img.handle.id().hash(&mut dh);
+                let cache_key = ObjectFitCacheKey {
+                    handle_hash: dh.finish(),
+                    out_w,
+                    out_h,
+                    scale_bits: s.to_bits(),
+                    geom: [
+                        crate::effects::f32_q(clip.x - draw_rect.x),
+                        crate::effects::f32_q(clip.y - draw_rect.y),
+                        crate::effects::f32_q(draw_rect.width),
+                        crate::effects::f32_q(draw_rect.height),
+                        crate::effects::f32_q(clip.x - bounds.x),
+                        crate::effects::f32_q(clip.y - bounds.y),
+                        crate::effects::f32_q(bounds.width),
+                        crate::effects::f32_q(bounds.height),
+                    ],
+                    radii_bits: eff_r.to_array().map(f32::to_bits),
+                };
+                let cached_handle = FrameContext::with(|ctx| {
+                    let mut cache = ctx.backend.skia.object_fit_cache.borrow_mut();
+                    let pos = cache.iter().position(|e| e.key == cache_key)?;
+                    let last = cache.len() - 1;
+                    if pos != last {
+                        cache[pos..].rotate_left(1);
                     }
-                    let y0 = (v.floor() as i32).clamp(0, *src_h as i32 - 1) as u32;
-                    let y1 = (y0 + 1).min(*src_h - 1);
-                    let fy = (v - v.floor()).clamp(0.0, 1.0);
-                    let row = (py as usize) * (out_w as usize) * 4;
-                    for px in 0..out_w {
-                        let lx = clip.x + (px as f32 + 0.5) * inv_s;
-                        let u = (lx - draw_rect.x) * inv_dw - 0.5;
-                        if u < -0.5 || u >= sw - 0.5 {
+                    Some(cache[last].handle.clone())
+                });
+                let resampled = if let Some(hit) = cached_handle {
+                    hit
+                } else {
+                    let sw = *src_w as f32;
+                    let sh = *src_h as f32;
+                    let inv_dw = sw / draw_rect.width.max(1e-4);
+                    let inv_dh = sh / draw_rect.height.max(1e-4);
+                    let inv_s = 1.0 / s;
+                    let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
+                    for py in 0..out_h {
+                        let ly = clip.y + (py as f32 + 0.5) * inv_s;
+                        let v = (ly - draw_rect.y) * inv_dh - 0.5;
+                        if v < -0.5 || v >= sh - 0.5 {
                             continue;
                         }
-                        let cov = if has_round_clip {
-                            let d = crate::effects::rounded_rect_sdf(
-                                lx - bounds.x,
-                                ly - bounds.y,
-                                bounds.width,
-                                bounds.height,
-                                eff_r,
-                            );
-                            (0.5 - d).clamp(0.0, 1.0)
-                        } else {
-                            1.0
-                        };
-                        if cov <= 0.0 {
-                            continue;
+                        let y0 = (v.floor() as i32).clamp(0, *src_h as i32 - 1) as u32;
+                        let y1 = (y0 + 1).min(*src_h - 1);
+                        let fy = (v - v.floor()).clamp(0.0, 1.0);
+                        let row = (py as usize) * (out_w as usize) * 4;
+                        for px in 0..out_w {
+                            let lx = clip.x + (px as f32 + 0.5) * inv_s;
+                            let u = (lx - draw_rect.x) * inv_dw - 0.5;
+                            if u < -0.5 || u >= sw - 0.5 {
+                                continue;
+                            }
+                            let cov = if has_round_clip {
+                                let d = crate::effects::rounded_rect_sdf(
+                                    lx - bounds.x,
+                                    ly - bounds.y,
+                                    bounds.width,
+                                    bounds.height,
+                                    eff_r,
+                                );
+                                (0.5 - d * s).clamp(0.0, 1.0)
+                            } else {
+                                1.0
+                            };
+                            if cov <= 0.0 {
+                                continue;
+                            }
+                            let x0 = (u.floor() as i32).clamp(0, *src_w as i32 - 1) as u32;
+                            let x1 = (x0 + 1).min(*src_w - 1);
+                            let fx = (u - u.floor()).clamp(0.0, 1.0);
+                            let i00 = ((y0 * *src_w + x0) * 4) as usize;
+                            let i10 = ((y0 * *src_w + x1) * 4) as usize;
+                            let i01 = ((y1 * *src_w + x0) * 4) as usize;
+                            let i11 = ((y1 * *src_w + x1) * 4) as usize;
+                            let w00 = (1.0 - fx) * (1.0 - fy);
+                            let w10 = fx * (1.0 - fy);
+                            let w01 = (1.0 - fx) * fy;
+                            let w11 = fx * fy;
+                            let a00 = f32::from(pixels[i00 + 3]);
+                            let a10 = f32::from(pixels[i10 + 3]);
+                            let a01 = f32::from(pixels[i01 + 3]);
+                            let a11 = f32::from(pixels[i11 + 3]);
+                            let a_interp = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
+                            let out_a = (a_interp * cov).round().clamp(0.0, 255.0) as u8;
+                            if out_a == 0 || a_interp <= 1e-4 {
+                                continue;
+                            }
+                            let inv_a = 1.0 / a_interp;
+                            let dst = row + (px as usize) * 4;
+                            for ch in 0..3 {
+                                let pm_val = (f32::from(pixels[i00 + ch]) * a00) * w00
+                                    + (f32::from(pixels[i10 + ch]) * a10) * w10
+                                    + (f32::from(pixels[i01 + ch]) * a01) * w01
+                                    + (f32::from(pixels[i11 + ch]) * a11) * w11;
+                                out[dst + ch] = (pm_val * inv_a).round().clamp(0.0, 255.0) as u8;
+                            }
+                            out[dst + 3] = out_a;
                         }
-                        let x0 = (u.floor() as i32).clamp(0, *src_w as i32 - 1) as u32;
-                        let x1 = (x0 + 1).min(*src_w - 1);
-                        let fx = (u - u.floor()).clamp(0.0, 1.0);
-                        let i00 = ((y0 * *src_w + x0) * 4) as usize;
-                        let i10 = ((y0 * *src_w + x1) * 4) as usize;
-                        let i01 = ((y1 * *src_w + x0) * 4) as usize;
-                        let i11 = ((y1 * *src_w + x1) * 4) as usize;
-                        let w00 = (1.0 - fx) * (1.0 - fy);
-                        let w10 = fx * (1.0 - fy);
-                        let w01 = (1.0 - fx) * fy;
-                        let w11 = fx * fy;
-                        let dst = row + (px as usize) * 4;
-                        for ch in 0..3 {
-                            let val = f32::from(pixels[i00 + ch]) * w00
-                                + f32::from(pixels[i10 + ch]) * w10
-                                + f32::from(pixels[i01 + ch]) * w01
-                                + f32::from(pixels[i11 + ch]) * w11;
-                            out[dst + ch] = val.round().clamp(0.0, 255.0) as u8;
-                        }
-                        let a_val = (f32::from(pixels[i00 + 3]) * w00
-                            + f32::from(pixels[i10 + 3]) * w10
-                            + f32::from(pixels[i01 + 3]) * w01
-                            + f32::from(pixels[i11 + 3]) * w11)
-                            * cov;
-                        out[dst + 3] = a_val.round().clamp(0.0, 255.0) as u8;
                     }
-                }
-                let resampled = widget_image::Handle::from_rgba(out_w, out_h, out);
+                    let h = widget_image::Handle::from_rgba(out_w, out_h, out);
+                    FrameContext::with(|ctx| {
+                        let mut cache = ctx.backend.skia.object_fit_cache.borrow_mut();
+                        if cache.len() >= MAX_OBJECT_FIT_CACHE_ENTRIES {
+                            cache.remove(0);
+                        }
+                        cache.push(CachedObjectFitEntry {
+                            key: cache_key,
+                            handle: h.clone(),
+                        });
+                    });
+                    h
+                };
                 let exact_img = adv_image::Image::new(resampled)
                     .opacity(img.opacity)
                     .filter_method(if s > 1.05 {
@@ -939,6 +1021,107 @@ pub(crate) fn draw_object_fit_image<R>(
                 }
             }
         }
+    }
+
+    #[cfg(feature = "wgpu")]
+    if is_wgpu_renderer(renderer)
+        && img.rotation == iced::Radians(0.0)
+        && let widget_image::Handle::Rgba {
+            id: _,
+            width: src_w,
+            height: src_h,
+            pixels,
+        } = &img.handle
+        && *src_w > 0
+        && *src_h > 0
+        && pixels.len() >= (*src_w as usize) * (*src_h as usize) * 4
+    {
+        let Some(vis) = draw_rect.intersection(&clip) else {
+            return;
+        };
+        if vis.width <= 0.0 || vis.height <= 0.0 {
+            return;
+        }
+        use std::hash::{Hash as _, Hasher as _};
+        let mut dh = std::collections::hash_map::DefaultHasher::new();
+        img.handle.id().hash(&mut dh);
+        let handle_hash = dh.finish();
+
+        let premul_arc = FrameContext::with(|ctx| {
+            let mut cache = ctx.backend.wgpu.premul_rgba_cache.borrow_mut();
+            if let Some(pos) = cache.iter().position(|(k, _)| *k == handle_hash) {
+                let last = cache.len() - 1;
+                if pos != last {
+                    cache[pos..].rotate_left(1);
+                }
+                return cache[last].1.clone();
+            }
+            let byte_len = (*src_w as usize) * (*src_h as usize) * 4;
+            let src_bytes = &pixels[..byte_len];
+            let mut pm = Vec::with_capacity(byte_len);
+            for px in src_bytes.chunks_exact(4) {
+                let a = px[3];
+                if a == 255 {
+                    pm.extend_from_slice(px);
+                } else if a == 0 {
+                    pm.extend_from_slice(&[0, 0, 0, 0]);
+                } else {
+                    let af = f32::from(a) / 255.0;
+                    let conv = |c: u8| -> u8 {
+                        let s = f32::from(c) / 255.0;
+                        let lin = if s <= 0.04045 {
+                            s / 12.92
+                        } else {
+                            ((s + 0.055) / 1.055).powf(2.4)
+                        };
+                        let pm_lin = (lin * af).clamp(0.0, 1.0);
+                        let pm_srgb = if pm_lin <= 0.003_130_8 {
+                            pm_lin * 12.92
+                        } else {
+                            1.055 * pm_lin.powf(1.0 / 2.4) - 0.055
+                        };
+                        (pm_srgb * 255.0).round().clamp(0.0, 255.0) as u8
+                    };
+                    pm.extend_from_slice(&[conv(px[0]), conv(px[1]), conv(px[2]), a]);
+                }
+            }
+            let arc: std::sync::Arc<[u8]> = pm.into();
+            if cache.len() >= MAX_OBJECT_FIT_CACHE_ENTRIES {
+                cache.remove(0);
+            }
+            cache.push((handle_hash, arc.clone()));
+            arc
+        });
+
+        let dw = draw_rect.width.max(1e-4);
+        let dh_f = draw_rect.height.max(1e-4);
+        let u0 = ((vis.x - draw_rect.x) / dw).clamp(0.0, 1.0);
+        let v0 = ((vis.y - draw_rect.y) / dh_f).clamp(0.0, 1.0);
+        let u1 = ((vis.x + vis.width - draw_rect.x) / dw).clamp(0.0, 1.0);
+        let v1 = ((vis.y + vis.height - draw_rect.y) / dh_f).clamp(0.0, 1.0);
+        let nearest = matches!(img.filter_method, adv_image::FilterMethod::Nearest);
+        let pin = handle_hash ^ 0x4F42_4A46_4954_504D;
+        let prim = crate::gpu::IssGpuPrimitive::blit_rgba(
+            crate::gpu::GpuPixelSource::cpu_rgba(premul_arc),
+            *src_w,
+            *src_h,
+            eff_r,
+            img.opacity,
+            true,
+            nearest,
+        )
+        .with_uv_crop(Some([u0, v0, u1, v1]))
+        .with_sdf_box_rect(has_round_clip.then_some([
+            bounds.x - vis.x,
+            bounds.y - vis.y,
+            bounds.width,
+            bounds.height,
+        ]))
+        .with_pin_key(Some(pin));
+        renderer.with_layer(clip, |r| {
+            let _ = crate::gpu::draw_gpu_primitive(r, vis, prim);
+        });
+        return;
     }
 
     #[cfg(feature = "wgpu")]
@@ -1132,6 +1315,37 @@ fn replay_minimal_core_fallback<R, F>(
                 renderer.draw_image(
                     adv_image::Image {
                         handle: handle.clone(),
+                        filter_method: if *linear_filter {
+                            adv_image::FilterMethod::Linear
+                        } else {
+                            adv_image::FilterMethod::Nearest
+                        },
+                        rotation: iced::Radians(0.0),
+                        opacity: *opacity,
+                        snap: true,
+                        border_radius: iced::border::Radius::default(),
+                    },
+                    *bounds,
+                    *clip_bounds,
+                );
+            }
+            PaintOp::DrawSvg(SvgPaintOp::RasterRgba {
+                cache_key: _,
+                rgba,
+                width_px,
+                height_px,
+                bounds,
+                clip_bounds,
+                opacity,
+                linear_filter,
+            }) => {
+                renderer.draw_image(
+                    adv_image::Image {
+                        handle: widget_image::Handle::from_rgba(
+                            *width_px,
+                            *height_px,
+                            rgba.to_vec(),
+                        ),
                         filter_method: if *linear_filter {
                             adv_image::FilterMethod::Linear
                         } else {

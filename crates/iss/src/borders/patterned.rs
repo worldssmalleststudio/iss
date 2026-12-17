@@ -393,8 +393,12 @@ pub(super) fn draw_unified_per_side_borders<Renderer>(
             (bb.max(outer_radii.ry[2]).max(outer_radii.ry[3]).ceil() as u32).saturating_add(2),
         );
 
-        let uniform_col_and_style =
-            uniform_color(colors).is_some() && styles.uniform_style().is_some_and(|st| !st.is_3d());
+        let uniform_col_and_style = uniform_color(colors).is_some()
+            && uniform_width(widths).is_some()
+            && matches!(
+                styles.uniform_style(),
+                Some(BorderStyle::Solid | BorderStyle::Double)
+            );
 
         for py in 0..h {
             let y = py as f32 + 0.5;

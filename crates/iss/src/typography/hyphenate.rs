@@ -92,27 +92,51 @@ fn hyphenate_word(word: &str, out: &mut String) {
     // `points[k]` stores the highest Liang score between `padded[k - 1]` and `padded[k]`.
     let mut points = vec![0u8; padded.len() + 1];
 
-    for pat in EN_PATTERNS {
-        let mut pat_letters = [0u8; 32];
-        let mut pat_scores = [0u8; 33];
-        let mut plen = 0usize;
-        for &b in pat.as_bytes() {
-            if b.is_ascii_digit() {
-                if plen < pat_scores.len() {
-                    pat_scores[plen] = b - b'0';
+    struct ParsedLiangPattern {
+        plen: u8,
+        letters: [u8; 32],
+        scores: [u8; 33],
+    }
+
+    static PARSED_EN_PATTERNS: std::sync::OnceLock<Box<[Vec<ParsedLiangPattern>; 128]>> =
+        std::sync::OnceLock::new();
+    let buckets = PARSED_EN_PATTERNS.get_or_init(|| {
+        let mut by_first: [Vec<ParsedLiangPattern>; 128] = std::array::from_fn(|_| Vec::new());
+        for pat in EN_PATTERNS {
+            let mut letters = [0u8; 32];
+            let mut scores = [0u8; 33];
+            let mut plen = 0usize;
+            for &b in pat.as_bytes() {
+                if b.is_ascii_digit() {
+                    if plen < scores.len() {
+                        scores[plen] = b - b'0';
+                    }
+                } else if plen < letters.len() {
+                    letters[plen] = b;
+                    plen += 1;
                 }
-            } else if plen < pat_letters.len() {
-                pat_letters[plen] = b;
-                plen += 1;
+            }
+            if plen > 0 && (letters[0] as usize) < 128 {
+                by_first[letters[0] as usize].push(ParsedLiangPattern {
+                    plen: plen as u8,
+                    letters,
+                    scores,
+                });
             }
         }
-        if plen == 0 || plen > padded.len() {
+        Box::new(by_first)
+    });
+
+    for start in 0..padded.len() {
+        let first_b = padded[start] as usize;
+        if first_b >= 128 {
             continue;
         }
-        let pat_slice = &pat_letters[..plen];
-        for start in 0..=(padded.len() - plen) {
-            if &padded[start..start + plen] == pat_slice {
-                for (j, &sc) in pat_scores[..=plen].iter().enumerate() {
+        let rem_len = padded.len() - start;
+        for pat in &buckets[first_b] {
+            let plen = pat.plen as usize;
+            if plen <= rem_len && padded[start..start + plen] == pat.letters[..plen] {
+                for (j, &sc) in pat.scores[..=plen].iter().enumerate() {
                     if sc > points[start + j] {
                         points[start + j] = sc;
                     }
@@ -141,7 +165,10 @@ pub(super) fn insert_soft_hyphens_auto(input: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(input.len() + input.len() / 4);
     let mut word_start: Option<usize> = None;
     for (idx, ch) in input.char_indices() {
-        if ch.is_ascii_alphabetic() {
+        // A word is a maximal run of Unicode letters plus authored soft hyphens, so a
+        // non-ASCII word (`straßenbahn`, `naïveté`) is never split into ASCII fragments that
+        // would be hyphenated with English patterns, and manual `\u{00AD}` hyphens are honored.
+        if ch.is_alphabetic() || ch == '\u{00AD}' {
             if word_start.is_none() {
                 word_start = Some(idx);
             }
@@ -174,5 +201,19 @@ mod tests {
             "expected hyphenation point before 'tion', got: {h:?}"
         );
         assert!(h.starts_with("Auto "), "short word 'Auto' must not hyphenate: {h:?}");
+    }
+
+    #[test]
+    fn q2_non_ascii_words_are_not_split_into_ascii_fragments() {
+        // A non-ASCII word must pass through untouched (no English patterns on `Stra` / `enbahn...`).
+        let w = "Stra\u{00DF}enbahnstation";
+        assert_eq!(insert_soft_hyphens_auto(w), w);
+        let accented = "caf\u{00E9}internationalization";
+        assert_eq!(insert_soft_hyphens_auto(accented), accented);
+        // Manual soft hyphens are honored: the word is kept exactly as authored.
+        let manual = "inter\u{00AD}nationalization";
+        assert_eq!(insert_soft_hyphens_auto(manual), manual);
+        // Plain ASCII words still hyphenate.
+        assert_ne!(insert_soft_hyphens_auto("internationalization"), "internationalization");
     }
 }

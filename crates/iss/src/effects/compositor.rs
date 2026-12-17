@@ -22,23 +22,39 @@ pub(crate) fn current_overlay_draw_bounds() -> Rectangle {
     FrameContext::with(|ctx| ctx.overlay_draw_bounds.get())
 }
 
+/// Returns the root window/viewport dimensions recorded for the active `ScopedOverlay::draw` pass.
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[inline]
+pub(crate) fn current_overlay_viewport_size() -> Option<iced::Size> {
+    FrameContext::with(|ctx| ctx.overlay_viewport_size.get())
+}
+
 /// RAII guard entered around `ScopedOverlay::draw` so cross-overlay `backdrop-blur-*` can
 /// lazily snapshot the already-recorded base-scene layers on both `wgpu` and `tiny-skia` and
 /// evict transient snapshots immediately when overlay drawing ends (zero stale-frame leaks).
 pub(crate) struct OverlayDrawGuard {
     prev_bounds: Rectangle,
+    prev_viewport_size: Option<iced::Size>,
     prev_device_epoch: u64,
 }
 
 impl OverlayDrawGuard {
     #[inline]
-    pub(crate) fn enter_with_device_epoch(bounds: Rectangle, device_epoch: u64) -> Self {
-        let (prev_bounds, prev_device_epoch) = FrameContext::with(|ctx| {
+    pub(crate) fn enter_with_device_epoch(
+        bounds: Rectangle,
+        viewport_size: Option<iced::Size>,
+        device_epoch: u64,
+    ) -> Self {
+        let (prev_bounds, prev_viewport_size, prev_device_epoch) = FrameContext::with(|ctx| {
             let prev_b = ctx.overlay_draw_bounds.get();
             if ctx.overlay_draw_depth.get() == 0 {
                 ctx.overlay_draw_bounds.set(bounds);
             } else {
                 ctx.overlay_draw_bounds.set(prev_b.union(&bounds));
+            }
+            let prev_vp = ctx.overlay_viewport_size.get();
+            if let Some(vp) = viewport_size {
+                ctx.overlay_viewport_size.set(Some(vp));
             }
             let prev_e = ctx.overlay_confirmed_device_epoch.get();
             if device_epoch != 0 {
@@ -46,10 +62,11 @@ impl OverlayDrawGuard {
             }
             ctx.overlay_draw_depth
                 .set(ctx.overlay_draw_depth.get().saturating_add(1));
-            (prev_b, prev_e)
+            (prev_b, prev_vp, prev_e)
         });
         Self {
             prev_bounds,
+            prev_viewport_size,
             prev_device_epoch,
         }
     }
@@ -58,8 +75,9 @@ impl OverlayDrawGuard {
 impl Drop for OverlayDrawGuard {
     #[inline]
     fn drop(&mut self) {
-        FrameContext::with(|ctx| {
+        let _ = FrameContext::try_with(|ctx| {
             ctx.overlay_draw_bounds.set(self.prev_bounds);
+            ctx.overlay_viewport_size.set(self.prev_viewport_size);
             ctx.overlay_confirmed_device_epoch
                 .set(self.prev_device_epoch);
             let remaining = ctx.overlay_draw_depth.get().saturating_sub(1);
@@ -103,7 +121,7 @@ impl RenderScaleGuard {
 impl Drop for RenderScaleGuard {
     #[inline]
     fn drop(&mut self) {
-        FrameContext::with(|ctx| ctx.explicit_render_scale.set(self.prev));
+        let _ = FrameContext::try_with(|ctx| ctx.explicit_render_scale.set(self.prev));
     }
 }
 
@@ -168,7 +186,7 @@ impl Drop for FallbackOpacityGuard {
     #[inline]
     fn drop(&mut self) {
         if self.active {
-            FrameContext::with(|ctx| ctx.inherited_fallback_opacity.set(self.prev));
+            let _ = FrameContext::try_with(|ctx| ctx.inherited_fallback_opacity.set(self.prev));
         }
     }
 }
@@ -186,7 +204,7 @@ pub fn with_fallback_opacity_mode<R>(f: impl FnOnce() -> R) -> R {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
-            FrameContext::with(|ctx| ctx.force_fallback_opacity.set(self.0));
+            let _ = FrameContext::try_with(|ctx| ctx.force_fallback_opacity.set(self.0));
         }
     }
     let prev = FrameContext::with(|ctx| ctx.force_fallback_opacity.replace(true));
@@ -749,8 +767,13 @@ impl OffscreenBuffer {
         // sample the live backdrop behind this subtree.
         if flush_outer_backdrop {
             let need_backdrop_flush = FrameContext::with(|ctx| {
-                ctx.backend.skia.offscreen_capture_depth.get() == 0
-                    && !ctx.backend.skia.backdrop_stack.borrow().is_empty()
+                let cur_depth = ctx.backend.skia.offscreen_capture_depth.get();
+                ctx.backend
+                    .skia
+                    .backdrop_stack
+                    .borrow()
+                    .last()
+                    .is_some_and(|top| cur_depth <= top.capture_depth)
             });
             if need_backdrop_flush {
                 flush_active_backdrop(renderer);
@@ -2704,8 +2727,8 @@ pub fn rasterize_skia_layers_fast(
             {
                 let target_w = (bounds.width * scale).round().max(1.0) as u32;
                 let target_h = (bounds.height * scale).round().max(1.0) as u32;
-                let img_x0 = (bounds.x * (target_w as f32) / bounds.width) as isize;
-                let img_y0 = (bounds.y * (target_h as f32) / bounds.height) as isize;
+                let img_x0 = (bounds.x * scale).round() as isize;
+                let img_y0 = (bounds.y * scale).round() as isize;
                 let bx0 = (img_x0.max(lx0 as isize)) as usize;
                 let by0 = (img_y0.max(ly0 as isize)) as usize;
                 let bx1 = ((img_x0 + target_w as isize).min(lx1 as isize)).max(0) as usize;
@@ -3170,6 +3193,61 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
         }
         h
     }
+    #[inline]
+    fn mix_cosmic_buffer(mut h: u64, buf: &iced_graphics::text::cosmic_text::Buffer) -> u64 {
+        let metrics = buf.metrics();
+        let (bw, bh) = buf.size();
+        h = mix(h, u64::from(metrics.font_size.to_bits()));
+        h = mix(h, u64::from(metrics.line_height.to_bits()));
+        h = mix(h, u64::from(bw.unwrap_or(-1.0).to_bits()));
+        h = mix(h, u64::from(bh.unwrap_or(-1.0).to_bits()));
+        let wrap_code = match buf.wrap() {
+            iced_graphics::text::cosmic_text::Wrap::None => 0u64,
+            iced_graphics::text::cosmic_text::Wrap::Glyph => 1,
+            iced_graphics::text::cosmic_text::Wrap::Word => 2,
+            iced_graphics::text::cosmic_text::Wrap::WordOrGlyph => 3,
+        };
+        h = mix(h, wrap_code);
+        h = mix(h, buf.lines.len() as u64);
+        for line in &buf.lines {
+            h = hash_bytes_u64(h, line.text().as_bytes());
+            h = mix(h, line.text().len() as u64);
+            let align_code = match line.align() {
+                None => 0u64,
+                Some(iced_graphics::text::cosmic_text::Align::Left) => 1,
+                Some(iced_graphics::text::cosmic_text::Align::Right) => 2,
+                Some(iced_graphics::text::cosmic_text::Align::Center) => 3,
+                Some(iced_graphics::text::cosmic_text::Align::Justified) => 4,
+                Some(iced_graphics::text::cosmic_text::Align::End) => 5,
+            };
+            h = mix(h, align_code);
+            let mut dh = std::collections::hash_map::DefaultHasher::new();
+            line.attrs_list().defaults().hash(&mut dh);
+            for (range, attrs) in line.attrs_list().spans_iter() {
+                range.hash(&mut dh);
+                attrs.hash(&mut dh);
+            }
+            h = mix(h, dh.finish());
+        }
+        for run in buf.layout_runs() {
+            h = mix(h, u64::from(run.line_y.to_bits()));
+            h = mix(h, run.glyphs.len() as u64);
+            for glyph in run.glyphs {
+                let phys = glyph.physical((0.0, 0.0), 1.0);
+                let mut dh = std::collections::hash_map::DefaultHasher::new();
+                phys.cache_key.hash(&mut dh);
+                h = mix(h, dh.finish());
+                h = mix(h, (phys.x as i64) as u64);
+                h = mix(h, (phys.y as i64) as u64);
+                let col_u64 = match glyph.color_opt {
+                    Some(c) => (1u64 << 32) | u64::from(c.0),
+                    None => 0,
+                };
+                h = mix(h, col_u64);
+            }
+        }
+        h
+    }
 
     let mut h = 0x517c_c1b7_2722_0a95u64;
     h = mix(h, layers.len() as u64);
@@ -3188,7 +3266,10 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
             h = mix(h, u64::from(q.border.radius.bottom_right.to_bits()));
             h = mix(h, u64::from(q.border.radius.bottom_left.to_bits()));
             h = mix_color(h, q.shadow.color);
+            h = mix(h, u64::from(q.shadow.offset.x.to_bits()));
+            h = mix(h, u64::from(q.shadow.offset.y.to_bits()));
             h = mix(h, u64::from(q.shadow.blur_radius.to_bits()));
+            h = mix(h, u64::from(q.snap));
             match bg {
                 iced::Background::Color(c) => h = mix_color(h, *c),
                 iced::Background::Gradient(_) => return None,
@@ -3197,17 +3278,44 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
         h = mix(h, layer.images.len() as u64);
         for img in &layer.images {
             match img {
-                iced_graphics::Image::Raster { image, bounds, .. } => {
+                iced_graphics::Image::Raster {
+                    image,
+                    bounds,
+                    clip_bounds,
+                } => {
                     h = mix_rect(h, *bounds);
+                    h = mix_rect(h, *clip_bounds);
                     let mut dh = std::collections::hash_map::DefaultHasher::new();
                     image.handle.id().hash(&mut dh);
                     h = mix(h, dh.finish());
+                    h = mix(h, u64::from(image.opacity.to_bits()));
+                    h = mix(h, u64::from(image.rotation.0.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.top_left.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.top_right.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.bottom_right.to_bits()));
+                    h = mix(h, u64::from(image.border_radius.bottom_left.to_bits()));
+                    let fm = match image.filter_method {
+                        adv_image::FilterMethod::Linear => 0u64,
+                        adv_image::FilterMethod::Nearest => 1u64,
+                    };
+                    h = mix(h, fm | (u64::from(image.snap) << 1));
                 }
-                iced_graphics::Image::Vector { svg, bounds, .. } => {
+                iced_graphics::Image::Vector {
+                    svg,
+                    bounds,
+                    clip_bounds,
+                } => {
                     h = mix_rect(h, *bounds);
+                    h = mix_rect(h, *clip_bounds);
                     h = mix(h, svg.handle.id());
-                    if let Some(c) = svg.color {
-                        h = mix_color(h, c);
+                    h = mix(h, u64::from(svg.opacity.to_bits()));
+                    h = mix(h, u64::from(svg.rotation.0.to_bits()));
+                    match svg.color {
+                        Some(c) => {
+                            h = mix(h, 1);
+                            h = mix_color(h, c);
+                        }
+                        None => h = mix(h, 0),
                     }
                 }
             }
@@ -3226,44 +3334,21 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
                         transformation,
                     } => {
                         let p = paragraph.upgrade()?;
-                        let buf = p.buffer();
-                        let metrics = buf.metrics();
-                        let (bw, bh) = buf.size();
                         h = mix(h, 0x5041_5241);
-                        h = mix(h, u64::from(metrics.font_size.to_bits()));
-                        h = mix(h, u64::from(metrics.line_height.to_bits()));
-                        h = mix(h, u64::from(bw.unwrap_or(-1.0).to_bits()));
-                        h = mix(h, u64::from(bh.unwrap_or(-1.0).to_bits()));
+                        h = mix_cosmic_buffer(h, p.buffer());
                         h = mix(h, u64::from(position.x.to_bits()));
                         h = mix(h, u64::from(position.y.to_bits()));
                         h = mix_color(h, *color);
                         h = mix_rect(h, *clip_bounds);
                         h = mix_tf(h, *transformation);
-                        h = mix(h, buf.lines.len() as u64);
-                        for line in &buf.lines {
-                            h = hash_bytes_u64(h, line.text().as_bytes());
-                            h = mix(h, line.text().len() as u64);
-                            let align_code = match line.align() {
-                                None => 0u64,
-                                Some(iced_graphics::text::cosmic_text::Align::Left) => 1,
-                                Some(iced_graphics::text::cosmic_text::Align::Right) => 2,
-                                Some(iced_graphics::text::cosmic_text::Align::Center) => 3,
-                                Some(iced_graphics::text::cosmic_text::Align::Justified) => 4,
-                                Some(iced_graphics::text::cosmic_text::Align::End) => 5,
-                            };
-                            h = mix(h, align_code);
-                        }
                     }
                     Text::Raw {
                         raw,
                         transformation,
                     } => {
-                        let ptr = raw.buffer.as_ptr() as usize as u64;
-                        if ptr == 0 || raw.buffer.strong_count() == 0 {
-                            return None;
-                        }
+                        let buf = raw.buffer.upgrade()?;
                         h = mix(h, 0x5241_5701);
-                        h = mix(h, ptr);
+                        h = mix_cosmic_buffer(h, &buf);
                         h = mix(h, u64::from(raw.position.x.to_bits()));
                         h = mix(h, u64::from(raw.position.y.to_bits()));
                         h = mix_color(h, raw.color);
@@ -3276,8 +3361,11 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
                         color,
                         size,
                         line_height,
+                        font,
+                        align_x,
+                        align_y,
+                        shaping,
                         clip_bounds,
-                        ..
                     } => {
                         h = mix(h, 0x4341_4348);
                         h = hash_bytes_u64(h, content.as_bytes());
@@ -3285,6 +3373,12 @@ pub(crate) fn hash_skia_layers_with_text(layers: &[iced_tiny_skia::Layer]) -> Op
                         h = mix_color(h, *color);
                         h = mix(h, u64::from(size.0.to_bits()));
                         h = mix(h, u64::from(line_height.0.to_bits()));
+                        let mut dh = std::collections::hash_map::DefaultHasher::new();
+                        font.hash(&mut dh);
+                        align_x.hash(&mut dh);
+                        align_y.hash(&mut dh);
+                        shaping.hash(&mut dh);
+                        h = mix(h, dh.finish());
                         h = mix_rect(h, *clip_bounds);
                     }
                     Text::Editor { .. } => return None,
@@ -3364,6 +3458,18 @@ fn layers_tight_bounds(
         if !l.text.is_empty() {
             use iced_graphics::text::Text;
             for item in &l.text {
+                let item_tf = item.transformation();
+                let item_clip = item.clip_bounds();
+                let clamp_item_clip = |r: Rectangle| -> Rectangle {
+                    if item_clip != Rectangle::INFINITE {
+                        r.intersection(&item_clip).unwrap_or(Rectangle::new(
+                            r.position(),
+                            iced::Size::ZERO,
+                        ))
+                    } else {
+                        r
+                    }
+                };
                 for t in item.as_slice() {
                     match t {
                         Text::Paragraph {
@@ -3373,19 +3479,33 @@ fn layers_tight_bounds(
                             transformation,
                             ..
                         } => {
-                            let clip_t = *clip_bounds * *transformation;
+                            let tf = item_tf * *transformation;
+                            let clip_t = if *clip_bounds != Rectangle::INFINITE {
+                                *clip_bounds * tf
+                            } else {
+                                Rectangle::INFINITE
+                            };
                             if let Some(p) = paragraph.upgrade() {
                                 use iced::advanced::text::Paragraph as _;
-                                let pb = Rectangle::new(*position, p.min_bounds()) * *transformation;
-                                let eff = pb.intersection(&clip_t).unwrap_or(pb);
-                                expand(Rectangle {
-                                    x: eff.x - 2.0,
-                                    y: eff.y - 2.0,
-                                    width: eff.width + 4.0,
-                                    height: eff.height + 4.0,
-                                });
+                                let pb = Rectangle::new(*position, p.min_bounds()) * tf;
+                                let eff = if clip_t != Rectangle::INFINITE {
+                                    pb.intersection(&clip_t).unwrap_or(pb)
+                                } else {
+                                    pb
+                                };
+                                let eff = clamp_item_clip(eff);
+                                if eff.width > 0.0 && eff.height > 0.0 {
+                                    expand(Rectangle {
+                                        x: eff.x - 2.0,
+                                        y: eff.y - 2.0,
+                                        width: eff.width + 4.0,
+                                        height: eff.height + 4.0,
+                                    });
+                                }
                             } else if clip_t != Rectangle::INFINITE {
-                                expand(clip_t);
+                                expand(clamp_item_clip(clip_t));
+                            } else if item_clip != Rectangle::INFINITE {
+                                expand(item_clip);
                             } else if l.bounds != Rectangle::INFINITE {
                                 expand(l.bounds);
                             } else {
@@ -3399,19 +3519,31 @@ fn layers_tight_bounds(
                             clip_bounds,
                             ..
                         } => {
-                            let eff = bounds.intersection(clip_bounds).unwrap_or(*bounds);
-                            expand(Rectangle {
-                                x: eff.x - 2.0,
-                                y: eff.y - 2.0,
-                                width: eff.width + 4.0,
-                                height: eff.height + 4.0,
-                            });
+                            let local_eff = if *clip_bounds != Rectangle::INFINITE {
+                                bounds.intersection(clip_bounds).unwrap_or(*bounds)
+                            } else {
+                                *bounds
+                            };
+                            let eff = clamp_item_clip(local_eff * item_tf);
+                            if eff.width > 0.0 && eff.height > 0.0 {
+                                expand(Rectangle {
+                                    x: eff.x - 2.0,
+                                    y: eff.y - 2.0,
+                                    width: eff.width + 4.0,
+                                    height: eff.height + 4.0,
+                                });
+                            }
                         }
                         Text::Raw {
                             raw,
                             transformation,
                         } => {
-                            let b = raw.clip_bounds * *transformation;
+                            let tf = item_tf * *transformation;
+                            let b = if raw.clip_bounds != Rectangle::INFINITE {
+                                clamp_item_clip(raw.clip_bounds * tf)
+                            } else {
+                                item_clip
+                            };
                             if b != Rectangle::INFINITE {
                                 expand(b);
                             } else if l.bounds != Rectangle::INFINITE {
@@ -3427,7 +3559,12 @@ fn layers_tight_bounds(
                             transformation,
                             ..
                         } => {
-                            let b = *clip_bounds * *transformation;
+                            let tf = item_tf * *transformation;
+                            let b = if *clip_bounds != Rectangle::INFINITE {
+                                clamp_item_clip(*clip_bounds * tf)
+                            } else {
+                                item_clip
+                            };
                             if b != Rectangle::INFINITE {
                                 expand(b);
                             } else if l.bounds != Rectangle::INFINITE {
@@ -4087,7 +4224,14 @@ pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
             width: (req_w as f32) / scale,
             height: (req_h as f32) / scale,
         };
-        skia.draw(&mut pm.as_mut(), &mut clip_mask, &vp, &[damage], Color::TRANSPARENT);
+        rasterize_skia_layers_fast(
+            skia,
+            &mut pm.as_mut(),
+            &mut clip_mask,
+            &vp,
+            damage,
+            Color::TRANSPARENT,
+        );
         FrameContext::with(|ctx| {
             let prev = ctx
                 .backend
@@ -5075,9 +5219,18 @@ where
             return false;
         }
 
-        let (full_w, full_h, scale, default_font, default_size, active_ops) = FrameContext::with(|ctx| {
-            let stack = ctx.backend.skia.backdrop_stack.borrow();
-            let top = stack.last().expect("active backdrop");
+        let (
+            full_w,
+            full_h,
+            scale,
+            default_font,
+            default_size,
+            active_ops,
+            deferred_batches,
+            _deferred_paras,
+        ) = FrameContext::with(|ctx| {
+            let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
+            let top = stack.last_mut().expect("active backdrop");
             (
                 top.full_w,
                 top.full_h,
@@ -5085,6 +5238,8 @@ where
                 top.default_font,
                 top.default_size,
                 top.active_ops.clone(),
+                std::mem::take(&mut top.deferred_fg_batches),
+                std::mem::take(&mut top.deferred_fg_paragraphs),
             )
         });
 
@@ -5097,64 +5252,94 @@ where
             unwind_skia_backdrop_ops(&mut prior_skia, &active_ops);
         }
 
+        // Drain any deferred foreground batches sealed by prior `barrier_active_backdrop()` calls
+        // ahead of `prior_skia` in exact back-to-front paint order so blended siblings composite
+        // against prior backdrop-filter foregrounds and never invert Z-order.
+        if !deferred_batches.is_empty() {
+            use iced::advanced::Renderer as CoreRenderer;
+            let full_stage = Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: (full_w as f32) / scale,
+                height: (full_h as f32) / scale,
+            };
+            let mut combined = PooledRenderer::acquire(default_font, default_size);
+            for batch in &deferred_batches {
+                if !layers_are_empty(batch) {
+                    combined.with_layer(full_stage, |r| {
+                        replay_skia_layers(r, batch);
+                    });
+                }
+            }
+            if !layers_are_empty(prior_skia.layers()) {
+                combined.with_layer(full_stage, |r| {
+                    replay_skia_layers(r, prior_skia.layers());
+                });
+            }
+            prior_skia = combined;
+        }
+
         // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
-        FrameContext::with(|ctx| {
-            let mut sc = ctx.effects_scratch.borrow_mut();
-            if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
-                if let Some(byte_len) = (full_w as usize)
-                    .checked_mul(full_h as usize)
-                    .and_then(|n| n.checked_mul(4))
-                    && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
+        if !layers_are_empty(prior_skia.layers()) {
+            FrameContext::with(|ctx| {
+                let mut sc = ctx.effects_scratch.borrow_mut();
+                if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+                    if let Some(byte_len) = (full_w as usize)
+                        .checked_mul(full_h as usize)
+                        .and_then(|n| n.checked_mul(4))
+                        && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
                         && let Some(mut prior_pm) =
                             tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                    {
+                        let vp = iced_graphics::Viewport::with_physical_size(
+                            iced::Size::new(full_w, full_h),
+                            scale,
+                        );
+                        let damage = Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: (full_w as f32) / scale,
+                            height: (full_h as f32) / scale,
+                        };
+                        prior_skia.draw(
+                            &mut prior_pm,
+                            &mut clip_mask,
+                            &vp,
+                            &[damage],
+                            Color::TRANSPARENT,
+                        );
                         {
-                            let vp = iced_graphics::Viewport::with_physical_size(
-                                iced::Size::new(full_w, full_h),
-                                scale,
-                            );
-                            let damage = Rectangle {
-                                x: 0.0,
-                                y: 0.0,
-                                width: (full_w as f32) / scale,
-                                height: (full_h as f32) / scale,
-                            };
-                            prior_skia.draw(
-                                &mut prior_pm,
-                                &mut clip_mask,
-                                &vp,
-                                &[damage],
-                                Color::TRANSPARENT,
-                            );
-                            {
-                                let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
-                                let top = stack.last_mut().expect("active backdrop");
-                                let x0 = top.origin_x.max(0) as usize;
-                                let y0 = top.origin_y.max(0) as usize;
-                                let x1 = (x0 + top.width as usize).min(full_w as usize);
-                                let y1 = (y0 + top.height as usize).min(full_h as usize);
-                                let EffectsScratch {
-                                    ref pm_bytes,
-                                    ref mut backdrop_pool,
-                                    ..
-                                } = *sc;
-                                if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
-                                    blend_pixmap_region(
-                                        pm,
-                                        &pm_bytes[..byte_len],
-                                        MixBlendMode::Normal,
-                                        x0,
-                                        y0,
-                                        x1,
-                                        y1,
-                                    );
-                                }
-                                top.is_empty = false;
-                                top.flush_key = None;
+                            let mut stack = ctx.backend.skia.backdrop_stack.borrow_mut();
+                            let top = stack.last_mut().expect("active backdrop");
+                            let x0 = top.origin_x.max(0) as usize;
+                            let y0 = top.origin_y.max(0) as usize;
+                            let x1 = (x0 + top.width as usize).min(full_w as usize);
+                            let y1 = (y0 + top.height as usize).min(full_h as usize);
+                            let EffectsScratch {
+                                ref pm_bytes,
+                                ref mut backdrop_pool,
+                                ..
+                            } = *sc;
+                            if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                blend_pixmap_region(
+                                    pm,
+                                    &pm_bytes[..byte_len],
+                                    MixBlendMode::Normal,
+                                    x0,
+                                    y0,
+                                    x1,
+                                    y1,
+                                );
                             }
+                            top.is_empty = false;
+                            top.flush_key = None;
                         }
-                sc.recycle_clip_mask(clip_mask);
-            }
-        });
+                    }
+                    sc.recycle_clip_mask(clip_mask);
+                }
+            });
+        }
+        drop(_deferred_paras);
 
         // 2. Render THIS blended element into the fresh `renderer` (which is now empty!).
         draw_fn(renderer, viewport);

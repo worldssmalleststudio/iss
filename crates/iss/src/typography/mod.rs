@@ -13,8 +13,10 @@ pub use decorations::{
 };
 #[cfg(feature = "wgpu")]
 pub(crate) use extended::iss_text_cached_hash;
-pub(crate) use extended::read_iss_text_item_meta;
-pub use shaper::end_text_frame;
+pub(crate) use extended::{
+    is_iss_text_tree, is_iss_text_tree_hidden, is_iss_text_tree_may_hide, read_iss_text_item_meta,
+};
+pub use shaper::{end_text_frame, warm_text_faces};
 pub use shaper::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
 pub(crate) use list::{IssListItem, ListItemOverride};
 pub use list::IssList;
@@ -44,7 +46,7 @@ impl ListInsideIndentGuard {
 
 impl Drop for ListInsideIndentGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|ctx| {
+        let _ = crate::frame_context::FrameContext::try_with(|ctx| {
             ctx.list_inside_first_line_indent.set(self.0);
         });
     }

@@ -205,8 +205,16 @@ where
             limits.min().width
         };
 
-        let rules_out = &mut tree.state.downcast_mut::<IssColumnsState>().rules;
-        rules_out.clear();
+        let in_throwaway_probe =
+            crate::frame_context::FrameContext::with(|fc| fc.throwaway_probe_depth.get() > 0);
+        let mut probe_rules_scratch = Vec::new();
+        let rules_out = if in_throwaway_probe {
+            &mut probe_rules_scratch
+        } else {
+            let r = &mut tree.state.downcast_mut::<IssColumnsState>().rules;
+            r.clear();
+            r
+        };
 
         if self.children.is_empty() {
             let size = limits.resolve(self.width, self.height, Size::new(inner_w, 0.0));
@@ -214,9 +222,21 @@ where
         }
 
         let is_multicol = !matches!(self.columns, Columns::Auto);
-        let col_count = self.resolve_col_count(inner_w);
+        // A max-content probe (unbounded max width, no minimum) has no inline size to divide into
+        // columns: measure the content in a single unconstrained column instead of collapsing
+        // every column to `0px`.
+        let max_content_probe = !limits.max().width.is_finite() && limits.min().width <= 0.0;
+        let col_count = if max_content_probe {
+            1
+        } else {
+            self.resolve_col_count(inner_w)
+        };
         let total_gap = (col_count.saturating_sub(1) as f32) * self.col_gap;
-        let col_w = ((inner_w - total_gap) / (col_count as f32)).max(0.0);
+        let col_w = if max_content_probe {
+            f32::INFINITY
+        } else {
+            ((inner_w - total_gap) / (col_count as f32)).max(0.0)
+        };
 
         // Resolve definite height budget from either `Length::Fixed` or `Length::Fill` under a
         // finite parent container height (fixing the dead `Length::Fixed` branch in `columns_tw`).
@@ -273,8 +293,11 @@ where
             let has_following_spanner = seg_idx + 1 < seg_count;
             match segment {
                 ColumnSegment::Spanner(idx) => {
-                    let span_limits =
-                        layout::Limits::new(Size::new(inner_w, 0.0), Size::new(inner_w, f32::INFINITY));
+                    let span_limits = if max_content_probe {
+                        layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, f32::INFINITY))
+                    } else {
+                        layout::Limits::new(Size::new(inner_w, 0.0), Size::new(inner_w, f32::INFINITY))
+                    };
                     let node = self.children[idx].as_widget_mut().layout(
                         &mut tree.children[idx],
                         renderer,
@@ -474,7 +497,15 @@ where
         }
 
         let final_nodes: Vec<layout::Node> = placed.into_iter().map(Option::unwrap).collect();
-        let resolved = limits.resolve(self.width, self.height, Size::new(inner_w, cursor_y));
+        let intrinsic_w = if max_content_probe {
+            final_nodes
+                .iter()
+                .map(|n| n.bounds().x + n.size().width)
+                .fold(0.0_f32, f32::max)
+        } else {
+            inner_w
+        };
+        let resolved = limits.resolve(self.width, self.height, Size::new(intrinsic_w, cursor_y));
         layout::Node::with_children(resolved, final_nodes)
     }
 

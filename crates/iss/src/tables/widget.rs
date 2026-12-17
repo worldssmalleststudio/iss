@@ -14,7 +14,7 @@ use iced::{mouse, Background, Color, Element, Event, Length, Point, Rectangle, S
 use iss_core::{BorderCollapse, BorderStyle, CaptionSide, IssLength, TableLayout, TextAlign, VerticalAlign};
 
 use crate::decorators::corners_to_radius;
-use super::{CollapsedBorder, IssTable, TableLayoutState};
+use super::{CachedCollapsedSeg, CollapsedBorder, IssTable, TableLayoutState};
 
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -88,8 +88,15 @@ where
         let definite_table_w = Self::resolve_explicit_len(self.width, max_size.width);
         let collapse = self.border_collapse == BorderCollapse::Collapse;
 
-        // Reuse TableLayoutState scratch Vecs in-place (zero Vec heap allocs after first layout).
-        let mut st = std::mem::take(tree.state.downcast_mut::<TableLayoutState>());
+        let in_throwaway_probe =
+            crate::frame_context::FrameContext::with(|fc| fc.throwaway_probe_depth.get() > 0);
+        // Reuse TableLayoutState scratch Vecs in-place during real layout passes, while keeping
+        // draw-time `tree.state` untouched during throwaway intrinsic probes.
+        let mut st = if in_throwaway_probe {
+            TableLayoutState::default()
+        } else {
+            std::mem::take(tree.state.downcast_mut::<TableLayoutState>())
+        };
 
         if collapse {
             self.resolve_collapsed_borders_into(
@@ -168,13 +175,23 @@ where
                 for c in 0..num_cols {
                     st.col_widths[c] = st.scratch_explicit[c].unwrap_or(each);
                 }
+                // CSS 2.1 fixed layout: when every column is explicit and they undershoot the
+                // table width, the surplus is shared across all columns proportionally; when they
+                // overshoot, the table grows to the column sum instead of crushing the last column.
+                if auto_count == 0 && used > 0.0 && used < avail_cols_w {
+                    let scale = avail_cols_w / used;
+                    for w in st.col_widths.iter_mut() {
+                        *w *= scale;
+                    }
+                }
+                let columns_total: f32 = st.col_widths.iter().sum();
                 // Snap columns cleanly to integer pixels via cumulative rounding matching Blink.
                 let mut prev_end = 0.0f32;
                 let mut running = 0.0f32;
                 for (c, w) in st.col_widths.iter_mut().enumerate() {
                     running += *w;
                     let end = if c + 1 == num_cols {
-                        avail_cols_w.round()
+                        columns_total.round()
                     } else {
                         running.round()
                     };
@@ -189,6 +206,8 @@ where
                 st.scratch_explicit.clear();
                 st.scratch_explicit.resize(num_cols, None);
                 let probe_max = layout::Limits::new(Size::ZERO, Size::new(10000.0, 10000.0));
+                // `table-auto` max-content measurement is a throwaway probe.
+                let _max_probe_guard = crate::frame_context::ThrowawayProbeGuard::enter();
                 let mut idx = base_idx;
                 for row in &mut self.rows {
                     for (c, cell) in row.cells.iter_mut().enumerate() {
@@ -260,6 +279,7 @@ where
                         st.scratch_min_w.clear();
                         st.scratch_min_w.resize(num_cols, 0.0);
                         let probe_min = layout::Limits::new(Size::ZERO, Size::new(1.0, 10000.0));
+                        let _min_probe_guard = crate::frame_context::ThrowawayProbeGuard::enter();
                         let mut idx = base_idx;
                         for row in &mut self.rows {
                             for (c, cell) in row.cells.iter_mut().enumerate() {
@@ -548,7 +568,122 @@ where
         st.grid_h = grid_h;
         st.caption_rect = caption_rect;
         st.is_rtl = is_rtl;
-        *tree.state.downcast_mut::<TableLayoutState>() = st;
+        st.collapsed_segs.clear();
+        if collapse && !in_throwaway_probe && num_cols > 0 && num_rows > 0 {
+            let nc = num_cols;
+            let nr = num_rows;
+            let v_stride = nc + 1;
+            st.collapsed_segs.reserve((nr + 1) * nc + nr * v_stride);
+            for r in 0..=nr {
+                let cy = st.h_seam_center[r];
+                for vc in 0..nc {
+                    let b = st.h_edges[r * nc + vc];
+                    if !b.is_active() {
+                        continue;
+                    }
+                    let adj_v_l = {
+                        let up = if r > 0 {
+                            let e = st.v_edges[(r - 1) * v_stride + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let dn = if r < nr {
+                            let e = st.v_edges[r * v_stride + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        up.max(dn)
+                    };
+                    let adj_v_r = {
+                        let up = if r > 0 {
+                            let e = st.v_edges[(r - 1) * v_stride + vc + 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let dn = if r < nr {
+                            let e = st.v_edges[r * v_stride + vc + 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        up.max(dn)
+                    };
+                    let ext_l = b.width.min(adj_v_l) * 0.5;
+                    let ext_r = b.width.min(adj_v_r) * 0.5;
+                    st.collapsed_segs.push(CachedCollapsedSeg {
+                        w_k: (b.width * 100.0).round() as u32,
+                        rank: CollapsedBorder::style_rank(b.style),
+                        orient: 0,
+                        x0: st.v_seam_center[vc] - ext_l,
+                        y0: cy - b.width * 0.5,
+                        x1: st.v_seam_center[vc + 1] + ext_r,
+                        y1: 0.0,
+                        horizontal: true,
+                        border: b,
+                    });
+                }
+            }
+            for r in 0..nr {
+                for vc in 0..=nc {
+                    let b = st.v_edges[r * v_stride + vc];
+                    if !b.is_active() {
+                        continue;
+                    }
+                    let cx = st.v_seam_center[vc];
+                    let adj_h_t = {
+                        let lf = if vc > 0 {
+                            let e = st.h_edges[r * nc + vc - 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let rt = if vc < nc {
+                            let e = st.h_edges[r * nc + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        lf.max(rt)
+                    };
+                    let adj_h_b = {
+                        let lf = if vc > 0 {
+                            let e = st.h_edges[(r + 1) * nc + vc - 1];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        let rt = if vc < nc {
+                            let e = st.h_edges[(r + 1) * nc + vc];
+                            if e.is_active() { e.width } else { 0.0 }
+                        } else {
+                            0.0
+                        };
+                        lf.max(rt)
+                    };
+                    let ext_t = b.width.min(adj_h_t) * 0.5;
+                    let ext_b = b.width.min(adj_h_b) * 0.5;
+                    st.collapsed_segs.push(CachedCollapsedSeg {
+                        w_k: (b.width * 100.0).round() as u32,
+                        rank: CollapsedBorder::style_rank(b.style),
+                        orient: 1,
+                        x0: cx - b.width * 0.5,
+                        y0: st.h_seam_center[r] - ext_t,
+                        x1: 0.0,
+                        y1: st.h_seam_center[r + 1] + ext_b,
+                        horizontal: false,
+                        border: b,
+                    });
+                }
+            }
+            st.collapsed_segs
+                .sort_by_key(|seg| (seg.w_k, seg.rank, seg.orient));
+        }
+        if !in_throwaway_probe {
+            *tree.state.downcast_mut::<TableLayoutState>() = st;
+        }
 
         layout::Node::with_children(Size::new(grid_w, total_h), positioned)
     }
@@ -788,11 +923,12 @@ where
             };
             let row_over = has_hover && cursor.is_over(row_rect);
             let (eff_row_bg, eff_row_tc) = if row_over {
-                if let (Some(rs), Some((bctx, dops, _))) = (&row.selector_style, &live_draw_env) {
+                if let (Some(rs), Some((bctx, dops, direct))) = (&row.selector_style, &live_draw_env)
+                {
                     let mut rctx = bctx.clone();
                     rctx.child_pos = Some(iss_core::ChildPosition::new(r_idx, row_count));
                     rctx.self_states = rctx.self_states.union(iss_core::NodeStateFlags::HOVER);
-                    let res = crate::selector_ctx::resolve_cascaded_style(rs, &rctx, dops, &[]);
+                    let res = crate::selector_ctx::resolve_cascaded_style(rs, &rctx, dops, direct);
                     let sr = res.as_style_ref();
                     (
                         sr.bg()
@@ -822,7 +958,7 @@ where
                         .resolve(cell_rect.width, cell_rect.height)
                 };
                 let (eff_cell_bg, eff_cell_tc) = if has_hover && cursor.is_over(cell_rect) {
-                    if let (Some(cs), Some((bctx, dops, _))) =
+                    if let (Some(cs), Some((bctx, dops, direct))) =
                         (&cell.selector_style, &live_draw_env)
                     {
                         let mut cctx = bctx.clone();
@@ -830,7 +966,7 @@ where
                         cctx.self_states =
                             cctx.self_states.union(iss_core::NodeStateFlags::HOVER);
                         let res =
-                            crate::selector_ctx::resolve_cascaded_style(cs, &cctx, dops, &[]);
+                            crate::selector_ctx::resolve_cascaded_style(cs, &cctx, dops, direct);
                         let sr = res.as_style_ref();
                         (
                             sr.bg()
@@ -1022,136 +1158,31 @@ where
                     }
                 };
 
-            // 2D per-segment collapsed border painting sorted ascending by CSS conflict priority
-            // (`(width, style_rank)`) so wider/higher-priority segments cleanly win 4-way corners
-            // and per-cell `border-4` or `border-hidden` never bleeds table-wide.
-            let nc = st.num_cols;
-            let nr = st.num_rows;
-            let v_stride = nc + 1;
-            let mut segs: Vec<(u32, u8, u8, Rectangle, bool, CollapsedBorder)> =
-                Vec::with_capacity((nr + 1) * nc + nr * v_stride);
-
-            // Horizontal segments: `h_edges[r * nc + vc]` for `r in 0..=nr`, `vc in 0..nc`.
-            for r in 0..=nr {
-                let cy = grid_bounds.y + st.h_seam_center[r];
-                for vc in 0..nc {
-                    let b = st.h_edges[r * nc + vc];
-                    if !b.is_active() {
-                        continue;
+            // Paint pre-sorted collapsed border segments cached in `TableLayoutState`
+            // (`(width, style_rank, orient)` ascending) with zero per-frame Vec alloc or sort.
+            for seg in &st.collapsed_segs {
+                let rect = if seg.horizontal {
+                    let x0 = (grid_bounds.x + seg.x0).round();
+                    let x1 = (grid_bounds.x + seg.x1).round();
+                    let y0 = (grid_bounds.y + seg.y0).round();
+                    Rectangle {
+                        x: x0,
+                        y: y0,
+                        width: (x1 - x0).max(0.0),
+                        height: seg.border.width,
                     }
-                    let adj_v_l = {
-                        let up = if r > 0 {
-                            let e = st.v_edges[(r - 1) * v_stride + vc];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        let dn = if r < nr {
-                            let e = st.v_edges[r * v_stride + vc];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        up.max(dn)
-                    };
-                    let adj_v_r = {
-                        let up = if r > 0 {
-                            let e = st.v_edges[(r - 1) * v_stride + vc + 1];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        let dn = if r < nr {
-                            let e = st.v_edges[r * v_stride + vc + 1];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        up.max(dn)
-                    };
-                    let ext_l = b.width.min(adj_v_l) * 0.5;
-                    let ext_r = b.width.min(adj_v_r) * 0.5;
-                    let x0 = (grid_bounds.x + st.v_seam_center[vc] - ext_l).round();
-                    let x1 = (grid_bounds.x + st.v_seam_center[vc + 1] + ext_r).round();
-                    let y0 = (cy - b.width * 0.5).round();
-                    segs.push((
-                        (b.width * 100.0).round() as u32,
-                        CollapsedBorder::style_rank(b.style),
-                        0,
-                        Rectangle {
-                            x: x0,
-                            y: y0,
-                            width: (x1 - x0).max(0.0),
-                            height: b.width,
-                        },
-                        true,
-                        b,
-                    ));
-                }
-            }
-
-            // Vertical segments: `v_edges[r * v_stride + vc]` for `r in 0..nr`, `vc in 0..=nc`.
-            for r in 0..nr {
-                for vc in 0..=nc {
-                    let b = st.v_edges[r * v_stride + vc];
-                    if !b.is_active() {
-                        continue;
+                } else {
+                    let x0 = (grid_bounds.x + seg.x0).round();
+                    let y0 = (grid_bounds.y + seg.y0).round();
+                    let y1 = (grid_bounds.y + seg.y1).round();
+                    Rectangle {
+                        x: x0,
+                        y: y0,
+                        width: seg.border.width,
+                        height: (y1 - y0).max(0.0),
                     }
-                    let cx = grid_bounds.x + st.v_seam_center[vc];
-                    let adj_h_t = {
-                        let lf = if vc > 0 {
-                            let e = st.h_edges[r * nc + vc - 1];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        let rt = if vc < nc {
-                            let e = st.h_edges[r * nc + vc];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        lf.max(rt)
-                    };
-                    let adj_h_b = {
-                        let lf = if vc > 0 {
-                            let e = st.h_edges[(r + 1) * nc + vc - 1];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        let rt = if vc < nc {
-                            let e = st.h_edges[(r + 1) * nc + vc];
-                            if e.is_active() { e.width } else { 0.0 }
-                        } else {
-                            0.0
-                        };
-                        lf.max(rt)
-                    };
-                    let ext_t = b.width.min(adj_h_t) * 0.5;
-                    let ext_b = b.width.min(adj_h_b) * 0.5;
-                    let y0 = (grid_bounds.y + st.h_seam_center[r] - ext_t).round();
-                    let y1 = (grid_bounds.y + st.h_seam_center[r + 1] + ext_b).round();
-                    let x0 = (cx - b.width * 0.5).round();
-                    segs.push((
-                        (b.width * 100.0).round() as u32,
-                        CollapsedBorder::style_rank(b.style),
-                        1,
-                        Rectangle {
-                            x: x0,
-                            y: y0,
-                            width: b.width,
-                            height: (y1 - y0).max(0.0),
-                        },
-                        false,
-                        b,
-                    ));
-                }
-            }
-
-            segs.sort_by_key(|&(w_k, rank, orient, _, _, _)| (w_k, rank, orient));
-            for (_, _, _, rect, horizontal, b) in segs {
-                paint_collapsed_line(renderer, rect, horizontal, b);
+                };
+                paint_collapsed_line(renderer, rect, seg.horizontal, seg.border);
             }
         }
     }

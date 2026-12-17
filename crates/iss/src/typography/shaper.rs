@@ -1,6 +1,8 @@
 //! Unified `cosmic-text 0.15` + `harfrust` text shaper, `TextEnv::TAILWIND_PREFLIGHT`
 //! inheritance stack, and L1 `Weak<ct::Buffer>` frame-lifetime pinning.
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use iced::advanced::text as adv_text;
@@ -39,7 +41,7 @@ impl TextEnvLineHeightGuard {
 impl Drop for TextEnvLineHeightGuard {
     fn drop(&mut self) {
         if self.pushed {
-            crate::frame_context::FrameContext::with(|ctx| {
+            let _ = crate::frame_context::FrameContext::try_with(|ctx| {
                 ctx.text_env_lh_stack.borrow_mut().pop();
             });
         }
@@ -86,13 +88,16 @@ pub(crate) fn blink_baseline_y(line_height_px: f32, ascent_px: f32, descent_px: 
     b_asc + half_leading
 }
 
+/// Inter / standard sans-serif `hhea` ascent ratio (`2728 / 2816`).
+pub(crate) const SANS_ASCENT_RATIO: f32 = 2728.0 / 2816.0;
+/// Inter / standard sans-serif `hhea` descent ratio (`680 / 2816`).
+pub(crate) const SANS_DESCENT_RATIO: f32 = 680.0 / 2816.0;
+
 /// Estimates Blink-parity baseline Y inside a single line box when only `(font_size_px, line_height_px)`
 /// are known (e.g. `FlexGridItemMeta::baseline_hint` before font shaping), using Inter / standard
 /// sans-serif ascent/descent ratios (`2728/2816` and `680/2816`) through [`blink_baseline_y`].
 #[inline]
 pub(crate) fn blink_estimated_baseline_y(font_size_px: f32, line_height_px: f32) -> f32 {
-    const SANS_ASCENT_RATIO: f32 = 2728.0 / 2816.0;
-    const SANS_DESCENT_RATIO: f32 = 680.0 / 2816.0;
     blink_baseline_y(
         line_height_px,
         font_size_px * SANS_ASCENT_RATIO,
@@ -171,7 +176,211 @@ impl RawTextCacheKey {
     }
 }
 
-const MAX_RAW_TEXT_CACHE: usize = 256;
+const MAX_RAW_TEXT_CACHE: usize = 512;
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn hash_raw_text_key(
+    content: &str,
+    font: Font,
+    font_size_bits: u32,
+    abs_lh_bits: u32,
+    letter_spacing_bits: u32,
+    bounds_w_bits: u32,
+    bounds_h_bits: u32,
+    wrapping: u8,
+    align_x: u8,
+    align_y: u8,
+    smoothing: u8,
+    features_sig: u64,
+) -> u64 {
+    struct FnvHasher(u64);
+    impl Hasher for FnvHasher {
+        #[inline]
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        #[inline]
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= u64::from(b);
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
+    let mut h = FnvHasher(0xcbf2_9ce4_8422_2325);
+    features_sig.hash(&mut h);
+    font_size_bits.hash(&mut h);
+    abs_lh_bits.hash(&mut h);
+    letter_spacing_bits.hash(&mut h);
+    bounds_w_bits.hash(&mut h);
+    bounds_h_bits.hash(&mut h);
+    wrapping.hash(&mut h);
+    align_x.hash(&mut h);
+    align_y.hash(&mut h);
+    smoothing.hash(&mut h);
+    font.hash(&mut h);
+    content.hash(&mut h);
+    h.finish()
+}
+
+struct RawTextLruNode {
+    hash: u64,
+    key: RawTextCacheKey,
+    val: RawTextBuffer,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
+/// Bounded O(1) hash-indexed LRU cache for shaped `cosmic-text` [`RawTextBuffer`]s.
+/// Zero `String` allocation on hit and zero `Vec::remove` element shifting.
+pub(crate) struct RawTextLruCache {
+    nodes: Vec<RawTextLruNode>,
+    index: HashMap<u64, usize>,
+    head: Option<usize>,
+    tail: Option<usize>,
+}
+
+impl RawTextLruCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            nodes: Vec::new(),
+            index: HashMap::new(),
+            head: None,
+            tail: None,
+        }
+    }
+
+    #[inline]
+    fn unlink(&mut self, idx: usize) {
+        let prev = self.nodes[idx].prev;
+        let next = self.nodes[idx].next;
+        match prev {
+            Some(p) => self.nodes[p].next = next,
+            None => self.head = next,
+        }
+        match next {
+            Some(n) => self.nodes[n].prev = prev,
+            None => self.tail = prev,
+        }
+        self.nodes[idx].prev = None;
+        self.nodes[idx].next = None;
+    }
+
+    #[inline]
+    fn push_front(&mut self, idx: usize) {
+        self.nodes[idx].prev = None;
+        self.nodes[idx].next = self.head;
+        if let Some(old_head) = self.head {
+            self.nodes[old_head].prev = Some(idx);
+        } else {
+            self.tail = Some(idx);
+        }
+        self.head = Some(idx);
+    }
+
+    #[inline]
+    fn move_to_front(&mut self, idx: usize) {
+        if self.head == Some(idx) {
+            return;
+        }
+        self.unlink(idx);
+        self.push_front(idx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn get(
+        &mut self,
+        hash: u64,
+        content: &str,
+        font: Font,
+        font_size_bits: u32,
+        abs_lh_bits: u32,
+        letter_spacing_bits: u32,
+        bounds_w_bits: u32,
+        bounds_h_bits: u32,
+        wrapping: u8,
+        align_x: u8,
+        align_y: u8,
+        smoothing: u8,
+        features_sig: u64,
+    ) -> Option<RawTextBuffer> {
+        let &slot = self.index.get(&hash)?;
+        if !self.nodes[slot].key.matches(
+            content,
+            font,
+            font_size_bits,
+            abs_lh_bits,
+            letter_spacing_bits,
+            bounds_w_bits,
+            bounds_h_bits,
+            wrapping,
+            align_x,
+            align_y,
+            smoothing,
+            features_sig,
+        ) {
+            return None;
+        }
+        self.move_to_front(slot);
+        Some(self.nodes[slot].val.clone())
+    }
+
+    fn insert(&mut self, hash: u64, key: RawTextCacheKey, val: RawTextBuffer) {
+        if let Some(&slot) = self.index.get(&hash) {
+            self.nodes[slot].key = key;
+            self.nodes[slot].val = val;
+            self.move_to_front(slot);
+            return;
+        }
+        if self.nodes.len() < MAX_RAW_TEXT_CACHE {
+            let slot = self.nodes.len();
+            self.nodes.push(RawTextLruNode {
+                hash,
+                key,
+                val,
+                prev: None,
+                next: None,
+            });
+            self.push_front(slot);
+            self.index.insert(hash, slot);
+        } else if let Some(evict_slot) = self.tail {
+            let old_hash = self.nodes[evict_slot].hash;
+            self.index.remove(&old_hash);
+            self.unlink(evict_slot);
+            self.nodes[evict_slot].hash = hash;
+            self.nodes[evict_slot].key = key;
+            self.nodes[evict_slot].val = val;
+            self.push_front(evict_slot);
+            self.index.insert(hash, evict_slot);
+        }
+    }
+}
+
+/// Eagerly pre-warms `cosmic-text` + `harfrust` font face parsing and `ShaperData` for the given
+/// [`Font`] descriptors before animated frames begin, eliminating cold first-use shaping hitches.
+pub fn warm_text_faces(fonts: &[Font]) {
+    use iced_graphics::text as gtext;
+    use iced_graphics::text::cosmic_text as ct;
+
+    if fonts.is_empty() {
+        return;
+    }
+    let mut font_system = gtext::font_system().write().expect("Write font system");
+    let mut buffer = ct::Buffer::new(font_system.raw(), ct::Metrics::new(16.0, 24.0));
+    buffer.set_wrap(font_system.raw(), ct::Wrap::None);
+    for &font in fonts {
+        let attrs = gtext::to_attributes(font);
+        buffer.set_text(
+            font_system.raw(),
+            "Hg0123456789\u{00B7}",
+            &attrs,
+            ct::Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(font_system.raw(), false);
+    }
+}
 
 static RAW_TEXT_SHAPE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RAW_TEXT_SHAPE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -267,30 +476,58 @@ pub(super) fn shape_raw_text_buffer(
     let font_size_bits = f32_norm_bits(font_size);
     let abs_lh_bits = f32_norm_bits(abs_lh);
     let letter_spacing_bits = f32_norm_bits(eff_tracking);
-    let bounds_w_bits = f32_norm_bits(bounds.width);
-    let bounds_h_bits = f32_norm_bits(bounds.height);
+    // Canonicalize `bounds` for `Wrapping::None` so flex measurement probes (`INF`) and varying
+    // or animating container widths hit the same cached shaped buffer instead of re-shaping.
+    let canonical_w = if wrapping == adv_text::Wrapping::None
+        && matches!(
+            align_x,
+            adv_text::Alignment::Default | adv_text::Alignment::Left
+        )
+    {
+        f32::INFINITY
+    } else {
+        bounds.width
+    };
+    let canonical_h = if wrapping == adv_text::Wrapping::None
+        && !content.contains('\n')
+        && (!bounds.height.is_finite() || bounds.height >= abs_lh * 1.01)
+    {
+        f32::INFINITY
+    } else {
+        bounds.height
+    };
+    let bounds_w_bits = f32_norm_bits(canonical_w);
+    let bounds_h_bits = f32_norm_bits(canonical_h);
+    let key_hash = hash_raw_text_key(
+        content,
+        font,
+        font_size_bits,
+        abs_lh_bits,
+        letter_spacing_bits,
+        bounds_w_bits,
+        bounds_h_bits,
+        wrap_tag,
+        ax_tag,
+        ay_tag,
+        sm_tag,
+        features_sig,
+    );
     if let Some(hit) = crate::frame_context::FrameContext::with(|ctx| {
-        let mut cache = ctx.raw_text_cache.borrow_mut();
-        let pos = cache.iter().position(|(k, _)| {
-            k.matches(
-                content,
-                font,
-                font_size_bits,
-                abs_lh_bits,
-                letter_spacing_bits,
-                bounds_w_bits,
-                bounds_h_bits,
-                wrap_tag,
-                ax_tag,
-                ay_tag,
-                sm_tag,
-                features_sig,
-            )
-        })?;
-        let entry = cache.remove(pos);
-        let out = entry.1.clone();
-        cache.push(entry);
-        Some(out)
+        ctx.raw_text_cache.borrow_mut().get(
+            key_hash,
+            content,
+            font,
+            font_size_bits,
+            abs_lh_bits,
+            letter_spacing_bits,
+            bounds_w_bits,
+            bounds_h_bits,
+            wrap_tag,
+            ax_tag,
+            ay_tag,
+            sm_tag,
+            features_sig,
+        )
     }) {
         return hit;
     }
@@ -302,8 +539,8 @@ pub(super) fn shape_raw_text_buffer(
     // Pass `None` for non-finite axes rather than `Some(f32::INFINITY)`: `iced_tiny_skia`
     // computes `Rectangle::new(pos, buffer.size()) * transformation`, and multiplying a 4x4
     // matrix by `INFINITY` yields `0.0 * INF = NaN`, silently culling the text draw call.
-    let buf_w = bounds.width.is_finite().then_some(bounds.width);
-    let buf_h = bounds.height.is_finite().then_some(bounds.height);
+    let buf_w = canonical_w.is_finite().then_some(canonical_w);
+    let buf_h = canonical_h.is_finite().then_some(canonical_h);
     buffer.set_size(font_system.raw(), buf_w, buf_h);
     buffer.set_wrap(font_system.raw(), gtext::to_wrap(wrapping));
 
@@ -384,11 +621,9 @@ pub(super) fn shape_raw_text_buffer(
         features_sig,
     };
     crate::frame_context::FrameContext::with(|ctx| {
-        let mut cache = ctx.raw_text_cache.borrow_mut();
-        if cache.len() >= MAX_RAW_TEXT_CACHE {
-            cache.remove(0);
-        }
-        cache.push((key, out.clone()));
+        ctx.raw_text_cache
+            .borrow_mut()
+            .insert(key_hash, key, out.clone());
     });
     out
 }
@@ -672,8 +907,9 @@ mod tests {
         end_text_frame();
         end_text_frame();
 
-        let mut weaks = Vec::with_capacity(512);
-        for i in 0..512u32 {
+        let total = MAX_RAW_TEXT_CACHE + 64;
+        let mut weaks = Vec::with_capacity(total);
+        for i in 0..(total as u32) {
             let text = format!("FIELD DISPATCH #{i:03}");
             let buf = shape_raw_text_buffer(
                 &text,
@@ -692,28 +928,79 @@ mod tests {
             weaks.push(Arc::downgrade(&buf.buffer));
         }
 
-        // All 512 Weak handles MUST still be alive even though LRU cache capacity is 256!
+        // All `total` Weak handles MUST still be alive even though LRU cache capacity is smaller!
         assert_eq!(
             weaks.iter().filter(|w| w.upgrade().is_some()).count(),
-            512,
-            "all 512 buffers must remain pinned during current frame despite 256-entry LRU eviction"
+            total,
+            "all {total} buffers must remain pinned during current frame despite LRU eviction"
         );
 
-        // First end_text_frame rotates current -> prev_frame_pinned_buffers: all 512 stay alive!
+        // First end_text_frame rotates current -> prev_frame_pinned_buffers: all stay alive!
         end_text_frame();
         assert_eq!(
             weaks.iter().filter(|w| w.upgrade().is_some()).count(),
-            512,
-            "all 512 buffers must stay alive across 1 extra frame in prev_frame_pinned_buffers"
+            total,
+            "all {total} buffers must stay alive across 1 extra frame in prev_frame_pinned_buffers"
         );
 
-        // Second end_text_frame drops prev_frame_pinned_buffers: only the <= 256 LRU entries remain.
+        // Second end_text_frame drops prev_frame_pinned_buffers: only <= MAX_RAW_TEXT_CACHE remain.
         end_text_frame();
         let remaining = weaks.iter().filter(|w| w.upgrade().is_some()).count();
         assert!(
             remaining <= MAX_RAW_TEXT_CACHE,
             "evicted buffers should release after 2 frames (remaining={remaining})"
         );
+    }
+
+    #[test]
+    fn nowrap_text_cache_canonicalizes_bounds_across_varying_widths() {
+        _reset_raw_text_shape_stats();
+        let lh = resolve_iced_line_height(None, 22.0);
+        let b1 = shape_raw_text_buffer(
+            "Hold to ship 0.3.0",
+            Font::DEFAULT,
+            22.0,
+            lh,
+            -0.44,
+            Size::new(f32::INFINITY, f32::INFINITY),
+            adv_text::Wrapping::None,
+            adv_text::Alignment::Left,
+            alignment::Vertical::Top,
+            None,
+            &[],
+        );
+        let b2 = shape_raw_text_buffer(
+            "Hold to ship 0.3.0",
+            Font::DEFAULT,
+            22.0,
+            lh,
+            -0.44,
+            Size::new(180.0, 48.0),
+            adv_text::Wrapping::None,
+            adv_text::Alignment::Left,
+            alignment::Vertical::Top,
+            None,
+            &[],
+        );
+        let b3 = shape_raw_text_buffer(
+            "Hold to ship 0.3.0",
+            Font::DEFAULT,
+            22.0,
+            lh,
+            -0.44,
+            Size::new(340.0, 56.0),
+            adv_text::Wrapping::None,
+            adv_text::Alignment::Left,
+            alignment::Vertical::Top,
+            None,
+            &[],
+        );
+        assert!(
+            Arc::ptr_eq(&b1.buffer, &b2.buffer) && Arc::ptr_eq(&b2.buffer, &b3.buffer),
+            "Wrapping::None left-aligned labels must reuse the exact same cached buffer across widths"
+        );
+        let (calls, _) = _raw_text_shape_stats();
+        assert_eq!(calls, 1, "expected 1 shape call across 3 widths, got {calls}");
     }
 
     #[test]

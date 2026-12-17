@@ -88,6 +88,15 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "float",
     "font-feature-settings",
     "gap",
+    "grid-auto-columns",
+    "grid-auto-flow",
+    "grid-auto-rows",
+    "grid-column",
+    "grid-column-end",
+    "grid-column-start",
+    "grid-row",
+    "grid-row-end",
+    "grid-row-start",
     "grid-template-columns",
     "grid-template-rows",
     "height",
@@ -153,6 +162,31 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "place-items",
     "place-self",
     "pointer-events",
+    "scroll-margin",
+    "scroll-margin-block",
+    "scroll-margin-block-end",
+    "scroll-margin-block-start",
+    "scroll-margin-bottom",
+    "scroll-margin-inline",
+    "scroll-margin-inline-end",
+    "scroll-margin-inline-start",
+    "scroll-margin-left",
+    "scroll-margin-right",
+    "scroll-margin-top",
+    "scroll-padding",
+    "scroll-padding-block",
+    "scroll-padding-block-end",
+    "scroll-padding-block-start",
+    "scroll-padding-bottom",
+    "scroll-padding-inline",
+    "scroll-padding-inline-end",
+    "scroll-padding-inline-start",
+    "scroll-padding-left",
+    "scroll-padding-right",
+    "scroll-padding-top",
+    "scroll-snap-align",
+    "scroll-snap-stop",
+    "scroll-snap-type",
     "scrollbar-color",
     "scrollbar-gutter",
     "scrollbar-width",
@@ -164,6 +198,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "text-decoration-skip-ink",
     "text-decoration-style",
     "text-decoration-thickness",
+    "text-indent",
     "text-orientation",
     "text-overflow",
     "text-shadow",
@@ -177,6 +212,7 @@ const SUPPORTED_ARBITRARY_PROPS: &[&str] = &[
     "transition-property",
     "transition-timing-function",
     "user-select",
+    "vertical-align",
     "visibility",
     "white-space",
     "width",
@@ -757,6 +793,189 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 sink.push_base(PropValue::ListStyleImage(Some(img)));
             }
         }
+        "vertical-align" => {
+            let va = match val {
+                "baseline" => VerticalAlign::Baseline,
+                "top" => VerticalAlign::Top,
+                "middle" => VerticalAlign::Middle,
+                "bottom" => VerticalAlign::Bottom,
+                "text-top" => VerticalAlign::TextTop,
+                "text-bottom" => VerticalAlign::TextBottom,
+                "sub" => VerticalAlign::Sub,
+                "super" => VerticalAlign::Super,
+                other => VerticalAlign::Px(super::helpers::parse_signed_css_px(other).ok_or_else(
+                    || {
+                        invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'baseline', 'top', 'middle', 'bottom', 'text-top', 'text-bottom', 'sub', 'super', or a length",
+                        )
+                    },
+                )?),
+            };
+            sink.set_vertical_align(va);
+        }
+        "text-indent" => {
+            let px = super::helpers::parse_signed_css_px(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(raw_token, prop, val, "a length (e.g. '14px' or '-0.75rem')")
+            })?;
+            sink.set_text_indent(px);
+        }
+        "scroll-snap-type" => {
+            let words: Vec<&str> = val.split_ascii_whitespace().collect();
+            let axis = |w: &str| match w {
+                "x" | "inline" => Some(ScrollSnapType::X),
+                "y" | "block" => Some(ScrollSnapType::Y),
+                "both" => Some(ScrollSnapType::Both),
+                _ => None,
+            };
+            let strict = |w: &str| match w {
+                "mandatory" => Some(ScrollSnapStrictness::Mandatory),
+                "proximity" => Some(ScrollSnapStrictness::Proximity),
+                _ => None,
+            };
+            let parsed = match words.as_slice() {
+                ["none"] => Some((ScrollSnapType::None, None)),
+                [a] => axis(a).map(|t| (t, Some(ScrollSnapStrictness::Proximity))),
+                [a, b] => axis(a).zip(strict(b)).map(|(t, st)| (t, Some(st))),
+                _ => None,
+            };
+            let (snap_type, strictness) = parsed.ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none' or '<x | y | block | inline | both> [mandatory | proximity]?'",
+                )
+            })?;
+            sink.push_base(PropValue::ScrollSnapType(snap_type));
+            if let Some(st) = strictness {
+                sink.push_base(PropValue::ScrollSnapStrictness(st));
+            }
+        }
+        "scroll-snap-align" => {
+            let one = |w: &str| match w {
+                "none" => Some(ScrollSnapAlign::None),
+                "start" => Some(ScrollSnapAlign::Start),
+                "end" => Some(ScrollSnapAlign::End),
+                "center" => Some(ScrollSnapAlign::Center),
+                _ => None,
+            };
+            let words: Vec<&str> = val.split_ascii_whitespace().collect();
+            // The per-axis `<block> <inline>` pair is only representable when both axes agree.
+            let align = match words.as_slice() {
+                [a] => one(a),
+                [a, b] => one(a).filter(|x| Some(*x) == one(b)),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'start', 'end', or 'center' (a two-value pair must repeat the same keyword)",
+                )
+            })?;
+            sink.push_base(PropValue::ScrollSnapAlign(align));
+        }
+        "scroll-snap-stop" => {
+            let stop = match val {
+                "normal" => ScrollSnapStop::Normal,
+                "always" => ScrollSnapStop::Always,
+                _ => {
+                    return Err(invalid_arbitrary_val_error(
+                        raw_token,
+                        prop,
+                        val,
+                        "'normal' or 'always'",
+                    ));
+                }
+            };
+            sink.push_base(PropValue::ScrollSnapStop(stop));
+        }
+        "scroll-margin" |
+        "scroll-margin-block" |
+        "scroll-margin-block-end" |
+        "scroll-margin-block-start" |
+        "scroll-margin-bottom" |
+        "scroll-margin-inline" |
+        "scroll-margin-inline-end" |
+        "scroll-margin-inline-start" |
+        "scroll-margin-left" |
+        "scroll-margin-right" |
+        "scroll-margin-top" |
+        "scroll-padding" |
+        "scroll-padding-block" |
+        "scroll-padding-block-end" |
+        "scroll-padding-block-start" |
+        "scroll-padding-bottom" |
+        "scroll-padding-inline" |
+        "scroll-padding-inline-end" |
+        "scroll-padding-inline-start" |
+        "scroll-padding-left" |
+        "scroll-padding-right" |
+        "scroll-padding-top" => {
+            let is_padding = prop.starts_with("scroll-padding");
+            let side = if is_padding {
+                &prop["scroll-padding".len()..]
+            } else {
+                &prop["scroll-margin".len()..]
+            };
+            let lens: Option<Vec<f32>> = val
+                .split_ascii_whitespace()
+                .map(|w| {
+                    let px = super::helpers::parse_signed_css_px(w)?;
+                    (!is_padding || px >= 0.0).then_some(px)
+                })
+                .collect();
+            let lens = lens.unwrap_or_default();
+            // `(mask, px)` pairs reuse the `scroll-p*` / `scroll-m*` utility masks: physical
+            // `TRBL` bits plus `0x10` (inline-start) and `0x20` (inline-end) logical flags.
+            let pairs: Option<Vec<(u8, f32)>> = match (side, lens.as_slice()) {
+                ("", [a]) => Some(vec![(0b1111, *a)]),
+                ("", [v, h]) => Some(vec![(0b0101, *v), (0b1010, *h)]),
+                ("", [t, h, b]) => Some(vec![(0b0001, *t), (0b1010, *h), (0b0100, *b)]),
+                ("", [t, r, b, l]) => {
+                    Some(vec![(0b0001, *t), (0b0010, *r), (0b0100, *b), (0b1000, *l)])
+                }
+                ("-top", [a]) => Some(vec![(0b0001, *a)]),
+                ("-right", [a]) => Some(vec![(0b0010, *a)]),
+                ("-bottom", [a]) => Some(vec![(0b0100, *a)]),
+                ("-left", [a]) => Some(vec![(0b1000, *a)]),
+                ("-inline", [a]) => Some(vec![(0x10 | 0b1000, *a), (0x20 | 0b0010, *a)]),
+                ("-inline", [s, e]) => Some(vec![(0x10 | 0b1000, *s), (0x20 | 0b0010, *e)]),
+                ("-inline-start", [a]) => Some(vec![(0x10 | 0b1000, *a)]),
+                ("-inline-end", [a]) => Some(vec![(0x20 | 0b0010, *a)]),
+                ("-block", [a]) => Some(vec![(0b0101, *a)]),
+                ("-block", [s, e]) => Some(vec![(0b0001, *s), (0b0100, *e)]),
+                ("-block-start", [a]) => Some(vec![(0b0001, *a)]),
+                ("-block-end", [a]) => Some(vec![(0b0100, *a)]),
+                _ => None,
+            };
+            let pairs = pairs.ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    if is_padding {
+                        "1-4 non-negative lengths (1-2 for logical '-inline' / '-block')"
+                    } else {
+                        "1-4 lengths (1-2 for logical '-inline' / '-block')"
+                    },
+                )
+            })?;
+            // Physical multi-value shorthands (`scroll-margin: 1px 2px`) cascade as one shorthand
+            // regardless of how many sides each value covers.
+            let shorthand = side.is_empty();
+            for (mask, px) in pairs {
+                if is_padding {
+                    super::interactivity::push_scroll_padding_ordered(sink, mask, px, shorthand);
+                } else {
+                    super::interactivity::push_scroll_margin_ordered(sink, mask, px, shorthand);
+                }
+            }
+        }
         "text-wrap" => match val {
             "wrap" => sink.push_base(PropValue::TextWrap(TextWrap::Wrap)),
             "nowrap" => sink.push_base(PropValue::TextWrap(TextWrap::Nowrap)),
@@ -1069,115 +1288,179 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.set_mask_composite_list(list);
         }
         "mask-mode" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let mode = match first.as_str() {
-                "alpha" => MaskMode::Alpha,
-                "luminance" => MaskMode::Luminance,
-                "match-source" => MaskMode::MatchSource,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'alpha', 'luminance', or 'match-source'",
-                    ));
-                }
-            };
-            sink.set_mask_mode(mode);
-        }
-        "mask-clip" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let clip = match first.as_str() {
-                "border-box" => MaskClip::Border,
-                "padding-box" => MaskClip::Padding,
-                "content-box" => MaskClip::Content,
-                "fill-box" => MaskClip::Fill,
-                "stroke-box" => MaskClip::Stroke,
-                "view-box" => MaskClip::View,
-                "no-clip" => MaskClip::NoClip,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', 'view-box', or 'no-clip'",
-                    ));
-                }
-            };
-            sink.set_mask_clip(clip);
-        }
-        "mask-origin" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let origin = match first.as_str() {
-                "border-box" => MaskOrigin::Border,
-                "padding-box" => MaskOrigin::Padding,
-                "content-box" => MaskOrigin::Content,
-                "fill-box" => MaskOrigin::Fill,
-                "stroke-box" => MaskOrigin::Stroke,
-                "view-box" => MaskOrigin::View,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', or 'view-box'",
-                    ));
-                }
-            };
-            sink.set_mask_origin(origin);
-        }
-        "mask-repeat" => {
-            let first = val.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
-            let tokens: Vec<&str> = first.split_whitespace().collect();
-            let rep = match tokens.as_slice() {
-                ["repeat"] | ["repeat", "repeat"] => MaskRepeat::Repeat,
-                ["no-repeat"] | ["no-repeat", "no-repeat"] => MaskRepeat::NoRepeat,
-                ["repeat-x"] | ["repeat", "no-repeat"] => MaskRepeat::RepeatX,
-                ["repeat-y"] | ["no-repeat", "repeat"] => MaskRepeat::RepeatY,
-                ["space"] | ["space", "space"] => MaskRepeat::Space,
-                ["round"] | ["round", "round"] => MaskRepeat::Round,
-                _ => {
-                    return Err(invalid_arbitrary_val_error(
-                        raw_token,
-                        prop,
-                        val,
-                        "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
-                    ));
-                }
-            };
-            sink.set_mask_repeat(rep);
-        }
-        "mask-size" => {
-            let first = val.split(',').next().unwrap_or("").trim();
-            let lower = first.to_ascii_lowercase();
-            match lower.as_str() {
-                "auto" => sink.set_mask_size_preset(BgSizePreset::Auto),
-                "cover" => sink.set_mask_size_preset(BgSizePreset::Cover),
-                "contain" => sink.set_mask_size_preset(BgSizePreset::Contain),
-                _ => {
-                    let (w, h) = super::visual::parse_bg_size_arbitrary(first).ok_or_else(|| {
-                        invalid_arbitrary_val_error(
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let mode = match item.as_str() {
+                    "alpha" => MaskMode::Alpha,
+                    "luminance" => MaskMode::Luminance,
+                    "match-source" => MaskMode::MatchSource,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
                             raw_token,
                             prop,
                             val,
-                            "'auto', 'cover', 'contain', or '<len|pct|auto> [<len|pct|auto>]'",
-                        )
-                    })?;
-                    sink.set_mask_size_custom(w, h);
-                }
+                            "'alpha', 'luminance', or 'match-source'",
+                        ));
+                    }
+                };
+                list.push(mode);
             }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'alpha', 'luminance', or 'match-source'",
+                ));
+            }
+            sink.set_mask_mode_list(list);
+        }
+        "mask-clip" => {
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let clip = match item.as_str() {
+                    "border-box" => MaskClip::Border,
+                    "padding-box" => MaskClip::Padding,
+                    "content-box" => MaskClip::Content,
+                    "fill-box" => MaskClip::Fill,
+                    "stroke-box" => MaskClip::Stroke,
+                    "view-box" => MaskClip::View,
+                    "no-clip" => MaskClip::NoClip,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', 'view-box', or 'no-clip'",
+                        ));
+                    }
+                };
+                list.push(clip);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', 'view-box', or 'no-clip'",
+                ));
+            }
+            sink.set_mask_clip_list(list);
+        }
+        "mask-origin" => {
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let origin = match item.as_str() {
+                    "border-box" => MaskOrigin::Border,
+                    "padding-box" => MaskOrigin::Padding,
+                    "content-box" => MaskOrigin::Content,
+                    "fill-box" => MaskOrigin::Fill,
+                    "stroke-box" => MaskOrigin::Stroke,
+                    "view-box" => MaskOrigin::View,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', or 'view-box'",
+                        ));
+                    }
+                };
+                list.push(origin);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'border-box', 'padding-box', 'content-box', 'fill-box', 'stroke-box', or 'view-box'",
+                ));
+            }
+            sink.set_mask_origin_list(list);
+        }
+        "mask-repeat" => {
+            let mut list = Vec::new();
+            for part in val.split(',') {
+                let item = part.trim().to_ascii_lowercase();
+                let tokens: Vec<&str> = item.split_whitespace().collect();
+                let rep = match tokens.as_slice() {
+                    ["repeat"] | ["repeat", "repeat"] => MaskRepeat::Repeat,
+                    ["no-repeat"] | ["no-repeat", "no-repeat"] => MaskRepeat::NoRepeat,
+                    ["repeat-x"] | ["repeat", "no-repeat"] => MaskRepeat::RepeatX,
+                    ["repeat-y"] | ["no-repeat", "repeat"] => MaskRepeat::RepeatY,
+                    ["space"] | ["space", "space"] => MaskRepeat::Space,
+                    ["round"] | ["round", "round"] => MaskRepeat::Round,
+                    _ => {
+                        return Err(invalid_arbitrary_val_error(
+                            raw_token,
+                            prop,
+                            val,
+                            "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                        ));
+                    }
+                };
+                list.push(rep);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                ));
+            }
+            sink.set_mask_repeat_list(list);
+        }
+        "mask-size" => {
+            let mut list = Vec::new();
+            for part in super::spec_ast::split_top_level_commas(val) {
+                let item = part.trim();
+                let lower = item.to_ascii_lowercase();
+                let sz = match lower.as_str() {
+                    "auto" => BgSize::Auto,
+                    "cover" => BgSize::Cover,
+                    "contain" => BgSize::Contain,
+                    _ => {
+                        let (w, h) =
+                            super::visual::parse_bg_size_arbitrary(item).ok_or_else(|| {
+                                invalid_arbitrary_val_error(
+                                    raw_token,
+                                    prop,
+                                    val,
+                                    "'auto', 'cover', 'contain', or '<len|pct|auto> [<len|pct|auto>]'",
+                                )
+                            })?;
+                        match (w, h) {
+                            (BgSizeDim::Auto, BgSizeDim::Auto) => BgSize::Auto,
+                            _ => BgSize::Custom(w, h),
+                        }
+                    }
+                };
+                list.push(sz);
+            }
+            if list.is_empty() {
+                return Err(invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'cover', 'contain', or '<len|pct|auto> [<len|pct|auto>]'",
+                ));
+            }
+            sink.set_mask_size_list(list);
         }
         "mask-position" => {
-            let first = val.split(',').next().unwrap_or("").trim();
-            let (x, y) = super::visual::parse_bg_position_arbitrary(first).ok_or_else(|| {
+            let list = super::visual::parse_bg_position_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "a CSS position like 'center', 'top left', '50% 25%', or '12px 8px'",
+                    "a CSS position like 'center', 'top left', 'right 12px bottom 8px', or '50% 25%'",
                 )
             })?;
-            sink.set_mask_pos_coords(x, y);
+            sink.set_mask_position_list(list);
         }
         "isolation" => match val.trim().to_ascii_lowercase().as_str() {
             "isolate" => sink.push_base(PropValue::Isolation(Isolation::Isolate)),
@@ -2050,7 +2333,15 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             )));
         }
         "transition-property" => {
-            sink.push_base(PropValue::TransitionProperty(parse_transition_props(val)));
+            let target = super::spec_ast::parse_transition_props_strict(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'none', 'all', or a comma-separated list of known CSS property names",
+                )
+            })?;
+            sink.push_base(PropValue::TransitionProperty(target));
         }
         "transition-duration" => {
             if let Some((var_name, fb)) = crate::theme::split_balanced_var_expr(val) {
@@ -2136,6 +2427,75 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
                 ));
             }
         },
+        "grid-auto-flow" => {
+            let norm: Vec<String> = val
+                .split_whitespace()
+                .map(|s| s.to_ascii_lowercase())
+                .collect();
+            let flow = match norm.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["row"] => Some(GridAutoFlow::Row),
+                ["column"] => Some(GridAutoFlow::Col),
+                ["dense"] => Some(GridAutoFlow::Dense),
+                ["row", "dense"] | ["dense", "row"] => Some(GridAutoFlow::RowDense),
+                ["column", "dense"] | ["dense", "column"] => Some(GridAutoFlow::ColDense),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'row', 'column', 'dense', 'row dense', or 'column dense'",
+                )
+            })?;
+            sink.set_grid_auto_flow(flow);
+        }
+        "grid-auto-columns" | "grid-auto-rows" => {
+            let track = super::layout::parse_grid_track(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS grid track like 'auto', 'min-content', '28px', '1fr', or 'minmax(36px,1fr)'",
+                )
+            })?;
+            if prop == "grid-auto-columns" {
+                sink.set_grid_auto_columns(track);
+            } else {
+                sink.set_grid_auto_rows(track);
+            }
+        }
+        "grid-column" | "grid-row" => {
+            let (s, e) = super::layout::parse_grid_line_pair(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS grid line or range like '2', 'span 2', or '1 / 3'",
+                )
+            })?;
+            if prop == "grid-column" {
+                sink.set_grid_col(s, e);
+            } else {
+                sink.set_grid_row(s, e);
+            }
+        }
+        "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => {
+            let line = super::layout::parse_grid_line_atom(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "a CSS grid line like 'auto', '1', '-1', or 'span 2'",
+                )
+            })?;
+            match prop {
+                "grid-column-start" => sink.set_grid_col(Some(line), None),
+                "grid-column-end" => sink.set_grid_col(None, Some(line)),
+                "grid-row-start" => sink.set_grid_row(Some(line), None),
+                _ => sink.set_grid_row(None, Some(line)),
+            }
+        }
         "grid-template-columns" | "grid-template-rows" => {
             let bracketed = format!("[{val}]");
             if let Some(spec) = super::layout::parse_grid_template_spec(val)
@@ -2403,75 +2763,48 @@ pub(super) fn try_apply_arbitrary_property<T: StyleSink>(
             sink.push_base(PropValue::OverflowClipMargin(expr));
         }
         "background-size" => {
-            let trimmed = val.trim();
-            match trimmed.to_ascii_lowercase().as_str() {
-                "auto" => sink.set_bg_size_preset(BgSizePreset::Auto),
-                "cover" => sink.set_bg_size_preset(BgSizePreset::Cover),
-                "contain" => sink.set_bg_size_preset(BgSizePreset::Contain),
-                _ => {
-                    let (w, h) = super::visual::parse_bg_size_arbitrary(trimmed).ok_or_else(|| {
-                        invalid_arbitrary_val_error(
-                            raw_token,
-                            prop,
-                            val,
-                            "'auto', 'cover', 'contain', or '<width> [<height>]' (e.g. '36px 18px', 'auto 24px', '50% 50%')",
-                        )
-                    })?;
-                    sink.set_bg_size_custom(w, h);
-                }
-            }
+            let sizes = super::visual::parse_bg_size_list(val).ok_or_else(|| {
+                invalid_arbitrary_val_error(
+                    raw_token,
+                    prop,
+                    val,
+                    "'auto', 'cover', 'contain', or '<width> [<height>]' (comma-separated for multi-layer)",
+                )
+            })?;
+            sink.set_bg_size_list(sizes);
         }
         "background-repeat" => {
-            let norm: Vec<String> = val
-                .split_whitespace()
-                .map(|s| s.to_ascii_lowercase())
-                .collect();
-            let rep = match norm.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-                ["repeat"] | ["repeat", "repeat"] => Some(BgRepeat::Repeat),
-                ["no-repeat"] | ["no-repeat", "no-repeat"] => Some(BgRepeat::NoRepeat),
-                ["repeat-x"] | ["repeat", "no-repeat"] => Some(BgRepeat::RepeatX),
-                ["repeat-y"] | ["no-repeat", "repeat"] => Some(BgRepeat::RepeatY),
-                ["space"] | ["space", "space"] => Some(BgRepeat::Space),
-                ["round"] | ["round", "round"] => Some(BgRepeat::Round),
-                _ => None,
-            }
-            .ok_or_else(|| {
+            let reps = super::visual::parse_bg_repeat_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round'",
+                    "'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'space', or 'round' (comma-separated for multi-layer)",
                 )
             })?;
-            sink.set_bg_repeat(rep);
+            sink.set_bg_repeat_list(reps);
         }
         "background-position" => {
-            let (x, y) = super::visual::parse_bg_position_arbitrary(val).ok_or_else(|| {
+            let positions = super::visual::parse_bg_position_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "a CSS position like 'center', 'top left', 'bottom right', or '25% 75%'",
+                    "a CSS position like 'center', 'top left', 'right 12px bottom 8px', or comma-separated layers",
                 )
             })?;
-            sink.set_bg_position_coords(x, y);
+            sink.set_bg_position_list(positions);
         }
         "background-origin" => {
-            let origin = match val.trim().to_ascii_lowercase().as_str() {
-                "border-box" => Some(BgOrigin::Border),
-                "padding-box" => Some(BgOrigin::Padding),
-                "content-box" => Some(BgOrigin::Content),
-                _ => None,
-            }
-            .ok_or_else(|| {
+            let origins = super::visual::parse_bg_origin_list(val).ok_or_else(|| {
                 invalid_arbitrary_val_error(
                     raw_token,
                     prop,
                     val,
-                    "'border-box', 'padding-box', or 'content-box'",
+                    "'border-box', 'padding-box', or 'content-box' (comma-separated for multi-layer)",
                 )
             })?;
-            sink.set_bg_origin(origin);
+            sink.set_bg_origin_list(origins);
         }
         "background-clip" => {
             let parse_clip = |s: &str| match s.trim() {

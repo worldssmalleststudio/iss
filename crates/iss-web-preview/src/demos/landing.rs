@@ -733,7 +733,7 @@ impl SoftStaticDemo {
                                     tw!("absolute inset-0 w-[46px] h-[46px] fill-[#142b47]/34 stroke-none"),
                                 ),
                             ],
-                            tw!("relative w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 shadow-[0_4px_12px_rgba(15,23,42,0.16)] bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2]"),
+                            tw!("relative w-[46px] h-[46px] rounded-xl overflow-hidden shrink-0 border border-(--color-ink)/15 shadow-[0_4px_12px_rgba(15,23,42,0.16)] bg-linear-to-br from-[#86c6f4] via-[#cbe4fa] to-[#f7dfc2] bg-origin-border"),
                         ),
                         col_tw(
                             vec![

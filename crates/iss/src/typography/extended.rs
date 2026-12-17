@@ -32,6 +32,58 @@ use super::wrap::{
 };
 use super::{apply_text_transform, resolve_horizontal_align_dir, FontOverride};
 
+/// Byte offset in `para` (always a `char` boundary) just past the characters that produced the
+/// wrapped, transformed first line `line0`. The wrapper may strip collapsed whitespace, drop soft
+/// hyphens, or append a synthesized trailing `-`, so lengths cannot be compared directly: the
+/// original paragraph is walked character by character instead.
+pub(super) fn first_line_split_byte(
+    para: &str,
+    line0: &str,
+    transform: Option<iss_core::TextTransform>,
+) -> usize {
+    let mut want = line0.chars().peekable();
+    let mut end = 0usize;
+    for (idx, ch) in para.char_indices() {
+        let hyphen_only_left = {
+            let mut rest = want.clone();
+            matches!((rest.next(), rest.next()), (Some('-'), None))
+        };
+        let exhausted = want.peek().is_none() || hyphen_only_left;
+        if ch == '\u{00AD}' {
+            // The break happens at the soft hyphen: it belongs to the first line's source text.
+            end = idx + ch.len_utf8();
+            if exhausted {
+                break;
+            }
+            continue;
+        }
+        if exhausted {
+            break;
+        }
+        let mut buf = [0u8; 4];
+        let transformed = apply_text_transform(ch.encode_utf8(&mut buf), transform);
+        let mut cursor = want.clone();
+        let mut matched = true;
+        for tc in transformed.chars() {
+            if cursor.peek() == Some(&tc) {
+                cursor.next();
+            } else {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            want = cursor;
+            end = idx + ch.len_utf8();
+        } else if ch.is_whitespace() {
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
+}
+
 #[inline]
 pub(super) fn f32_bits(v: f32) -> u32 {
     if v == 0.0 {
@@ -321,6 +373,10 @@ pub(super) struct TextConfig<'a> {
     pub(super) line_height: Option<LineHeight>,
     pub(super) font_override: FontOverride,
     pub(super) color: Option<Color>,
+    /// Draw-time `light-dark()` / `currentColor`-alpha text color overriding `color`.
+    pub(super) color_deferred: Option<crate::deferred_color::DeferredColor>,
+    /// Own authored `scheme-*` used to resolve `color_deferred`.
+    pub(super) own_color_scheme: Option<iss_core::ColorScheme>,
     pub(super) text_align: TextAlign,
     pub(super) white_space: WhiteSpace,
     pub(super) truncate: bool,
@@ -420,11 +476,14 @@ pub(super) struct PlacedDropCap<P: Paragraph> {
     pub(super) radius: AuthoredCorners,
 }
 
+pub(super) type CachedSkipInkEntry = (u32, u32, u32, Box<[(f32, f32)]>);
+
 pub(super) struct MeasuredLine<P: Paragraph> {
     pub(super) width: f32,
     pub(super) indent: f32,
     pub(super) right_inset: f32,
     pub(super) spans: Vec<PlacedSpan<P>>,
+    pub(super) skip_ink_cache: std::sync::Mutex<Option<CachedSkipInkEntry>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -513,6 +572,8 @@ impl<P: Paragraph> Default for IssTextState<P> {
 /// alongside the concrete [`IssTextState`].
 pub(crate) struct IssTextTreeState {
     pub(crate) meta: crate::iss_box::IssItemMeta,
+    pub(crate) base_sr_only: bool,
+    pub(crate) last_hidden: bool,
     inner: iced::advanced::widget::tree::State,
 }
 
@@ -521,6 +582,8 @@ impl IssTextTreeState {
     pub(crate) fn new<P: Paragraph + 'static>(meta: crate::iss_box::IssItemMeta) -> Self {
         Self {
             meta,
+            base_sr_only: meta.is_sr_only,
+            last_hidden: false,
             inner: iced::advanced::widget::tree::State::new(IssTextState::<P>::default()),
         }
     }
@@ -545,6 +608,30 @@ pub(crate) fn read_iss_text_item_meta(
     } else {
         None
     }
+}
+
+#[inline]
+pub(crate) fn is_iss_text_tree(tree: &iced::advanced::widget::tree::Tree) -> bool {
+    tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>()
+}
+
+#[inline]
+pub(crate) fn is_iss_text_tree_may_hide(tree: &iced::advanced::widget::tree::Tree) -> bool {
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>() {
+        let ts = tree.state.downcast_ref::<IssTextTreeState>();
+        ts.base_sr_only
+            || ts.meta.is_sr_only
+            || ts.last_hidden
+            || crate::selector_ctx::has_active_inherited_ops()
+    } else {
+        false
+    }
+}
+
+#[inline]
+pub(crate) fn is_iss_text_tree_hidden(tree: &iced::advanced::widget::tree::Tree) -> bool {
+    tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextTreeState>()
+        && tree.state.downcast_ref::<IssTextTreeState>().last_hidden
 }
 
 /// Returns the cached text+style fingerprint hash for an [`IssText`] tree node, if applicable.
@@ -1225,7 +1312,9 @@ impl<'a> TextConfig<'a> {
             f32::INFINITY,
         );
         if state.native_para.is_none() && state.matches_key(&self.content, props) {
-            state.cached_rtl = rtl;
+            if !in_throwaway_probe {
+                state.cached_rtl = rtl;
+            }
             if let Some(mc_out) = state.multicol_layout {
                 crate::frame_context::FrameContext::with(|fc| {
                     fc.multicol_text_used_cols.set(mc_out.cols_used);
@@ -1242,6 +1331,16 @@ impl<'a> TextConfig<'a> {
                 .as_ref()
                 .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
         {
+            if in_throwaway_probe {
+                if let Some(mc_out) = state.alt_multicol_layout {
+                    crate::frame_context::FrameContext::with(|fc| {
+                        fc.multicol_text_used_cols.set(mc_out.cols_used);
+                    });
+                    return layout::Node::new(state.alt_total_size);
+                }
+                let resolved = limits.resolve(eff_w, eff_h, state.alt_total_size);
+                return layout::Node::new(resolved);
+            }
             std::mem::swap(&mut state.lines, &mut state.alt_lines);
             std::mem::swap(&mut state.drop_cap, &mut state.alt_drop_cap);
             std::mem::swap(&mut state.multicol_layout, &mut state.alt_multicol_layout);
@@ -1260,23 +1359,25 @@ impl<'a> TextConfig<'a> {
             let resolved = limits.resolve(eff_w, eff_h, state.total_size);
             return layout::Node::new(resolved);
         }
-        // Demote current extended primary slot into alt slot before re-wrapping.
-        if state.native_para.is_none() && state.cached_key.is_some() {
-            state.alt_native_para = None;
-            state.alt_raw_buffer = None;
-            state.alt_lines = std::mem::take(&mut state.lines);
-            state.alt_drop_cap = state.drop_cap.take();
-            state.alt_multicol_layout = state.multicol_layout.take();
-            state.alt_total_size = state.total_size;
-            state.alt_key = state.cached_key.take();
-            state.alt_hash = state.cached_hash;
-        }
+        if !in_throwaway_probe {
+            // Demote current extended primary slot into alt slot before re-wrapping.
+            if state.native_para.is_none() && state.cached_key.is_some() {
+                state.alt_native_para = None;
+                state.alt_raw_buffer = None;
+                state.alt_lines = std::mem::take(&mut state.lines);
+                state.alt_drop_cap = state.drop_cap.take();
+                state.alt_multicol_layout = state.multicol_layout.take();
+                state.alt_total_size = state.total_size;
+                state.alt_key = state.cached_key.take();
+                state.alt_hash = state.cached_hash;
+            }
 
-        state.native_para = None;
-        state.raw_buffer = None;
-        state.vertical = None;
-        state.drop_cap = None;
-        state.multicol_layout = None;
+            state.native_para = None;
+            state.raw_buffer = None;
+            state.vertical = None;
+            state.drop_cap = None;
+            state.multicol_layout = None;
+        }
 
         let line_h_px = resolve_line_height_px(self.line_height, font_sz);
         let iced_lh = adv_text::LineHeight::Absolute(Pixels(line_h_px));
@@ -1322,6 +1423,7 @@ impl<'a> TextConfig<'a> {
         let mut drop_cap_indent = 0.0_f32;
         let mut drop_cap_lines = 0usize;
         let mut drop_cap_min_h = 0.0_f32;
+        let mut pending_drop_cap: Option<PlacedDropCap<Renderer::Paragraph>> = None;
         let mut inline_first_letter: Option<(PlacedSpan<Renderer::Paragraph>, f32)> = None;
         let mut body_content: &str = &self.content;
 
@@ -1355,7 +1457,7 @@ impl<'a> TextConfig<'a> {
                     drop_cap_lines = (total_cap_h / line_h_px).ceil().max(1.0) as usize;
                     drop_cap_min_h = total_cap_h;
                     let cap_y_cal = if cap_sz >= 20.0 { -1.0 } else { 0.0 };
-                    state.drop_cap = Some(PlacedDropCap {
+                    pending_drop_cap = Some(PlacedDropCap {
                         para: cap_para,
                         x: flet.margin[3] + flet.pad[3],
                         y: flet.margin[0] + flet.pad[0] + cap_y_cal,
@@ -1501,7 +1603,7 @@ impl<'a> TextConfig<'a> {
                 let dx = bb.deco.border_widths[3] + bb.deco.padding[3];
                 let dy = bb.deco.border_widths[0] + bb.deco.padding[0];
                 if dx != 0.0 || dy != 0.0 {
-                    fl.shifted(-dx, -dy)
+                    fl.shifted(dx, dy)
                 } else {
                     fl
                 }
@@ -1575,33 +1677,8 @@ impl<'a> TextConfig<'a> {
                     // Split original `para_str` at the character boundary corresponding to
                     // `fl_wrapped[0].0` (handling both normal word wraps and mid-word `break-all`
                     // / `break-words` character splits) so lines 1.. stay untransformed.
-                    let raw_split = if fl.text_transform.is_none() {
-                        line0_transformed_len.min(para_str.len())
-                    } else {
-                        let mut trans_bytes = 0usize;
-                        let mut orig_byte = 0usize;
-                        let mut buf = [0u8; 4];
-                        for (idx, ch) in para_str.char_indices() {
-                            if trans_bytes >= line0_transformed_len {
-                                break;
-                            }
-                            let ch_str = ch.encode_utf8(&mut buf);
-                            let t = apply_text_transform(ch_str, fl.text_transform);
-                            trans_bytes += t.len();
-                            orig_byte = idx + ch.len_utf8();
-                        }
-                        orig_byte
-                    };
-                    let split_byte = if para_str.is_char_boundary(raw_split) {
-                        raw_split
-                    } else {
-                        para_str
-                            .char_indices()
-                            .map(|(i, _)| i)
-                            .take_while(|&i| i <= raw_split)
-                            .last()
-                            .unwrap_or(0)
-                    };
+                    let split_byte =
+                        first_line_split_byte(para_str, &fl_wrapped[0].0, fl.text_transform);
                     let line0_raw = para_str[..split_byte].trim_end().to_owned();
                     let rest_raw = para_str[split_byte..].trim_start().to_owned();
                     let line0_w = fl_wrapped[0].1;
@@ -1890,6 +1967,7 @@ impl<'a> TextConfig<'a> {
                     avail_w,
                     self.text_align,
                     self.bg_clip_gradient.is_some(),
+                    crate::backend::renderer_supports_raw_text::<Renderer>(),
                     &line_cfg,
                 )
             };
@@ -1940,6 +2018,7 @@ impl<'a> TextConfig<'a> {
                 indent: ind,
                 right_inset,
                 spans,
+                skip_ink_cache: std::sync::Mutex::new(None),
             });
         }
 
@@ -1955,7 +2034,7 @@ impl<'a> TextConfig<'a> {
         } else {
             final_w
         };
-        let (resolved, out_total_size) = if let Some(mc) = multicol_ctx
+        let (resolved, out_total_size, pending_multicol) = if let Some(mc) = multicol_ctx
             && measured.len() > 1
         {
             let total_lines_n = measured.len();
@@ -1970,17 +2049,17 @@ impl<'a> TextConfig<'a> {
             let span_w = (mc.col_count as f32) * mc.col_w
                 + (mc.col_count.saturating_sub(1) as f32) * mc.col_gap;
             let span_h = (lines_per_col as f32) * line_h_px;
-            state.multicol_layout = Some(MultiColLinesLayout {
+            let mc_layout = MultiColLinesLayout {
                 col_w: mc.col_w,
                 col_gap: mc.col_gap,
                 lines_per_col,
                 cols_used,
-            });
+            };
             crate::frame_context::FrameContext::with(|fc| {
                 fc.multicol_text_used_cols.set(cols_used);
             });
             let sz = Size::new(span_w, span_h);
-            (sz, sz)
+            (sz, sz, Some(mc_layout))
         } else {
             let sz = Size::new(final_w + bb_inset_h, total_h + bb_inset_v);
             let mut rsz = limits.resolve(eff_w, eff_h, sz);
@@ -1990,10 +2069,12 @@ impl<'a> TextConfig<'a> {
             if let Some(oh) = explicit_outer_h {
                 rsz.height = oh;
             }
-            (rsz, sz)
+            (rsz, sz, None)
         };
 
         if !in_throwaway_probe {
+            state.drop_cap = pending_drop_cap;
+            state.multicol_layout = pending_multicol;
             state.lines = measured;
             state.total_size = out_total_size;
             state.line_h_px = line_h_px;
@@ -2018,7 +2099,7 @@ impl<'a> TextConfig<'a> {
         font_weight: iced::font::Weight,
         text_color: Color,
         clip: Rectangle,
-        spans: &[PlacedSpan<Renderer::Paragraph>],
+        line: &MeasuredLine<Renderer::Paragraph>,
     ) where
         Renderer: adv_text::Renderer<Font = Font>,
     {
@@ -2068,8 +2149,8 @@ impl<'a> TextConfig<'a> {
                 TextUnderlineOffset::Auto => (baseline_y + base_under_off).round(),
             };
             let skip_gaps = if self.decoration_skip_ink != TextDecorationSkipInk::None {
-                super::decorations::compute_underline_skip_ink_gaps(
-                    spans, x, line_y, uy, thickness,
+                super::decorations::compute_underline_skip_ink_gaps_cached(
+                    line, x, line_y, uy, thickness,
                 )
             } else {
                 Vec::new()
@@ -2109,5 +2190,32 @@ impl<'a> TextConfig<'a> {
                 draw_stroke(r, x, sy, width);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod q2_tests {
+    use super::first_line_split_byte;
+    use iss_core::TextTransform;
+
+    #[test]
+    fn first_line_split_is_char_safe_and_ignores_stripped_or_synthesized_chars() {
+        // Plain split: wrapped line `Hello` (trailing space stripped by the wrapper).
+        assert_eq!(first_line_split_byte("Hello world", "Hello", None), 5);
+        // Leading whitespace stripped by the wrapper does not shift the cut.
+        assert_eq!(first_line_split_byte("  Hello world", "Hello", None), 7);
+        // Multi-byte characters never produce a mid-codepoint offset.
+        let para = "\u{00E9}t\u{00E9} d\u{00E9}j\u{00E0}";
+        let cut = first_line_split_byte(para, "\u{00E9}t\u{00E9}", None);
+        assert!(para.is_char_boundary(cut));
+        assert_eq!(&para[..cut], "\u{00E9}t\u{00E9}");
+        // Synthesized hyphen (soft-hyphen wrap) and dropped soft hyphens are not source bytes.
+        let hyph = "inter\u{00AD}national";
+        let cut = first_line_split_byte(hyph, "inter-", None);
+        assert_eq!(&hyph[..cut], "inter\u{00AD}");
+        // Transform that changes byte length (`\u{00DF}` uppercases to `SS`).
+        let para = "\u{00DF}tra\u{00DF}e";
+        let cut = first_line_split_byte(para, "SSTRASS", Some(TextTransform::Uppercase));
+        assert!(para.is_char_boundary(cut));
     }
 }

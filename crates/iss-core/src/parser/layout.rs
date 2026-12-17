@@ -124,7 +124,9 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        let track = parse_grid_track(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        // Tailwind encodes spaces as `_` inside arbitrary values (`minmax(0,_1fr)`).
+        let track = parse_grid_track(&inner.replace('_', " "))
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_grid_auto_columns(track);
         return Ok(true);
     }
@@ -133,7 +135,9 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        let track = parse_grid_track(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        // Tailwind encodes spaces as `_` inside arbitrary values (`minmax(0,_1fr)`).
+        let track = parse_grid_track(&inner.replace('_', " "))
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_grid_auto_rows(track);
         return Ok(true);
     }
@@ -772,7 +776,7 @@ pub(super) fn parse_signed_grid_line(token: &str, negated: bool) -> Option<GridL
     Some(GridLine::Line(super::cursor::sat_neg_i16(v, negated)))
 }
 
-fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
+pub(super) fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
     let trimmed = atom.trim();
     if trimmed == "auto" {
         return Some(GridLine::Auto);
@@ -793,7 +797,7 @@ fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
     }
 }
 
-fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLine>)> {
+pub(super) fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLine>)> {
     let normalized = inner.replace('_', " ");
     let trimmed = normalized.trim();
     if trimmed == "auto" {
@@ -807,7 +811,8 @@ fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLin
     let single = parse_grid_line_atom(trimmed)?;
     match single {
         GridLine::Span(n) => Some((Some(GridLine::Span(n)), Some(GridLine::Span(n)))),
-        other => Some((Some(other), None)),
+        // `grid-column: 2` is the shorthand `2 / auto`: the end line resets to `auto`.
+        other => Some((Some(other), Some(GridLine::Auto))),
     }
 }
 
@@ -974,7 +979,7 @@ fn parse_grid_track_bound(token: &str) -> Option<GridTrackBound> {
     None
 }
 
-fn parse_grid_track(token: &str) -> Option<GridTrack> {
+pub(super) fn parse_grid_track(token: &str) -> Option<GridTrack> {
     let s = token.trim();
     if let Some(inner) = s.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')) {
         let (a, b) = inner.split_once(',')?;

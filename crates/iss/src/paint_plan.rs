@@ -127,6 +127,18 @@ pub(crate) enum SvgPaintOp {
         opacity: f32,
         linear_filter: bool,
     },
+    /// Synchronous RGBA8 raster blit routed through ISS's GPU primitive pipeline on `wgpu`
+    /// (bypassing `iced_wgpu`'s 2 MiB async upload cutoff and sublayer-4 image ordering).
+    RasterRgba {
+        cache_key: u64,
+        rgba: Arc<[u8]>,
+        width_px: u32,
+        height_px: u32,
+        bounds: Rectangle,
+        clip_bounds: Rectangle,
+        opacity: f32,
+        linear_filter: bool,
+    },
 }
 
 /// Backend-agnostic DisplayList command executed exhaustively by every `CompositorBackend`.

@@ -27,7 +27,7 @@ use crate::interactivity::CapturedVerticalRail;
 use crate::selector_ctx::SelectorTls;
 use crate::snap_scroll::ScrollContext;
 use crate::transforms::matrix::PerspectiveCtx;
-use crate::typography::shaper::{RawTextBuffer, RawTextCacheKey};
+use crate::typography::shaper::RawTextLruCache;
 use crate::typography::wrap::MeasureWidthEntry;
 use crate::widgets::text_and_controls::FieldWidthCacheKey;
 
@@ -221,8 +221,21 @@ impl FloatExclusionList {
                 }
             }
         }
-        let lx = lx.clamp(0.0, avail_w);
-        let rx = rx.clamp(lx, avail_w);
+        let safe_w = if avail_w.is_finite() {
+            avail_w.max(0.0)
+        } else {
+            0.0
+        };
+        let lx = if lx.is_finite() {
+            lx.clamp(0.0, safe_w)
+        } else {
+            0.0
+        };
+        let rx = if rx.is_finite() {
+            rx.clamp(lx, safe_w)
+        } else {
+            safe_w
+        };
         (lx, rx)
     }
 
@@ -281,6 +294,31 @@ impl Drop for FloatExclusionGuard {
                 ctx.float_exclusions.borrow_mut().pop();
             });
         }
+    }
+}
+
+/// RAII marker for a throwaway layout probe that does not change the probe mode (for example a
+/// `max-content` width measurement): widgets observing `throwaway_probe_depth > 0` skip writing
+/// draw-time state so the probe cannot corrupt the final layout.
+pub(crate) struct ThrowawayProbeGuard;
+
+impl ThrowawayProbeGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        FrameContext::with(|ctx| {
+            ctx.throwaway_probe_depth
+                .set(ctx.throwaway_probe_depth.get().saturating_add(1));
+        });
+        Self
+    }
+}
+
+impl Drop for ThrowawayProbeGuard {
+    fn drop(&mut self) {
+        let _ = FrameContext::try_with(|ctx| {
+            ctx.throwaway_probe_depth
+                .set(ctx.throwaway_probe_depth.get().saturating_sub(1));
+        });
     }
 }
 
@@ -864,6 +902,18 @@ impl Drop for TextEnvGuard {
     }
 }
 
+/// Returns the inherited `font-size` (px) of the innermost ancestor that propagated its live
+/// text environment through [`TextEnvGuard`], or the Tailwind Preflight root size (`16px`).
+#[inline]
+pub(crate) fn current_inherited_font_size_px() -> f32 {
+    FrameContext::with(|fc| {
+        fc.text_env_stack
+            .borrow()
+            .last()
+            .map_or(iss_core::values::TextEnv::TAILWIND_PREFLIGHT.font_size_px, |env| env.font_size_px)
+    })
+}
+
 /// Returns the active live `(InheritedEnv, EvalEnv)` from [`FrameContext`] for single-pass
 /// `StyleSpec::compute(&inherited, &eval_env)`.
 pub(crate) fn current_live_compute_env(
@@ -899,6 +949,7 @@ pub(crate) fn current_live_compute_env(
                     e.container_w_px = cw;
                 }
                 e.container_h_px = ch_opt.unwrap_or(e.viewport_h_px);
+                e.container_vertical = crate::container_query::current_nearest_container_vertical();
             } else if sc.container_width.is_none() {
                 e.container_w_px = e.viewport_w_px;
                 e.container_h_px = e.viewport_h_px;
@@ -935,6 +986,7 @@ pub(crate) fn current_live_compute_env(
                 viewport_h_px: live_vp_h,
                 container_w_px: cq_w,
                 container_h_px: cq_h,
+                container_vertical: crate::container_query::current_nearest_container_vertical(),
                 root_font_size_px: 16.0,
                 dark,
                 reduced_motion,
@@ -1116,6 +1168,9 @@ pub(crate) struct FrameContext {
     pub(crate) flex_cross_stretch_axis: Cell<u8>,
     pub(crate) subgrid_cols_stack: RefCell<Vec<SubgridAxisCtx>>,
     pub(crate) subgrid_rows_stack: RefCell<Vec<SubgridAxisCtx>>,
+    /// Number of times a `grid-rows-subgrid` grid consumed an inherited row-track context; lets
+    /// parents detect that a measured child depends on tracks that are not final yet.
+    pub(crate) subgrid_rows_reads: Cell<u32>,
     pub(crate) draw_has_abs_cb: Cell<bool>,
     pub(crate) draw_in_static_clip: Cell<bool>,
     pub(crate) draw_abs_escape_cb: Cell<Option<Rectangle>>,
@@ -1128,6 +1183,7 @@ pub(crate) struct FrameContext {
     pub(crate) force_fallback_opacity: Cell<bool>,
     pub(crate) overlay_draw_depth: Cell<u32>,
     pub(crate) overlay_draw_bounds: Cell<Rectangle>,
+    pub(crate) overlay_viewport_size: Cell<Option<iced::Size>>,
     pub(crate) overlay_confirmed_device_epoch: Cell<u64>,
 
     // 3. Container query, selector, theme, scroll, transform, and interactivity scopes
@@ -1168,7 +1224,7 @@ pub(crate) struct FrameContext {
     pub(crate) inherited_typo_depth: Cell<u32>,
     pub(crate) inherited_typo_stack: RefCell<Vec<InheritedTypoFrame>>,
     pub(crate) bg_clip_text_stack: RefCell<Vec<crate::backgrounds::BgClipTextCtx>>,
-    pub(crate) raw_text_cache: RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>>,
+    pub(crate) raw_text_cache: RefCell<RawTextLruCache>,
     pub(crate) frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
     pub(crate) prev_frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
     pub(crate) last_text_frame_redraw: Cell<Option<iced::time::Instant>>,
@@ -1177,6 +1233,7 @@ pub(crate) struct FrameContext {
     pub(crate) measure_width_tick: Cell<u64>,
     pub(crate) field_content_width_cache: RefCell<Vec<(FieldWidthCacheKey, f32)>>,
     pub(crate) flex_scratch_pool: RefCell<Vec<FlexLayoutScratch>>,
+    pub(crate) skip_ink_swash_cache: RefCell<ct::SwashCache>,
 
     // 5. Backend-agnostic raster caches and CPU scratch buffers
     pub(crate) bg_raster_cache: RefCell<BgRasterCache>,
@@ -1184,6 +1241,10 @@ pub(crate) struct FrameContext {
     pub(crate) border_raster_cache: RefCell<Vec<CachedBorderEntry>>,
     pub(crate) shadow_cache: RefCell<ShadowCache>,
     pub(crate) effects_scratch: RefCell<EffectsScratch>,
+    #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+    pub(crate) parsed_svg_handle_cache: RefCell<Vec<(u64, crate::svg::ParsedSvgHandleEntry)>>,
+    #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+    pub(crate) svg_raster_scratch: RefCell<crate::svg::SvgRasterScratch>,
 
     // 6. Pooled DisplayList plans & backend-specific frame state
     pub(crate) plan_pool: RefCell<Vec<crate::paint_plan::PaintPlan>>,
@@ -1216,6 +1277,7 @@ impl FrameContext {
             flex_cross_stretch_axis: Cell::new(0),
             subgrid_cols_stack: RefCell::new(Vec::new()),
             subgrid_rows_stack: RefCell::new(Vec::new()),
+            subgrid_rows_reads: Cell::new(0),
             draw_has_abs_cb: Cell::new(false),
             draw_in_static_clip: Cell::new(false),
             draw_abs_escape_cb: Cell::new(None),
@@ -1231,6 +1293,7 @@ impl FrameContext {
                 width: 0.0,
                 height: 0.0,
             }),
+            overlay_viewport_size: Cell::new(None),
             overlay_confirmed_device_epoch: Cell::new(0),
             live_viewport: Cell::new(None),
             cq_depth: Cell::new(0),
@@ -1267,7 +1330,7 @@ impl FrameContext {
             inherited_typo_depth: Cell::new(0),
             inherited_typo_stack: RefCell::new(Vec::new()),
             bg_clip_text_stack: RefCell::new(Vec::new()),
-            raw_text_cache: RefCell::new(Vec::new()),
+            raw_text_cache: RefCell::new(RawTextLruCache::new()),
             frame_pinned_buffers: RefCell::new(Vec::new()),
             prev_frame_pinned_buffers: RefCell::new(Vec::new()),
             last_text_frame_redraw: Cell::new(None),
@@ -1276,11 +1339,16 @@ impl FrameContext {
             measure_width_tick: Cell::new(0),
             field_content_width_cache: RefCell::new(Vec::new()),
             flex_scratch_pool: RefCell::new(Vec::new()),
+            skip_ink_swash_cache: RefCell::new(ct::SwashCache::new()),
             bg_raster_cache: RefCell::new(BgRasterCache::new()),
             rotated_text_cache: RefCell::new(HashMap::new()),
             border_raster_cache: RefCell::new(Vec::new()),
             shadow_cache: RefCell::new(ShadowCache::new()),
             effects_scratch: RefCell::new(EffectsScratch::default()),
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            parsed_svg_handle_cache: RefCell::new(Vec::new()),
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            svg_raster_scratch: RefCell::new(crate::svg::SvgRasterScratch::default()),
             plan_pool: RefCell::new(Vec::new()),
             #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             backend: BackendFrameState::new(),
@@ -1334,12 +1402,19 @@ impl FrameContext {
         pins.push(Arc::clone(buf));
     }
 
-    /// Rotates `frame_pinned_buffers -> prev_frame_pinned_buffers` at frame completion.
+    /// Rotates `frame_pinned_buffers -> prev_frame_pinned_buffers` at frame completion and
+    /// trims deferred SVG raster cache evictions.
     pub(crate) fn end_frame(&self) {
         let mut cur = self.frame_pinned_buffers.borrow_mut();
         let mut prev = self.prev_frame_pinned_buffers.borrow_mut();
         std::mem::swap(&mut *prev, &mut *cur);
         cur.clear();
+        #[cfg(feature = "wgpu")]
+        self.backend
+            .wgpu
+            .svg_wgpu_image_cache
+            .borrow_mut()
+            .end_frame();
     }
 
     /// Marks that `IssGpuPipeline::trim()` owns end-of-frame text pin rotation on this thread
@@ -1488,5 +1563,31 @@ mod tests {
             fc.observed_window_scale.set(prev_window);
             fc.observed_viewport_scale.set(prev_viewport);
         });
+    }
+
+    #[test]
+    fn p0_9_float_exclusion_band_edges_handles_non_positive_and_non_finite_avail_w() {
+        let mut fl = FloatExclusionList::default();
+        fl.entries.push(FloatExclusion {
+            rect: iced::Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            border_rect: iced::Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            is_right: false,
+            shape: iss_core::ShapeOutside::None,
+        });
+        assert_eq!(fl.band_edges(0.0, 20.0, -15.0), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, f32::NAN), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, f32::NEG_INFINITY), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, f32::INFINITY), (0.0, 0.0));
+        assert_eq!(fl.band_edges(0.0, 20.0, 100.0), (40.0, 100.0));
     }
 }

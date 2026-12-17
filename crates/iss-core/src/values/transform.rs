@@ -19,6 +19,17 @@ pub enum TransformOpSpec<S: Storage> {
 impl Copy for TransformOpSpec<StaticStorage> {}
 
 impl<S: Storage> TransformOpSpec<S> {
+    /// Returns `true` when a length operand depends on live font/viewport/container units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::Translate3d(x, y, z) => x.has_live_unit() || y.has_live_unit() || z.has_live_unit(),
+            Self::Perspective(l) => l.has_live_unit(),
+            Self::Scale3d(..) | Self::Rotate3d(..) | Self::Skew(..) | Self::Matrix3d(_) => false,
+        }
+    }
+}
+
+impl<S: Storage> TransformOpSpec<S> {
     pub fn to_owned_spec(&self) -> TransformOpSpec<OwnedStorage> {
         match self {
             Self::Translate3d(x, y, z) => TransformOpSpec::Translate3d(
@@ -75,6 +86,15 @@ pub struct TransformSlots<S: Storage> {
 }
 
 impl Copy for TransformSlots<StaticStorage> {}
+
+impl<S: Storage> TransformSlots<S> {
+    /// Returns `true` when any translate slot depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        [&self.translate_x, &self.translate_y, &self.translate_z]
+            .into_iter()
+            .any(|l| l.as_ref().is_some_and(LengthExpr::has_live_unit))
+    }
+}
 
 impl<S: Storage> TransformSlots<S> {
     pub const fn empty() -> Self {
@@ -186,6 +206,17 @@ pub enum TransformDecl<S: Storage> {
 }
 
 impl Copy for TransformDecl<StaticStorage> {}
+
+impl<S: Storage> TransformDecl<S> {
+    /// Returns `true` when any authored length depends on live units or tokens.
+    pub fn has_live_unit(&self) -> bool {
+        match self {
+            Self::None => false,
+            Self::Explicit(ops) => ops.as_ref().iter().any(TransformOpSpec::has_live_unit),
+            Self::Slots { slots, .. } => slots.has_live_unit(),
+        }
+    }
+}
 
 impl<S: Storage> TransformDecl<S> {
     pub fn to_owned_decl(&self) -> TransformDecl<OwnedStorage> {

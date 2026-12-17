@@ -81,7 +81,7 @@ impl ScrollContextGuard {
 
 impl Drop for ScrollContextGuard {
     fn drop(&mut self) {
-        crate::frame_context::FrameContext::with(|fc| {
+        let _ = crate::frame_context::FrameContext::try_with(|fc| {
             let _ = fc.scroll_ctx_stack.borrow_mut().pop();
         });
     }
@@ -180,6 +180,7 @@ pub fn compute_snap_target(
     }
 
     const SNAP_DIRECTIONAL_DEADZONE: f32 = 2.0;
+    let proximity = proximity_range(snapport);
 
     // Collect valid clamped snap targets once so directional targeting and nearest fallback stay O(N).
     let mut best_target = current_offset;
@@ -255,7 +256,7 @@ pub fn compute_snap_target(
             match strictness {
                 ScrollSnapStrictness::Mandatory => return dt,
                 ScrollSnapStrictness::Proximity => {
-                    if dir_dist <= viewport_extent * 0.3 {
+                    if dir_dist <= proximity {
                         return dt;
                     }
                 }
@@ -266,13 +267,21 @@ pub fn compute_snap_target(
     match strictness {
         ScrollSnapStrictness::Mandatory => best_target,
         ScrollSnapStrictness::Proximity => {
-            if best_dist <= viewport_extent * 0.3 {
+            if best_dist <= proximity {
                 best_target
             } else {
                 current_offset
             }
         }
     }
+}
+
+/// `scroll-snap-type: <axis> proximity` snapping range along one axis: one third of the snapport
+/// extent (the scrollport shrunk by `scroll-padding`), matching Chromium's
+/// `SnapCoordinator::UpdateSnapContainerData` (`kProximityRatio = 1 / 3`).
+#[inline]
+pub(crate) fn proximity_range(snapport_extent: f32) -> f32 {
+    snapport_extent.max(0.0) / 3.0
 }
 
 // ============================================================================
@@ -436,6 +445,8 @@ struct SnapScrollState {
     is_pointer_down: bool,
     touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
     subtree_flags: crate::iss_box::SubtreeFlags,
+    /// Set once the scroll container has been snapped after its first layout.
+    initial_snap_done: bool,
 }
 
 #[inline]
@@ -620,6 +631,45 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
         target
     }
 
+    /// CSS Scroll Snap 1 Section 6.2 / Chromium `SnapAfterLayout`: a snap container must come to
+    /// rest on a valid snap position as soon as it is laid out, so the initial scroll offset is
+    /// the snap target nearest to the unscrolled position (honoring `scroll-padding`,
+    /// `scroll-margin`, `scroll-snap-align`, and `mandatory` vs `proximity` strictness).
+    fn snap_after_layout(&mut self, tree: &mut Tree, node: &layout::Node, renderer: &Renderer)
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        let view = Layout::new(node);
+        let mut probe = ScrollProbeOp::read();
+        self.inner
+            .as_widget_mut()
+            .operate(&mut tree.children[0], view, renderer, &mut probe);
+        if !probe.found {
+            return;
+        }
+        let target = self.compute_snap_offset_for(
+            &tree.children[0],
+            view,
+            probe.translation,
+            probe.translation,
+            probe.bounds,
+            probe.content_bounds,
+        );
+        let moved = (target.x - probe.translation.x).abs() > 0.01
+            || (target.y - probe.translation.y).abs() > 0.01;
+        if moved {
+            let mut write_op = ScrollProbeOp::write(Some(target.x), Some(target.y));
+            self.inner
+                .as_widget_mut()
+                .operate(&mut tree.children[0], view, renderer, &mut write_op);
+        }
+        let st = tree.state.downcast_mut::<SnapScrollState>();
+        st.viewport = probe.bounds;
+        st.content_bounds = probe.content_bounds;
+        st.last_offset = if moved { target } else { probe.translation };
+        st.initial_snap_done = true;
+    }
+
     fn compute_snap_offset(
         &self,
         child_tree: &Tree,
@@ -683,6 +733,14 @@ where
         }
         if let Some(content_node) = node.children().first() {
             st.content_bounds = content_node.bounds();
+        }
+        // Throwaway probes (flex/grid/table intrinsic sizing) must neither scroll nor latch
+        // `initial_snap_done`, otherwise the real layout pass would never perform its initial snap.
+        let in_throwaway_probe =
+            crate::frame_context::FrameContext::with(|fc| fc.throwaway_probe_depth.get() > 0);
+        let needs_initial_snap = self.config.has_snap() && !st.initial_snap_done && !in_throwaway_probe;
+        if needs_initial_snap {
+            self.snap_after_layout(tree, &node, renderer);
         }
         node
     }
